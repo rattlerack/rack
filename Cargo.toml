@@ -9,11 +9,12 @@ members = [
     "crates/registrytest",
     "crates/registry",
     "crates/bazel",
+    "crates/sdk",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.3.248"
+version = "0.4.302"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -29,6 +30,7 @@ rack-transport = { path = "crates/transport" }
 rack-registrytest = { path = "crates/registrytest" }
 rack-registry = { path = "crates/registry" }
 rack-bazel = { path = "crates/bazel" }
+rack-sdk = { path = "crates/sdk" }
 # SHA-256 of payloads, records and files.
 sha2 = "0.10"
 # Ed25519 verification of signed catalogs; signing in tests only.

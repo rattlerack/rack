@@ -1,0 +1,21 @@
+//! rack's SDK store (specification sections 7.2, 7.6 and 8.2, F04): installing, selecting,
+//! verifying and removing RattleRack SDKs, and diagnosing the host (rack doctor, F19).
+
+mod decide;
+mod doctor;
+mod host;
+mod inventory;
+mod smoke;
+mod store;
+
+pub use decide::{DefaultVerdict, InstallVerdict, InstalledSdk, RemoveVerdict, Store, decide_default, decide_install, decide_remove, install, remove, set_default};
+pub use doctor::{Check, FAIL, HostInfo, NOT_APPLICABLE, PASS, Report};
+pub use host::{Dirs, HOST_FREE_GIB, HOST_MEMORY_GIB, HOST_OS, HOST_OS_VERSION, Host, LookPath, MIN_FREE_BYTES, MIN_MEMORY_BYTES, free_bytes};
+pub use inventory::{Inventory, check_extracted, parse_inventory, verify_tree};
+pub use smoke::smoke;
+pub use store::{AvailableSdk, DEFAULT_LOCK_WAIT, DefaultResult, InstallResult, Installed, ListResult, ListedSdk, Manager, Progress, RemoveResult, upstream_inputs_sha256};
+
+#[cfg(test)]
+mod doctor_test;
+#[cfg(test)]
+mod store_test;

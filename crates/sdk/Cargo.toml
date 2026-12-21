@@ -1,0 +1,22 @@
+[package]
+name = "rack-sdk"
+description = "rack's SDK store: installing, selecting, verifying and removing RattleRack SDKs, and the host's doctor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-failure.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-trust.workspace = true
+rack-transport.workspace = true
+rack-bazel.workspace = true
+sha2.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+rack-registrytest.workspace = true

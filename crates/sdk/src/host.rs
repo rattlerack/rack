@@ -1,0 +1,305 @@
+//! What rack knows of the machine it runs on (specification section 1.3), and its state folders
+//! (section 7.6).
+
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rack_bazel::{Cgroups, Limits, PROBE_LIMITS, Sandbox};
+use rack_failure::{Code, Error, Result};
+use rack_transport::Cancel;
+
+/// The consumer host of section 1.3: its operating system.
+pub const HOST_OS: &str = "ubuntu";
+pub const HOST_OS_VERSION: &str = "24.04";
+/// The memory section 1.3 asks of a host: what a checked build of the example program needs. At
+/// 12 jobs, the most confined operations run with, its largest operation peaked at 7.7 GiB, page
+/// cache included; 12 GiB leaves the system and rack itself more than 4 GiB beside it.
+pub const HOST_MEMORY_GIB: u64 = 12;
+/// The memory rack asks of a host: a machine with 12 GiB reports somewhat less as MemTotal,
+/// since firmware and kernel keep some, so 11 GiB passes.
+pub const MIN_MEMORY_BYTES: u64 = 11 << 30;
+/// The disk section 1.3 asks for, counting what rack already holds: free space and its installed
+/// SDKs and cache together. An SDK takes 4.4 GiB installed with its archive in the cache, and a
+/// checked build adds next to nothing on disk, as its outputs stay in the sandbox's memory;
+/// replacing an SDK holds two at once, which 10 GiB leaves room for.
+pub const HOST_FREE_GIB: u64 = 10;
+/// [`HOST_FREE_GIB`] in bytes: free and held by rack together.
+pub const MIN_FREE_BYTES: u64 = HOST_FREE_GIB << 30;
+
+/// Finds a program.
+pub type LookPath = Box<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
+/// What rack knows of the machine it runs on. Its files are read under `root`, which is "/"
+/// except in tests.
+pub struct Host {
+    pub root: PathBuf,
+    /// The operating system and architecture, as Go names them: linux, amd64.
+    pub os: String,
+    pub arch: String,
+    pub look_path: LookPath,
+    /// Prepares rack's delegated cgroups.
+    pub cgroups: Box<dyn Fn() -> Result<Arc<Cgroups>> + Send + Sync>,
+    /// Makes the sandbox the doctor probes.
+    pub sandbox: Box<dyn Fn() -> Result<Sandbox> + Send + Sync>,
+    /// The limits the doctor's probe establishes.
+    pub probe_limits: Limits,
+    /// The free space for this user on the file system that holds a folder.
+    pub free_bytes: Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>,
+}
+
+/// Go's name of an architecture.
+fn go_arch(arch: &str) -> &str {
+    match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "x86" => "386",
+        other => other,
+    }
+}
+
+impl Host {
+    /// The machine rack runs on.
+    pub fn system() -> Host {
+        Host {
+            root: PathBuf::from("/"),
+            os: std::env::consts::OS.into(),
+            arch: go_arch(std::env::consts::ARCH).into(),
+            look_path: Box::new(|name| rack_bazel::look_path(name, &std::env::var_os("PATH").unwrap_or_default())),
+            cgroups: Box::new(rack_bazel::delegated),
+            sandbox: Box::new(Sandbox::new),
+            probe_limits: PROBE_LIMITS,
+            free_bytes: Box::new(free_bytes),
+        }
+    }
+
+    fn file(&self, p: &str) -> PathBuf {
+        self.root.join(p)
+    }
+
+    /// ID and VERSION_ID from /etc/os-release.
+    pub(crate) fn os_release(&self) -> io::Result<(String, String)> {
+        let data = fs::read_to_string(self.file("etc/os-release"))?;
+        let (mut id, mut version) = (String::new(), String::new());
+        for line in data.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let v = v.trim_matches(['"', '\'']).to_string();
+            match k {
+                "ID" => id = v,
+                "VERSION_ID" => version = v,
+                _ => {}
+            }
+        }
+        Ok((id, version))
+    }
+
+    /// Checks the SDK's target: Linux on x86-64 with AVX2.
+    pub fn check_cpu(&self) -> Result<()> {
+        if self.os != "linux" || self.arch != "amd64" {
+            return Err(Error::new(Code::UnsupportedHost, format!("this host is {}/{}; the SDK's target is linux-x86_64-avx2", self.os, self.arch)).with("check", "cpu"));
+        }
+        let data = fs::read_to_string(self.file("proc/cpuinfo")).map_err(|e| Error::wrap(Code::UnsupportedHost, e, "cannot read /proc/cpuinfo").with("check", "cpu"))?;
+        for line in data.split('\n') {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim() == "flags" {
+                    if v.split_whitespace().any(|f| f == "avx2") {
+                        return Ok(());
+                    }
+                    break;
+                }
+            }
+        }
+        Err(Error::new(Code::UnsupportedHost, "this CPU lacks AVX2; the SDK's target is linux-x86_64-avx2").with("check", "cpu"))
+    }
+
+    pub(crate) fn mem_total(&self) -> io::Result<u64> {
+        let data = fs::read_to_string(self.file("proc/meminfo"))?;
+        for line in data.split('\n') {
+            if let Some(v) = line.strip_prefix("MemTotal:") {
+                let fields: Vec<&str> = v.split_whitespace().collect();
+                if fields.len() == 2 && fields[1] == "kB" {
+                    let kb: u64 = fields[0].parse().map_err(io::Error::other)?;
+                    return Ok(kb << 10);
+                }
+            }
+        }
+        Err(io::Error::other("/proc/meminfo has no MemTotal"))
+    }
+
+    /// Finds a program and runs it with `args`, returning its first line.
+    pub(crate) fn tool(&self, cancel: &Cancel, name: &str, args: &[&str]) -> std::result::Result<String, String> {
+        let path = (self.look_path)(name).ok_or_else(|| format!("{name} is not on PATH"))?;
+        let mut cmd = Command::new(&path);
+        cmd.args(args).env_clear().envs([("PATH", "/usr/bin:/bin"), ("LANG", "C.UTF-8"), ("DBUS_SESSION_BUS_ADDRESS", "disabled:")]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let shown = format!("{} {}", path.display(), args.join(" "));
+        let (status, out) = run_bounded(&mut cmd, cancel, Duration::MAX).map_err(|e| format!("{shown} failed: {e}"))?;
+        if !status.success() {
+            return Err(format!("{shown} failed: {status}"));
+        }
+        Ok(String::from_utf8_lossy(&out).split('\n').next().unwrap_or("").trim().to_string())
+    }
+}
+
+/// The free space for this user on the file system that holds `dir`, or its nearest existing
+/// parent.
+pub fn free_bytes(dir: &Path) -> io::Result<u64> {
+    let mut dir = dir.to_path_buf();
+    loop {
+        match rack_transport::free_bytes(&dir) {
+            Ok(n) => return Ok(n),
+            Err(e) => match dir.parent() {
+                Some(p) if p != dir => dir = p.to_path_buf(),
+                _ => return Err(e),
+            },
+        }
+    }
+}
+
+/// Runs `cmd` with its output piped and read, until it ends, `limit` passes, or `cancel` is
+/// cancelled; then it is killed. It returns the status and what the command wrote to its stdout.
+pub(crate) fn run_bounded(cmd: &mut Command, cancel: &Cancel, limit: Duration) -> io::Result<(std::process::ExitStatus, Vec<u8>)> {
+    let mut child = cmd.spawn()?;
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(s) = stdout.as_mut() {
+            let _ = s.read_to_end(&mut out);
+        }
+        out
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if cancel.is_cancelled() || start.elapsed() >= limit {
+            let _ = child.kill();
+            let status = child.wait()?;
+            let _ = reader.join();
+            let why = if cancel.is_cancelled() { "it was cancelled" } else { "it ran past its time limit" };
+            return Err(io::Error::other(format!("{why} ({status})")));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let out = reader.join().unwrap_or_default();
+    Ok((status, out))
+}
+
+/// rack's state folders (section 7.6), each the rattlerack folder under its XDG base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dirs {
+    /// Holds installed SDKs and their install records.
+    pub data: PathBuf,
+    /// Holds the archive cache, the accepted catalogs and the trust state.
+    pub cache: PathBuf,
+    /// Holds config.json.
+    pub config: PathBuf,
+}
+
+/// Go's filepath.Clean of an absolute path: no empty or "." segment, ".." resolved, no trailing
+/// slash.
+fn clean(p: &Path) -> PathBuf {
+    let mut out = PathBuf::from("/");
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::Normal(s) => out.push(s),
+            _ => {}
+        }
+    }
+    out
+}
+
+impl Dirs {
+    /// Finds the state folders from XDG_DATA_HOME, XDG_CACHE_HOME and XDG_CONFIG_HOME, each
+    /// defaulting under HOME as the XDG base directory specification says. A base that is set
+    /// must be absolute.
+    pub fn from_env(getenv: impl Fn(&str) -> Option<OsString>) -> Result<Dirs> {
+        let base = |variable: &str, fallback: &str| -> Result<PathBuf> {
+            let v = match getenv(variable).filter(|v| !v.is_empty()) {
+                Some(v) => PathBuf::from(v),
+                None => {
+                    let home = getenv("HOME").filter(|h| !h.is_empty()).map(PathBuf::from).filter(|h| h.is_absolute());
+                    let Some(home) = home else {
+                        return Err(Error::new(Code::InvalidArgument, format!("neither {variable} nor an absolute HOME is set")));
+                    };
+                    home.join(fallback)
+                }
+            };
+            if !v.is_absolute() {
+                return Err(Error::new(Code::InvalidArgument, format!("{variable} is {:?}, not an absolute path", v.display().to_string())));
+            }
+            Ok(clean(&v).join("rattlerack"))
+        };
+        Ok(Dirs { data: base("XDG_DATA_HOME", ".local/share")?, cache: base("XDG_CACHE_HOME", ".cache")?, config: base("XDG_CONFIG_HOME", ".config")? })
+    }
+
+    pub fn sdks(&self) -> PathBuf {
+        self.data.join("sdks")
+    }
+
+    pub fn sdk(&self, id: &str) -> PathBuf {
+        self.sdks().join(id)
+    }
+
+    pub fn installs(&self) -> PathBuf {
+        self.data.join("installs")
+    }
+
+    pub fn record(&self, id: &str) -> PathBuf {
+        self.installs().join(format!("{id}.json"))
+    }
+
+    pub fn locks(&self) -> PathBuf {
+        self.data.join("locks")
+    }
+
+    pub fn store_lock(&self) -> PathBuf {
+        self.locks().join("store.lock")
+    }
+
+    pub fn use_lock(&self, id: &str) -> PathBuf {
+        self.locks().join(format!("sdk-{id}.lock"))
+    }
+
+    pub fn cas(&self) -> PathBuf {
+        self.cache.join("cas")
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.config.join("config.json")
+    }
+
+    /// What rack holds on disk: the bytes of every file of its installed SDKs and of its cache.
+    /// A folder that does not exist holds none.
+    pub fn held_bytes(&self) -> io::Result<u64> {
+        fn walk(dir: &Path) -> io::Result<u64> {
+            let mut total = 0;
+            for e in fs::read_dir(dir)? {
+                let e = e?;
+                let t = e.file_type()?;
+                if t.is_dir() {
+                    total += walk(&e.path())?;
+                } else if t.is_file() {
+                    total += e.metadata()?.len();
+                }
+            }
+            Ok(total)
+        }
+        let mut total = 0;
+        for root in [self.sdks(), self.cas()] {
+            match walk(&root) {
+                Ok(n) => total += n,
+                Err(e) if e.kind() == io::ErrorKind::NotFound && !root.exists() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(total)
+    }
+}

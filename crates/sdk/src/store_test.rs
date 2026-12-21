@@ -1,0 +1,408 @@
+//! rack's tests of the SDK store.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rack_failure::{Code, Error};
+use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticSdk, asset_url, digest, inventory, pack, record, root};
+use rack_schema::{SdkManifest, SdkRecord, Status, Time};
+use rack_transport::Cancel;
+
+use super::*;
+
+/// An hour ago, to the second.
+fn issued() -> Time {
+    Time::now().add(-3600)
+}
+
+/// A Linux x86-64 host with AVX2, by its files under `root`. It has no cgroups or sandbox: tests
+/// never touch the real ones.
+pub(crate) fn fake_host(root: &Path, flags: &str) -> Host {
+    let write = |p: &str, content: &str| {
+        let path = root.join(p);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    };
+    write("proc/cpuinfo", &format!("processor\t: 0\nflags\t\t: fpu sse2 {flags}\n"));
+    write("proc/meminfo", "MemTotal:       32809472 kB\n");
+    write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
+    let mut h = Host::system();
+    h.root = root.into();
+    h.os = "linux".into();
+    h.arch = "amd64".into();
+    h.cgroups = Box::new(|| Err(Error::new(Code::UnsupportedHost, "this fake host's cgroup is not delegated to this user")));
+    h.sandbox = Box::new(|| Err(Error::new(Code::Internal, "this fake host has no sandbox")));
+    h
+}
+
+/// A registry origin serving a catalog of SDK archives, and a manager whose state lies in a
+/// fresh home.
+pub(crate) struct Fixture {
+    pub origin: Origin,
+    pub catalog: Catalog,
+    pub m: Manager,
+    pub home: Home,
+}
+
+impl Fixture {
+    pub fn new(name: &str) -> Fixture {
+        let origin = Origin::new();
+        let home = Home::new(name);
+        let h: PathBuf = home.path().into();
+        let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(h.join("home")))).unwrap();
+        let (catalog_policy, archive_policy) = origin.policies();
+        let host_root = home.path().join("host");
+        let m = Manager {
+            dirs,
+            root: root(),
+            catalog_policy,
+            archive_policy,
+            host: fake_host(&host_root, "avx avx2"),
+            now: None,
+            lock_wait: Duration::from_secs(5),
+            progress: None,
+        };
+        Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, sdks: vec![], packages: vec![] }, m, home }
+    }
+
+    /// Adds an SDK archive to the catalog and serves both; it returns the archive.
+    pub fn publish(&mut self, s: &SyntheticSdk, status: Status) -> Vec<u8> {
+        let archive = s.archive();
+        self.publish_archive(&s.manifest, archive.clone(), status);
+        archive
+    }
+
+    pub fn publish_archive(&mut self, m: &SdkManifest, archive: Vec<u8>, status: Status) -> SdkRecord {
+        let r = record(m, &archive, status, issued());
+        self.origin.put(&r.archive.url, archive);
+        self.publish_record(r.clone());
+        r
+    }
+
+    /// Serves a new catalog, the next in the chain, with `r` added or replacing the record of
+    /// its id.
+    pub fn publish_record(&mut self, r: SdkRecord) {
+        let mut next = if self.catalog.sdks.is_empty() { self.catalog.clone() } else { self.catalog.next() };
+        let mut sdks: Vec<SdkRecord> = self.catalog.sdks.iter().filter(|s| s.id != r.id).cloned().collect();
+        sdks.push(r);
+        sdks.sort_by(|a, b| if rack_schema::version_less(&a.id, &b.id) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+        next.sdks = sdks;
+        self.origin.put(&format!("{ORIGIN}/catalog/latest.json"), next.envelope());
+        self.catalog = next;
+    }
+
+    /// The SDK folders, records and leftovers of the store.
+    pub fn state(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for dir in [self.m.dirs.sdks(), self.m.dirs.installs()] {
+            let base = dir.file_name().unwrap().to_string_lossy().into_owned();
+            if let Ok(entries) = fs::read_dir(&dir) {
+                let mut names: Vec<String> = entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+                names.sort();
+                out.extend(names.into_iter().map(|n| format!("{base}/{n}")));
+            }
+        }
+        out
+    }
+}
+
+pub(crate) fn want_code<T: std::fmt::Debug>(what: &str, r: Result<T, Error>, code: Code) -> Error {
+    match r {
+        Ok(v) => panic!("{what}: succeeded with {v:?}, want {code}"),
+        Err(e) => {
+            assert_eq!(e.code, code, "{what}: {e}");
+            e
+        }
+    }
+}
+
+fn no_cancel() -> Cancel {
+    Cancel::new()
+}
+
+#[test]
+fn install_verifies_and_installs_read_only() {
+    let mut f = Fixture::new("sdk-install");
+    let archive = f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    let res = f.m.install(&no_cancel(), "0.1.0").unwrap();
+    assert_eq!(res, InstallResult { id: "0.1.0".into(), sha256: digest(&archive), installed: true });
+    assert_eq!(f.state().join(" "), "sdks/0.1.0 installs/0.1.0.json");
+    // Installed SDKs cannot be written.
+    fn walk(p: &Path) {
+        let mode = fs::symlink_metadata(p).unwrap().permissions().mode();
+        assert_eq!(mode & 0o222, 0, "{} is writable ({mode:o})", p.display());
+        if p.is_dir() {
+            for e in fs::read_dir(p).unwrap() {
+                walk(&e.unwrap().path());
+            }
+        }
+    }
+    walk(&f.m.dirs.sdk("0.1.0"));
+    let inst = f.m.use_sdk("0.1.0").unwrap();
+    assert!(inst.manifest.id == "0.1.0" && inst.record.archive_sha256 == res.sha256 && inst.record.catalog_sequence == 1, "use: {inst:?}");
+    inst.release().unwrap();
+
+    // The same archive again is checked again and changes nothing; it is not fetched again.
+    let url = asset_url("0.1.0", &res.sha256);
+    let hits = f.origin.hits(&url);
+    let again = f.m.install(&no_cancel(), "0.1.0").expect("reinstall");
+    assert!(again.installed);
+    assert_eq!(f.origin.hits(&url), hits, "reinstalling fetched the archive again");
+}
+
+// T01: a failed checksum installs nothing.
+#[test]
+fn install_refuses_failed_checksum() {
+    let mut f = Fixture::new("sdk-checksum");
+    let s = SyntheticSdk::new("0.1.0");
+    let archive = s.archive();
+    let r = f.publish_archive(&s.manifest, archive.clone(), Status::Active);
+    // The origin serves other bytes of the same size at the asset's URL.
+    let mut tampered = archive;
+    let mid = tampered.len() / 2;
+    tampered[mid] ^= 0xff;
+    f.origin.put(&r.archive.url, tampered);
+    want_code("tampered archive", f.m.install(&no_cancel(), "0.1.0"), Code::Integrity);
+    assert!(f.state().is_empty(), "a failed install left {:?}", f.state());
+    assert!(!f.m.cache().path(&r.archive.sha256).exists(), "the cache holds the tampered archive");
+}
+
+// T01: an archive for another target, or a host that is not the target, is refused.
+#[test]
+fn install_refuses_wrong_target() {
+    let mut f = Fixture::new("sdk-target");
+    let mut s = SyntheticSdk::new("0.1.0");
+    s.manifest.target = "linux-aarch64".into();
+    let archive = s.archive();
+    s.manifest.target = rack_schema::SDK_TARGET.into(); // the catalog's record names the right target
+    f.publish_archive(&s.manifest, archive, Status::Active);
+    let err = want_code("archive for another target", f.m.install(&no_cancel(), "0.1.0"), Code::Integrity);
+    assert!(err.to_string().contains("target"), "the failure does not name the target: {err}");
+    assert!(f.state().is_empty(), "a failed install left {:?}", f.state());
+
+    let mut f = Fixture::new("sdk-target-host");
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    f.m.host = fake_host(&f.home.path().join("host2"), "avx");
+    want_code("host without AVX2", f.m.install(&no_cancel(), "0.1.0"), Code::UnsupportedHost);
+    f.m.host = fake_host(&f.home.path().join("host3"), "avx avx2");
+    f.m.host.arch = "arm64".into();
+    want_code("arm64 host", f.m.install(&no_cancel(), "0.1.0"), Code::UnsupportedHost);
+}
+
+fn sdk_files(s: &SyntheticSdk) -> BTreeMap<String, Entry> {
+    let mut entries = s.entries.clone();
+    entries.insert(rack_schema::SDK_MANIFEST_NAME.into(), Entry::file(rack_schema::canonical(&s.manifest.value()).unwrap()));
+    let inv = inventory(&entries);
+    entries.insert(rack_schema::SDK_INVENTORY_NAME.into(), Entry::file(inv));
+    entries
+}
+
+// An archive whose sdk.json, inventory or files do not match is refused.
+#[test]
+fn install_refuses_inconsistent_archives() {
+    type Make = fn(&mut SyntheticSdk) -> Vec<u8>;
+    let cases: [(&str, Make); 6] = [
+        ("sdk.json names another compiler", |s| {
+            s.manifest.compiler_sha256 = digest(b"another compiler");
+            let a = s.archive();
+            s.manifest.compiler_sha256 = digest(&s.entries["bin/rattle"].body);
+            a
+        }),
+        ("sdk.json names another source commit", |s| {
+            let commit = std::mem::replace(&mut s.manifest.source_commit, "0123456789abcdef0123456789abcdef01234567".into());
+            let a = s.archive();
+            s.manifest.source_commit = commit;
+            a
+        }),
+        ("a file the inventory does not list", |s| {
+            let mut entries = sdk_files(s);
+            entries.insert("bin/planted".into(), Entry::exe("#!/bin/sh\n"));
+            pack("rattlerack-sdk-0.1.0", &entries)
+        }),
+        ("a file that does not match the inventory", |s| {
+            let mut entries = sdk_files(s);
+            entries.insert("LICENSE".into(), Entry::file("changed\n"));
+            pack("rattlerack-sdk-0.1.0", &entries)
+        }),
+        ("a link", |s| {
+            s.entries.insert("bin/link".into(), Entry { body: b"rattle".to_vec(), executable: false, link: true });
+            s.archive()
+        }),
+        ("a tool that fails its smoke check", |s| {
+            s.entries.insert("bin/bazel".into(), Entry::exe("#!/bin/sh\necho 'bazel 8.0.0'\n"));
+            s.archive()
+        }),
+    ];
+    for (name, make) in cases {
+        let mut f = Fixture::new("sdk-inconsistent");
+        let mut s = SyntheticSdk::new("0.1.0");
+        let archive = make(&mut s);
+        f.publish_archive(&s.manifest, archive, Status::Active);
+        want_code(name, f.m.install(&no_cancel(), "0.1.0"), Code::Integrity);
+        assert!(f.state().is_empty(), "{name}: a failed install left {:?}", f.state());
+    }
+}
+
+// T01: an interrupted download installs nothing, the SDK installed before still works, and a
+// retry succeeds.
+#[test]
+fn interrupted_download_keeps_prior_sdk() {
+    let mut f = Fixture::new("sdk-interrupted");
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    f.m.set_default(&no_cancel(), "0.1.0").unwrap();
+    let archive = f.publish(&SyntheticSdk::new("0.2.0"), Status::Active);
+    let url = asset_url("0.2.0", &digest(&archive));
+    f.origin.cut(&url, archive.len() / 3);
+    let err = f.m.install(&no_cancel(), "0.2.0").unwrap_err();
+    assert!(err.code == Code::Network || err.code == Code::Integrity, "interrupted download: {err} ({})", err.code);
+    assert_eq!(f.state().join(" "), "sdks/0.1.0 installs/0.1.0.json", "after the interrupted install");
+    let prior = digest(&SyntheticSdk::new("0.1.0").archive());
+    for e in fs::read_dir(f.m.dirs.cas().join("sha256")).unwrap() {
+        let name = e.unwrap().file_name().to_string_lossy().into_owned();
+        assert_eq!(name, prior, "the cache holds {name} after an interrupted download");
+    }
+    f.m.use_sdk("0.1.0").expect("the prior SDK no longer works").release().unwrap();
+    assert_eq!(f.m.default_sdk().unwrap().as_deref(), Some("0.1.0"), "the default changed");
+
+    f.origin.put(&url, archive);
+    f.m.install(&no_cancel(), "0.2.0").expect("retry");
+    assert_eq!(f.state().join(" "), "sdks/0.1.0 sdks/0.2.0 installs/0.1.0.json installs/0.2.0.json", "after the retry");
+}
+
+// What an interrupted install left in the store is never installed state.
+#[test]
+fn interrupted_install_leftovers_are_cleaned() {
+    let mut f = Fixture::new("sdk-leftovers");
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    for dir in [f.m.dirs.sdks().join(".rack-tmp-0.1.0"), f.m.dirs.sdks().join(".rack-tmp-0.1.0-123"), f.m.dirs.sdk("0.1.0")] {
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("bin/bazel"), "partial").unwrap();
+        fs::set_permissions(dir.join("bin/bazel"), fs::Permissions::from_mode(0o400)).unwrap();
+        fs::set_permissions(dir.join("bin"), fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    assert_eq!(f.state().join(" "), "sdks/0.1.0 installs/0.1.0.json");
+    f.m.use_sdk("0.1.0").unwrap().release().unwrap();
+}
+
+#[test]
+fn install_refuses_yanked_revoked_and_unknown_sdks() {
+    let mut f = Fixture::new("sdk-refused");
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Yanked);
+    f.publish(&SyntheticSdk::new("0.2.0"), Status::Revoked);
+    want_code("yanked", f.m.install(&no_cancel(), "0.1.0"), Code::Yanked);
+    want_code("revoked", f.m.install(&no_cancel(), "0.2.0"), Code::Revoked);
+    want_code("unknown", f.m.install(&no_cancel(), "0.3.0"), Code::SdkMissing);
+    want_code("not a version", f.m.install(&no_cancel(), "latest"), Code::InvalidArgument);
+    assert!(f.state().is_empty(), "refused installs left {:?}", f.state());
+}
+
+// An id installed from one archive is never replaced by another.
+#[test]
+fn install_refuses_another_archive_for_an_installed_id() {
+    let mut f = Fixture::new("sdk-another");
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    // A record the installed archive does not match: install records the archive of a catalog,
+    // so tamper with it as a broken registry would.
+    let path = f.m.dirs.record("0.1.0");
+    let mut rec = rack_schema::Install::parse(&fs::read(&path).unwrap()).unwrap();
+    rec.archive_sha256 = digest(b"another archive");
+    fs::write(&path, rack_schema::canonical(&rec.value()).unwrap()).unwrap();
+    want_code("another archive", f.m.install(&no_cancel(), "0.1.0"), Code::Integrity);
+}
+
+// T01: default selection and removal.
+#[test]
+fn default_and_remove() {
+    let mut f = Fixture::new("sdk-default");
+    let c = no_cancel();
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    f.publish(&SyntheticSdk::new("0.2.0"), Status::Active);
+    want_code("default before install", f.m.set_default(&c, "0.1.0"), Code::SdkMissing);
+    for id in ["0.1.0", "0.2.0"] {
+        f.m.install(&c, id).unwrap();
+    }
+    assert_eq!(f.m.set_default(&c, "0.1.0").unwrap(), DefaultResult { id: "0.1.0".into() });
+    assert_eq!(fs::metadata(f.m.dirs.config_file()).unwrap().permissions().mode() & 0o777, 0o600, "config.json");
+    let list = f.m.list(&c, false).unwrap();
+    assert!(
+        list.installed.len() == 2 && list.installed[0].default && !list.installed[1].default && list.installed[0].status == "active" && list.available.as_ref().is_some_and(|a| a.len() == 2),
+        "list: {list:?}"
+    );
+
+    want_code("remove the default", f.m.remove("0.1.0"), Code::InvalidArgument);
+    let inst = f.m.use_sdk("0.2.0").unwrap();
+    want_code("remove an SDK in use", f.m.remove("0.2.0"), Code::Locked);
+    inst.release().unwrap();
+    assert_eq!(f.m.remove("0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: true });
+    assert_eq!(f.m.remove("0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: false });
+    assert_eq!(f.state().join(" "), "sdks/0.1.0 installs/0.1.0.json");
+    want_code("use a removed SDK", f.m.use_sdk("0.2.0"), Code::SdkMissing);
+
+    // A yanked SDK cannot become the default.
+    let mut yanked = f.catalog.sdks[1].clone();
+    yanked.status = Status::Yanked;
+    f.publish_record(yanked);
+    want_code("install a yanked SDK", f.m.install(&c, "0.2.0"), Code::Yanked);
+    f.publish(&SyntheticSdk::new("0.3.0"), Status::Active);
+    f.m.install(&c, "0.3.0").unwrap();
+    let mut r3 = f.catalog.sdks[2].clone();
+    r3.status = Status::Yanked;
+    f.publish_record(r3);
+    want_code("default to a yanked SDK", f.m.set_default(&c, "0.3.0"), Code::Yanked);
+    assert_eq!(f.m.default_sdk().unwrap().as_deref(), Some("0.1.0"));
+}
+
+// An installed SDK that changed is refused at its next use.
+#[test]
+fn use_refuses_damaged_sdk() {
+    let mut f = Fixture::new("sdk-damaged");
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    let license = f.m.dirs.sdk("0.1.0").join("LICENSE");
+    fs::set_permissions(&license, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&license, "changed\n").unwrap();
+    let err = want_code("changed file", f.m.use_sdk("0.1.0"), Code::Integrity);
+    assert!(err.to_string().contains("LICENSE"), "the failure does not name the file: {err}");
+}
+
+#[test]
+fn inventory_parsing() {
+    let d = digest(b"x");
+    let cases = [
+        ("empty", String::new()),
+        ("no newline", format!("{d}  a")),
+        ("one space", format!("{d} a\n")),
+        ("out of order", format!("{d}  b\n{d}  a\n")),
+        ("repeated", format!("{d}  a\n{d}  a\n")),
+        ("absolute", format!("{d}  /etc/passwd\n")),
+        ("traversal", format!("{d}  ../x\n")),
+        ("unclean", format!("{d}  a/./b\n")),
+        ("itself", format!("{d}  files.sha256\n")),
+        ("uppercase digest", format!("{}  a\n", d.to_uppercase())),
+    ];
+    for (name, text) in cases {
+        want_code(name, parse_inventory(text.as_bytes()), Code::Integrity);
+    }
+    let inv = parse_inventory(format!("{d}  a\n{d}  b/c\n").as_bytes()).expect("a valid inventory");
+    assert!(inv.len() == 2 && inv["b/c"] == d, "valid inventory: {inv:?}");
+}
+
+#[test]
+fn dirs_from_env() {
+    let mut env: BTreeMap<&str, &str> = BTreeMap::from([("HOME", "/home/u"), ("XDG_CACHE_HOME", "/var/cache/u")]);
+    let d = Dirs::from_env(|k| env.get(k).map(OsString::from)).unwrap();
+    assert_eq!(
+        d,
+        Dirs { data: "/home/u/.local/share/rattlerack".into(), cache: "/var/cache/u/rattlerack".into(), config: "/home/u/.config/rattlerack".into() }
+    );
+    env.insert("XDG_DATA_HOME", "relative");
+    let err = Dirs::from_env(|k| env.get(k).map(OsString::from)).unwrap_err();
+    assert!(err.to_string().contains("XDG_DATA_HOME"), "relative XDG_DATA_HOME: {err}");
+}

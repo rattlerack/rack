@@ -1,0 +1,186 @@
+//! rack's tests of rack doctor.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error};
+use rack_registrytest::SyntheticSdk;
+use rack_schema::Status;
+use rack_transport::Cancel;
+
+use super::*;
+use crate::store_test::{Fixture, fake_host};
+
+/// A fake host whose programs are the scripts in a folder of its own, and whose sandbox fails
+/// with `no_sandbox`.
+fn doctor_host(root: &Path, programs: &[&str], no_sandbox: &'static str) -> Host {
+    let mut h = fake_host(&root.join("host"), "avx avx2");
+    let bin = root.join("bin");
+    let _ = fs::remove_dir_all(&bin);
+    fs::create_dir_all(&bin).unwrap();
+    for p in programs {
+        let path = bin.join(p);
+        fs::write(&path, format!("#!/bin/sh\necho '{p} 1.0'\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    h.look_path = Box::new(move |name: &str| -> Option<PathBuf> {
+        let p = bin.join(name);
+        p.exists().then_some(p)
+    });
+    h.sandbox = Box::new(move || Err(Error::new(Code::UnsupportedHost, no_sandbox)));
+    h
+}
+
+const ALL_PROGRAMS: [&str; 11] = ["bash", "gcc", "bwrap", "cat", "cp", "env", "ln", "mkdir", "mv", "rm", "sha256sum"];
+
+fn without(drop: &str) -> Vec<&'static str> {
+    ALL_PROGRAMS.iter().copied().filter(|p| *p != drop).collect()
+}
+
+fn check_of(r: &Report, name: &str) -> Check {
+    r.check(name).cloned().unwrap_or_default()
+}
+
+// Each prerequisite of section 1.3 that is missing fails its check, named, and only that one
+// among the host's own checks.
+#[test]
+fn doctor_names_each_missing_prerequisite() {
+    const NO_SANDBOX: &str = "rack's cgroup /x is not delegated to this user";
+    type Setup = fn(&mut Fixture);
+    let cases: [(&str, Setup); 7] = [
+        ("os", |f| fs::write(f.m.host.root.join("etc/os-release"), "ID=debian\nVERSION_ID=\"12\"\n").unwrap()),
+        ("cpu", |f| fs::write(f.m.host.root.join("proc/cpuinfo"), "flags\t: fpu sse2 avx\n").unwrap()),
+        ("memory", |f| fs::write(f.m.host.root.join("proc/meminfo"), "MemTotal:        8388608 kB\n").unwrap()),
+        ("bash", |f| f.m.host = doctor_host(&f.home.path().join("doctor"), &without("bash"), NO_SANDBOX)),
+        ("gcc", |f| f.m.host = doctor_host(&f.home.path().join("doctor"), &without("gcc"), NO_SANDBOX)),
+        ("coreutils", |f| f.m.host = doctor_host(&f.home.path().join("doctor"), &without("cp"), NO_SANDBOX)),
+        ("bubblewrap", |f| f.m.host = doctor_host(&f.home.path().join("doctor"), &without("bwrap"), NO_SANDBOX)),
+    ];
+    for (check, setup) in cases {
+        let mut f = Fixture::new("doctor-missing");
+        f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, NO_SANDBOX);
+        setup(&mut f);
+        let r = f.m.doctor(&Cancel::new());
+        let got = check_of(&r, check);
+        assert!(got.status == FAIL && !got.message.is_empty(), "{check}: {got:?}");
+        for other in ["os", "cpu", "memory", "bash", "gcc", "coreutils", "bubblewrap"] {
+            if other != check {
+                assert_eq!(check_of(&r, other).status, PASS, "{check}: {other} failed too: {:?}", check_of(&r, other));
+            }
+        }
+        // The cgroups of this fake host are not delegated: that fails too, named, and the
+        // sandbox cannot run.
+        if check != "bubblewrap" {
+            let c = check_of(&r, "cgroups");
+            assert!(c.status == FAIL && c.message.contains("delegated"), "{check}: cgroups: {c:?}");
+        }
+        assert_eq!(check_of(&r, "sandbox").status, FAIL, "{check}: sandbox");
+    }
+}
+
+// The memory check asks for what a checked build of the example program needs (section 1.3:
+// 12 GiB), not more: a 12 GiB container passes, as does a 12 GiB machine whose firmware keeps
+// some of it; less fails, naming what it needs.
+#[test]
+fn doctor_memory_is_what_a_checked_build_needs() {
+    for (kb, pass) in [(12u64 << 20, true), (11 << 20, true), ((11 << 20) - 1, false), (8 << 20, false), (32809472, true)] {
+        let mut f = Fixture::new("doctor-memory");
+        f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+        fs::write(f.m.host.root.join("proc/meminfo"), format!("MemTotal:       {kb} kB\n")).unwrap();
+        let got = check_of(&f.m.doctor(&Cancel::new()), "memory");
+        if pass {
+            assert_eq!(got.status, PASS, "{kb} kB: {got:?}, want a pass");
+        } else {
+            assert!(got.status == FAIL && got.message.contains("needs 12 GiB"), "{kb} kB: {got:?}, want a failure that names 12 GiB");
+        }
+    }
+}
+
+// The disk check asks for what an SDK and a checked build need (section 1.3: 10 GiB free), not
+// more: an install takes 4.4 GiB with its cached archive, and replacing an SDK holds two at
+// once.
+#[test]
+fn doctor_disk_is_what_an_install_needs() {
+    for (free, pass) in [(10u64 << 30, true), ((10 << 30) - 1, false), (4 << 30, false), (200 << 30, true)] {
+        let mut f = Fixture::new("doctor-disk");
+        f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+        f.m.host.free_bytes = Box::new(move |_| Ok(free));
+        let got = check_of(&f.m.doctor(&Cancel::new()), "disk");
+        if pass {
+            assert_eq!(got.status, PASS, "{free} bytes free: {got:?}, want a pass");
+        } else {
+            assert!(got.status == FAIL && got.message.contains("needs 10 GiB"), "{free} bytes free: {got:?}, want a failure that names 10 GiB");
+        }
+    }
+}
+
+// The 10 GiB counts what rack already holds: once an SDK is installed, with its archive in the
+// cache, doctor asks only for the rest, so a host that passed before an install passes after
+// it.
+#[test]
+fn doctor_disk_counts_what_rack_holds() {
+    let mut f = Fixture::new("doctor-held");
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+    let write = |path: PathBuf, size: usize| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![0u8; size]).unwrap();
+    };
+    write(f.m.dirs.sdk("0.1.0").join("bin/rattle"), 3000);
+    write(f.m.dirs.sdk("0.1.0").join("rattle/lib.rt"), 1000);
+    write(f.m.dirs.cas().join("sha256/ab/archive"), 500);
+    let held = 4500u64;
+    for (free, pass) in [(MIN_FREE_BYTES - held, true), (MIN_FREE_BYTES - held - 1, false), (MIN_FREE_BYTES, true)] {
+        f.m.host.free_bytes = Box::new(move |_| Ok(free));
+        let got = check_of(&f.m.doctor(&Cancel::new()), "disk");
+        if pass {
+            assert_eq!(got.status, PASS, "{free} bytes free beside {held} held: {got:?}, want a pass");
+        } else {
+            assert!(got.status == FAIL && got.message.contains("needs 10 GiB"), "{free} bytes free beside {held} held: {got:?}, want a failure that names 10 GiB");
+        }
+    }
+}
+
+/// Whether a trust-state message names the trust root the build embeds: its registry id, its
+/// origin and its key's fingerprint, which a user compares with the fingerprint published with
+/// the release (S02).
+fn names_root(message: &str, root: &rack_trust::Root) -> bool {
+    message.contains(&format!("registry {} at {}, key {}", root.registry_id, root.origin, rack_registrytest::digest(&root.public_key)))
+}
+
+// Before any SDK is installed or any catalog fetched, those checks are not applicable, which is
+// no failure; an installed default SDK is verified and smoke-checked, and a damaged one fails.
+#[test]
+fn doctor_sdk_and_trust_state() {
+    let mut f = Fixture::new("doctor-sdk");
+    let c = Cancel::new();
+    let doctor_root = f.home.path().join("doctor");
+    f.m.host = doctor_host(&doctor_root, &ALL_PROGRAMS, "no sandbox here");
+    let r = f.m.doctor(&c);
+    let sdk = check_of(&r, "sdk");
+    assert!(sdk.status == NOT_APPLICABLE && sdk.message.contains("no SDK is installed"), "sdk before install: {sdk:?}");
+    let trust = check_of(&r, "trust-state");
+    assert!(trust.status == NOT_APPLICABLE && names_root(&trust.message, &f.m.root), "trust-state before any catalog: {trust:?}");
+    assert_eq!(r.sdk, None);
+
+    f.m.host = fake_host(&f.home.path().join("host-a"), "avx avx2");
+    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    f.m.install(&c, "0.1.0").unwrap();
+    f.m.host = doctor_host(&doctor_root, &ALL_PROGRAMS, "no sandbox here");
+    let r = f.m.doctor(&c);
+    let sdk = check_of(&r, "sdk");
+    assert!(sdk.status == NOT_APPLICABLE && sdk.message.contains("no default"), "sdk with no default: {sdk:?}");
+    let trust = check_of(&r, "trust-state");
+    assert!(trust.status == PASS && names_root(&trust.message, &f.m.root), "trust-state: {trust:?}");
+    f.m.host = fake_host(&f.home.path().join("host-b"), "avx avx2");
+    f.m.set_default(&c, "0.1.0").unwrap();
+    f.m.host = doctor_host(&doctor_root, &ALL_PROGRAMS, "no sandbox here");
+    let r = f.m.doctor(&c);
+    assert!(check_of(&r, "sdk").status == PASS && r.sdk.as_deref() == Some("0.1.0"), "sdk: {:?} {:?}", check_of(&r, "sdk"), r.sdk);
+    let rattle = f.m.dirs.sdk("0.1.0").join("bin/rattle");
+    fs::set_permissions(&rattle, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&rattle, "#!/bin/sh\nexit 1\n").unwrap();
+    let r = f.m.doctor(&c);
+    let sdk = check_of(&r, "sdk");
+    assert!(sdk.status == FAIL && sdk.message.contains("bin/rattle"), "damaged sdk: {sdk:?}");
+}
