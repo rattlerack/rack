@@ -6,7 +6,7 @@
 //!
 //! | Variable | Names |
 //! |---|---|
-//! | `RACK_E2E_RACK` | the rack executable under test, built with the fixture registry's trust root |
+//! | `RACK_E2E_RACK` | the rack executable under test, built with the fixture registry's trust root and release line |
 //! | `RACK_SUPPORTED_HOST` | `1` on a supported host (section 1.3), as the only process of a delegated cgroup scope |
 //! | `RACK_E2E_ARCHIVE` | the SDK archive the gates install |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |
@@ -189,6 +189,9 @@ impl Place {
         env.push(("PATH".into(), "/usr/bin:/bin".into()));
         env.push(("SSL_CERT_FILE".into(), text(ca_file.to_path_buf())));
         env.push(("LANG".into(), "C.UTF-8".into()));
+        // The gates remove their places while a background check might still write there: only the
+        // gate of rack's own updates turns it on.
+        env.push(("RACK_SELF_UPDATE_CHECK".into(), "off".into()));
         Place { home, env }
     }
 

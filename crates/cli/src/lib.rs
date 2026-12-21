@@ -16,9 +16,11 @@ mod discover;
 pub mod json;
 mod project;
 mod registry;
+mod updates;
 mod usage;
 
 use json::J;
+pub use updates::{ReleaseSource, start_background_check};
 pub use usage::*;
 
 /// Where a command writes: stdout or stderr, shared with what reports progress.
@@ -45,6 +47,14 @@ pub struct Context<'a> {
     pub cancel: &'a Cancel,
     /// The folder the commands that work on a project, or make one, work in.
     pub cwd: std::result::Result<PathBuf, String>,
+    /// The executable of the rack that runs.
+    pub program: std::result::Result<PathBuf, String>,
+    /// Where this rack's own releases are read from; `None` for a rack built from source.
+    pub releases: Option<ReleaseSource>,
+    /// Whether stderr is a terminal: a newer release is told to a person, not to a script.
+    pub terminal: bool,
+    /// Starts `rack self check --background`, detached, writing to the log it is given.
+    pub background: &'a dyn Fn(&std::path::Path) -> std::io::Result<()>,
 }
 
 pub const EXIT_OK: i32 = 0;
@@ -58,6 +68,9 @@ const REGISTRY_KEY: Option<&str> = option_env!("RACK_REGISTRY_KEY");
 
 /// This rack's version: the CLI version of release/versions.json (build.rs).
 pub const VERSION: &str = env!("RACK_CLI_VERSION");
+
+/// The SDK this rack ships with, which rack setup installs: the SDK of release/versions.json.
+pub const SDK: &str = env!("RACK_SDK_ID");
 
 /// A parsed command line: the global flags, the command's words (its name, arguments and own
 /// flags, in order), and what follows "--".
@@ -238,40 +251,62 @@ pub fn run(ctx: &Context, args: &[String]) -> i32 {
     if inv.dashdash && command != "run" {
         return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "only rack run takes arguments after --"), USAGE);
     }
-    if project::is_project_command(&command) {
-        if inv.help {
-            ctx.out(PROJECT_USAGE);
-            return EXIT_OK;
-        }
-        return project::project_command(ctx, &inv);
+    if inv.help {
+        return help(ctx, &inv, &command);
     }
-    let help_of = |text: &str| {
-        ctx.out(text);
-        EXIT_OK
+    let check_off = match updates::check_is_off(ctx.getenv) {
+        Ok(off) => off,
+        Err(e) => return ctx.fail(inv.json, &e, ""),
     };
-    match command.as_str() {
-        "init" if inv.help => help_of(INIT_USAGE),
-        "init" => project::init_command(ctx, &inv),
-        "doctor" if inv.help => help_of(DOCTOR_USAGE),
+    let status = dispatch(ctx, &inv, &command);
+    updates::after_command(ctx, &inv, check_off);
+    status
+}
+
+/// Prints a command's help.
+fn help(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
+    ctx.out(match command {
+        c if project::is_project_command(c) => PROJECT_USAGE,
+        "init" => INIT_USAGE,
+        "doctor" => DOCTOR_USAGE,
+        "cache" => CACHE_USAGE,
+        "sdk" => SDK_USAGE,
+        "package" => PACKAGE_USAGE,
+        "search" => SEARCH_USAGE,
+        "info" => INFO_USAGE,
+        "registry" => REGISTRY_USAGE,
+        "setup" => SETUP_USAGE,
+        "self" => SELF_USAGE,
+        _ => return unknown_command(ctx, inv, command),
+    });
+    EXIT_OK
+}
+
+fn unknown_command(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
+    ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("unknown command {}", rack_publish::go_quote(command))), USAGE)
+}
+
+fn dispatch(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
+    match command {
+        c if project::is_project_command(c) => project::project_command(ctx, inv),
+        "init" => project::init_command(ctx, inv),
         "doctor" => {
             if inv.words.len() != 1 {
                 return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "doctor takes no arguments"), DOCTOR_USAGE);
             }
             match ctx.manager(inv.json) {
-                Ok(m) => doctor(ctx, &m, &inv),
+                Ok(m) => doctor(ctx, &m, inv),
                 Err(e) => ctx.fail(inv.json, &e, ""),
             }
         }
-        "cache" if inv.help => help_of(CACHE_USAGE),
-        "cache" => project::cache_command(ctx, &inv),
-        "sdk" if inv.help => help_of(SDK_USAGE),
-        "sdk" => sdk_command(ctx, &inv),
-        "package" if inv.help => help_of(PACKAGE_USAGE),
-        "package" => project::package_command(ctx, &inv),
-        "search" | "info" => discover::discover_command(ctx, &inv),
-        "registry" if inv.help => help_of(REGISTRY_USAGE),
-        "registry" => registry::registry_command(ctx, &inv),
-        _ => ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("unknown command {}", rack_publish::go_quote(&command))), USAGE),
+        "cache" => project::cache_command(ctx, inv),
+        "sdk" => sdk_command(ctx, inv),
+        "package" => project::package_command(ctx, inv),
+        "search" | "info" => discover::discover_command(ctx, inv),
+        "registry" => registry::registry_command(ctx, inv),
+        "setup" => updates::setup_command(ctx, inv),
+        "self" => updates::self_command(ctx, inv),
+        _ => unknown_command(ctx, inv, command),
     }
 }
 
@@ -375,7 +410,11 @@ fn list_text(res: &rack_sdk::ListResult, offline: bool) -> String {
 }
 
 fn doctor(ctx: &Context, m: &Manager, inv: &Invocation) -> i32 {
-    let r = m.doctor(ctx.cancel);
+    let mut r = m.doctor(ctx.cancel);
+    match updates::installation(ctx) {
+        Ok(i) => r.checks.extend(i.checks(ctx.releases.as_ref(), rack_schema::Time::now())),
+        Err(e) => r.checks.push(rack_sdk::Check { name: "setup".into(), status: rack_sdk::FAIL.into(), message: e.to_string() }),
+    }
     let failed = r.failed();
     if !inv.json {
         let mut text = String::new();

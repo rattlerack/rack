@@ -14,13 +14,14 @@ members = [
     "crates/licenses",
     "crates/publish",
     "crates/workflow",
+    "crates/release",
     "crates/cli",
     "tests/e2e",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.16.1345"
+version = "0.17.1363"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -40,10 +41,13 @@ rack-sdk = { path = "crates/sdk" }
 rack-licenses = { path = "crates/licenses" }
 rack-publish = { path = "crates/publish" }
 rack-workflow = { path = "crates/workflow" }
+rack-release = { path = "crates/release" }
 # SHA-256 of payloads, records and files.
 sha2 = "0.10"
 # Ed25519: verifying signed catalogs, and signing them (rack registry sign).
 ed25519-dalek = "2"
+# rack's own releases: signed manifests and charters verified against the roots a release bakes in.
+mg-srel = "0.9"
 # flock(2) and getuid(2) for the transaction locks and private state directories.
 libc = "0.2"
 # HTTPS fetches: ureq over rustls with ring, its TLS connections made by rack (crates/transport),

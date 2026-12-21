@@ -251,7 +251,7 @@ impl Cas {
     }
 
     fn download(&self, cancel: &Cancel, p: &Policy, url: &str, digest: &str, size: u64) -> Result<()> {
-        let ctx = Ctx { cancel, deadline: Instant::now() + p.deadline };
+        let ctx = Ctx { cancel, deadline: Instant::now() + p.deadline, fresh: false };
         let resp = p.get(&ctx, url)?;
         if let Some(n) = resp.length.filter(|n| *n != size) {
             return Err(Error::new(Code::Integrity, format!("{url} announces {n} bytes, not the {size} its record says")).with("url", url));

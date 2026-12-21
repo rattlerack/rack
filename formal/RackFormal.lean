@@ -6,3 +6,5 @@ import RackFormal.SdkStore
 import RackFormal.SdkStoreLaws
 import RackFormal.Project
 import RackFormal.ProjectLaws
+import RackFormal.SelfUpdate
+import RackFormal.SelfUpdateLaws

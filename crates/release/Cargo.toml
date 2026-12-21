@@ -1,0 +1,26 @@
+[package]
+name = "rack-release"
+description = "rack's own releases: the release line a build carries, what makes a release trusted, the daily check for a newer one, and installing, updating and removing rack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-failure.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-transport.workspace = true
+rack-bazel.workspace = true
+rack-sdk.workspace = true
+mg-srel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+mg-srel.workspace = true
+
+[dev-dependencies]
+rack-registrytest.workspace = true

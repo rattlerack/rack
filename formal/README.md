@@ -13,11 +13,14 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/SdkStoreLaws.lean` | Their laws, proved and registered as lungo claims: every step keeps the default SDK installed, no install gives an installed id another archive, a refused or failed step changes nothing, and no removal touches the default, an SDK in use, or any other SDK. |
 | `RackFormal/Project.lean` | A project's decisions of sections 7.5, 8.2 and 8.3 (F07, F09): `decideFresh`, whether a frozen operation may use the lock; `decideGenerated`, what rack lock does with the generated files; and `wanted`, minimal version selection's choice for a package, which rack checks Bazel's graph against. |
 | `RackFormal/ProjectLaws.lean` | Their laws, proved and registered as lungo claims: a lock is fresh exactly when everything it pins matches, a hand edit is reported as one, rack lock never overwrites a hand-edited file unless told to and then keeps a copy, and the version picked for a package is a requested one no smaller than any request. |
+| `RackFormal/SelfUpdate.lean` | rack's decisions about its own releases of sections 8.7 and 9 (F20): `start`, when a command starts a check for a newer rack; `tell`, when one tells what a check found; and `decideUpdate`, whether an update replaces the rack that runs. |
+| `RackFormal/SelfUpdateLaws.lean` | Their laws, proved and registered as lungo claims: a check starts, and a newer release is told, at most once a day, and only by a released rack outside CI with the check on; what is told is newer than the rack that runs; and an update installs exactly the newer releases. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step` and `usable`, `crates/publish`'s
 `step` the ledger's `apply`, `crates/sdk` the store's steps, `crates/project`
-`decideFresh` and `decideGenerated`, and `crates/registry` `wanted`. A defect is
+`decideFresh` and `decideGenerated`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
+`decideUpdate`. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
 
@@ -28,8 +31,10 @@ and on 20,000 generated cases, `crates/publish` and the model on every refusal, 
 the 500-release capacity and on 2,000 random sequences of 40 ledger events,
 `crates/sdk` and the model on 2,000 random sequences of installs, removals and
 default changes from random stores, `crates/project` and the model on every
-combination of a lock's facts and of the generated files' states, and
-`crates/registry` and the model on 3,000 random lists of requested versions.
+combination of a lock's facts and of the generated files' states,
+`crates/registry` and the model on 3,000 random lists of requested versions, and
+`crates/release` and the model under every setting on 300 random states, times and
+versions each.
 
 ## Building
 

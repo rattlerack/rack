@@ -4,7 +4,13 @@ Usage: rack [--json] [--offline] COMMAND [ARGUMENTS]
 Commands:
   init NAME --kind bin|lib [--sdk ID]
                      make a new project in the folder NAME
-  doctor             check this host, the trust state and the default SDK
+  setup              install rack and its SDK for this user, first on PATH
+  self check         look for a newer rack
+  self update        replace rack by its newest release
+  self uninstall --yes
+                     remove rack and everything it keeps
+  doctor             check this host, rack itself, the trust state and the
+                     default SDK
   sdk list           list installed SDKs and, online, the catalog's SDKs
   sdk install ID     install SDK ID from the signed catalog
   sdk default ID     make installed SDK ID the default for new projects

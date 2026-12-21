@@ -16,9 +16,11 @@ mod harness;
 pub mod https;
 mod origin;
 mod packages;
+mod releases;
 
 pub use harness::{Outcome, Test, run_tests};
 pub use origin::{HOSTS, Origin, REGISTRY_HOST};
+pub use releases::{RELEASES, ReleaseKey, ReleaseLine, stand_in};
 pub use packages::{Library, OWNER, PROOF, fixtures, package_asset_url, publish};
 
 /// The fixture registry's UUID.

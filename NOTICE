@@ -19,6 +19,16 @@ private state directories are adapted from QuickRust's src/util.rs
 github.com/machinefabric/quickrust at commit 651ee2f, licensed under the Apache
 License, Version 2.0.
 
+crates/release: the release line and its build script (build.rs, src/line.rs),
+the verification of releases (src/published.rs), the daily check (src/check.rs),
+the package marker (src/package.rs) and setup, update and removal (src/setup.rs)
+are adapted from QuickRust's build.rs, src/release.rs, src/update_check.rs,
+src/package.rs and src/setup.rs, start_background_check in
+crates/cli/src/updates.rs from its src/proc.rs (spawn_detached), and
+crates/registrytest/src/releases.rs from its tests/common/release_line.rs,
+github.com/machinefabric/quickrust at commit 651ee2f, licensed under the Apache
+License, Version 2.0.
+
 crates/schema/src/gourl.rs follows the URL parsing of Go's net/url package
 (src/net/url/url.go and gen_encoding_table.go at go1.26.12), and
 tests/model/tests/go_rand/mod.rs reproduces the PCG source, Rand.IntN and
@@ -57,7 +67,8 @@ The rack executable
 
 The rack executable (crates/cli) is rack's libraries (rack-failure,
 rack-schema, rack-project, rack-trust, rack-transport, rack-registry,
-rack-bazel, rack-sdk, rack-licenses, rack-publish, rack-workflow and rack-cli)
+rack-bazel, rack-sdk, rack-licenses, rack-publish, rack-workflow, rack-release
+and rack-cli)
 with the crates below, all linked into it statically. The released executable is
 a static one, for x86_64-unknown-linux-musl: it also holds, from the Rust
 release's files for that target, the C library musl 1.2.5 (MIT;
@@ -117,6 +128,8 @@ The crates rack's libraries use:
   litemap 0.8.3              Unicode-3.0
   log 0.4.35                 MIT OR Apache-2.0
   memchr 2.8.4               Unlicense OR MIT
+  mg-srel 0.9.20             MIT
+  minisign-verify 0.2.5      MIT
   miniz_oxide 0.9.1          MIT OR Zlib OR Apache-2.0
   once_cell 1.21.4           MIT OR Apache-2.0
   openssl-probe 0.2.2        MIT OR Apache-2.0
@@ -137,6 +150,7 @@ The crates rack's libraries use:
   stable_deref_trait 1.2.1   MIT OR Apache-2.0
   subtle 2.6.1               BSD-3-Clause
   tar 0.4.47                 MIT OR Apache-2.0
+  thiserror 1.0.69           MIT OR Apache-2.0
   tinystr 0.8.5              Unicode-3.0
   typenum 1.20.1             MIT OR Apache-2.0
   untrusted 0.9.0            ISC
@@ -162,6 +176,7 @@ Run only while compiling them (procedural macros and what they use):
   syn 2.0.119                     MIT OR Apache-2.0
   syn 3.0.10                      MIT OR Apache-2.0
   synstructure 0.14.0             MIT
+  thiserror-impl 1.0.69           MIT OR Apache-2.0
   unicode-ident 1.0.27            (MIT OR Apache-2.0) AND Unicode-3.0
   yoke-derive 0.8.4               Unicode-3.0
   zerofrom-derive 0.1.8           Unicode-3.0

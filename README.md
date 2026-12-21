@@ -45,6 +45,7 @@ home page is <https://rattlerack.com>.
 | `crates/licenses` | The texts of the licences a published library may use, and whether a LICENSE file is one of them |
 | `crates/publish` | A package's canonical archive and submission, the publication policy, the registry's ledger and catalog state, review, the checked build, publication, signed catalog snapshots and the static site |
 | `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; package prepare; and the registry build's check |
+| `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/cli` | The `rack` command: every command, its help, flags and `--json` results, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |
 | `templates/` | The project templates rack init copies |
@@ -63,7 +64,7 @@ home page is <https://rattlerack.com>.
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step` and `usable`,
 `crates/publish` its `Rack.Ledger.apply`, `crates/sdk` its `Rack.SdkStore`
 decisions, `crates/project` its `Rack.Project.decideFresh` and
-`decideGenerated`, and `crates/registry` its `Rack.Project.wanted`, definition
+`decideGenerated`, `crates/release` its `Rack.SelfUpdate` decisions, and `crates/registry` its `Rack.Project.wanted`, definition
 by definition. A defect in them is fixed in the
 model first.
 
@@ -83,7 +84,10 @@ commit raises; it is not a product version.
 The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its
 UUID) and `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
-raw 32 bytes) at build time; a build without them refuses to reach a registry. A release's
+raw 32 bytes) at build time; a build without them refuses to reach a registry. A release also
+carries its release line, from the variables `crates/release/src/line.rs` describes; a build
+without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none and never looks for a
+newer rack. A release's
 is static, linked with musl.
 
 `qrust test` runs everywhere. The tests that need more are skipped where it is missing, and say
@@ -101,7 +105,8 @@ started as the only process of a delegated cgroup scope) run when
 `RACK_TEST_SDK`, an unpacked SDK folder, too.
 
 The end-to-end gates run a `rack` that `RACK_E2E_RACK` names, built with the fixture registry's trust
-root (`crates/registrytest`). `consumer_over_https` also needs the fixture origin's names mapped to the
+root and release line (`crates/registrytest`). `consumer_over_https` and `rack_updates_itself_over_https` also
+need the fixture origin's names mapped to the
 loopback, whose port 443 the user may bind; the others also need a supported host, `RACK_E2E_ARCHIVE`, the
 SDK archive, and `XDG_RUNTIME_DIR`, for the delegated scope each rack command runs in. `measures` holds
 section 11's N03, N04 and N05 to their budgets.

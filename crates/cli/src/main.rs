@@ -1,7 +1,7 @@
 //! The rack executable. Started as the sandbox's init (section S05), it runs the init; otherwise
 //! it runs one rack invocation, cancelled by SIGINT or SIGTERM, and exits with its status.
 
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -60,6 +60,13 @@ fn main() {
     let stdout: Out = Arc::new(Mutex::new(std::io::stdout()));
     let stderr: Out = Arc::new(Mutex::new(std::io::stderr()));
     let getenv = |k: &str| std::env::var_os(k);
+    let releases = match rack_release::baked().map(rack_cli::ReleaseSource::new).transpose() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("rack: {e}");
+            std::process::exit(e.code.exit_status());
+        }
+    };
     let ctx = Context {
         stdout,
         stderr,
@@ -68,6 +75,10 @@ fn main() {
         sandbox: &rack_bazel::Sandbox::new,
         cancel: &cancel,
         cwd: std::env::current_dir().map_err(|e| e.to_string()),
+        program: std::env::current_exe().map_err(|e| e.to_string()),
+        releases,
+        terminal: std::io::stderr().is_terminal(),
+        background: &rack_cli::start_background_check,
     };
     let code = rack_cli::run(&ctx, &args[1..]);
     std::process::exit(code);

@@ -194,9 +194,10 @@ pub(crate) fn run_bounded(cmd: &mut Command, cancel: &Cancel, limit: Duration) -
 /// rack's state folders (section 7.6), each the rattlerack folder under its XDG base.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
-    /// Holds installed SDKs and their install records.
+    /// Holds the installed rack, the installed SDKs and their records.
     pub data: PathBuf,
-    /// Holds the archive cache, the accepted catalogs and the trust state.
+    /// Holds the archive cache, the accepted catalogs, the trust state and what the checks for a
+    /// newer rack found.
     pub cache: PathBuf,
     /// Holds config.json.
     pub config: PathBuf,
@@ -268,6 +269,30 @@ impl Dirs {
 
     pub fn use_lock(&self, id: &str) -> PathBuf {
         self.locks().join(format!("sdk-{id}.lock"))
+    }
+
+    /// The folder of the installed rack, which `rack setup` puts on PATH.
+    pub fn bin(&self) -> PathBuf {
+        self.data.join("bin")
+    }
+
+    /// What `rack setup` did.
+    pub fn setup_record(&self) -> PathBuf {
+        self.data.join("setup.json")
+    }
+
+    pub fn setup_lock(&self) -> PathBuf {
+        self.locks().join("setup.lock")
+    }
+
+    /// What the checks for a newer rack found.
+    pub fn update_state(&self) -> PathBuf {
+        self.cache.join("self-update.json")
+    }
+
+    /// What the last background check printed.
+    pub fn update_log(&self) -> PathBuf {
+        self.cache.join("self-update.log")
     }
 
     pub fn cas(&self) -> PathBuf {

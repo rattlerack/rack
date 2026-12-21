@@ -6,7 +6,13 @@ pub const USAGE: &str = r#"Usage: rack [--json] [--offline] COMMAND [ARGUMENTS]
 Commands:
   init NAME --kind bin|lib [--sdk ID]
                      make a new project in the folder NAME
-  doctor             check this host, the trust state and the default SDK
+  setup              install rack and its SDK for this user, first on PATH
+  self check         look for a newer rack
+  self update        replace rack by its newest release
+  self uninstall --yes
+                     remove rack and everything it keeps
+  doctor             check this host, rack itself, the trust state and the
+                     default SDK
   sdk list           list installed SDKs and, online, the catalog's SDKs
   sdk install ID     install SDK ID from the signed catalog
   sdk default ID     make installed SDK ID the default for new projects
@@ -70,9 +76,41 @@ pub const DOCTOR_USAGE: &str = r#"Usage: rack [--json] [--offline] doctor
 
 Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of
 memory, 10 GiB of disk free or held by rack, bash, coreutils, GCC,
-bubblewrap, delegated cgroups v2 and a working sandbox), the trust state and
-the default SDK. Exits with status 3 when any check fails. It installs
-nothing.
+bubblewrap, delegated cgroups v2 and a working sandbox), the trust state, the
+default SDK, and rack itself: its release line, the newest release the last
+check found, and its setup. Exits with status 3 when any check fails. It
+installs nothing.
+"#;
+
+pub const SETUP_USAGE: &str = r#"Usage: rack [--json] setup [--sdk ID|none] [--no-modify-path]
+
+Installs the rack you run for this user, and the SDK it ships with: rack goes
+to ~/.local/share/rattlerack/bin, which your shell's startup files then put
+first on PATH, and the SDK becomes the default when there is none. Run again,
+it repairs what is missing. It needs no root.
+
+  --sdk             another SDK to install, or none
+  --no-modify-path  leave the startup files alone
+
+A rack that a package manager installed is linked to, not copied: its manager
+updates and removes it.
+"#;
+
+pub const SELF_USAGE: &str = r#"Usage: rack [--json] self check
+       rack [--json] self update
+       rack [--json] self uninstall --yes
+
+  check       look for a newer release on this rack's channel
+  update      replace the installed rack by the newest release of its channel,
+              once the signatures of the registry's charter and manifest and
+              the archive's digest verify against the roots rack was built with
+  uninstall   remove rack, its SDKs, cache and settings, and the lines rack
+              setup added to your shell's startup files
+
+Once a day, after a command, rack looks for a newer release in the background
+and a later command tells you of it. It never does in CI, with --offline, or
+with RACK_SELF_UPDATE_CHECK=off. A rack built from source has no release line:
+it checks nothing and has nothing to update from.
 "#;
 
 pub const INIT_USAGE: &str = r#"Usage: rack [--json] init NAME --kind bin|lib [--sdk ID]

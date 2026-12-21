@@ -5,7 +5,7 @@
 //! or exactly with --exact. rack_e2e's documentation says what each environment variable gives:
 //!
 //! - `embeds_the_fixture_root` runs anywhere, with `RACK_E2E_RACK`;
-//! - `consumer_over_https` needs the fixture origin's names on the loopback too, and its port 443;
+//! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
 //! - the others build with the real SDK on a supported host, and are skipped elsewhere.
 
 mod consumer;
@@ -14,6 +14,7 @@ mod projects;
 mod publication;
 mod seeds;
 mod t01;
+mod updates;
 
 use rack_registrytest::{Test, run_tests};
 
@@ -22,9 +23,10 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
-    let tests: [Test; 7] = [
+    let tests: [Test; 8] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
+        ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
         ("t01_sdk_at_two_places", t01::t01_sdk_at_two_places),
         ("t03_to_t06_projects", projects::t03_to_t06_projects),
         ("t07_publication", publication::t07_publication),

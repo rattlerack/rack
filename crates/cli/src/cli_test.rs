@@ -28,12 +28,31 @@ fn refused_sandbox() -> rack_failure::Result<rack_bazel::Sandbox> {
     Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
 }
 
-/// Runs rack in-process with `environment`, in `cwd`.
+/// The rack an invocation runs: its release line, environment and terminal, and how many
+/// background checks it started.
+#[derive(Default)]
+struct Rack {
+    releases: Option<ReleaseSource>,
+    env: std::collections::BTreeMap<&'static str, OsString>,
+    terminal: bool,
+    program: PathBuf,
+    started: std::cell::Cell<usize>,
+}
+
+/// Runs rack in-process with `environment`, in `cwd`, as a build from source with no environment.
 fn invoke_in(environment: Environment, cwd: &Path, args: &[&str]) -> Ran {
+    invoke_as(&Rack::default(), environment, cwd, args)
+}
+
+fn invoke_as(rack: &Rack, environment: Environment, cwd: &Path, args: &[&str]) -> Ran {
     let stdout = Arc::new(Mutex::new(Vec::<u8>::new()));
     let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
     let cancel = Cancel::new();
-    let getenv = |_: &str| None::<OsString>;
+    let getenv = |k: &str| rack.env.get(k).cloned();
+    let background = |_: &Path| {
+        rack.started.set(rack.started.get() + 1);
+        Ok(())
+    };
     let ctx = Context {
         stdout: stdout.clone(),
         stderr: stderr.clone(),
@@ -42,6 +61,10 @@ fn invoke_in(environment: Environment, cwd: &Path, args: &[&str]) -> Ran {
         sandbox: &refused_sandbox,
         cancel: &cancel,
         cwd: Ok(cwd.to_path_buf()),
+        program: Ok(rack.program.clone()),
+        releases: rack.releases.clone(),
+        terminal: rack.terminal,
+        background: &background,
     };
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let code = run(&ctx, &args);
@@ -57,8 +80,8 @@ fn testdata() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata"))
 }
 
-// Every recorded invocation (testdata/cli: each command's help, and
-// its invalid invocations with and without --json) gives the same exit status, standard output
+// Every recorded invocation (testdata/cli: each command's help, and its invalid invocations with
+// and without --json) gives the same exit status, standard output
 // and standard error, byte for byte.
 #[test]
 fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
@@ -79,7 +102,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "build", "test", "verify", "run", "cache", "package", "search", "info", "registry",
+        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "build", "test", "verify", "run", "cache", "package", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -157,6 +180,10 @@ fn test_no_trust_root_fails_closed() {
         sandbox: &refused_sandbox,
         cancel: &cancel,
         cwd: Ok(home.path().to_path_buf()),
+        program: Err("not run".into()),
+        releases: None,
+        terminal: false,
+        background: &|_| Ok(()),
     };
     let code = run(&ctx, &["--json".into(), "sdk".into(), "install".into(), "0.1.0".into()]);
     let out = String::from_utf8(stdout.lock().unwrap().clone()).unwrap();
@@ -530,4 +557,128 @@ fn test_registry_commands_from_nothing_to_yank() {
     f.cli(2, &["--offline", "registry", "yank", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "x"]);
     f.cli(2, &["registry", "snapshot", "--repo", &repo_s, "--sequence", "9", "--out", &f.home.path().join("x").to_string_lossy()]);
     f.cli(2, &["registry", "yank", "--repo", &repo_s, "--name", "rt_hex"]);
+}
+
+/// A released rack of the fixture release line, run by the fixture's user.
+fn released(f: &Fixture) -> Rack {
+    let inputs = rack_registrytest::ReleaseLine::new().build_inputs();
+    let baked = rack_release::bake(&|name| inputs.get(name).cloned().unwrap_or_default()).unwrap().unwrap();
+    let mut source = ReleaseSource::new(rack_release::parse_baked(&baked)).unwrap();
+    source.documents.transport = Some(f.origin.server.transport());
+    source.archives.transport = Some(f.origin.server.transport());
+    let program = f.home.path().join("download/rack");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(&program, "this rack").unwrap();
+    Rack { releases: Some(source), env: [("HOME", f.home.path().join("home").into())].into(), program, ..Rack::default() }
+}
+
+/// Runs rack as the fixture's user.
+fn run_as(f: &Fixture, rack: &Rack, args: &[&str]) -> Ran {
+    invoke_as(rack, &|_, stderr, _| f.manager(stderr), f.home.path(), args)
+}
+
+// Once a day, after a command, a released rack starts a check in the background: not in CI, not
+// when it is turned off, not offline, and not a rack built from source.
+#[test]
+fn test_a_command_starts_the_daily_check_only_where_it_may() {
+    let f = Fixture::new("cli-check");
+    f.serve(&[("0.1.0", Status::Active)]);
+    let state = f.home.path().join("home/.cache/rattlerack/self-update.json");
+    let list = ["sdk", "list"];
+    for (why, variable, value) in [("CI", "CI", "true"), ("GitHub's CI", "GITHUB_ACTIONS", "true"), ("turned off", "RACK_SELF_UPDATE_CHECK", "off")] {
+        let mut rack = released(&f);
+        rack.env.insert(variable, value.into());
+        assert_eq!(run_as(&f, &rack, &list).code, 0);
+        assert!(rack.started.get() == 0 && !state.exists(), "{why}: a check started");
+    }
+    let source = Rack { releases: None, ..released(&f) };
+    assert_eq!(run_as(&f, &source, &list).code, 0);
+    let rack = released(&f);
+    for args in [&["--offline", "sdk", "list"][..], &["run"], &["self", "check", "--bogus"], &["--version"], &["sdk", "--help"]] {
+        run_as(&f, &rack, args);
+    }
+    assert!(source.started.get() == 0 && rack.started.get() == 0 && !state.exists(), "a check started where none may");
+
+    let mut bad = released(&f);
+    bad.env.insert("RACK_SELF_UPDATE_CHECK", "never".into());
+    let ran = run_as(&f, &bad, &list);
+    assert!(ran.code == 2 && ran.stderr.contains("RACK_SELF_UPDATE_CHECK is \"never\": it is on or off"), "{} {}", ran.code, ran.stderr);
+
+    // "CI=false" is no CI.
+    let mut rack = rack;
+    rack.env.insert("CI", "false".into());
+    for _ in 0..3 {
+        assert_eq!(run_as(&f, &rack, &list).code, 0);
+    }
+    assert_eq!(rack.started.get(), 1, "three commands of one day");
+}
+
+// What a check recorded, a later command in a terminal tells once, naming rack self update; its
+// result on stdout is untouched, and a script is told nothing.
+#[test]
+fn test_a_later_command_tells_a_newer_release_once() {
+    let f = Fixture::new("cli-note");
+    f.serve(&[("0.1.0", Status::Active)]);
+    rack_registrytest::ReleaseLine::new().publish(&f.origin, "999.0.0", rack_registrytest::stand_in("999.0.0"));
+    let mut rack = released(&f);
+    let note = format!("rack: rack 999.0.0 is available (this is {VERSION}): run `rack self update` to update\n");
+    let list = ["--json", "sdk", "list"];
+    rack.terminal = true;
+    assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "nothing was found yet");
+    let checked = run_as(&f, &rack, &["self", "check", "--background"]);
+    assert!(checked.code == 0 && checked.stdout.contains("rack 999.0.0 is available"), "{} {}", checked.stdout, checked.stderr);
+
+    rack.terminal = false;
+    assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "a script was told");
+    rack.terminal = true;
+    rack.env.insert("CI", "true".into());
+    assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "told in CI");
+    rack.env.remove("CI");
+    let told = run_as(&f, &rack, &list);
+    assert!(told.stderr.ends_with(&note), "{:?}", told.stderr);
+    assert!(told.stdout.matches('\n').count() == 1 && !told.stdout.contains("999"), "{:?}", told.stdout);
+    assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "told twice in one day");
+}
+
+#[test]
+fn test_setup_update_and_uninstall_commands() {
+    let f = Fixture::new("cli-setup");
+    f.serve(&[(SDK, Status::Active)]);
+    let rack = released(&f);
+    let home = f.home.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let installed = home.join(".local/share/rattlerack/bin/rack");
+    let ran = |rack: &Rack, code: i32, args: &[&str]| -> serde_json::Value {
+        let r = run_as(&f, rack, &[&["--json"], args].concat());
+        assert_eq!(r.code, code, "{args:?}: {} {}", r.stdout, r.stderr);
+        serde_json::from_str(&r.stdout).unwrap()
+    };
+    let done = ran(&rack, 0, &["setup"]);
+    assert_eq!(done["result"], serde_json::json!({ "version": VERSION, "program": installed, "manager": null, "pathEdits": done["result"]["pathEdits"], "sdk": SDK }));
+    assert_eq!(done["result"]["pathEdits"][0], home.join(".profile").to_str().unwrap());
+    assert_eq!(std::fs::read_to_string(&installed).unwrap(), "this rack");
+    assert!(f.cli(0, &["sdk", "list"]).contains("\"default\":true"), "the SDK rack ships with is not the default");
+    assert_eq!(ran(&rack, 0, &["setup", "--sdk", "none"])["result"]["sdk"], serde_json::Value::Null);
+
+    rack_registrytest::ReleaseLine::new().publish(&f.origin, "999.0.0", rack_registrytest::stand_in("999.0.0"));
+    assert_eq!(ran(&rack, 0, &["self", "check"])["result"], serde_json::json!({ "version": VERSION, "newest": "999.0.0", "update": "rack self update" }));
+    assert_eq!(ran(&rack, 0, &["self", "update"])["result"], serde_json::json!({ "from": VERSION, "to": "999.0.0" }));
+    assert_eq!(std::fs::read(&installed).unwrap(), rack_registrytest::stand_in("999.0.0"));
+
+    // A rack built from source has no release line, says so, and checks nothing.
+    let source = Rack { releases: None, ..released(&f) };
+    let before = f.origin.server.hits();
+    for sub in ["check", "update"] {
+        assert!(ran(&source, 2, &["self", sub])["error"]["message"].as_str().unwrap().contains("built from source, so it has no release line"));
+    }
+    assert_eq!(f.origin.server.hits(), before);
+    assert!(run_as(&f, &source, &["doctor"]).stdout.contains("release-line   not-applicable none: this rack was built from source"));
+    let doctor = run_as(&f, &rack, &["doctor"]).stdout;
+    assert!(doctor.contains("the nightly channel of https://registry.rattlerack.test/releases (staging; 3 release roots, 3 charter roots)") && doctor.contains("rack 999.0.0, checked 0 hours ago"), "{doctor}");
+
+    let asked = ran(&rack, 2, &["self", "uninstall"]);
+    assert!(asked["error"]["message"].as_str().unwrap().contains("rack self uninstall --yes"), "{asked}");
+    assert!(installed.is_file(), "removed without --yes");
+    ran(&rack, 0, &["self", "uninstall", "--yes"]);
+    assert!(!home.join(".local/share/rattlerack").exists() && !home.join(".cache/rattlerack").exists());
 }

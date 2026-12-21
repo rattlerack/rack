@@ -134,6 +134,9 @@ impl Cancel {
 pub(crate) struct Ctx<'a> {
     pub cancel: &'a Cancel,
     pub deadline: Instant,
+    /// Asks caches on the way for the origin's current bytes: a document and its signature are
+    /// replaced together, and a stale one beside a fresh one reads as a forgery.
+    pub fresh: bool,
 }
 
 impl Ctx<'_> {
@@ -239,8 +242,11 @@ impl Policy {
         let mut url = raw.to_string();
         let mut redirects = 0;
         loop {
-            let call = agent.get(&url).set("User-Agent", "rack").timeout(ctx.remaining()).call();
-            let resp = match call {
+            let mut request = agent.get(&url).set("User-Agent", "rack").timeout(ctx.remaining());
+            if ctx.fresh {
+                request = request.set("Cache-Control", "no-cache");
+            }
+            let resp = match request.call() {
                 Ok(resp) => resp,
                 Err(ureq::Error::Status(code, resp)) => {
                     let status = format!("{code} {}", resp.status_text());
@@ -441,9 +447,9 @@ fn parse_http_date(s: &str) -> Option<i64> {
 }
 
 /// Fetches a document of at most `limit` bytes, such as a catalog envelope, within the policy's
-/// deadline.
+/// deadline, as its origin has it now and not as a cache on the way remembers it.
 pub fn fetch_bytes(cancel: &Cancel, p: &Policy, raw: &str, limit: u64) -> Result<Vec<u8>> {
-    let ctx = Ctx { cancel, deadline: Instant::now() + p.deadline };
+    let ctx = Ctx { cancel, deadline: Instant::now() + p.deadline, fresh: true };
     let resp = p.get(&ctx, raw)?;
     if let Some(n) = resp.length.filter(|n| *n > limit) {
         return Err(Error::new(Code::Integrity, format!("{raw} is {n} bytes, more than the {limit} allowed")));

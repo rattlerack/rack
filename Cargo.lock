@@ -584,6 +584,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "mg-srel"
+version = "0.9.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc61c3cf91cf5c53d06ac0c6f0d149a8a63ea06d088da3eca77e36b1134383a2"
+dependencies = [
+ "ed25519-dalek",
+ "minisign-verify",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -696,7 +715,7 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "rack-bazel"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "flate2",
  "libc",
@@ -712,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "rack-cli"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "libc",
  "rack-bazel",
@@ -721,6 +740,7 @@ dependencies = [
  "rack-publish",
  "rack-registry",
  "rack-registrytest",
+ "rack-release",
  "rack-schema",
  "rack-sdk",
  "rack-transport",
@@ -731,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "rack-e2e"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "flate2",
  "rack-bazel",
@@ -748,31 +768,32 @@ dependencies = [
 
 [[package]]
 name = "rack-failure"
-version = "0.16.1345"
+version = "0.17.1363"
 
 [[package]]
 name = "rack-licenses"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "rack-schema",
 ]
 
 [[package]]
 name = "rack-model"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "lungo",
  "lungo-build",
  "rack-project",
  "rack-publish",
  "rack-registry",
+ "rack-release",
  "rack-sdk",
  "rack-trust",
 ]
 
 [[package]]
 name = "rack-project"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "libc",
  "rack-failure",
@@ -783,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "rack-publish"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -801,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "rack-registry"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "rack-failure",
  "rack-project",
@@ -814,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "rack-registrytest"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -825,16 +846,33 @@ dependencies = [
  "rack-trust",
  "rcgen",
  "rustls",
+ "serde_json",
  "sha2",
 ]
 
 [[package]]
+name = "rack-release"
+version = "0.17.1363"
+dependencies = [
+ "mg-srel",
+ "rack-bazel",
+ "rack-failure",
+ "rack-project",
+ "rack-registrytest",
+ "rack-schema",
+ "rack-sdk",
+ "rack-transport",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rack-schema"
-version = "0.16.1345"
+version = "0.17.1363"
 
 [[package]]
 name = "rack-sdk"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "libc",
  "rack-bazel",
@@ -849,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "rack-transport"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "flate2",
  "libc",
@@ -866,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "rack-trust"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "ed25519-dalek",
  "rack-failure",
@@ -877,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "rack-workflow"
-version = "0.16.1345"
+version = "0.17.1363"
 dependencies = [
  "rack-bazel",
  "rack-failure",
@@ -1167,6 +1205,26 @@ checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
 dependencies = [
  "filetime",
  "libc",
+]
+
+[[package]]
+name = "thiserror"
+version = "1.0.69"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "1.0.69"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

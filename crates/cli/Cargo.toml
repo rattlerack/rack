@@ -27,6 +27,7 @@ rack-bazel.workspace = true
 rack-sdk.workspace = true
 rack-publish.workspace = true
 rack-workflow.workspace = true
+rack-release.workspace = true
 libc.workspace = true
 
 [dev-dependencies]

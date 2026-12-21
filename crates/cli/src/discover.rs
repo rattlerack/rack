@@ -9,10 +9,6 @@ use crate::{Context, INFO_USAGE, Invocation, SEARCH_USAGE, split_command};
 pub(crate) fn discover_command(ctx: &Context, inv: &Invocation) -> i32 {
     let command = inv.words[0].as_str();
     let help = if command == "info" { INFO_USAGE } else { SEARCH_USAGE };
-    if inv.help {
-        ctx.out(help);
-        return crate::EXIT_OK;
-    }
     if inv.dashdash {
         return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("{command} takes no arguments after --")), help);
     }

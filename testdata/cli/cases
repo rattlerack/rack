@@ -107,3 +107,15 @@ registry unyank --repo r --id 0.1.0 --reason x
 registry yank-sdk --repo r --id 0.1.0
 registry revoke-sdk --id 0.1.0 --reason x
 registry unyank-sdk --repo r --reason x
+setup --help
+self --help
+setup now
+setup --sdk
+setup --sdk latest
+--offline setup
+--json setup --force
+self
+self upgrade
+self update now
+--offline self check
+self uninstall --force
