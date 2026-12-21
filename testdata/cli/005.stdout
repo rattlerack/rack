@@ -1,0 +1,7 @@
+Usage: rack [--json] [--offline] doctor
+
+Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of
+memory, 10 GiB of disk free or held by rack, bash, coreutils, GCC,
+bubblewrap, delegated cgroups v2 and a working sandbox), the trust state and
+the default SDK. Exits with status 3 when any check fails. It installs
+nothing.

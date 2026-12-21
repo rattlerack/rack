@@ -1,0 +1,204 @@
+//! The help texts of rack's commands.
+
+pub const USAGE: &str = r#"Usage: rack [--json] [--offline] COMMAND [ARGUMENTS]
+       rack --version | --help
+
+Commands:
+  init NAME --kind bin|lib [--sdk ID]
+                     make a new project in the folder NAME
+  doctor             check this host, the trust state and the default SDK
+  sdk list           list installed SDKs and, online, the catalog's SDKs
+  sdk install ID     install SDK ID from the signed catalog
+  sdk default ID     make installed SDK ID the default for new projects
+  sdk remove ID      remove installed SDK ID
+  sdk use ID         select installed SDK ID for the project here
+  add NAME@MINIMUM   add a direct dependency to rack.json
+  remove NAME        remove a direct dependency from rack.json
+  update NAME@MINIMUM
+                     change a direct dependency's minimum and lock
+  lock [--regenerate]
+                     resolve the graph with Bazel and write rack.lock
+  deps               show the locked graph
+  fetch              cache every locked input for offline use
+  build              build from the lock, every proof checked
+  test               run the tests from the lock, every proof checked
+  verify             check every proof again from scratch
+  run [-- ARGS...]   build the program and run it confined
+  cache prune        remove cached archives nothing needs
+  package prepare --out DIR
+                     check, build and test this library from its lock and
+                     write its candidate submission to DIR
+  search [QUERY]     search the catalog's packages by name and description
+  info NAME          show a package's release (--version V for another)
+  registry ...       the registry maintainer's commands (rack registry --help)
+
+Flags:
+  --json      print one JSON result on stdout: {"ok":true,"result":...} or
+              {"ok":false,"error":{"code","message","details"}}
+  --offline   use no network (doctor, sdk list, search, info, deps, build,
+              test, verify and run only); needs a cached, unexpired catalog
+              and the inputs
+  --version   print the rack version and exit
+  --help      print this help and exit
+
+Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache
+prerequisite, 4 network, authenticity, expiry or revocation, 5 resolution, 6
+build, test or proof, 7 I/O or concurrent operation, 8 policy, 9 internal.
+
+Rattle is experimental research software; a proof rack reports is checked by
+that research toolchain, not a production-safety guarantee.
+"#;
+
+pub const SDK_USAGE: &str = r#"Usage: rack [--json] [--offline] sdk list
+       rack [--json] sdk install ID
+       rack [--json] sdk default ID
+       rack [--json] sdk remove ID
+       rack [--json] sdk use ID
+
+  list      installed SDKs with their target, status, default flag and digest;
+            online, also the catalog's SDKs (--offline allowed)
+  install   refresh the signed catalog, fetch and verify SDK ID's archive,
+            check it and install it; an SDK installed from the same archive
+            is checked again
+  default   make installed, active SDK ID the default for new projects
+  remove    remove installed SDK ID unless it is the default or in use
+  use       select installed, active SDK ID for the project in this folder,
+            in its rack.json; its lock is then stale
+"#;
+
+pub const DOCTOR_USAGE: &str = r#"Usage: rack [--json] [--offline] doctor
+
+Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of
+memory, 10 GiB of disk free or held by rack, bash, coreutils, GCC,
+bubblewrap, delegated cgroups v2 and a working sandbox), the trust state and
+the default SDK. Exits with status 3 when any check fails. It installs
+nothing.
+"#;
+
+pub const INIT_USAGE: &str = r#"Usage: rack [--json] init NAME --kind bin|lib [--sdk ID]
+
+Makes the project NAME in a new folder NAME here: rack.json, the kind's
+template (src/main.rt for bin, src/lib.rt with LICENSE and package.json for
+lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
+.gitignore and a README. It overwrites nothing and makes no lock.
+
+  --kind   bin for a program, lib for a library
+  --sdk    the installed SDK to use; by default, the default SDK
+
+NAME is a-z, then up to 47 of a-z, 0-9 and _; a library to publish needs the
+rt_ prefix.
+"#;
+
+pub const PROJECT_USAGE: &str = r#"Usage: rack [--json] add NAME@MINIMUM
+       rack [--json] remove NAME
+       rack [--json] update NAME@MINIMUM
+       rack [--json] sdk use ID
+       rack [--json] lock [--regenerate]
+       rack [--json] [--offline] deps
+       rack [--json] fetch
+       rack [--json] [--offline] build | test | verify
+       rack [--offline] run [-- ARGUMENTS...]
+       rack [--json] cache prune
+
+Each runs in the project folder it is started in.
+
+  add       make NAME@MINIMUM a direct dependency in rack.json; the release
+            must be active and checked with the project's SDK; no resolution
+  remove    remove a direct dependency from rack.json
+  update    change a direct dependency's minimum and lock, as one transaction
+  sdk use   select installed SDK ID for the project
+  lock      resolve the graph with Bazel from the signed catalog and write
+            rack.lock and the generated MODULE.bazel and BUILD.bazel;
+            --regenerate replaces generated files edited by hand, keeping
+            a copy in .rack/reports/
+  deps      show the locked graph, each package direct or transitive
+  fetch     cache and check every locked input, for later offline use
+  build     build from the lock, every proof checked: a program to
+            .rack/out/NAME, a library to .rack/out/NAME.EXT
+  test      run the tests from the lock, every proof checked
+  verify    check every proof of the graph again from scratch, and write
+            .rack/reports/trust-report.md
+  run       build the program and run it confined with ARGUMENTS; rack exits
+            with its status, or 128 plus the signal that ended it
+  cache prune
+            remove cached archives that no operation or installed SDK needs
+
+rack never re-locks on its own: a stale lock fails with status 5.
+"#;
+
+pub const CACHE_USAGE: &str = r#"Usage: rack [--json] cache prune
+
+Removes the cached package and SDK archives that no running operation holds
+and no installed SDK came from. The catalog and trust state stay. A later
+offline build may need rack fetch again.
+"#;
+
+pub const PACKAGE_USAGE: &str = r#"Usage: rack [--json] package prepare --out DIR
+
+Run in a library project whose name is rt_ and whose lock is fresh. rack
+checks the frozen inputs as rack build does, checks the package against the
+publication policy (files, licence, rack.json and package.json, generated
+Bazel files, no foreign code), builds the library with every proof checked
+and runs its tests, then writes to DIR, which must not exist or be empty and
+must lie outside the project:
+
+  NAME-VERSION-SHA256.tar.gz   the canonical source archive
+  submission.json              what the maintainer checks the archive against
+  source/                      the exact files packed
+
+Submit source/ and submission.json through the registry's pull request; the
+archive is not committed. Nothing is uploaded. The same reviewed source
+always gives the same archive bytes and SHA-256.
+"#;
+
+pub const SEARCH_USAGE: &str = r#"Usage: rack [--json] [--offline] search [QUERY]
+
+Lists the packages of the verified catalog whose name or description contains
+QUERY, ignoring case (every package without one), each by its newest active
+release, sorted by name, at most 100. Online it refreshes the signed catalog
+first; --offline uses the cached one, which must not have expired.
+"#;
+
+pub const INFO_USAGE: &str = r#"Usage: rack [--json] [--offline] info NAME [--version VERSION]
+
+Shows a package's release from the verified catalog: its owner and publisher,
+licence, dependencies, the SDKs it was checked against with their proof
+reports, its archive's digest and its status, with every version of the
+package. Without --version it shows the newest active version; with it, that
+exact release, whatever its status.
+"#;
+
+pub const REGISTRY_USAGE: &str = r#"Usage: rack [--json] registry COMMAND OPTIONS
+
+The registry maintainer's commands. Each works on the local, reviewed registry
+repository DIR and its catalog state in release/catalog-state; none uploads,
+deploys or signs on its own.
+
+  init --repo DIR --registry-id UUID --origin URL --release-repo URL --public-key KEY
+      start the catalog state of a new registry (KEY: base64 Ed25519 public key)
+  validate --repo DIR --submission DIR
+      review a committed submission against the publication policy and ledger
+  build --repo DIR --submission DIR --sdk ID --out DIR
+      review it again, then build it with every proof checked and run its
+      tests with installed SDK ID, writing its archive, proof report, release
+      record and build evidence to OUT for upload
+  publish --repo DIR --build DIR
+      catalogue a checked build after fetching its uploaded archive and proof
+      report and comparing them byte for byte
+  add-sdk --repo DIR --record FILE
+      add an SDK release, after fetching its uploaded archive and checking it
+  snapshot --repo DIR --sequence N --out DIR
+      write the next catalog payload, OUT/payload.json, and the static site,
+      OUT/site, for signing and deployment
+  sign --payload FILE --key FILE [--previous FILE] --out FILE
+      sign a payload offline; --previous is the signed snapshot it follows
+  yank|unyank|revoke --repo DIR --name NAME --version V --reason TEXT
+      stop new resolution of a release, restore it, or block every use of it
+  yank-sdk|unyank-sdk|revoke-sdk --repo DIR --id ID --reason TEXT
+      the same for an SDK
+  owner --repo DIR --name NAME --owner LOGIN --reason TEXT
+      give a package another owner, after the transfer's own review
+
+A revoked release or SDK never changes again. Every change is a new event in
+the ledger; nothing is ever removed or replaced.
+"#;

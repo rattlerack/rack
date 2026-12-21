@@ -173,7 +173,7 @@ pub fn add_sdk(s: &mut State, record: SdkRecord, u: &Uploads, now: Time) -> Resu
     if u.scratch.as_os_str().is_empty() {
         return Err(Error::new(Code::Internal, "verifying an SDK upload needs a scratch folder"));
     }
-    let scratch = make_temp_dir(&u.scratch, "sdk-upload-")?;
+    let scratch = make_temp_dir(&u.scratch, "sdk-upload-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", u.scratch.display())))?;
     let cas = Cas::new(&scratch);
     let fetched = cas.fetch(u.cancel, &u.policy, &record.archive.url, &record.archive.sha256, record.archive.size_bytes as u64);
     let _ = rack_project::remove_tree(&scratch);
@@ -186,17 +186,17 @@ pub fn add_sdk(s: &mut State, record: SdkRecord, u: &Uploads, now: Time) -> Resu
 }
 
 /// A new folder in `parent` named with rack's temporary prefix and `stem`.
-pub(crate) fn make_temp_dir(parent: &Path, stem: &str) -> Result<PathBuf> {
+pub(crate) fn make_temp_dir(parent: &Path, stem: &str) -> std::io::Result<PathBuf> {
     for attempt in 0u32..10_000 {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) ^ (std::process::id() << 8) ^ attempt;
         let dir = parent.join(format!("{}{stem}{nonce:08x}", rack_project::TEMP_PREFIX));
         match fs::create_dir(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", parent.display()))),
+            Err(e) => return Err(e),
         }
     }
-    Err(Error::new(Code::Io, format!("cannot make a scratch folder in {}: no free name", parent.display())))
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free name"))
 }
 
 fn check_reason(reason: &str) -> Result<()> {

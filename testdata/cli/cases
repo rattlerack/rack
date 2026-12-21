@@ -1,0 +1,109 @@
+--help
+-h
+--json --help
+init --help
+doctor --help
+sdk --help
+add --help
+remove --help
+update --help
+lock --help
+deps --help
+fetch --help
+build --help
+test --help
+verify --help
+run --help
+cache --help
+package --help
+search --help
+info --help
+registry --help
+registry yank --help
+(none)
+--json
+--bogus
+--json --bogus
+-x
+--version --help
+--version doctor
+--json --version doctor
+frobnicate
+--json frobnicate
+sdk
+sdk install
+sdk install 0.1.0 0.2.0
+sdk upgrade 0.1.0
+sdk install --force 0.1.0
+doctor now
+--offline sdk install 0.1.0
+sdk remove 0.1.0 --offline
+--json --offline sdk default 0.1.0
+--json sdk
+add
+add rt_a@1.0.0 rt_b@1.0.0
+remove
+update
+deps extra
+--offline add rt_a@1.0.0
+--offline lock
+--offline fetch
+--offline update rt_a@1.0.0
+lock --force
+lock --regenerate --regenerate
+lock --regenerate=yes
+build -- x
+test now
+--json run
+run --json
+cache
+cache clean
+--offline cache prune
+cache prune extra
+sdk use
+--offline sdk use 0.1.0
+package
+package publish --out x
+package prepare
+package prepare --out
+package prepare extra --out x
+--offline package prepare --out x
+package prepare --out x --out y
+--json add
+--json package prepare
+init
+init demo
+init demo --kind
+init a b --kind bin
+--offline init demo --kind bin
+init demo --kind bin --force
+init demo --kind bin --kind lib
+init demo --kind bin -- x
+--json init demo --kind bin --kind=lib
+info
+info rt_hex --other x
+info rt_hex --version
+info rt_hex --version 1.0.0 --version 1.0.1
+info rt_hex -- x
+search a b
+--json search a b
+search --bogus
+registry
+registry frobnicate
+--offline registry yank --repo r --name rt_hex --version 1.0.0 --reason x
+registry yank --repo r --name rt_hex
+registry yank --repo r --name rt_hex --version 1.0.0 --reason x extra
+registry yank --repo r --repo s --name rt_hex --version 1.0.0 --reason x
+registry yank --repo r --name rt_hex --version 1.0.0 --reason x -- y
+registry sign --payload p --out o
+registry init --repo r
+registry build --repo r --submission s --out o
+--json registry publish --repo r
+registry snapshot --repo r --sequence 1
+registry owner --repo r --name rt_hex --owner bob
+registry add-sdk --record x
+registry validate --submission s
+registry unyank --repo r --id 0.1.0 --reason x
+registry yank-sdk --repo r --id 0.1.0
+registry revoke-sdk --id 0.1.0 --reason x
+registry unyank-sdk --repo r --reason x

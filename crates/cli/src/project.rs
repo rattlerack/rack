@@ -1,0 +1,292 @@
+//! The commands that make a project or work on the project in the current folder.
+
+use rack_failure::{Code, Error, Result};
+use rack_sdk::{Installed, Manager};
+use rack_workflow::{Env, LockOptions, PackageRef};
+
+use crate::json::J;
+use crate::{CACHE_USAGE, Context, INIT_USAGE, Invocation, PACKAGE_USAGE, PROJECT_USAGE, split_command};
+
+/// The commands that work on the project in the current folder: the arguments each takes,
+/// whether --offline is allowed, and its flags.
+fn project_spec(name: &str) -> Option<(usize, bool, &'static [&'static str])> {
+    Some(match name {
+        "add" | "remove" | "update" => (1, false, &[]),
+        "lock" => (0, false, &["--regenerate"]),
+        "deps" => (0, true, &[]),
+        "fetch" => (0, false, &[]),
+        "build" | "test" | "verify" | "run" => (0, true, &[]),
+        _ => return None,
+    })
+}
+
+pub(crate) fn is_project_command(name: &str) -> bool {
+    project_spec(name).is_some()
+}
+
+/// The CPUs this process may run on.
+fn cpus() -> i32 {
+    // SAFETY: a zeroed cpu_set_t is a valid empty set for sched_getaffinity to fill.
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0 {
+            return libc::CPU_COUNT(&set).max(1);
+        }
+    }
+    1
+}
+
+/// What the project commands run with on this host.
+pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Env<'a> {
+    Env {
+        manager: m,
+        sandbox: ctx.sandbox,
+        jobs: cpus().min(rack_bazel::BUILD_LIMITS.cpus),
+        memory_mb: 12 << 10,
+        limits: rack_bazel::BUILD_LIMITS,
+        run_limits: rack_bazel::RUN_LIMITS,
+        progress: Some(ctx.stderr.clone()),
+        lock_wait: m.lock_wait,
+        cancel: ctx.cancel,
+    }
+}
+
+pub(crate) fn stale_note(stale: bool) -> &'static str {
+    if stale { "; rack.lock is stale: run `rack lock`" } else { "" }
+}
+
+fn refs_json(ps: &[PackageRef]) -> J {
+    J::Arr(ps.iter().map(|p| J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256))])).collect())
+}
+
+/// Verifies an installed SDK for a new project: the one --sdk names, or the default.
+fn select_sdk(m: &Manager, given: Option<&String>) -> Result<Installed> {
+    let id = match given.filter(|g| !g.is_empty()) {
+        Some(id) => id.clone(),
+        None => m.default_sdk()?.ok_or_else(|| {
+            Error::new(Code::SdkMissing, "no SDK is given and none is the default: pass --sdk ID, or run `rack sdk install ID` and `rack sdk default ID`")
+        })?,
+    };
+    rack_schema::check_version_string(&id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--sdk {} is not an SDK id", rack_publish::go_quote(&id))))?;
+    m.use_sdk(&id)
+}
+
+pub(crate) fn init_command(ctx: &Context, inv: &Invocation) -> i32 {
+    let cl = match split_command(&inv.words[1..], &["--kind", "--sdk"], &[]) {
+        Ok(cl) => cl,
+        Err(e) => return ctx.fail(inv.json, &e, INIT_USAGE),
+    };
+    let kind = cl.values.get("--kind").cloned().unwrap_or_default();
+    let err = if inv.offline {
+        Some(Error::new(Code::InvalidArgument, "--offline is not allowed with init"))
+    } else if cl.args.len() != 1 {
+        Some(Error::new(Code::InvalidArgument, format!("init takes one name, got {}", cl.args.len())))
+    } else if kind.is_empty() {
+        Some(Error::new(Code::InvalidArgument, "init needs --kind bin or --kind lib"))
+    } else {
+        None
+    };
+    if let Some(e) = err {
+        return ctx.fail(inv.json, &e, INIT_USAGE);
+    }
+    let m = match ctx.manager(inv.json) {
+        Ok(m) => m,
+        Err(e) => return ctx.fail(inv.json, &e, ""),
+    };
+    let installed = match select_sdk(&m, cl.values.get("--sdk")) {
+        Ok(i) => i,
+        Err(e) => return ctx.fail(inv.json, &e, INIT_USAGE),
+    };
+    let result = ctx.cwd().and_then(|cwd| rack_project::init(&cwd, &cl.args[0], &kind, &installed.manifest));
+    let released = installed.release();
+    let res = match (result, released) {
+        (Ok(res), Ok(())) => res,
+        (Err(e), _) => return ctx.fail(inv.json, &e, INIT_USAGE),
+        (_, Err(e)) => return ctx.fail(inv.json, &e, ""),
+    };
+    let path = res.path.to_string_lossy().into_owned();
+    ctx.succeed(
+        inv.json,
+        J::obj([("path", J::str(&path)), ("name", J::str(&res.name)), ("sdk", J::str(&res.sdk))]),
+        &format!("made {kind} project {} at {path} for SDK {}\n", res.name, res.sdk),
+    )
+}
+
+pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
+    let name = inv.words[0].as_str();
+    let (nargs, offline_ok, flags) = project_spec(name).expect("a project command");
+    let cl = match split_command(&inv.words[1..], &[], flags) {
+        Ok(cl) => cl,
+        Err(e) => return ctx.fail(inv.json, &e, PROJECT_USAGE),
+    };
+    let err = if cl.args.len() != nargs {
+        Some(Error::new(Code::InvalidArgument, format!("{name} takes {nargs} argument(s), got {}", cl.args.len())))
+    } else if inv.offline && !offline_ok {
+        Some(Error::new(Code::InvalidArgument, format!("--offline is not allowed with {name}")))
+    } else if name == "run" && inv.json {
+        Some(Error::new(Code::InvalidArgument, "run takes no --json: the program owns stdout"))
+    } else {
+        None
+    };
+    if let Some(e) = err {
+        return ctx.fail(inv.json, &e, PROJECT_USAGE);
+    }
+    let m = match ctx.manager(inv.json) {
+        Ok(m) => m,
+        Err(e) => return ctx.fail(inv.json, &e, ""),
+    };
+    let e = workflow_env(ctx, &m);
+    let dir = match ctx.cwd() {
+        Ok(d) => d,
+        Err(err) => return ctx.fail(inv.json, &err, ""),
+    };
+    let outcome: Result<(J, String)> = match name {
+        "add" => rack_workflow::add(&e, &dir, &cl.args[0]).map(|r| {
+            let text = format!("rack.json requires {}@{} or later{}\n", r.name, r.minimum, stale_note(r.lock_stale));
+            (J::obj([("name", J::str(&r.name)), ("minimum", J::str(&r.minimum)), ("lockStale", J::Bool(r.lock_stale))]), text)
+        }),
+        "remove" => rack_workflow::remove(&e, &dir, &cl.args[0]).map(|r| {
+            let text = if r.removed { format!("removed {} from rack.json{}\n", r.name, stale_note(r.lock_stale)) } else { format!("{} is not a dependency of rack.json\n", r.name) };
+            (J::obj([("name", J::str(&r.name)), ("removed", J::Bool(r.removed)), ("lockStale", J::Bool(r.lock_stale))]), text)
+        }),
+        "update" | "lock" => {
+            let opts = LockOptions { regenerate: cl.set.contains("--regenerate"), update: (name == "update").then(|| cl.args[0].clone()) };
+            rack_workflow::lock(&e, &dir, &opts).map(|r| {
+                let mut text = format!("locked {} package(s) from catalog {} for SDK {} (rack.lock sha256 {})\n", r.packages.len(), r.catalog_sequence, r.sdk, r.lock_sha256);
+                for p in &r.packages {
+                    text.push_str(&format!("  {}@{}  {}\n", p.name, p.version, p.sha256));
+                }
+                let j = J::obj([("sdk", J::str(&r.sdk)), ("catalogSequence", J::Int(r.catalog_sequence)), ("packages", refs_json(&r.packages)), ("lockSha256", J::str(&r.lock_sha256))]);
+                (j, text)
+            })
+        }
+        "deps" => rack_workflow::deps(&e, &dir).map(|r| {
+            let mut text = format!("SDK {}\n", r.sdk);
+            if r.packages.is_empty() {
+                text.push_str("no package\n");
+            }
+            for p in &r.packages {
+                text.push_str(&format!("{:<10} {}@{}  {}\n", p.label, p.name, p.version, p.sha256));
+                for (d, v) in &p.dependencies {
+                    text.push_str(&format!("             requires {d}@{v}\n"));
+                }
+            }
+            let packages = J::Arr(
+                r.packages
+                    .iter()
+                    .map(|p| {
+                        J::obj([
+                            ("name", J::str(&p.name)),
+                            ("version", J::str(&p.version)),
+                            ("sha256", J::str(&p.sha256)),
+                            ("label", J::str(&p.label)),
+                            ("dependencies", J::map(&p.dependencies)),
+                        ])
+                    })
+                    .collect(),
+            );
+            (J::obj([("sdk", J::str(&r.sdk)), ("packages", packages)]), text)
+        }),
+        "fetch" => rack_workflow::fetch(&e, &dir).map(|r| {
+            let text = format!("prepared SDK {} and {} package(s) for offline use\n", r.sdk, r.packages.len());
+            (J::obj([("sdk", J::str(&r.sdk)), ("packages", refs_json(&r.packages)), ("prepared", J::Bool(r.prepared))]), text)
+        }),
+        "build" => rack_workflow::build(&e, &dir, inv.offline).map(|r| {
+            let path = r.artifact_path.to_string_lossy().into_owned();
+            let text = format!("built {} with every proof checked: {path}\n", r.target);
+            (J::obj([("target", J::str(&r.target)), ("artifactPath", J::str(&path)), ("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]), text)
+        }),
+        "test" => rack_workflow::test(&e, &dir, inv.offline)
+            .map(|r| (J::obj([("target", J::str(&r.target)), ("passed", J::Bool(r.passed))]), format!("{} passed, with every proof checked\n", r.target))),
+        "verify" => rack_workflow::verify(&e, &dir, inv.offline).map(|r| {
+            let path = r.trust_report_path.to_string_lossy().into_owned();
+            let text = format!("every proof checked from scratch with SDK {}; trust report: {path}\n", r.sdk);
+            (J::obj([("sdk", J::str(&r.sdk)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))]), text)
+        }),
+        _ => {
+            return match rack_workflow::run(&e, &dir, inv.offline, &inv.passthrough, ctx.stdout.clone(), ctx.stderr.clone()) {
+                Err(err) => ctx.fail(false, &err, PROJECT_USAGE),
+                Ok(status) => {
+                    if status != 0 {
+                        ctx.err(&format!("rack: the program exited with status {status}\n"));
+                    }
+                    status
+                }
+            };
+        }
+    };
+    match outcome {
+        Ok((j, text)) => ctx.succeed(inv.json, j, &text),
+        Err(err) => ctx.fail(inv.json, &err, PROJECT_USAGE),
+    }
+}
+
+pub(crate) fn cache_command(ctx: &Context, inv: &Invocation) -> i32 {
+    let checked = split_command(&inv.words[1..], &[], &[]).and_then(|cl| {
+        if cl.args.len() != 1 || cl.args[0] != "prune" {
+            return Err(Error::new(Code::InvalidArgument, "cache takes one subcommand, prune"));
+        }
+        if inv.offline {
+            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with cache prune"));
+        }
+        Ok(())
+    });
+    if let Err(e) = checked {
+        return ctx.fail(inv.json, &e, CACHE_USAGE);
+    }
+    let m = match ctx.manager(inv.json) {
+        Ok(m) => m,
+        Err(e) => return ctx.fail(inv.json, &e, ""),
+    };
+    match rack_workflow::cache_prune(&workflow_env(ctx, &m)) {
+        Ok(r) => ctx.succeed(
+            inv.json,
+            J::obj([("removedBytes", J::Int(r.removed_bytes as i64)), ("retainedBytes", J::Int(r.retained_bytes as i64))]),
+            &format!("removed {} bytes; the cache keeps {}\n", r.removed_bytes, r.retained_bytes),
+        ),
+        Err(e) => ctx.fail(inv.json, &e, ""),
+    }
+}
+
+pub(crate) fn package_command(ctx: &Context, inv: &Invocation) -> i32 {
+    let checked = split_command(&inv.words[1..], &["--out"], &[]).and_then(|cl| {
+        if cl.args.len() != 1 || cl.args[0] != "prepare" {
+            return Err(Error::new(Code::InvalidArgument, "package takes one subcommand, prepare"));
+        }
+        let out = cl.values.get("--out").cloned().unwrap_or_default();
+        if out.is_empty() {
+            return Err(Error::new(Code::InvalidArgument, "package prepare needs --out DIR"));
+        }
+        if inv.offline {
+            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with package prepare"));
+        }
+        Ok(out)
+    });
+    let out = match checked {
+        Ok(out) => out,
+        Err(e) => return ctx.fail(inv.json, &e, PACKAGE_USAGE),
+    };
+    let m = match ctx.manager(inv.json) {
+        Ok(m) => m,
+        Err(e) => return ctx.fail(inv.json, &e, ""),
+    };
+    let dir = match ctx.cwd() {
+        Ok(d) => d,
+        Err(e) => return ctx.fail(inv.json, &e, ""),
+    };
+    match rack_workflow::package_prepare(&workflow_env(ctx, &m), &dir, std::path::Path::new(&out)) {
+        Ok(r) => {
+            let (archive, manifest) = (r.archive_path.to_string_lossy().into_owned(), r.manifest_path.to_string_lossy().into_owned());
+            ctx.succeed(
+                inv.json,
+                J::obj([("archivePath", J::str(&archive)), ("manifestPath", J::str(&manifest)), ("sha256", J::str(&r.sha256))]),
+                &format!(
+                    "prepared {archive} (sha256 {}) and {manifest}: submit {} and source/ through the registry's pull request; the archive is not committed\n",
+                    r.sha256,
+                    rack_publish::SUBMISSION_FILE
+                ),
+            )
+        }
+        Err(e) => ctx.fail(inv.json, &e, PACKAGE_USAGE),
+    }
+}

@@ -1,0 +1,14 @@
+rack: --kind needs a value
+
+Usage: rack [--json] init NAME --kind bin|lib [--sdk ID]
+
+Makes the project NAME in a new folder NAME here: rack.json, the kind's
+template (src/main.rt for bin, src/lib.rt with LICENSE and package.json for
+lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
+.gitignore and a README. It overwrites nothing and makes no lock.
+
+  --kind   bin for a program, lib for a library
+  --sdk    the installed SDK to use; by default, the default SDK
+
+NAME is a-z, then up to 47 of a-z, 0-9 and _; a library to publish needs the
+rt_ prefix.

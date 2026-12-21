@@ -1,0 +1,49 @@
+rack: only rack run takes arguments after --
+
+Usage: rack [--json] [--offline] COMMAND [ARGUMENTS]
+       rack --version | --help
+
+Commands:
+  init NAME --kind bin|lib [--sdk ID]
+                     make a new project in the folder NAME
+  doctor             check this host, the trust state and the default SDK
+  sdk list           list installed SDKs and, online, the catalog's SDKs
+  sdk install ID     install SDK ID from the signed catalog
+  sdk default ID     make installed SDK ID the default for new projects
+  sdk remove ID      remove installed SDK ID
+  sdk use ID         select installed SDK ID for the project here
+  add NAME@MINIMUM   add a direct dependency to rack.json
+  remove NAME        remove a direct dependency from rack.json
+  update NAME@MINIMUM
+                     change a direct dependency's minimum and lock
+  lock [--regenerate]
+                     resolve the graph with Bazel and write rack.lock
+  deps               show the locked graph
+  fetch              cache every locked input for offline use
+  build              build from the lock, every proof checked
+  test               run the tests from the lock, every proof checked
+  verify             check every proof again from scratch
+  run [-- ARGS...]   build the program and run it confined
+  cache prune        remove cached archives nothing needs
+  package prepare --out DIR
+                     check, build and test this library from its lock and
+                     write its candidate submission to DIR
+  search [QUERY]     search the catalog's packages by name and description
+  info NAME          show a package's release (--version V for another)
+  registry ...       the registry maintainer's commands (rack registry --help)
+
+Flags:
+  --json      print one JSON result on stdout: {"ok":true,"result":...} or
+              {"ok":false,"error":{"code","message","details"}}
+  --offline   use no network (doctor, sdk list, search, info, deps, build,
+              test, verify and run only); needs a cached, unexpired catalog
+              and the inputs
+  --version   print the rack version and exit
+  --help      print this help and exit
+
+Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache
+prerequisite, 4 network, authenticity, expiry or revocation, 5 resolution, 6
+build, test or proof, 7 I/O or concurrent operation, 8 policy, 9 internal.
+
+Rattle is experimental research software; a proof rack reports is checked by
+that research toolchain, not a production-safety guarantee.

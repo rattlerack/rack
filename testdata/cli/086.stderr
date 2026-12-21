@@ -1,0 +1,9 @@
+rack: --version is given twice
+
+Usage: rack [--json] [--offline] info NAME [--version VERSION]
+
+Shows a package's release from the verified catalog: its owner and publisher,
+licence, dependencies, the SDKs it was checked against with their proof
+reports, its archive's digest and its status, with every version of the
+package. Without --version it shows the newest active version; with it, that
+exact release, whatever its status.

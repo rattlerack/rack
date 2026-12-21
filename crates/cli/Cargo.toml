@@ -1,0 +1,33 @@
+[package]
+name = "rack-cli"
+description = "rack, the RattleRack command: consumer and publisher commands with their help, flags, --json results and exit statuses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rack_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rack"
+path = "src/main.rs"
+
+[dependencies]
+rack-failure.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-trust.workspace = true
+rack-transport.workspace = true
+rack-registry.workspace = true
+rack-bazel.workspace = true
+rack-sdk.workspace = true
+rack-publish.workspace = true
+rack-workflow.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+rack-registrytest.workspace = true

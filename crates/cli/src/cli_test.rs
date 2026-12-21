@@ -1,0 +1,531 @@
+//! The rack command's invocations, help, --json results and exit statuses.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rack_failure::{Code, Error};
+use rack_registrytest::{Catalog, Home, ORIGIN, Origin, SyntheticSdk, record, root};
+use rack_schema::{Status, Time};
+use rack_sdk::{Dirs, Host, Manager};
+use rack_transport::Cancel;
+
+use crate::*;
+
+/// What one invocation wrote and how it ended.
+struct Ran {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+fn no_env(_: Getenv, _: &Out, _: bool) -> rack_failure::Result<Manager> {
+    Err(Error::new(Code::Internal, "this invocation reached the environment"))
+}
+
+fn refused_sandbox() -> rack_failure::Result<rack_bazel::Sandbox> {
+    Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
+}
+
+/// Runs rack in-process with `environment`, in `cwd`.
+fn invoke_in(environment: Environment, cwd: &Path, args: &[&str]) -> Ran {
+    let stdout = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let cancel = Cancel::new();
+    let getenv = |_: &str| None::<OsString>;
+    let ctx = Context {
+        stdout: stdout.clone(),
+        stderr: stderr.clone(),
+        getenv: &getenv,
+        environment,
+        sandbox: &refused_sandbox,
+        cancel: &cancel,
+        cwd: Ok(cwd.to_path_buf()),
+    };
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let code = run(&ctx, &args);
+    let text = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8(b.lock().unwrap().clone()).unwrap();
+    Ran { code, stdout: text(&stdout), stderr: text(&stderr) }
+}
+
+fn invoke(args: &[&str]) -> Ran {
+    invoke_in(&no_env, Path::new("/nonexistent"), args)
+}
+
+fn testdata() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata"))
+}
+
+// Every recorded invocation (testdata/cli: each command's help, and
+// its invalid invocations with and without --json) gives the same exit status, standard output
+// and standard error, byte for byte.
+#[test]
+fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
+    let dir = testdata().join("cli");
+    let cases = std::fs::read_to_string(dir.join("cases")).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, line) in cases.lines().enumerate() {
+        let id = format!("{:03}", i + 1);
+        let args: Vec<&str> = if line == "(none)" { vec![] } else { line.split(' ').collect() };
+        if let Some(command) = args.iter().find(|a| !a.starts_with('-')) {
+            seen.insert(command.to_string());
+        }
+        let ran = invoke(&args);
+        let want = |ext: &str| std::fs::read_to_string(dir.join(format!("{id}.{ext}"))).unwrap();
+        assert_eq!(ran.code.to_string(), want("exit").trim(), "rack {line}: exit status");
+        assert_eq!(ran.stdout, want("stdout"), "rack {line}: stdout");
+        assert_eq!(ran.stderr, want("stderr"), "rack {line}: stderr");
+    }
+    // Every command of the command reference is among them.
+    for command in [
+        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "build", "test", "verify", "run", "cache", "package", "search", "info", "registry",
+    ] {
+        assert!(seen.contains(command), "no recorded invocation of rack {command}");
+    }
+}
+
+// --version prints this rack's version, the repository's version.txt.
+#[test]
+fn test_version_prints_the_version() {
+    let stamp = std::fs::read_to_string(testdata().join("../version.txt")).unwrap();
+    let ran = invoke(&["--version"]);
+    assert!(ran.code == 0 && ran.stdout == format!("rack {}\n", stamp.trim()) && ran.stderr.is_empty(), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
+    let ran = invoke(&["--json", "--version"]);
+    assert_eq!(ran.stdout, format!("{{\"ok\":true,\"result\":{{\"version\":\"{}\"}}}}\n", stamp.trim()));
+}
+
+#[test]
+fn test_invalid_invocation_exits_two() {
+    for args in [
+        &[][..],
+        &["--bogus"],
+        &["--version", "--help"],
+        &["frobnicate"],
+        &["sdk"],
+        &["sdk", "install"],
+        &["sdk", "install", "0.1.0", "0.2.0"],
+        &["sdk", "upgrade", "0.1.0"],
+        &["doctor", "now"],
+        &["--offline", "sdk", "install", "0.1.0"],
+        &["sdk", "remove", "0.1.0", "--offline"],
+    ] {
+        let ran = invoke(args);
+        assert!(ran.code == 2 && ran.stdout.is_empty() && ran.stderr.contains("Usage: rack"), "{args:?}: {} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
+    }
+    let ran = invoke(&["--json", "--offline", "sdk", "default", "0.1.0"]);
+    assert!(ran.code == 2 && ran.stdout.starts_with("{\"error\":{\"code\":\"INVALID_ARGUMENT\""), "{:?}", ran.stdout);
+}
+
+#[test]
+fn test_help_lists_commands() {
+    for (args, want) in [
+        ("--help", "package prepare --out DIR"),
+        ("registry --help", "build --repo DIR --submission DIR --sdk ID --out DIR"),
+        ("sdk --help", "remove    remove"),
+        ("doctor --help", "delegated"),
+        ("lock --help", "--regenerate"),
+        ("cache --help", "prune"),
+        ("run --help", "128 plus the signal"),
+        ("package --help", "source/"),
+        ("info --help", "--version VERSION"),
+    ] {
+        let args: Vec<&str> = args.split(' ').collect();
+        let ran = invoke(&args);
+        assert!(ran.code == 0 && ran.stdout.contains(want), "{args:?}: {} {:?}", ran.code, ran.stdout);
+    }
+}
+
+// A build with no embedded trust root refuses to reach a registry.
+#[test]
+fn test_no_trust_root_fails_closed() {
+    if REGISTRY_ORIGIN.is_some() || REGISTRY_ID.is_some() || REGISTRY_KEY.is_some() {
+        panic!("this test build embeds a trust root; build the tests without RACK_REGISTRY_*");
+    }
+    let home = Home::new("cli-no-root");
+    let h = home.path().to_path_buf();
+    let getenv = move |k: &str| (k == "HOME").then(|| OsString::from(&h));
+    let stdout = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let cancel = Cancel::new();
+    let ctx = Context {
+        stdout: stdout.clone(),
+        stderr: Arc::new(Mutex::new(Vec::<u8>::new())),
+        getenv: &getenv,
+        environment: &system_manager,
+        sandbox: &refused_sandbox,
+        cancel: &cancel,
+        cwd: Ok(home.path().to_path_buf()),
+    };
+    let code = run(&ctx, &["--json".into(), "sdk".into(), "install".into(), "0.1.0".into()]);
+    let out = String::from_utf8(stdout.lock().unwrap().clone()).unwrap();
+    assert!(code == 4 && out.contains("\"code\":\"SIGNATURE\"") && out.contains("trust root"), "{code} {out}");
+}
+
+/// A host with the files rack reads of the machine, AVX2 among its CPU's flags, no delegated
+/// cgroup and no sandbox.
+fn fake_host(root: &Path) -> Host {
+    let write = |p: &str, content: &str| {
+        let path = root.join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n");
+    write("proc/meminfo", "MemTotal:       32809472 kB\n");
+    write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
+    let mut h = Host::system();
+    h.root = root.into();
+    h.os = "linux".into();
+    h.arch = "amd64".into();
+    h.cgroups = Box::new(|| Err(Error::new(Code::UnsupportedHost, "no delegated cgroup here")));
+    h.sandbox = Box::new(|| Err(Error::new(Code::Internal, "no sandbox here")));
+    h
+}
+
+/// A user of a fresh home whose rack reaches the fixture origin.
+struct Fixture {
+    origin: Origin,
+    home: Home,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Fixture {
+        Fixture { origin: Origin::new(), home: Home::new(name) }
+    }
+
+    /// Serves a catalog of the synthetic SDKs given, with their states.
+    fn serve(&self, sdks: &[(&str, Status)]) -> Catalog {
+        let issued = Time::now().add(-60);
+        let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], packages: vec![] };
+        for (id, status) in sdks {
+            let syn = SyntheticSdk::new(id);
+            let archive = syn.archive();
+            let r = record(&syn.manifest, &archive, *status, issued);
+            self.origin.put(&r.archive.url, archive);
+            cat.sdks.push(r);
+        }
+        self.origin.put(&format!("{ORIGIN}/catalog/latest.json"), cat.envelope());
+        cat
+    }
+
+    fn manager(&self, stderr: &Out) -> rack_failure::Result<Manager> {
+        let h = self.home.path().join("home");
+        let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h)))?;
+        let (catalog_policy, archive_policy) = self.origin.policies();
+        Ok(Manager {
+            dirs,
+            root: root(),
+            catalog_policy,
+            archive_policy,
+            host: fake_host(&self.home.path().join("host")),
+            now: None,
+            lock_wait: Duration::from_secs(5),
+            progress: Some(stderr.clone()),
+        })
+    }
+
+    /// Runs rack with --json in `cwd`, checks its exit status, and returns its envelope.
+    fn cli_in(&self, cwd: &Path, want: i32, args: &[&str]) -> String {
+        let env = |_: Getenv, stderr: &Out, _: bool| self.manager(stderr);
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let ran = invoke_in(&env, cwd, &all);
+        assert!(ran.stdout.ends_with('\n') && ran.stdout.matches('\n').count() == 1, "{args:?}: stdout is not one JSON document: {:?} ({})", ran.stdout, ran.stderr);
+        assert_eq!(ran.code, want, "{args:?}: {} {}", ran.stdout, ran.stderr);
+        ran.stdout
+    }
+
+    fn cli(&self, want: i32, args: &[&str]) -> String {
+        self.cli_in(self.home.path(), want, args)
+    }
+}
+
+#[test]
+fn test_sdk_commands_json_and_exit_statuses() {
+    let f = Fixture::new("cli-sdk");
+    f.serve(&[("0.1.0", Status::Active), ("0.2.0", Status::Yanked), ("0.3.0", Status::Revoked)]);
+    let out = f.cli(0, &["sdk", "install", "0.1.0"]);
+    assert!(out.starts_with("{\"ok\":true,\"result\":{\"id\":\"0.1.0\",\"sha256\":\"") && out.ends_with("\",\"installed\":true}}\n"), "install: {out}");
+    assert!(f.cli(5, &["sdk", "install", "0.2.0"]).contains("\"code\":\"YANKED\""));
+    assert!(f.cli(4, &["sdk", "install", "0.3.0"]).contains("\"code\":\"REVOKED\""));
+    assert!(f.cli(3, &["sdk", "install", "9.9.9"]).contains("\"code\":\"SDK_MISSING\""));
+    assert_eq!(f.cli(0, &["sdk", "default", "0.1.0"]), "{\"ok\":true,\"result\":{\"id\":\"0.1.0\"}}\n");
+    let out = f.cli(2, &["sdk", "remove", "0.1.0"]);
+    assert!(out.contains("\"code\":\"INVALID_ARGUMENT\"") && out.contains("\"sdk\":\"0.1.0\""), "remove default: {out}");
+    let out = f.cli(0, &["--offline", "sdk", "list"]);
+    assert!(out.contains("\"default\":true") && !out.contains("available"), "offline list: {out}");
+    assert_eq!(f.cli(0, &["sdk", "remove", "0.4.0"]), "{\"ok\":true,\"result\":{\"id\":\"0.4.0\",\"removed\":false}}\n");
+    // The doctor's host checks fail here (no delegated cgroup), so it exits with 3 and names
+    // each failed check.
+    let out = f.cli(3, &["doctor"]);
+    assert!(out.contains("\"code\":\"UNSUPPORTED_HOST\"") && out.contains("\"cgroups\":") && out.contains("\"sandbox\":"), "doctor: {out}");
+}
+
+// T03: rack init's JSON results and exit statuses.
+#[test]
+fn test_init_command() {
+    let f = Fixture::new("cli-init");
+    f.serve(&[("0.1.0", Status::Active), ("0.2.0", Status::Active)]);
+    let cwd = f.home.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"SDK_MISSING\""), "no SDK");
+    f.cli(0, &["sdk", "install", "0.1.0"]);
+    f.cli(0, &["sdk", "install", "0.2.0"]);
+    assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"SDK_MISSING\""), "no default SDK");
+    f.cli(0, &["sdk", "default", "0.1.0"]);
+    let out = f.cli_in(&cwd, 0, &["init", "demo", "--kind", "bin"]);
+    assert_eq!(out, format!("{{\"ok\":true,\"result\":{{\"path\":\"{}\",\"name\":\"demo\",\"sdk\":\"0.1.0\"}}}}\n", cwd.join("demo").display()));
+    let out = f.cli_in(&cwd, 0, &["init", "rt_example", "--kind=lib", "--sdk", "0.2.0"]);
+    assert!(out.contains("\"sdk\":\"0.2.0\""), "init --sdk: {out}");
+    let data = std::fs::read_to_string(cwd.join("rt_example/rack.json")).unwrap();
+    assert!(data.contains("\"kind\":\"lib\"") && data.contains("\"sdk\":\"0.2.0\""), "rack.json {data}");
+    for (code, err, args) in [
+        (2, "INVALID_ARGUMENT", &["init", "demo", "--kind", "bin"][..]),
+        (2, "INVALID_ARGUMENT", &["init", "Demo", "--kind", "bin"]),
+        (2, "INVALID_ARGUMENT", &["init", "rattle", "--kind", "lib"]),
+        (2, "INVALID_ARGUMENT", &["init", "my-app", "--kind", "bin"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "tool"]),
+        (2, "INVALID_ARGUMENT", &["init", "other"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "bin", "--kind", "lib"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "bin", "--force"]),
+        (2, "INVALID_ARGUMENT", &["init", "a", "b", "--kind", "bin"]),
+        (2, "INVALID_ARGUMENT", &["--offline", "init", "other", "--kind", "bin"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "bin", "--", "x"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "bin", "--sdk", "latest"]),
+        (3, "SDK_MISSING", &["init", "other", "--kind", "bin", "--sdk", "9.9.9"]),
+    ] {
+        let out = f.cli_in(&cwd, code, args);
+        assert!(out.contains(&format!("\"code\":\"{err}\"")), "{args:?}: {out}");
+    }
+    assert!(!cwd.join("other").exists(), "a refused init made a project");
+}
+
+// The project commands' invalid invocations exit with 2 before touching anything.
+#[test]
+fn test_project_commands_reject_invalid_invocations() {
+    for args in [
+        &["add"][..],
+        &["add", "rt_a@1.0.0", "rt_b@1.0.0"],
+        &["remove"],
+        &["update"],
+        &["deps", "extra"],
+        &["--offline", "add", "rt_a@1.0.0"],
+        &["--offline", "lock"],
+        &["--offline", "fetch"],
+        &["--offline", "update", "rt_a@1.0.0"],
+        &["lock", "--force"],
+        &["lock", "--regenerate", "--regenerate"],
+        &["build", "--", "x"],
+        &["test", "now"],
+        &["--json", "run"],
+        &["cache"],
+        &["cache", "clean"],
+        &["--offline", "cache", "prune"],
+        &["sdk", "use"],
+        &["--offline", "sdk", "use", "0.1.0"],
+        &["package"],
+        &["package", "publish", "--out", "x"],
+        &["package", "prepare"],
+        &["package", "prepare", "--out"],
+        &["package", "prepare", "extra", "--out", "x"],
+        &["--offline", "package", "prepare", "--out", "x"],
+    ] {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let ran = invoke(&all);
+        assert!(ran.code == 2 && ran.stdout.starts_with("{\"error\":{\"code\":\"INVALID_ARGUMENT\""), "{args:?}: {} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
+    }
+}
+
+// info's --version is its own, not rack's, and info refuses any other flag before it reaches the
+// catalog.
+#[test]
+fn test_info_flags() {
+    for args in [
+        &["info", "rt_hex", "--other", "x"][..],
+        &["info", "rt_hex", "--version"],
+        &["info", "rt_hex", "--version", "1.0.0", "--version", "1.0.1"],
+        &["info"],
+        &["info", "rt_hex", "--", "x"],
+        &["search", "a", "b"],
+    ] {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let ran = invoke(&all);
+        assert!(ran.code == 2 && ran.stdout.contains("\"code\":\"INVALID_ARGUMENT\""), "{args:?}: {:?}", ran.stdout);
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=rack test", "-c", "user.email=test@rattlerack.test", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+// The maintainer's commands take a registry from nothing to a published, yanked package, in the
+// order a real registry starts: the SDK is added and published in snapshot 1, installed from that
+// signed catalog, a library is reviewed, published and catalogued in snapshot 2, and yanked in
+// snapshot 3; a consumer then finds it with search and info, online and offline.
+#[test]
+fn test_registry_commands_from_nothing_to_yank() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("cli-registry");
+    let repo = f.home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let key = rack_registrytest::key();
+    let key_file = f.home.path().join("signing.key");
+    std::fs::write(&key_file, key.to_bytes()).unwrap();
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let public = rack_schema::base64::encode(&key.verifying_key().to_bytes());
+    let repo_s = repo.to_string_lossy().into_owned();
+    f.cli(0, &["registry", "init", "--repo", &repo_s, "--registry-id", rack_registrytest::REGISTRY_ID, "--origin", ORIGIN, "--release-repo", "https://github.com/rattlerack-test/registry", "--public-key", &public]);
+
+    // The SDK release, uploaded and added.
+    let syn = SyntheticSdk::new("0.1.0");
+    let archive = syn.archive();
+    let rec = record(&syn.manifest, &archive, Status::Active, Time::now().add(-3600));
+    let record_file = f.home.path().join("sdk.json");
+    std::fs::write(&record_file, rack_schema::canonical(&rec.value()).unwrap()).unwrap();
+    let record_s = record_file.to_string_lossy().into_owned();
+    assert!(f.cli(8, &["registry", "add-sdk", "--repo", &repo_s, "--record", &record_s]).contains("\"rule\":\"upload\""), "an SDK that is not uploaded");
+    f.origin.put(&rec.archive.url, archive);
+    f.cli(0, &["registry", "add-sdk", "--repo", &repo_s, "--record", &record_s]);
+
+    // deploy signs the next snapshot and serves it as the site's latest.
+    let snapshots = repo.join(rack_publish::STATE_DIR).join(rack_publish::SNAPSHOTS_DIR);
+    let mut sequence = 0;
+    let mut deploy = || {
+        sequence += 1;
+        let out = f.home.path().join(format!("snapshot-{sequence}"));
+        let seq = sequence.to_string();
+        f.cli(0, &["registry", "snapshot", "--repo", &repo_s, "--sequence", &seq, "--out", &out.to_string_lossy()]);
+        let signed = snapshots.join(format!("{seq}.json")).to_string_lossy().into_owned();
+        let payload = out.join(rack_publish::PAYLOAD_FILE).to_string_lossy().into_owned();
+        let previous = snapshots.join(format!("{}.json", sequence - 1)).to_string_lossy().into_owned();
+        let mut args = vec!["registry", "sign", "--payload", &payload, "--key", key_file.to_str().unwrap(), "--out", &signed];
+        if sequence > 1 {
+            args.extend(["--previous", &previous]);
+        }
+        f.cli(0, &args);
+        assert!(out.join(rack_publish::SITE_DIR).join("index.html").exists(), "the snapshot wrote no site");
+        f.origin.put(&format!("{ORIGIN}/catalog/latest.json"), std::fs::read(&signed).unwrap());
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", &format!("snapshot {seq}")]);
+    };
+    deploy();
+    f.cli(0, &["sdk", "install", "0.1.0"]);
+
+    // A library, prepared by its author and submitted with its review.
+    let lib = rack_registrytest::Library {
+        name: "rt_hex".into(),
+        version: "1.0.0".into(),
+        deps: Default::default(),
+        source: "#[total]\npub fn id(value: u8) -> u8 { value }\n".into(),
+        sdks: vec!["0.1.0".into()],
+        state: Status::Active,
+        reason: String::new(),
+    };
+    let tree = rack_publish::Tree::new(lib.files().unwrap().into_iter().map(|(path, e)| rack_publish::File { path, data: e.body }).collect());
+    let prepared = f.home.path().join("prepared");
+    rack_publish::prepare(&tree, &syn.manifest, &rack_project::sha256(b"lock"), &prepared).unwrap();
+    let submission = repo.join("registry/submissions/rt_hex/1.0.0");
+    std::fs::create_dir_all(&submission).unwrap();
+    std::fs::rename(prepared.join(rack_publish::SOURCE_DIR), submission.join(rack_publish::SOURCE_DIR)).unwrap();
+    std::fs::rename(prepared.join(rack_publish::SUBMISSION_FILE), submission.join(rack_publish::SUBMISSION_FILE)).unwrap();
+    let review = rack_schema::Review {
+        name: "rt_hex".into(),
+        version: "1.0.0".into(),
+        submitter: "alice".into(),
+        pull_request: "https://github.com/rattlerack-test/registry/pull/3".into(),
+        maintainer: "maintainer".into(),
+        reviewer: "reviewer".into(),
+    };
+    std::fs::write(submission.join(rack_publish::REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "submit rt_hex 1.0.0"]);
+    let sub_s = submission.to_string_lossy().into_owned();
+    assert!(f.cli(0, &["registry", "validate", "--repo", &repo_s, "--submission", &sub_s]).contains("\"change\":\"publish\""), "validate");
+
+    // rack registry build reviews the submission again, for the SDK it names, then runs the check
+    // in the sandbox, which this test's host refuses: the output folder is left with nothing in it.
+    let b = f.home.path().join("b").to_string_lossy().into_owned();
+    assert!(f.cli(8, &["registry", "build", "--repo", &repo_s, "--submission", &sub_s, "--sdk", "0.9.0", "--out", &b]).contains("\"rule\":\"sdk\""));
+    let refused = f.home.path().join("refused");
+    let refused_s = refused.to_string_lossy().into_owned();
+    assert!(f.cli(3, &["registry", "build", "--repo", &repo_s, "--submission", &sub_s, "--sdk", "0.1.0", "--out", &refused_s]).contains("\"code\":\"UNSUPPORTED_HOST\""));
+    assert_eq!(std::fs::read_dir(&refused).unwrap().count(), 0, "a build that never ran left files behind");
+    f.cli(2, &["registry", "build", "--repo", &repo_s, "--submission", &sub_s, "--out", &refused_s]);
+
+    // The checked build's output, as rack registry build writes it, uploaded.
+    let stderr: Out = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let m = f.manager(&stderr).unwrap();
+    let state = rack_publish::State::open(&repo).unwrap();
+    let inst = m.use_sdk("0.1.0").unwrap();
+    let manifest = inst.manifest.clone();
+    let sdks = move |id: &str| if id == manifest.id { Ok(manifest.clone()) } else { Err(Error::new(Code::SdkMissing, id.to_string())) };
+    let c = rack_publish::review(&state, "registry/submissions/rt_hex/1.0.0", "", &sdks, Time::now()).unwrap();
+    let report = rack_schema::ProofReport {
+        name: "rt_hex".into(),
+        version: "1.0.0".into(),
+        archive_sha256: c.record.archive.sha256.clone(),
+        source_commit: c.record.source_commit.clone(),
+        source_path: c.record.source_path.clone(),
+        sdk: rack_schema::ProofReportSdk {
+            id: "0.1.0".into(),
+            archive_sha256: rec.archive.sha256.clone(),
+            compiler_sha256: syn.manifest.compiler_sha256.clone(),
+            proof_report_sha256: syn.manifest.proof_report_sha256.clone(),
+        },
+        graph: vec![],
+        build: rack_schema::ProofReportStep { targets: vec!["//:rt_hex".into()], exit_code: 0, events_sha256: rack_project::sha256(b"b") },
+        test: rack_schema::ProofReportStep { targets: vec!["//:rt_hex_test".into()], exit_code: 0, events_sha256: rack_project::sha256(b"t") },
+        tests: [("//:rt_hex_test".to_string(), "PASSED".to_string())].into(),
+        assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
+        checked_at: Time::now(),
+    };
+    let report = rack_schema::canonical(&report.value()).unwrap();
+    let build = f.home.path().join("build");
+    std::fs::create_dir_all(&build).unwrap();
+    let built = rack_publish::write_built(&state, &c, &report, &build).unwrap();
+    inst.release().unwrap();
+    f.origin.put(&built.archive.url, c.archive.clone());
+    f.origin.put(&built.proof_report_url_by_sdk["0.1.0"], report);
+    f.cli(0, &["registry", "publish", "--repo", &repo_s, "--build", &build.to_string_lossy()]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "publish rt_hex 1.0.0"]);
+    deploy();
+
+    // A consumer finds it.
+    let out = f.cli(0, &["search", "HEX"]);
+    assert!(out.contains("\"name\":\"rt_hex\"") && out.contains("\"latest\":\"1.0.0\""), "search: {out}");
+    let out = f.cli(0, &["info", "rt_hex", "--version", "1.0.0"]);
+    assert!(out.contains("\"owner\":\"alice\"") && out.contains(&built.archive.sha256), "info: {out}");
+
+    // Yanked, it leaves search but keeps its record.
+    f.cli(0, &["registry", "yank", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "a bug in decode"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "yank"]);
+    deploy();
+    assert!(!f.cli(0, &["search"]).contains("rt_hex"), "a yanked package is listed");
+    assert!(f.cli(5, &["info", "rt_hex"]).contains("\"code\":\"RESOLUTION\""));
+    assert!(f.cli(0, &["--offline", "info", "rt_hex", "--version", "1.0.0"]).contains("\"state\":\"yanked\""));
+    let env = |_: Getenv, stderr: &Out, _: bool| f.manager(stderr);
+    let ran = invoke_in(&env, f.home.path(), &["--offline", "info", "rt_hex", "--version", "1.0.0"]);
+    assert!(ran.code == 0 && ran.stdout.contains("a bug in decode") && ran.stderr.contains("cannot learn of later yanks or revocations"), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
+
+    // Revocation is final.
+    f.cli(0, &["registry", "revoke", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "malicious"]);
+    assert!(f.cli(8, &["registry", "unyank", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "undo"]).contains("\"rule\":\"status\""));
+    // Nothing in the registry commands takes --offline, and a snapshot out of sequence is refused.
+    f.cli(2, &["--offline", "registry", "yank", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "x"]);
+    f.cli(2, &["registry", "snapshot", "--repo", &repo_s, "--sequence", "9", "--out", &f.home.path().join("x").to_string_lossy()]);
+    f.cli(2, &["registry", "yank", "--repo", &repo_s, "--name", "rt_hex"]);
+}

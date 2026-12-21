@@ -13,11 +13,12 @@ members = [
     "crates/licenses",
     "crates/publish",
     "crates/workflow",
+    "crates/cli",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.7.494"
+version = "0.8.510"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"

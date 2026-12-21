@@ -49,3 +49,16 @@ rack init rt_example --kind lib --sdk 0.1.0
 `sdk.json` is the manifest of the SDK they were made with, the synthetic SDK 0.1.0 of
 `crates/registrytest`. No lock is kept here: `crates/project/tests/fixtures.rs` builds one from the
 projects' own digests, and checks that rack accepts the project as fresh.
+
+## cli/
+
+What `rack` does for each line of `cases`: every command's help and the invalid invocations of each,
+with and without `--json`, all of which end before rack reads any state or reaches the network.
+`NNN.exit`, `NNN.stdout` and `NNN.stderr` are the exit status and output of line NNN, recorded by:
+
+```sh
+./make.sh PATH/TO/rack SCRATCH
+```
+
+`make.sh` runs each line in an empty environment (`PATH=/usr/bin:/bin` and a fresh `HOME`) from an
+empty folder. `crates/cli`'s tests require the same three for each line, byte for byte.

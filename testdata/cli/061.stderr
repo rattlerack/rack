@@ -1,0 +1,7 @@
+rack: --offline is not allowed with cache prune
+
+Usage: rack [--json] cache prune
+
+Removes the cached package and SDK archives that no running operation holds
+and no installed SDK came from. The catalog and trust state stay. A later
+offline build may need rack fetch again.

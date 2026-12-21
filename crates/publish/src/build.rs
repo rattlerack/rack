@@ -97,7 +97,16 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
 }
 
 fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<PackageRecord> {
-    let work = make_temp_dir(out, "project-")?;
+    let work = make_temp_dir(out, "project-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a project folder in {}", out.display())))?;
+    let result = check_staged(s, c, check, releases, view, &work, out, now);
+    let removed = rack_project::remove_tree(&work).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", work.display())));
+    let rec = result?;
+    removed?;
+    write_built(s, c, &rec, out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, work: &Path, out: &Path, now: Time) -> Result<Vec<u8>> {
     let dir = work.join(&c.record.name);
     stage(c, &dir)?;
     let res = check(&CheckRequest { dir, sdk: c.sdk.clone(), releases: releases.to_vec(), cas: view.to_path_buf() })?;
@@ -130,6 +139,5 @@ fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view
         let log = fs::read(path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read the build's {name}")))?;
         write_new(&evidence.join(name), &log)?;
     }
-    rack_project::remove_tree(&work).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", work.display())))?;
-    write_built(s, c, &data, out)
+    Ok(data)
 }
