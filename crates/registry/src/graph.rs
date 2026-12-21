@@ -1,0 +1,306 @@
+//! Bazel's module graph, as `bazel mod graph --output=json` writes it, and the check of the
+//! selection it holds against rack's policy.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error, Result};
+use rack_schema::LockedPackage;
+use serde_json::Value;
+
+use crate::discover::{Discovery, ROOT_REQUESTER};
+use crate::key;
+
+/// The root module's key in Bazel's graph.
+pub const ROOT_KEY: &str = "<root>";
+
+/// The bound on the graph rack reads.
+const MAX_GRAPH_BYTES: usize = 16 << 20;
+
+/// The bound on how deep the graph's modules nest.
+const MAX_GRAPH_DEPTH: usize = 1000;
+
+/// The module graph that `bazel mod graph --output=json` writes: each module's key
+/// (name@version) with the keys of the modules it depends on, cycle edges included, and each
+/// module's name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Graph {
+    /// `None` for a module that appears only unexpanded, as a reference.
+    pub edges: BTreeMap<String, Option<Vec<String>>>,
+    pub names: BTreeMap<String, String>,
+}
+
+/// One node of Bazel's JSON graph. A module is expanded once; elsewhere it appears unexpanded,
+/// as a reference. "cycles" holds the dependencies that close a cycle, which "dependencies"
+/// leaves out.
+struct Node {
+    key: String,
+    name: String,
+    unexpanded: bool,
+    children: Vec<Node>,
+}
+
+fn unparsable(msg: impl Into<String>) -> Error {
+    Error::new(Code::Resolution, format!("Bazel's module graph does not parse: {}", msg.into()))
+}
+
+/// A member of a JSON object, matched as Go's encoding/json matches a field: exactly, or else
+/// without regard to case.
+fn field<'a>(o: &'a serde_json::Map<String, Value>, name: &str) -> Option<&'a Value> {
+    o.get(name).or_else(|| o.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v))
+}
+
+fn node(v: &Value) -> Result<Node> {
+    let Value::Object(o) = v else { return Err(unparsable(format!("a module is {v}, not an object"))) };
+    let text = |name: &str| -> Result<String> {
+        match field(o, name) {
+            None | Some(Value::Null) => Ok(String::new()),
+            Some(Value::String(s)) => Ok(s.clone()),
+            Some(other) => Err(unparsable(format!("a module's {name} is {other}, not a string"))),
+        }
+    };
+    let unexpanded = match field(o, "unexpanded") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(other) => return Err(unparsable(format!("a module's unexpanded is {other}, not a Boolean"))),
+    };
+    let mut children = Vec::new();
+    for list in ["dependencies", "indirectDependencies", "cycles"] {
+        match field(o, list) {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(items)) => {
+                for item in items {
+                    children.push(node(item)?);
+                }
+            }
+            Some(other) => return Err(unparsable(format!("a module's {list} is {other}, not a list"))),
+        }
+    }
+    Ok(Node { key: text("key")?, name: text("name")?, unexpanded, children })
+}
+
+/// How deeply `data`'s arrays and objects nest, counted outside strings.
+fn nesting(data: &[u8]) -> usize {
+    let (mut depth, mut deepest, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for &b in data {
+        if in_string {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// Reads Bazel's JSON module graph.
+pub fn parse_graph(data: &[u8]) -> Result<Graph> {
+    if data.len() > MAX_GRAPH_BYTES {
+        return Err(Error::new(Code::Resolution, format!("Bazel's module graph has more than {MAX_GRAPH_BYTES} bytes")));
+    }
+    // Each module nests an object in a list: past twice the depth rack walks, the graph is too
+    // deep to read at all.
+    if nesting(data) > 2 * MAX_GRAPH_DEPTH + 2 {
+        return Err(Error::new(Code::Resolution, "Bazel's module graph is nested too deeply"));
+    }
+    let mut de = serde_json::Deserializer::from_slice(data);
+    de.disable_recursion_limit();
+    let v: Value = serde::Deserialize::deserialize(&mut de).map_err(|e| unparsable(e.to_string()))?;
+    de.end().map_err(|e| unparsable(e.to_string()))?;
+    let root = node(&v)?;
+    if root.key != ROOT_KEY {
+        return Err(Error::new(Code::Resolution, format!("Bazel's module graph starts at {:?}, not the root module", root.key)));
+    }
+    let mut g = Graph::default();
+    walk(&mut g, &root, 0)?;
+    Ok(g)
+}
+
+fn walk(g: &mut Graph, n: &Node, depth: usize) -> Result<()> {
+    if depth > MAX_GRAPH_DEPTH {
+        return Err(Error::new(Code::Resolution, "Bazel's module graph is nested too deeply"));
+    }
+    if n.key.is_empty() {
+        return Err(Error::new(Code::Resolution, "Bazel's module graph has a module with no key"));
+    }
+    if n.key != ROOT_KEY {
+        g.names.insert(n.key.clone(), n.name.clone());
+    }
+    if n.unexpanded {
+        g.edges.entry(n.key.clone()).or_insert(None);
+        return Ok(());
+    }
+    let mut children = Vec::new();
+    for c in &n.children {
+        children.push(c.key.clone());
+        walk(g, c, depth + 1)?;
+    }
+    children.sort();
+    if let Some(Some(prev)) = g.edges.get(&n.key) {
+        if *prev != children {
+            return Err(Error::new(Code::Resolution, format!("Bazel's module graph expands {} twice, differently", n.key)));
+        }
+    }
+    g.edges.insert(n.key.clone(), Some(children));
+    Ok(())
+}
+
+/// Whether a module is a registry package: its name has the rt_ prefix (D04).
+pub fn is_package(name: &str) -> bool {
+    name.starts_with("rt_")
+}
+
+/// Says whether a module other than a registry package may be in the graph: one of the SDK's
+/// bundled upstream modules, at its bundled version.
+pub type Upstream<'a> = &'a dyn Fn(&str, &str) -> bool;
+
+fn bad(msg: String) -> Error {
+    Error::new(Code::Resolution, format!("Bazel's graph violates rack's policy: {msg}"))
+}
+
+/// Go's %v of a list of strings: `[a b c]`.
+fn go_list<S: AsRef<str>>(items: &[S]) -> String {
+    format!("[{}]", items.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(" "))
+}
+
+impl Graph {
+    /// The registry packages a module depends on, by key.
+    fn package_edges(&self, k: &str) -> BTreeSet<String> {
+        let children = self.edges.get(k).and_then(|c| c.as_ref());
+        children.into_iter().flatten().filter(|c| self.names.get(*c).is_some_and(|n| is_package(n))).cloned().collect()
+    }
+}
+
+/// Validates the graph Bazel selected against the discovery it read and the signed records
+/// (section 8.3), and returns the locked packages, sorted by name. It detects a violation; it
+/// chooses nothing. Every package has one version, the largest requested (MVS); its edges are
+/// its signed record's dependencies; the packages are exactly those reachable from the
+/// manifest's dependencies, at most 256 and without a cycle; every other module is a bundled
+/// upstream module.
+pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, upstream: Upstream) -> Result<Vec<LockedPackage>> {
+    let mut selected: BTreeMap<String, String> = BTreeMap::new();
+    for (k, name) in &g.names {
+        let Some(version) = k.strip_prefix(&format!("{name}@")) else {
+            return Err(bad(format!("module {name} has key {k:?}")));
+        };
+        if !is_package(name) {
+            if !upstream(name, version) {
+                return Err(bad(format!("{k} is neither a registry package nor a module the SDK bundles")));
+            }
+            continue;
+        }
+        if let Some(other) = selected.get(name) {
+            if other != version {
+                return Err(bad(format!("it selects {name} at both {other} and {version}")));
+            }
+        }
+        selected.insert(name.clone(), version.to_string());
+    }
+    let wanted = d.wanted();
+    let root_want: BTreeSet<String> = direct.keys().map(|name| key(name, selected.get(name).map(String::as_str).unwrap_or(""))).collect();
+    let root_got = g.package_edges(ROOT_KEY);
+    if root_got != root_want {
+        return Err(bad(format!(
+            "the root's packages are {}, not rack.json's dependencies {}",
+            go_list(&root_got.iter().collect::<Vec<_>>()),
+            go_list(&root_want.iter().collect::<Vec<_>>())
+        )));
+    }
+    let mut locked = Vec::new();
+    for (name, version) in &selected {
+        let k = key(name, version);
+        let want_version = wanted.get(name).map(String::as_str).unwrap_or("");
+        if want_version != version {
+            return Err(bad(format!("it selects {k}, but the largest version requested is {want_version}")));
+        }
+        let Some(r) = d.releases.get(&k) else {
+            return Err(bad(format!("it selects {k}, which no request reached")));
+        };
+        let mut want = BTreeSet::new();
+        for dep in r.dependencies.keys() {
+            let Some(v) = selected.get(dep) else {
+                return Err(bad(format!("{k} depends on {dep}, which the graph lacks")));
+            };
+            want.insert(key(dep, v));
+        }
+        let got = g.package_edges(&k);
+        if got != want {
+            return Err(bad(format!(
+                "{k} depends on {}, but its signed record says {}",
+                go_list(&got.iter().collect::<Vec<_>>()),
+                go_list(&want.iter().collect::<Vec<_>>())
+            )));
+        }
+        locked.push(LockedPackage { name: name.clone(), version: version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
+    }
+    if locked.len() > rack_schema::MAX_LOCKED_PACKAGES {
+        return Err(Error::new(Code::Resolution, format!("the graph has {} packages, more than {}", locked.len(), rack_schema::MAX_LOCKED_PACKAGES)));
+    }
+    // Exactly the packages reachable from the root, and no cycle among them.
+    #[derive(PartialEq)]
+    enum Mark {
+        Visiting,
+        Finished,
+    }
+    fn visit(g: &Graph, k: &str, path: &mut Vec<String>, state: &mut BTreeMap<String, Mark>) -> Result<()> {
+        match state.get(k) {
+            Some(Mark::Visiting) => {
+                let cycle = path.iter().map(String::as_str).chain([k]).collect::<Vec<_>>().join(" → ");
+                return Err(Error::new(Code::Resolution, format!("the packages depend on each other in a cycle: {cycle}")).with("package", k));
+            }
+            Some(Mark::Finished) => return Ok(()),
+            None => {}
+        }
+        state.insert(k.to_string(), Mark::Visiting);
+        path.push(k.to_string());
+        for c in g.package_edges(k) {
+            visit(g, &c, path, state)?;
+        }
+        path.pop();
+        state.insert(k.to_string(), Mark::Finished);
+        Ok(())
+    }
+    let mut state = BTreeMap::new();
+    for k in &root_want {
+        visit(g, k, &mut vec![ROOT_REQUESTER.to_string()], &mut state)?;
+    }
+    if state.len() != locked.len() {
+        return Err(bad(format!("it holds {} packages, of which {} are reachable from rack.json", locked.len(), state.len())));
+    }
+    Ok(locked)
+}
+
+/// A module name or version that rack looks up on disk: `^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$`.
+fn module_word(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty() && b.len() <= 128 && (b[0].is_ascii_alphanumeric() || b[0] == b'_') && b[1..].iter().all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(c))
+}
+
+/// Allows the SDK's own module, from the generated local_path_override (Bazel's key
+/// rattle@_), and every module at a version that the SDK's bundled registry at `registry_dir`
+/// holds; nothing else.
+pub fn bundled_upstream(registry_dir: &Path, sdk_module: &str) -> impl Fn(&str, &str) -> bool + use<> {
+    let (registry_dir, sdk_module): (PathBuf, String) = (registry_dir.to_path_buf(), sdk_module.to_string());
+    move |name: &str, version: &str| {
+        if name == sdk_module {
+            return version == "_";
+        }
+        if is_package(name) || !module_word(name) || !module_word(version) || version.contains("..") {
+            return false;
+        }
+        fs::symlink_metadata(registry_dir.join("modules").join(name).join(version).join("MODULE.bazel")).is_ok_and(|info| info.is_file())
+    }
+}

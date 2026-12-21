@@ -7,11 +7,13 @@ members = [
     "crates/trust",
     "crates/transport",
     "crates/registrytest",
+    "crates/registry",
+    "crates/bazel",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.2.186"
+version = "0.3.248"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -25,6 +27,8 @@ rack-project = { path = "crates/project" }
 rack-trust = { path = "crates/trust" }
 rack-transport = { path = "crates/transport" }
 rack-registrytest = { path = "crates/registrytest" }
+rack-registry = { path = "crates/registry" }
+rack-bazel = { path = "crates/bazel" }
 # SHA-256 of payloads, records and files.
 sha2 = "0.10"
 # Ed25519 verification of signed catalogs; signing in tests only.
@@ -39,6 +43,10 @@ rustls-native-certs = "0.8"
 # Archives: gzip and tar, every member checked by rack.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+# What Bazel writes: its module graph and build events, read as Go's encoding/json reads them,
+# to any depth rack bounds itself.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["unbounded_depth"] }
 # The test origin's certificate authority and server certificate (crates/registrytest).
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
 # The Rust package lungo generates from formal/, and its runtime: the release formal/ pins.

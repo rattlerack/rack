@@ -1,0 +1,523 @@
+//! Bazel run in the sandbox, and its results read for rack: a proof that does not check fails
+//! as a proof failure, a failing test as a test failure.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use rack_failure::{Code, Error, Result};
+use rack_schema::SdkManifest;
+use rack_transport::Cancel;
+use serde::Deserialize;
+
+use crate::sandbox::{Limits, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec};
+
+/// A Bazel workspace that an installed SDK builds in a sandbox.
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    /// The installed SDK's folder on the host.
+    pub sdk: PathBuf,
+    /// Its sdk.json.
+    pub manifest: SdkManifest,
+    /// The project folder, copied into the sandbox's workspace.
+    pub input: PathBuf,
+    /// The content-addressed archive cache, bound at /cas.
+    pub cas: Option<PathBuf>,
+    /// Index registries, by folder inside the sandbox, that Bazel reads before the SDK's own.
+    pub registries: Vec<String>,
+    /// Bounds Bazel's parallel actions and the CPUs it plans for.
+    pub jobs: i32,
+    /// The memory Bazel plans for.
+    pub memory_mb: i64,
+    pub limits: Limits,
+    /// Links made in the workspace before Bazel runs ([`Spec::links`]).
+    pub links: BTreeMap<String, String>,
+}
+
+// Paths, under /scratch, of what Bazel writes besides the workspace.
+const BAZEL_ROOT: &str = "/scratch/bazel";
+const REPOSITORY_CACHE: &str = "/scratch/repository-cache";
+/// Bazel's build event protocol file, relative to /scratch.
+pub const EVENTS_LOG: &str = "events.json";
+
+/// The actions that check proofs: the rules label each "Checking the ... of" (contracts, theorem,
+/// typing, verdict) or "Checking the antt library". A build that fails in one of them failed a
+/// proof.
+pub const PROOF_MNEMONICS: [&str; 5] = ["RattleContracts", "RattleTheorem", "RattleTyping", "RattleVerdict", "AnttCheck"];
+
+/// `^(@[A-Za-z0-9_.+~-]*)?//[A-Za-z0-9_./+-]*(:[A-Za-z0-9_.+=,@~-]+)?$`.
+fn target_label(t: &str) -> bool {
+    let repo_char = |c: char| c.is_ascii_alphanumeric() || "_.+~-".contains(c);
+    let rest = match t.strip_prefix('@') {
+        Some(r) => {
+            let end = r.find("//").unwrap_or(r.len());
+            if !r[..end].chars().all(repo_char) {
+                return false;
+            }
+            &r[end..]
+        }
+        None => t,
+    };
+    let Some(rest) = rest.strip_prefix("//") else { return false };
+    let (pkg, name) = match rest.split_once(':') {
+        Some((p, n)) => (p, Some(n)),
+        None => (rest, None),
+    };
+    pkg.chars().all(|c| c.is_ascii_alphanumeric() || "_./+-".contains(c)) && name.is_none_or(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.+=,@~-".contains(c)))
+}
+
+/// Go's path.Clean has nothing to change in an absolute path exactly when it has no empty, "."
+/// or ".." segment and no trailing slash.
+fn clean_absolute(p: &str) -> bool {
+    p == "/" || (p.starts_with('/') && p[1..].split('/').all(|s| !s.is_empty() && s != "." && s != ".."))
+}
+
+impl Workspace {
+    fn validate(&self, targets: &[String]) -> Result<()> {
+        if self.sdk.as_os_str().is_empty() || self.input.as_os_str().is_empty() {
+            return Err(Error::new(Code::Internal, "a workspace needs an SDK, its manifest and an input folder"));
+        }
+        if self.jobs <= 0 || self.memory_mb <= 0 {
+            return Err(Error::new(Code::Internal, "a workspace needs positive jobs and memory"));
+        }
+        if targets.is_empty() {
+            return Err(Error::new(Code::Internal, "nothing to build"));
+        }
+        for t in targets {
+            if !target_label(t) {
+                return Err(Error::new(Code::InvalidArgument, format!("{t:?} is not a Bazel target label")));
+            }
+        }
+        for r in &self.registries {
+            if !clean_absolute(r) {
+                return Err(Error::new(Code::Internal, format!("registry {r:?} is not a clean absolute path inside the sandbox")));
+            }
+        }
+        Ok(())
+    }
+
+    fn sdk_path(&self, rel: &str) -> String {
+        format!("{SDK_PATH}/{rel}")
+    }
+
+    fn startup(&self) -> Vec<String> {
+        [
+            self.sdk_path(&self.manifest.tools.bazel),
+            "--batch".into(),
+            format!("--output_user_root={BAZEL_ROOT}"),
+            "--nosystem_rc".into(),
+            "--nohome_rc".into(),
+            "--noworkspace_rc".into(),
+            "--host_jvm_args=-XX:ParallelGCThreads=2".into(),
+            "--host_jvm_args=-XX:ConcGCThreads=1".into(),
+            "--host_jvm_args=-XX:CICompilerCount=2".into(),
+        ]
+        .into()
+    }
+
+    fn resolution(&self) -> Vec<String> {
+        let mut argv: Vec<String> = self.registries.iter().map(|r| format!("--registry=file://{r}")).collect();
+        argv.extend([
+            format!("--registry=file://{}", self.sdk_path(&self.manifest.bazel.registry)),
+            format!("--distdir={}", self.sdk_path(&self.manifest.bazel.distdir)),
+            format!("--repository_cache={REPOSITORY_CACHE}"),
+            "--lockfile_mode=update".into(),
+            "--remote_cache=".into(),
+            "--remote_executor=".into(),
+            "--bes_backend=".into(),
+        ]);
+        argv
+    }
+
+    /// The Bazel command line for a command on targets: the SDK's Bazel, in batch mode, reading
+    /// no rc file, with its output under the scratch tmpfs, the registries and archives served
+    /// from files, no remote cache, execution or event service, and the SDK's adapter flags,
+    /// which keep proofs checked.
+    pub fn argv(&self, command: &str, targets: &[String]) -> Vec<String> {
+        let jobs = self.jobs.to_string();
+        let mut argv = self.startup();
+        argv.extend([command.to_string(), "--color=no".into(), "--curses=no".into()]);
+        argv.extend(self.resolution());
+        argv.extend([
+            format!("--jobs={jobs}"),
+            // Bazel's thread pools are sized to the jobs, so that its threads fit the sandbox's
+            // pids.max (cgroup v2 counts every thread). The globbing and CPU-heavy pools have
+            // hidden flags in the pinned Bazel; without Skymeld, symlinks are planted eagerly,
+            // with no pool of threads of their own.
+            format!("--loading_phase_threads={jobs}"),
+            format!("--legacy_globbing_threads={jobs}"),
+            format!("--experimental_skyframe_cpu_heavy_skykeys_thread_pool_size={jobs}"),
+            "--noexperimental_merged_skyframe_analysis_execution".into(),
+            format!("--local_resources=cpu={jobs}"),
+            format!("--local_resources=memory={}", self.memory_mb),
+            "--incompatible_strict_action_env".into(),
+            // Each action runs in Bazel's process-wrapper sandbox, a tree of its declared
+            // inputs. Bazel's linux-sandbox would mount a sysfs, which the kernel refuses inside
+            // rack's sandbox, where no sysfs is visible; rack's sandbox is the confinement
+            // either way.
+            "--spawn_strategy=processwrapper-sandbox".into(),
+            format!("--build_event_json_file={SCRATCH_PATH}/{EVENTS_LOG}"),
+        ]);
+        argv.extend(self.manifest.bazel.build_flags.iter().cloned());
+        argv.push("--".into());
+        argv.extend(targets.iter().cloned());
+        argv
+    }
+
+    /// The command line that writes the workspace's module graph as JSON: Bazel resolves it from
+    /// the same registries, archives and adapter flags as a build, with what `bazel mod` accepts
+    /// of a build's flags.
+    pub fn mod_argv(&self) -> Vec<String> {
+        let jobs = self.jobs.to_string();
+        let mut argv = self.startup();
+        argv.extend(["mod".to_string(), "graph".into(), "--output=json".into(), "--color=no".into(), "--curses=no".into()]);
+        argv.extend(self.resolution());
+        argv.extend([format!("--loading_phase_threads={jobs}"), format!("--legacy_globbing_threads={jobs}")]);
+        argv.extend(self.manifest.bazel.build_flags.iter().cloned());
+        argv
+    }
+
+    fn spec(&self, command: Vec<String>) -> Spec {
+        Spec { sdk: Some(self.sdk.clone()), input: Some(self.input.clone()), cas: self.cas.clone(), command, limits: self.limits, links: self.links.clone(), ..Spec::default() }
+    }
+
+    fn invoke(&self, cancel: &Cancel, s: &Sandbox, command: &str, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+        if let Err(e) = self.validate(targets) {
+            return (None, Err(e));
+        }
+        let diagnostics = Arc::new(Mutex::new(Tail { max: 64 << 10, buf: Vec::new() }));
+        let mut spec = self.spec(self.argv(command, targets));
+        spec.results = results.to_vec();
+        spec.logs = vec![EVENTS_LOG.into()];
+        spec.export_dir = Some(export_dir.to_path_buf());
+        spec.stdout = Some(diagnostics.clone() as Sink);
+        spec.stderr = Some(diagnostics.clone() as Sink);
+        let res = match s.run(cancel, &spec) {
+            Ok(r) => r,
+            Err(e) => return (None, Err(e)),
+        };
+        let diag = diagnostics.lock().unwrap().text();
+        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, export_dir: Some(export_dir.to_path_buf()) };
+        if let Some(why) = o.result.ended() {
+            let e = Error::new(Code::BuildFailed, format!("bazel {command} was ended: {why}")).with("diagnostics", last_lines(&o.diagnostics, 20));
+            return (Some(o), Err(e));
+        }
+        let events = match read_events(&export_dir.join("logs").join(EVENTS_LOG)) {
+            Ok(ev) => ev,
+            Err(e) => return (Some(o), Err(e)),
+        };
+        o.failed_actions = events.failed.clone();
+        o.tests = events.tests.clone();
+        let verdict = o.classify(command, targets, &events);
+        (Some(o), verdict)
+    }
+}
+
+/// A Bazel command's result: how the sandbox ended, the actions and tests that failed, and the
+/// end of its diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub result: RunResult,
+    pub failed_actions: Vec<FailedAction>,
+    pub tests: BTreeMap<String, String>,
+    pub diagnostics: String,
+    /// Holds the exported results/ and logs/.
+    pub export_dir: Option<PathBuf>,
+}
+
+/// An action that the build event protocol reports failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedAction {
+    pub label: String,
+    pub mnemonic: String,
+}
+
+impl std::fmt::Display for FailedAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.label, self.mnemonic)
+    }
+}
+
+/// Builds targets, checking every proof, and exports the results given (paths under /scratch)
+/// to `export_dir`. It fails with PROOF_FAILED when a proof does not check, BUILD_FAILED for any
+/// other failure. The outcome is given whenever the sandbox ran, with or without the failure.
+pub fn build(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    w.invoke(cancel, s, "build", targets, results, export_dir)
+}
+
+/// Runs test targets with proofs checked: rattle_test's harness on the crate's tests. It fails
+/// with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
+/// tests did not all run and pass, and BUILD_FAILED for any other failure.
+pub fn test(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    w.invoke(cancel, s, "test", targets, &[], export_dir)
+}
+
+impl Outcome {
+    fn classify(&self, command: &str, targets: &[String], e: &Events) -> Result<()> {
+        let res = &self.result;
+        let detail = |err: Error| err.with("exitCode", res.exit_code.to_string()).with("diagnostics", last_lines(&self.diagnostics, 20));
+        let proofs: Vec<String> = self.failed_actions.iter().filter(|a| PROOF_MNEMONICS.contains(&a.mnemonic.as_str())).map(|a| a.to_string()).collect();
+        if !proofs.is_empty() {
+            return Err(detail(Error::new(Code::ProofFailed, format!("a proof does not check: {}", proofs.join(", ")))));
+        }
+        if res.oom_kills > 0 {
+            return Err(detail(Error::new(Code::BuildFailed, format!("bazel {command} ran out of its memory limit"))));
+        }
+        if res.exit_code != 0 {
+            if command == "test" && res.exit_code == 3 {
+                return Err(detail(Error::new(Code::TestFailed, format!("tests failed: {}", failed_tests(&self.tests)))));
+            }
+            if command == "test" && res.exit_code == 4 {
+                return Err(detail(Error::new(Code::TestFailed, "no tests ran")));
+            }
+            let actions: Vec<String> = self.failed_actions.iter().map(|a| a.to_string()).collect();
+            if !actions.is_empty() {
+                return Err(detail(Error::new(Code::BuildFailed, format!("bazel {command} failed in {}", actions.join(", ")))));
+            }
+            return Err(detail(Error::new(Code::BuildFailed, format!("bazel {command} failed with status {}", res.exit_code))));
+        }
+        if !e.finished {
+            return Err(detail(Error::new(Code::BuildFailed, format!("bazel {command} exited without finishing its build events"))));
+        }
+        if command == "test" {
+            for t in targets {
+                let status = self.tests.get(t).map(String::as_str).unwrap_or("");
+                if status != "PASSED" {
+                    let status = if status.is_empty() { "did not run".to_string() } else { status.to_lowercase() };
+                    return Err(detail(Error::new(Code::TestFailed, format!("test {t} {status}"))));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn failed_tests(tests: &BTreeMap<String, String>) -> String {
+    let failed: Vec<String> = tests.iter().filter(|(_, s)| *s != "PASSED").map(|(l, s)| format!("{l} {}", s.to_lowercase())).collect();
+    if failed.is_empty() { "no test reported its status".into() } else { failed.join(", ") }
+}
+
+/// What rack reads from the build event protocol.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Events {
+    pub failed: Vec<FailedAction>,
+    pub tests: BTreeMap<String, String>,
+    pub finished: bool,
+}
+
+/// The bound on the event file rack reads.
+const MAX_EVENTS_BYTES: u64 = 256 << 20;
+
+#[derive(Deserialize, Default)]
+struct RawAction {
+    #[serde(default)]
+    success: bool,
+    #[serde(default)]
+    label: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize, Default)]
+struct RawLabel {
+    #[serde(default)]
+    label: String,
+}
+
+#[derive(Deserialize, Default)]
+struct RawId {
+    #[serde(default, rename = "testSummary")]
+    test_summary: Option<RawLabel>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawSummary {
+    #[serde(default, rename = "overallStatus")]
+    overall_status: String,
+}
+
+#[derive(Deserialize, Default)]
+struct RawEvent {
+    #[serde(default)]
+    action: Option<RawAction>,
+    #[serde(default)]
+    id: RawId,
+    #[serde(default, rename = "testSummary")]
+    test_summary: Option<RawSummary>,
+    #[serde(default)]
+    finished: Option<serde_json::Value>,
+}
+
+/// Reads Bazel's JSON build events: every failed action with its label and mnemonic, each test
+/// target's overall status, and whether the build finished. A missing file means Bazel did not
+/// start a build.
+pub(crate) fn read_events(file: &Path) -> Result<Events> {
+    let mut e = Events::default();
+    let f = match File::open(file) {
+        Ok(f) => f,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(e),
+        Err(err) => return Err(Error::wrap(Code::Io, err, "cannot read Bazel's build events")),
+    };
+    let mut r = BufReader::new(f.take(MAX_EVENTS_BYTES));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = r.read_until(b'\n', &mut line).map_err(|err| Error::wrap(Code::Io, err, "cannot read Bazel's build events"))?;
+        if n == 0 {
+            return Ok(e);
+        }
+        let ev: RawEvent = serde_json::from_slice(&line).map_err(|err| Error::wrap(Code::BuildFailed, err, "Bazel's build events do not parse"))?;
+        if let Some(a) = ev.action.filter(|a| !a.success) {
+            e.failed.push(FailedAction { label: main_label(&a.label), mnemonic: a.kind });
+        }
+        if let (Some(id), Some(summary)) = (ev.id.test_summary, ev.test_summary) {
+            e.tests.insert(main_label(&id.label), summary.overall_status);
+        }
+        if ev.finished.is_some_and(|f| !f.is_null()) {
+            e.finished = true;
+        }
+    }
+}
+
+/// Writes a label of the main repository as rack names it: Bazel may spell //pkg:name as
+/// @@//pkg:name or @//pkg:name.
+pub(crate) fn main_label(label: &str) -> String {
+    for prefix in ["@@//", "@//"] {
+        if let Some(rest) = label.strip_prefix(prefix) {
+            return format!("//{rest}");
+        }
+    }
+    label.to_string()
+}
+
+pub(crate) fn last_lines(s: &str, n: usize) -> String {
+    let lines: Vec<&str> = s.trim_end_matches('\n').split('\n').collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Keeps the last bytes written to it, for bounded diagnostics.
+struct Tail {
+    max: usize,
+    buf: Vec<u8>,
+}
+
+impl Tail {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.buf).into_owned()
+    }
+}
+
+impl Write for Tail {
+    fn write(&mut self, p: &[u8]) -> io::Result<usize> {
+        self.buf.extend_from_slice(p);
+        if self.buf.len() > self.max {
+            let extra = self.buf.len() - self.max;
+            self.buf.drain(..extra);
+        }
+        Ok(p.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Keeps up to `max` bytes and notes whether more came.
+struct Capped {
+    max: usize,
+    buf: Vec<u8>,
+    over: bool,
+}
+
+impl Write for Capped {
+    fn write(&mut self, p: &[u8]) -> io::Result<usize> {
+        let room = self.max.saturating_sub(self.buf.len());
+        if p.len() > room {
+            self.buf.extend_from_slice(&p[..room]);
+            self.over = true;
+        } else {
+            self.buf.extend_from_slice(p);
+        }
+        Ok(p.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The bound on the module graph Bazel may write.
+const MAX_GRAPH_BYTES: usize = 16 << 20;
+
+/// Resolves the workspace's module graph in the sandbox, without fetching any module's source,
+/// and returns Bazel's JSON graph. It fails with RESOLUTION when Bazel cannot resolve the graph.
+pub fn mod_graph(cancel: &Cancel, s: &Sandbox, w: &Workspace) -> (Option<Outcome>, Result<Vec<u8>>) {
+    if let Err(e) = w.validate(&["//...".to_string()]) {
+        return (None, Err(e));
+    }
+    let diagnostics = Arc::new(Mutex::new(Tail { max: 64 << 10, buf: Vec::new() }));
+    let graph = Arc::new(Mutex::new(Capped { max: MAX_GRAPH_BYTES, buf: Vec::new(), over: false }));
+    let mut spec = w.spec(w.mod_argv());
+    spec.stdout = Some(graph.clone() as Sink);
+    spec.stderr = Some(diagnostics.clone() as Sink);
+    let res = match s.run(cancel, &spec) {
+        Ok(r) => r,
+        Err(e) => return (None, Err(e)),
+    };
+    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), export_dir: None };
+    if let Some(why) = o.result.ended() {
+        let e = Error::new(Code::Resolution, format!("bazel mod graph was ended: {why}")).with("diagnostics", last_lines(&o.diagnostics, 20));
+        return (Some(o), Err(e));
+    }
+    let g = graph.lock().unwrap();
+    if o.result.exit_code != 0 || g.over {
+        let e = Error::new(Code::Resolution, format!("Bazel could not resolve the module graph (status {})", o.result.exit_code)).with("diagnostics", last_lines(&o.diagnostics, 20));
+        return (Some(o), Err(e));
+    }
+    let data = g.buf.clone();
+    (Some(o), Ok(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_labels() {
+        for t in ["//bounds", "//app", "//:abuse", "//bounds:bounds_test", "@rattle//library/std", "//..."] {
+            assert!(target_label(t), "{t}");
+        }
+        for t in ["bounds", "//a b", "//a:", "@r b//x", ":x", "//a:b:c", "@@//x:y"] {
+            assert!(!target_label(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn events_name_failed_actions_tests_and_the_end() {
+        let dir = std::env::temp_dir().join(format!("rack-bazel-events-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("events.json");
+        std::fs::write(
+            &file,
+            concat!(
+                r#"{"id":{"actionCompleted":{}},"action":{"success":false,"label":"@@//bounds:bounds","type":"RattleTheorem"}}"#,
+                "\n",
+                r#"{"id":{"testSummary":{"label":"@//bounds:bounds_test"}},"testSummary":{"overallStatus":"FAILED"}}"#,
+                "\n",
+                r#"{"id":{"buildFinished":{}},"finished":{"exitCode":{}}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let e = read_events(&file).unwrap();
+        assert_eq!(e.failed, vec![FailedAction { label: "//bounds:bounds".into(), mnemonic: "RattleTheorem".into() }]);
+        assert_eq!(e.tests, BTreeMap::from([("//bounds:bounds_test".to_string(), "FAILED".to_string())]));
+        assert!(e.finished);
+        assert_eq!(read_events(&dir.join("missing.json")).unwrap(), Events::default(), "a missing file means no build started");
+        std::fs::write(&file, "{not json\n").unwrap();
+        assert_eq!(read_events(&file).unwrap_err().code, Code::BuildFailed);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

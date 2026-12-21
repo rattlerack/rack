@@ -1,0 +1,15 @@
+# Copyright 2026 RattleRack contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "bounds",
+    visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "bounds_test",
+    size = "small",
+    crate = ":bounds",
+)

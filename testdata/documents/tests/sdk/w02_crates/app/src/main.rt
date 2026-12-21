@@ -1,0 +1,11 @@
+// Copyright 2026 RattleRack contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Exits with 100: 200 clamped to the range from 10 to 100. The program's verdict proves that status.
+
+#[total]
+fn main() -> u8
+    ensures { result ≡ 100 }
+{
+    bounds::clamp(200, 10, 100)
+}

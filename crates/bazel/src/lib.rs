@@ -1,0 +1,23 @@
+//! rack's Bazel (specification S05, F17): Bazel, and anything else rack builds or runs, run in a
+//! confined sandbox, bubblewrap with user, mount, PID, IPC, UTS, cgroup and network namespaces,
+//! a per-operation delegated cgroup v2 with memory, process and CPU limits, a bounded tmpfs for
+//! every writable path, no inherited environment, home, secrets or host sockets, and a watchdog
+//! that ends the sandbox's every process. It also adapts Bazel's results for rack: a proof that
+//! does not check fails as a proof failure.
+
+mod bazel;
+mod cgroup;
+mod init;
+mod probe;
+mod sandbox;
+mod seccomp;
+
+pub use bazel::{EVENTS_LOG, FailedAction, Outcome, PROOF_MNEMONICS, Workspace, build, mod_graph, test};
+pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, prepare};
+pub use init::{Facts, init, init_with};
+pub use probe::PROBE_LIMITS;
+pub use sandbox::{
+    BUILD_LIMITS, CAS_PATH, HOME_PATH, INIT_COMMAND, INPUT_PATH, Limits, RUN_LIMITS, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec, TEMP_PATH, WORKSPACE_PATH, find_bwrap,
+    look_path,
+};
+pub use seccomp::user_namespace_filter;

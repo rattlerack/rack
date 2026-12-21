@@ -14,6 +14,11 @@ JSON or, with its newline, a file of it. `sdk-0.1.0-record.json` is an SDK's cat
 `altered-snapshot.json` is a signed catalog whose payload was altered after it was signed: its signature
 does not hold, and it is kept as that refusal's case.
 
+## graphs/
+
+The module graphs the SDK's Bazel 9.3.1 wrote for the fixture projects: diamond asks for rt_left and
+rt_right, cycle for rt_cycle_a, and major for rt_left and rt_major.
+
 ## release/
 
 The SDK record of a release candidate, and the trust root of the registry it was made for,
