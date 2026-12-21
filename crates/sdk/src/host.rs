@@ -34,6 +34,9 @@ pub const MIN_FREE_BYTES: u64 = HOST_FREE_GIB << 30;
 /// Finds a program.
 pub type LookPath = Box<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
+/// Measures the free space for this user on the file system that holds a folder.
+pub type FreeBytes = Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
+
 /// What rack knows of the machine it runs on. Its files are read under `root`, which is "/"
 /// except in tests.
 pub struct Host {
@@ -49,7 +52,7 @@ pub struct Host {
     /// The limits the doctor's probe establishes.
     pub probe_limits: Limits,
     /// The free space for this user on the file system that holds a folder.
-    pub free_bytes: Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>,
+    pub free_bytes: FreeBytes,
 }
 
 /// Go's name of an architecture.
@@ -104,14 +107,13 @@ impl Host {
         }
         let data = fs::read_to_string(self.file("proc/cpuinfo")).map_err(|e| Error::wrap(Code::UnsupportedHost, e, "cannot read /proc/cpuinfo").with("check", "cpu"))?;
         for line in data.split('\n') {
-            if let Some((k, v)) = line.split_once(':') {
-                if k.trim() == "flags" {
+            if let Some((k, v)) = line.split_once(':')
+                && k.trim() == "flags" {
                     if v.split_whitespace().any(|f| f == "avx2") {
                         return Ok(());
                     }
                     break;
                 }
-            }
         }
         Err(Error::new(Code::UnsupportedHost, "this CPU lacks AVX2; the SDK's target is linux-x86_64-avx2").with("check", "cpu"))
     }

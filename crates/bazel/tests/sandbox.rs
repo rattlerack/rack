@@ -27,7 +27,8 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(init(&args[2..]));
     }
-    let tests: Vec<(&str, fn() -> Outcome)> = vec![
+    type Test = (&'static str, fn() -> Outcome);
+    let tests: Vec<Test> = vec![
         ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
         ("unsupported_host_fails_closed", unsupported_host_fails_closed),
         ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -299,7 +300,8 @@ fn watchdog_ends_timed_out_and_cancelled_runs() -> Outcome {
 fn limits_hold() -> Outcome {
     let s = supported_host()?;
     type Check = fn(&RunResult, &str, &str) -> Option<&'static str>;
-    let cases: [(&str, fn(&mut Limits), &str, Check); 5] = [
+    type Case = (&'static str, fn(&mut Limits), &'static str, Check);
+    let cases: [Case; 5] = [
         (
             "memory",
             |l| {

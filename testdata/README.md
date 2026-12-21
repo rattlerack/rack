@@ -36,3 +36,16 @@ The test holds each to its SHA-256. An envelope is what this writes:
 rack registry sign --payload 1.payload.json --key seed --out 1.json
 rack registry sign --payload 2.payload.json --key seed --previous 1.json --out 2.json
 ```
+
+## init/
+
+`demo/` and `rt_example/` are the projects `rack init` makes with SDK 0.1.0:
+
+```sh
+rack init demo --kind bin --sdk 0.1.0
+rack init rt_example --kind lib --sdk 0.1.0
+```
+
+`sdk.json` is the manifest of the SDK they were made with, the synthetic SDK 0.1.0 of
+`crates/registrytest`. No lock is kept here: `crates/project/tests/fixtures.rs` builds one from the
+projects' own digests, and checks that rack accepts the project as fresh.

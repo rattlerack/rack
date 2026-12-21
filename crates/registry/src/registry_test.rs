@@ -120,7 +120,8 @@ fn materialize_is_deterministic_and_complete() {
 #[test]
 fn discover_failures() {
     let c = latest();
-    let cases: [(&str, &[(&str, &str)], Code, &str); 9] = [
+    type Case = (&'static str, &'static [(&'static str, &'static str)], Code, &'static str);
+    let cases: [Case; 9] = [
         ("missing release", &[("rt_base", "1.3.0")], Code::Resolution, "rt_base@1.3.0, which the catalog does not list"),
         ("missing package", &[("rt_nothing", "1.0.0")], Code::Resolution, "does not list"),
         ("missing transitively", &[("rt_on_missing", "1.0.0")], Code::Resolution, "rt_on_missing@1.0.0 asks for rt_ghost@1.0.0"),

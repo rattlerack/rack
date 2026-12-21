@@ -82,7 +82,7 @@ fn header(name: &str, typeflag: u8, mode: u32, size: u64, linkname: &str) -> [u8
 }
 
 fn pad(out: &mut Vec<u8>) {
-    while out.len() % 512 != 0 {
+    while !out.len().is_multiple_of(512) {
         out.push(0);
     }
 }

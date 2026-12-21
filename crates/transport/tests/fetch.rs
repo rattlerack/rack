@@ -163,7 +163,7 @@ fn fetch_retries_transient_failures() {
     let f = fails.clone();
     let s = serve(move |r, w| match r.path.as_str() {
         "/flaky" => {
-            if f.fetch_sub(1, Ordering::SeqCst) - 1 >= 0 {
+            if f.fetch_sub(1, Ordering::SeqCst) > 0 {
                 w.header("Retry-After", "3600");
                 w.status(503);
                 return;

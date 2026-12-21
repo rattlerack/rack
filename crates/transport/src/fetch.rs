@@ -123,11 +123,10 @@ impl Cancel {
         // Registered first, checked after: a cancel in between still finds the socket.
         let shut = s.try_clone();
         w.sockets.lock().expect("a watch's lock is never poisoned").push(s);
-        if self.is_cancelled() {
-            if let Ok(s) = shut {
+        if self.is_cancelled()
+            && let Ok(s) = shut {
                 let _ = s.shutdown(Shutdown::Both);
             }
-        }
     }
 }
 
@@ -259,8 +258,8 @@ impl Policy {
                 }
             };
             let code = resp.status();
-            if matches!(code, 301 | 302 | 303 | 307 | 308) {
-                if let Some(location) = resp.header("Location") {
+            if matches!(code, 301 | 302 | 303 | 307 | 308)
+                && let Some(location) = resp.header("Location") {
                     redirects += 1;
                     if redirects > MAX_REDIRECTS {
                         return Err(Failed::Fatal(Error::new(Code::Network, format!("more than {MAX_REDIRECTS} redirects"))));
@@ -270,7 +269,6 @@ impl Policy {
                     url = next;
                     continue;
                 }
-            }
             if code == 200 {
                 let length = resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok());
                 return Ok((resp.into_reader(), length));
@@ -399,11 +397,10 @@ fn resolve_reference(base: &str, location: &str) -> String {
 /// Reads a Retry-After header as seconds or an HTTP date.
 fn retry_after(h: Option<&str>) -> Duration {
     let Some(h) = h.filter(|h| !h.is_empty()) else { return Duration::ZERO };
-    if let Ok(s) = h.parse::<i64>() {
-        if s >= 0 {
+    if let Ok(s) = h.parse::<i64>()
+        && s >= 0 {
             return Duration::from_secs(s as u64);
         }
-    }
     if let Some(t) = parse_http_date(h) {
         let now = rack_schema::Time::now().unix();
         if t > now {

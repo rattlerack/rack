@@ -373,11 +373,10 @@ impl Sandbox {
         for p in spec.results.iter().chain(&spec.logs) {
             check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
         }
-        if let Some(dir) = &spec.export_dir {
-            if fs::symlink_metadata(dir).is_ok() {
+        if let Some(dir) = &spec.export_dir
+            && fs::symlink_metadata(dir).is_ok() {
                 return Err(Error::new(Code::Io, format!("{} already exists", dir.display())));
             }
-        }
         let cfg = serde_json::to_string(&InitConfig {
             command: spec.command.clone(),
             env: env.clone(),
@@ -568,8 +567,8 @@ impl Sandbox {
             None => status.code().unwrap_or(128 + libc::SIGKILL),
         };
         result.started = announced.load(Ordering::SeqCst);
-        if let (Some(dir), Some((mut f, _path))) = (&spec.export_dir, export_file) {
-            if result.ended().is_none() && status.signal().is_none() {
+        if let (Some(dir), Some((mut f, _path))) = (&spec.export_dir, export_file)
+            && result.ended().is_none() && status.signal().is_none() {
                 export_result.map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
                 f.seek(SeekFrom::Start(0)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
                 let size = f.metadata().map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?.len();
@@ -578,7 +577,6 @@ impl Sandbox {
                     rack_transport::extract(&mut f, dir, limits, "")?;
                 }
             }
-        }
         Ok(result)
     }
 }
@@ -654,11 +652,10 @@ fn pump(mut from: impl Read + Send + 'static, to: Option<Sink>, b: Arc<Bounded>)
             };
             let before = b.written.fetch_add(n, Ordering::SeqCst);
             let room = b.limit.saturating_sub(before).min(n) as usize;
-            if room > 0 {
-                if let Some(to) = &to {
+            if room > 0
+                && let Some(to) = &to {
                     let _ = to.lock().expect("an output sink's lock is never poisoned").write_all(&buf[..room]);
                 }
-            }
             if before + n > b.limit {
                 b.exceeded.store(true, Ordering::SeqCst);
             }

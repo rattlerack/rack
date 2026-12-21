@@ -80,7 +80,8 @@ fn init_is_deterministic() {
 
 #[test]
 fn init_overwrites_nothing() {
-    let prepares: [(&str, fn(&Path)); 3] = [
+    type Prepare = (&'static str, fn(&Path));
+    let prepares: [Prepare; 3] = [
         ("a file", |p| fs::write(p, "mine").unwrap()),
         ("an empty folder", |p| fs::create_dir(p).unwrap()),
         ("a link", |p| symlink("/nonexistent", p).unwrap()),

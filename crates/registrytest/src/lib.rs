@@ -196,7 +196,7 @@ fn put(tar: &mut Vec<u8>, name: &str, typeflag: u8, mode: u32, body: &[u8], link
     h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
     tar.extend_from_slice(&h);
     tar.extend_from_slice(body);
-    while tar.len() % 512 != 0 {
+    while !tar.len().is_multiple_of(512) {
         tar.push(0);
     }
 }

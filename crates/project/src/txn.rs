@@ -100,11 +100,10 @@ impl Project {
     pub fn open(dir: &Path, wait: Duration) -> Result<Project> {
         let dir = std::path::absolute(dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the project folder"))?;
         let state = dir.join(STATE_DIR);
-        if let Ok(info) = fs::symlink_metadata(&state) {
-            if !info.is_dir() {
+        if let Ok(info) = fs::symlink_metadata(&state)
+            && !info.is_dir() {
                 return Err(Error::new(Code::Io, format!("{} is not a folder", state.display())));
             }
-        }
         fs::DirBuilder::new().recursive(true).mode(0o755).create(&state).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", state.display())))?;
         let wait = if wait.is_zero() { DEFAULT_PROJECT_WAIT } else { wait };
         let lock = acquire(&state.join(LOCK_NAME), Some(wait))?;

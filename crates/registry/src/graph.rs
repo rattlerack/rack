@@ -149,11 +149,10 @@ fn walk(g: &mut Graph, n: &Node, depth: usize) -> Result<()> {
         walk(g, c, depth + 1)?;
     }
     children.sort();
-    if let Some(Some(prev)) = g.edges.get(&n.key) {
-        if *prev != children {
+    if let Some(Some(prev)) = g.edges.get(&n.key)
+        && *prev != children {
             return Err(Error::new(Code::Resolution, format!("Bazel's module graph expands {} twice, differently", n.key)));
         }
-    }
     g.edges.insert(n.key.clone(), Some(children));
     Ok(())
 }
@@ -202,11 +201,10 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
             }
             continue;
         }
-        if let Some(other) = selected.get(name) {
-            if other != version {
+        if let Some(other) = selected.get(name)
+            && other != version {
                 return Err(bad(format!("it selects {name} at both {other} and {version}")));
             }
-        }
         selected.insert(name.clone(), version.to_string());
     }
     let wanted = d.wanted();

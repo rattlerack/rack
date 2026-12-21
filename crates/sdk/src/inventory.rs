@@ -74,11 +74,10 @@ pub fn check_extracted(inv: &Inventory, files: &[rack_transport::File]) -> Resul
         }
         seen += 1;
     }
-    if seen != inv.len() {
-        if let Some(p) = inv.keys().find(|p| !files.iter().any(|f| f.path == **p)) {
+    if seen != inv.len()
+        && let Some(p) = inv.keys().find(|p| !files.iter().any(|f| f.path == **p)) {
             return Err(integrity(format!("files.sha256 lists {p}, which the SDK lacks")).with("file", p));
         }
-    }
     Ok(())
 }
 
@@ -123,11 +122,10 @@ pub fn verify_tree(inv: &Inventory, root: &Path) -> Result<()> {
     }
     let mut seen = 0;
     walk(inv, root, root, &mut seen)?;
-    if seen != inv.len() {
-        if let Some(p) = inv.keys().find(|p| fs::symlink_metadata(root.join(p)).is_err()) {
+    if seen != inv.len()
+        && let Some(p) = inv.keys().find(|p| fs::symlink_metadata(root.join(p)).is_err()) {
             return Err(integrity(format!("the SDK lacks {p}, which files.sha256 lists")).with("file", p));
         }
-    }
     Ok(())
 }
 

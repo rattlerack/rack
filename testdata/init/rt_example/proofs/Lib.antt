@@ -1,0 +1,3 @@
+-- The tactic that proves the crate's contracts and its verdict.
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

@@ -58,12 +58,11 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
             return 125;
         }
     }
-    if fs::metadata(INPUT_PATH).is_ok() {
-        if let Err(e) = stage(Path::new(INPUT_PATH), Path::new(WORKSPACE_PATH)) {
+    if fs::metadata(INPUT_PATH).is_ok()
+        && let Err(e) = stage(Path::new(INPUT_PATH), Path::new(WORKSPACE_PATH)) {
             let _ = writeln!(stderr, "rack sandbox: cannot stage the input: {e}");
             return 125;
         }
-    }
     for (link, target) in &cfg.links {
         if let Err(e) = make_link(link, target) {
             let _ = writeln!(stderr, "rack sandbox: cannot link {link}: {e}");
@@ -111,13 +110,12 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
 fn close_on_exec() {
     let Ok(entries) = fs::read_dir("/proc/self/fd") else { return };
     for e in entries.flatten() {
-        if let Ok(fd) = e.file_name().to_string_lossy().parse::<i32>() {
-            if fd > 2 {
+        if let Ok(fd) = e.file_name().to_string_lossy().parse::<i32>()
+            && fd > 2 {
                 // SAFETY: setting FD_CLOEXEC on a descriptor number has no memory effects; one
                 // that is not open fails harmlessly.
                 unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
             }
-        }
     }
 }
 
@@ -267,11 +265,10 @@ fn probe() -> i32 {
         f.cgroup = data.trim().to_string();
     }
     f.host_paths_seen = PROBED_HOST_PATHS.iter().filter(|p| fs::symlink_metadata(p).is_ok()).map(|p| p.to_string()).collect();
-    if let Ok(data) = fs::read_to_string("/proc/self/status") {
-        if let Some(v) = data.lines().find_map(|l| l.strip_prefix("CapEff:")) {
+    if let Ok(data) = fs::read_to_string("/proc/self/status")
+        && let Some(v) = data.lines().find_map(|l| l.strip_prefix("CapEff:")) {
             f.cap_effective = v.trim().to_string();
         }
-    }
     f.scratch_writable = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(Path::new(SCRATCH_PATH).join("probe")).and_then(|mut p| p.write_all(b"probe")).is_ok();
     match serde_json::to_string(&f) {
         Ok(s) => {

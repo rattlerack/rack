@@ -90,11 +90,15 @@ pub fn free_bytes(path: &Path) -> io::Result<u64> {
     Ok(st.f_bavail as u64 * st.f_bsize as u64)
 }
 
+/// What a test runs in the window [`Cas::open`] leaves.
+#[cfg(test)]
+pub(crate) type Hook = Box<dyn Fn(&Path)>;
+
 #[cfg(test)]
 thread_local! {
     /// Runs between `open`'s check of a cached file and its return; tests change the file in
     /// that window.
-    pub(crate) static AFTER_CHECK: std::cell::RefCell<Option<Box<dyn Fn(&Path)>>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static AFTER_CHECK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
 }
 
 impl Cas {
@@ -173,11 +177,10 @@ impl Cas {
         let mut total = 0;
         for e in fs::read_dir(self.entries())? {
             let e = e?;
-            if is_digest(&e.file_name().to_string_lossy()) {
-                if let Ok(info) = e.metadata() {
+            if is_digest(&e.file_name().to_string_lossy())
+                && let Ok(info) = e.metadata() {
                     total += info.len();
                 }
-            }
         }
         Ok(total)
     }

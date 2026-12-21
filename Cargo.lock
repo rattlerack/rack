@@ -696,7 +696,7 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "rack-bazel"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "flate2",
  "libc",
@@ -711,30 +711,34 @@ dependencies = [
 
 [[package]]
 name = "rack-failure"
-version = "0.4.302"
+version = "0.5.318"
 
 [[package]]
 name = "rack-model"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "lungo",
  "lungo-build",
+ "rack-project",
+ "rack-registry",
+ "rack-sdk",
  "rack-trust",
 ]
 
 [[package]]
 name = "rack-project"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "libc",
  "rack-failure",
+ "rack-registrytest",
  "rack-schema",
  "sha2",
 ]
 
 [[package]]
 name = "rack-registry"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "rack-failure",
  "rack-project",
@@ -747,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "rack-registrytest"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -763,11 +767,11 @@ dependencies = [
 
 [[package]]
 name = "rack-schema"
-version = "0.4.302"
+version = "0.5.318"
 
 [[package]]
 name = "rack-sdk"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "libc",
  "rack-bazel",
@@ -782,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "rack-transport"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "flate2",
  "libc",
@@ -799,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "rack-trust"
-version = "0.4.302"
+version = "0.5.318"
 dependencies = [
  "ed25519-dalek",
  "rack-failure",
