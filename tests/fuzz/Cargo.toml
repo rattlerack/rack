@@ -1,0 +1,53 @@
+# The fuzz targets of specification section 14. A workspace of its own: its targets are libFuzzer's, which
+# needs a C++ compiler and compiler flags that rack's own builds do not take.
+[workspace]
+
+[package]
+name = "rack-fuzz"
+description = "rack's fuzz targets: JSON, archives, signed envelopes, URLs and manifests"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/rattlerack/rack"
+publish = false
+
+[dependencies]
+rack-schema = { path = "../../crates/schema" }
+rack-transport = { path = "../../crates/transport" }
+rack-trust = { path = "../../crates/trust" }
+rack-registrytest = { path = "../../crates/registrytest" }
+libfuzzer-sys = "0.4"
+
+# A fuzzed release build keeps the checks a debug build makes.
+[profile.release]
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "seeds"
+path = "src/bin/seeds.rs"
+
+[[bin]]
+name = "json"
+path = "src/bin/json.rs"
+test = false
+
+[[bin]]
+name = "tar"
+path = "src/bin/tar.rs"
+test = false
+
+[[bin]]
+name = "envelope"
+path = "src/bin/envelope.rs"
+test = false
+
+[[bin]]
+name = "uri"
+path = "src/bin/uri.rs"
+test = false
+
+[[bin]]
+name = "manifest"
+path = "src/bin/manifest.rs"
+test = false

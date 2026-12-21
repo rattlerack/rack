@@ -37,10 +37,10 @@ fn sdk() -> SdkManifest {
 /// The recorded projects whose generated files are compared: each folder holds rack.json,
 /// MODULE.bazel and BUILD.bazel as recorded.
 const GENERATED: [&str; 6] = [
-    "documents/examples/demo",
-    "documents/registry/submissions/rt_crc32/1.0.0/source",
-    "documents/registry/submissions/rt_hex/1.0.0/source",
-    "documents/registry/submissions/rt_packet/1.0.0/source",
+    "../examples/demo",
+    "../registry/submissions/rt_crc32/1.0.0/source",
+    "../registry/submissions/rt_hex/1.0.0/source",
+    "../registry/submissions/rt_packet/1.0.0/source",
     "init/demo",
     "init/rt_example",
 ];
@@ -143,7 +143,7 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
 fn accepts_as_fresh_a_recorded_project() {
     let sdk = sdk();
     let home = Home::new("fresh");
-    for rel in ["documents/examples/demo", "init/demo", "init/rt_example"] {
+    for rel in ["../examples/demo", "init/demo", "init/rt_example"] {
         let from = testdata(rel);
         let dir = home.path().join(rel.replace('/', "-"));
         copy_project(&from, &dir);

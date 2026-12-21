@@ -56,8 +56,8 @@ const REGISTRY_ORIGIN: Option<&str> = option_env!("RACK_REGISTRY_ORIGIN");
 const REGISTRY_ID: Option<&str> = option_env!("RACK_REGISTRY_ID");
 const REGISTRY_KEY: Option<&str> = option_env!("RACK_REGISTRY_KEY");
 
-/// This rack's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// This rack's version: the CLI version of release/versions.json (build.rs).
+pub const VERSION: &str = env!("RACK_CLI_VERSION");
 
 /// A parsed command line: the global flags, the command's words (its name, arguments and own
 /// flags, in order), and what follows "--".

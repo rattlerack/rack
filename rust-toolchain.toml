@@ -1,0 +1,6 @@
+# The Rust release rack is built with, which QuickRust installs. The released executable is static, for the
+# musl target.
+[toolchain]
+channel = "1.100.1"
+targets = ["x86_64-unknown-linux-musl"]
+components = ["clippy"]

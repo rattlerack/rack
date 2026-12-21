@@ -58,9 +58,13 @@ The rack executable
 The rack executable (crates/cli) is rack's libraries (rack-failure,
 rack-schema, rack-project, rack-trust, rack-transport, rack-registry,
 rack-bazel, rack-sdk, rack-licenses, rack-publish, rack-workflow and rack-cli)
-with the crates below, all linked into it statically. It links the host's C
-library (glibc) and libgcc_s dynamically, as every Rust program for Linux does;
-neither is part of it.
+with the crates below, all linked into it statically. The released executable is
+a static one, for x86_64-unknown-linux-musl: it also holds, from the Rust
+release's files for that target, the C library musl 1.2.5 (MIT;
+notices/musl/COPYRIGHT) and LLVM's libunwind (Apache-2.0 WITH LLVM-exception;
+notices/libunwind/LICENSE.TXT). The CLI archive carries the licence files of
+every crate and of the Rust standard library in notices/crates/ and
+notices/rust/.
 
 The Rust runtime, linked into every Rust program: the standard library of the
 toolchain rack is built with, here Rust 1.100.1 (another toolchain's has these
@@ -216,3 +220,10 @@ Run only by the model tests' build script, which generates that package:
   zerocopy 0.8.66            BSD-2-Clause OR Apache-2.0 OR MIT
   zerocopy-derive 0.8.66     BSD-2-Clause OR Apache-2.0 OR MIT
   zmij 1.0.23                MIT
+
+Linked into the fuzz targets (tests/fuzz), a workspace of its own that nothing of
+rack's links:
+
+  arbitrary 1.5.0            MIT OR Apache-2.0
+  jobserver 0.1.36           MIT OR Apache-2.0
+  libfuzzer-sys 0.4.13       (MIT OR Apache-2.0) AND NCSA

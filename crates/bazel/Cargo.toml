@@ -19,6 +19,9 @@ serde_json.workspace = true
 flate2.workspace = true
 tar.workspace = true
 
+[dev-dependencies]
+rack-registrytest.workspace = true
+
 # The sandbox's tests start the test binary itself as the sandbox's init, as rack's executable is:
 # their own main tells the two apart.
 [[test]]

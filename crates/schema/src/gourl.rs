@@ -62,10 +62,7 @@ fn should_escape(c: u8, mode: Encoding) -> bool {
         },
         _ => {}
     }
-    if mode == Encoding::Fragment && matches!(c, b'!' | b'(' | b')' | b'*') {
-        return false;
-    }
-    true
+    !(mode == Encoding::Fragment && matches!(c, b'!' | b'(' | b')' | b'*'))
 }
 
 /// Go's `unescape`: checks every escape and, in a host, that nothing needs one.
@@ -320,12 +317,12 @@ fn valid_encoded(s: &str, mode: Encoding) -> bool {
 impl Url {
     /// Go's `URL.EscapedPath`.
     pub fn escaped_path(&self) -> String {
-        if !self.raw_path.is_empty() && valid_encoded(&self.raw_path, Encoding::Path) {
-            if let Ok(p) = unescape(&self.raw_path, Encoding::Path) {
-                if p == self.path {
-                    return self.raw_path.clone();
-                }
-            }
+        if !self.raw_path.is_empty()
+            && valid_encoded(&self.raw_path, Encoding::Path)
+            && let Ok(p) = unescape(&self.raw_path, Encoding::Path)
+            && p == self.path
+        {
+            return self.raw_path.clone();
         }
         if self.path == "*" {
             return "*".into();
@@ -337,10 +334,10 @@ impl Url {
     /// brackets.
     pub fn hostname(&self) -> &str {
         let mut host = self.host.as_str();
-        if let Some(colon) = host.rfind(':') {
-            if valid_optional_port(&host[colon..]) {
-                host = &host[..colon];
-            }
+        if let Some(colon) = host.rfind(':')
+            && valid_optional_port(&host[colon..])
+        {
+            host = &host[..colon];
         }
         if host.starts_with('[') && host.ends_with(']') {
             host = &host[1..host.len() - 1];

@@ -1,0 +1,111 @@
+//! The T01 gate on the real SDK.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use rack_bazel::{BUILD_LIMITS, Limits, Sandbox, Workspace, build, test};
+use rack_e2e::*;
+use rack_failure::Code;
+use rack_registrytest::{Catalog, HOSTS, Outcome, REGISTRY_HOST, root};
+use rack_sdk::{Dirs, Host, Manager};
+use rack_transport::{Cancel, archive_policy, catalog_policy};
+
+fn limits() -> Limits {
+    Limits { memory_bytes: 12 << 30, cpus: 4, timeout: Duration::from_secs(20 * 60), ..BUILD_LIMITS }
+}
+
+fn targets(t: &[&str]) -> Vec<String> {
+    t.iter().map(|s| s.to_string()).collect()
+}
+
+/// The library and program of tests/sdk, copied to a folder of their own.
+fn crates(site: &Site, name: &str) -> PathBuf {
+    let to = site.path().join(name);
+    copy_into(&[repository().join("tests/sdk/w02_crates")], &to);
+    to.join("w02_crates")
+}
+
+/// The CLI installs the verified SDK at two places, with no bootstrap, Rust, Cargo or network
+/// but the local origin; from each, a library and a program are built and proof-checked, the
+/// library's tests run, and a false proof fails as a proof failure.
+pub fn t01_sdk_at_two_places() -> Outcome {
+    let (rack, archive) = real_sdk()?;
+    for tool in ["cargo", "rustc", "rustup"] {
+        for dir in ["/usr/bin", "/bin"] {
+            assert!(!Path::new(dir).join(tool).exists(), "{tool} is in {dir}: T01's rack runs without Rust or Cargo");
+        }
+    }
+    let sandbox = Sandbox::new().unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}"));
+    let origin = public_origin()?;
+    let manifest = manifest_of(&archive);
+    let issued = a_minute_ago();
+    let record = publish_sdk(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record.clone()], packages: vec![] });
+
+    let site = Site::new("e2e-t01", &origin);
+    let places = [site.place("first"), site.place("second/deeper/elsewhere")];
+    for (i, p) in places.iter().enumerate() {
+        let started = Instant::now();
+        println!("place {}: {}", i + 1, p.home.display());
+        let installed = p.rack(&rack, 0, &["sdk", "install", &manifest.id]);
+        assert!(installed["installed"] == true && installed["sha256"] == record.archive.sha256.as_str(), "install: {installed}");
+        p.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+        let list = p.rack(&rack, 0, &["--offline", "sdk", "list"]);
+        let first = &list["installed"][0];
+        assert!(first["id"] == manifest.id.as_str() && first["default"] == true && first["status"] == "active", "list: {list}");
+        assert_eq!(p.rack(&rack, 2, &["sdk", "remove", &manifest.id])["code"], "INVALID_ARGUMENT", "the default SDK was removed");
+
+        let manager = Manager {
+            dirs: Dirs::from_env(|k| p.getenv(k)).unwrap(),
+            root: root(),
+            host: Host::system(),
+            catalog_policy: catalog_policy(&[REGISTRY_HOST]),
+            archive_policy: archive_policy(&HOSTS[1..]),
+            now: None,
+            lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
+            progress: None,
+        };
+        let sdk = manager.use_sdk(&manifest.id).unwrap_or_else(|e| panic!("use: {e}"));
+        assert!(sdk.dir.starts_with(&p.home), "the SDK is at {}, not under {}", sdk.dir.display(), p.home.display());
+        let mut w = Workspace {
+            sdk: sdk.dir.clone(),
+            manifest: sdk.manifest.clone(),
+            input: crates(&site, &format!("crates-{i}")),
+            cas: None,
+            registries: vec![],
+            jobs: 3,
+            memory_mb: 8000,
+            limits: limits(),
+            links: Default::default(),
+        };
+        let out = |name: &str| site.path().join(format!("{name}-{i}"));
+        let (o, ended) = build(&Cancel::new(), &sandbox, &w, &targets(&["//bounds", "//app"]), &targets(&["workspace/bazel-bin/app/app"]), &out("build"));
+        ended.unwrap_or_else(|e| panic!("build from place {}: {e}\n{}", i + 1, o.map(|o| o.diagnostics).unwrap_or_default()));
+        let status = Command::new(out("build").join("results/workspace/bazel-bin/app/app")).status().unwrap();
+        assert_eq!(status.code(), Some(100), "the program from place {} exited with {status}, want 100", i + 1);
+        let (o, ended) = test(&Cancel::new(), &sandbox, &w, &targets(&["//bounds:bounds_test"]), &out("test"));
+        ended.unwrap_or_else(|e| panic!("test from place {}: {e}\n{}", i + 1, o.map(|o| o.diagnostics).unwrap_or_default()));
+        if i == 1 {
+            w.input = crates(&site, "broken");
+            edit(&w.input.join("bounds/src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
+            let (_, ended) = test(&Cancel::new(), &sandbox, &w, &targets(&["//bounds:bounds_test"]), &out("false-proof"));
+            assert_eq!(ended.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "a false proof from place {}: {ended:?}", i + 1);
+        }
+        sdk.release().unwrap();
+        println!("place {}: installed, built, checked, ran and tested in {:.0?}", i + 1, started.elapsed());
+    }
+
+    // The doctor on this host passes every check, or fails only disk, which it reports as it is: the
+    // test host's scratch disk may have less than 10 GiB free.
+    let doctor: Ran = places[0].command(&rack, &places[0].home, &["--json", "doctor"]).output().unwrap().into();
+    println!("doctor: {}", doctor.stdout);
+    let report: serde_json::Value = serde_json::from_str(&doctor.stdout).unwrap_or_else(|e| panic!("doctor: {e}: {doctor:?}"));
+    if report["ok"] != true {
+        assert_eq!(report["error"]["code"], "UNSUPPORTED_HOST", "doctor: {report}");
+        for (name, message) in report["error"]["details"].as_object().expect("the failed checks") {
+            assert!(name == "disk" && text(message).contains("free"), "doctor failed {name}: {message}");
+        }
+    }
+    Ok(())
+}

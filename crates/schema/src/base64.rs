@@ -28,7 +28,7 @@ pub fn decoded_len(n: usize) -> usize {
 /// that encoding the result gives `s` back.
 pub fn decode_canonical(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
-    if b.len() % 4 != 0 {
+    if !b.len().is_multiple_of(4) {
         return None;
     }
     let value = |c: u8| ALPHABET.iter().position(|&a| a == c).map(|v| v as u32);

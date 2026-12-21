@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["tests/fuzz"]
 members = [
     "crates/failure",
     "crates/schema",
@@ -14,11 +15,12 @@ members = [
     "crates/publish",
     "crates/workflow",
     "crates/cli",
+    "tests/e2e",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.11.917"
+version = "0.12.949"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"

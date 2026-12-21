@@ -1,0 +1,406 @@
+//! What the end-to-end gates share: the places a rack is installed at, the runs of the rack
+//! executable under test, the fixture registry's origin at the public port, and the synthetic
+//! catalog of specification section 11.
+//!
+//! The environment says what a run can do:
+//!
+//! | Variable | Names |
+//! |---|---|
+//! | `RACK_E2E_RACK` | the rack executable under test, built with the fixture registry's trust root |
+//! | `RACK_SUPPORTED_HOST` | `1` on a supported host (section 1.3), as the only process of a delegated cgroup scope |
+//! | `RACK_E2E_ARCHIVE` | the SDK archive the gates install |
+//! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |
+//! | `RACK_MEASURES_OUT` | a folder for the raw times of section 11's measurements |
+//! | `RACK_E2E_UPDATE_SUBMISSIONS` | a folder to write the seeds' prepared submissions to, instead of comparing them |
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use rack_registrytest::{Catalog, HOSTS, Home, Library, ORIGIN, Origin};
+use rack_schema::{SdkManifest, SdkRecord, Status, Time};
+use serde_json::Value;
+
+/// The repository's root.
+pub fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the repository's root")
+}
+
+/// The rack executable under test, or why there is none.
+pub fn rack_under_test() -> Result<PathBuf, String> {
+    let path = std::env::var_os("RACK_E2E_RACK").ok_or("needs RACK_E2E_RACK, a rack built with the fixture registry's trust root")?;
+    let path = PathBuf::from(path).canonicalize().expect("RACK_E2E_RACK names no file");
+    Ok(path)
+}
+
+/// Whether this is a supported host, which RACK_SUPPORTED_HOST=1 says.
+pub fn on_supported_host() -> bool {
+    std::env::var("RACK_SUPPORTED_HOST").as_deref() == Ok("1")
+}
+
+/// The rack executable and the real SDK's archive, on a supported host; elsewhere, why the gate
+/// is skipped. On a supported host both must be given.
+pub fn real_sdk() -> Result<(PathBuf, Vec<u8>), String> {
+    if !on_supported_host() {
+        return Err("needs a supported host: run with RACK_SUPPORTED_HOST=1 in a delegated scope (systemd-run --user --scope -p Delegate=yes)".into());
+    }
+    let rack = rack_under_test().unwrap_or_else(|why| panic!("{why}"));
+    let archive = std::env::var_os("RACK_E2E_ARCHIVE").expect("RACK_E2E_ARCHIVE must name the SDK archive");
+    Ok((rack, fs::read(&archive).unwrap_or_else(|e| panic!("{}: {e}", archive.display()))))
+}
+
+/// The address a rack reaches the fixture origin at: HTTPS's port on the loopback.
+pub const PUBLIC_ADDRESS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 443);
+
+/// Starts the fixture origin where a rack looks for the registry and for GitHub's releases. This
+/// needs the origin's names ([`HOSTS`]) mapped to the loopback, whose port 443 this user may
+/// bind; a supported host must allow both, and elsewhere the reason is why the test is skipped.
+pub fn public_origin() -> Result<Origin, String> {
+    let started = names_on_loopback().and_then(|()| Origin::at(PUBLIC_ADDRESS).map_err(|e| format!("cannot listen on {PUBLIC_ADDRESS}: {e}")));
+    match started {
+        Err(why) if on_supported_host() => panic!("{why}"),
+        other => other,
+    }
+}
+
+fn names_on_loopback() -> Result<(), String> {
+    for host in HOSTS {
+        let found: Vec<SocketAddr> = (host, 443).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
+        if found.is_empty() || found.iter().any(|a| !a.ip().is_loopback()) {
+            return Err(format!("needs {host} mapped to the loopback, in /etc/hosts"));
+        }
+    }
+    Ok(())
+}
+
+/// Serves the signed `catalog` as the registry's latest and as its own snapshot.
+pub fn deploy(origin: &Origin, catalog: &Catalog) {
+    deploy_envelope(origin, catalog.sequence, catalog.envelope());
+}
+
+/// Serves a signed envelope as the registry's latest catalog and as snapshot `sequence`.
+pub fn deploy_envelope(origin: &Origin, sequence: i64, envelope: Vec<u8>) {
+    origin.put(&format!("{ORIGIN}/catalog/latest.json"), envelope.clone());
+    origin.put(&format!("{ORIGIN}/catalog/snapshots/{sequence}.json"), envelope);
+}
+
+/// An SDK archive's sdk.json.
+pub fn manifest_of(archive: &[u8]) -> SdkManifest {
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    for entry in tar.entries().expect("the SDK archive is a tar.gz") {
+        let mut entry = entry.expect("the SDK archive has no sdk.json");
+        let path = entry.path().expect("a member's path").into_owned();
+        let parts: Vec<_> = path.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        if parts.len() == 2 && parts[0].starts_with(rack_schema::SDK_ARCHIVE_TOP_PREFIX) && parts[1] == rack_schema::SDK_MANIFEST_NAME {
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).expect("sdk.json");
+            return SdkManifest::parse(&data).expect("a valid sdk.json");
+        }
+    }
+    panic!("the SDK archive has no sdk.json");
+}
+
+/// A minute ago, when the fixture catalogs were issued.
+pub fn a_minute_ago() -> Time {
+    Time::now().add(-60)
+}
+
+/// Puts an SDK's archive on the origin and returns its active catalog record.
+pub fn publish_sdk(origin: &Origin, manifest: &SdkManifest, archive: &[u8], issued: Time) -> SdkRecord {
+    let record = rack_registrytest::record(manifest, archive, Status::Active, issued);
+    origin.put(&record.archive.url, archive.to_vec());
+    record
+}
+
+/// A fresh folder for one gate, removed with everything under it when dropped, and the file
+/// that holds the fixture origin's authority.
+pub struct Site {
+    home: Home,
+    ca_file: PathBuf,
+}
+
+impl Site {
+    pub fn new(name: &str, origin: &Origin) -> Site {
+        let home = Home::new(name);
+        let ca_file = home.path().join("ca.pem");
+        fs::write(&ca_file, origin.server.certs.ca_pem()).unwrap();
+        Site { home, ca_file }
+    }
+
+    pub fn path(&self) -> &Path {
+        self.home.path()
+    }
+
+    /// A place of its own at `name` under the site: a home with its own XDG folders.
+    pub fn place(&self, name: &str) -> Place {
+        Place::new(self.path().join(name), &self.ca_file)
+    }
+}
+
+/// One place rack is used at.
+pub struct Place {
+    pub home: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+/// How a rack invocation ended.
+#[derive(Debug)]
+pub struct Ran {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl From<Output> for Ran {
+    fn from(o: Output) -> Ran {
+        // A rack that a signal ended has no exit status: -1 is none that rack gives.
+        Ran { code: o.status.code().unwrap_or(-1), stdout: String::from_utf8_lossy(&o.stdout).into_owned(), stderr: String::from_utf8_lossy(&o.stderr).into_owned() }
+    }
+}
+
+/// The exit status a gate expects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Exit(i32),
+    AnyFailure,
+}
+
+impl From<i32> for Want {
+    fn from(code: i32) -> Want {
+        Want::Exit(code)
+    }
+}
+
+impl Place {
+    fn new(home: PathBuf, ca_file: &Path) -> Place {
+        use std::os::unix::fs::PermissionsExt;
+        let text = |p: PathBuf| p.to_str().expect("a test's path is text").to_string();
+        let mut env = vec![("HOME".to_string(), text(home.clone()))];
+        for (variable, folder) in [("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config")] {
+            let dir = home.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+            env.push((variable.into(), text(dir)));
+        }
+        env.push(("PATH".into(), "/usr/bin:/bin".into()));
+        env.push(("SSL_CERT_FILE".into(), text(ca_file.to_path_buf())));
+        env.push(("LANG".into(), "C.UTF-8".into()));
+        Place { home, env }
+    }
+
+    /// The value of a variable of the place's environment.
+    pub fn getenv(&self, name: &str) -> Option<std::ffi::OsString> {
+        self.env.iter().find(|(k, _)| k == name).map(|(_, v)| v.into())
+    }
+
+    /// The place's work folder, made when missing.
+    pub fn work(&self) -> PathBuf {
+        let dir = self.home.join("work");
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The command line of rack at this place, from `dir`.
+    pub fn command(&self, rack: &Path, dir: &Path, args: &[&str]) -> Command {
+        let mut c = Command::new(rack);
+        c.args(args).env_clear().envs(self.env.iter().map(|(k, v)| (k, v))).current_dir(dir);
+        c
+    }
+
+    /// The command line of rack as the only process of a delegated scope of its own, as the
+    /// sandbox requires.
+    pub fn scoped(&self, rack: &Path, dir: &Path, args: &[&str]) -> Command {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR must name the user's runtime folder, for systemd-run --user");
+        let mut c = Command::new("systemd-run");
+        c.args(["--user", "--scope", "-p", "Delegate=yes", "--quiet", "--", "env", "-i"]);
+        c.args(self.env.iter().map(|(k, v)| format!("{k}={v}"))).arg(rack).args(args);
+        c.env_clear().env("PATH", "/usr/bin:/bin").env("XDG_RUNTIME_DIR", runtime).current_dir(dir);
+        c
+    }
+
+    /// Runs rack --json outside any scope and returns its result or its error.
+    pub fn rack(&self, rack: &Path, want: impl Into<Want>, args: &[&str]) -> Value {
+        envelope(self.command(rack, &self.home, &json_args(args)), want.into(), args)
+    }
+
+    /// Runs rack --json from `dir` in a delegated scope of its own and returns its result or its
+    /// error.
+    pub fn cli(&self, rack: &Path, dir: &Path, want: impl Into<Want>, args: &[&str]) -> Value {
+        envelope(self.scoped(rack, dir, &json_args(args)), want.into(), args)
+    }
+
+    /// Runs rack without --json from `dir` in a delegated scope of its own.
+    pub fn raw(&self, rack: &Path, dir: &Path, args: &[&str]) -> Ran {
+        self.scoped(rack, dir, args).output().expect("systemd-run").into()
+    }
+}
+
+fn json_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    std::iter::once("--json").chain(args.iter().copied()).collect()
+}
+
+/// Runs a rack --json command: it must end as wanted and write one envelope, whose result or error
+/// this returns.
+fn envelope(mut command: Command, want: Want, args: &[&str]) -> Value {
+    let started = Instant::now();
+    let ran: Ran = command.output().unwrap_or_else(|e| panic!("rack {args:?}: {e}")).into();
+    let tail = last_lines(&ran.stderr, 30);
+    let out: Value = serde_json::from_str(&ran.stdout).unwrap_or_else(|e| panic!("rack {args:?}: not one JSON envelope ({e}), exit {}: {:?}\n{tail}", ran.code, ran.stdout));
+    let ended_as_wanted = match want {
+        Want::Exit(code) => ran.code == code,
+        Want::AnyFailure => ran.code != 0,
+    };
+    assert!(ended_as_wanted, "rack {args:?}: exit {}, want {want:?}: {}\n{tail}", ran.code, ran.stdout);
+    println!("rack {}: exit {} in {:.1?}", args.join(" "), ran.code, started.elapsed());
+    let ok = out["ok"].as_bool().expect("an envelope says whether it is ok");
+    assert_eq!(ok, ran.code == 0, "rack {args:?}: exit {} with {}", ran.code, ran.stdout);
+    out[if ok { "result" } else { "error" }].clone()
+}
+
+/// The last `n` lines of a text.
+pub fn last_lines(s: &str, n: usize) -> String {
+    let lines: Vec<&str> = s.trim_end_matches('\n').split('\n').collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// A result's packages as NAME@VERSION, in its order.
+pub fn packages(result: &Value) -> Vec<String> {
+    let list = result["packages"].as_array().unwrap_or_else(|| panic!("no packages in {result}"));
+    list.iter().map(|p| format!("{}@{}", text(&p["name"]), text(&p["version"]))).collect()
+}
+
+/// A JSON string's text.
+pub fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_else(|| panic!("{v} is not a string"))
+}
+
+/// The lowercase hex SHA-256 of a file.
+pub fn file_sha256(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    rack_registrytest::digest(&fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+}
+
+/// Every file under `dir`, by path: its mode and SHA-256.
+pub fn files(dir: &Path) -> BTreeMap<PathBuf, (u32, String)> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (u32, String)>) {
+        use std::os::unix::fs::PermissionsExt;
+        for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.insert(path.strip_prefix(root).unwrap().to_path_buf(), (meta.permissions().mode(), file_sha256(&path)));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// Copies files and folders into the folder `to`, which it makes.
+pub fn copy_into(from: &[PathBuf], to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    let out = Command::new("cp").arg("-R").args(from).arg(to).output().expect("cp");
+    assert!(out.status.success(), "cp: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Replaces the one occurrence of a text in a file.
+pub fn edit(file: &Path, old: &str, new: &str) {
+    let data = fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    assert_eq!(data.matches(old).count(), 1, "{} does not hold {old:?} exactly once", file.display());
+    fs::write(file, data.replacen(old, new, 1)).unwrap();
+}
+
+/// Runs git in the repository `dir`, with an identity and no configuration of the user's.
+pub fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=rack test", "-c", "user.email=test@rattlerack.test", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .env_clear()
+        .envs([("PATH", "/usr/bin:/bin"), ("HOME", "/nonexistent"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null")])
+        .output()
+        .expect("git");
+    assert!(out.status.success(), "git {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+/// Section 11's number of repetitions of a local operation.
+pub const REPETITIONS: usize = 10;
+
+/// The 95th percentile of times by nearest rank: the ceil(0.95 n)-th smallest.
+pub fn percentile95(times: &[Duration]) -> Duration {
+    let mut sorted = times.to_vec();
+    sorted.sort();
+    sorted[(95 * sorted.len()).div_ceil(100) - 1]
+}
+
+/// Section 11's synthetic catalog: 100 packages of five releases each, rt_scale_000 to
+/// rt_scale_099 at 1.0.0 to 1.0.4. Every release of rt_scale_N, for N from 1 to 49, needs
+/// rt_scale_N-1 at 1.0.4, so that the graph of rt_scale_049 is 50 packages.
+pub fn scale_libraries(sdk: &str) -> Vec<Library> {
+    let mut libraries = Vec::new();
+    for n in 0..100 {
+        for patch in 0..5 {
+            let (deps, body) = if (1..=49).contains(&n) {
+                let dep = format!("rt_scale_{:03}", n - 1);
+                (BTreeMap::from([(dep.clone(), "1.0.4".to_string())]), format!("{dep}::level()"))
+            } else {
+                (BTreeMap::new(), patch.to_string())
+            };
+            libraries.push(Library {
+                name: format!("rt_scale_{n:03}"),
+                version: format!("1.0.{patch}"),
+                deps,
+                source: format!("//! A library of section 11's synthetic catalog.\n\n/// Its level.\n#[total]\npub fn level() -> u8 {{\n    {body}\n}}\n"),
+                sdks: vec![sdk.into()],
+                state: Status::Active,
+                reason: String::new(),
+            });
+        }
+    }
+    libraries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentile95_is_by_nearest_rank() {
+        let ms = |n| Duration::from_millis(n);
+        let ten: Vec<Duration> = (1..=10).rev().map(ms).collect();
+        assert_eq!(percentile95(&ten), ms(10));
+        let twenty: Vec<Duration> = (1..=20).rev().map(ms).collect();
+        assert_eq!(percentile95(&twenty), ms(19));
+        assert_eq!(percentile95(&[ms(7)]), ms(7));
+    }
+
+    // Section 11's envelope: 100 packages, 500 releases, and a graph of 50 packages.
+    #[test]
+    fn scale_catalog_has_section_11s_size() {
+        let libraries = scale_libraries("0.1.0");
+        let names: std::collections::BTreeSet<&str> = libraries.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!((names.len(), libraries.len()), (100, 500));
+        let release = |name: &str, version: &str| libraries.iter().find(|l| l.name == name && l.version == version).unwrap_or_else(|| panic!("no {name}@{version}"));
+        let (mut graph, mut next) = (1, release("rt_scale_049", "1.0.4"));
+        while let Some((name, version)) = next.deps.iter().next() {
+            assert_eq!(next.deps.len(), 1);
+            next = release(name, version);
+            graph += 1;
+        }
+        assert_eq!(graph, 50);
+    }
+
+    #[test]
+    fn an_sdk_archives_manifest_is_read_from_its_top_folder() {
+        let sdk = rack_registrytest::SyntheticSdk::new("0.1.0");
+        assert_eq!(manifest_of(&sdk.archive()), sdk.manifest);
+    }
+}

@@ -265,7 +265,7 @@ fn extract_refuses_too_deep_path() {
     extract(&ok[..], &s.path().join("out2"), limits, "").expect("a path 64 folders deep");
 }
 
-/// The fuzz target's seeds: whatever the archive, extraction either fails leaving nothing, or
+/// The tar fuzz target's seeds: whatever the archive, extraction either fails leaving nothing, or
 /// writes only regular files and folders inside its destination.
 #[test]
 fn fuzz_extract_seeds() {

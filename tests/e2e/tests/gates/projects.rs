@@ -1,0 +1,318 @@
+//! The T03 to T06 gates on the real SDK, through the CLI: projects made from the templates,
+//! resolved and locked through Bazel against the signed fixture catalog, built, tested, verified
+//! and run frozen from their lock, online and offline, and from a fresh path. Each rack command
+//! runs as the only process of a delegated scope of its own, as the sandbox requires.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rack_e2e::*;
+use rack_registrytest::{Catalog, Origin, Outcome, REGISTRY_ID, SyntheticSdk, digest, fixtures, publish, record};
+use rack_schema::{Lock, SdkRecord, Status};
+use serde_json::Value;
+
+const CONTRACT: &str = "ensures { result ≡ specs.clamped value low high }";
+
+const DIAMOND_PROGRAM: &str = "//! Exits with the level of the rt_base that the graph selected.
+
+#[total]
+fn main() -> u8 {
+    rt_left::left()
+}
+
+#[test]
+fn both_sides_agree() {
+    assert!(rt_left::left() == rt_right::right());
+}
+";
+
+/// What the gates share.
+struct Gate {
+    rack: PathBuf,
+    origin: Origin,
+    site: Site,
+    /// The place the projects are at.
+    a: Place,
+    /// Its work folder.
+    work: PathBuf,
+    catalog: Catalog,
+    sdk: SdkRecord,
+}
+
+pub fn t03_to_t06_projects() -> Outcome {
+    let (rack, archive) = real_sdk()?;
+    let origin = public_origin()?;
+    let manifest = manifest_of(&archive);
+    let issued = a_minute_ago();
+    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
+    // An SDK the catalog lists and no place installs.
+    let other = SyntheticSdk::new("0.9.0");
+    let other = record(&other.manifest, &other.archive(), Status::Active, issued);
+    let packages = publish(Some(&origin), &fixtures(&manifest.id, "0.9.0"), issued).unwrap();
+    let catalog = Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk.clone(), other], packages };
+    deploy(&origin, &catalog);
+    let site = Site::new("e2e-projects", &origin);
+    let a = site.place("a");
+    a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
+    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    let work = a.work();
+    let mut gate = Gate { rack, origin, site, a, work, catalog, sdk };
+    t03(&gate);
+    let lock = t04(&gate);
+    t05(&mut gate, &lock);
+    t06(&gate, &lock);
+    Ok(())
+}
+
+impl Gate {
+    fn cli(&self, dir: &Path, want: impl Into<Want>, args: &[&str]) -> Value {
+        self.a.cli(&self.rack, dir, want, args)
+    }
+
+    /// rack from `dir` fails with this exit status and error code; returns its message.
+    fn refused(&self, dir: &Path, exit: i32, code: &str, args: &[&str]) -> Value {
+        let e = self.cli(dir, exit, args);
+        assert_eq!(e["code"], code, "rack {args:?}: {e}");
+        e
+    }
+}
+
+fn read(p: &Path) -> Vec<u8> {
+    fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// Projects made from the templates, their lock, and what a hand edit does.
+fn t03(g: &Gate) {
+    let demo = g.work.join("demo");
+    let made = g.cli(&g.work, 0, &["init", "demo", "--kind", "bin"]);
+    assert!(made["path"] == demo.to_str().unwrap() && made["name"] == "demo" && made["sdk"] == g.sdk.id.as_str(), "init bin: {made}");
+    g.cli(&g.work, 0, &["init", "rt_example", "--kind", "lib"]);
+    // The same name, kind and SDK give the same files anywhere.
+    let elsewhere = g.a.home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    g.cli(&elsewhere, 0, &["init", "demo", "--kind", "bin"]);
+    assert_eq!(files(&demo), files(&elsewhere.join("demo")), "two inits differ");
+    for (exit, code, args) in [
+        (2, "INVALID_ARGUMENT", &["init", "Demo", "--kind", "bin"][..]),
+        (2, "INVALID_ARGUMENT", &["init", "rattle", "--kind", "lib"]),
+        (2, "INVALID_ARGUMENT", &["init", "demo", "--kind", "bin"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "tool"]),
+        (3, "SDK_MISSING", &["init", "other", "--kind", "bin", "--sdk", "0.9.0"]),
+    ] {
+        g.refused(&g.work, exit, code, args);
+    }
+
+    let manifest_file = demo.join("rack.json");
+    let good = read(&manifest_file);
+    for bad in [
+        r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{},"registry":"https://elsewhere.test"}"#,
+        r#"{"schema":1,"name":"demo","name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#,
+        r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{"hex":"1.0.0"}}"#,
+    ] {
+        fs::write(&manifest_file, bad).unwrap();
+        g.refused(&demo, 2, "INVALID_MANIFEST", &["lock"]);
+    }
+    fs::write(&manifest_file, good).unwrap();
+
+    let lock_file = demo.join("rack.lock");
+    let first = g.cli(&demo, 0, &["lock"]);
+    let lock = read(&lock_file);
+    assert!(first["lockSha256"] == digest(&lock).as_str() && first["catalogSequence"] == 1 && packages(&first).is_empty(), "lock: {first}");
+    // A hand edit of a generated file: build refuses the stale lock, lock refuses to overwrite, and
+    // --regenerate replaces it, keeping a copy.
+    let module = demo.join("MODULE.bazel");
+    let generated = read(&module);
+    fs::write(&module, [&generated[..], b"bazel_dep(name = \"rules_cc\", version = \"0.1.1\")\n"].concat()).unwrap();
+    let e = g.refused(&demo, 5, "STALE_LOCK", &["build"]);
+    assert!(text(&e["message"]).contains("--regenerate"), "build with a hand edit: {e}");
+    let e = g.refused(&demo, 2, "INVALID_MANIFEST", &["lock"]);
+    assert_eq!(e["details"]["files"], "MODULE.bazel", "lock with a hand edit: {e}");
+    let second = g.cli(&demo, 0, &["lock", "--regenerate"]);
+    assert_eq!(read(&module), generated, "--regenerate did not restore the generated MODULE.bazel");
+    let kept = files(&demo.join(".rack/reports")).keys().filter(|p| p.to_string_lossy().starts_with("MODULE.bazel.hand-edited-")).count();
+    assert_eq!(kept, 1, "copies of the hand-edited MODULE.bazel");
+    // The same manifest and snapshot give the same lock bytes.
+    assert!(read(&lock_file) == lock && second["lockSha256"] == first["lockSha256"], "a second lock of the same manifest and snapshot differs");
+}
+
+/// Dependencies resolved through Bazel. Returns the diamond's lock.
+fn t04(g: &Gate) -> Vec<u8> {
+    let app = g.work.join("app");
+    g.cli(&g.work, 0, &["init", "app", "--kind", "bin"]);
+    fs::write(app.join("src/main.rt"), DIAMOND_PROGRAM).unwrap();
+    let added = g.cli(&app, 0, &["add", "rt_left@1.0.0"]);
+    assert!(added["lockStale"] == true && added["minimum"] == "1.0.0", "add: {added}");
+    g.cli(&app, 0, &["add", "rt_right@1.0.0"]);
+    for (exit, code, requested) in
+        [(5, "RESOLUTION", "rt_base@1.3.0"), (5, "YANKED", "rt_yanked@1.0.0"), (4, "REVOKED", "rt_revoked@1.0.0"), (5, "RESOLUTION", "rt_other_sdk@1.0.0")]
+    {
+        g.refused(&app, exit, code, &["add", requested]);
+    }
+    // rt_base 1.1.0 is the largest requested minimum, not the newest 1.2.0.
+    let locked = g.cli(&app, 0, &["lock"]);
+    assert_eq!(packages(&locked), ["rt_base@1.1.0", "rt_left@1.0.0", "rt_right@1.0.0"]);
+    let lock_file = app.join("rack.lock");
+    let lock = read(&lock_file);
+    check_lock(&lock, &g.sdk, &g.catalog);
+    let deps = g.cli(&app, 0, &["deps"]);
+    let labels: Vec<(&str, &str)> = deps["packages"].as_array().unwrap().iter().map(|p| (text(&p["name"]), text(&p["label"]))).collect();
+    assert_eq!(labels, [("rt_base", "transitive"), ("rt_left", "direct"), ("rt_right", "direct")]);
+
+    // Each failure leaves rack.lock as it was.
+    let unchanged = |what: &str| assert!(read(&lock_file) == lock, "{what} changed rack.lock");
+    for (requested, code, mention) in [
+        ("rt_major@1.0.0", "RESOLUTION", "one major version"),
+        ("rt_cycle_a@1.0.0", "RESOLUTION", "cycle"),
+        ("rt_on_missing@1.0.0", "RESOLUTION", "rt_ghost"),
+        ("rt_on_yanked@1.0.0", "YANKED", "rt_yanked@1.0.0"),
+    ] {
+        g.cli(&app, 0, &["add", requested]);
+        let e = g.refused(&app, 5, code, &["lock"]);
+        assert!(text(&e["message"]).contains(mention), "lock with {requested}: {e}");
+        unchanged(&format!("a failed lock with {requested}"));
+        g.cli(&app, 0, &["remove", requested.split('@').next().unwrap()]);
+    }
+    g.refused(&app, 5, "RESOLUTION", &["update", "rt_left@1.0.1"]);
+    unchanged("a failed update");
+    // The manifest is back as it was locked: the lock is fresh again.
+    g.cli(&app, 0, &["deps"]);
+
+    // Tampering is caught, and nothing re-locks.
+    let manifest_file = app.join("rack.json");
+    let good = read(&manifest_file);
+    edit(&manifest_file, r#""rt_right":"1.0.0""#, r#""rt_right":"1.0.1""#);
+    g.refused(&app, 5, "STALE_LOCK", &["deps"]);
+    g.refused(&app, 5, "STALE_LOCK", &["build"]);
+    unchanged("a build with a tampered manifest");
+    fs::write(&manifest_file, good).unwrap();
+    let tampered = |change: &dyn Fn(&mut rack_schema::LockedPackage), name: &str| {
+        let mut l = Lock::parse(&lock).unwrap();
+        change(l.packages.iter_mut().find(|p| p.name == name).unwrap());
+        rack_schema::canonical(&l.value()).unwrap()
+    };
+    for (what, bytes) in
+        [("a version", tampered(&|p| p.version = "1.2.0".into(), "rt_base")), ("a digest", tampered(&|p| p.archive_sha256 = digest(b"another archive"), "rt_left"))]
+    {
+        assert!(bytes != lock, "tampering {what} changed nothing");
+        fs::write(&lock_file, &bytes).unwrap();
+        let e = g.cli(&app, Want::AnyFailure, &["build"]);
+        assert!(e["code"] == "STALE_LOCK" || e["code"] == "INTEGRITY", "a lock with {what} tampered: {e}");
+        assert!(read(&lock_file) == bytes, "rack rewrote a lock with {what} tampered");
+    }
+    fs::write(&lock_file, &lock).unwrap();
+    let again = g.cli(&app, 0, &["lock"]);
+    unchanged("locking the same manifest and snapshot again");
+    assert_eq!(again["lockSha256"], digest(&lock).as_str());
+    lock
+}
+
+/// Frozen builds, the cache and offline.
+fn t05(g: &mut Gate, lock: &[u8]) {
+    let app = g.work.join("app");
+    let fetched = g.cli(&app, 0, &["fetch"]);
+    assert!(fetched["prepared"] == true && packages(&fetched).len() == 3, "fetch: {fetched}");
+    let link = fs::read_link(app.join(".rack/sdk")).unwrap();
+    assert!(link.starts_with(&g.a.home), ".rack/sdk points at {}", link.display());
+    let built = g.cli(&app, 0, &["build"]);
+    let program = app.join(".rack/out/app");
+    assert!(built["artifactPath"] == program.to_str().unwrap() && built["proofsChecked"] == true && built["target"] == "//:app", "build: {built}");
+    assert_eq!(fs::metadata(&program).unwrap().permissions().mode() & 0o7777, 0o755, "the program's mode");
+    assert_eq!(Command::new(&program).status().unwrap().code(), Some(11), "the program's exit status, rt_base 1.1.0's level");
+    let program_sha256 = file_sha256(&program);
+
+    // No registry: online fails, offline works from the warm cache.
+    g.origin.server.stop();
+    g.refused(&app, 4, "NETWORK", &["build"]);
+    fs::remove_file(&program).unwrap();
+    g.cli(&app, 0, &["--offline", "build"]);
+    assert_eq!(file_sha256(&program), program_sha256, "the offline build made another program");
+    assert_eq!(g.cli(&app, 0, &["--offline", "test"])["passed"], true);
+    // Prune keeps the SDK's archive and drops the packages', which the offline build then misses; a
+    // fetch brings them back.
+    let pruned = g.cli(&app, 0, &["cache", "prune"]);
+    assert!(pruned["removedBytes"].as_i64().unwrap() > 0 && pruned["retainedBytes"] == g.sdk.archive.size_bytes, "prune: {pruned}");
+    g.refused(&app, 3, "CACHE_MISS", &["--offline", "build"]);
+    g.origin.server.resume().unwrap();
+    g.cli(&app, 0, &["fetch"]);
+
+    // A fresh path: a new home, deeper, with only the project's committed files.
+    let b = g.site.place("b/deeper/still");
+    b.rack(&g.rack, 0, &["sdk", "install", &g.sdk.id]);
+    let copy = b.work().join("app");
+    for f in ["rack.json", "rack.lock", "MODULE.bazel", "BUILD.bazel", "src/main.rt", "proofs/Lib.antt", "specs/Lib.antt"] {
+        let to = copy.join(f);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(to, read(&app.join(f))).unwrap();
+    }
+    b.cli(&g.rack, &copy, 0, &["fetch"]);
+    g.origin.server.stop();
+    let elsewhere = b.cli(&g.rack, &copy, 0, &["--offline", "build"]);
+    assert_eq!(file_sha256(text(&elsewhere["artifactPath"])), program_sha256, "the build from a fresh path made another program");
+    b.cli(&g.rack, &copy, 0, &["--offline", "test"]);
+    assert!(read(&copy.join("rack.lock")) == lock, "the fresh path's build changed the lock");
+    g.origin.server.resume().unwrap();
+}
+
+/// Proofs, tests, verification and runs.
+fn t06(g: &Gate, lock: &[u8]) {
+    let app = g.work.join("app");
+    let verified = g.cli(&app, 0, &["verify"]);
+    assert!(verified["proofsChecked"] == true && verified["lockSha256"] == digest(lock).as_str(), "verify: {verified}");
+    let report = fs::read_to_string(text(&verified["trustReportPath"])).unwrap();
+    assert!(report.contains("not a production-safety guarantee") && report.contains("rt_base@1.1.0"), "the trust report:\n{report}");
+    // rack run passes the program's status through.
+    let ran = g.a.raw(&g.rack, &app, &["run"]);
+    assert!(ran.code == 11 && ran.stderr.contains("exited with status 11"), "run: {ran:?}");
+    // A real proved program that prints its arguments.
+    g.cli(&g.work, 0, &["init", "echo", "--kind", "bin"]);
+    let echo = g.work.join("echo");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/echo");
+    let parts = ["src", "specs", "proofs"];
+    for dir in parts {
+        fs::remove_dir_all(echo.join(dir)).unwrap();
+    }
+    copy_into(&parts.map(|dir| fixture.join(dir)), &echo);
+    g.cli(&echo, 0, &["lock"]);
+    let ran = g.a.raw(&g.rack, &echo, &["run", "--", "one", "", "two words"]);
+    assert!(ran.code == 0 && ran.stdout == "one\n\ntwo words\n", "echo: {ran:?}");
+    g.refused(&echo, 2, "INVALID_ARGUMENT", &["run"]);
+
+    let lib = g.work.join("rt_example");
+    g.cli(&lib, 0, &["lock"]);
+    let tested = g.cli(&lib, 0, &["test"]);
+    assert!(tested["passed"] == true && tested["target"] == "//:rt_example_test", "library test: {tested}");
+    g.refused(&lib, 2, "INVALID_ARGUMENT", &["run"]);
+    let source = lib.join("src/lib.rt");
+    let good = read(&source);
+    edit(&source, CONTRACT, "ensures { result ≡ value }");
+    g.refused(&lib, 6, "PROOF_FAILED", &["test"]);
+    fs::write(&source, &good).unwrap();
+    edit(&source, "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
+    g.refused(&lib, 6, "TEST_FAILED", &["test"]);
+}
+
+/// Checks rack.lock against section 7.5: exactly its fields, in canonical form, pinned to the
+/// signed records, with nothing of the machine.
+fn check_lock(data: &[u8], sdk: &SdkRecord, catalog: &Catalog) {
+    let l = Lock::parse(data).unwrap_or_else(|e| panic!("rack.lock: {e}"));
+    assert_eq!(rack_schema::canonical(&l.value()).unwrap(), data, "rack.lock is not in canonical form");
+    assert!(
+        l.registry_id == REGISTRY_ID
+            && l.catalog_sequence == 1
+            && l.catalog_payload_sha256 == digest(&catalog.payload())
+            && l.sdk_id == sdk.id
+            && l.sdk_archive_sha256 == sdk.archive.sha256
+            && l.bazel_version == sdk.bazel_version,
+        "rack.lock's catalog or SDK fields: {l:?}"
+    );
+    for p in &l.packages {
+        let signed = catalog.packages.iter().find(|r| r.name == p.name && r.version == p.version);
+        assert!(signed.is_some_and(|r| r.archive.sha256 == p.archive_sha256 && r.dependencies == p.dependencies), "rack.lock's {}@{} is not its signed record's", p.name, p.version);
+    }
+    let lock = String::from_utf8_lossy(data);
+    for leak in ["/home", "/tmp", "/root"] {
+        assert!(!lock.contains(leak), "rack.lock holds {leak:?}");
+    }
+}

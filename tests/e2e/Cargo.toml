@@ -1,0 +1,31 @@
+[package]
+name = "rack-e2e"
+description = "rack's end-to-end gates: the built rack executable against a signed registry served over HTTPS, with the real SDK on a supported host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-registrytest.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+tar.workspace = true
+
+[dev-dependencies]
+rack-failure.workspace = true
+rack-transport.workspace = true
+rack-sdk.workspace = true
+rack-bazel.workspace = true
+rack-publish.workspace = true
+
+# T01 starts the test binary itself as the sandbox's init, as rack's executable is: its own main tells
+# the two apart.
+[[test]]
+name = "gates"
+path = "tests/gates/main.rs"
+harness = false

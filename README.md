@@ -1,7 +1,9 @@
 # rack
 
-rack is the CLI of RattleRack, a developer distribution for the Rattle language.
-It is written in Rust. RattleRack's home page is <https://rattlerack.com>.
+RattleRack is a developer distribution for the Rattle language: `rack`, a toolchain,
+project and package CLI written in Rust; a prebuilt, pinned Rattle SDK; a curated registry
+of signed source packages; and a reproducible, proof-enabled Bazel build workflow. Its
+home page is <https://rattlerack.com>.
 
 > **Warning: experimental research software.** Rattle is an experimental
 > research language and toolchain. Its upstream is a research preview that is
@@ -15,8 +17,18 @@ It is written in Rust. RattleRack's home page is <https://rattlerack.com>.
 > is not affiliated with or endorsed by Rattle's authors: it is not an
 > Anthropic product, and its registry is not an official Rattle registry.
 
-`version.txt` is the repository's build stamp, which every commit raises; it is
-not a product version.
+## Documentation
+
+[docs/](docs/README.md) is the documentation: start there.
+
+- Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
+- How-to guides: [install rack and the SDK](docs/how-to/install-rack.md),
+  [build offline and on another host](docs/how-to/build-offline.md),
+  [publish a library](docs/how-to/publish-a-library.md),
+  [troubleshoot](docs/how-to/troubleshoot.md)
+- Reference: [rack commands](docs/reference/cli.md), [the release](docs/reference/release.md),
+  [the registry](docs/reference/registry.md)
+- Explanation: [trust, signatures and proofs](docs/explanation/trust-and-proofs.md)
 
 ## Layout
 
@@ -36,8 +48,16 @@ not a product version.
 | `crates/cli` | The `rack` command: every command, its help, flags and `--json` results, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |
 | `templates/` | The project templates rack init copies |
+| `docs/` | The documentation |
+| `examples/demo` | A program that uses the seed libraries, with the files rack generated for it |
+| `registry/` | The seed libraries and their submissions |
+| `release/versions.json` | The version of the CLI, the id of the SDK it ships with, and when that SDK was first released |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
+| `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real SDK on a supported host |
+| `tests/fuzz` | The fuzz targets, a Cargo workspace of their own |
+| `tests/release` | The seal of every committed file that rack generated |
+| `tests/sdk`, `tests/sandbox` | The crates and the malicious build step that the sandbox's tests and the end-to-end gates build |
 | `testdata/` | Documents, signed catalogs and project files, with the bytes and outcomes rack's tests expect of them; its README describes them |
 
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step` and `usable`,
@@ -55,10 +75,19 @@ rack builds with [QuickRust](https://github.com/machinefabric/quickrust):
 qrust build
 ```
 
+on the Rust release `rust-toolchain.toml` names. `rack --version` prints the CLI version
+that `release/versions.json` records as `cli`; the file also records, as `sdk`, the id of
+the SDK the release ships with. `version.txt` is the repository's build stamp, which every
+commit raises; it is not a product version.
+
 The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its
 UUID) and `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
-raw 32 bytes) at build time; a build without them refuses to reach a registry.
+raw 32 bytes) at build time; a build without them refuses to reach a registry. A release's
+is static, linked with musl.
+
+`qrust test` runs everywhere. The tests that need more are skipped where it is missing, and say
+what they need.
 
 The model tests' build script compiles `formal/` with Lean 4.35.0 through elan
 (`ELAN_HOME`) and generates the model's Rust package with lungo-build 1.132.0,
@@ -69,7 +98,13 @@ with `lake resolve-deps` in `formal/`.
 The sandbox's tests that need a supported host (Ubuntu 24.04 with bubblewrap, rack
 started as the only process of a delegated cgroup scope) run when
 `RACK_SUPPORTED_HOST=1` says the host is one, and those that build with Bazel need
-`RACK_TEST_SDK`, an unpacked SDK folder, too; elsewhere they are skipped.
+`RACK_TEST_SDK`, an unpacked SDK folder, too.
+
+The end-to-end gates run a `rack` that `RACK_E2E_RACK` names, built with the fixture registry's trust
+root (`crates/registrytest`). `consumer_over_https` also needs the fixture origin's names mapped to the
+loopback, whose port 443 the user may bind; the others also need a supported host, `RACK_E2E_ARCHIVE`, the
+SDK archive, and `XDG_RUNTIME_DIR`, for the delegated scope each rack command runs in. `measures` holds
+section 11's N03, N04 and N05 to their budgets.
 
 ## License
 

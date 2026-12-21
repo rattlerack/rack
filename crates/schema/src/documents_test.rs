@@ -170,11 +170,11 @@ fn manifest_rejects() {
     assert!(matches!(Manifest::parse(" ".repeat(MAX_MANIFEST_BYTES + 1).as_bytes()), Err(Error::TooLarge { .. })), "oversize manifest");
 }
 
-// The fuzz target's seeds: a manifest either fails or writes back as one that parses to the same
+// The manifest fuzz target's seeds: a manifest either fails or writes back as one that parses to the same
 // canonical bytes.
 #[test]
 fn manifest_seeds_round_trip() {
-    for seed in [&MANIFEST[..], br#"{"schema":1,"name":"rattle","kind":"lib","version":"1.0.0","sdk":"0.1.0","dependencies":{}}"#] {
+    for seed in [MANIFEST, br#"{"schema":1,"name":"rattle","kind":"lib","version":"1.0.0","sdk":"0.1.0","dependencies":{}}"#] {
         let Ok(m) = Manifest::parse(seed) else { continue };
         let out = canon(&m.value());
         let again = Manifest::parse(&out).expect("a written manifest parses");

@@ -1,3 +1,7 @@
+# Generated SDK, CLI and source archives and reports (specification section 6).
+/dist/
+
 # Lake's build and dependency folder (formal/), and lungo's scratch folder.
 .lake/
 .lungo/
+

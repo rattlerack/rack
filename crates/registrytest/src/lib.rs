@@ -1,7 +1,8 @@
 //! A registry for tests: a fixture signing key that no release trusts, signed catalogs built
 //! with rack's own schema and canonical encoding, SDK and package archives packed as the
 //! release packs them, and a local HTTPS origin that serves both the registry and GitHub
-//! Release asset URLs (specification section 14). Only tests use it.
+//! Release asset URLs (specification section 14); and the harness of the test binaries that run
+//! the sandbox. Only tests use it.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -11,10 +12,12 @@ use ed25519_dalek::{Signer, SigningKey};
 use rack_schema::{Archive, Envelope, Payload, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
 use rack_trust::Root;
 
+mod harness;
 pub mod https;
 mod origin;
 mod packages;
 
+pub use harness::{Outcome, Test, run_tests};
 pub use origin::{HOSTS, Origin, REGISTRY_HOST};
 pub use packages::{Library, OWNER, PROOF, fixtures, package_asset_url, publish};
 

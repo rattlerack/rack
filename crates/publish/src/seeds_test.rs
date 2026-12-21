@@ -1,4 +1,4 @@
-//! The seed libraries and their submissions (testdata/documents/registry).
+//! The seed libraries and their submissions (registry/).
 
 use std::path::PathBuf;
 
@@ -8,7 +8,7 @@ use crate::fixture_test::deps;
 use crate::*;
 
 fn registry() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/documents/registry"))
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../registry"))
 }
 
 /// What generation reads of SDK 0.1.0.

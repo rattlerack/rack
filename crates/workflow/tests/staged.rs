@@ -8,57 +8,23 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rack_bazel::{BUILD_LIMITS, INIT_COMMAND, Limits, Sandbox};
 use rack_failure::Code;
-use rack_registrytest::{Home, fixtures};
+use rack_registrytest::{Home, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, PackageRecord, SdkManifest, Time};
 use rack_transport::Cancel;
 use rack_workflow::{LIBRARY_OUTPUTS, Staged, StagedRun, build_staged, test_staged};
-
-type Outcome = Result<(), String>;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
-    type Test = (&'static str, fn() -> Outcome);
-    let tests: Vec<Test> = vec![("diamond_resolves_builds_and_tests", diamond_resolves_builds_and_tests), ("library_proofs_and_tests", library_proofs_and_tests)];
-    let exact = args.iter().any(|a| a == "--exact");
-    let filters: Vec<&str> = args[1..].iter().filter(|a| !a.starts_with("--")).map(String::as_str).collect();
-    if args.iter().any(|a| a == "--list") {
-        for (name, _) in &tests {
-            println!("{name}: test");
-        }
-        return;
-    }
-    let chosen: Vec<_> = tests.iter().filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| if exact { name == f } else { name.contains(f) })).collect();
-    let (mut passed, mut failed, mut skipped) = (0, 0, 0);
-    println!("\nrunning {} tests", chosen.len());
-    for (name, f) in chosen {
-        match catch_unwind(AssertUnwindSafe(f)) {
-            Ok(Ok(())) => {
-                passed += 1;
-                println!("test {name} ... ok");
-            }
-            Ok(Err(why)) => {
-                skipped += 1;
-                println!("test {name} ... skipped: {why}");
-            }
-            Err(_) => {
-                failed += 1;
-                println!("test {name} ... FAILED");
-            }
-        }
-    }
-    println!("\ntest result: {}. {passed} passed; {failed} failed; {skipped} skipped\n", if failed == 0 { "ok" } else { "FAILED" });
-    if failed > 0 {
-        std::process::exit(101);
-    }
+    let tests: [Test; 2] = [("diamond_resolves_builds_and_tests", diamond_resolves_builds_and_tests), ("library_proofs_and_tests", library_proofs_and_tests)];
+    run_tests(&tests);
 }
 
 /// The sandbox and the unpacked SDK these tests build with, on the supported host of section

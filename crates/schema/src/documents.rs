@@ -525,10 +525,10 @@ impl LockedPackage {
             let archive_sha256 = po.string("archiveSha256", &check_digest)?;
             let dependencies = po.string_map("dependencies", MAX_DIRECT_DEPS, &check_package_name, &check_version)?;
             po.done()?;
-            if let Some(prev) = out.last() {
-                if prev.name >= name {
-                    return Err(field_error(&path, format!("must follow {:?} in strictly ascending name order", prev.name)));
-                }
+            if let Some(prev) = out.last()
+                && prev.name >= name
+            {
+                return Err(field_error(&path, format!("must follow {:?} in strictly ascending name order", prev.name)));
             }
             out.push(LockedPackage { name, version, archive_sha256, dependencies });
         }

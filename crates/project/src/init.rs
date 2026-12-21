@@ -75,8 +75,9 @@ fn template_files(kind: &str, name: &str, sdk_id: &str) -> Result<BTreeMap<Strin
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
     let to = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    // SAFETY: both paths are NUL-terminated and alive for the call.
-    let r = unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    // The system call itself: the musl that Rust's static target links has no renameat2 function.
+    // SAFETY: both paths are NUL-terminated and alive for the call, whose arguments are renameat2(2)'s.
+    let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
     if r != 0 {
         return Err(io::Error::last_os_error());
     }

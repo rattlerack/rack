@@ -246,7 +246,7 @@ fn rewritten_rehearsal_snapshot_is_refused_for_its_signature() {
 #[test]
 fn submissions_are_reproduced() {
     for name in ["rt_crc32", "rt_hex", "rt_packet"] {
-        let dir = format!("documents/registry/submissions/{name}/1.0.0");
+        let dir = format!("../registry/submissions/{name}/1.0.0");
         let doc = read(&format!("{dir}/submission.json"));
         let s = Submission::parse(&doc).unwrap();
         assert_eq!(canon(&s.value()), doc, "{name}: the submission written back");
@@ -269,19 +269,19 @@ fn submissions_are_reproduced() {
 #[test]
 fn documents_parse_and_write_back() {
     for path in [
-        "documents/examples/demo/rack.json",
-        "documents/registry/seeds/rt_crc32/rack.json",
-        "documents/registry/seeds/rt_hex/rack.json",
-        "documents/registry/seeds/rt_packet/rack.json",
+        "../examples/demo/rack.json",
+        "../registry/seeds/rt_crc32/rack.json",
+        "../registry/seeds/rt_hex/rack.json",
+        "../registry/seeds/rt_packet/rack.json",
     ] {
         let doc = read(path);
         assert_eq!(canon(&Manifest::parse(&doc).unwrap().value()), doc, "{path}");
     }
     for path in [
-        "documents/registry/seeds/rt_crc32/package.json",
-        "documents/registry/seeds/rt_hex/package.json",
-        "documents/registry/seeds/rt_packet/package.json",
-        "documents/templates/lib/package.json",
+        "../registry/seeds/rt_crc32/package.json",
+        "../registry/seeds/rt_hex/package.json",
+        "../registry/seeds/rt_packet/package.json",
+        "../templates/lib/package.json",
     ] {
         let doc = read(path);
         let written = canon(&AuthorMetadata::parse(&doc).unwrap().value());

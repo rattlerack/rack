@@ -15,11 +15,21 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/ProjectLaws.lean` | Their laws, proved and registered as lungo claims: a lock is fresh exactly when everything it pins matches, a hand edit is reported as one, rack lock never overwrites a hand-edited file unless told to and then keeps a copy, and the version picked for a package is a requested one no smaller than any request. |
 
 rack follows the model by hand, definition by definition, in the same order of
-checks. A defect is fixed in the model first. rack's binary links no Lean code
-and no lungo runtime.
+checks: `crates/trust` mirrors `decide`, `step` and `usable`, `crates/publish`'s
+`step` the ledger's `apply`, `crates/sdk` the store's steps, `crates/project`
+`decideFresh` and `decideGenerated`, and `crates/registry` `wanted`. A defect is
+fixed in the model first, then in the Rust that follows it. The `rack` executable
+links no Lean code and no lungo runtime.
 
-`tests/model` checks that the two agree, on every case of the model's decisions
-and on generated ones.
+`tests/model` holds the proof that the two agree. Its build script compiles this
+project and has lungo generate a Rust package from it, refusing a decision that no
+proved claim covers. The tests run `crates/trust` and the model on every T02 case
+and on 20,000 generated cases, `crates/publish` and the model on every refusal, at
+the 500-release capacity and on 2,000 random sequences of 40 ledger events,
+`crates/sdk` and the model on 2,000 random sequences of installs, removals and
+default changes from random stores, `crates/project` and the model on every
+combination of a lock's facts and of the generated files' states, and
+`crates/registry` and the model on 3,000 random lists of requested versions.
 
 ## Building
 
@@ -27,5 +37,14 @@ The toolchain is the one `lean-toolchain` names (Lean 4.35.0), through elan;
 lungo's library is pinned in `lake-manifest.json` at lungo 1.132.0.
 
 ```sh
+lake resolve-deps                   # once: fetch lungo's library, as the manifest pins it
 lake build                          # elaborate the model and check every proof
+```
+
+## Checking rack against the model
+
+From the repository's root, once the dependencies are resolved:
+
+```sh
+qrust test -p rack-model            # rack's decisions against the model's
 ```

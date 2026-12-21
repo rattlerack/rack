@@ -391,7 +391,7 @@ fn snapshot_of_a_lock() {
     assert!(s.snapshot(1, &digest).is_err(), "an altered cached snapshot was accepted");
 }
 
-// The fuzz target's seeds: no envelope is accepted unless its payload carries a valid signature
+// The envelope fuzz target's seeds: no envelope is accepted unless its payload carries a valid signature
 // by the trusted key, and a refusal never writes trust state.
 #[test]
 fn envelope_seeds() {

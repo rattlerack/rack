@@ -176,7 +176,7 @@ fn parse_decodes_surrogate_pairs() {
     assert_eq!(parse(br#""\ud83d\ude00\u00e9""#, Mode::Strict, 0).unwrap(), Value::str("😀é"));
 }
 
-// The fuzz targets' seeds: any input either fails to parse or has a canonical
+// The json fuzz target's seeds: any input either fails to parse or has a canonical
 // form that parses back to itself.
 #[test]
 fn parse_seeds_canonicalize_stably() {
@@ -199,7 +199,7 @@ fn parse_seeds_canonicalize_stably() {
     }
 }
 
-// The fuzz target's seeds: an accepted URL is https, has a host, carries no user
+// The uri fuzz target's seeds: an accepted URL is https, has a host, carries no user
 // information or fragment, and a release URL is on github.com.
 #[test]
 fn https_url_seeds() {

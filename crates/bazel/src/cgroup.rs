@@ -78,7 +78,9 @@ fn statfs_type(path: &Path) -> io::Result<i64> {
     if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(st.f_type)
+    // f_type is signed in glibc and unsigned in musl.
+    #[allow(clippy::unnecessary_cast)]
+    Ok(st.f_type as i64)
 }
 
 fn writable(path: &Path) -> bool {

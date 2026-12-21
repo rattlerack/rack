@@ -156,7 +156,7 @@ fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json:
             let result = maintainer(ctx, sub, &mut s, &m, &sdks, opts, now);
             sdks.release();
             match result? {
-                Done::Event(e) => e,
+                Done::Event(e) => *e,
                 Done::Result(res, text) => return Ok((res, text)),
             }
         }
@@ -165,7 +165,7 @@ fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json:
 }
 
 enum Done {
-    Event(LedgerEvent),
+    Event(Box<LedgerEvent>),
     Result(J, String),
 }
 
@@ -222,11 +222,11 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
             );
             Ok(Done::Result(res, text))
         }
-        "publish" => Ok(Done::Event(rack_publish::publish(s, Path::new(&opt("build")), &get, &uploads, now)?)),
+        "publish" => Ok(Done::Event(Box::new(rack_publish::publish(s, Path::new(&opt("build")), &get, &uploads, now)?))),
         _ => {
             let data = std::fs::read(opt("record")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("record"))))?;
             let record = SdkRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid SDK record", opt("record"))))?;
-            Ok(Done::Event(rack_publish::add_sdk(s, record, &uploads, now)?))
+            Ok(Done::Event(Box::new(rack_publish::add_sdk(s, record, &uploads, now)?)))
         }
     }
 }

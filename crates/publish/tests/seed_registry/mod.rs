@@ -139,7 +139,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut step = 2;
     for (name, submitter) in SEEDS {
         let rel = format!("registry/submissions/{name}/1.0.0");
-        let from = testdata().join("documents").join(&rel);
+        let from = testdata().join("..").join(&rel);
         let to = repo.join(&rel);
         copy_tree(&from.join(SOURCE_DIR), &to.join(SOURCE_DIR));
         std::fs::copy(from.join(SUBMISSION_FILE), to.join(SUBMISSION_FILE)).unwrap();

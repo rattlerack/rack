@@ -85,14 +85,16 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
 }
 
-// --version prints this rack's version, the repository's version.txt.
+// --version prints this rack's version, the one release/versions.json names.
 #[test]
 fn test_version_prints_the_version() {
-    let stamp = std::fs::read_to_string(testdata().join("../version.txt")).unwrap();
+    let versions = std::fs::read(testdata().join("../release/versions.json")).unwrap();
+    let versions: serde_json::Value = serde_json::from_slice(&versions).unwrap();
+    let version = versions["cli"].as_str().unwrap();
     let ran = invoke(&["--version"]);
-    assert!(ran.code == 0 && ran.stdout == format!("rack {}\n", stamp.trim()) && ran.stderr.is_empty(), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
+    assert!(ran.code == 0 && ran.stdout == format!("rack {version}\n") && ran.stderr.is_empty(), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
     let ran = invoke(&["--json", "--version"]);
-    assert_eq!(ran.stdout, format!("{{\"ok\":true,\"result\":{{\"version\":\"{}\"}}}}\n", stamp.trim()));
+    assert_eq!(ran.stdout, format!("{{\"ok\":true,\"result\":{{\"version\":\"{version}\"}}}}\n"));
 }
 
 #[test]

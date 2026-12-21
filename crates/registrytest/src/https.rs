@@ -10,6 +10,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -50,6 +51,12 @@ impl Certificates {
             .with_single_cert(vec![leaf.der().clone()], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())))
             .expect("the fixture server certificate is usable");
         Certificates { ca_der, roots: Arc::new(roots), server: Arc::new(server) }
+    }
+
+    /// The authority's certificate as PEM, as SSL_CERT_FILE names it to a rack that trusts it.
+    pub fn ca_pem(&self) -> String {
+        let lines: Vec<String> = rack_schema::base64::encode(&self.ca_der).as_bytes().chunks(64).map(|l| String::from_utf8_lossy(l).into_owned()).collect();
+        format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
     }
 
     /// Roots that trust the authority whose DER certificate is `der`, as a helper process reads
@@ -215,23 +222,38 @@ impl Responder<'_> {
 /// What answers each request.
 pub type Handler = Arc<dyn Fn(&Request, &mut Responder) + Send + Sync>;
 
-/// A running origin. It stops when dropped.
+/// An origin, running unless stopped. It stops when dropped.
 pub struct Server {
     pub addr: SocketAddr,
     pub certs: Arc<Certificates>,
+    handler: Handler,
     hits: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
+    running: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
 }
 
 impl Server {
-    /// Starts an origin on the loopback with `certs`, answering through `handler`.
+    /// Starts an origin on a free port of the loopback with `certs`, answering through `handler`.
     pub fn start(certs: Arc<Certificates>, handler: Handler) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-        let addr = listener.local_addr().expect("the listener's address");
-        let hits = Arc::new(AtomicU64::new(0));
+        Server::start_at("127.0.0.1:0".parse().expect("an address"), certs, handler).expect("a loopback port")
+    }
+
+    /// Starts an origin at `addr`.
+    pub fn start_at(addr: SocketAddr, certs: Arc<Certificates>, handler: Handler) -> io::Result<Server> {
+        let mut server = Server { addr, certs, handler, hits: Arc::new(AtomicU64::new(0)), running: None };
+        server.resume()?;
+        Ok(server)
+    }
+
+    /// Starts a stopped origin again, at its address.
+    pub fn resume(&mut self) -> io::Result<()> {
+        if self.running.is_some() {
+            return Ok(());
+        }
+        let listener = TcpListener::bind(self.addr)?;
+        self.addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let (config, counter, stopping) = (certs.server.clone(), hits.clone(), stop.clone());
-        std::thread::spawn(move || {
+        let (config, handler, counter, stopping) = (self.certs.server.clone(), self.handler.clone(), self.hits.clone(), stop.clone());
+        let accept = std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if stopping.load(Ordering::SeqCst) {
                     return;
@@ -241,7 +263,19 @@ impl Server {
                 std::thread::spawn(move || serve(stream, config, &*handler, &counter));
             }
         });
-        Server { addr, certs, hits, stop }
+        self.running = Some((stop, accept));
+        Ok(())
+    }
+
+    /// Stops the origin: once this returns, nothing listens at its address.
+    pub fn stop(&mut self) {
+        if let Some((stop, accept)) = self.running.take() {
+            stop.store(true, Ordering::SeqCst);
+            // Wakes the accept loop so that it sees the stop and closes the listener.
+            if TcpStream::connect(self.addr).is_ok() {
+                let _ = accept.join();
+            }
+        }
     }
 
     /// The origin's base URL by address: `https://127.0.0.1:PORT`.
@@ -262,9 +296,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        // Wakes the accept loop so that it sees the stop.
-        let _ = TcpStream::connect(self.addr);
+        self.stop();
     }
 }
 

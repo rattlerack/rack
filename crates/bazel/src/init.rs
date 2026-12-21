@@ -258,7 +258,10 @@ fn probe() -> i32 {
         let mut st: libc::statfs = unsafe { std::mem::zeroed() };
         // SAFETY: c is a NUL-terminated path and st a valid statfs, both alive for the call.
         if unsafe { libc::statfs(c.as_ptr(), &mut st) } == 0 {
-            f.scratch_bytes = st.f_blocks as i64 * st.f_bsize;
+            // f_bsize is signed in glibc and unsigned in musl.
+            #[allow(clippy::unnecessary_cast)]
+            let block = st.f_bsize as i64;
+            f.scratch_bytes = st.f_blocks as i64 * block;
         }
     }
     if let Ok(data) = fs::read_to_string("/proc/self/cgroup") {

@@ -10,7 +10,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::net::TcpListener;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
@@ -18,17 +17,15 @@ use std::time::{Duration, Instant};
 
 use rack_bazel::*;
 use rack_failure::{Code, Error};
+use rack_registrytest::{Outcome, Test, run_tests};
 use rack_transport::Cancel;
-
-type Outcome = Result<(), String>;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(init(&args[2..]));
     }
-    type Test = (&'static str, fn() -> Outcome);
-    let tests: Vec<Test> = vec![
+    let tests: [Test; 14] = [
         ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
         ("unsupported_host_fails_closed", unsupported_host_fails_closed),
         ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -44,37 +41,7 @@ fn main() {
         ("failing_test_fails_as_test_failure", failing_test_fails_as_test_failure),
         ("t08_malicious_bazel_module_is_contained", t08_malicious_bazel_module_is_contained),
     ];
-    let exact = args.iter().any(|a| a == "--exact");
-    let filters: Vec<&str> = args[1..].iter().filter(|a| !a.starts_with("--")).map(String::as_str).collect();
-    if args.iter().any(|a| a == "--list") {
-        for (name, _) in &tests {
-            println!("{name}: test");
-        }
-        return;
-    }
-    let chosen: Vec<_> = tests.iter().filter(|(name, _)| filters.is_empty() || filters.iter().any(|f| if exact { name == f } else { name.contains(f) })).collect();
-    let (mut passed, mut failed, mut skipped) = (0, 0, 0);
-    println!("\nrunning {} tests", chosen.len());
-    for (name, f) in chosen {
-        match catch_unwind(AssertUnwindSafe(f)) {
-            Ok(Ok(())) => {
-                passed += 1;
-                println!("test {name} ... ok");
-            }
-            Ok(Err(why)) => {
-                skipped += 1;
-                println!("test {name} ... skipped: {why}");
-            }
-            Err(_) => {
-                failed += 1;
-                println!("test {name} ... FAILED");
-            }
-        }
-    }
-    println!("\ntest result: {}. {passed} passed; {failed} failed; {skipped} skipped\n", if failed == 0 { "ok" } else { "FAILED" });
-    if failed > 0 {
-        std::process::exit(101);
-    }
+    run_tests(&tests);
 }
 
 /// A folder for one test, removed when it ends.
@@ -149,7 +116,7 @@ fn cmd(script: &str) -> Vec<String> {
 }
 
 fn repository_file(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/documents").join(rel)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)
 }
 
 // The init runs only inside rack's sandbox: started by hand on the host, it refuses before it
@@ -405,7 +372,7 @@ fn operation_bounds_swap() -> Outcome {
     }
 }
 
-// --- Bazel in the sandbox -----------------------------------------------------
+// --- Bazel in the sandbox -----------------------------------------------------------------
 
 /// The SDK these tests build with: an unpacked SDK folder that RACK_TEST_SDK names, read-only.
 /// They need a supported host too.

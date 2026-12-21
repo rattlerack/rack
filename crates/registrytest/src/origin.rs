@@ -2,6 +2,7 @@
 //! asset hosts alike.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,13 +36,20 @@ fn key(raw: &str) -> String {
 }
 
 impl Origin {
-    /// Starts the origin on the loopback.
+    /// Starts the origin on a free port of the loopback, which the transport of [`Origin::policies`]
+    /// dials.
     pub fn new() -> Origin {
+        Origin::at("127.0.0.1:0".parse().expect("an address")).expect("a loopback port")
+    }
+
+    /// Starts the origin at `addr`: at the loopback's port 443, with [`HOSTS`] mapped to the
+    /// loopback, a rack that trusts its authority reaches it as it reaches a public registry.
+    pub fn at(addr: SocketAddr) -> std::io::Result<Origin> {
         let certs = Arc::new(Certificates::new(&HOSTS));
         let files = Arc::new(Mutex::new(Files::default()));
         let shared = files.clone();
-        let server = Server::start(certs, Arc::new(move |req: &Request, w: &mut Responder| serve(&shared, req, w)));
-        Origin { server, files }
+        let server = Server::start_at(addr, certs, Arc::new(move |req: &Request, w: &mut Responder| serve(&shared, req, w)))?;
+        Ok(Origin { server, files })
     }
 
     /// Serves `body` at the URL.

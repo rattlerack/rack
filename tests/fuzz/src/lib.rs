@@ -1,0 +1,185 @@
+//! What each fuzz target holds of every input, and the inputs it starts from.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticSdk, pack, record, root};
+use rack_schema::{Envelope, Manifest, Mode, Status, Time, canonical, canonical_bytes, parse, parse_https_url, parse_release_url};
+use rack_transport::{Limits, extract};
+use rack_trust::Store;
+
+/// When the envelope target's catalog was issued, and the time it is accepted at.
+const ISSUED: Time = Time::from_unix(1_797_811_200);
+const NOW: Time = ISSUED.add(60);
+
+/// A target: its name, its property, and its seeds.
+pub type Target = (&'static str, fn(&[u8]), Vec<Vec<u8>>);
+
+/// Every target.
+pub fn targets() -> Vec<Target> {
+    vec![("json", json, json_seeds()), ("tar", tar, tar_seeds()), ("envelope", envelope, envelope_seeds()), ("uri", uri, uri_seeds()), ("manifest", manifest, manifest_seeds())]
+}
+
+/// Any input either fails to parse or has a canonical form that parses back to itself.
+pub fn json(data: &[u8]) {
+    for mode in [Mode::Strict, Mode::IJson] {
+        let Ok(v) = parse(data, mode, 1 << 20) else { continue };
+        let once = canonical(&v).expect("a parsed value has a canonical form");
+        let twice = canonical_bytes(&once, mode, 0).expect("a canonical form parses");
+        assert!(once == twice, "the canonical form is not stable: {:?} then {:?}", String::from_utf8_lossy(&once), String::from_utf8_lossy(&twice));
+    }
+}
+
+fn json_seeds() -> Vec<Vec<u8>> {
+    let seeds: [&[u8]; 7] = [
+        br#"{"b":[1,-2,9007199254740991],"a":{"z":null,"y":"x\u00e9\ud83d\ude00"}}"#,
+        br#"{"a":1,"a":2}"#,
+        br#""\ud800""#,
+        b"1.5",
+        b"[[[[]]]]",
+        b"\"\xff\"",
+        br#"{"\u0000":"\b\f\n\r\t"}"#,
+    ];
+    seeds.map(<[u8]>::to_vec).to_vec()
+}
+
+/// A folder of one input's, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Scratch {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("rack-fuzz-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap_or_else(|e| panic!("{}: {e}", self.0.display()));
+    }
+}
+
+/// Whatever the archive, extraction either fails leaving nothing, or writes only regular files and
+/// folders inside its destination.
+pub fn tar(data: &[u8]) {
+    let scratch = Scratch::new();
+    let dest = scratch.0.join("out");
+    match extract(data, &dest, Limits { files: 64, bytes: 1 << 20, file_bytes: 1 << 19 }, "") {
+        Err(_) => {
+            let left: Vec<_> = std::fs::read_dir(&scratch.0).unwrap().map(|e| e.unwrap().path()).collect();
+            assert!(left.is_empty(), "a failed extraction left {left:?}");
+        }
+        Ok(_) => {
+            let beside: Vec<_> = std::fs::read_dir(&scratch.0).unwrap().map(|e| e.unwrap().path()).collect();
+            assert!(beside == [dest.clone()], "an extraction wrote outside its destination: {beside:?}");
+            only_files_and_folders(&dest);
+        }
+    }
+}
+
+fn only_files_and_folders(dir: &Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        assert!(kind.is_file() || kind.is_dir(), "wrote {}, which is {kind:?}", entry.path().display());
+        if kind.is_dir() {
+            only_files_and_folders(&entry.path());
+        }
+    }
+}
+
+fn tar_seeds() -> Vec<Vec<u8>> {
+    let archive = |name: &str, entry: Entry| pack("top", &BTreeMap::from([(name.to_string(), entry)]));
+    let (one, other) = (archive("a", Entry::exe("x")), archive("b", Entry::file("y")));
+    let two_streams = [one.clone(), other].concat();
+    vec![one, archive("../../evil", Entry::file("x")), archive("l", Entry { body: b"/".to_vec(), executable: false, link: true }), b"not an archive".to_vec(), two_streams]
+}
+
+/// No envelope is accepted unless its payload carries a valid signature by the trusted key, and a
+/// refusal never writes trust state.
+pub fn envelope(data: &[u8]) {
+    let scratch = Scratch::new();
+    let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
+    match store.accept(data, NOW) {
+        Err(_) => assert!(store.current(NOW).is_err(), "a refused envelope left a trusted catalog"),
+        Ok(catalog) => {
+            let e = Envelope::parse(data).expect("an accepted envelope parses");
+            assert!(
+                rack_trust::verify_signature(&root().public_key, &e.payload, &e.signature) && e.key_id == root().key_id(),
+                "accepted an envelope without a valid signature by the trusted key"
+            );
+            assert_eq!(catalog.parsed.registry_id, REGISTRY_ID, "accepted a catalog of another registry");
+        }
+    }
+}
+
+fn envelope_seeds() -> Vec<Vec<u8>> {
+    let sdk = SyntheticSdk::new("0.1.0");
+    let sdks = vec![record(&sdk.manifest, &sdk.archive(), Status::Active, ISSUED)];
+    let valid = Catalog { sequence: 1, issued: ISSUED, previous: None, sdks, packages: vec![] }.envelope();
+    let unsigned = format!(r#"{{"schema":1,"keyId":"{}","payload":"e30=","signature":""}}"#, root().key_id());
+    vec![valid, unsigned.into_bytes(), b"{}".to_vec()]
+}
+
+/// An accepted URL is https, has a host, and carries no user information or fragment; a release
+/// URL is on github.com.
+pub fn uri(data: &[u8]) {
+    let Ok(s) = std::str::from_utf8(data) else { return };
+    if let Ok(u) = parse_https_url(s) {
+        assert!(u.scheme == "https" && !u.hostname().is_empty() && !u.has_user && u.fragment.is_empty(), "accepted {s:?} as {u:?}");
+    }
+    if let Ok(u) = parse_release_url(s) {
+        assert_eq!(u.host, "github.com", "accepted the release URL {s:?}");
+    }
+}
+
+fn uri_seeds() -> Vec<Vec<u8>> {
+    [
+        "https://github.com/o/r/releases/download/t/f.tar.gz",
+        "https://example.org/x?y=1",
+        "http://example.org",
+        "https://user@host/",
+        "https://h/#f",
+        "https:///x",
+        "https://h:8443/x",
+        "javascript:alert(1)",
+    ]
+    .map(|s| s.as_bytes().to_vec())
+    .to_vec()
+}
+
+/// A manifest either fails or writes back as one that parses to the same canonical bytes.
+pub fn manifest(data: &[u8]) {
+    let Ok(m) = Manifest::parse(data) else { return };
+    let out = canonical(&m.value()).expect("a manifest has a canonical form");
+    let again = Manifest::parse(&out).unwrap_or_else(|e| panic!("the written manifest {:?} does not parse: {e}", String::from_utf8_lossy(&out)));
+    assert!(canonical(&again.value()).expect("a manifest has a canonical form") == out, "a manifest's round trip differs");
+}
+
+fn manifest_seeds() -> Vec<Vec<u8>> {
+    let seeds: [&[u8]; 2] = [
+        br#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{"rt_packet":"1.0.0"}}"#,
+        br#"{"schema":1,"name":"rattle","kind":"lib","version":"1.0.0","sdk":"0.1.0","dependencies":{}}"#,
+    ];
+    seeds.map(<[u8]>::to_vec).to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    // Each target holds of its seeds and of every input a past run failed on (regressions/TARGET/).
+    #[test]
+    fn targets_hold_of_seeds_and_regressions() {
+        let regressions = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("regressions");
+        for (name, property, seeds) in super::targets() {
+            assert!(!seeds.is_empty(), "{name} has no seeds");
+            seeds.iter().for_each(|s| property(s));
+            let Ok(kept) = std::fs::read_dir(regressions.join(name)) else { continue };
+            for file in kept {
+                property(&std::fs::read(file.unwrap().path()).unwrap());
+            }
+        }
+    }
+}
