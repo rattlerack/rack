@@ -682,3 +682,13 @@ fn read_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     walk(root, root, &mut out);
     out
 }
+
+// A temporary folder is private to the user whatever the umask: rack refuses to keep state in one
+// that others can write, which a umask of 0002 would make it.
+#[test]
+fn temporary_folders_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = rack_registrytest::Home::new("publish-private");
+    let dir = crate::publication::make_temp_dir(home.path(), "private-").unwrap();
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+}

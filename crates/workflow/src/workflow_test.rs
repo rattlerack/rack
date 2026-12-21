@@ -419,3 +419,13 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     let leftovers: Vec<_> = std::fs::read_dir(dir.join(".rack")).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().starts_with(rack_project::TEMP_PREFIX)).collect();
     assert!(leftovers.is_empty(), "a failed stage left {leftovers:?}");
 }
+
+// A temporary folder is private to the user whatever the umask: rack refuses to keep state in one
+// that others can write, which a umask of 0002 would make it.
+#[test]
+fn temporary_folders_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("workflow-private");
+    let dir = crate::archive::temp_dir(home.path(), "private-").unwrap();
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+}

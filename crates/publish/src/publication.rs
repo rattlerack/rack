@@ -2,6 +2,7 @@
 //! are compared byte for byte, and the maintainer's status and owner changes.
 
 use std::fs;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
@@ -185,12 +186,13 @@ pub fn add_sdk(s: &mut State, record: SdkRecord, u: &Uploads, now: Time) -> Resu
     s.append(change, now)
 }
 
-/// A new folder in `parent` named with rack's temporary prefix and `stem`.
+/// A new folder in `parent`, private to this user whatever the umask, named with rack's temporary
+/// prefix and `stem`.
 pub(crate) fn make_temp_dir(parent: &Path, stem: &str) -> std::io::Result<PathBuf> {
     for attempt in 0u32..10_000 {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) ^ (std::process::id() << 8) ^ attempt;
         let dir = parent.join(format!("{}{stem}{nonce:08x}", rack_project::TEMP_PREFIX));
-        match fs::create_dir(&dir) {
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

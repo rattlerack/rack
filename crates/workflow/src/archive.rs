@@ -2,6 +2,7 @@
 //! 8.3 and 8.4).
 
 use std::io::Read;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
@@ -111,12 +112,13 @@ pub(crate) fn temp_path(parent: &Path, stem: &str) -> Result<std::path::PathBuf>
     Ok(dir)
 }
 
-/// A new folder in `parent` named with rack's temporary prefix and `stem`.
+/// A new folder in `parent`, private to this user whatever the umask, named with rack's temporary
+/// prefix and `stem`.
 pub(crate) fn temp_dir(parent: &Path, stem: &str) -> Result<std::path::PathBuf> {
     for attempt in 0u32..10_000 {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) ^ (std::process::id() << 8) ^ attempt;
         let dir = parent.join(format!("{}{stem}{nonce:08x}", rack_project::TEMP_PREFIX));
-        match std::fs::create_dir(&dir) {
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot make a folder in {}", parent.display()))),

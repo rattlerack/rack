@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -93,7 +94,7 @@ pub fn smoke(cancel: &Cancel, root: &Path, m: &SdkManifest) -> Result<()> {
         use std::hash::{BuildHasher, Hasher};
         let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
         let dir = std::env::temp_dir().join(format!("rack-smoke-{n}"));
-        std::fs::create_dir(&dir).map_err(|e| Error::wrap(Code::Io, e, "cannot make a folder for the SDK's smoke check"))?;
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| Error::wrap(Code::Io, e, "cannot make a folder for the SDK's smoke check"))?;
         dir
     };
     let checked = (|| {
