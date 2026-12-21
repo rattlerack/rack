@@ -62,3 +62,25 @@ with and without `--json`, all of which end before rack reads any state or reach
 
 `make.sh` runs each line in an empty environment (`PATH=/usr/bin:/bin` and a fresh `HOME`) from an
 empty folder. `crates/cli`'s tests require the same three for each line, byte for byte.
+
+## publish/
+
+A registry of the seed libraries: `ledger/` holds its five events, `snapshot-N/` the payload and the
+static site of its snapshot N, and `N.json` that snapshot's signed envelope. The ledger adds SDK 0.1.0
+(`release/`) and publishes the three seed submissions of `registry/submissions/` at fixed commits and
+times; snapshot 1 is taken; rt_hex 1.0.0 is yanked; and snapshot 2 is taken. With `$S` a scratch folder:
+
+```sh
+cargo run -p rack-publish --example seed_registry $S publish
+rack registry snapshot --repo $S/repo --sequence 1 --out $S/1
+rack registry sign --payload $S/1/payload.json --key seed \
+  --out $S/repo/release/catalog-state/snapshots/1.json
+cargo run -p rack-publish --example seed_registry $S yank
+rack registry snapshot --repo $S/repo --sequence 2 --out $S/2
+rack registry sign --payload $S/2/payload.json --key seed \
+  --previous $S/repo/release/catalog-state/snapshots/1.json \
+  --out $S/repo/release/catalog-state/snapshots/2.json
+```
+
+`crates/publish/tests/fixtures.rs` publishes the seeds again and requires the same ledger, payloads,
+sites, envelopes and release records at the same times, byte for byte.

@@ -1,0 +1,8 @@
+body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 72rem; padding: 1rem; line-height: 1.5; color: #1b1b1b; }
+header { font-weight: 600; margin-bottom: 1rem; }
+.notice { border-left: 4px solid #b26b00; background: #fff6e5; padding: 0.5rem 1rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid #ddd; padding: 0.3rem 0.5rem; text-align: left; vertical-align: top; }
+code { font-size: 0.85em; word-break: break-all; }
+.status { font-size: 0.8em; text-transform: uppercase; color: #555; }
+footer { margin-top: 2rem; font-size: 0.85em; color: #555; }
