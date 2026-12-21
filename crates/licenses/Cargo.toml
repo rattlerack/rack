@@ -1,0 +1,12 @@
+[package]
+name = "rack-licenses"
+description = "The texts of the licences a published library may use, and whether a LICENSE file is one of them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-schema.workspace = true

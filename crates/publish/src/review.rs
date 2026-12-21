@@ -1,0 +1,228 @@
+//! The maintainer's review of a submission (sections 8.4 and 8.5), read from the reviewed commit
+//! of the registry repository.
+
+use std::path::Path;
+
+use rack_failure::{Code, Error, Result};
+use rack_project::MANIFEST_FILE;
+use rack_schema::{Archive, Change, PackageRecord, Review, SdkManifest, Status, Submission, Time};
+
+use crate::archive::{archive_name, file_hashes, pack};
+use crate::policy::{Package, check_package, policy_error, METADATA_FILE, RULE_MANIFEST, RULE_MUTATION, RULE_REVIEW, RULE_SDK};
+use crate::state::State;
+use crate::tree::{Git, clean_path};
+
+/// A submission's folder in the registry repository, conventionally
+/// registry/submissions/NAME/VERSION: the author's submission.json and source/, and the
+/// maintainer's review.json.
+pub const SUBMISSION_FILE: &str = "submission.json";
+pub const REVIEW_FILE: &str = "review.json";
+pub const SOURCE_DIR: &str = "source";
+
+/// The GitHub release that holds a package release's assets.
+pub fn release_tag(name: &str, version: &str) -> String {
+    format!("pkg-{name}-{version}")
+}
+
+/// The release asset name of a proof report.
+pub fn report_name(name: &str, version: &str, sdk: &str, digest: &str) -> String {
+    format!("proof-{name}-{version}-sdk-{sdk}-{digest}.json")
+}
+
+/// The GitHub Release download URL of an asset of a release.
+pub fn asset_url(repo: &str, tag: &str, file: &str) -> String {
+    format!("{}/releases/download/{tag}/{file}", repo.strip_suffix('/').unwrap_or(repo))
+}
+
+/// Gives the sdk.json of an installed SDK.
+pub type SdkSource<'a> = &'a dyn Fn(&str) -> Result<SdkManifest>;
+
+/// A submission that passed review: its reviewed source, the documents that describe it, and the
+/// release record it would be published as, all but its proof report.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    /// The submission's folder, relative to the repository's root.
+    pub rel: String,
+    /// The reviewed commit that last changed it.
+    pub commit: String,
+    pub package: Package,
+    /// The package's canonical archive, rebuilt from the reviewed source.
+    pub archive: Vec<u8>,
+    pub submission: Submission,
+    pub review: Review,
+    /// Whether publication adds a new version, or adds an SDK to a published one.
+    pub attest: bool,
+    /// The sdk.json of the SDK the release is checked against.
+    pub sdk: SdkManifest,
+    /// The release record, with no proof report: its state active, its one SDK the target, and
+    /// publishedAt the published record's for an attestation or the review's time otherwise.
+    pub record: PackageRecord,
+}
+
+impl Candidate {
+    /// The change publication would make, as the ledger names it.
+    pub fn kind(&self) -> &'static str {
+        if self.attest { rack_schema::CHANGE_ATTEST } else { rack_schema::CHANGE_PUBLISH }
+    }
+
+    /// The candidate's change with a proof report.
+    pub fn change(&self, report_sha256: &str, report_url: &str) -> Change {
+        let mut r = self.record.clone();
+        let sdk = r.supported_sdks[0].clone();
+        r.proof_report_sha256_by_sdk = [(sdk.clone(), report_sha256.to_string())].into();
+        r.proof_report_url_by_sdk = [(sdk, report_url.to_string())].into();
+        let review = self.review.clone();
+        if self.attest { Change::Attest { release: r, review } } else { Change::Publish { release: r, review } }
+    }
+}
+
+/// Reads a document of the reviewed commit.
+fn read_document<T>(g: &Git, commit: &str, rel: &str, name: &str, parse: fn(&[u8]) -> std::result::Result<T, rack_schema::Error>) -> Result<T> {
+    let data = g
+        .read_file(commit, &format!("{rel}/{name}"))
+        .map_err(|e| Error::wrap(Code::Policy, e, format!("the submission has no {name}")).with("rule", RULE_REVIEW).with("file", name))?;
+    parse(&data).map_err(|e| Error::wrap(Code::Policy, e, format!("{name} is invalid")).with("rule", RULE_REVIEW).with("file", name))
+}
+
+/// Resolves a path as Go's filepath.Abs, then filepath.EvalSymlinks when it can.
+fn resolved(p: &Path) -> Result<std::path::PathBuf> {
+    let abs = std::path::absolute(p).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot resolve {}", p.display())))?;
+    let abs = std::path::PathBuf::from(clean_path(&abs.to_string_lossy()));
+    Ok(std::fs::canonicalize(&abs).unwrap_or(abs))
+}
+
+/// Names a submission folder relative to the registry repository's root, which it must be
+/// inside.
+pub fn submission_rel(repo: &Path, submission: &Path) -> Result<String> {
+    let top = Git { dir: repo.to_path_buf() }.toplevel()?;
+    let abs_repo = resolved(repo)?;
+    if Path::new(&clean_path(&top)) != abs_repo {
+        return Err(Error::new(Code::InvalidArgument, format!("{} is not the root of a git repository (its root is {top})", repo.display())));
+    }
+    let abs = resolved(submission)?;
+    let outside = || Error::new(Code::InvalidArgument, format!("{} is not a folder inside the registry repository {}", submission.display(), repo.display()));
+    let rel = abs.strip_prefix(&abs_repo).map_err(|_| outside())?.to_string_lossy().into_owned();
+    if rel.is_empty() || rel.starts_with("..") {
+        return Err(outside());
+    }
+    rack_schema::check_relative_path_string(&format!("{rel}/{SOURCE_DIR}")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{rel} cannot be a submission's folder")))?;
+    Ok(rel)
+}
+
+impl State {
+    /// An installed SDK's sdk.json, after checking that it is the ledger's SDK of that id.
+    fn ledger_sdk(&self, sdks: SdkSource, id: &str) -> Result<SdkManifest> {
+        let Some(record) = self.ledger.sdk(id) else {
+            return Err(policy_error(RULE_SDK, "", format!("the ledger has no SDK {id}")));
+        };
+        let m = sdks(id)?;
+        m.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the installed SDK {id} is not the ledger's")))?;
+        Ok(m)
+    }
+
+    /// Asks the ledger whether it would take the candidate's change with the given proof report.
+    pub(crate) fn admit(&self, c: &Candidate, report_sha256: &str, report_url: &str) -> Result<()> {
+        self.ledger.apply(&c.change(report_sha256, report_url)).map(|_| ())
+    }
+}
+
+/// Reviews a submission against the publication policy and the ledger (sections 8.4 and 8.5):
+/// the review record, the package's files, licence and generated Bazel files, that the author's
+/// submission.json describes exactly the reviewed source and the archive rebuilt from it, and
+/// that the ledger lets the submitter publish this version checked against the target SDK. It
+/// reads only the reviewed commit, never the working tree. The target is the SDK of the
+/// package's rack.json for a new version (an empty `target`); another one adds that SDK to a
+/// published version. Each SDK must be installed and be the ledger's.
+pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) -> Result<Candidate> {
+    let g = Git { dir: s.repo.clone() };
+    let commit = g.last_commit(rel)?;
+    let sub = read_document(&g, &commit, rel, SUBMISSION_FILE, Submission::parse)?;
+    let review = read_document(&g, &commit, rel, REVIEW_FILE, Review::parse)?;
+    let target = if target.is_empty() { sub.sdk_id.clone() } else { target.to_string() };
+    if review.name != sub.name || review.version != sub.version {
+        return Err(policy_error(
+            RULE_REVIEW,
+            REVIEW_FILE,
+            format!("review.json reviews {}@{}, but the submission is {}@{}", review.name, review.version, sub.name, sub.version),
+        ));
+    }
+    let own = s.ledger_sdk(sdks, &sub.sdk_id)?;
+    let target_sdk = if target != sub.sdk_id { s.ledger_sdk(sdks, &target)? } else { own.clone() };
+    let tree = g.read_tree(&commit, &format!("{rel}/{SOURCE_DIR}"))?;
+    let pkg = check_package(&tree, &own)?;
+    let m = &pkg.manifest;
+    if m.name != sub.name || m.version != sub.version {
+        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.json is {}@{}, but the submission is {}@{}", m.name, m.version, sub.name, sub.version)));
+    }
+    check_submission(&pkg, &sub)?;
+    let archive = pack(&m.name, &m.version, &tree)?;
+    let digest = rack_project::sha256(&archive);
+    if digest != sub.archive_sha256 || archive.len() as i64 != sub.size_bytes {
+        return Err(policy_error(
+            RULE_MUTATION,
+            SUBMISSION_FILE,
+            format!(
+                "the archive rebuilt from the reviewed source (sha256 {digest}, {} bytes) is not the one the author prepared (sha256 {}, {} bytes)",
+                archive.len(),
+                sub.archive_sha256,
+                sub.size_bytes
+            ),
+        ));
+    }
+    let mut record = PackageRecord {
+        name: m.name.clone(),
+        version: m.version.clone(),
+        owner: review.submitter.clone(),
+        description: pkg.metadata.description.clone(),
+        homepage: pkg.metadata.homepage.clone(),
+        license: pkg.metadata.license.clone(),
+        dependencies: m.dependencies.clone(),
+        archive: Archive {
+            url: asset_url(&s.config.release_repo, &release_tag(&m.name, &m.version), &archive_name(&m.name, &m.version, &digest)),
+            sha256: digest.clone(),
+            size_bytes: archive.len() as i64,
+        },
+        source_commit: commit.clone(),
+        source_path: format!("{rel}/{SOURCE_DIR}"),
+        supported_sdks: vec![target.clone()],
+        proof_report_sha256_by_sdk: Default::default(),
+        proof_report_url_by_sdk: Default::default(),
+        state: Status::Active,
+        reason: None,
+        published_at: now,
+    };
+    let mut attest = false;
+    if let Some(published) = s.ledger.release(&m.name, &m.version) {
+        attest = true;
+        record.published_at = published.published_at;
+    }
+    let c = Candidate { rel: rel.to_string(), commit, package: pkg, archive, submission: sub, review, attest, sdk: target_sdk, record };
+    // Whether the ledger would take the change does not depend on the proof report, which the
+    // checked build has yet to write.
+    s.admit(&c, "", "")?;
+    Ok(c)
+}
+
+/// Checks that the author's submission.json describes the reviewed package exactly.
+fn check_submission(pkg: &Package, sub: &Submission) -> Result<()> {
+    let hashes = file_hashes(&pkg.tree);
+    if hashes != sub.source_file_hashes {
+        for (p, h) in &hashes {
+            if sub.source_file_hashes.get(p) != Some(h) {
+                return Err(policy_error(RULE_MUTATION, p, format!("{p} is not the file the author prepared")));
+            }
+        }
+        for p in sub.source_file_hashes.keys() {
+            if !hashes.contains_key(p) {
+                return Err(policy_error(RULE_MUTATION, p, format!("the author prepared {p}, which the reviewed source lacks")));
+            }
+        }
+    }
+    if rack_project::manifest_sha256(&pkg.manifest)? != sub.manifest_sha256 {
+        return Err(policy_error(RULE_MUTATION, MANIFEST_FILE, "rack.json is not the manifest the author prepared"));
+    }
+    if sub.author_metadata != pkg.metadata {
+        return Err(policy_error(RULE_MUTATION, METADATA_FILE, "package.json is not the metadata the author prepared"));
+    }
+    Ok(())
+}

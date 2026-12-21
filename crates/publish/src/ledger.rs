@@ -1,0 +1,459 @@
+//! The registry ledger's decision. It follows the Lean model in `formal/RackFormal/Ledger.lean`
+//! definition by definition, in the same order of checks: [`step`] is its `apply`, on the same
+//! facts the catalog decision reads ([`SdkFact`] and [`PackageFact`]), and
+//! `formal/RackFormal/LedgerLaws.lean` proves its laws. `tests/model` checks the two against each
+//! other. A defect is fixed in the model first.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use rack_failure::{Code, Error, Result};
+use rack_schema::{Change, PackageRecord, Payload, SdkRecord, Status as RecordStatus, Time, CATALOG_LIFETIME};
+use rack_trust::{PackageFact, Report, SdkFact, Status, locked_state, package_fact_of, sdk_fact_of};
+
+use crate::policy::{policy_error, RULE_CAPACITY, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_NAMESPACE, RULE_OWNER, RULE_REVIEW, RULE_SDK, RULE_STATUS};
+
+/// The most package releases a catalog may list (section 7.4).
+pub const MAX_RELEASES: usize = rack_schema::MAX_PACKAGE_RELEASES;
+
+/// Why the ledger refuses an event, as the model's `Refusal`, in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    SdkExists,
+    SdkNotActive,
+    SdkUnknown,
+    RevokedIsFinal,
+    Unchanged,
+    DuplicateVersion,
+    Unauthorized,
+    SdkUnusable,
+    DependencyUnusable,
+    Capacity,
+    ReleaseUnknown,
+    RecordMismatch,
+    AlreadySupported,
+    OwnerUnknown,
+}
+
+impl Refusal {
+    /// The policy rule a refusal breaks.
+    pub fn rule(self) -> &'static str {
+        match self {
+            Refusal::DuplicateVersion | Refusal::RecordMismatch | Refusal::AlreadySupported => RULE_DUPLICATE,
+            Refusal::Unauthorized => RULE_NAMESPACE,
+            Refusal::SdkUnusable | Refusal::SdkExists | Refusal::SdkNotActive | Refusal::SdkUnknown => RULE_SDK,
+            Refusal::DependencyUnusable => RULE_DEPENDENCY,
+            Refusal::Capacity => RULE_CAPACITY,
+            _ => RULE_STATUS,
+        }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Refusal::SdkExists => "the ledger already has an SDK with this id",
+            Refusal::SdkNotActive => "a new SDK record must be active",
+            Refusal::SdkUnknown => "the ledger has no SDK with this id",
+            Refusal::RevokedIsFinal => "the record is revoked, and a revoked record never changes",
+            Refusal::Unchanged => "the record already has this status or owner",
+            Refusal::DuplicateVersion => "this version is already published, and a published version is never replaced",
+            Refusal::Unauthorized => "the package belongs to another owner",
+            Refusal::SdkUnusable => "the SDK is not an active SDK of the ledger",
+            Refusal::DependencyUnusable => "a dependency's minimum version is not an active release checked against the SDK",
+            Refusal::Capacity => "the catalog would list more than 500 package releases",
+            Refusal::ReleaseUnknown => "the ledger has no such release",
+            Refusal::RecordMismatch => "the release's immutable fields differ from the published record's",
+            Refusal::AlreadySupported => "the release is already checked against this SDK",
+            Refusal::OwnerUnknown => "the ledger has no release of this package, so it has no owner",
+        })
+    }
+}
+
+/// A refusal is the cause of the policy failure that reports it.
+impl std::error::Error for Refusal {}
+
+/// The refusal in an error's chain, if the ledger refused.
+pub fn refusal_of(err: &(dyn std::error::Error + 'static)) -> Option<Refusal> {
+    let mut next = Some(err);
+    while let Some(e) = next {
+        if let Some(r) = e.downcast_ref::<Refusal>() {
+            return Some(*r);
+        }
+        next = e.source();
+    }
+    None
+}
+
+/// A package's owner, as the model's (package, login).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub name: String,
+    pub login: String,
+}
+
+/// A dependency's minimum version, as the model's (package, version).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dep {
+    pub name: String,
+    pub version: String,
+}
+
+/// The model's `Ledger`: the facts of each record, and the owners.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facts {
+    pub sdks: Vec<SdkFact>,
+    pub packages: Vec<PackageFact>,
+    pub owners: Vec<Owner>,
+}
+
+/// The model's `Event`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    AddSdk(SdkFact),
+    SetSdk { id: String, status: Status },
+    Publish { name: String, version: String, immutable: String, sdk: String, report: String, submitter: String, deps: Vec<Dep> },
+    Attest { name: String, version: String, immutable: String, sdk: String, report: String, deps: Vec<Dep> },
+    SetRelease { name: String, version: String, status: Status },
+    SetOwner { name: String, owner: String },
+}
+
+impl Event {
+    /// The event's kind, as the model names it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Event::AddSdk(_) => "addSdk",
+            Event::SetSdk { .. } => "setSdk",
+            Event::Publish { .. } => "publish",
+            Event::Attest { .. } => "attest",
+            Event::SetRelease { .. } => "setRelease",
+            Event::SetOwner { .. } => "setOwner",
+        }
+    }
+}
+
+fn find_sdk<'a>(f: &'a Facts, id: &str) -> Option<&'a SdkFact> {
+    f.sdks.iter().find(|s| s.id == id)
+}
+
+fn find_release<'a>(f: &'a Facts, name: &str, version: &str) -> Option<&'a PackageFact> {
+    f.packages.iter().find(|p| p.name == name && p.version == version)
+}
+
+fn owner_of<'a>(f: &'a Facts, name: &str) -> Option<&'a str> {
+    f.owners.iter().find(|o| o.name == name).map(|o| o.login.as_str())
+}
+
+/// The model's `transition`.
+fn transition(old: Status, new: Status) -> Option<Refusal> {
+    if old == Status::Revoked {
+        Some(Refusal::RevokedIsFinal)
+    } else if old == new {
+        Some(Refusal::Unchanged)
+    } else {
+        None
+    }
+}
+
+fn sdk_usable(f: &Facts, id: &str) -> bool {
+    find_sdk(f, id).is_some_and(|s| s.status == Status::Active)
+}
+
+fn dep_usable(f: &Facts, sdk: &str, d: &Dep) -> bool {
+    find_release(f, &d.name, &d.version).is_some_and(|r| r.state == Status::Active && r.supported.iter().any(|s| s == sdk))
+}
+
+fn owned_by_other(f: &Facts, name: &str, submitter: &str) -> bool {
+    owner_of(f, name).is_some_and(|o| o != submitter)
+}
+
+/// The model's `apply`: the facts after an event, or why it is refused.
+pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
+    match e {
+        Event::AddSdk(sdk) => {
+            if find_sdk(f, &sdk.id).is_some() {
+                return Err(Refusal::SdkExists);
+            }
+            if sdk.status != Status::Active {
+                return Err(Refusal::SdkNotActive);
+            }
+            let mut n = f.clone();
+            n.sdks.push(sdk.clone());
+            Ok(n)
+        }
+        Event::SetSdk { id, status } => {
+            let s = find_sdk(f, id).ok_or(Refusal::SdkUnknown)?;
+            if let Some(r) = transition(s.status, *status) {
+                return Err(r);
+            }
+            let mut n = f.clone();
+            for s in n.sdks.iter_mut().filter(|s| &s.id == id) {
+                s.status = *status;
+            }
+            Ok(n)
+        }
+        Event::Publish { name, version, immutable, sdk, report, submitter, deps } => {
+            if find_release(f, name, version).is_some() {
+                return Err(Refusal::DuplicateVersion);
+            }
+            if owned_by_other(f, name, submitter) {
+                return Err(Refusal::Unauthorized);
+            }
+            if !sdk_usable(f, sdk) {
+                return Err(Refusal::SdkUnusable);
+            }
+            if !deps.iter().all(|d| dep_usable(f, sdk, d)) {
+                return Err(Refusal::DependencyUnusable);
+            }
+            if f.packages.len() >= MAX_RELEASES {
+                return Err(Refusal::Capacity);
+            }
+            let mut n = f.clone();
+            n.packages.push(PackageFact {
+                name: name.clone(),
+                version: version.clone(),
+                immutable: immutable.clone(),
+                state: Status::Active,
+                supported: vec![sdk.clone()],
+                reports: vec![Report { sdk: sdk.clone(), value: report.clone() }],
+            });
+            if owner_of(f, name).is_none() {
+                n.owners.push(Owner { name: name.clone(), login: submitter.clone() });
+            }
+            Ok(n)
+        }
+        Event::Attest { name, version, immutable, sdk, report, deps } => {
+            let r = find_release(f, name, version).ok_or(Refusal::ReleaseUnknown)?;
+            if &r.immutable != immutable {
+                return Err(Refusal::RecordMismatch);
+            }
+            if r.state == Status::Revoked {
+                return Err(Refusal::RevokedIsFinal);
+            }
+            if r.supported.iter().any(|s| s == sdk) {
+                return Err(Refusal::AlreadySupported);
+            }
+            if !sdk_usable(f, sdk) {
+                return Err(Refusal::SdkUnusable);
+            }
+            if !deps.iter().all(|d| dep_usable(f, sdk, d)) {
+                return Err(Refusal::DependencyUnusable);
+            }
+            let mut n = f.clone();
+            for p in n.packages.iter_mut().filter(|p| &p.name == name && &p.version == version) {
+                p.supported.push(sdk.clone());
+                p.reports.push(Report { sdk: sdk.clone(), value: report.clone() });
+            }
+            Ok(n)
+        }
+        Event::SetRelease { name, version, status } => {
+            let r = find_release(f, name, version).ok_or(Refusal::ReleaseUnknown)?;
+            if let Some(why) = transition(r.state, *status) {
+                return Err(why);
+            }
+            let mut n = f.clone();
+            for p in n.packages.iter_mut().filter(|p| &p.name == name && &p.version == version) {
+                p.state = *status;
+            }
+            Ok(n)
+        }
+        Event::SetOwner { name, owner } => {
+            let o = owner_of(f, name).ok_or(Refusal::OwnerUnknown)?;
+            if o == owner {
+                return Err(Refusal::Unchanged);
+            }
+            let mut n = f.clone();
+            for o in n.owners.iter_mut().filter(|o| &o.name == name) {
+                o.login = owner.clone();
+            }
+            Ok(n)
+        }
+    }
+}
+
+/// The registry's records, as its events made them, in the order they were added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ledger {
+    pub sdks: Vec<SdkRecord>,
+    pub releases: Vec<PackageRecord>,
+    pub owners: Vec<Owner>,
+}
+
+impl Ledger {
+    /// The ledger's facts, as the model reads them.
+    pub fn facts(&self) -> Result<Facts> {
+        let mut f = Facts { owners: self.owners.clone(), ..Facts::default() };
+        for r in &self.sdks {
+            f.sdks.push(sdk_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute SDK {}'s facts", r.id)))?);
+        }
+        for r in &self.releases {
+            f.packages.push(package_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute {}@{}'s facts", r.name, r.version)))?);
+        }
+        Ok(f)
+    }
+
+    /// The ledger's record of an SDK.
+    pub fn sdk(&self, id: &str) -> Option<&SdkRecord> {
+        self.sdks.iter().find(|r| r.id == id)
+    }
+
+    /// The ledger's record of a release.
+    pub fn release(&self, name: &str, version: &str) -> Option<&PackageRecord> {
+        self.releases.iter().find(|r| r.name == name && r.version == version)
+    }
+
+    /// A package's owner.
+    pub fn owner(&self, name: &str) -> Option<&str> {
+        self.owners.iter().find(|o| o.name == name).map(|o| o.login.as_str())
+    }
+
+    /// Makes a change: asks [`step`] whether the ledger allows it, and if so returns the ledger
+    /// after it, which must have exactly the facts [`step`] gave. A refusal is a policy failure
+    /// naming its rule, caused by the [`Refusal`].
+    pub fn apply(&self, c: &Change) -> Result<Ledger> {
+        let facts = self.facts()?;
+        let e = event_of(c)?;
+        let after_facts = match step(&facts, &e) {
+            Ok(f) => f,
+            Err(r) => return Err(Error::wrap(Code::Policy, r, format!("{} refused", describe(c))).with("rule", r.rule())),
+        };
+        let mut n = self.clone();
+        match c {
+            Change::AddSdk(r) => n.sdks.push(r.clone()),
+            Change::SetSdk { id, status, reason } => {
+                for r in n.sdks.iter_mut().filter(|r| &r.id == id) {
+                    r.status = *status;
+                    r.notes = reason.clone();
+                }
+            }
+            Change::Publish { release, review } => {
+                n.releases.push(release.clone());
+                if n.owner(&release.name).is_none() {
+                    n.owners.push(Owner { name: release.name.clone(), login: review.submitter.clone() });
+                }
+            }
+            Change::Attest { release, .. } => {
+                let sdk = &release.supported_sdks[0];
+                for r in n.releases.iter_mut().filter(|r| r.name == release.name && r.version == release.version) {
+                    r.supported_sdks.push(sdk.clone());
+                    r.proof_report_sha256_by_sdk.insert(sdk.clone(), release.proof_report_sha256_by_sdk.get(sdk).cloned().unwrap_or_default());
+                    r.proof_report_url_by_sdk.insert(sdk.clone(), release.proof_report_url_by_sdk.get(sdk).cloned().unwrap_or_default());
+                }
+            }
+            Change::SetRelease { name, version, status, reason } => {
+                for r in n.releases.iter_mut().filter(|r| &r.name == name && &r.version == version) {
+                    r.state = *status;
+                    r.reason = if *status == RecordStatus::Active { None } else { Some(reason.clone()) };
+                }
+            }
+            Change::SetOwner { name, owner, .. } => {
+                for o in n.owners.iter_mut().filter(|o| &o.name == name) {
+                    o.login = owner.clone();
+                }
+            }
+        }
+        if !facts_equal(&n.facts()?, &after_facts) {
+            return Err(Error::new(Code::Internal, format!("the ledger after {} does not have the facts the model gives", describe(c))));
+        }
+        Ok(n)
+    }
+
+    /// The catalog payload of the ledger (section 7.4): its SDKs by numeric id, its releases by
+    /// name and numeric version, and its owners.
+    pub fn payload(&self, registry_id: &str, sequence: i64, issued: Time, previous: Option<String>) -> Payload {
+        let mut sdks = self.sdks.clone();
+        sdks.sort_by(|a, b| version_order(&a.id, &b.id));
+        let mut releases = self.releases.clone();
+        releases.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| version_order(&a.version, &b.version)));
+        let owners: BTreeMap<String, String> = self.owners.iter().map(|o| (o.name.clone(), o.login.clone())).collect();
+        Payload {
+            registry_id: registry_id.to_string(),
+            sequence,
+            issued_at: issued,
+            expires_at: issued.add(CATALOG_LIFETIME),
+            sdks,
+            packages: releases,
+            owners,
+            previous_payload_sha256: previous,
+        }
+    }
+}
+
+/// Numeric version order, as Go's sort.Slice with schema.VersionLess orders distinct versions.
+fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
+    if rack_schema::version_less(a, b) {
+        std::cmp::Ordering::Less
+    } else if rack_schema::version_less(b, a) {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
+    }
+}
+
+fn facts_equal(a: &Facts, b: &Facts) -> bool {
+    let norm = |f: &Facts| {
+        let mut f = f.clone();
+        for p in &mut f.packages {
+            p.reports.sort_by(|x, y| x.sdk.cmp(&y.sdk));
+        }
+        f
+    };
+    norm(a) == norm(b)
+}
+
+fn deps_of(m: &BTreeMap<String, String>) -> Vec<Dep> {
+    m.iter().map(|(name, version)| Dep { name: name.clone(), version: version.clone() }).collect()
+}
+
+/// Checks what the model takes as given of a publication or attestation: a release record that
+/// is active, checked against exactly one SDK with its proof report, and published by the
+/// submitter its review names.
+fn check_release_change(kind: &str, r: &PackageRecord, v: &rack_schema::Review) -> Result<()> {
+    if r.state != RecordStatus::Active || r.reason.is_some() {
+        return Err(policy_error(RULE_STATUS, "", format!("{}@{} must be {kind} as active, with no reason", r.name, r.version)));
+    }
+    if r.supported_sdks.len() != 1 {
+        return Err(policy_error(RULE_SDK, "", format!("{}@{} must be {kind} with the one SDK it was checked against", r.name, r.version)));
+    }
+    if v.name != r.name || v.version != r.version {
+        return Err(policy_error(RULE_REVIEW, "", format!("the review is of {}@{}, not {}@{}", v.name, v.version, r.name, r.version)));
+    }
+    if r.owner != v.submitter {
+        return Err(policy_error(RULE_OWNER, "", format!("{}@{}'s owner is {}, but its submitter is {}", r.name, r.version, r.owner, v.submitter)));
+    }
+    Ok(())
+}
+
+/// The model's event for a change.
+pub fn event_of(c: &Change) -> Result<Event> {
+    Ok(match c {
+        Change::AddSdk(r) => Event::AddSdk(sdk_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute SDK {}'s facts", r.id)))?),
+        Change::SetSdk { id, status, .. } => Event::SetSdk { id: id.clone(), status: locked_state(*status) },
+        Change::Publish { release, review } | Change::Attest { release, review } => {
+            check_release_change(c.kind(), release, review)?;
+            let f = package_fact_of(release).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute {}@{}'s facts", release.name, release.version)))?;
+            let sdk = release.supported_sdks[0].clone();
+            let report = f.reports.iter().find(|r| r.sdk == sdk).map(|r| r.value.clone()).unwrap_or_default();
+            let (name, version, immutable, deps) = (release.name.clone(), release.version.clone(), f.immutable, deps_of(&release.dependencies));
+            if matches!(c, Change::Attest { .. }) {
+                Event::Attest { name, version, immutable, sdk, report, deps }
+            } else {
+                Event::Publish { name, version, immutable, sdk, report, submitter: review.submitter.clone(), deps }
+            }
+        }
+        Change::SetRelease { name, version, status, .. } => Event::SetRelease { name: name.clone(), version: version.clone(), status: locked_state(*status) },
+        Change::SetOwner { name, owner, .. } => Event::SetOwner { name: name.clone(), owner: owner.clone() },
+    })
+}
+
+/// Names a change for messages.
+pub fn describe(c: &Change) -> String {
+    match c {
+        Change::AddSdk(r) => format!("adding SDK {}", r.id),
+        Change::SetSdk { id, status, .. } => format!("making SDK {id} {status}"),
+        Change::Publish { release, .. } => format!("publishing {}@{}", release.name, release.version),
+        Change::Attest { release, .. } => format!("adding SDK {} to {}@{}", release.supported_sdks[0], release.name, release.version),
+        Change::SetRelease { name, version, status, .. } => format!("making {name}@{version} {status}"),
+        Change::SetOwner { name, owner, .. } => format!("giving {name} to {owner}"),
+    }
+}

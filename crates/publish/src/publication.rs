@@ -1,0 +1,245 @@
+//! Publication (section 8.5, F14 and F15): a checked build's output, catalogued after its uploads
+//! are compared byte for byte, and the maintainer's status and owner changes.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error, Result};
+use rack_schema::{Change, LedgerEvent, PackageRecord, ProofReport, SdkManifest, SdkRecord, Status, Time};
+use rack_transport::{Cancel, Cas, Policy};
+
+use crate::archive::archive_name;
+use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_REPORT, RULE_REVIEW, RULE_SDK, RULE_STATUS, RULE_UPLOAD};
+use crate::review::{Candidate, SOURCE_DIR, SdkSource, asset_url, release_tag, report_name, review};
+use crate::state::{State, create_file};
+use crate::tree::read_regular;
+
+/// The files of a checked build's output folder (rack registry build): the proposed release
+/// record, the archive and proof report under their asset names, and the build's evidence.
+pub const RELEASE_FILE: &str = "release.json";
+pub const EVIDENCE_DIR: &str = "evidence";
+
+/// A checked build's output, read back.
+#[derive(Debug, Clone)]
+pub struct Built {
+    pub record: PackageRecord,
+    pub archive: Vec<u8>,
+    pub report: Vec<u8>,
+    pub parsed: ProofReport,
+}
+
+/// Reads a checked build's output folder.
+pub fn read_built(dir: &Path) -> Result<Built> {
+    let data = fs::read(dir.join(RELEASE_FILE))
+        .map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} holds no {RELEASE_FILE}: give the output folder of rack registry build", dir.display())))?;
+    let r = PackageRecord::parse(&data).map_err(|e| Error::wrap(Code::Policy, e, format!("{RELEASE_FILE} is invalid")).with("rule", RULE_REVIEW))?;
+    if r.supported_sdks.len() != 1 {
+        return Err(policy_error(RULE_SDK, RELEASE_FILE, format!("a checked build is checked against one SDK, but {RELEASE_FILE} names {}", r.supported_sdks.len())));
+    }
+    let sdk = r.supported_sdks[0].clone();
+    let archive = read_asset(dir, &archive_name(&r.name, &r.version, &r.archive.sha256), MAX_ARCHIVE_BYTES as u64)?;
+    let report_sha = r.proof_report_sha256_by_sdk.get(&sdk).cloned().unwrap_or_default();
+    let report = read_asset(dir, &report_name(&r.name, &r.version, &sdk, &report_sha), rack_schema::MAX_PROOF_REPORT_BYTES as u64)?;
+    if rack_project::sha256(&archive) != r.archive.sha256 || archive.len() as i64 != r.archive.size_bytes {
+        return Err(policy_error(RULE_MUTATION, &archive_name(&r.name, &r.version, &r.archive.sha256), format!("the archive is not the one {RELEASE_FILE} describes")));
+    }
+    if rack_project::sha256(&report) != report_sha {
+        return Err(policy_error(RULE_REPORT, &report_name(&r.name, &r.version, &sdk, &report_sha), format!("the proof report is not the one {RELEASE_FILE} names")));
+    }
+    let parsed = ProofReport::parse(&report).map_err(|e| Error::wrap(Code::Policy, e, "the proof report is invalid").with("rule", RULE_REPORT))?;
+    Ok(Built { record: r, archive, report, parsed })
+}
+
+fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
+    let p = dir.join(name);
+    let meta = fs::symlink_metadata(&p).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("the build output has no {name}")))?;
+    if !meta.file_type().is_file() || meta.len() > limit {
+        return Err(Error::new(Code::Integrity, format!("{} is not a regular file of at most {limit} bytes", p.display())));
+    }
+    read_regular(&p, meta.len())
+}
+
+/// Checks that a proof report is the evidence of exactly this release, built from its reviewed
+/// source with the ledger's SDK.
+fn check_report(r: &ProofReport, rec: &PackageRecord, sdk: &SdkRecord, sdk_manifest: &SdkManifest) -> Result<()> {
+    for (field, have, want) in [
+        ("name", &r.name, &rec.name),
+        ("version", &r.version, &rec.version),
+        ("archiveSha256", &r.archive_sha256, &rec.archive.sha256),
+        ("sourceCommit", &r.source_commit, &rec.source_commit),
+        ("sourcePath", &r.source_path, &rec.source_path),
+        ("sdk.id", &r.sdk.id, &sdk.id),
+        ("sdk.archiveSha256", &r.sdk.archive_sha256, &sdk.archive.sha256),
+        ("sdk.compilerSha256", &r.sdk.compiler_sha256, &sdk_manifest.compiler_sha256),
+        ("sdk.proofReportSha256", &r.sdk.proof_report_sha256, &sdk_manifest.proof_report_sha256),
+    ] {
+        if have != want {
+            return Err(policy_error(RULE_REPORT, "", format!("the proof report's {field} is {}, but the release's is {}", go_quote(have), go_quote(want))).with("field", field));
+        }
+    }
+    Ok(())
+}
+
+/// Fetches release assets from their public URLs.
+pub struct Uploads<'a> {
+    pub policy: Policy,
+    /// A folder for verifying large assets, such as an SDK archive; what is made in it is
+    /// removed afterwards.
+    pub scratch: PathBuf,
+    pub cancel: &'a Cancel,
+}
+
+impl Uploads<'_> {
+    /// Fetches a public asset and compares it with the bytes reviewed.
+    fn fetch(&self, url: &str, want: &[u8]) -> Result<()> {
+        let got = rack_transport::fetch_bytes(self.cancel, &self.policy, url, want.len() as u64)
+            .map_err(|e| Error::wrap(Code::Policy, e, format!("cannot fetch the uploaded asset {url}")).with("rule", RULE_UPLOAD).with("url", url))?;
+        if got != want {
+            return Err(policy_error(
+                RULE_UPLOAD,
+                "",
+                format!("the asset uploaded at {url} is not the reviewed one (sha256 {}, not {})", rack_project::sha256(&got), rack_project::sha256(want)),
+            )
+            .with("url", url));
+        }
+        Ok(())
+    }
+}
+
+/// Catalogues a checked build (section 8.5, F14): it reviews the submission again from its
+/// reviewed commit, checks that the build's record, archive and proof report are exactly what
+/// that review and the ledger's SDK give, fetches the archive and report from their public
+/// release URLs and compares them byte for byte, and appends the publication, or the SDK's
+/// attestation of a published version, to the ledger.
+pub fn publish(s: &mut State, build_dir: &Path, sdks: SdkSource, u: &Uploads, now: Time) -> Result<LedgerEvent> {
+    let b = read_built(build_dir)?;
+    let rec = &b.record;
+    let suffix = format!("/{SOURCE_DIR}");
+    let Some(rel) = rec.source_path.strip_suffix(&suffix).filter(|r| !r.is_empty()) else {
+        return Err(policy_error(RULE_REVIEW, RELEASE_FILE, format!("the release's sourcePath {} is not a submission's source folder", rec.source_path)));
+    };
+    let c = review(s, rel, &rec.supported_sdks[0], sdks, now)?;
+    let sdk = &c.sdk;
+    if c.commit != rec.source_commit {
+        return Err(policy_error(RULE_MUTATION, RELEASE_FILE, format!("the submission changed after the build (commit {}, built from {}): build it again", c.commit, rec.source_commit)));
+    }
+    let want = release_of(&c.change(
+        rec.proof_report_sha256_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or(""),
+        rec.proof_report_url_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or(""),
+    ));
+    let mut have = rec.clone();
+    have.published_at = want.published_at;
+    if !records_equal(&have, &want) {
+        return Err(policy_error(RULE_MUTATION, RELEASE_FILE, format!("{RELEASE_FILE} is not the record the reviewed submission gives")));
+    }
+    if b.archive != c.archive {
+        return Err(policy_error(RULE_MUTATION, "", "the built archive is not the one rebuilt from the reviewed source"));
+    }
+    let report_url = asset_url(&s.config.release_repo, &release_tag(&rec.name, &rec.version), &report_name(&rec.name, &rec.version, &sdk.id, &rack_project::sha256(&b.report)));
+    let have_url = rec.proof_report_url_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or("");
+    if have_url != report_url {
+        return Err(policy_error(RULE_REPORT, RELEASE_FILE, format!("the proof report's URL is {have_url}, not {report_url}")));
+    }
+    let ledger_sdk = s.ledger.sdk(&sdk.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", sdk.id)))?;
+    check_report(&b.parsed, rec, &ledger_sdk, sdk)?;
+    u.fetch(&rec.archive.url, &b.archive)?;
+    u.fetch(&report_url, &b.report)?;
+    let digest = rec.proof_report_sha256_by_sdk.get(&sdk.id).cloned().unwrap_or_default();
+    s.append(c.change(&digest, &report_url), now)
+}
+
+/// The release record of a publication or attestation.
+pub(crate) fn release_of(c: &Change) -> PackageRecord {
+    match c {
+        Change::Publish { release, .. } | Change::Attest { release, .. } => release.clone(),
+        _ => unreachable!("a candidate's change is a publication or an attestation"),
+    }
+}
+
+fn records_equal(a: &PackageRecord, b: &PackageRecord) -> bool {
+    matches!((rack_schema::canonical(&a.value()), rack_schema::canonical(&b.value())), (Ok(x), Ok(y)) if x == y)
+}
+
+/// Adds an SDK release to the ledger (section 7.2): its record, which must be active, whose
+/// archive is fetched from its public release URL and checked against the record's digest and
+/// size.
+pub fn add_sdk(s: &mut State, record: SdkRecord, u: &Uploads, now: Time) -> Result<LedgerEvent> {
+    if record.status != Status::Active {
+        return Err(policy_error(RULE_STATUS, "", format!("a new SDK record must be active, not {}", record.status)));
+    }
+    // Refusals that need no download come first.
+    let change = Change::AddSdk(record.clone());
+    s.ledger.apply(&change)?;
+    if u.scratch.as_os_str().is_empty() {
+        return Err(Error::new(Code::Internal, "verifying an SDK upload needs a scratch folder"));
+    }
+    let scratch = make_temp_dir(&u.scratch, "sdk-upload-")?;
+    let cas = Cas::new(&scratch);
+    let fetched = cas.fetch(u.cancel, &u.policy, &record.archive.url, &record.archive.sha256, record.archive.size_bytes as u64);
+    let _ = rack_project::remove_tree(&scratch);
+    fetched.map_err(|e| {
+        Error::wrap(Code::Policy, e, format!("the SDK archive uploaded at {} is not the one its record describes", record.archive.url))
+            .with("rule", RULE_UPLOAD)
+            .with("url", record.archive.url.clone())
+    })?;
+    s.append(change, now)
+}
+
+/// A new folder in `parent` named with rack's temporary prefix and `stem`.
+pub(crate) fn make_temp_dir(parent: &Path, stem: &str) -> Result<PathBuf> {
+    for attempt in 0u32..10_000 {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) ^ (std::process::id() << 8) ^ attempt;
+        let dir = parent.join(format!("{}{stem}{nonce:08x}", rack_project::TEMP_PREFIX));
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", parent.display()))),
+        }
+    }
+    Err(Error::new(Code::Io, format!("cannot make a scratch folder in {}: no free name", parent.display())))
+}
+
+fn check_reason(reason: &str) -> Result<()> {
+    rack_schema::check_reason(reason).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the reason is invalid"))
+}
+
+/// Yanks, restores or revokes a release (sections 8.5 and F15): yanking stops new resolution,
+/// revoking blocks every use, and restoring returns a yanked release to active. A revoked
+/// release never changes again.
+pub fn set_release(s: &mut State, name: &str, version: &str, status: Status, reason: &str, now: Time) -> Result<LedgerEvent> {
+    check_reason(reason)?;
+    s.append(Change::SetRelease { name: name.into(), version: version.into(), status, reason: reason.into() }, now)
+}
+
+/// Yanks, restores or revokes an SDK; the reason becomes its notes.
+pub fn set_sdk(s: &mut State, id: &str, status: Status, reason: &str, now: Time) -> Result<LedgerEvent> {
+    check_reason(reason)?;
+    s.append(Change::SetSdk { id: id.into(), status, reason: reason.into() }, now)
+}
+
+/// Gives a package another owner, after the maintainer's separate review of the transfer.
+/// Published releases keep their publisher.
+pub fn set_owner(s: &mut State, name: &str, owner: &str, reason: &str, now: Time) -> Result<LedgerEvent> {
+    check_reason(reason)?;
+    rack_schema::check_login_string(owner).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the owner is invalid"))?;
+    s.append(Change::SetOwner { name: name.into(), owner: owner.into(), reason: reason.into() }, now)
+}
+
+/// Writes a checked build's output in `out`, which exists: the candidate's archive and its proof
+/// report under their asset names, and the release record that names both. It returns that
+/// record.
+pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Result<PackageRecord> {
+    let parsed = ProofReport::parse(report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?;
+    let rec = &c.record;
+    let ledger_sdk = s.ledger.sdk(&c.sdk.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", c.sdk.id)))?;
+    check_report(&parsed, rec, &ledger_sdk, &c.sdk)?;
+    let digest = rack_project::sha256(report);
+    let name = report_name(&rec.name, &rec.version, &c.sdk.id, &digest);
+    let release = release_of(&c.change(&digest, &asset_url(&s.config.release_repo, &release_tag(&rec.name, &rec.version), &name)));
+    let data = rack_schema::canonical(&release.value()).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot encode {RELEASE_FILE}")))?;
+    PackageRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
+    for (file, bytes) in [(archive_name(&rec.name, &rec.version, &rec.archive.sha256), c.archive.as_slice()), (name, report), (RELEASE_FILE.to_string(), data.as_slice())] {
+        create_file(&out.join(file), bytes, 0o644)?;
+    }
+    Ok(release)
+}

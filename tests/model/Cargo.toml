@@ -20,3 +20,4 @@ rack-trust.workspace = true
 rack-sdk.workspace = true
 rack-project.workspace = true
 rack-registry.workspace = true
+rack-publish.workspace = true

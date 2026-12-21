@@ -1,0 +1,25 @@
+[package]
+name = "rack-publish"
+description = "rack's publication: package archives and submissions, the registry ledger, review, checked builds, signed catalog snapshots and the static site"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-failure.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-trust.workspace = true
+rack-transport.workspace = true
+rack-registry.workspace = true
+rack-licenses.workspace = true
+ed25519-dalek.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+rack-registrytest.workspace = true
+flate2.workspace = true
+tar.workspace = true

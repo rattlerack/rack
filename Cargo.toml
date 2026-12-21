@@ -10,11 +10,13 @@ members = [
     "crates/registry",
     "crates/bazel",
     "crates/sdk",
+    "crates/licenses",
+    "crates/publish",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.5.318"
+version = "0.6.400"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -31,9 +33,11 @@ rack-registrytest = { path = "crates/registrytest" }
 rack-registry = { path = "crates/registry" }
 rack-bazel = { path = "crates/bazel" }
 rack-sdk = { path = "crates/sdk" }
+rack-licenses = { path = "crates/licenses" }
+rack-publish = { path = "crates/publish" }
 # SHA-256 of payloads, records and files.
 sha2 = "0.10"
-# Ed25519 verification of signed catalogs; signing in tests only.
+# Ed25519: verifying signed catalogs, and signing them (rack registry sign).
 ed25519-dalek = "2"
 # flock(2) and getuid(2) for the transaction locks and private state directories.
 libc = "0.2"

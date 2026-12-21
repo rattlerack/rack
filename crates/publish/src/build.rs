@@ -1,0 +1,135 @@
+//! The maintainer's checked build of a reviewed candidate (sections 8.5, F14 and S06).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error, Result};
+use rack_project::{MANIFEST_FILE, MODULE_FILE};
+use rack_registry::{Catalogs, Mode, Release};
+use rack_schema::{LockedPackage, PackageRecord, ProofReport, ProofReportSdk, ProofReportStep, SdkManifest, Time};
+use rack_transport::{Cancel, Cas, Policy};
+use rack_trust::Catalog;
+
+use crate::policy::RULE_DEPENDENCY;
+use crate::publication::{EVIDENCE_DIR, make_temp_dir, write_built};
+use crate::review::Candidate;
+use crate::snapshot::{prepare_out, write_new};
+use crate::state::State;
+
+/// A checked build to run: a library project staged in `dir`, built with `sdk`, whose
+/// dependencies Bazel resolves from `releases`. `cas` is a view of the cache that holds their
+/// archives and nothing else, as CAS/sha256/DIGEST: the sandbox binds it at /cas (S05).
+#[derive(Debug, Clone)]
+pub struct CheckRequest {
+    pub dir: PathBuf,
+    pub sdk: SdkManifest,
+    pub releases: Vec<Release>,
+    pub cas: PathBuf,
+}
+
+/// What a checked build found: its build and test commands, every test target's result, the
+/// graph Bazel selected, and the paths of the event logs it exported, by the name they keep in
+/// the evidence. The logs must stay readable until [`build`] returns: a checker may keep them
+/// under the request's folder.
+#[derive(Debug, Clone)]
+pub struct CheckResult {
+    pub build: ProofReportStep,
+    pub test: ProofReportStep,
+    pub tests: BTreeMap<String, String>,
+    pub graph: Vec<LockedPackage>,
+    pub evidence: BTreeMap<String, PathBuf>,
+}
+
+/// Runs a checked build: the project's proof-enabled build and its tests in the sandbox, as rack
+/// build and rack test run them. It fails unless every proof checks and every test passes.
+pub type Checker<'a> = &'a dyn Fn(&CheckRequest) -> Result<CheckResult>;
+
+/// Writes a candidate's package as a project in `dir`, selecting the SDK it is checked against:
+/// for another SDK than its own, rack.json and MODULE.bazel are written for that SDK, as a
+/// consumer's registry module is.
+fn stage(c: &Candidate, dir: &Path) -> Result<()> {
+    for f in &c.package.tree.files {
+        let target = dir.join(&f.path);
+        let parent = target.parent().unwrap_or(dir);
+        fs::create_dir_all(parent).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", parent.display())))?;
+        fs::write(&target, &f.data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", target.display())))?;
+    }
+    if c.sdk.id == c.package.manifest.sdk {
+        return Ok(());
+    }
+    let mut m = c.package.manifest.clone();
+    m.sdk = c.sdk.id.clone();
+    let manifest = rack_project::encode_manifest(&m)?;
+    let module = rack_project::generate_module(&m, &c.sdk)?;
+    for (name, data) in [(MANIFEST_FILE, manifest), (MODULE_FILE, module)] {
+        fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {name}")))?;
+    }
+    Ok(())
+}
+
+/// Runs the checked build of a reviewed candidate (sections 8.5, F14 and S06) and writes its
+/// output to `out`, which must not exist or be empty: the archive, the proof report and the
+/// release record that names them, and the build's evidence. The dependencies are the ledger's
+/// releases that the candidate's minimum versions reach, each active and checked with the SDK;
+/// their archives are fetched from their release URLs into `cas`, checked by digest and held, and
+/// the check sees only them. Nothing an author wrote is taken as evidence: the report records
+/// what the build found.
+#[allow(clippy::too_many_arguments)]
+pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<PackageRecord> {
+    prepare_out(out)?;
+    let payload = s.ledger.payload(&s.config.registry_id, 1, now, None);
+    let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload };
+    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.sdk.id, &c.package.manifest.dependencies, Mode::ForNewLock).map_err(|e| {
+        Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", c.record.name, c.record.version)).with("rule", RULE_DEPENDENCY)
+    })?;
+    let releases = found.exposed(&cat);
+    let mut sizes = BTreeMap::new();
+    for r in &releases {
+        let a = &r.record.archive;
+        cas.fetch(cancel, policy, &a.url, &a.sha256, a.size_bytes as u64)?;
+        sizes.insert(a.sha256.clone(), a.size_bytes as u64);
+    }
+    let held = cas.hold(&sizes)?;
+    let result = check_in(s, c, check, &releases, &held.dir, out, now);
+    held.release();
+    result
+}
+
+fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<PackageRecord> {
+    let work = make_temp_dir(out, "project-")?;
+    let dir = work.join(&c.record.name);
+    stage(c, &dir)?;
+    let res = check(&CheckRequest { dir, sdk: c.sdk.clone(), releases: releases.to_vec(), cas: view.to_path_buf() })?;
+    let sdk_record = s.ledger.sdk(&c.sdk.id).ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", c.sdk.id)))?;
+    let report = ProofReport {
+        name: c.record.name.clone(),
+        version: c.record.version.clone(),
+        archive_sha256: c.record.archive.sha256.clone(),
+        source_commit: c.record.source_commit.clone(),
+        source_path: c.record.source_path.clone(),
+        sdk: ProofReportSdk {
+            id: c.sdk.id.clone(),
+            archive_sha256: sdk_record.archive.sha256.clone(),
+            compiler_sha256: c.sdk.compiler_sha256.clone(),
+            proof_report_sha256: c.sdk.proof_report_sha256.clone(),
+        },
+        graph: res.graph,
+        build: res.build,
+        test: res.test,
+        tests: res.tests,
+        assumptions: rack_schema::PROOF_TRUST_STATEMENT.to_string(),
+        checked_at: now,
+    };
+    let data = rack_schema::canonical(&report.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the proof report"))?;
+    ProofReport::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, "the checked build gave an invalid proof report"))?;
+    let evidence = out.join(EVIDENCE_DIR);
+    fs::create_dir_all(&evidence).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", evidence.display())))?;
+    for (name, path) in &res.evidence {
+        rack_schema::check_relative_path_string(name).map_err(|e| Error::wrap(Code::Internal, e, format!("evidence {name:?}")))?;
+        let log = fs::read(path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read the build's {name}")))?;
+        write_new(&evidence.join(name), &log)?;
+    }
+    rack_project::remove_tree(&work).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", work.display())))?;
+    write_built(s, c, &data, out)
+}
