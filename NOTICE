@@ -10,3 +10,95 @@ Anthropic product or an official Rattle registry. Rattle, AnTT and the other
 upstream and third-party software that RattleRack distributes keep their own
 licenses and notices, which every RattleRack archive that contains them carries.
 
+Code adapted from other projects
+--------------------------------
+
+crates/project/src/lib.rs: the flock(2) loops of its locks and the creation of
+private state directories are adapted from QuickRust's src/util.rs
+(ExclusiveLock::try_acquire, SharedLock::try_acquire and create_private_dir),
+github.com/machinefabric/quickrust at commit 651ee2f, licensed under the Apache
+License, Version 2.0.
+
+crates/schema/src/gourl.rs follows the URL parsing of Go's net/url package
+(src/net/url/url.go and gen_encoding_table.go at go1.26.12), and
+tests/model/tests/catalog.rs reproduces the PCG source and Rand.IntN of Go's
+math/rand/v2 (src/math/rand/v2/pcg.go and rand.go at go1.26.12). Both are
+Copyright 2009 The Go Authors, licensed under the BSD 3-Clause License, which
+notices/go/LICENSE carries.
+
+Rust crates
+-----------
+
+Every crate below is used under the licence named, or under one of the
+licences of an "OR" that rack chooses: Apache-2.0 wherever it is offered.
+Each is compatible with the Apache License, Version 2.0.
+
+Linked into rack's libraries (rack-failure, rack-schema, rack-project,
+rack-trust), with the Rust standard library (MIT OR Apache-2.0):
+
+  block-buffer 0.10.4        MIT OR Apache-2.0
+  cfg-if 1.0.5               MIT OR Apache-2.0
+  cpufeatures 0.2.17         MIT OR Apache-2.0
+  crypto-common 0.1.7        MIT OR Apache-2.0
+  curve25519-dalek 4.1.3     BSD-3-Clause
+  digest 0.10.7              MIT OR Apache-2.0
+  ed25519 2.2.3              Apache-2.0 OR MIT
+  ed25519-dalek 2.2.0        BSD-3-Clause
+  generic-array 0.14.7       MIT
+  libc 0.2.192               MIT OR Apache-2.0
+  sha2 0.10.9                MIT OR Apache-2.0
+  signature 2.2.0            Apache-2.0 OR MIT
+  subtle 2.6.1               BSD-3-Clause
+  typenum 1.20.1             MIT OR Apache-2.0
+  zeroize 1.9.2              Apache-2.0 OR MIT
+
+Run only while compiling them (procedural macros and what they use):
+
+  curve25519-dalek-derive 0.1.1   MIT OR Apache-2.0
+  proc-macro2 1.0.107             MIT OR Apache-2.0
+  quote 1.0.47                    MIT OR Apache-2.0
+  syn 2.0.119                     MIT OR Apache-2.0
+  unicode-ident 1.0.27            (MIT OR Apache-2.0) AND Unicode-3.0
+
+Linked into the model tests (tests/model), which rack's libraries never
+link, with the package lungo generates from formal/:
+
+  getrandom 0.3.4            MIT OR Apache-2.0
+  lungo 1.132.0              Apache-2.0
+  lungo-runtime 1.132.0      Apache-2.0
+  num-bigint 0.4.8           MIT OR Apache-2.0
+  num-integer 0.1.47         MIT OR Apache-2.0
+  num-traits 0.2.19          MIT OR Apache-2.0
+
+Run only by the model tests' build script, which generates that package:
+
+  arrayvec 0.7.9             MIT OR Apache-2.0
+  autocfg 1.5.2              Apache-2.0 OR MIT
+  blake3 1.8.9               CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception
+  cc 1.15.0                  MIT OR Apache-2.0
+  ciborium 0.2.2             Apache-2.0
+  ciborium-io 0.2.2          Apache-2.0
+  ciborium-ll 0.2.2          Apache-2.0
+  constant_time_eq 0.6.2     CC0-1.0 OR MIT-0 OR Apache-2.0
+  cpufeatures 0.3.2          MIT OR Apache-2.0
+  dunce 1.0.5                CC0-1.0 OR MIT-0 OR Apache-2.0
+  find-msvc-tools 0.1.18     MIT OR Apache-2.0
+  half 2.7.1                 MIT OR Apache-2.0
+  itoa 1.0.19                MIT OR Apache-2.0
+  lungo-bir 1.132.0          Apache-2.0
+  lungo-build 1.132.0        Apache-2.0
+  lungo-codegen 1.132.0      Apache-2.0
+  lungo-driver 1.132.0       Apache-2.0
+  lungo-protocol 1.132.0     Apache-2.0
+  memchr 2.8.4               Unlicense OR MIT
+  rustversion 1.0.23         MIT OR Apache-2.0
+  serde 1.0.230              MIT OR Apache-2.0
+  serde_core 1.0.230         MIT OR Apache-2.0
+  serde_derive 1.0.230       MIT OR Apache-2.0
+  serde_json 1.0.157         MIT OR Apache-2.0
+  shlex 2.0.1                MIT OR Apache-2.0
+  syn 3.0.10                 MIT OR Apache-2.0
+  version_check 0.9.5        MIT OR Apache-2.0
+  zerocopy 0.8.66            BSD-2-Clause OR Apache-2.0 OR MIT
+  zerocopy-derive 0.8.66     BSD-2-Clause OR Apache-2.0 OR MIT
+  zmij 1.0.23                MIT

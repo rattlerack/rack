@@ -1,0 +1,124 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Decoding the frame of a payload of at most 65536 bytes gives back the payload, and a frame of
+-- that payload with any other checksum is refused as `InvalidChecksum`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], drop, eqb, false, length, refl, take,
+    true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.rt_crc32.specs.Crc32 use checksum
+from Rattle.rt_crc32.specs.Crc32 use AreBytes as CheckedBytes
+from Rattle.rt_crc32.specs.Lemmas.Bounds use checksum-bound
+from Rattle.rt_hex.specs.Hex use AreBytes, digit, hex, unhex
+from Rattle.rt_hex.specs.Hex use decoded as hex_decoded
+from Rattle.rt_hex.specs.Lemmas.Roundtrip use hex-length, hex-unhex
+from Rattle.rt_packet.specs.Packet use
+    after, all_lower, check, decoded, delimiter, frame, is_lower, parts, position, split, word
+from Rattle.rt_packet.types use InvalidChecksum
+from native.List use drop-drop, drop_left, take_left
+from std.Path use ap, sym, ◌∙◌
+
+-- No digit is the delimiter.
+pub digit-not-delimiter : (nibble : ℕ) → eqb (digit nibble) delimiter ≡ false
+digit-not-delimiter nibble = grind
+
+-- The first delimiter after hexadecimal text is the one just after it.
+pub position-hex : (bytes rest : List ℕ) → position (hex bytes ++ (delimiter ∷ rest)) ≡ Some (length (hex bytes))
+position-hex [] rest = refl
+position-hex (byte ∷ more) rest =
+  grind (digit-not-delimiter (byte / 16), digit-not-delimiter (byte % 16), position-hex more rest)
+
+-- The digits of bytes are lowercase.
+pub lower-digit : (nibble : ℕ) → nibble < 16 → is_lower (digit nibble) ≡ true
+lower-digit nibble below = grind
+
+pub lower-hex : (bytes : List ℕ) → AreBytes bytes → all_lower (hex bytes) ≡ true
+lower-hex [] _ = refl
+lower-hex (byte ∷ more) fits =
+  grind (lower-digit (byte / 16) (omega fits.0), lower-digit (byte % 16) (omega fits.0), lower-hex more fits.1)
+
+-- The four bytes of a word are bytes, and a word below 2^32 is the only one with its bytes.
+pub word-bytes : (value : ℕ) → AreBytes (word value)
+word-bytes value = (omega, (omega, (omega, (omega, tt))))
+
+pub word-length : (value : ℕ) → length (hex (word value)) ≡ 8
+word-length value = grind (hex-length (word value))
+
+pub word-injective : (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → word a ≡ word b → a ≡ b
+word-injective a b below-a below-b same =
+  let h0 : a / 16777216 % 256 ≡ b / 16777216 % 256 = ap (λ w. elim w [ [] ↦ 0 | x ∷ _ ↦ x ]) same in
+  let h1 : a / 65536 % 256 ≡ b / 65536 % 256 = ap (λ w. elim (drop 1 w) [ [] ↦ 0 | x ∷ _ ↦ x ]) same in
+  let h2 : a / 256 % 256 ≡ b / 256 % 256 = ap (λ w. elim (drop 2 w) [ [] ↦ 0 | x ∷ _ ↦ x ]) same in
+  let h3 : a % 256 ≡ b % 256 = ap (λ w. elim (drop 3 w) [ [] ↦ 0 | x ∷ _ ↦ x ]) same in
+  omega (h0, h1, h2, h3)
+
+-- rt_hex reads the digits of a payload of at most 65536 bytes back.
+pub hex-decodes : (bytes : List ℕ) → AreBytes bytes → length bytes ≤ 65536 → hex_decoded (hex bytes) ≡ Ok bytes
+hex-decodes bytes fits small = grind (hex-length bytes, hex-unhex bytes fits)
+
+-- The frame of a payload as the model reads it: its two parts.
+pub frame-parts : (bytes : List ℕ) (sum : ℕ)
+    → decoded (hex bytes ++ (delimiter ∷ hex (word sum))) ≡ parts (hex bytes) (hex (word sum))
+frame-parts bytes sum =
+  let text : List ℕ = hex bytes ++ (delimiter ∷ hex (word sum)) in
+  let at : position text ≡ Some (length (hex bytes)) = position-hex bytes (hex (word sum)) in
+  let front : take (length (hex bytes)) text ≡ hex bytes = take_left (hex bytes) (delimiter ∷ hex (word sum)) in
+  let n : ℕ = length (hex bytes) in
+  let next : suc n ≡ n + 1 = omega in
+  let back : drop (suc n) text ≡ hex (word sum) =
+    ap (λ k. drop k text) next ∙ sym (drop-drop 1 n text)
+      ∙ ap (drop 1) (drop_left (hex bytes) (delimiter ∷ hex (word sum))) in
+  grind (at, front, back)
+
+-- The bytes in an option, or none.
+abbrev payload : Option (List ℕ) → List ℕ
+payload None = []
+payload (Some bytes) = bytes
+
+eqb-sound : (x y : ℕ) → eqb x y ≡ true → x ≡ y
+eqb-sound x y same = grind
+
+eqb-same : (x : ℕ) → eqb x x ≡ true
+eqb-same x = grind
+
+-- Bytes as rt_hex counts them are bytes as rt_crc32 does.
+bytes-checked : (bytes : List ℕ) → AreBytes bytes → CheckedBytes bytes
+bytes-checked [] _ = tt
+bytes-checked (byte ∷ rest) fits = (fits.0, bytes-checked rest fits.1)
+
+-- The digits of two different words below 2^32 differ.
+pub other-words-differ : (a b : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → a ≢ b
+    → list_eq eqb (hex (word a)) (hex (word b)) ≡ false
+other-words-differ a b below-a below-b apart = go (list_eq eqb (hex (word a)) (hex (word b))) refl
+  where
+    go : (t : Bool) → list_eq eqb (hex (word a)) (hex (word b)) ≡ t
+        → list_eq eqb (hex (word a)) (hex (word b)) ≡ false
+    go false e = e
+    go true e =
+      let same : hex (word a) ≡ hex (word b) = same_if_list_eq eqb (hex (word a)) (hex (word b)) e eqb-sound in
+      let options : Some (word a) ≡ Some (word b) =
+        sym (hex-unhex (word a) (word-bytes a)) ∙ ap unhex same ∙ hex-unhex (word b) (word-bytes b) in
+      absurd (apart (word-injective a b below-a below-b (ap payload options)))
+
+-- The frame of a payload of at most 65536 bytes decodes to that payload.
+pub frame-decodes : (bytes : List ℕ) → AreBytes bytes → length bytes ≤ 65536 → decoded (frame bytes) ≡ Ok bytes
+frame-decodes bytes fits small =
+  let sum : ℕ = checksum bytes in
+  frame-parts bytes sum ∙ grind (
+    hex-length bytes, lower-hex bytes fits, lower-hex (word sum) (word-bytes sum), word-length sum,
+    hex-decodes bytes fits small, list_eq_itself eqb (hex (word sum)) eqb-same)
+
+-- A frame of that payload whose checksum part spells any other 32-bit value is refused as
+-- `InvalidChecksum`.
+pub wrong-checksum : (bytes : List ℕ) (sum : ℕ) → AreBytes bytes → length bytes ≤ 65536
+    → sum < 2 ^ 32 → sum ≢ checksum bytes
+    → decoded (hex bytes ++ (delimiter ∷ hex (word sum))) ≡ Err InvalidChecksum
+wrong-checksum bytes sum fits small below-sum apart =
+  let below-checksum : checksum bytes < 2 ^ 32 = checksum-bound bytes (bytes-checked bytes fits) in
+  frame-parts bytes sum ∙ grind (
+    hex-length bytes, lower-hex bytes fits, lower-hex (word sum) (word-bytes sum), word-length sum,
+    hex-decodes bytes fits small,
+    other-words-differ (checksum bytes) sum below-checksum below-sum (λ same. apart (sym same)))

@@ -1,0 +1,12 @@
+name = "rack_formal"
+version = "0.1.0"
+defaultTargets = ["RackFormal"]
+
+[[require]]
+name = "lungo"
+git = "https://github.com/machinefabric/lungo-rs"
+rev = "v1.132.0"
+subDir = "lean"
+
+[[lean_lib]]
+name = "RackFormal"

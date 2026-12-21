@@ -1,0 +1,391 @@
+//! The trust root, the facts the decision reads from a signed catalog, the use policy applied
+//! to an accepted catalog, and the trust state of one user.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use rack_failure::{Code, Error, Result};
+use rack_schema::{self as schema, Envelope, PackageRecord, Payload, SdkRecord, Time, TrustState, Value};
+use sha2::{Digest, Sha256};
+
+use crate::decide::*;
+
+/// The lowercase hex SHA-256 of `data`.
+pub fn sha256_hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The lowercase hex SHA-256 of a payload's bytes.
+pub fn payload_hash(payload: &[u8]) -> String {
+    sha256_hex(payload)
+}
+
+/// Whether `signature` is a valid Ed25519 signature (RFC 8032) of `message` by `public_key`,
+/// with the rules of Go's `crypto/ed25519.Verify`: a 64-byte signature whose scalar is
+/// canonical, under a key that decodes to a curve point, checked without the cofactor. A key
+/// that is not a point verifies nothing.
+pub fn verify_signature(public_key: &[u8; 32], message: &[u8], signature: &[u8]) -> bool {
+    let Ok(key) = VerifyingKey::from_bytes(public_key) else {
+        return false;
+    };
+    let Ok(signature) = Signature::from_slice(signature) else {
+        return false;
+    };
+    key.verify(message, &signature).is_ok()
+}
+
+/// The trust root a CLI build embeds (section 7.4, S02): the registry's origin, its UUID and
+/// its Ed25519 public key. Nothing a project or a catalog says can change it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Root {
+    pub origin: String,
+    pub registry_id: String,
+    pub public_key: [u8; 32],
+}
+
+impl Root {
+    /// The SHA-256 of the raw 32-byte public key, in lowercase hex.
+    pub fn key_id(&self) -> String {
+        sha256_hex(&self.public_key)
+    }
+
+    /// Checks that the root is well formed.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        schema::parse_https_url(&self.origin).map_err(|e| format!("trust root origin: {e}"))?;
+        if !schema::is_uuid(&self.registry_id) {
+            return Err(format!("trust root registry id {:?} is not a lowercase UUID", self.registry_id));
+        }
+        Ok(())
+    }
+}
+
+fn status_of(s: schema::Status) -> Status {
+    match s {
+        schema::Status::Active => Status::Active,
+        schema::Status::Yanked => Status::Yanked,
+        schema::Status::Revoked => Status::Revoked,
+    }
+}
+
+/// The model's status of a catalog status, for [`Use::Locked`].
+pub fn locked_state(s: schema::Status) -> Status {
+    status_of(s)
+}
+
+/// The SHA-256 of the canonical JSON of a record without the fields that may change: the
+/// record's immutable identity.
+fn immutable_digest(v: Value, mutable: &[&str]) -> std::result::Result<String, schema::Error> {
+    let Value::Object(members) = v else { unreachable!("a record is an object") };
+    let kept = Value::Object(members.into_iter().filter(|m| !mutable.contains(&m.name.as_str())).collect());
+    Ok(sha256_hex(&schema::canonical(&kept)?))
+}
+
+/// The decision's facts about an SDK record. Its status and notes may change; every other
+/// field is immutable.
+pub fn sdk_fact_of(r: &SdkRecord) -> std::result::Result<SdkFact, schema::Error> {
+    Ok(SdkFact { id: r.id.clone(), immutable: immutable_digest(r.value(), &["status", "notes"])?, status: status_of(r.status) })
+}
+
+/// The decision's facts about a release record. Its state, reason, supported SDKs and proof
+/// reports may change; every other field is immutable.
+pub fn package_fact_of(r: &PackageRecord) -> std::result::Result<PackageFact, schema::Error> {
+    let immutable = immutable_digest(r.value(), &["state", "reason", "supportedSdks", "proofReportSha256BySdk", "proofReportUrlBySdk"])?;
+    Ok(PackageFact {
+        name: r.name.clone(),
+        version: r.version.clone(),
+        immutable,
+        state: status_of(r.state),
+        supported: r.supported_sdks.clone(),
+        reports: r.proof_report_sha256_by_sdk.iter().map(|(id, digest)| report_of(id, digest, &r.proof_report_url_by_sdk[id])).collect(),
+    })
+}
+
+/// The decision's fact of one proof report: its SDK, with its digest and URL.
+pub fn report_of(sdk: &str, digest: &str, url: &str) -> Report {
+    Report { sdk: sdk.to_string(), value: format!("{digest} {url}") }
+}
+
+/// The decision's facts about a parsed payload.
+pub fn snapshot_of(p: &Payload, payload: &[u8]) -> std::result::Result<Snapshot, schema::Error> {
+    Ok(Snapshot {
+        sequence: p.sequence,
+        payload_hash: payload_hash(payload),
+        previous_hash: p.previous_payload_sha256.clone(),
+        sdks: p.sdks.iter().map(sdk_fact_of).collect::<std::result::Result<_, _>>()?,
+        packages: p.packages.iter().map(package_fact_of).collect::<std::result::Result<_, _>>()?,
+    })
+}
+
+/// An accepted catalog: its envelope's bytes, its payload's bytes and parsed payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Catalog {
+    pub envelope: Vec<u8>,
+    pub payload: Vec<u8>,
+    pub parsed: Payload,
+}
+
+/// Checks an envelope's form, key and signature, and parses its payload when the signature
+/// holds. It returns the candidate's facts and, when its signature verified, the parsed
+/// catalog.
+pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalog>)> {
+    let env = Envelope::parse(envelope).map_err(|e| Error::wrap(Code::Integrity, e, "the catalog envelope is malformed"))?;
+    let key_matches = env.key_id == root.key_id();
+    let signature_valid = verify_signature(&root.public_key, &env.payload, &env.signature);
+    let empty = Snapshot { sequence: 0, payload_hash: String::new(), previous_hash: None, sdks: vec![], packages: vec![] };
+    if !key_matches || !signature_valid {
+        // The model refuses on these facts alone, whatever the payload says.
+        let c = Candidate { key_matches, signature_valid, registry_matches: false, issued_at: 0, expires_at: 0, snapshot: empty };
+        return Ok((c, None));
+    }
+    let p = Payload::parse(&env.payload).map_err(|e| Error::wrap(Code::Integrity, e, "the signed catalog payload is malformed"))?;
+    let snapshot = snapshot_of(&p, &env.payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the catalog's records"))?;
+    let c = Candidate {
+        key_matches,
+        signature_valid,
+        registry_matches: p.registry_id == root.registry_id,
+        issued_at: p.issued_at.unix(),
+        expires_at: p.expires_at.unix(),
+        snapshot,
+    };
+    Ok((c, Some(Catalog { envelope: envelope.to_vec(), payload: env.payload, parsed: p })))
+}
+
+/// The failure code of a refusal (section 8.1): authenticity failures are SIGNATURE, expiry
+/// EXPIRED_CATALOG, and the rest INTEGRITY. All exit with status 4.
+pub fn code_of(r: Reason) -> Code {
+    match r {
+        Reason::WrongKey | Reason::BadSignature | Reason::WrongRegistry => Code::Signature,
+        Reason::Expired => Code::ExpiredCatalog,
+        _ => Code::Integrity,
+    }
+}
+
+impl Catalog {
+    /// Applies the use policy ([`usable`]) to an SDK of the catalog. It returns a warning when
+    /// a yanked SDK is used from a lock made while it was active, and a failure when the SDK
+    /// may not be used: REVOKED, YANKED, or SDK_MISSING when the catalog does not list it.
+    pub fn use_sdk(&self, id: &str, use_: Use) -> Result<Option<String>> {
+        let found = self.parsed.sdks.iter().rev().find(|r| r.id == id);
+        match usable(found.map(|r| status_of(r.status)), use_) {
+            UseVerdict::Allow => Ok(None),
+            UseVerdict::AllowWithWarning => Ok(Some(format!("SDK {id} is yanked: {}", found.map(|r| r.notes.as_str()).unwrap_or("")))),
+            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("SDK {id} is revoked and can no longer be used")).with("sdk", id)),
+            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("SDK {id} is yanked: choose another SDK")).with("sdk", id)),
+            UseVerdict::RejectUnknown => Err(Error::new(Code::SdkMissing, format!("the catalog lists no SDK {id}")).with("sdk", id)),
+        }
+    }
+
+    /// Applies the use policy to a release of the catalog, as [`Catalog::use_sdk`] does; an
+    /// unknown release fails resolution.
+    pub fn use_package(&self, name: &str, version: &str, use_: Use) -> Result<Option<String>> {
+        let found = self.parsed.packages.iter().rev().find(|r| r.name == name && r.version == version);
+        let reason = found.and_then(|r| r.reason.as_deref()).unwrap_or("");
+        let release = format!("{name}@{version}");
+        match usable(found.map(|r| status_of(r.state)), use_) {
+            UseVerdict::Allow => Ok(None),
+            UseVerdict::AllowWithWarning => Ok(Some(format!("{release} is yanked: {reason}"))),
+            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("{release} is revoked: {reason}")).with("package", release)),
+            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("{release} is yanked: {reason}")).with("package", release)),
+            UseVerdict::RejectUnknown => Err(Error::new(Code::Resolution, format!("the catalog lists no release {release}")).with("package", release)),
+        }
+    }
+}
+
+/// The trust state of one user (section 7.6): the highest accepted catalog in
+/// trust-state.json and every accepted envelope in catalog/<sequence>.json, under one
+/// transaction lock.
+#[derive(Debug, Clone)]
+pub struct Store {
+    pub root: Root,
+    /// `$XDG_CACHE_HOME/rattlerack`.
+    pub dir: PathBuf,
+    /// How long an operation waits for another's lock.
+    pub lock_wait: Duration,
+}
+
+/// How long an operation waits for another's lock unless its store says otherwise.
+pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(5 * 60);
+
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::wrap(Code::Io, e, format!("cannot read {}", path.display()))),
+    }
+}
+
+impl Store {
+    /// The store of `root`'s trust state in `dir`.
+    pub fn new(root: Root, dir: PathBuf) -> Store {
+        Store { root, dir, lock_wait: DEFAULT_LOCK_WAIT }
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.dir.join("trust-state.json")
+    }
+
+    /// Where the accepted envelope of sequence `seq` is kept.
+    pub fn catalog_path(&self, seq: i64) -> PathBuf {
+        self.dir.join("catalog").join(format!("{seq}.json"))
+    }
+
+    /// Takes the store's transaction lock, which its holder releases by dropping it, on
+    /// every path out of an operation.
+    fn lock(&self) -> Result<rack_project::Lock> {
+        rack_project::ensure_private_dir(&self.dir)?;
+        rack_project::acquire(&self.dir.join("trust.lock"), Some(self.lock_wait))
+    }
+
+    /// Reads the trust state, verifies the envelope it holds again, and returns its catalog
+    /// and snapshot; none when there is none.
+    fn trusted(&self) -> Result<Option<(Catalog, Snapshot)>> {
+        let path = self.state_path();
+        let Some(data) = read_optional(&path)? else {
+            return Ok(None);
+        };
+        let damaged = |e: schema::Error| Error::wrap(Code::Io, e, format!("{} is damaged", path.display()));
+        let state = TrustState::parse(&data).map_err(damaged)?;
+        let envelope = schema::canonical(&state.envelope.value()).map_err(damaged)?;
+        let refused = || {
+            Error::new(
+                Code::Io,
+                format!("{} does not hold a catalog this rack trusts: remove it to authenticate the latest catalog afresh", path.display()),
+            )
+        };
+        let Ok((c, Some(cat))) = examine(&self.root, &envelope) else {
+            return Err(refused());
+        };
+        if !c.registry_matches
+            || state.registry_id != self.root.registry_id
+            || state.sequence != c.snapshot.sequence
+            || state.payload_sha256 != c.snapshot.payload_hash
+        {
+            return Err(refused());
+        }
+        Ok(Some((cat, c.snapshot)))
+    }
+
+    /// Decides on a fetched envelope against the trusted state at time `now`. On acceptance
+    /// it records the envelope; on refusal it changes nothing and returns the reason as a
+    /// failure with its code.
+    pub fn accept(&self, envelope: &[u8], now: Time) -> Result<Catalog> {
+        let _lock = self.lock()?;
+        let prior = self.trusted()?.map(|(_, s)| s);
+        let (c, cat) = examine(&self.root, envelope)?;
+        if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, now.unix()) {
+            let mut e = Error::new(code_of(reason), format!("catalog refused: {reason}"));
+            if let Some(cat) = &cat {
+                e = e.with("sequence", cat.parsed.sequence.to_string());
+            }
+            if let Some(p) = &prior {
+                e = e.with("trustedSequence", p.sequence.to_string());
+            }
+            return Err(e);
+        }
+        let cat = cat.expect("an accepted catalog's signature verified");
+        if prior.is_some_and(|p| p.sequence == cat.parsed.sequence) {
+            return Ok(cat); // the trusted catalog again: nothing to record
+        }
+        self.record(&cat)?;
+        Ok(cat)
+    }
+
+    /// Writes `envelope` as the cached envelope of sequence `seq`, unless the same bytes are
+    /// there; another envelope there is an error.
+    fn cache(&self, seq: i64, envelope: &[u8]) -> Result<()> {
+        rack_project::ensure_private_dir(&self.dir.join("catalog"))?;
+        let path = self.catalog_path(seq);
+        match read_optional(&path)? {
+            Some(existing) if existing != envelope => {
+                Err(Error::new(Code::Io, format!("{} already holds another envelope for sequence {seq}", path.display())))
+            }
+            Some(_) => Ok(()),
+            None => rack_project::write_file_atomic(&path, envelope, 0o600),
+        }
+    }
+
+    /// Stores an accepted catalog: its envelope by sequence, then the trust state that names
+    /// it.
+    fn record(&self, cat: &Catalog) -> Result<()> {
+        self.cache(cat.parsed.sequence, &cat.envelope)?;
+        let env = Envelope::parse(&cat.envelope).map_err(|e| Error::wrap(Code::Internal, e, "an accepted envelope does not parse"))?;
+        let state = TrustState {
+            registry_id: cat.parsed.registry_id.clone(),
+            sequence: cat.parsed.sequence,
+            payload_sha256: payload_hash(&cat.payload),
+            envelope: env,
+        };
+        let data = schema::canonical(&state.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the trust state"))?;
+        rack_project::write_file_atomic(&self.state_path(), &data, 0o600)
+    }
+
+    /// The trusted catalog for an explicitly offline operation: it must exist and not have
+    /// expired at `now` (S03). Offline, rack cannot learn of revocations newer than this
+    /// catalog.
+    pub fn current(&self, now: Time) -> Result<Catalog> {
+        let _lock = self.lock()?;
+        let Some((cat, _)) = self.trusted()? else {
+            return Err(Error::new(Code::CacheMiss, "no trusted catalog is cached: run online once to fetch one"));
+        };
+        if now >= cat.parsed.expires_at {
+            return Err(Error::new(
+                Code::ExpiredCatalog,
+                format!("the cached catalog expired at {}: go online to refresh it", schema::format_time(cat.parsed.expires_at)),
+            ));
+        }
+        Ok(cat)
+    }
+
+    /// The cached signed snapshot of sequence `seq` that a lock names by its payload's digest
+    /// (sections 7.5 and S03): its envelope must be signed with the root's key for its
+    /// registry, and its payload must have that digest. Its freshness does not matter; the
+    /// latest catalog's states apply to what it lists. It fails with CACHE_MISS when the
+    /// snapshot is not cached.
+    pub fn snapshot(&self, seq: i64, payload_sha256: &str) -> Result<Catalog> {
+        let _lock = self.lock()?;
+        let path = self.catalog_path(seq);
+        let Some(envelope) = read_optional(&path)? else {
+            return Err(Error::new(Code::CacheMiss, format!("catalog snapshot {seq} is not cached: go online to fetch it")).with("sequence", seq.to_string()));
+        };
+        let cat = self.verify_snapshot(&envelope, seq, payload_sha256)?;
+        Ok(cat)
+    }
+
+    /// Verifies a fetched historical snapshot as [`Store::snapshot`] does and caches it by its
+    /// sequence.
+    pub fn record_snapshot(&self, envelope: &[u8], seq: i64, payload_sha256: &str) -> Result<Catalog> {
+        let _lock = self.lock()?;
+        let cat = self.verify_snapshot(envelope, seq, payload_sha256)?;
+        self.cache(seq, envelope)?;
+        Ok(cat)
+    }
+
+    fn verify_snapshot(&self, envelope: &[u8], seq: i64, payload_sha256: &str) -> Result<Catalog> {
+        let (c, cat) = examine(&self.root, envelope)?;
+        if !c.key_matches {
+            return Err(Error::new(Code::Signature, format!("catalog snapshot {seq} is not signed with this rack's registry key")));
+        }
+        if !c.signature_valid {
+            return Err(Error::new(Code::Signature, format!("catalog snapshot {seq} has an invalid signature")));
+        }
+        let cat = cat.expect("a verified signature yields the catalog");
+        if !c.registry_matches {
+            return Err(Error::new(Code::Signature, format!("catalog snapshot {seq} is another registry's")));
+        }
+        if cat.parsed.sequence != seq {
+            return Err(Error::new(Code::Integrity, format!("catalog snapshot {seq} holds sequence {}", cat.parsed.sequence)));
+        }
+        let digest = payload_hash(&cat.payload);
+        if digest != payload_sha256 {
+            return Err(Error::new(
+                Code::Integrity,
+                format!("catalog snapshot {seq} is not the one the lock names: its payload's digest is {digest}, not {payload_sha256}"),
+            )
+            .with("sequence", seq.to_string()));
+        }
+        Ok(cat)
+    }
+}

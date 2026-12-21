@@ -1,0 +1,3 @@
+# Lake's build and dependency folder (formal/), and lungo's scratch folder.
+.lake/
+.lungo/

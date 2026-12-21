@@ -1,0 +1,57 @@
+// Copyright 2026 RattleRack contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! CRC-32/ISO-HDLC, the checksum of zlib, PNG and Ethernet: the reflected polynomial 0xedb88320,
+//! an initial value of 0xffffffff and a final XOR with 0xffffffff. Each function is proved to compute
+//! the bitwise reference model of `specs/Lib.antt`, one bit at a time.
+
+#![targets("x86_64-linux")]
+
+/// The reflected generator polynomial.
+const POLYNOMIAL: u32 = 0xedb8_8320;
+
+/// One bit of the register shifted out: the polynomial is folded in when that bit is set.
+#[total]
+fn shift(register: u32) -> u32
+    ensures { result ≡ specs.shift register }
+{
+    if register & 1 == 1 {
+        (register >> 1) ^ POLYNOMIAL
+    } else {
+        register >> 1
+    }
+}
+
+/// The register after one byte of input.
+#[total]
+fn update(register: u32, byte: u8) -> u32
+    ensures { result ≡ specs.update register byte }
+{
+    let mixed = register ^ (byte as u32);
+    shift(shift(shift(shift(shift(shift(shift(shift(mixed))))))))
+}
+
+/// The CRC-32/ISO-HDLC checksum of `bytes`. The checksum of no bytes is 0.
+#[total]
+pub fn checksum(bytes: &[u8]) -> u32
+    ensures { result ≡ specs.checksum bytes.now }
+{
+    let mut register: u32 = 0xffff_ffff;
+    for &byte in bytes {
+        register = update(register, byte);
+    }
+    register ^ 0xffff_ffff
+}
+
+#[test]
+fn checks_the_standard_check_value() {
+    assert!(checksum(b"123456789") == 0xcbf4_3926);
+}
+
+#[test]
+fn checks_no_bytes_and_one_byte() {
+    assert!(checksum(b"") == 0);
+    assert!(checksum(b"a") == 0xe8b7_be43);
+    assert!(checksum(b"Rattle") == 0x17e3_1099);
+    assert!(checksum(&[0, 0, 0, 0]) == 0x2144_df1c);
+}

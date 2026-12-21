@@ -1,0 +1,25 @@
+//! Generates the Rust package of the Lean model in ../../formal with lungo's Rust code
+//! generation: the model's four state machines are compiled and exported, their laws read for
+//! their assurance records, and every decision rack mirrors must rest on a proved claim.
+
+fn main() -> lungo_build::Result<()> {
+    let mut build = lungo_build::configure().facade_namespace("Rack").deny_axioms(true);
+    for module in ["Catalog", "Ledger", "SdkStore", "Project"] {
+        build = build.root_module(format!("RackFormal.{module}")).assurance_module(format!("RackFormal.{module}Laws"));
+    }
+    for claim in [
+        "Rack.Catalog.decide",
+        "Rack.Catalog.step",
+        "Rack.Catalog.usable",
+        "Rack.Ledger.apply",
+        "Rack.SdkStore.install",
+        "Rack.SdkStore.remove",
+        "Rack.SdkStore.setDefault",
+        "Rack.Project.decideFresh",
+        "Rack.Project.decideGenerated",
+        "Rack.Project.wanted",
+    ] {
+        build = build.require_claims(claim);
+    }
+    build.compile_lean("../../formal")
+}

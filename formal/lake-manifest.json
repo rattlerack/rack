@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/machinefabric/lungo-rs",
+   "type": "git",
+   "subDir": "lean",
+   "scope": "",
+   "rev": "dd9795ce74e907057fb48a20cb9a35369c69579d",
+   "name": "lungo",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "v1.132.0",
+   "inherited": false,
+   "configFile": "lakefile.toml"}],
+ "name": "rack_formal",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

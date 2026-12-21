@@ -1,0 +1,522 @@
+/-
+Copyright 2026 RattleRack contributors
+SPDX-License-Identifier: Apache-2.0
+
+What the ledger's events guarantee, proved, and registered with lungo as
+claims about `apply`: every accepted event keeps the ledger well formed and
+breaks nothing a client checks of a newer catalog (no record dropped or
+changed, no revoked record restored, no support withdrawn), no version is
+published twice, only a package's owner publishes it, a publication needs an
+active SDK and usable dependencies, and the ledger never passes its capacity.
+-/
+import Lungo
+import RackFormal.Catalog
+import RackFormal.CatalogLaws
+import RackFormal.Ledger
+
+namespace Rack.Ledger
+
+open Rack.Catalog
+
+/-! ## Lemmas about lists -/
+
+/-- In a list whose keys are distinct, the first element with an element's key
+is that element. -/
+theorem find?_self {α β : Type} [DecidableEq β] (k : α → β) (p : α → Bool) {o : α}
+    (hp : ∀ n, p n = true ↔ k n = k o) :
+    ∀ {l : List α}, (l.map k).Nodup → o ∈ l → l.find? p = some o
+  | [], _, ho => absurd ho (List.not_mem_nil)
+  | a :: t, hn, ho => by
+    rw [List.map_cons, List.nodup_cons] at hn
+    rw [List.find?_cons]
+    cases List.mem_cons.mp ho with
+    | inl h => subst h; simp [(hp o).mpr rfl]
+    | inr h =>
+      have hne : k a ≠ k o := by
+        intro e
+        exact hn.1 (e ▸ List.mem_map_of_mem h)
+      have : p a = false := by
+        cases hpa : p a
+        · rfl
+        · exact absurd ((hp a).mp hpa) hne
+      rw [this]
+      exact find?_self k p hp hn.2 h
+
+/-- No element of a list has a key that `find?` does not find. -/
+theorem not_mem_keys_of_find?_none {α β : Type} [DecidableEq β] (k : α → β) (p : α → Bool) {x : β}
+    (hp : ∀ n, p n = true ↔ k n = x) {l : List α} (h : l.find? p = none) : x ∉ l.map k := by
+  intro hx
+  obtain ⟨n, hn, hk⟩ := List.mem_map.mp hx
+  have := List.find?_eq_none.mp h n hn
+  exact this ((hp n).mpr hk)
+
+/-- `find?` over a list mapped by a function that keeps what the predicate
+reads. -/
+theorem find?_map_keep {α : Type} (p : α → Bool) (f : α → α) (hf : ∀ x, p (f x) = p x) (l : List α) :
+    (l.map f).find? p = (l.find? p).map f := by
+  rw [List.find?_map]
+  congr 1
+  have : (p ∘ f) = p := funext (fun x => hf x)
+  rw [this]
+
+theorem firstReason_of_all_none : ∀ {l : List (Option Reason)}, (∀ x ∈ l, x = none) → firstReason l = none
+  | [], _ => rfl
+  | x :: rest, h => by
+    have hx : x = none := h x (List.mem_cons_self ..)
+    subst hx
+    simp only [firstReason]
+    exact firstReason_of_all_none (fun y hy => h y (List.mem_cons_of_mem _ hy))
+
+theorem preservationBreak_of {t s : Snapshot}
+    (hs : ∀ o ∈ t.sdks, sdkBreak o s.sdks = none) (hp : ∀ o ∈ t.packages, pkgBreak o s.packages = none) :
+    preservationBreak t s = none := by
+  unfold preservationBreak
+  apply firstReason_of_all_none
+  intro x hx
+  cases List.mem_append.mp hx with
+  | inl h =>
+    obtain ⟨o, ho, e⟩ := List.mem_map.mp h
+    rw [← e]; exact hs o ho
+  | inr h =>
+    obtain ⟨o, ho, e⟩ := List.mem_map.mp h
+    rw [← e]; exact hp o ho
+
+theorem sdkBreak_of {o n : SdkRec} {news : List SdkRec}
+    (hf : news.find? (fun x => x.id == o.id) = some n) (hi : n.immutable = o.immutable)
+    (hr : o.status = .revoked → n.status = .revoked) : sdkBreak o news = none := by
+  unfold sdkBreak
+  rw [hf]
+  simp only [hi, ne_eq, not_true_eq_false, ite_false]
+  by_cases h : o.status = .revoked
+  · simp [h, hr h]
+  · simp [h]
+
+theorem pkgBreak_of {o n : PkgRec} {news : List PkgRec}
+    (hf : news.find? (fun x => x.name == o.name && x.version == o.version) = some n)
+    (hi : n.immutable = o.immutable) (hr : o.state = .revoked → n.state = .revoked)
+    (hs : ∀ s ∈ o.supported, s ∈ n.supported) (hp : ∀ r ∈ o.reports, r ∈ n.reports) :
+    pkgBreak o news = none := by
+  unfold pkgBreak
+  rw [hf]
+  simp only [hi, ne_eq, not_true_eq_false, ite_false]
+  have hsx : ¬ ∃ x, x ∈ o.supported ∧ ¬ x ∈ n.supported := fun ⟨x, hx, hn⟩ => hn (hs x hx)
+  have hpx : ∀ (a b : String), (a, b) ∈ o.reports → (a, b) ∈ n.reports := fun a b h => hp (a, b) h
+  by_cases h : o.state = .revoked
+  · simp [h, hr h, hsx]; exact hpx
+  · simp [h, hsx]; exact hpx
+
+/-! ## Lemmas about the ledger -/
+
+/-- The parts of a ledger a client's check of a newer catalog reads. -/
+def snap (l : Ledger) : Snapshot := ⟨0, "", none, l.sdks, l.packages⟩
+
+/-- A release's identity. -/
+def key (p : PkgRec) : String × String := (p.name, p.version)
+
+/-- A ledger is well formed when its SDK ids and release identities are
+distinct, it is within its capacity, and every package with a release has an
+owner. -/
+def WellFormed (l : Ledger) : Prop :=
+  (l.sdks.map (·.id)).Nodup ∧ (l.packages.map key).Nodup ∧ l.packages.length ≤ maxReleases ∧
+    ∀ p ∈ l.packages, (ownerOf l p.name).isSome
+
+theorem sdk_find_self {l : List SdkRec} (hn : (l.map (·.id)).Nodup) {o : SdkRec} (ho : o ∈ l) :
+    l.find? (fun x => x.id == o.id) = some o :=
+  find?_self (·.id) _ (fun n => by simp) hn ho
+
+theorem pkg_find_self {l : List PkgRec} (hn : (l.map key).Nodup) {o : PkgRec} (ho : o ∈ l) :
+    l.find? (fun x => x.name == o.name && x.version == o.version) = some o :=
+  find?_self key _ (fun n => by simp [key]) hn ho
+
+theorem sdks_kept (l : List SdkRec) (hn : (l.map (·.id)).Nodup) : ∀ o ∈ l, sdkBreak o l = none :=
+  fun _ ho => sdkBreak_of (sdk_find_self hn ho) rfl id
+
+theorem packages_kept (l : List PkgRec) (hn : (l.map key).Nodup) : ∀ o ∈ l, pkgBreak o l = none :=
+  fun _ ho => pkgBreak_of (pkg_find_self hn ho) rfl id (fun _ h => h) (fun _ h => h)
+
+theorem findSdk_self {l : Ledger} (hn : (l.sdks.map (·.id)).Nodup) {o : SdkRec} (ho : o ∈ l.sdks) :
+    findSdk l o.id = some o := sdk_find_self hn ho
+
+theorem findRelease_self {l : Ledger} (hn : (l.packages.map key).Nodup) {o : PkgRec} (ho : o ∈ l.packages) :
+    findRelease l o.name o.version = some o := pkg_find_self hn ho
+
+theorem find?_append_some {α : Type} {p : α → Bool} {l₁ : List α} {o : α} (l₂ : List α)
+    (h : l₁.find? p = some o) : (l₁ ++ l₂).find? p = some o := by
+  rw [List.find?_append, h]; rfl
+
+theorem not_mem_sdk_ids {l : Ledger} {id : String} (h : findSdk l id = none) : id ∉ l.sdks.map (·.id) :=
+  not_mem_keys_of_find?_none (·.id) _ (fun n => by simp) h
+
+theorem not_mem_keys {l : Ledger} {name version : String} (h : findRelease l name version = none) :
+    (name, version) ∉ l.packages.map key :=
+  not_mem_keys_of_find?_none key _ (fun n => by simp [key]) h
+
+theorem nodup_append_single {α : Type} {l : List α} {x : α} (hn : l.Nodup) (hx : x ∉ l) : (l ++ [x]).Nodup := by
+  rw [List.nodup_append]
+  refine ⟨hn, (by simp), ?_⟩
+  intro a ha b hb e
+  rw [List.mem_singleton] at hb
+  subst hb; subst e; exact hx ha
+
+/-- An owner list mapped by a function that keeps each entry's package keeps
+every package's owner present or absent. -/
+theorem ownerOf_isSome_map {l : Ledger} (g : String × String → String × String) (hg : ∀ x, (g x).1 = x.1)
+    (name : String) : ((l.owners.map g).find? (fun o => o.1 == name)).isSome = (ownerOf l name).isSome := by
+  rw [find?_map_keep _ g (fun x => by simp [hg x])]
+  simp [ownerOf]
+
+theorem ownerOf_append_of_isSome {l : Ledger} {name : String} (extra : List (String × String))
+    (h : (ownerOf l name).isSome) : ((l.owners ++ extra).find? (fun o => o.1 == name)).map (·.2) = ownerOf l name := by
+  unfold ownerOf at h ⊢
+  cases hf : l.owners.find? (fun o => o.1 == name) with
+  | none => rw [hf] at h; simp at h
+  | some o => rw [find?_append_some _ hf]
+
+/-! ## Specifications and claims -/
+
+/-- The type of the ledger's step. -/
+abbrev Step := Ledger → Event → Outcome
+
+/-- An accepted event keeps a well-formed ledger well formed, and a catalog of
+the ledger after it is a valid successor of one before it: it drops and changes
+no record, restores no revoked record, and withdraws no supported SDK or proof
+report (`Rack.Catalog.preservationBreak`). -/
+@[lungo_spec "lungo.state"]
+def AppendOnly (f : Step) : Prop :=
+  ∀ l e l', WellFormed l → f l e = .ok l' → WellFormed l' ∧ preservationBreak (snap l) (snap l') = none
+
+/-- A version that is catalogued is never published again. -/
+@[lungo_spec "lungo.state"]
+def NoOverwrite (f : Step) : Prop :=
+  ∀ l name version immutable sdk report submitter deps, (findRelease l name version).isSome →
+    f l (.publish name version immutable sdk report submitter deps) = .refused .duplicateVersion
+
+/-- Only a package's owner publishes it, and the first publisher of a package
+becomes its owner. -/
+@[lungo_spec "lungo.state"]
+def OwnerPublishes (f : Step) : Prop :=
+  ∀ l name version immutable sdk report submitter deps l',
+    f l (.publish name version immutable sdk report submitter deps) = .ok l' →
+      (ownerOf l name = none ∨ ownerOf l name = some submitter) ∧ ownerOf l' name = some submitter
+
+/-- A release is catalogued, or gains an SDK, only against an active SDK, and
+only when each dependency's minimum version is an active release checked
+against that SDK. -/
+@[lungo_spec "lungo.state"]
+def NeedsUsableInputs (f : Step) : Prop :=
+  (∀ l name version immutable sdk report submitter deps l',
+    f l (.publish name version immutable sdk report submitter deps) = .ok l' →
+      sdkUsable l sdk = true ∧ deps.all (depUsable l sdk) = true) ∧
+  (∀ l name version immutable sdk report deps l',
+    f l (.attest name version immutable sdk report deps) = .ok l' →
+      sdkUsable l sdk = true ∧ deps.all (depUsable l sdk) = true)
+
+theorem ok_inj {a b : Ledger} (h : Outcome.ok a = Outcome.ok b) : a = b := by cases h; rfl
+
+theorem addSdk_ok {l l' : Ledger} {s : SdkRec} (hw : WellFormed l) (h : apply l (.addSdk s) = .ok l') :
+    WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
+  obtain ⟨hn, hk, hc, ho⟩ := hw
+  simp only [apply] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  next hnone _ =>
+  have e := ok_inj h; subst e
+  have hfind : findSdk l s.id = none := by simpa using hnone
+  refine ⟨⟨?_, hk, hc, ho⟩, ?_⟩
+  · rw [List.map_append]; exact nodup_append_single hn (not_mem_sdk_ids hfind)
+  · apply preservationBreak_of
+    · intro o hm
+      exact sdkBreak_of (find?_append_some _ (sdk_find_self hn hm)) rfl id
+    · exact packages_kept _ hk
+
+theorem setSdk_ok {l l' : Ledger} {id : String} {st : Status} (hw : WellFormed l)
+    (h : apply l (.setSdk id st) = .ok l') : WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
+  obtain ⟨hn, hk, hc, ho⟩ := hw
+  simp only [apply] at h
+  split at h
+  · cases h
+  next s hs =>
+  split at h
+  · cases h
+  next ht =>
+  have e := ok_inj h; subst e
+  let f := fun x : SdkRec => if x.id == id then { x with status := st } else x
+  have hid : ∀ x, (f x).id = x.id := by intro x; simp only [f]; split <;> rfl
+  have himm : ∀ x, (f x).immutable = x.immutable := by intro x; simp only [f]; split <;> rfl
+  have hids : (l.sdks.map f).map (·.id) = l.sdks.map (·.id) := by
+    rw [List.map_map]; congr 1; funext x; exact hid x
+  refine ⟨⟨?_, hk, hc, ho⟩, ?_⟩
+  · show ((l.sdks.map f).map (·.id)).Nodup
+    rw [hids]; exact hn
+  · apply preservationBreak_of
+    · intro o hm
+      have hfind : (l.sdks.map f).find? (fun x => x.id == o.id) = some (f o) := by
+        rw [find?_map_keep _ f (fun x => by simp [hid x]), sdk_find_self hn hm]; rfl
+      refine sdkBreak_of hfind (himm o) ?_
+      intro hrev
+      by_cases hio : o.id = id
+      · have : findSdk l id = some o := hio ▸ findSdk_self hn hm
+        rw [this] at hs
+        cases hs
+        simp [transition, hrev] at ht
+      · simp only [f]; simp [hio, hrev]
+    · exact packages_kept _ hk
+
+theorem publish_ok {l l' : Ledger} {name version immutable sdk report submitter : String}
+    {deps : List (String × String)} (hw : WellFormed l)
+    (h : apply l (.publish name version immutable sdk report submitter deps) = .ok l') :
+    WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
+  obtain ⟨hn, hk, hc, ho⟩ := hw
+  simp only [apply] at h
+  split at h
+  · cases h
+  next hdup =>
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  next hcap =>
+  have e := ok_inj h; subst e
+  have hnone : findRelease l name version = none := by simpa using hdup
+  refine ⟨⟨hn, ?_, ?_, ?_⟩, ?_⟩
+  · show ((l.packages ++ [newRelease name version immutable sdk report]).map key).Nodup
+    rw [List.map_append]
+    exact nodup_append_single hk (not_mem_keys hnone)
+  · show (l.packages ++ [newRelease name version immutable sdk report]).length ≤ maxReleases
+    simp only [List.length_append, List.length_singleton]; omega
+  · intro p hp
+    show ((((if (ownerOf l name).isSome then l.owners else l.owners ++ [(name, submitter)])).find?
+      (fun o => o.1 == p.name)).map (·.2)).isSome
+    have hnew : p ∈ l.packages ∨ p = newRelease name version immutable sdk report := by
+      cases List.mem_append.mp hp with
+      | inl h => exact Or.inl h
+      | inr h => exact Or.inr (List.mem_singleton.mp h)
+    by_cases hown : (ownerOf l name).isSome
+    · simp only [hown, ite_true]
+      cases hnew with
+      | inl h => exact ho p h
+      | inr h => subst h; exact hown
+    · have hf : (ownerOf l name).isSome = false := by simpa using hown
+      rw [hf]; simp only [Bool.false_eq_true, ite_false]
+      cases hnew with
+      | inl h => rw [ownerOf_append_of_isSome _ (ho p h)]; exact ho p h
+      | inr h =>
+        subst h
+        have hn0 : l.owners.find? (fun o => o.1 == name) = none := by
+          unfold ownerOf at hown; cases hf : l.owners.find? (fun o => o.1 == name) <;> simp_all
+        simp [newRelease, List.find?_append, hn0]
+  · apply preservationBreak_of
+    · exact sdks_kept _ hn
+    · intro o hm
+      exact pkgBreak_of (find?_append_some _ (pkg_find_self hk hm)) rfl id (fun _ h => h) (fun _ h => h)
+
+/-- A change to the releases that keeps each one's identity, immutable digest
+and owner's package, takes no SDK or proof report away, and leaves a revoked
+release revoked, keeps the ledger well formed and append-only. -/
+theorem map_packages_ok {l : Ledger} (f : PkgRec → PkgRec) (hw : WellFormed l)
+    (hkey : ∀ x, key (f x) = key x) (himm : ∀ x, (f x).immutable = x.immutable)
+    (hsup : ∀ x, ∀ s ∈ x.supported, s ∈ (f x).supported) (hrep : ∀ x, ∀ r ∈ x.reports, r ∈ (f x).reports)
+    (hrev : ∀ x ∈ l.packages, x.state = .revoked → (f x).state = .revoked) :
+    WellFormed { l with packages := l.packages.map f } ∧
+      preservationBreak (snap l) (snap { l with packages := l.packages.map f }) = none := by
+  obtain ⟨hn, hk, hc, ho⟩ := hw
+  have hname : ∀ x, (f x).name = x.name := fun x => congrArg Prod.fst (hkey x)
+  have hkeys : (l.packages.map f).map key = l.packages.map key := by
+    rw [List.map_map]; congr 1; funext x; exact hkey x
+  refine ⟨⟨hn, ?_, ?_, ?_⟩, ?_⟩
+  · show ((l.packages.map f).map key).Nodup
+    rw [hkeys]; exact hk
+  · show (l.packages.map f).length ≤ maxReleases
+    rw [List.length_map]; exact hc
+  · intro p hp
+    obtain ⟨q, hq, e⟩ := List.mem_map.mp hp
+    subst e
+    show (ownerOf l (f q).name).isSome
+    rw [hname]; exact ho q hq
+  · apply preservationBreak_of
+    · exact sdks_kept _ hn
+    · intro o hm
+      have hp : ∀ x, ((fun x : PkgRec => x.name == o.name && x.version == o.version) (f x)) =
+          (fun x : PkgRec => x.name == o.name && x.version == o.version) x := by
+        intro x
+        have e := hkey x
+        simp only [key, Prod.mk.injEq] at e
+        simp [e.1, e.2]
+      have hfind : (l.packages.map f).find? (fun x => x.name == o.name && x.version == o.version) = some (f o) := by
+        rw [find?_map_keep _ f hp, pkg_find_self hk hm]; rfl
+      exact pkgBreak_of hfind (himm o) (hrev o hm) (hsup o) (hrep o)
+
+theorem attest_ok {l l' : Ledger} {name version immutable sdk report : String} {deps : List (String × String)}
+    (hw : WellFormed l) (h : apply l (.attest name version immutable sdk report deps) = .ok l') :
+    WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
+  simp only [apply] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  have e := ok_inj h; subst e
+  apply map_packages_ok _ hw
+  · intro x; simp only [key]; split <;> rfl
+  · intro x; split <;> rfl
+  · intro x s hs; split
+    · exact List.mem_append_left _ hs
+    · exact hs
+  · intro x r hr; split
+    · exact List.mem_append_left _ hr
+    · exact hr
+  · intro x _ hx; split
+    · exact hx
+    · exact hx
+
+theorem setRelease_ok {l l' : Ledger} {name version : String} {st : Status} (hw : WellFormed l)
+    (h : apply l (.setRelease name version st) = .ok l') :
+    WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
+  have hk := hw.2.1
+  simp only [apply] at h
+  split at h
+  · cases h
+  next r hr =>
+  split at h
+  · cases h
+  next ht =>
+  have e := ok_inj h; subst e
+  apply map_packages_ok _ hw
+  · intro x; simp only [key]; split <;> rfl
+  · intro x; split <;> rfl
+  · intro x s hs; split
+    · exact hs
+    · exact hs
+  · intro x r hr; split
+    · exact hr
+    · exact hr
+  · intro x hm hx
+    split
+    · next hi =>
+      have hkx : x.name = name ∧ x.version = version := by simpa [isRelease] using hi
+      have : findRelease l name version = some x := hkx.1 ▸ hkx.2 ▸ findRelease_self hk hm
+      rw [this] at hr
+      cases hr
+      simp [transition, hx] at ht
+    · exact hx
+
+theorem setOwner_ok {l l' : Ledger} {name owner : String} (hw : WellFormed l)
+    (h : apply l (.setOwner name owner) = .ok l') :
+    WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
+  obtain ⟨hn, hk, hc, ho⟩ := hw
+  simp only [apply] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  have e := ok_inj h; subst e
+  let g := fun x : String × String => if x.1 == name then (name, owner) else x
+  have hg : ∀ x, (g x).1 = x.1 := by
+    intro x; simp only [g]; split
+    · next hx => simpa using (beq_iff_eq.mp hx).symm
+    · rfl
+  refine ⟨⟨hn, hk, hc, ?_⟩, ?_⟩
+  · intro p hp
+    show (((l.owners.map g).find? (fun o => o.1 == p.name)).map (·.2)).isSome
+    rw [Option.isSome_map, ownerOf_isSome_map g hg]
+    exact ho p hp
+  · exact preservationBreak_of (sdks_kept _ hn) (packages_kept _ hk)
+
+@[lungo_claim "lungo.law" subject apply spec AppendOnly]
+theorem apply_append_only : AppendOnly apply := by
+  intro l e l' hw h
+  cases e with
+  | addSdk s => exact addSdk_ok hw h
+  | setSdk id st => exact setSdk_ok hw h
+  | publish name version immutable sdk report submitter deps => exact publish_ok hw h
+  | attest name version immutable sdk report deps => exact attest_ok hw h
+  | setRelease name version st => exact setRelease_ok hw h
+  | setOwner name owner => exact setOwner_ok hw h
+
+@[lungo_claim "lungo.law" subject apply spec NoOverwrite]
+theorem apply_no_overwrite : NoOverwrite apply := by
+  intro l name version immutable sdk report submitter deps h
+  simp [apply, h]
+
+@[lungo_claim "lungo.law" subject apply spec OwnerPublishes]
+theorem apply_owner_publishes : OwnerPublishes apply := by
+  intro l name version immutable sdk report submitter deps l' h
+  simp only [apply] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  next hother =>
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  have e := ok_inj h; subst e
+  have hown : ownerOf l name = none ∨ ownerOf l name = some submitter := by
+    unfold ownedByOther at hother
+    cases hf : ownerOf l name with
+    | none => exact Or.inl rfl
+    | some o => rw [hf] at hother; right; simpa using hother
+  refine ⟨hown, ?_⟩
+  show ((((if (ownerOf l name).isSome then l.owners else l.owners ++ [(name, submitter)])).find?
+    (fun o => o.1 == name)).map (·.2)) = some submitter
+  cases hown with
+  | inl hn =>
+    have hf : l.owners.find? (fun o => o.1 == name) = none := by
+      unfold ownerOf at hn; cases hx : l.owners.find? (fun o => o.1 == name) <;> simp_all
+    simp [hn, List.find?_append, hf]
+  | inr hs =>
+    have hsome : (ownerOf l name).isSome = true := by simp [hs]
+    simp only [hsome, ite_true]
+    exact hs
+
+@[lungo_claim "lungo.law" subject apply spec NeedsUsableInputs]
+theorem apply_needs_usable_inputs : NeedsUsableInputs apply := by
+  constructor
+  · intro l name version immutable sdk report submitter deps l' h
+    simp only [apply] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    next hs =>
+    split at h
+    · cases h
+    next hd =>
+    exact ⟨by simpa using hs, by simpa using hd⟩
+  · intro l name version immutable sdk report deps l' h
+    simp only [apply] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    next hs =>
+    split at h
+    · cases h
+    next hd =>
+    exact ⟨by simpa using hs, by simpa using hd⟩
+
+end Rack.Ledger

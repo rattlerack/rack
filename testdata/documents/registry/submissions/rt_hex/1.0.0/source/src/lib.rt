@@ -1,0 +1,154 @@
+// Copyright 2026 RattleRack contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Hexadecimal text for bytes. `encode` writes two lowercase digits for each byte, and `decode`
+//! reads digits of either case back. Both handle at most 65536 bytes. Each is proved to compute the
+//! model of `specs/Lib.antt`, and `lemmas/` proves that decoding what `encode` wrote gives back the
+//! same bytes.
+
+#![targets("x86_64-linux")]
+
+/// The most bytes that `encode` writes or `decode` returns.
+pub const MAX_BYTES: usize = 65536;
+
+/// Why text could not be read or written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HexError {
+    /// The text has an odd number of digits, or a character that is no hexadecimal digit.
+    InvalidHex,
+    /// There are more than 65536 bytes.
+    TooLarge,
+}
+
+/// The lowercase digit of a value below 16.
+#[total]
+fn digit(nibble: u8) -> char
+    requires { nibble < 16 }
+    ensures { result ≡ specs.digit nibble }
+{
+    if nibble < 10 {
+        (b'0' + nibble) as char
+    } else {
+        (b'a' + (nibble - 10)) as char
+    }
+}
+
+/// The value of a hexadecimal digit of either case, or `None` for any other byte.
+#[total]
+fn value(character: u8) -> Option<u8>
+    ensures { result ≡ specs.value character }
+{
+    if b'0' <= character && character <= b'9' {
+        Some(character - b'0')
+    } else if b'a' <= character && character <= b'f' {
+        Some(character - b'a' + 10)
+    } else if b'A' <= character && character <= b'F' {
+        Some(character - b'A' + 10)
+    } else {
+        None
+    }
+}
+
+/// `bytes` as lowercase hexadecimal, two digits for each byte, high digit first.
+#[total]
+pub fn encode(bytes: &[u8]) -> Result<String, HexError>
+    ensures { result ≡ specs.encoded bytes.now }
+{
+    if bytes.len() > MAX_BYTES {
+        return Err(HexError::TooLarge);
+    }
+    let mut text = String::with_capacity(2 * bytes.len());
+    for &byte in bytes {
+        text.push(digit(byte / 16));
+        text.push(digit(byte % 16));
+    }
+    Ok(text)
+}
+
+/// The bytes that the hexadecimal `text` spells, with digits of either case.
+#[total]
+pub fn decode(text: &str) -> Result<Vec<u8>, HexError>
+    ensures { result ≡ specs.decoded text.now }
+{
+    decode_digits(text.as_bytes())
+}
+
+/// The bytes that the hexadecimal `digits` spell, with digits of either case: `decode` for text
+/// held as bytes.
+#[total]
+pub fn decode_digits(digits: &[u8]) -> Result<Vec<u8>, HexError>
+    ensures { result ≡ specs.decoded digits.now }
+{
+    let mut rest = digits;
+    if rest.len() > 2 * MAX_BYTES {
+        return Err(HexError::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(rest.len() / 2);
+    while rest.len() >= 2 {
+        let high = match value(rest[0]) {
+            Some(high) => high,
+            None => return Err(HexError::InvalidHex),
+        };
+        let low = match value(rest[1]) {
+            Some(low) => low,
+            None => return Err(HexError::InvalidHex),
+        };
+        bytes.push(high * 16 + low);
+        rest = rest.split_at(2).1;
+    }
+    if rest.len() != 0 {
+        return Err(HexError::InvalidHex);
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn encodes_lowercase_two_digits_a_byte() {
+    assert!(encode(&[]).unwrap().as_bytes() == b"");
+    assert!(encode(&[0x00, 0x0f, 0xa5, 0xff]).unwrap().as_bytes() == b"000fa5ff");
+    assert!(encode(b"Rattle").unwrap().as_bytes() == b"526174746c65");
+}
+
+#[test]
+fn decodes_either_case() {
+    assert!(decode("").unwrap() == b"".to_vec());
+    assert!(decode("000fa5ff").unwrap() == [0x00, 0x0f, 0xa5, 0xff].to_vec());
+    assert!(decode("000FA5Ff").unwrap() == [0x00, 0x0f, 0xa5, 0xff].to_vec());
+}
+
+#[test]
+fn refuses_what_is_no_hexadecimal() {
+    assert!(decode("0") == Err(HexError::InvalidHex));
+    assert!(decode("abc") == Err(HexError::InvalidHex));
+    assert!(decode("0g") == Err(HexError::InvalidHex));
+    assert!(decode("g0") == Err(HexError::InvalidHex));
+    assert!(decode("0 ") == Err(HexError::InvalidHex));
+    assert!(decode("12:4") == Err(HexError::InvalidHex));
+}
+
+#[test]
+fn refuses_more_than_65536_bytes() {
+    let many = [0u8; 65537];
+    assert!(encode(&many) == Err(HexError::TooLarge));
+    assert!(encode(&many[..65536]).unwrap().len() == 131072);
+    let text = encode(&many[..65536]).unwrap();
+    assert!(decode(text.as_str()).unwrap().len() == 65536);
+    let mut longer = text.clone();
+    longer.push_str("00");
+    assert!(decode(longer.as_str()) == Err(HexError::TooLarge));
+}
+
+#[test]
+fn round_trips() {
+    let mut all = Vec::new();
+    let mut byte: u8 = 0;
+    loop {
+        all.push(byte);
+        if byte == 255 {
+            break;
+        }
+        byte += 1;
+    }
+    let text = encode(&all).unwrap();
+    assert!(decode(text.as_str()).unwrap() == all);
+}

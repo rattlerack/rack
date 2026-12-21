@@ -1,0 +1,33 @@
+# Fixtures
+
+Reference documents, signed catalogs and project files, with the bytes and outcomes rack's tests
+expect of them. A test that differs from one names the file: a change to a fixture is made on purpose
+and reviewed here.
+
+Whatever is signed here for the tests is signed with a test key that no registry trusts: its 32-byte
+Ed25519 seed, `seed` below, is every byte 0x01.
+
+## documents/
+
+Documents that `crates/trust/tests/fixtures.rs` and other tests read and write back, each canonical
+JSON or, with its newline, a file of it. `sdk-0.1.0-record.json` is an SDK's catalog record.
+`altered-snapshot.json` is a signed catalog whose payload was altered after it was signed: its signature
+does not hold, and it is kept as that refusal's case.
+
+## release/
+
+The SDK record of a release candidate, and the trust root of the registry it was made for,
+`trust-root.json`.
+
+## signed/
+
+Five catalogs of registry `3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42`: `N.payload.json` is a payload in
+RFC 8785 canonical form, and `N.json` its signed envelope. `1`, `2` and `3` are a chain: 1 lists the
+SDK alone, 2 adds rt_hex 1.0.0, and 3 yanks it with a reason that is not ASCII. `1-equivocating` is
+another sequence 1; `1-other-registry` is 1 for registry `00000000-0000-4000-8000-000000000000`.
+The test holds each to its SHA-256. An envelope is what this writes:
+
+```sh
+rack registry sign --payload 1.payload.json --key seed --out 1.json
+rack registry sign --payload 2.payload.json --key seed --previous 1.json --out 2.json
+```

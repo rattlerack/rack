@@ -1,0 +1,33 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The reference model of CRC-32/ISO-HDLC: the register is reflected, so each step shifts one bit
+-- out to the right and folds the polynomial 0xedb88320 in when that bit was set. A byte is XORed
+-- into the low bits of the register and shifted through eight steps, the register starts at
+-- 0xffffffff, and the checksum is the final register XOR 0xffffffff.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, bit_xor, cond, eqb, ℕ, ⊤, ◌∷◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌
+
+abbrev pub polynomial : ℕ
+polynomial = 0xedb88320
+
+abbrev pub shift : ℕ → ℕ
+shift register = cond (eqb (bit_and register 1) 1) (bit_xor (register / 2) polynomial) (register / 2)
+
+abbrev pub update : ℕ → ℕ → ℕ
+update register byte =
+  shift (shift (shift (shift (shift (shift (shift (shift (bit_xor register byte))))))))
+
+abbrev pub fold : ℕ → List ℕ → ℕ
+fold register [] = register
+fold register (byte ∷ rest) = fold (update register byte) rest
+
+abbrev pub checksum : List ℕ → ℕ
+checksum bytes = bit_xor (fold 0xffffffff bytes) 0xffffffff
+
+-- Each number is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest

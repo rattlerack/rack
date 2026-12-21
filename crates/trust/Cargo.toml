@@ -1,0 +1,16 @@
+[package]
+name = "rack-trust"
+description = "rack's catalog trust: signed catalog verification, the acceptance decision, and the use policy for yanked and revoked records"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-failure.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+sha2.workspace = true
+ed25519-dalek.workspace = true

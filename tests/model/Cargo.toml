@@ -1,0 +1,19 @@
+[package]
+name = "rack-model"
+description = "rack's decisions checked against the Lean model they follow, run through the Rust package lungo generates from formal/"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+lungo.workspace = true
+
+[build-dependencies]
+lungo-build.workspace = true
+
+[dev-dependencies]
+rack-trust.workspace = true

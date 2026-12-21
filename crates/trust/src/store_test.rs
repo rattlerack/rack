@@ -1,0 +1,414 @@
+//! rack's tests of the trust store.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use ed25519_dalek::{Signer, SigningKey};
+use rack_failure::Code;
+use rack_schema::{Archive, Envelope, PackageRecord, Payload, SdkRecord, Time, CATALOG_LIFETIME, SDK_TARGET};
+
+use super::*;
+
+const REGISTRY_ID: &str = "3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42";
+const OTHER_ID: &str = "00000000-0000-4000-8000-000000000000";
+const DIGEST_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const DIGEST_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// 2026-12-19T00:00:00Z.
+const ISSUED: Time = Time::from_unix(1797638400);
+const NOW: Time = ISSUED.add(3600);
+
+fn signing_key() -> SigningKey {
+    SigningKey::from_bytes(&[1; 32])
+}
+
+fn other_key() -> SigningKey {
+    SigningKey::from_bytes(&[2; 32])
+}
+
+fn root() -> Root {
+    Root { origin: "https://registry.example".into(), registry_id: REGISTRY_ID.into(), public_key: signing_key().verifying_key().to_bytes() }
+}
+
+fn key_id(k: &SigningKey) -> String {
+    sha256_hex(k.verifying_key().as_bytes())
+}
+
+fn sdk(id: &str) -> SdkRecord {
+    SdkRecord {
+        id: id.into(),
+        sdk_module_version: id.into(),
+        target: SDK_TARGET.into(),
+        source_repo: "https://github.com/rattlerack/rattle".into(),
+        source_commit: COMMIT_A.into(),
+        patch_set_sha256: DIGEST_A.into(),
+        deps_lock_sha256: DIGEST_A.into(),
+        bazel_version: "9.3.1".into(),
+        compiler_sha256: DIGEST_B.into(),
+        archive: Archive { url: format!("https://github.com/o/rack/releases/download/sdk/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 1000 },
+        status: rack_schema::Status::Active,
+        created_at: ISSUED,
+        proof_report_sha256: DIGEST_B.into(),
+        notes: String::new(),
+    }
+}
+
+fn release(name: &str, version: &str) -> PackageRecord {
+    PackageRecord {
+        name: name.into(),
+        version: version.into(),
+        owner: "octo-cat".into(),
+        description: "A library".into(),
+        homepage: "https://example.org".into(),
+        license: "MIT".into(),
+        dependencies: BTreeMap::new(),
+        archive: Archive { url: format!("https://github.com/o/reg/releases/download/r/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 100 },
+        source_commit: COMMIT_A.into(),
+        source_path: format!("packages/{name}"),
+        supported_sdks: vec!["0.1.0".into()],
+        proof_report_sha256_by_sdk: [("0.1.0".to_string(), DIGEST_B.to_string())].into(),
+        proof_report_url_by_sdk: [("0.1.0".to_string(), "https://github.com/o/reg/releases/download/r/report.json".to_string())].into(),
+        state: rack_schema::Status::Active,
+        reason: None,
+        published_at: ISSUED,
+    }
+}
+
+/// A payload under construction.
+#[derive(Clone)]
+struct Draft {
+    registry: String,
+    seq: i64,
+    issued: Time,
+    previous: Option<String>,
+    sdks: Vec<SdkRecord>,
+    packages: Vec<PackageRecord>,
+}
+
+fn first_catalog() -> Draft {
+    Draft { registry: REGISTRY_ID.into(), seq: 1, issued: ISSUED, previous: None, sdks: vec![sdk("0.1.0")], packages: vec![release("rt_hex", "1.0.0")] }
+}
+
+impl Draft {
+    /// The catalog after this one, chained to it.
+    fn next(&self) -> Draft {
+        Draft { seq: self.seq + 1, previous: Some(payload_hash(&self.payload())), ..self.clone() }
+    }
+
+    fn payload(&self) -> Vec<u8> {
+        let owners = self.packages.iter().map(|p| (p.name.clone(), p.owner.clone())).collect();
+        let p = Payload {
+            registry_id: self.registry.clone(),
+            sequence: self.seq,
+            issued_at: self.issued,
+            expires_at: self.issued.add(CATALOG_LIFETIME),
+            sdks: self.sdks.clone(),
+            packages: self.packages.clone(),
+            owners,
+            previous_payload_sha256: self.previous.clone(),
+        };
+        rack_schema::canonical(&p.value()).unwrap()
+    }
+
+    fn envelope(&self) -> Vec<u8> {
+        signed(&self.payload(), &signing_key(), &key_id(&signing_key()))
+    }
+}
+
+/// The envelope of `payload`, signed by `key` and naming `id`.
+fn signed(payload: &[u8], key: &SigningKey, id: &str) -> Vec<u8> {
+    let e = Envelope { key_id: id.into(), payload: payload.to_vec(), signature: key.sign(payload).to_bytes().to_vec() };
+    rack_schema::canonical(&e.value()).unwrap()
+}
+
+/// A store in a folder of its own, removed when the test is done with it.
+struct TestStore {
+    store: Store,
+    base: PathBuf,
+}
+
+impl std::ops::Deref for TestStore {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl Drop for TestStore {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+fn new_store() -> TestStore {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base = std::env::temp_dir().join(format!("rack-trust-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    TestStore { store: Store::new(root(), base.join("rattlerack")), base }
+}
+
+/// Every file under `dir` with its bytes, to show that nothing changed. The transaction lock
+/// file, which an operation makes before it decides anything, is empty and holds no state, so
+/// it is left out.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let Ok(entries) = fs::read_dir(dir) else { return files };
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(tree(&path));
+        } else if path.file_name().unwrap() != "trust.lock" {
+            files.insert(path.clone(), fs::read(&path).unwrap());
+        }
+    }
+    files
+}
+
+fn accept(s: &Store, envelope: &[u8], at: Time) {
+    s.accept(envelope, at).unwrap_or_else(|e| panic!("accept: {e}"));
+}
+
+/// Checks that `s` refuses `envelope` with `code` and `exit`, for `reason` if one is given,
+/// and that its state is byte for byte what it was.
+fn refused(name: &str, s: &Store, envelope: &[u8], at: Time, code: Code, exit: i32, reason: Option<Reason>) {
+    let before = tree(&s.dir);
+    let err = match s.accept(envelope, at) {
+        Ok(_) => panic!("{name}: accepted"),
+        Err(e) => e,
+    };
+    assert_eq!(err.code, code, "{name}: {err}");
+    assert_eq!(err.code.exit_status(), exit, "{name}");
+    if let Some(r) = reason {
+        assert!(err.to_string().contains(&r.to_string()), "{name}: {err}, want the reason {r:?}");
+    }
+    assert_eq!(tree(&s.dir), before, "{name}: the state changed");
+}
+
+#[test]
+fn accept_records_catalog_and_state() {
+    let s = new_store();
+    let c = first_catalog();
+    accept(&s, &c.envelope(), NOW);
+    assert_eq!(fs::read(s.dir.join("catalog/1.json")).unwrap(), c.envelope());
+    assert_eq!(s.current(NOW).unwrap().parsed.sequence, 1);
+    assert_eq!(fs::metadata(s.dir.join("trust-state.json")).unwrap().permissions().mode() & 0o777, 0o600);
+    // The same catalog again is accepted and changes nothing.
+    let before = tree(&s.dir);
+    accept(&s, &c.envelope(), NOW);
+    assert_eq!(tree(&s.dir), before, "accepting the trusted catalog again changed the state");
+    // Its successor, chained, is accepted and becomes the trusted catalog.
+    accept(&s, &c.next().envelope(), NOW);
+    assert_eq!(s.current(NOW).unwrap().parsed.sequence, 2);
+}
+
+// T02: each refusal exits with its code and status and changes nothing.
+#[test]
+fn t02_refusals() {
+    let first = first_catalog();
+
+    // A forged signature.
+    let s = new_store();
+    accept(&s, &first.envelope(), NOW);
+    let payload = first.next().payload();
+    let mut e = Envelope { key_id: key_id(&signing_key()), payload: payload.clone(), signature: signing_key().sign(&payload).to_bytes().to_vec() };
+    e.signature[0] ^= 1;
+    let forged = rack_schema::canonical(&e.value()).unwrap();
+    refused("forged signature", &s, &forged, NOW, Code::Signature, 4, Some(Reason::BadSignature));
+
+    // The payload altered after signing.
+    let s = new_store();
+    let good = first.payload();
+    let mut altered = first.clone();
+    altered.packages = vec![release("rt_evil", "1.0.0")];
+    let e = Envelope { key_id: key_id(&signing_key()), payload: altered.payload(), signature: signing_key().sign(&good).to_bytes().to_vec() };
+    refused("altered payload", &s, &rack_schema::canonical(&e.value()).unwrap(), NOW, Code::Signature, 4, Some(Reason::BadSignature));
+
+    // The wrong key.
+    let s = new_store();
+    refused("signed and named by another key", &s, &signed(&first.payload(), &other_key(), &key_id(&other_key())), NOW, Code::Signature, 4, Some(Reason::WrongKey));
+    refused("named as ours, signed by another", &s, &signed(&first.payload(), &other_key(), &key_id(&signing_key())), NOW, Code::Signature, 4, Some(Reason::BadSignature));
+
+    // The wrong registry UUID.
+    let s = new_store();
+    let mut c = first_catalog();
+    c.registry = OTHER_ID.into();
+    refused("wrong UUID", &s, &c.envelope(), NOW, Code::Signature, 4, Some(Reason::WrongRegistry));
+
+    // A lower sequence.
+    let s = new_store();
+    accept(&s, &first.envelope(), NOW);
+    accept(&s, &first.next().envelope(), NOW);
+    refused("rollback to 1", &s, &first.envelope(), NOW, Code::Integrity, 4, Some(Reason::Rollback));
+
+    // The same sequence with a changed payload.
+    let s = new_store();
+    accept(&s, &first.envelope(), NOW);
+    let mut other = first_catalog();
+    other.packages.push(release("rt_crc32", "1.0.0"));
+    refused("equivocation", &s, &other.envelope(), NOW, Code::Integrity, 4, Some(Reason::Equivocation));
+
+    // A missing chain.
+    let s = new_store();
+    accept(&s, &first.envelope(), NOW);
+    let mut n = first.next();
+    n.previous = Some(DIGEST_A.into());
+    refused("chain to another payload", &s, &n.envelope(), NOW, Code::Integrity, 4, Some(Reason::BrokenChain));
+
+    // An expired latest catalog, and one issued in the future.
+    let s = new_store();
+    refused("expired", &s, &first.envelope(), ISSUED.add(CATALOG_LIFETIME), Code::ExpiredCatalog, 4, Some(Reason::Expired));
+    let mut future = first_catalog();
+    future.issued = NOW.add(10 * 60);
+    refused("issued in the future", &s, &future.envelope(), NOW, Code::Integrity, 4, Some(Reason::IssuedInFuture));
+
+    // A mutated immutable record.
+    let s = new_store();
+    accept(&s, &first.envelope(), NOW);
+    // Two sequences ahead: no chain to check, the records are compared.
+    let mut n = first.next().next();
+    n.previous = Some(DIGEST_B.into());
+    let mut mutated = release("rt_hex", "1.0.0");
+    mutated.archive.sha256 = DIGEST_B.into();
+    n.packages = vec![mutated];
+    refused("release archive changed", &s, &n.envelope(), NOW, Code::Integrity, 4, Some(Reason::PackageMutated));
+    let mut sdk_changed = first.next();
+    let mut changed = sdk("0.1.0");
+    changed.compiler_sha256 = DIGEST_A.into();
+    sdk_changed.sdks = vec![changed];
+    refused("SDK compiler changed", &s, &sdk_changed.envelope(), NOW, Code::Integrity, 4, Some(Reason::SdkMutated));
+    let mut dropped = first.next();
+    dropped.packages = vec![];
+    refused("release removed", &s, &dropped.envelope(), NOW, Code::Integrity, 4, Some(Reason::PackageRemoved));
+
+    // A revoked record returned to use.
+    let s = new_store();
+    let mut second = first.next();
+    let mut revoked = release("rt_hex", "1.0.0");
+    revoked.state = rack_schema::Status::Revoked;
+    revoked.reason = Some("key compromise".into());
+    second.packages = vec![revoked];
+    accept(&s, &first.envelope(), NOW);
+    accept(&s, &second.envelope(), NOW);
+    let mut third = second.next();
+    third.packages = vec![release("rt_hex", "1.0.0")];
+    refused("unrevoked release", &s, &third.envelope(), NOW, Code::Integrity, 4, Some(Reason::PackageUnrevoked));
+
+    // A malformed envelope.
+    let s = new_store();
+    refused("not JSON", &s, b"{", NOW, Code::Integrity, 4, None);
+    refused("duplicate key", &s, br#"{"schema":1,"schema":1}"#, NOW, Code::Integrity, 4, None);
+
+    // A damaged trust state.
+    let s = new_store();
+    accept(&s, &first.envelope(), NOW);
+    let path = s.dir.join("trust-state.json");
+    let mut data = fs::read(&path).unwrap();
+    let mid = data.len() / 2;
+    data[mid] ^= 0x01;
+    fs::write(&path, data).unwrap();
+    refused("damaged trust state", &s, &first.next().envelope(), NOW, Code::Io, 7, None);
+}
+
+// T02: yanked and revoked SDKs and releases, by the use policy.
+#[test]
+fn t02_yanked_and_revoked_records() {
+    let mut c = first_catalog();
+    let mut yanked_sdk = sdk("0.2.0");
+    yanked_sdk.status = rack_schema::Status::Yanked;
+    yanked_sdk.notes = "miscompiles shifts".into();
+    let mut revoked_sdk = sdk("0.3.0");
+    revoked_sdk.status = rack_schema::Status::Revoked;
+    c.sdks.extend([yanked_sdk, revoked_sdk]);
+    let mut yanked = release("rt_crc32", "1.0.0");
+    yanked.state = rack_schema::Status::Yanked;
+    yanked.reason = Some("wrong polynomial".into());
+    let mut revoked = release("rt_packet", "1.0.0");
+    revoked.state = rack_schema::Status::Revoked;
+    revoked.reason = Some("malicious upload".into());
+    c.packages.extend([yanked, revoked]);
+    let s = new_store();
+    let cat = s.accept(&c.envelope(), NOW).unwrap();
+    let check = |name: &str, got: rack_failure::Result<Option<String>>, code: Option<Code>, exit: i32, warns: bool| match (got, code) {
+        (Ok(warning), None) => assert_eq!(warning.is_some(), warns, "{name}: warning {warning:?}"),
+        (Err(e), Some(code)) => {
+            assert_eq!((e.code, e.code.exit_status()), (code, exit), "{name}: {e}");
+            assert!(!warns);
+        }
+        (got, code) => panic!("{name}: {got:?}, want {code:?}"),
+    };
+    check("active release", cat.use_package("rt_hex", "1.0.0", Use::Fresh), None, 0, false);
+    check("yanked release, new lock", cat.use_package("rt_crc32", "1.0.0", Use::Fresh), Some(Code::Yanked), 5, false);
+    check("yanked release, locked while active", cat.use_package("rt_crc32", "1.0.0", Use::Locked(Status::Active)), None, 0, true);
+    check("yanked release, locked while yanked", cat.use_package("rt_crc32", "1.0.0", Use::Locked(Status::Yanked)), Some(Code::Yanked), 5, false);
+    check("revoked release, locked", cat.use_package("rt_packet", "1.0.0", Use::Locked(Status::Active)), Some(Code::Revoked), 4, false);
+    check("unknown release", cat.use_package("rt_none", "1.0.0", Use::Fresh), Some(Code::Resolution), 5, false);
+    check("active SDK", cat.use_sdk("0.1.0", Use::Fresh), None, 0, false);
+    check("yanked SDK, new install", cat.use_sdk("0.2.0", Use::Fresh), Some(Code::Yanked), 5, false);
+    check("yanked SDK, locked while active", cat.use_sdk("0.2.0", Use::Locked(Status::Active)), None, 0, true);
+    check("revoked SDK", cat.use_sdk("0.3.0", Use::Locked(Status::Active)), Some(Code::Revoked), 4, false);
+    check("unknown SDK", cat.use_sdk("9.9.9", Use::Fresh), Some(Code::SdkMissing), 3, false);
+}
+
+#[test]
+fn current_refuses_expired_and_missing() {
+    let s = new_store();
+    assert_eq!(s.current(NOW).unwrap_err().code, Code::CacheMiss);
+    accept(&s, &first_catalog().envelope(), NOW);
+    assert_eq!(s.current(ISSUED.add(CATALOG_LIFETIME)).unwrap_err().code, Code::ExpiredCatalog);
+}
+
+// A lock's historical snapshot: verified by its signature, registry, sequence and payload
+// digest, whatever its age, and cached by sequence.
+#[test]
+fn snapshot_of_a_lock() {
+    let s = new_store();
+    let c = first_catalog();
+    let envelope = c.envelope();
+    let digest = payload_hash(&c.payload());
+    assert_eq!(s.snapshot(1, &digest).unwrap_err().code, Code::CacheMiss, "not cached");
+    let mut other_registry = first_catalog();
+    other_registry.registry = OTHER_ID.into();
+    for (name, envelope, seq, digest, code) in [
+        ("another key", signed(&c.payload(), &other_key(), &key_id(&other_key())), 1, digest.clone(), Code::Signature),
+        ("a forged one", signed(&c.payload(), &other_key(), &key_id(&signing_key())), 1, digest.clone(), Code::Signature),
+        ("another registry", other_registry.envelope(), 1, digest.clone(), Code::Signature),
+        ("another sequence", envelope.clone(), 2, digest.clone(), Code::Integrity),
+        ("another payload", envelope.clone(), 1, payload_hash(b"x"), Code::Integrity),
+    ] {
+        assert_eq!(s.record_snapshot(&envelope, seq, &digest).unwrap_err().code, code, "{name}");
+    }
+    assert!(!s.catalog_path(1).exists(), "a refused snapshot was cached");
+    // Long expired, it still verifies: the latest catalog's freshness is what applies.
+    assert_eq!(s.record_snapshot(&envelope, 1, &digest).unwrap().parsed.sequence, 1);
+    assert_eq!(s.snapshot(1, &digest).unwrap().envelope, envelope);
+    assert_eq!(s.snapshot(1, &payload_hash(b"x")).unwrap_err().code, Code::Integrity, "the cached snapshot under another digest");
+    // A cached file that was altered is refused, not trusted by its name.
+    fs::write(s.catalog_path(1), first_catalog().next().envelope()).unwrap();
+    assert!(s.snapshot(1, &digest).is_err(), "an altered cached snapshot was accepted");
+}
+
+// The fuzz target's seeds: no envelope is accepted unless its payload carries a valid signature
+// by the trusted key, and a refusal never writes trust state.
+#[test]
+fn envelope_seeds() {
+    let seeds: Vec<Vec<u8>> = vec![
+        first_catalog().envelope(),
+        format!(r#"{{"schema":1,"keyId":"{}","payload":"e30=","signature":""}}"#, key_id(&signing_key())).into_bytes(),
+        b"{}".to_vec(),
+    ];
+    for data in seeds {
+        let s = new_store();
+        match s.accept(&data, NOW) {
+            Err(_) => assert!(s.current(NOW).is_err(), "a refused envelope left a trusted catalog"),
+            Ok(cat) => {
+                let env = Envelope::parse(&data).unwrap();
+                assert!(verify_signature(&root().public_key, &env.payload, &env.signature) && env.key_id == root().key_id());
+                assert_eq!(cat.parsed.registry_id, REGISTRY_ID);
+            }
+        }
+    }
+}
