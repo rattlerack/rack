@@ -1,0 +1,421 @@
+//! The workflow's checks that run without a sandbox: package archives, staging, the consumer
+//! commands up to the sandbox, and package prepare's checks before its build.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rack_failure::{Code, Error, code_of};
+use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticSdk, fixtures, record, root};
+use rack_schema::{LockedPackage, Manifest, PackageRecord, Status, Time};
+use rack_sdk::{Dirs, Host, Manager};
+use rack_transport::Cancel;
+
+use crate::*;
+
+/// A host with the files rack reads of the machine, AVX2 among its CPU's flags, and no sandbox.
+fn fake_host(root: &Path) -> Host {
+    let write = |p: &str, content: &str| {
+        let path = root.join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n");
+    write("proc/meminfo", "MemTotal:       32809472 kB\n");
+    write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
+    let mut h = Host::system();
+    h.root = root.into();
+    h.os = "linux".into();
+    h.arch = "amd64".into();
+    h.cgroups = Box::new(|| Err(Error::new(Code::UnsupportedHost, "this fake host's cgroup is not delegated to this user")));
+    h.sandbox = Box::new(|| Err(Error::new(Code::Internal, "this fake host has no sandbox")));
+    h
+}
+
+fn no_sandbox() -> rack_failure::Result<rack_bazel::Sandbox> {
+    Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
+}
+
+/// A registry serving the fixture libraries and the synthetic SDKs 0.1.0 and 0.9.0, and a user
+/// whose store has SDK 0.1.0 installed.
+struct Fixture {
+    _origin: Origin,
+    home: Home,
+    manager: Manager,
+    cancel: Cancel,
+    progress: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        let origin = Origin::new();
+        let home = Home::new("workflow");
+        let issued = Time::now().add(-60);
+        let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], packages: vec![] };
+        for id in ["0.1.0", "0.9.0"] {
+            let syn = SyntheticSdk::new(id);
+            let archive = syn.archive();
+            let r = record(&syn.manifest, &archive, Status::Active, issued);
+            origin.put(&r.archive.url, archive);
+            cat.sdks.push(r);
+        }
+        cat.packages = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.9.0"), issued).unwrap();
+        let envelope = cat.envelope();
+        origin.put(&format!("{ORIGIN}/catalog/latest.json"), envelope.clone());
+        origin.put(&format!("{ORIGIN}/catalog/snapshots/{}.json", cat.sequence), envelope);
+        let h: PathBuf = home.path().join("home");
+        let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h))).unwrap();
+        let (catalog_policy, archive_policy) = origin.policies();
+        let manager = Manager {
+            dirs,
+            root: root(),
+            catalog_policy,
+            archive_policy,
+            host: fake_host(&home.path().join("host")),
+            now: None,
+            lock_wait: Duration::from_secs(2),
+            progress: None,
+        };
+        let cancel = Cancel::new();
+        manager.install(&cancel, "0.1.0").unwrap();
+        Fixture { _origin: origin, home, manager, cancel, progress: Arc::new(Mutex::new(Vec::new())) }
+    }
+
+    fn env(&self) -> Env<'_> {
+        Env {
+            manager: &self.manager,
+            sandbox: &no_sandbox,
+            jobs: 1,
+            memory_mb: 1024,
+            limits: rack_bazel::BUILD_LIMITS,
+            run_limits: rack_bazel::RUN_LIMITS,
+            progress: Some(self.progress.clone()),
+            lock_wait: Duration::from_secs(2),
+            cancel: &self.cancel,
+        }
+    }
+
+    fn temp(&self, stem: &str) -> PathBuf {
+        (0..).map(|n| self.home.path().join(format!("{stem}-{n}"))).find(|p| !p.exists()).unwrap()
+    }
+
+    /// A project of this kind made with the templates.
+    fn project(&self, name: &str, kind: &str) -> PathBuf {
+        let parent = self.temp("projects");
+        std::fs::create_dir_all(&parent).unwrap();
+        rack_project::init(&parent, name, kind, &generation_sdk("0.1.0")).unwrap().path
+    }
+}
+
+#[track_caller]
+fn want_code<T: std::fmt::Debug>(what: &str, res: rack_failure::Result<T>, code: Code, mention: &str) {
+    match res {
+        Ok(v) => panic!("{what}: accepted ({v:?}), want {code}"),
+        Err(e) => assert!(code_of(&e) == code && e.to_string().contains(mention), "{what}: {e} ({}), want {code} mentioning {mention:?}", code_of(&e)),
+    }
+}
+
+// T04: add validates the exact release against the signed catalog and the project's SDK, and
+// edits only rack.json; remove is idempotent.
+#[test]
+fn test_add_and_remove() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("app", "bin");
+    let before = std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap();
+    let r = add(&e, &dir, "rt_left@1.0.0").unwrap();
+    assert_eq!(r, AddResult { name: "rt_left".into(), minimum: "1.0.0".into(), lock_stale: true });
+    assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.get("rt_left").map(String::as_str), Some("1.0.0"));
+    assert_eq!(std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap(), before, "add changed MODULE.bazel: it resolves and generates nothing");
+    add(&e, &dir, "rt_left@1.0.0").expect("the same minimum again");
+    add(&e, &dir, "rt_base@1.2.0").expect("another package");
+    for (req, code, mention) in [
+        ("rt_yanked@1.0.0", Code::Yanked, "superseded"),
+        ("rt_revoked@1.0.0", Code::Revoked, "a defect"),
+        ("rt_base@1.3.0", Code::Resolution, "no release rt_base@1.3.0"),
+        ("rt_other_sdk@1.0.0", Code::Resolution, "not checked with SDK 0.1.0"),
+        ("rt_left", Code::InvalidArgument, "NAME@MINIMUM"),
+        ("left@1.0.0", Code::InvalidArgument, "NAME@MINIMUM"),
+        ("rt_left@1.0", Code::InvalidArgument, "NAME@MINIMUM"),
+        ("rt_left@^1.0.0", Code::InvalidArgument, "NAME@MINIMUM"),
+    ] {
+        want_code(&format!("add {req}"), add(&e, &dir, req), code, mention);
+    }
+    assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.len(), 2, "refused adds changed rack.json");
+
+    let res = remove(&e, &dir, "rt_base").unwrap();
+    assert!(res.removed && res.lock_stale, "remove: {res:?}");
+    assert!(!remove(&e, &dir, "rt_base").unwrap().removed, "remove again");
+    want_code("remove nope", remove(&e, &dir, "nope"), Code::InvalidArgument, "");
+}
+
+// add and the like refuse an invalid manifest, naming the field.
+#[test]
+fn test_commands_refuse_an_invalid_manifest() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("app", "bin");
+    let manifest = dir.join(rack_project::MANIFEST_FILE);
+    std::fs::write(&manifest, r#"{"schema":1,"name":"app","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{},"registry":"https://elsewhere"}"#).unwrap();
+    want_code("unknown field", add(&e, &dir, "rt_left@1.0.0"), Code::InvalidManifest, "registry");
+    std::fs::write(&manifest, r#"{"schema":1,"name":"app","name":"other","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#).unwrap();
+    want_code("duplicate key", deps(&e, &dir), Code::InvalidManifest, "");
+}
+
+#[test]
+fn test_use_sdk() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("app", "bin");
+    let r = use_sdk(&e, &dir, "0.1.0").unwrap();
+    assert!(r.id == "0.1.0" && r.lock_stale, "the same SDK: {r:?}");
+    want_code("not installed", use_sdk(&e, &dir, "0.9.0"), Code::SdkMissing, "rack sdk install 0.9.0");
+    want_code("not in the catalog", use_sdk(&e, &dir, "7.0.0"), Code::SdkMissing, "");
+    want_code("not an id", use_sdk(&e, &dir, "latest"), Code::InvalidArgument, "");
+}
+
+// The frozen commands never re-lock: without a fresh lock they fail with STALE_LOCK, and deps
+// reads only the project.
+#[test]
+fn test_no_lock_means_stale_lock() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("app", "bin");
+    want_code("deps", deps(&e, &dir), Code::StaleLock, "rack lock");
+    want_code("build", build(&e, &dir, false), Code::StaleLock, "rack lock");
+    want_code("fetch", fetch(&e, &dir), Code::StaleLock, "rack lock");
+    assert!(!dir.join(rack_project::LOCK_FILE).exists(), "a frozen command made a lock");
+}
+
+// F07: rack lock refuses hand-edited generated files without --regenerate, and a failed lock
+// leaves the project's files as they were.
+#[test]
+fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("app", "bin");
+    add(&e, &dir, "rt_left@1.0.0").unwrap();
+    let module = dir.join(rack_project::MODULE_FILE);
+    let original = std::fs::read(&module).unwrap();
+    let edited = [original.as_slice(), b"bazel_dep(name = \"rules_go\", version = \"0.50.0\")\n"].concat();
+    std::fs::write(&module, &edited).unwrap();
+    let snapshot = || -> BTreeMap<&str, Option<Vec<u8>>> { rack_project::TRANSACTED.iter().map(|n| (*n, std::fs::read(dir.join(n)).ok())).collect() };
+    let before = snapshot();
+    let err = lock(&e, &dir, &LockOptions::default()).unwrap_err();
+    assert_eq!(err.details.get("files").map(String::as_str), Some("MODULE.bazel"), "{err}");
+    want_code::<()>("a hand edit", Err(err), Code::InvalidManifest, "MODULE.bazel was edited by hand");
+    // With --regenerate the lock goes on, keeps a copy, and here fails at the sandbox: nothing
+    // is written.
+    want_code("no sandbox", lock(&e, &dir, &LockOptions { regenerate: true, update: None }), Code::UnsupportedHost, "");
+    let reports = dir.join(rack_project::REPORTS_DIR);
+    let backups: Vec<PathBuf> = std::fs::read_dir(&reports)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("MODULE.bazel.hand-edited-"))
+        .collect();
+    assert_eq!(backups.len(), 1, "backups {backups:?}");
+    assert_eq!(std::fs::read(&backups[0]).unwrap(), edited, "the backup is not the hand-edited file");
+    assert_eq!(snapshot(), before, "a failed lock changed the project's files");
+    // An update to a minimum that does not exist, or of a package that is not a dependency,
+    // leaves rack.json as it was.
+    std::fs::write(&module, &original).unwrap();
+    want_code("update to a missing release", lock(&e, &dir, &LockOptions { regenerate: false, update: Some("rt_left@9.0.0".into()) }), Code::Resolution, "");
+    want_code(
+        "update of a package that is not a dependency",
+        lock(&e, &dir, &LockOptions { regenerate: false, update: Some("rt_right@1.0.0".into()) }),
+        Code::InvalidArgument,
+        "rack add",
+    );
+    let m = rack_project::read_manifest(&dir).unwrap();
+    assert!(m.dependencies.len() == 1 && m.dependencies["rt_left"] == "1.0.0", "a failed update changed rack.json: {:?}", m.dependencies);
+}
+
+// rack says it is fetching a package only when it downloads it: a package the cache already
+// holds is checked there, with no "fetching" line.
+#[test]
+fn test_fetch_says_fetching_only_what_it_downloads() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("app", "bin");
+    let cat = f.manager.catalog(&f.cancel, false).unwrap();
+    let r = crate::consumer::record_of(&cat, "rt_base", "1.0.0").cloned().expect("the fixture catalog lists rt_base 1.0.0");
+    let graph = vec![LockedPackage { name: "rt_base".into(), version: "1.0.0".into(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() }];
+    let p = rack_project::Project::open(&dir, e.lock_wait).unwrap();
+    for (i, want) in [true, false].into_iter().enumerate() {
+        f.progress.lock().unwrap().clear();
+        crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().release();
+        let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
+        assert_eq!(said.contains("fetching rt_base@1.0.0"), want, "fetch {} said {said:?}", i + 1);
+    }
+    p.close().unwrap();
+}
+
+/// Writes, for a project with no dependency, the lock rack lock writes from the fixture's
+/// catalog, so that the frozen checks pass in a test with no sandbox: an empty graph needs no
+/// resolution to know.
+fn lock_by_hand(f: &Fixture, dir: &Path) {
+    let m = rack_project::read_manifest(dir).unwrap();
+    assert!(m.dependencies.is_empty(), "lock_by_hand locks a project with no dependency");
+    let cat = f.manager.catalog(&f.cancel, false).unwrap();
+    let inst = f.manager.use_sdk(&m.sdk).unwrap();
+    let p = rack_project::Project::open(dir, Duration::from_secs(2)).unwrap();
+    let g = p.read_generated(&m, &generation_sdk(&m.sdk)).unwrap();
+    let l = rack_schema::Lock {
+        manifest_sha256: rack_project::manifest_sha256(&m).unwrap(),
+        registry_id: cat.parsed.registry_id.clone(),
+        catalog_sequence: cat.parsed.sequence,
+        catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
+        sdk_id: m.sdk.clone(),
+        sdk_archive_sha256: crate::consumer::sdk_record_of(&cat, &m.sdk).unwrap().archive.sha256.clone(),
+        bazel_version: inst.manifest.bazel_version.clone(),
+        packages: vec![],
+        upstream_inputs_sha256: rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
+        generated_module_sha256: rack_project::sha256(&g.want_module),
+        generated_build_sha256: rack_project::sha256(&g.want_build),
+    };
+    p.commit(&[(rack_project::LOCK_FILE.to_string(), rack_project::encode_lock(&l).unwrap())].into()).unwrap();
+    p.close().unwrap();
+    inst.release().unwrap();
+}
+
+// F13: rack package prepare checks the lock, the project's kind, where the submission goes and
+// the publication policy before the costly checked build, and writes nothing until that build
+// has passed: here the fixture has no sandbox, so a package that passes every check stops at it.
+#[test]
+fn test_package_prepare_checks_before_the_build() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("rt_demo", "lib");
+    let out = f.temp("submission");
+    want_code("no lock", package_prepare(&e, &dir, &out), Code::StaleLock, "rack lock");
+    lock_by_hand(&f, &dir);
+    want_code("--out in the project", package_prepare(&e, &dir, &dir.join("submission")), Code::InvalidArgument, "inside the project");
+    want_code("--out the project itself", package_prepare(&e, &dir, &dir), Code::InvalidArgument, "inside the project");
+
+    let license = dir.join(rack_publish::LICENSE_FILE);
+    let original = std::fs::read(&license).unwrap();
+    std::fs::write(&license, "All rights reserved.\n").unwrap();
+    let err = package_prepare(&e, &dir, &out).unwrap_err();
+    assert_eq!(err.details.get("rule").map(String::as_str), Some(rack_publish::RULE_LICENSE), "the refusal names no licence rule: {err}");
+    want_code::<()>("a licence package.json does not declare", Err(err), Code::Policy, "LICENSE");
+    std::fs::write(&license, original).unwrap();
+
+    want_code("a package that passes every check, with no sandbox", package_prepare(&e, &dir, &out), Code::UnsupportedHost, "");
+    assert!(!out.exists(), "prepare wrote {} before the checked build passed", out.display());
+
+    let bin = f.project("app", "bin");
+    lock_by_hand(&f, &bin);
+    want_code("a program", package_prepare(&e, &bin, &out), Code::InvalidArgument, "only a library");
+}
+
+// A package archive is checked against its signed record before Bazel reads it: its files, its
+// manifest and its generated rules.
+#[test]
+fn test_check_package_archive() {
+    let home = Home::new("archive");
+    let lib = fixtures("0.1.0", "0.9.0").swap_remove(4); // rt_left, which asks for rt_base 1.0.0
+    let good = lib.files().unwrap();
+    let r: PackageRecord = lib.record(&lib.archive().unwrap(), Time::now());
+    let scratch = home.path().join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let open = |entries: &BTreeMap<String, Entry>, top: &str| rack_registrytest::pack(top, entries);
+    check_package_archive(open(&good, "rt_left-1.0.0").as_slice(), &r, &scratch).expect("a good package");
+    let with = |path: &str, body: &str| {
+        let mut out = good.clone();
+        out.insert(path.into(), Entry::file(body));
+        out
+    };
+    let without = |path: &str| {
+        let mut out = good.clone();
+        out.remove(path);
+        out
+    };
+    let other_manifest = |change: &dyn Fn(&mut Manifest)| {
+        let mut m = Manifest { name: "rt_left".into(), kind: "lib".into(), version: "1.0.0".into(), sdk: "0.1.0".into(), dependencies: [("rt_base".to_string(), "1.0.0".to_string())].into() };
+        change(&mut m);
+        String::from_utf8(rack_schema::canonical(&m.value()).unwrap()).unwrap()
+    };
+    let build = String::from_utf8(good["BUILD.bazel"].body.clone()).unwrap().replacen("rattle_library", "cc_library", 1);
+    let cases: Vec<(&str, BTreeMap<String, Entry>, &str, &str)> = vec![
+        ("another root folder", good.clone(), "rt_left-1.0.1", "does not unpack"),
+        ("a BUILD file in a subfolder", with("src/BUILD.bazel", "genrule()"), "rt_left-1.0.0", "holds src/BUILD.bazel"),
+        ("a .bzl file", with("defs.bzl", ""), "rt_left-1.0.0", "holds defs.bzl"),
+        ("a build script", with("build.sh", "#!/bin/sh"), "rt_left-1.0.0", "holds build.sh"),
+        ("a binary in src", with("src/lib.o", "\x7fELF"), "rt_left-1.0.0", "holds src/lib.o"),
+        ("no rack.json", without("rack.json"), "rt_left-1.0.0", "has no rack.json"),
+        ("edited rules", with("BUILD.bazel", &build), "rt_left-1.0.0", "BUILD.bazel that is not what rack generates"),
+        ("another dependency", with("rack.json", &other_manifest(&|m| { m.dependencies.insert("rt_base".into(), "1.1.0".into()); })), "rt_left-1.0.0", "declares dependencies"),
+        ("a program", with("rack.json", &other_manifest(&|m| m.kind = "bin".into())), "rt_left-1.0.0", "not a library"),
+        ("an unlisted SDK", with("rack.json", &other_manifest(&|m| m.sdk = "0.9.0".into())), "rt_left-1.0.0", "SDK 0.9.0"),
+    ];
+    for (name, entries, top, mention) in cases {
+        let err = check_package_archive(open(&entries, top).as_slice(), &r, &scratch).err().unwrap_or_else(|| panic!("{name}: accepted"));
+        assert!(code_of(&err) == Code::Integrity && err.to_string().contains(mention), "{name}: {err}");
+    }
+    assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0, "the checks left files behind");
+}
+
+const DIAMOND_APP: &str = "//! Exits with the level of the rt_base that the graph selected.\n\n#[total]\nfn main() -> u8 {\n    rt_left::left()\n}\n\n#[test]\nfn both_sides_agree() {\n    assert!(rt_left::left() == rt_right::right());\n}\n";
+
+// What the sandbox reads: the project's managed files and the registry, nothing else of the
+// project.
+#[test]
+fn test_stage_copies_the_managed_files_and_the_registry() {
+    let home = Home::new("stage");
+    let sdk = generation_sdk("0.1.0");
+    let records = rack_registrytest::publish(None, &fixtures("0.1.0", "0.9.0"), Time::now()).unwrap();
+    let deps: BTreeMap<String, String> = [("rt_left", "1.0.0"), ("rt_right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    let dir = rack_project::init(home.path(), "app", "bin", &sdk).unwrap().path;
+    let mut m = rack_project::read_manifest(&dir).unwrap();
+    m.dependencies = deps.clone();
+    std::fs::write(dir.join(rack_project::MANIFEST_FILE), rack_project::encode_manifest(&m).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &sdk).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m).unwrap()).unwrap();
+    std::fs::write(dir.join("src/main.rt"), DIAMOND_APP).unwrap();
+    std::fs::create_dir_all(dir.join(".rack/out")).unwrap();
+    std::fs::write(dir.join(".rack/out/app"), "old").unwrap();
+    std::fs::write(dir.join("notes.txt"), "mine").unwrap();
+    let d = rack_registry::walk(&records, &deps, None).unwrap();
+    let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
+    let st = Staged {
+        project: dir.clone(),
+        manifest: m,
+        sdk_dir: "/sdk".into(),
+        sdk,
+        releases,
+        cas_dir: None,
+        jobs: 1,
+        memory_mb: 1024,
+        limits: rack_bazel::BUILD_LIMITS,
+        overrides: BTreeMap::new(),
+        expect: None,
+    };
+    let staged = st.stage().unwrap();
+    let mut files = Vec::new();
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                if !rel.starts_with(".rack/registry/modules/") {
+                    out.push(rel);
+                }
+            }
+        }
+    }
+    walk(&staged, &staged, &mut files);
+    files.sort();
+    assert_eq!(files.join(" "), ".rack/registry/bazel_registry.json BUILD.bazel MODULE.bazel proofs/Lib.antt rack.json specs/Lib.antt src/main.rt");
+    assert!(staged.join(".rack/registry/modules/rt_base/1.1.0/source.json").exists());
+    rack_project::remove_tree(&staged).unwrap();
+
+    // A link among the sources is refused, and the failed stage removes what it made.
+    std::os::unix::fs::symlink("/etc/passwd", dir.join("src/secret.rt")).unwrap();
+    assert_eq!(st.stage().map_err(|e| e.code).err(), Some(Code::Io), "a link");
+    let leftovers: Vec<_> = std::fs::read_dir(dir.join(".rack")).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().starts_with(rack_project::TEMP_PREFIX)).collect();
+    assert!(leftovers.is_empty(), "a failed stage left {leftovers:?}");
+}

@@ -12,11 +12,12 @@ members = [
     "crates/sdk",
     "crates/licenses",
     "crates/publish",
+    "crates/workflow",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.6.400"
+version = "0.7.494"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -35,6 +36,7 @@ rack-bazel = { path = "crates/bazel" }
 rack-sdk = { path = "crates/sdk" }
 rack-licenses = { path = "crates/licenses" }
 rack-publish = { path = "crates/publish" }
+rack-workflow = { path = "crates/workflow" }
 # SHA-256 of payloads, records and files.
 sha2 = "0.10"
 # Ed25519: verifying signed catalogs, and signing them (rack registry sign).

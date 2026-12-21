@@ -1,0 +1,27 @@
+[package]
+name = "rack-workflow"
+description = "rack's project workflow: add, remove, sdk use, lock, fetch, and the frozen build, test, verify, run and deps in the sandbox, package prepare and the registry's checked build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-failure.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-trust.workspace = true
+rack-transport.workspace = true
+rack-registry.workspace = true
+rack-bazel.workspace = true
+rack-sdk.workspace = true
+rack-publish.workspace = true
+
+[dev-dependencies]
+rack-registrytest.workspace = true
+
+[[test]]
+name = "staged"
+harness = false

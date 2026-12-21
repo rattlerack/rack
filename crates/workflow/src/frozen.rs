@@ -1,0 +1,440 @@
+//! The frozen commands, which read everything from the lock: fetch, build, test, verify, run and
+//! deps, and cache prune.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error, Result};
+use rack_project::Project;
+use rack_registry::{Catalogs, Mode, Release};
+use rack_schema::{Lock, Manifest, format_time};
+use rack_sdk::Installed;
+use rack_transport::{Held, PruneResult};
+use rack_trust::{Catalog, Use, locked_state};
+
+use crate::archive::{generation_sdk, temp_dir};
+use crate::consumer::{Env, PackageRef, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
+use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, test_staged};
+
+/// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
+/// lock (F09, F10).
+pub(crate) struct Prepared {
+    pub p: Project,
+    pub m: Manifest,
+    pub l: Lock,
+    pub lock_bytes: Vec<u8>,
+    pub inst: Option<Installed>,
+    pub snapshot: Option<Catalog>,
+    pub releases: Vec<Release>,
+    pub held: Option<Held>,
+}
+
+impl Prepared {
+    pub fn close(self) -> Result<()> {
+        if let Some(h) = self.held {
+            h.release();
+        }
+        if let Some(i) = self.inst {
+            i.release()?;
+        }
+        self.p.close()
+    }
+
+    pub fn inst(&self) -> &Installed {
+        self.inst.as_ref().expect("a prepared project holds its SDK")
+    }
+}
+
+/// Checks a project's frozen inputs (sections 8.2, 8.3 and S03): the lock is fresh for the
+/// manifest and generated files; the latest catalog, refreshed online or the cached one offline,
+/// still allows the locked SDK and every release the graph reads; the snapshot the lock names
+/// verifies and holds the locked records; the installed SDK is the locked archive with the locked
+/// Bazel and upstream inputs; and every locked archive is cached, fetched online, and checked
+/// against its record. Nothing is re-locked.
+pub(crate) fn prepare(e: &Env, dir: &Path, offline: bool) -> Result<Prepared> {
+    let p = Project::open(dir, e.lock_wait)?;
+    let m = match rack_project::read_manifest(&p.dir) {
+        Ok(m) => m,
+        Err(err) => {
+            p.close()?;
+            return Err(err);
+        }
+    };
+    let lock = match rack_project::read_lock(&p.dir) {
+        Ok(l) => l,
+        Err(err) => {
+            p.close()?;
+            return Err(err);
+        }
+    };
+    if let Err(err) = p.check_fresh(&m, lock.as_ref().map(|(l, _)| l), &generation_sdk(&m.sdk)) {
+        p.close()?;
+        return Err(err);
+    }
+    let (l, lock_bytes) = lock.expect("a fresh project has a lock");
+    let mut pr = Prepared { p, m, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None };
+    match prepare_in(e, &mut pr, offline) {
+        Ok(()) => Ok(pr),
+        Err(err) => {
+            pr.close()?;
+            Err(err)
+        }
+    }
+}
+
+fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool) -> Result<()> {
+    let l = pr.l.clone();
+    if l.registry_id != e.manager.root.registry_id {
+        return Err(Error::new(Code::Integrity, format!("rack.lock was made from registry {}, not this rack's {}", l.registry_id, e.manager.root.registry_id)));
+    }
+    let latest = e.manager.catalog(e.cancel, offline)?;
+    if offline {
+        e.say(&format!(
+            "offline: statuses from cached catalog {}, issued {}; rack cannot learn of later revocations",
+            latest.parsed.sequence,
+            format_time(latest.parsed.issued_at)
+        ));
+    }
+    if latest.parsed.sequence < l.catalog_sequence {
+        return Err(Error::new(Code::Integrity, format!("rack.lock names catalog {}, newer than the latest, {}", l.catalog_sequence, latest.parsed.sequence)));
+    }
+    let snapshot = e.manager.snapshot(e.cancel, l.catalog_sequence, &l.catalog_payload_sha256, offline)?;
+    let locked = sdk_record_of(&snapshot, &l.sdk_id).filter(|r| r.archive.sha256 == l.sdk_archive_sha256).cloned();
+    let Some(locked) = locked else {
+        return Err(Error::new(Code::Integrity, format!("rack.lock's SDK {} (archive {}) is not the one catalog {} lists", l.sdk_id, l.sdk_archive_sha256, l.catalog_sequence)));
+    };
+    if let Some(warning) = latest.use_sdk(&l.sdk_id, Use::Locked(locked_state(locked.status)))? {
+        e.say(&format!("warning: {warning}"));
+    }
+    pr.inst = Some(e.manager.use_sdk(&l.sdk_id)?);
+    let inst = pr.inst();
+    if inst.record.archive_sha256 != l.sdk_archive_sha256 {
+        return Err(Error::new(Code::Integrity, format!("installed SDK {} came from archive {}, not the locked {}: reinstall it", l.sdk_id, inst.record.archive_sha256, l.sdk_archive_sha256))
+            .with("sdk", l.sdk_id.clone()));
+    }
+    if inst.manifest.bazel_version != l.bazel_version {
+        return Err(Error::new(Code::Integrity, format!("rack.lock pins Bazel {}, but SDK {} has {}", l.bazel_version, l.sdk_id, inst.manifest.bazel_version)));
+    }
+    if rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest)? != l.upstream_inputs_sha256 {
+        return Err(Error::new(Code::Integrity, format!("SDK {}'s upstream inputs are not the ones rack.lock pins", l.sdk_id)));
+    }
+    let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.sdk_id, &pr.m.dependencies, Mode::ForFrozenLock)?;
+    for pkg in &l.packages {
+        let key = rack_registry::key(&pkg.name, &pkg.version);
+        let Some(r) = d.releases.get(&key) else {
+            return Err(Error::new(Code::StaleLock, format!("rack.lock pins {key}, which rack.json's graph does not reach: run `rack lock`")));
+        };
+        if r.dependencies != pkg.dependencies {
+            return Err(Error::new(Code::Integrity, format!("rack.lock gives {key} dependencies its signed record does not")));
+        }
+        // Discovery already refused a release the latest catalog forbids; the policy's answer is
+        // taken whole here all the same, its warning shown.
+        if let Some(w) = latest.use_package(&pkg.name, &pkg.version, Use::Locked(locked_state(r.state)))? {
+            e.say(&format!("warning: {w}; the lock keeps it"));
+        }
+    }
+    pr.releases = frozen_releases(&d);
+    pr.held = Some(fetch_and_check(e, &pr.p, &snapshot, &l.packages, offline)?);
+    pr.snapshot = Some(snapshot);
+    Ok(())
+}
+
+pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
+    let mut st = e.staged(&pr.p, &pr.m, pr.inst(), pr.releases.clone(), BTreeMap::new());
+    st.cas_dir = pr.held.as_ref().map(|h| h.dir.clone());
+    st.expect = Some(pr.l.packages.clone());
+    st
+}
+
+/// rack fetch's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchResult {
+    pub sdk: String,
+    pub packages: Vec<PackageRef>,
+    pub prepared: bool,
+}
+
+/// rack build's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildResult {
+    pub target: String,
+    pub artifact_path: PathBuf,
+    pub sdk: String,
+    pub proofs_checked: bool,
+}
+
+/// rack test's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestResult {
+    pub target: String,
+    pub passed: bool,
+}
+
+/// rack verify's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyResult {
+    pub sdk: String,
+    pub lock_sha256: String,
+    pub proofs_checked: bool,
+    pub trust_report_path: PathBuf,
+}
+
+/// Runs `f` on a prepared project and closes it, whatever `f` gives.
+fn with_prepared<T>(e: &Env, dir: &Path, offline: bool, f: impl FnOnce(&Prepared) -> Result<T>) -> Result<T> {
+    let pr = prepare(e, dir, offline)?;
+    let result = f(&pr);
+    pr.close()?;
+    result
+}
+
+/// Prepares the frozen inputs (rack fetch): it checks the lock, the SDK and the catalog, caches
+/// and checks every locked archive, and writes the project's .rack/registry and .rack/sdk link
+/// for Bazel run by hand. A later offline build needs nothing more.
+pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
+    with_prepared(e, dir, false, |pr| {
+        let reg = pr.p.state("registry");
+        if reg.exists() {
+            rack_project::remove_tree(&reg).map_err(|err| Error::wrap(Code::Io, err, format!("cannot replace {}", reg.display())))?;
+        }
+        let cache = e.manager.cache();
+        rack_registry::materialize(&reg, &pr.releases, &pr.inst().manifest, &cache.dir.to_string_lossy())?;
+        let link = pr.p.dir.join(rack_project::SDK_LINK);
+        if let Ok(meta) = fs::symlink_metadata(&link)
+            && !meta.file_type().is_symlink()
+        {
+            return Err(Error::new(Code::Io, format!("{} is not a link", link.display())));
+        }
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&pr.inst().dir, &link).map_err(|err| Error::wrap(Code::Io, err, format!("cannot link {}", link.display())))?;
+        Ok(FetchResult { sdk: pr.l.sdk_id.clone(), packages: refs(&pr.l.packages), prepared: true })
+    })
+}
+
+/// A fresh path under the project's state folder for a run's exports, and the folder that holds
+/// it, to remove afterwards.
+fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
+    let parent = temp_dir(&p.state(""), "export-").map_err(|e| Error::wrap(Code::Io, e, "cannot make an export folder"))?;
+    Ok((parent.join("out"), parent))
+}
+
+/// Copies a run's build events to .rack/reports/NAME.
+pub(crate) fn keep_report(p: &Project, r: Option<&StagedRun>, name: &str) {
+    let Some(log) = r.and_then(|r| r.events_log.as_ref()) else {
+        return;
+    };
+    let Ok(data) = fs::read(log) else {
+        return;
+    };
+    let _ = fs::create_dir_all(p.state("reports"));
+    let _ = rack_project::write_file_atomic(&p.state(&format!("reports/{name}")), &data, 0o644);
+}
+
+/// Builds the project frozen from its lock (rack build), every proof checked, and exports the
+/// program to .rack/out/NAME, mode 0755, or the library's compiled crate to .rack/out/NAME.EXT.
+pub fn build(e: &Env, dir: &Path, offline: bool) -> Result<BuildResult> {
+    with_prepared(e, dir, offline, |pr| build_prepared(e, pr))
+}
+
+fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
+    let s = (e.sandbox)()?;
+    let (out, parent) = export_dir(&pr.p)?;
+    let result = (|| {
+        e.say(&format!("building //:{} with every proof checked", pr.m.name));
+        let (run, err) = build_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
+        keep_report(&pr.p, run.as_ref(), "build-events.json");
+        err?;
+        let run = run.expect("a finished build has its run");
+        let dest = pr.p.state("out");
+        fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
+        let mut artifact: Option<PathBuf> = None;
+        for a in &run.artifacts {
+            let base = a.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let data = fs::read(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
+            let mode = if pr.m.kind == "bin" { 0o755 } else { 0o644 };
+            let target = dest.join(&base);
+            rack_project::write_file_atomic(&target, &data, mode)?;
+            if artifact.is_none() || base.ends_with(".rti") {
+                artifact = Some(target);
+            }
+        }
+        Ok(BuildResult { target: rack_project::root_target(&pr.m.name), artifact_path: artifact.unwrap_or_default(), sdk: pr.l.sdk_id.clone(), proofs_checked: true })
+    })();
+    let _ = rack_project::remove_tree(&parent);
+    result
+}
+
+/// Runs the project's tests frozen from its lock (rack test), every proof checked.
+pub fn test(e: &Env, dir: &Path, offline: bool) -> Result<TestResult> {
+    with_prepared(e, dir, offline, |pr| {
+        let s = (e.sandbox)()?;
+        let (out, parent) = export_dir(&pr.p)?;
+        e.say(&format!("testing //:{} with every proof checked", rack_project::test_target(&pr.m.name)));
+        let (run, err) = test_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
+        keep_report(&pr.p, run.as_ref(), "test-events.json");
+        let _ = rack_project::remove_tree(&parent);
+        err?;
+        Ok(TestResult { target: rack_project::root_target(&rack_project::test_target(&pr.m.name)), passed: true })
+    })
+}
+
+/// Checks every proof of the graph, the root and its tests again from scratch (rack verify): a
+/// fresh, private Bazel output base, no proof cache but the SDK's own recorded results for its
+/// standard library and logic, which its proof report states. It writes the trust report.
+pub fn verify(e: &Env, dir: &Path, offline: bool) -> Result<VerifyResult> {
+    with_prepared(e, dir, offline, |pr| {
+        let s = (e.sandbox)()?;
+        let (out, parent) = export_dir(&pr.p)?;
+        e.say(&format!("checking every proof of {}'s graph from scratch", pr.m.name));
+        let (run, err) = check_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
+        keep_report(&pr.p, run.as_ref(), "verify-events.json");
+        let _ = rack_project::remove_tree(&parent);
+        err?;
+        let report = pr.p.state("reports/trust-report.md");
+        let reports = report.parent().expect("the reports folder");
+        fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
+        rack_project::write_file_atomic(&report, trust_report(pr).as_bytes(), 0o644)?;
+        e.say(&format!(
+            "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
+            report.display()
+        ));
+        Ok(VerifyResult { sdk: pr.l.sdk_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, trust_report_path: report })
+    })
+}
+
+/// What was checked and what it trusts. It holds no time or path, so the same inputs give the
+/// same report.
+fn trust_report(pr: &Prepared) -> String {
+    let (m, l, sdk) = (&pr.m, &pr.l, &pr.inst().manifest);
+    let mut b = String::new();
+    b.push_str(&format!("# Trust report: {} {}\n\n", m.name, m.version));
+    b.push_str(&format!(
+        "rack verify built `//:{}` and `//:{}` in a fresh, private Bazel output base, with every proof of the project and of each locked package checked by the SDK's compiler and AnTT. No proof result was imported but the SDK's own recorded results for its standard library and logic.\n\n",
+        m.name,
+        rack_project::test_target(&m.name)
+    ));
+    b.push_str(&format!(
+        "- rack.lock: sha256 `{}`, catalog {} (payload `{}`) of registry `{}`\n",
+        rack_project::sha256(&pr.lock_bytes),
+        l.catalog_sequence,
+        l.catalog_payload_sha256,
+        l.registry_id
+    ));
+    b.push_str(&format!(
+        "- SDK {}: archive `{}`, compiler `{}`, Bazel {}, upstream `{}` at `{}`\n",
+        l.sdk_id, l.sdk_archive_sha256, sdk.compiler_sha256, l.bazel_version, sdk.source_repo, sdk.source_commit
+    ));
+    b.push_str(&format!(
+        "- SDK proof report: `{}` in the SDK (sha256 `{}`): what the SDK's checked results mean and what they trust\n",
+        sdk.proof_report, sdk.proof_report_sha256
+    ));
+    b.push_str("\n## Packages\n\n");
+    if l.packages.is_empty() {
+        b.push_str("None.\n");
+    }
+    let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
+    for pkg in &l.packages {
+        let report = record_of(snapshot, &pkg.name, &pkg.version).and_then(|r| r.proof_report_sha256_by_sdk.get(&l.sdk_id).cloned()).unwrap_or_default();
+        b.push_str(&format!("- {}@{}: archive `{}`; publication proof report for SDK {}: `{report}`\n", pkg.name, pkg.version, pkg.archive_sha256, l.sdk_id));
+    }
+    b.push_str("\n## Assumptions\n\n");
+    b.push_str("A proof here holds under the trust assumptions the SDK's proof report states: the compiler, AnTT and their logic, the x86-64 and Linux models, and the axioms the standard library declares. Rattle is experimental research software, from a research preview that its maintainers caution against using in production or with untrusted code. This report is not a production-safety guarantee, and rack has not audited Rattle.\n");
+    b
+}
+
+/// Builds the program frozen from its lock and runs it in the sandbox with `args`, its output on
+/// stdout and stderr (rack run). It returns the program's exit status: its own from 0, or 128
+/// plus the signal that ended it. A library has nothing to run.
+pub fn run(e: &Env, dir: &Path, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
+    with_prepared(e, dir, offline, |pr| {
+        if pr.m.kind != "bin" {
+            return Err(Error::new(Code::InvalidArgument, format!("{} is a library: only a program runs", pr.m.name)));
+        }
+        let built = build_prepared(e, pr)?;
+        let s = (e.sandbox)()?;
+        let input = temp_dir(&pr.p.state(""), "run-").map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
+        let result = (|| {
+            let program = input.join(&pr.m.name);
+            copy_regular(&built.artifact_path, &program, true)?;
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
+            e.say(&format!("running {}", pr.m.name));
+            let mut command = vec![format!("{}/{}", rack_bazel::WORKSPACE_PATH, pr.m.name)];
+            command.extend(args.iter().cloned());
+            let spec = rack_bazel::Spec {
+                input: Some(input.clone()),
+                command,
+                stdout: Some(stdout.clone()),
+                stderr: Some(stderr.clone()),
+                limits: e.run_limits,
+                announce: true,
+                ..Default::default()
+            };
+            let res = s.run(e.cancel, &spec)?;
+            if let Some(why) = res.ended() {
+                e.say(&format!("the program was ended: {why}"));
+                return Ok(128 + 9);
+            }
+            if !res.started {
+                return Err(Error::new(Code::Internal, format!("the sandbox could not start {} (status {})", pr.m.name, res.exit_code)));
+            }
+            Ok(res.exit_code)
+        })();
+        let _ = rack_project::remove_tree(&input);
+        result
+    })
+}
+
+/// rack deps's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepsResult {
+    pub sdk: String,
+    pub packages: Vec<DepsEntry>,
+}
+
+/// One locked package: direct when rack.json names it, transitive otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepsEntry {
+    pub name: String,
+    pub version: String,
+    pub sha256: String,
+    pub label: String,
+    pub dependencies: BTreeMap<String, String>,
+}
+
+/// Shows the locked graph (rack deps). It reads only the project: no catalog, cache or network.
+/// A missing or stale lock fails with STALE_LOCK.
+pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
+    let p = Project::open(dir, e.lock_wait)?;
+    let result = (|| {
+        let m = rack_project::read_manifest(&p.dir)?;
+        let lock = rack_project::read_lock(&p.dir)?;
+        p.check_fresh(&m, lock.as_ref().map(|(l, _)| l), &generation_sdk(&m.sdk))?;
+        let (l, _) = lock.expect("a fresh project has a lock");
+        let packages = l
+            .packages
+            .iter()
+            .map(|pkg| DepsEntry {
+                name: pkg.name.clone(),
+                version: pkg.version.clone(),
+                sha256: pkg.archive_sha256.clone(),
+                label: if m.dependencies.contains_key(&pkg.name) { "direct" } else { "transitive" }.into(),
+                dependencies: pkg.dependencies.clone(),
+            })
+            .collect();
+        Ok(DepsResult { sdk: l.sdk_id, packages })
+    })();
+    p.close()?;
+    result
+}
+
+/// Removes the cached archives that no operation holds and no installed SDK came from (rack
+/// cache prune). A later offline build may need rack fetch again.
+pub fn cache_prune(e: &Env) -> Result<PruneResult> {
+    let kept: std::collections::BTreeSet<String> = e.manager.installed_archives()?.into_iter().collect();
+    let cas = e.manager.cache();
+    if !cas.dir.exists() {
+        return Ok(PruneResult { removed_bytes: 0, retained_bytes: 0 });
+    }
+    cas.prune(|d| kept.contains(d))
+}
