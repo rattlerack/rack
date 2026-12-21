@@ -31,6 +31,10 @@ not a product version.
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
 | `crates/bazel` | The confined bubblewrap sandbox in a delegated cgroup, its init and probe, and Bazel's build, test and module graph run in it |
 | `crates/sdk` | The SDK store: install, use, default, remove and list, and rack doctor |
+| `crates/licenses` | The texts of the licences a published library may use, and whether a LICENSE file is one of them |
+| `crates/publish` | A package's canonical archive and submission, the publication policy, the registry's ledger and catalog state, review, the checked build, publication, signed catalog snapshots and the static site |
+| `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; package prepare; and the registry build's check |
+| `crates/cli` | The `rack` command: every command, its help, flags and `--json` results, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |
 | `templates/` | The project templates rack init copies |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
@@ -38,9 +42,10 @@ not a product version.
 | `testdata/` | Documents, signed catalogs and project files, with the bytes and outcomes rack's tests expect of them; its README describes them |
 
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step` and `usable`,
-`crates/sdk` its `Rack.SdkStore` decisions, `crates/project` its
-`Rack.Project.decideFresh` and `decideGenerated`, and `crates/registry` its
-`Rack.Project.wanted`, definition by definition. A defect in them is fixed in the
+`crates/publish` its `Rack.Ledger.apply`, `crates/sdk` its `Rack.SdkStore`
+decisions, `crates/project` its `Rack.Project.decideFresh` and
+`decideGenerated`, and `crates/registry` its `Rack.Project.wanted`, definition
+by definition. A defect in them is fixed in the
 model first.
 
 ## Building and testing
@@ -50,6 +55,11 @@ rack builds with [QuickRust](https://github.com/machinefabric/quickrust):
 ```sh
 qrust build
 ```
+
+The `rack` executable embeds the registry trust root it is built with, from
+`RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its
+UUID) and `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
+raw 32 bytes) at build time; a build without them refuses to reach a registry.
 
 The model tests' build script compiles `formal/` with Lean 4.35.0 through elan
 (`ELAN_HOME`) and generates the model's Rust package with lungo-build 1.132.0,

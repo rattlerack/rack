@@ -26,6 +26,20 @@ Rand.Shuffle of Go's math/rand/v2 (src/math/rand/v2/pcg.go and rand.go at
 go1.26.12). Both are Copyright 2009 The Go Authors, licensed under the BSD
 3-Clause License, which notices/go/LICENSE carries.
 
+crates/publish/src/flate.rs ports the DEFLATE compressor of Go's compress/flate
+at its best compression (deflate.go, huffman_bit_writer.go, huffman_code.go and
+token.go at go1.26.12), and crates/publish/src/archive.rs writes tar headers and
+gzip streams as Go's archive/tar (writer.go, format.go and strconv.go) and
+compress/gzip (gzip.go) write them, so that a package's archive is the same
+bytes; crates/publish/src/site.rs escapes the site's pages as Go's html/template
+escapes element text and URL attributes (html.go and url.go), and
+crates/cli/src/json.rs escapes --json strings as Go's encoding/json does
+(encode.go), all at go1.26.12. These are Copyright 2009 The Go Authors, licensed
+under the BSD 3-Clause License, which notices/go/LICENSE carries.
+
+crates/licenses/texts/ holds the texts of the licences a published library may
+use, from the SPDX License List.
+
 crates/registrytest/src/https.rs: its test server's reading of requests is
 adapted from QuickRust's test server (src/net.rs, module testserver),
 github.com/machinefabric/quickrust at commit 651ee2f, licensed under the Apache
@@ -38,9 +52,36 @@ Every crate below is used under the licence named, or under one of the
 licences of an "OR" that rack chooses: Apache-2.0 wherever it is offered.
 Each is compatible with the Apache License, Version 2.0.
 
-Linked into rack's libraries (rack-failure, rack-schema, rack-project,
-rack-trust, rack-transport, rack-registry, rack-bazel, rack-sdk), with the Rust
-standard library (MIT OR Apache-2.0):
+The rack executable
+-------------------
+
+The rack executable (crates/cli) is rack's libraries (rack-failure,
+rack-schema, rack-project, rack-trust, rack-transport, rack-registry,
+rack-bazel, rack-sdk, rack-licenses, rack-publish, rack-workflow and rack-cli)
+with the crates below, all linked into it statically. It links the host's C
+library (glibc) and libgcc_s dynamically, as every Rust program for Linux does;
+neither is part of it.
+
+The Rust runtime, linked into every Rust program: the standard library of the
+toolchain rack is built with, here Rust 1.100.1 (another toolchain's has these
+crates at its own versions):
+
+  core, alloc, std, panic_unwind, unwind,
+  rustc-std-workspace-core, rustc-std-workspace-alloc   MIT OR Apache-2.0
+  compiler_builtins 0.1.160  MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)
+  addr2line 0.27.1           Apache-2.0 OR MIT
+  adler2 2.0.1               0BSD OR MIT OR Apache-2.0
+  cfg-if 1.0.4               MIT OR Apache-2.0
+  gimli 0.34.0               MIT OR Apache-2.0
+  hashbrown 0.17.1           MIT OR Apache-2.0
+  libc 0.2.189               MIT OR Apache-2.0
+  memchr 2.8.3               Unlicense OR MIT
+  miniz_oxide 0.9.1          MIT OR Zlib OR Apache-2.0
+  object 0.39.1              Apache-2.0 OR MIT
+  rustc-demangle 0.1.28      MIT OR Apache-2.0
+  std_detect 0.1.5           MIT OR Apache-2.0
+
+The crates rack's libraries use:
 
   adler2 2.0.1               0BSD OR MIT OR Apache-2.0
   base64 0.22.1              MIT OR Apache-2.0
