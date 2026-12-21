@@ -11,7 +11,7 @@ mod go_rand;
 use go_rand::Pcg;
 use rack_trust::{self as trust, Candidate, PackageFact, Reason, Report, SdkFact, Snapshot, Status, Use, UseVerdict, Verdict};
 
-// --- rack's facts as the model's values ----------------------------------------------
+// --- rack's facts as the model's values -------------------------------------------------
 
 fn nat(n: i64) -> Nat {
     Nat::from(u64::try_from(n).expect("the model's numbers are naturals"))

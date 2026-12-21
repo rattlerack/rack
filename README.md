@@ -1,8 +1,7 @@
 # rack
 
-rack is the CLI of RattleRack: a developer
-distribution for the Rattle language. RattleRack's home page is
-<https://rattlerack.com>.
+rack is the CLI of RattleRack, a developer distribution for the Rattle language.
+It is written in Rust. RattleRack's home page is <https://rattlerack.com>.
 
 > **Warning: experimental research software.** Rattle is an experimental
 > research language and toolchain. Its upstream is a research preview that is
