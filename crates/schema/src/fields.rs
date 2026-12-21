@@ -22,6 +22,8 @@ impl fmt::Display for FieldError {
     }
 }
 
+impl std::error::Error for FieldError {}
+
 pub(crate) fn field_error(path: &str, msg: impl Into<String>) -> Error {
     Error::Field(FieldError { path: path.to_string(), msg: msg.into() })
 }

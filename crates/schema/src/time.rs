@@ -68,6 +68,15 @@ fn days_in_month(y: i64, m: i64) -> i64 {
     }
 }
 
+/// The UTC time of a calendar date and a time of day, if they name one: a valid proleptic
+/// Gregorian date, hours to 23, minutes and seconds to 59.
+pub fn from_civil(y: i64, mo: i64, d: i64, h: i64, mi: i64, sec: i64) -> Option<Time> {
+    if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || !(0..=23).contains(&h) || !(0..=59).contains(&mi) || !(0..=59).contains(&sec) {
+        return None;
+    }
+    Some(Time(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec))
+}
+
 /// Parses an RFC 3339 UTC time with whole seconds, the one form rack writes and accepts:
 /// `YYYY-MM-DDTHH:MM:SSZ`, from 1970 on.
 pub fn parse_time(s: &str) -> Result<Time, String> {
@@ -84,10 +93,9 @@ pub fn parse_time(s: &str) -> Result<Time, String> {
     else {
         return Err(bad());
     };
-    if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || sec > 59 {
+    let Some(Time(t)) = from_civil(y, mo, d, h, mi, sec) else {
         return Err(bad());
-    }
-    let t = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec;
+    };
     if t < 0 {
         return Err(format!("{s:?} is before 1970-01-01T00:00:00Z"));
     }

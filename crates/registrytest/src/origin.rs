@@ -1,0 +1,104 @@
+//! The fixture origin: it serves bytes by host and path, for the registry and GitHub's release
+//! asset hosts alike.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rack_transport::{GITHUB_ASSET_HOSTS, Policy, archive_policy, catalog_policy};
+
+use crate::https::{Certificates, Request, Responder, Server};
+
+/// The registry's host.
+pub const REGISTRY_HOST: &str = "registry.rattlerack.test";
+
+/// The names the fixture origin answers for: the registry and GitHub's release asset hosts.
+pub const HOSTS: [&str; 4] = [REGISTRY_HOST, GITHUB_ASSET_HOSTS[0], GITHUB_ASSET_HOSTS[1], GITHUB_ASSET_HOSTS[2]];
+
+#[derive(Default)]
+struct Files {
+    bodies: BTreeMap<String, Vec<u8>>,
+    cut: BTreeMap<String, usize>,
+    hits: BTreeMap<String, u64>,
+}
+
+/// The fixture origin. It stops when dropped.
+pub struct Origin {
+    pub server: Server,
+    files: Arc<Mutex<Files>>,
+}
+
+/// A URL's host and escaped path, by which the origin keeps its files.
+fn key(raw: &str) -> String {
+    let u = rack_schema::gourl::parse(raw).unwrap_or_else(|e| panic!("fixture URL {raw:?}: {e}"));
+    format!("{}{}", u.hostname(), u.escaped_path())
+}
+
+impl Origin {
+    /// Starts the origin on the loopback.
+    pub fn new() -> Origin {
+        let certs = Arc::new(Certificates::new(&HOSTS));
+        let files = Arc::new(Mutex::new(Files::default()));
+        let shared = files.clone();
+        let server = Server::start(certs, Arc::new(move |req: &Request, w: &mut Responder| serve(&shared, req, w)));
+        Origin { server, files }
+    }
+
+    /// Serves `body` at the URL.
+    pub fn put(&self, raw: &str, body: Vec<u8>) {
+        let mut f = self.files.lock().unwrap();
+        f.bodies.insert(key(raw), body);
+        f.cut.remove(&key(raw));
+    }
+
+    /// Makes the URL's next responses announce the whole body and stop after `n` bytes, closing
+    /// the connection: an interrupted download.
+    pub fn cut(&self, raw: &str, n: usize) {
+        self.files.lock().unwrap().cut.insert(key(raw), n);
+    }
+
+    /// How often the URL was requested.
+    pub fn hits(&self, raw: &str) -> u64 {
+        self.files.lock().unwrap().hits.get(&key(raw)).copied().unwrap_or(0)
+    }
+
+    /// The catalog and archive policies of a client of the origin, with short retry delays.
+    pub fn policies(&self) -> (Policy, Policy) {
+        let mut catalog = catalog_policy(&[REGISTRY_HOST]);
+        let mut archive = archive_policy(&GITHUB_ASSET_HOSTS);
+        for p in [&mut catalog, &mut archive] {
+            p.transport = Some(self.server.transport());
+            p.delays = vec![Duration::from_millis(10), Duration::from_millis(20)];
+            p.deadline = Duration::from_secs(60);
+        }
+        (catalog, archive)
+    }
+}
+
+impl Default for Origin {
+    fn default() -> Origin {
+        Origin::new()
+    }
+}
+
+fn serve(files: &Mutex<Files>, req: &Request, w: &mut Responder) {
+    let k = format!("{}{}", req.host, req.path);
+    let (body, cut) = {
+        let mut f = files.lock().unwrap();
+        *f.hits.entry(k.clone()).or_default() += 1;
+        (f.bodies.get(&k).cloned(), f.cut.get(&k).copied())
+    };
+    let Some(body) = body else {
+        w.status(404);
+        w.write(b"404 page not found\n");
+        return;
+    };
+    w.header("Content-Length", &body.len().to_string());
+    match cut {
+        None => w.write(&body),
+        Some(n) => {
+            w.write(&body[..n.min(body.len())]);
+            w.abort();
+        }
+    }
+}

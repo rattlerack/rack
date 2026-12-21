@@ -1,0 +1,8 @@
+-- What the crate's contracts say, in AnTT.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub clamped : ℕ → ℕ → ℕ → ℕ
+clamped value low high = cond (ltb value low) low (cond (ltb high value) high value)

@@ -1,0 +1,31 @@
+//! {{name}}: a program whose contract is its claim. It exits with status 0, and the build's verdict
+//! proves that it does.
+
+/// `value`, raised to `low` or lowered to `high` if it lies outside them.
+#[total]
+fn clamp(value: u8, low: u8, high: u8) -> u8
+    requires { low ≤ high }
+    ensures { result ≡ specs.clamped value low high }
+{
+    if value < low {
+        low
+    } else if high < value {
+        high
+    } else {
+        value
+    }
+}
+
+#[total]
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    if clamp(200, 10, 100) == 100 { 0 } else { 1 }
+}
+
+#[test]
+fn clamps_into_the_range() {
+    assert!(clamp(200, 10, 100) == 100);
+    assert!(clamp(3, 10, 100) == 10);
+    assert!(clamp(42, 10, 100) == 42);
+}

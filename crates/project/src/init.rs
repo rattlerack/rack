@@ -1,0 +1,150 @@
+//! rack init (specification section 8.2): a new project from a kind's template.
+
+use std::collections::BTreeMap;
+use std::ffi::CString;
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error, Result};
+use rack_schema::{Manifest, SdkManifest};
+
+use crate::generate::{BUILD_FILE, MODULE_FILE, generate_build, generate_module};
+use crate::manifest::{MANIFEST_FILE, encode_manifest};
+use crate::txn::{make_temp_dir, write_new};
+use crate::{TEMP_PREFIX, sync_dir};
+
+/// A new project's own version.
+pub const INITIAL_VERSION: &str = "0.1.0";
+
+/// rack init's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitResult {
+    pub path: PathBuf,
+    pub name: String,
+    pub sdk: String,
+}
+
+/// The project templates rack init copies (sections 8.2 and 10): templates/bin and
+/// templates/lib of the repository, by path under templates/. A file's text may name the
+/// project as {{name}} and its SDK as {{sdk}}; a file named gitignore becomes the project's
+/// .gitignore.
+pub const TEMPLATES: &[(&str, &[u8])] = &[
+    ("bin/README.md", include_bytes!("../../../templates/bin/README.md")),
+    ("bin/gitignore", include_bytes!("../../../templates/bin/gitignore")),
+    ("bin/proofs/Lib.antt", include_bytes!("../../../templates/bin/proofs/Lib.antt")),
+    ("bin/specs/Lib.antt", include_bytes!("../../../templates/bin/specs/Lib.antt")),
+    ("bin/src/main.rt", include_bytes!("../../../templates/bin/src/main.rt")),
+    ("lib/LICENSE", include_bytes!("../../../templates/lib/LICENSE")),
+    ("lib/README.md", include_bytes!("../../../templates/lib/README.md")),
+    ("lib/gitignore", include_bytes!("../../../templates/lib/gitignore")),
+    ("lib/package.json", include_bytes!("../../../templates/lib/package.json")),
+    ("lib/proofs/Lib.antt", include_bytes!("../../../templates/lib/proofs/Lib.antt")),
+    ("lib/specs/Lib.antt", include_bytes!("../../../templates/lib/specs/Lib.antt")),
+    ("lib/src/lib.rt", include_bytes!("../../../templates/lib/src/lib.rt")),
+];
+
+fn exists(dest: &Path) -> Error {
+    Error::new(Code::InvalidArgument, format!("{} already exists: rack init makes a new folder and overwrites nothing", dest.display())).with("path", dest.display().to_string())
+}
+
+/// A kind's template files, by slash-separated path, with {{name}} and {{sdk}} filled in.
+fn template_files(kind: &str, name: &str, sdk_id: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+    let prefix = format!("{kind}/");
+    let mut files = BTreeMap::new();
+    for (path, data) in TEMPLATES {
+        let Some(rel) = path.strip_prefix(&prefix) else { continue };
+        let rel = match rel.rsplit_once('/') {
+            Some((dir, "gitignore")) => format!("{dir}/.gitignore"),
+            None if rel == "gitignore" => ".gitignore".to_string(),
+            _ => rel.to_string(),
+        };
+        let text = std::str::from_utf8(data).map_err(|e| Error::wrap(Code::Internal, e, format!("template {path} is not UTF-8")))?;
+        files.insert(rel, text.replace("{{name}}", name).replace("{{sdk}}", sdk_id).into_bytes());
+    }
+    if files.is_empty() {
+        return Err(Error::new(Code::Internal, format!("this rack has no {kind} template")));
+    }
+    Ok(files)
+}
+
+/// Renames `from` to `to`, failing with EEXIST when `to` exists, even as an empty folder
+/// (renameat2 with RENAME_NOREPLACE).
+pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    let from = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let to = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: both paths are NUL-terminated and alive for the call.
+    let r = unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Syncs every folder under `root`, so that its entries are on disk before the tree is renamed
+/// into place.
+fn sync_tree(root: &Path) -> Result<()> {
+    sync_dir(root)?;
+    for e in fs::read_dir(root).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", root.display())))? {
+        let e = e.map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", root.display())))?;
+        if e.file_type().map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", e.path().display())))?.is_dir() {
+            sync_tree(&e.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the project `name` of kind bin or lib in a new folder of that name under `parent`, for
+/// the installed SDK whose sdk.json is `sdk` (section 8.2): the canonical rack.json, the kind's
+/// template, the generated MODULE.bazel and BUILD.bazel, a .gitignore and a README. It makes no
+/// lock. The project is assembled in a temporary folder and renamed into place only when
+/// complete, and never over anything that exists.
+pub fn init(parent: &Path, name: &str, kind: &str, sdk: &SdkManifest) -> Result<InitResult> {
+    if kind != "bin" && kind != "lib" {
+        return Err(Error::new(Code::InvalidArgument, format!("--kind is {kind:?}: it must be bin or lib")).with("kind", kind));
+    }
+    let m = Manifest { name: name.to_string(), kind: kind.to_string(), version: INITIAL_VERSION.to_string(), sdk: sdk.id.clone(), dependencies: BTreeMap::new() };
+    let manifest = match encode_manifest(&m) {
+        Ok(data) => data,
+        Err(e) => {
+            let field = e.source.as_deref().and_then(|s| s.downcast_ref::<rack_schema::Error>()).and_then(|s| s.field()).cloned();
+            return Err(match field {
+                Some(fe) => Error::wrap(Code::InvalidArgument, fe, format!("{name:?} is not a valid project name")).with("name", name),
+                None => e,
+            });
+        }
+    };
+    let module = generate_module(&m, sdk)?;
+    let build = generate_build(&m)?;
+    let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
+    let dest = parent.join(name);
+    match fs::symlink_metadata(&dest) {
+        Ok(_) => return Err(exists(&dest)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot inspect {}", dest.display()))),
+    }
+    let temp = make_temp_dir(&parent, &format!("{TEMP_PREFIX}{name}-")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
+    let made = (|| {
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
+        let mut files = template_files(kind, name, &sdk.id)?;
+        files.insert(MANIFEST_FILE.to_string(), manifest);
+        files.insert(MODULE_FILE.to_string(), module);
+        files.insert(BUILD_FILE.to_string(), build);
+        for (rel, data) in &files {
+            write_new(&temp.join(rel), data)?;
+        }
+        sync_tree(&temp)?;
+        rename_no_replace(&temp, &dest).map_err(|e| match e.raw_os_error() {
+            Some(libc::EEXIST) | Some(libc::ENOTEMPTY) => exists(&dest),
+            _ => Error::wrap(Code::Io, e, format!("cannot move the new project to {}", dest.display())),
+        })
+    })();
+    if let Err(e) = made {
+        let _ = crate::remove_tree(&temp);
+        return Err(e);
+    }
+    sync_dir(&parent)?;
+    Ok(InitResult { path: dest, name: name.to_string(), sdk: sdk.id.clone() })
+}

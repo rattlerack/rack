@@ -1,0 +1,220 @@
+//! A project's transactions (specification section 8.3's journal): the project's declaration,
+//! its lock and its generated files are replaced all or none, under the project's lock.
+
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rack_failure::{Code, Error, Result};
+use rack_schema::{Member, Mode, Value};
+
+use crate::generate::{BUILD_FILE, MODULE_FILE};
+use crate::manifest::{LOCK_FILE, MANIFEST_FILE, read_bounded, sha256};
+use crate::{Lock, TEMP_PREFIX, acquire, clean_temp, random_suffix, sync_dir, write_file_atomic};
+
+/// The project's own state folder. It is ignored by version control; nothing in it is
+/// authoritative.
+pub const STATE_DIR: &str = ".rack";
+/// Where rack keeps reports and backups of replaced files.
+pub const REPORTS_DIR: &str = ".rack/reports";
+/// Where rack puts what it builds.
+pub const OUT_DIR: &str = ".rack/out";
+const LOCK_NAME: &str = "project.lock";
+const TXN_NAME: &str = "txn";
+const JOURNAL_NAME: &str = "journal.json";
+
+/// The files a project transaction may replace: the project's declaration, its lock and the
+/// generated files.
+pub const TRANSACTED: [&str; 4] = [MANIFEST_FILE, LOCK_FILE, MODULE_FILE, BUILD_FILE];
+
+/// How long an operation waits by default for another that holds the project.
+pub const DEFAULT_PROJECT_WAIT: Duration = Duration::from_secs(30 * 60);
+
+/// The bound on a project file rack reads.
+const PROJECT_FILE_LIMIT: u64 = 4 << 20;
+
+/// A project folder held by one rack operation. Dropping it releases the project.
+#[derive(Debug)]
+pub struct Project {
+    pub dir: PathBuf,
+    lock: Lock,
+}
+
+/// Writes a new file, mode 0644, and its folders, mode 0755.
+pub(crate) fn write_new(file: &Path, data: &[u8]) -> Result<()> {
+    let parent = file.parent().expect("a file to write lies in a folder");
+    fs::DirBuilder::new().recursive(true).mode(0o755).create(parent).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", parent.display())))?;
+    let shown = file.display();
+    let mut f = OpenOptions::new().write(true).create_new(true).mode(0o644).open(file).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {shown}")))?;
+    f.write_all(data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {shown}")))?;
+    f.sync_all().map_err(|e| Error::wrap(Code::Io, e, format!("cannot sync {shown}")))
+}
+
+/// Makes a new folder `dir/<prefix><random>`, mode 0700, as Go's os.MkdirTemp does.
+pub(crate) fn make_temp_dir(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
+    loop {
+        let path = dir.join(format!("{prefix}{}", random_suffix()));
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The journal of a committed transaction: each file's name and the SHA-256 of its new bytes,
+/// sorted by name, as Go's encoding/json writes the list.
+fn journal(entries: &[(String, String)]) -> Vec<u8> {
+    let v = Value::arr(entries.iter().map(|(name, digest)| Value::obj(vec![rack_schema::m("name", Value::str(name)), rack_schema::m("sha256", Value::str(digest))])).collect());
+    rack_schema::canonical(&v).expect("a journal of names and digests encodes")
+}
+
+/// Reads a journal: a list of objects, each with a string name and sha256. Other members are
+/// ignored, as Go's encoding/json ignores them.
+fn read_journal(data: &[u8]) -> std::result::Result<Vec<(String, String)>, String> {
+    let v = rack_schema::parse(data, Mode::IJson, 0).map_err(|e| e.to_string())?;
+    let Value::Array(items) = v else { return Err("it is not a list".into()) };
+    let field = |members: &[Member], name: &str| -> std::result::Result<String, String> {
+        match members.iter().find(|m| m.name == name).map(|m| &m.value) {
+            Some(Value::String(s)) => Ok(s.clone()),
+            None | Some(Value::Null) => Ok(String::new()),
+            Some(other) => Err(format!("its {name} is a {}", other.kind())),
+        }
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            Value::Object(members) => Ok((field(members, "name")?, field(members, "sha256")?)),
+            other => Err(format!("an entry is a {}", other.kind())),
+        })
+        .collect()
+}
+
+impl Project {
+    /// Takes the project's transaction lock, waiting up to `wait` for another operation that
+    /// holds it (then failing with LOCKED), and finishes or discards what an interrupted
+    /// transaction left. A zero wait means [`DEFAULT_PROJECT_WAIT`].
+    pub fn open(dir: &Path, wait: Duration) -> Result<Project> {
+        let dir = std::path::absolute(dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the project folder"))?;
+        let state = dir.join(STATE_DIR);
+        if let Ok(info) = fs::symlink_metadata(&state) {
+            if !info.is_dir() {
+                return Err(Error::new(Code::Io, format!("{} is not a folder", state.display())));
+            }
+        }
+        fs::DirBuilder::new().recursive(true).mode(0o755).create(&state).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", state.display())))?;
+        let wait = if wait.is_zero() { DEFAULT_PROJECT_WAIT } else { wait };
+        let lock = acquire(&state.join(LOCK_NAME), Some(wait))?;
+        let p = Project { dir, lock };
+        p.recover()?;
+        clean_temp(&state)?;
+        Ok(p)
+    }
+
+    /// Releases the project.
+    pub fn close(self) -> Result<()> {
+        self.lock.release()
+    }
+
+    /// A path under the project's state folder.
+    pub fn state(&self, rel: &str) -> PathBuf {
+        let state = self.dir.join(STATE_DIR);
+        if rel.is_empty() { state } else { state.join(rel) }
+    }
+
+    /// Replaces the given files of the project, all or none: each new file is written and
+    /// synced in a temporary folder with a journal of the set; the folder is renamed to
+    /// .rack/txn, which commits the transaction; then each file is renamed into place and the
+    /// folder removed. A crash before the commit leaves the project as it was; one after it is
+    /// finished when the project is next opened.
+    pub fn commit(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let mut entries = Vec::new();
+        for (name, data) in files {
+            if !TRANSACTED.contains(&name.as_str()) {
+                return Err(Error::new(Code::Internal, format!("a project transaction cannot write {name}")));
+            }
+            entries.push((name.clone(), sha256(data)));
+        }
+        let state = self.state("");
+        let staging = make_temp_dir(&state, &format!("{TEMP_PREFIX}{TXN_NAME}-")).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project's files"))?;
+        let committed = (|| {
+            for (name, _) in &entries {
+                write_new(&staging.join(name), &files[name])?;
+            }
+            write_new(&staging.join(JOURNAL_NAME), &journal(&entries))?;
+            sync_dir(&staging)?;
+            fs::rename(&staging, self.state(TXN_NAME)).map_err(|e| Error::wrap(Code::Io, e, "cannot commit the project's files"))
+        })();
+        if let Err(e) = committed {
+            let _ = crate::remove_tree(&staging);
+            return Err(e);
+        }
+        sync_dir(&state)?;
+        self.finish()
+    }
+
+    /// Finishes a committed transaction, if one is left.
+    fn recover(&self) -> Result<()> {
+        match fs::symlink_metadata(self.state(TXN_NAME)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            _ => self.finish(),
+        }
+    }
+
+    /// Moves a committed transaction's files into place. A file already moved has left the
+    /// folder; it must then hold the journal's bytes.
+    fn finish(&self) -> Result<()> {
+        let txn = self.state(TXN_NAME);
+        let shown = txn.display();
+        let data = fs::read(txn.join(JOURNAL_NAME)).map_err(|e| Error::wrap(Code::Io, e, format!("{shown} is damaged: it has no journal")))?;
+        let entries = read_journal(&data).map_err(|e| Error::wrap(Code::Io, io::Error::other(e), format!("{shown} is damaged: its journal does not parse")))?;
+        for (name, digest) in &entries {
+            if !TRANSACTED.contains(&name.as_str()) {
+                return Err(Error::new(Code::Io, format!("{shown} is damaged: its journal names {name}")));
+            }
+            let staged = txn.join(name);
+            let target = self.dir.join(name);
+            if fs::symlink_metadata(&staged).is_ok() {
+                fs::rename(&staged, &target).map_err(|e| Error::wrap(Code::Io, e, format!("cannot replace {}", target.display())))?;
+                continue;
+            }
+            match fs::read(&target) {
+                Ok(got) if sha256(&got) == *digest => {}
+                _ => return Err(Error::new(Code::Io, format!("{shown} is damaged: {name} is neither staged nor in place"))),
+            }
+        }
+        sync_dir(&self.dir)?;
+        fs::remove_file(txn.join(JOURNAL_NAME)).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
+        fs::remove_dir(&txn).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
+        sync_dir(&self.state(""))
+    }
+
+    /// Reads a project file; `None` when it does not exist.
+    pub fn read_file(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        read_bounded(&self.dir.join(name), PROJECT_FILE_LIMIT)
+    }
+
+    /// Keeps a copy of a file rack is about to replace, under .rack/reports/, and returns its
+    /// path.
+    pub fn backup(&self, name: &str, data: &[u8]) -> Result<PathBuf> {
+        let dir = self.state("reports");
+        fs::DirBuilder::new().recursive(true).mode(0o755).create(&dir).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", dir.display())))?;
+        let path = dir.join(format!("{name}.hand-edited-{}", &sha256(data)[..16]));
+        if fs::read(&path).is_ok_and(|existing| existing == data) {
+            return Ok(path);
+        }
+        write_file_atomic(&path, data, 0o644)?;
+        Ok(path)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn journal_for_test(entries: &[(String, String)]) -> Vec<u8> {
+    journal(entries)
+}

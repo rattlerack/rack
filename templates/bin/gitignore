@@ -1,0 +1,4 @@
+# rack's local state: the SDK link, the generated registry, build outputs and reports.
+/.rack/
+# Bazel's convenience links, when Bazel is run here directly.
+/bazel-*

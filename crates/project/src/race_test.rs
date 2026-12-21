@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::*;
 
-fn temp_dir(name: &str) -> PathBuf {
+pub(crate) fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rack-project-{name}-{}-{}", std::process::id(), random_suffix()));
     fs::create_dir_all(&dir).unwrap();
     dir

@@ -1,0 +1,304 @@
+//! A registry for tests: a fixture signing key that no release trusts, signed catalogs built
+//! with rack's own schema and canonical encoding, SDK and package archives packed as the
+//! release packs them, and a local HTTPS origin that serves both the registry and GitHub
+//! Release asset URLs (specification section 14). Only tests use it.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use ed25519_dalek::{Signer, SigningKey};
+use rack_schema::{Archive, Envelope, Payload, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
+use rack_trust::Root;
+
+pub mod https;
+mod origin;
+mod packages;
+
+pub use origin::{HOSTS, Origin, REGISTRY_HOST};
+pub use packages::{Library, OWNER, PROOF, fixtures, package_asset_url, publish};
+
+/// The fixture registry's UUID.
+pub const REGISTRY_ID: &str = "7d4f9a2e-3c1b-4e8a-9f60-1b2c3d4e5f60";
+
+/// The fixture registry's origin. Tests reach it through a transport that dials the local
+/// server.
+pub const ORIGIN: &str = "https://registry.rattlerack.test";
+
+/// The fixture signing key. It is derived from a fixed seed, so that a test build can embed its
+/// public key; no release ever trusts it.
+pub fn key() -> SigningKey {
+    SigningKey::from_bytes(&[0x5a; 32])
+}
+
+/// The trust root of a test build.
+pub fn root() -> Root {
+    Root { origin: ORIGIN.into(), registry_id: REGISTRY_ID.into(), public_key: key().verifying_key().to_bytes() }
+}
+
+/// The lowercase hex SHA-256 of `b`.
+pub fn digest(b: &[u8]) -> String {
+    rack_transport::sha256_hex(b)
+}
+
+/// A catalog payload under construction.
+#[derive(Clone, Debug)]
+pub struct Catalog {
+    pub sequence: i64,
+    pub issued: Time,
+    pub previous: Option<String>,
+    pub sdks: Vec<SdkRecord>,
+    /// The package releases; each package's owner is its releases' owner.
+    pub packages: Vec<rack_schema::PackageRecord>,
+}
+
+impl Catalog {
+    /// The catalog's canonical payload.
+    pub fn payload(&self) -> Vec<u8> {
+        let owners: BTreeMap<String, String> = self.packages.iter().map(|r| (r.name.clone(), r.owner.clone())).collect();
+        let p = Payload {
+            registry_id: REGISTRY_ID.into(),
+            sequence: self.sequence,
+            issued_at: self.issued,
+            expires_at: self.issued.add(rack_schema::CATALOG_LIFETIME),
+            sdks: self.sdks.clone(),
+            packages: self.packages.clone(),
+            owners,
+            previous_payload_sha256: self.previous.clone(),
+        };
+        rack_schema::canonical(&p.value()).expect("a fixture payload encodes")
+    }
+
+    /// The catalog signed with the fixture key.
+    pub fn envelope(&self) -> Vec<u8> {
+        let payload = self.payload();
+        let k = key();
+        let e = Envelope { key_id: digest(&k.verifying_key().to_bytes()), signature: k.sign(&payload).to_bytes().to_vec(), payload };
+        rack_schema::canonical(&e.value()).expect("a fixture envelope encodes")
+    }
+
+    /// The catalog after this one, chained to it, issued a second later.
+    pub fn next(&self) -> Catalog {
+        Catalog {
+            sequence: self.sequence + 1,
+            issued: self.issued.add(1),
+            previous: Some(digest(&self.payload())),
+            sdks: self.sdks.clone(),
+            packages: self.packages.clone(),
+        }
+    }
+}
+
+/// The GitHub Release asset URL of an SDK archive, named as section 13.3 names it.
+pub fn asset_url(id: &str, digest: &str) -> String {
+    format!("https://github.com/rattlerack-test/rack/releases/download/sdk-{id}/sdk-{id}-{}-{digest}.tar.gz", rack_schema::SDK_TARGET)
+}
+
+/// The catalog record of an SDK archive whose sdk.json is `m`.
+pub fn record(m: &SdkManifest, archive: &[u8], status: Status, created: Time) -> SdkRecord {
+    let d = digest(archive);
+    SdkRecord {
+        id: m.id.clone(),
+        sdk_module_version: m.sdk_module_version.clone(),
+        target: m.target.clone(),
+        source_repo: m.source_repo.clone(),
+        source_commit: m.source_commit.clone(),
+        patch_set_sha256: m.patch_set_sha256.clone(),
+        deps_lock_sha256: m.deps_lock_sha256.clone(),
+        bazel_version: m.bazel_version.clone(),
+        compiler_sha256: m.compiler_sha256.clone(),
+        archive: Archive { url: asset_url(&m.id, &d), sha256: d, size_bytes: archive.len() as i64 },
+        status,
+        created_at: created,
+        proof_report_sha256: m.proof_report_sha256.clone(),
+        notes: "fixture SDK".into(),
+    }
+}
+
+/// One member of an archive; `link` makes it a symbolic link to `body`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub body: Vec<u8>,
+    pub executable: bool,
+    pub link: bool,
+}
+
+impl Entry {
+    /// A regular file.
+    pub fn file(body: impl Into<Vec<u8>>) -> Entry {
+        Entry { body: body.into(), executable: false, link: false }
+    }
+
+    /// An executable file.
+    pub fn exe(body: impl Into<Vec<u8>>) -> Entry {
+        Entry { body: body.into(), executable: true, link: false }
+    }
+}
+
+/// Packs entries as a deterministic tar.gz under one top folder, as a released SDK is packed: folders first
+/// as their paths need them, then each entry in path order, every time zero.
+pub fn pack(top: &str, entries: &BTreeMap<String, Entry>) -> Vec<u8> {
+    let mut tar = Vec::new();
+    let mut dirs = std::collections::BTreeSet::new();
+    let mut put_dir = |tar: &mut Vec<u8>, d: String| {
+        if dirs.insert(d.clone()) {
+            put(tar, &format!("{d}/"), b'5', 0o755, &[], "");
+        }
+    };
+    put_dir(&mut tar, top.to_string());
+    for (p, e) in entries {
+        let parts: Vec<&str> = p.split('/').collect();
+        for i in 1..parts.len() {
+            put_dir(&mut tar, format!("{top}/{}", parts[..i].join("/")));
+        }
+        let name = format!("{top}/{p}");
+        if e.link {
+            put(&mut tar, &name, b'2', 0o644, &[], std::str::from_utf8(&e.body).expect("a link's target is text"));
+        } else {
+            put(&mut tar, &name, b'0', if e.executable { 0o755 } else { 0o644 }, &e.body, "");
+        }
+    }
+    tar.extend_from_slice(&[0u8; 1024]);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&tar).expect("writing to memory");
+    gz.finish().expect("writing to memory")
+}
+
+fn octal(field: &mut [u8], n: u64) {
+    let s = format!("{:0width$o}", n, width = field.len() - 1);
+    field[..s.len()].copy_from_slice(s.as_bytes());
+}
+
+/// Appends one ustar member: its header and its body padded to whole blocks.
+fn put(tar: &mut Vec<u8>, name: &str, typeflag: u8, mode: u32, body: &[u8], linkname: &str) {
+    let mut h = [0u8; 512];
+    let n = name.as_bytes();
+    let (prefix, base) = if n.len() > 100 {
+        let cut = name[..name.len().min(156)].rfind('/').expect("a long fixture path has a folder to split at");
+        (&n[..cut], &n[cut + 1..])
+    } else {
+        (&n[..0], n)
+    };
+    assert!(base.len() <= 100 && prefix.len() <= 155, "fixture path {name:?} is too long for ustar");
+    h[..base.len()].copy_from_slice(base);
+    octal(&mut h[100..108], mode as u64);
+    octal(&mut h[108..116], 0);
+    octal(&mut h[116..124], 0);
+    octal(&mut h[124..136], body.len() as u64);
+    octal(&mut h[136..148], 0);
+    h[156] = typeflag;
+    h[157..157 + linkname.len()].copy_from_slice(linkname.as_bytes());
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[263..265].copy_from_slice(b"00");
+    h[345..345 + prefix.len()].copy_from_slice(prefix);
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u64 = h.iter().map(|b| *b as u64).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    tar.extend_from_slice(&h);
+    tar.extend_from_slice(body);
+    while tar.len() % 512 != 0 {
+        tar.push(0);
+    }
+}
+
+/// files.sha256 for entries: every regular entry but itself, in path order.
+pub fn inventory(entries: &BTreeMap<String, Entry>) -> Vec<u8> {
+    let mut out = String::new();
+    for (p, e) in entries {
+        if p != rack_schema::SDK_INVENTORY_NAME && !e.link {
+            out.push_str(&format!("{}  {p}\n", digest(&e.body)));
+        }
+    }
+    out.into_bytes()
+}
+
+/// A small SDK with the real layout, for testing the installer: its tools are scripts that
+/// answer the smoke check as the real ones do. It compiles nothing; builds are tested with the
+/// real SDK.
+#[derive(Clone, Debug)]
+pub struct SyntheticSdk {
+    pub manifest: SdkManifest,
+    pub entries: BTreeMap<String, Entry>,
+}
+
+impl SyntheticSdk {
+    /// The synthetic SDK `id`, with a consistent sdk.json and files.sha256.
+    pub fn new(id: &str) -> SyntheticSdk {
+        let entries: BTreeMap<String, Entry> = [
+            ("bin/bazel", Entry::exe("#!/bin/sh\n[ \"$1\" = --version ] && echo 'bazel 9.3.1'\n")),
+            ("bin/rattle", Entry::exe("#!/bin/sh\necho 'usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...'\n")),
+            ("bin/antt", Entry::exe("#!/bin/sh\necho 'antt 0.0.0 (fixture)'\n")),
+            ("rattle/MODULE.bazel", Entry::file("module(name = \"rattle\")\n")),
+            ("bootstrap-registry/bazel_registry.json", Entry::file("{\"module_base_path\": \"..\"}\n")),
+            ("distfiles/rules.tar.gz", Entry::file("not really an archive")),
+            ("PROOF-REPORT.md", Entry::file(format!("# Proof trust report: fixture SDK {id}\n"))),
+            ("sbom.spdx.json", Entry::file("{\"spdxVersion\": \"SPDX-2.3\"}\n")),
+            ("LICENSE", Entry::file("Apache-2.0\n")),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let manifest = SdkManifest {
+            id: id.into(),
+            sdk_module_version: id.into(),
+            target: rack_schema::SDK_TARGET.into(),
+            source_repo: "https://github.com/anthropics/rattle".into(),
+            source_commit: "3237c1496bb7566637d2bacf51c67d8c984d4e56".into(),
+            patch_set_sha256: digest(b"patches"),
+            deps_lock_sha256: digest(b"lock"),
+            bazel_version: "9.3.1".into(),
+            compiler_sha256: digest(&entries["bin/rattle"].body),
+            proof_report_sha256: digest(&entries["PROOF-REPORT.md"].body),
+            tools: SdkTools { bazel: "bin/bazel".into(), rattle: "bin/rattle".into(), antt: "bin/antt".into() },
+            bazel: SdkBazel { module: "rattle".into(), registry: "bootstrap-registry".into(), distdir: "distfiles".into(), build_flags: vec!["--define=checked=take".into()] },
+            proof_report: "PROOF-REPORT.md".into(),
+            sbom: "sbom.spdx.json".into(),
+        };
+        SyntheticSdk { manifest, entries }
+    }
+
+    /// Every file of the unpacked SDK: sdk.json from the manifest, files.sha256 over every other
+    /// regular entry.
+    pub fn files(&self) -> BTreeMap<String, Entry> {
+        let mut entries = self.entries.clone();
+        let data = rack_schema::canonical(&self.manifest.value()).expect("a fixture sdk.json encodes");
+        entries.insert(rack_schema::SDK_MANIFEST_NAME.into(), Entry::file(data));
+        let inv = inventory(&entries);
+        entries.insert(rack_schema::SDK_INVENTORY_NAME.into(), Entry::file(inv));
+        entries
+    }
+
+    /// The SDK packed under rattlerack-sdk-ID.
+    pub fn archive(&self) -> Vec<u8> {
+        pack(&format!("{}{}", rack_schema::SDK_ARCHIVE_TOP_PREFIX, self.manifest.id), &self.files())
+    }
+}
+
+/// A fresh home folder for a test that installs SDKs, removed with everything under it when
+/// dropped. Installed SDKs are read-only, which only root may remove as they are: the removal
+/// makes every folder writable first.
+pub struct Home(PathBuf);
+
+impl Home {
+    pub fn new(name: &str) -> Home {
+        use std::hash::{BuildHasher, Hasher};
+        let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let dir = std::env::temp_dir().join(format!("rack-{name}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a test's home folder");
+        Home(dir)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        if let Err(e) = rack_project::remove_tree(&self.0)
+            && !std::thread::panicking()
+        {
+            panic!("cannot remove {}: {e}", self.0.display());
+        }
+    }
+}

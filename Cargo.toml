@@ -5,11 +5,13 @@ members = [
     "crates/schema",
     "crates/project",
     "crates/trust",
+    "crates/transport",
+    "crates/registrytest",
     "tests/model",
 ]
 
 [workspace.package]
-version = "0.1.7"
+version = "0.2.186"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -21,12 +23,24 @@ rack-failure = { path = "crates/failure" }
 rack-schema = { path = "crates/schema" }
 rack-project = { path = "crates/project" }
 rack-trust = { path = "crates/trust" }
+rack-transport = { path = "crates/transport" }
+rack-registrytest = { path = "crates/registrytest" }
 # SHA-256 of payloads, records and files.
 sha2 = "0.10"
 # Ed25519 verification of signed catalogs; signing in tests only.
 ed25519-dalek = "2"
 # flock(2) and getuid(2) for the transaction locks and private state directories.
 libc = "0.2"
+# HTTPS fetches: ureq over rustls with ring, its TLS connections made by rack (crates/transport),
+# trusting the roots the system trusts.
+ureq = { version = "2.12", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+# Archives: gzip and tar, every member checked by rack.
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+# The test origin's certificate authority and server certificate (crates/registrytest).
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
 # The Rust package lungo generates from formal/, and its runtime: the release formal/ pins.
 lungo = "=1.132.0"
 lungo-build = "=1.132.0"

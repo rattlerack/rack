@@ -1,0 +1,21 @@
+[package]
+name = "rack-registrytest"
+description = "A registry for rack's tests: a fixture signing key no release trusts, signed catalogs, packed SDK and package archives, and a local HTTPS origin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-failure.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-trust.workspace = true
+rack-transport.workspace = true
+sha2.workspace = true
+ed25519-dalek.workspace = true
+rustls.workspace = true
+rcgen.workspace = true
+flate2.workspace = true

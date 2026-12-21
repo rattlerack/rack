@@ -24,7 +24,7 @@ pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Val
 pub use ledger::*;
 pub use publish::*;
 pub use sdk::*;
-pub use time::{Time, format_time, parse_time};
+pub use time::{Time, format_time, from_civil, parse_time};
 
 /// Why a document was refused.
 #[derive(Debug, Clone, PartialEq)]
