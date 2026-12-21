@@ -1,0 +1,10 @@
+{
+  "name": "rack",
+  "alias": "rack",
+  "templates_root": ".",
+  "version": {
+    "major": 0,
+    "file": "version.txt",
+    "detect_manifests": true
+  }
+}
