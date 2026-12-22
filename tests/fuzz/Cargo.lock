@@ -383,9 +383,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jobserver"
-version = "0.1.35"
+version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -510,7 +510,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rack-failure"
-version = "0.20.1872"
+version = "0.21.2070"
 
 [[package]]
 name = "rack-fuzz"
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "rack-project"
-version = "0.20.1872"
+version = "0.21.2070"
 dependencies = [
  "libc",
  "rack-failure",
@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "rack-registrytest"
-version = "0.20.1872"
+version = "0.21.2070"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -552,11 +552,11 @@ dependencies = [
 
 [[package]]
 name = "rack-schema"
-version = "0.20.1872"
+version = "0.21.2070"
 
 [[package]]
 name = "rack-transport"
-version = "0.20.1872"
+version = "0.21.2070"
 dependencies = [
  "flate2",
  "libc",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "rack-trust"
-version = "0.20.1872"
+version = "0.21.2070"
 dependencies = [
  "ed25519-dalek",
  "rack-failure",
