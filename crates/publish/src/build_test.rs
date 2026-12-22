@@ -26,7 +26,9 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     let cas = Cas::new(f.temp("cas"));
     // An archive the cache holds for something else, which the check must not see.
     let other = b"another archive";
-    write_file(&cas.path(&rack_project::sha256(other)), other);
+    let held = cas.path(&rack_project::sha256(other));
+    rack_project::ensure_private_dir(held.parent().unwrap()).unwrap();
+    write_file(&held, other);
     let seen: RefCell<Option<CheckRequest>> = RefCell::new(None);
     let log_dir = f.temp("log");
     let log_file = log_dir.join("events.json");

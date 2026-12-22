@@ -133,7 +133,7 @@ impl Fixture {
     /// A client that accepts envelopes as a consumer's rack does.
     pub fn client(&self) -> Store {
         let dir = self.temp("client");
-        std::fs::create_dir_all(&dir).unwrap();
+        rack_project::ensure_private_dir(&dir).unwrap();
         Store::new(self.state.root(), dir)
     }
 
