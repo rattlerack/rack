@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -280,7 +280,8 @@ fn interrupted_install_leftovers_are_cleaned() {
     let mut f = Fixture::new("sdk-leftovers");
     f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
     for dir in [f.m.dirs.sdks().join(".rack-tmp-0.1.0"), f.m.dirs.sdks().join(".rack-tmp-0.1.0-123"), f.m.dirs.sdk("0.1.0")] {
-        fs::create_dir_all(dir.join("bin")).unwrap();
+        // As rack makes its folders: private whatever the umask.
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("bin")).unwrap();
         fs::write(dir.join("bin/bazel"), "partial").unwrap();
         fs::set_permissions(dir.join("bin/bazel"), fs::Permissions::from_mode(0o400)).unwrap();
         fs::set_permissions(dir.join("bin"), fs::Permissions::from_mode(0o500)).unwrap();

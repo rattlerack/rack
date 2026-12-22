@@ -291,7 +291,8 @@ pub fn file_sha256(path: impl AsRef<Path>) -> String {
     rack_registrytest::digest(&fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
 }
 
-/// Every file under `dir`, by path: its mode and SHA-256.
+/// Every file under `dir`, by path: what Git keeps of its mode, its type and whether its owner may execute
+/// it, and its SHA-256. The other bits are the umask's.
 pub fn files(dir: &Path) -> BTreeMap<PathBuf, (u32, String)> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (u32, String)>) {
         use std::os::unix::fs::PermissionsExt;
@@ -301,7 +302,7 @@ pub fn files(dir: &Path) -> BTreeMap<PathBuf, (u32, String)> {
             if meta.is_dir() {
                 walk(root, &path, out);
             } else {
-                out.insert(path.strip_prefix(root).unwrap().to_path_buf(), (meta.permissions().mode(), file_sha256(&path)));
+                out.insert(path.strip_prefix(root).unwrap().to_path_buf(), (meta.permissions().mode() & 0o170100, file_sha256(&path)));
             }
         }
     }
