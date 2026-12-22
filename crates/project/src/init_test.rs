@@ -39,8 +39,8 @@ pub(crate) fn tree(root: &Path) -> BTreeMap<String, String> {
 #[test]
 fn init_makes_bin_and_lib_projects() {
     let cases: [(&str, &str, &[&str]); 2] = [
-        ("demo", "bin", &[".gitignore", "BUILD.bazel", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.json", "specs/Lib.antt", "src/main.rt"]),
-        ("rt_example", "lib", &[".gitignore", "BUILD.bazel", "LICENSE", "MODULE.bazel", "README.md", "package.json", "proofs/Lib.antt", "rack.json", "specs/Lib.antt", "src/lib.rt"]),
+        ("demo", "bin", &[".gitignore", "BUILD.bazel", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Lib.antt", "src/main.rt"]),
+        ("rt_example", "lib", &[".gitignore", "BUILD.bazel", "LICENSE", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Lib.antt", "src/lib.rt"]),
     ];
     for (name, kind, want_files) in cases {
         let parent = temp_dir("init");
@@ -48,10 +48,13 @@ fn init_makes_bin_and_lib_projects() {
         assert_eq!(res, InitResult { path: parent.join(name), name: name.into(), sdk: "0.1.0".into() }, "{kind}");
         let files: Vec<String> = tree(&res.path).into_keys().filter(|p| !p.ends_with('/')).collect();
         assert_eq!(files, want_files, "{kind}: files");
-        let want = manifest(name, kind, "0.1.0", "0.1.0", &[]);
-        let m = read_manifest(&res.path).unwrap();
-        assert_eq!(encode_manifest(&m).unwrap(), encode_manifest(&want).unwrap(), "{kind}: rack.json");
-        assert_eq!(fs::read(res.path.join(MANIFEST_FILE)).unwrap(), encode_manifest(&want).unwrap(), "{kind}: rack.json is not written canonically");
+        let mut want = manifest(name, kind, "0.1.0", "0.1.0", &[]);
+        if kind == "lib" {
+            want.description = Some("Describe rt_example here, in 1 to 256 characters".into());
+            want.homepage = Some("https://example.test/rt_example".into());
+            want.license = Some("Apache-2.0".into());
+        }
+        assert_eq!(read_manifest(&res.path).unwrap(), want, "{kind}: rack.toml");
         for (file, data) in [(MODULE_FILE, generate_module(&want, &test_sdk()).unwrap()), (BUILD_FILE, generate_build(&want).unwrap())] {
             let on_disk = fs::read(res.path.join(file)).unwrap();
             assert_eq!(classify_generated(Some(&on_disk), &data), GeneratedState::Current, "{kind}: {file} is not the generated file");

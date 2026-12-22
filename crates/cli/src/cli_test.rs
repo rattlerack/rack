@@ -304,8 +304,8 @@ fn test_init_command() {
     assert_eq!(out, format!("{{\"ok\":true,\"result\":{{\"path\":\"{}\",\"name\":\"demo\",\"sdk\":\"0.1.0\"}}}}\n", cwd.join("demo").display()));
     let out = f.cli_in(&cwd, 0, &["init", "rt_example", "--kind=lib", "--sdk", "0.2.0"]);
     assert!(out.contains("\"sdk\":\"0.2.0\""), "init --sdk: {out}");
-    let data = std::fs::read_to_string(cwd.join("rt_example/rack.json")).unwrap();
-    assert!(data.contains("\"kind\":\"lib\"") && data.contains("\"sdk\":\"0.2.0\""), "rack.json {data}");
+    let data = std::fs::read_to_string(cwd.join("rt_example/rack.toml")).unwrap();
+    assert!(data.contains("kind = \"lib\"\n") && data.contains("sdk = \"0.2.0\"\n"), "rack.toml {data}");
     for (code, err, args) in [
         (2, "INVALID_ARGUMENT", &["init", "demo", "--kind", "bin"][..]),
         (2, "INVALID_ARGUMENT", &["init", "Demo", "--kind", "bin"]),

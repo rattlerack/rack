@@ -18,8 +18,8 @@ Commands:
   sdk default ID     make installed SDK ID the default for new projects
   sdk remove ID      remove installed SDK ID
   sdk use ID         select installed SDK ID for the project here
-  add NAME@MINIMUM   add a direct dependency to rack.json
-  remove NAME        remove a direct dependency from rack.json
+  add NAME@MINIMUM   add a direct dependency to rack.toml
+  remove NAME        remove a direct dependency from rack.toml
   update NAME@MINIMUM
                      change a direct dependency's minimum and lock
   lock [--regenerate]
@@ -69,7 +69,7 @@ pub const SDK_USAGE: &str = r#"Usage: rack [--json] [--offline] sdk list
   default   make installed, active SDK ID the default for new projects
   remove    remove installed SDK ID unless it is the default or in use
   use       select installed, active SDK ID for the project in this folder,
-            in its rack.json; its lock is then stale
+            in its rack.toml; its lock is then stale
 "#;
 
 pub const DOCTOR_USAGE: &str = r#"Usage: rack [--json] [--offline] doctor
@@ -115,9 +115,9 @@ it checks nothing and has nothing to update from.
 
 pub const INIT_USAGE: &str = r#"Usage: rack [--json] init NAME --kind bin|lib [--sdk ID]
 
-Makes the project NAME in a new folder NAME here: rack.json, the kind's
-template (src/main.rt for bin, src/lib.rt with LICENSE and package.json for
-lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
+Makes the project NAME in a new folder NAME here: rack.toml, the kind's
+template (src/main.rt for bin, src/lib.rt with LICENSE for lib,
+specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
 .gitignore and a README. It overwrites nothing and makes no lock.
 
   --kind   bin for a program, lib for a library
@@ -140,9 +140,9 @@ pub const PROJECT_USAGE: &str = r#"Usage: rack [--json] add NAME@MINIMUM
 
 Each runs in the project folder it is started in.
 
-  add       make NAME@MINIMUM a direct dependency in rack.json; the release
+  add       make NAME@MINIMUM a direct dependency in rack.toml; the release
             must be active and checked with the project's SDK; no resolution
-  remove    remove a direct dependency from rack.json
+  remove    remove a direct dependency from rack.toml
   update    change a direct dependency's minimum and lock, as one transaction
   sdk use   select installed SDK ID for the project
   lock      resolve the graph with Bazel from the signed catalog and write
@@ -175,8 +175,8 @@ pub const PACKAGE_USAGE: &str = r#"Usage: rack [--json] package prepare --out DI
 
 Run in a library project whose name is rt_ and whose lock is fresh. rack
 checks the frozen inputs as rack build does, checks the package against the
-publication policy (files, licence, rack.json and package.json, generated
-Bazel files, no foreign code), builds the library with every proof checked
+publication policy (files, licence, rack.toml, generated Bazel files,
+no foreign code), builds the library with every proof checked
 and runs its tests, then writes to DIR, which must not exist or be empty and
 must lie outside the project:
 

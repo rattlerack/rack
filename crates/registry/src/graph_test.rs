@@ -57,7 +57,7 @@ fn check_graph_rejects_a_cycle() {
     let g = parse_graph(read_graph("cycle-graph.json").as_bytes()).unwrap();
     let err = check_graph(&g, &d, &direct, &any_upstream).unwrap_err();
     assert!(
-        err.code == Code::Resolution && err.to_string().contains("cycle: rack.json → rt_cycle_a@1.0.0 → rt_cycle_b@1.0.0 → rt_cycle_a@1.0.0"),
+        err.code == Code::Resolution && err.to_string().contains("cycle: rack.toml → rt_cycle_a@1.0.0 → rt_cycle_b@1.0.0 → rt_cycle_a@1.0.0"),
         "{err}"
     );
 }
@@ -93,7 +93,7 @@ fn check_graph_detects_violations() {
     }
     // The manifest asks for something the graph does not hold.
     let g = parse_graph(original.as_bytes()).unwrap();
-    assert_eq!(check_graph(&g, &d, &deps(&[("rt_left", "1.0.0")]), &any_upstream).unwrap_err().code, Code::Resolution, "a root edge rack.json lacks");
+    assert_eq!(check_graph(&g, &d, &deps(&[("rt_left", "1.0.0")]), &any_upstream).unwrap_err().code, Code::Resolution, "a root edge rack.toml lacks");
     for bad in ["", "{}", r#"{"key":"x"}"#, "[1]"] {
         assert_eq!(parse_graph(bad.as_bytes()).unwrap_err().code, Code::Resolution, "{bad:?}");
     }

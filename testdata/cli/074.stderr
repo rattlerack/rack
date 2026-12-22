@@ -2,9 +2,9 @@ rack: init takes one name, got 0
 
 Usage: rack [--json] init NAME --kind bin|lib [--sdk ID]
 
-Makes the project NAME in a new folder NAME here: rack.json, the kind's
-template (src/main.rt for bin, src/lib.rt with LICENSE and package.json for
-lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
+Makes the project NAME in a new folder NAME here: rack.toml, the kind's
+template (src/main.rt for bin, src/lib.rt with LICENSE for lib,
+specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
 .gitignore and a README. It overwrites nothing and makes no lock.
 
   --kind   bin for a program, lib for a library

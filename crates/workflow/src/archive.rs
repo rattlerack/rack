@@ -10,7 +10,7 @@ use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
 use rack_schema::{Manifest, PackageRecord, SdkBazel, SdkManifest, SdkTools};
 
 /// The files a package may hold at its root (section 8.4).
-const PACKAGE_TOP_FILES: [&str; 7] = [MANIFEST_FILE, "package.json", MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
+const PACKAGE_TOP_FILES: [&str; 6] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
 
 /// Whether a package may hold a file at `p`: one of its root files, Rattle or Rust source under
 /// src/, or AnTT under specs/, proofs/ or lemmas/. A BUILD or .bzl file anywhere else, a build
@@ -61,9 +61,9 @@ pub(crate) fn go_map(m: &std::collections::BTreeMap<String, String>) -> String {
 
 /// Checks a cached package archive against its signed record before Bazel reads it (sections
 /// 8.3 and 8.4): it unpacks safely under the root folder NAME-VERSION; it holds only what a
-/// package may; its rack.json names the record's package, version and dependencies, as a
+/// package may; its rack.toml names the record's package, version and dependencies, as a
 /// library for an SDK the record supports; and its MODULE.bazel and BUILD.bazel are exactly what
-/// rack generates from that rack.json. It fails with INTEGRITY. `archive` is the open file
+/// rack generates from that rack.toml. It fails with INTEGRITY. `archive` is the open file
 /// [`rack_transport::Cas::open`] checked against the record's digest, so the bytes checked here
 /// are the bytes it checked.
 pub fn check_package_archive(archive: impl Read, r: &PackageRecord, scratch: &Path) -> Result<()> {
@@ -79,7 +79,7 @@ pub fn check_package_archive(archive: impl Read, r: &PackageRecord, scratch: &Pa
             }
         }
         let read = |name: &str| std::fs::read(dest.join(name)).map_err(|_| bad(format!("has no {name}")));
-        let m = Manifest::parse(&read(MANIFEST_FILE)?).map_err(|e| Error::wrap(Code::Integrity, e, format!("package {key} has an invalid rack.json")).with("package", key.clone()))?;
+        let m = Manifest::parse(&read(MANIFEST_FILE)?).map_err(|e| Error::wrap(Code::Integrity, e, format!("package {key} has an invalid rack.toml")).with("package", key.clone()))?;
         if m.name != r.name || m.version != r.version {
             return Err(bad(format!("calls itself {}@{}", m.name, m.version)));
         }
@@ -96,7 +96,7 @@ pub fn check_package_archive(archive: impl Read, r: &PackageRecord, scratch: &Pa
         let want_build = rack_project::generate_build(&m)?;
         for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
             if read(name)? != want {
-                return Err(bad(format!("has a {name} that is not what rack generates from its rack.json")));
+                return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml")));
             }
         }
         Ok(())

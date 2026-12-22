@@ -103,8 +103,9 @@ pub fn parse_requirement(s: &str) -> Result<(String, String)> {
     let Some((name, minimum)) = s.split_once('@') else {
         return Err(bad());
     };
-    let m = Manifest { name: "x".into(), kind: "bin".into(), version: "0.0.0".into(), sdk: "0.0.0".into(), dependencies: [(name.to_string(), minimum.to_string())].into() };
-    rack_project::encode_manifest(&m).map_err(|_| bad())?;
+    let mut m = Manifest::new("x", "bin", "0.0.0", "0.0.0");
+    m.dependencies.insert(name.to_string(), minimum.to_string());
+    m.check().map_err(|_| bad())?;
     Ok((name.to_string(), minimum.to_string()))
 }
 
@@ -140,10 +141,9 @@ fn lock_stale(p: &Project, m: &Manifest) -> Result<bool> {
 fn edit_manifest(e: &Env, dir: &Path, change: &mut dyn FnMut(&mut Manifest) -> Result<bool>) -> Result<(Manifest, bool)> {
     let p = Project::open(dir, e.lock_wait)?;
     let result = (|| {
-        let mut m = rack_project::read_manifest(&p.dir)?;
+        let (mut m, data) = rack_project::read_manifest_file(&p.dir)?;
         if change(&mut m)? {
-            let data = rack_project::encode_manifest(&m)?;
-            p.commit(&[(MANIFEST_FILE.to_string(), data)].into())?;
+            p.commit(&[(MANIFEST_FILE.to_string(), rack_project::edit_manifest(&data, &m)?)].into())?;
         }
         let stale = lock_stale(&p, &m)?;
         Ok((m, stale))
@@ -166,9 +166,6 @@ pub fn add(e: &Env, dir: &Path, requirement: &str) -> Result<AddResult> {
             return Ok(false);
         }
         check_release(&cat, &name, &minimum, &m.sdk)?;
-        if !m.dependencies.contains_key(&name) && m.dependencies.len() == rack_schema::MAX_DIRECT_DEPS {
-            return Err(Error::new(Code::InvalidManifest, format!("rack.json already has {} direct dependencies, the most it may", rack_schema::MAX_DIRECT_DEPS)));
-        }
         m.dependencies.insert(name.clone(), minimum.clone());
         Ok(true)
     })?;
@@ -239,7 +236,7 @@ pub fn lock(e: &Env, dir: &Path, opts: &LockOptions) -> Result<LockResult> {
 }
 
 fn lock_in(e: &Env, p: &Project, opts: &LockOptions) -> Result<LockResult> {
-    let mut m = rack_project::read_manifest(&p.dir)?;
+    let (mut m, data) = rack_project::read_manifest_file(&p.dir)?;
     let cat = e.manager.catalog(e.cancel, false)?;
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     if let Some(update) = &opts.update {
@@ -249,7 +246,7 @@ fn lock_in(e: &Env, p: &Project, opts: &LockOptions) -> Result<LockResult> {
         }
         check_release(&cat, &name, &minimum, &m.sdk)?;
         m.dependencies.insert(name, minimum);
-        files.insert(MANIFEST_FILE.into(), rack_project::encode_manifest(&m)?);
+        files.insert(MANIFEST_FILE.into(), rack_project::edit_manifest(&data, &m)?);
     }
     cat.use_sdk(&m.sdk, Use::Fresh)?;
     let sdk_record = sdk_record_of(&cat, &m.sdk).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no SDK {}", m.sdk)))?;

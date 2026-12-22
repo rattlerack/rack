@@ -1,0 +1,10 @@
+schema = 1
+name = "rt_hex"
+kind = "lib"
+version = "1.0.0"
+sdk = "0.1.0"
+description = "Lowercase hexadecimal encoding and case-insensitive decoding of up to 65536 bytes, proved to round-trip"
+homepage = "https://github.com/rattlerack/rack/tree/main/registry/seeds/rt_hex"
+license = "Apache-2.0"
+
+[dependencies]

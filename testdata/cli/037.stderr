@@ -14,4 +14,4 @@ Usage: rack [--json] [--offline] sdk list
   default   make installed, active SDK ID the default for new projects
   remove    remove installed SDK ID unless it is the default or in use
   use       select installed, active SDK ID for the project in this folder,
-            in its rack.json; its lock is then stale
+            in its rack.toml; its lock is then stale

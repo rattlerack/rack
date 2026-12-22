@@ -17,7 +17,6 @@ pub const MAX_ARCHIVE_BYTES: i64 = rack_schema::MAX_PACKAGE_ARCHIVE;
 pub const MAX_PATH_BYTES: usize = 240;
 
 /// Names of a package's own files besides the generated ones.
-pub const METADATA_FILE: &str = "package.json";
 pub const LICENSE_FILE: &str = "LICENSE";
 pub const NOTICE_FILE: &str = "NOTICE";
 pub const README_FILE: &str = "README.md";
@@ -56,10 +55,10 @@ pub fn policy_wrap(rule: &str, file: &str, err: impl Into<Box<dyn std::error::Er
 }
 
 /// The files a package may have at its root.
-const ROOT_FILES: [&str; 7] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, METADATA_FILE, LICENSE_FILE, NOTICE_FILE, README_FILE];
+const ROOT_FILES: [&str; 6] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE, NOTICE_FILE, README_FILE];
 
 /// The files every package has.
-const REQUIRED_FILES: [&str; 5] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, METADATA_FILE, LICENSE_FILE];
+const REQUIRED_FILES: [&str; 4] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE];
 
 /// One segment of a package path: ASCII letters, digits, '.', '_' and '-', not starting with
 /// '.', at most 128 bytes, so that no file is hidden and no name is spelled two ways.
@@ -91,7 +90,7 @@ fn check_path(p: &str) -> Result<()> {
             return Err(policy_error(
                 RULE_FILES,
                 p,
-                format!("{p} is not a file a package may have at its root (MODULE.bazel, BUILD.bazel, rack.json, package.json, LICENSE, NOTICE, README.md)"),
+                format!("{p} is not a file a package may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE, NOTICE, README.md)"),
             ));
         }
         return Ok(());
@@ -212,7 +211,7 @@ pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
     }
 
     let data = t.get(MANIFEST_FILE).unwrap_or_default();
-    let m = Manifest::parse(data).map_err(|e| Error::wrap(Code::Policy, e, "rack.json is invalid").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
+    let m = Manifest::parse(data).map_err(|e| Error::wrap(Code::Policy, e, "rack.toml is invalid").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
     if rack_schema::check_package_name_string(&m.name).is_err() {
         return Err(policy_error(
             RULE_NAMESPACE,
@@ -223,20 +222,15 @@ pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
     if m.kind != "lib" {
         return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("{} is a {}: only a library is published", m.name, m.kind)));
     }
-    let canonical = rack_project::encode_manifest(&m)?;
-    if canonical != data {
-        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, "rack.json is not in the canonical form rack writes"));
-    }
     if sdk.id != m.sdk {
-        return Err(policy_error(RULE_SDK, MANIFEST_FILE, format!("rack.json selects SDK {}, but the package is checked with SDK {}", m.sdk, sdk.id)));
+        return Err(policy_error(RULE_SDK, MANIFEST_FILE, format!("rack.toml selects SDK {}, but the package is checked with SDK {}", m.sdk, sdk.id)));
     }
 
-    let data = t.get(METADATA_FILE).unwrap_or_default();
-    let meta = AuthorMetadata::parse(data).map_err(|e| Error::wrap(Code::Policy, e, "package.json is invalid").with("rule", RULE_MANIFEST).with("file", METADATA_FILE))?;
+    let meta = m.author_metadata().map_err(|e| Error::wrap(Code::Policy, e, "rack.toml lacks what publishing needs").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
     let license = t.get(LICENSE_FILE).unwrap_or_default();
     let ok = rack_licenses::matches(&meta.license, license).map_err(|e| Error::wrap(Code::Internal, e, "cannot read rack's licence texts"))?;
     if !ok {
-        return Err(policy_error(RULE_LICENSE, LICENSE_FILE, format!("LICENSE is not the text of {}, the licence package.json declares", meta.license)).with("license", meta.license.clone()));
+        return Err(policy_error(RULE_LICENSE, LICENSE_FILE, format!("LICENSE is not the text of {}, the licence rack.toml declares", meta.license)).with("license", meta.license.clone()));
     }
 
     let module = rack_project::generate_module(&m, sdk)?;
@@ -246,7 +240,7 @@ pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
             return Err(policy_error(
                 RULE_GENERATED,
                 name,
-                format!("{name} is not the file rack generates from rack.json: a package has no hand-written Bazel rule, hook, foreign dependency, unproved module or axiom"),
+                format!("{name} is not the file rack generates from rack.toml: a package has no hand-written Bazel rule, hook, foreign dependency, unproved module or axiom"),
             ));
         }
     }

@@ -1,5 +1,6 @@
-//! The project's own documents (specification section 7.6): rack.json and rack.lock, written in
-//! RFC 8785 canonical form and read bounded.
+//! The project's own documents (specification section 7.6), read bounded: rack.toml, which its
+//! author writes and rack edits in place, and rack.lock, which rack writes in RFC 8785 canonical
+//! form.
 
 use std::fs;
 use std::io;
@@ -10,7 +11,7 @@ use rack_schema::{Lock, Manifest};
 use sha2::{Digest, Sha256};
 
 /// The project's manifest.
-pub const MANIFEST_FILE: &str = "rack.json";
+pub const MANIFEST_FILE: &str = "rack.toml";
 /// The project's lock.
 pub const LOCK_FILE: &str = "rack.lock";
 
@@ -19,25 +20,23 @@ pub fn sha256(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// rack.json's bytes: the manifest in RFC 8785 canonical form, which is how rack writes it and
-/// what manifestSha256 hashes. The manifest is validated first: an invalid one fails with
-/// INVALID_MANIFEST, its cause the schema's error naming the field.
-pub fn encode_manifest(m: &Manifest) -> Result<Vec<u8>> {
-    let data = rack_schema::canonical(&m.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the manifest"))?;
-    Manifest::parse(&data).map_err(|e| Error::wrap(Code::InvalidManifest, e, "rack.json would be invalid"))?;
-    Ok(data)
-}
-
-/// The hex SHA-256 of the manifest's canonical form (section 7.5's manifestSha256), whatever
-/// spacing the file on disk has.
+/// The hex SHA-256 of the RFC 8785 canonical form of the manifest's content (section 7.5's
+/// manifestSha256): the spacing, comments and order of its fields in rack.toml do not change it.
 pub fn manifest_sha256(m: &Manifest) -> Result<String> {
-    Ok(sha256(&encode_manifest(m)?))
+    let data = rack_schema::canonical(&m.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the manifest"))?;
+    Ok(sha256(&data))
 }
 
-/// Reads and validates the rack.json of the project in `dir`. A folder without one fails with
+/// Reads and validates the rack.toml of the project in `dir`. A folder without one fails with
 /// INVALID_ARGUMENT, as no project is there; an invalid one with INVALID_MANIFEST, naming the
-/// field.
+/// field and its line.
 pub fn read_manifest(dir: &Path) -> Result<Manifest> {
+    read_manifest_file(dir).map(|(m, _)| m)
+}
+
+/// Reads the project's rack.toml as [`read_manifest`] does, with its bytes, which
+/// [`edit_manifest`] edits.
+pub fn read_manifest_file(dir: &Path) -> Result<(Manifest, Vec<u8>)> {
     let path = dir.join(MANIFEST_FILE);
     let Some(data) = read_bounded(&path, rack_schema::MAX_MANIFEST_BYTES as u64)? else {
         return Err(Error::new(
@@ -45,7 +44,14 @@ pub fn read_manifest(dir: &Path) -> Result<Manifest> {
             format!("{} has no {MANIFEST_FILE}: run rack in a project's folder, or create one with `rack init`", dir.display()),
         ));
     };
-    Manifest::parse(&data).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{} is invalid", path.display())).with("file", MANIFEST_FILE))
+    let m = Manifest::parse(&data).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{} is invalid", path.display())).with("file", MANIFEST_FILE))?;
+    Ok((m, data))
+}
+
+/// The rack.toml `data` edited to declare `m`, which differs from it in the SDK and the
+/// dependencies alone; the rest of its text stays as its author wrote it.
+pub fn edit_manifest(data: &[u8], m: &Manifest) -> Result<Vec<u8>> {
+    m.edit(data).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{MANIFEST_FILE} would be invalid")).with("file", MANIFEST_FILE))
 }
 
 /// Reads a regular file of at most `limit` bytes; `None` when it does not exist. A link, or any

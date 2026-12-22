@@ -11,7 +11,7 @@ use rack_trust::{Catalog, Use, locked_state};
 use crate::{Release, compare_versions, key, major};
 
 /// Names the project's own manifest as a requester.
-pub const ROOT_REQUESTER: &str = "rack.json";
+pub const ROOT_REQUESTER: &str = "rack.toml";
 
 /// The bound on the releases one resolution may read: every release a catalog may hold
 /// (section 7.4).

@@ -12,7 +12,6 @@ use crate::time::{Time, format_time};
 use crate::Error;
 
 /// Limits on the publication documents (specification section 8.4).
-pub const MAX_AUTHOR_METADATA_BYTES: usize = 16 << 10;
 pub const MAX_SUBMISSION_BYTES: usize = 1 << 20;
 pub const MAX_REVIEW_BYTES: usize = 16 << 10;
 pub const MAX_REGISTRY_CONFIG_BYTES: usize = 16 << 10;
@@ -23,9 +22,9 @@ pub const MAX_DESCRIPTION: usize = 256;
 /// The size of an Ed25519 public key.
 pub const PUBLIC_KEY_SIZE: usize = 32;
 
-// --- 8.4 package.json -------------------------------------------------------------------
+// --- 8.4 submission.json ----------------------------------------------------------------
 
-/// A library's package.json: what a publication adds to its rack.json.
+/// What publishing needs of a library's manifest, as its submission.json repeats it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorMetadata {
     pub description: String,
@@ -34,16 +33,6 @@ pub struct AuthorMetadata {
 }
 
 impl AuthorMetadata {
-    /// Reads and validates package.json.
-    pub fn parse(data: &[u8]) -> Result<AuthorMetadata, Error> {
-        let v = parse_document(data, MAX_AUTHOR_METADATA_BYTES)?;
-        let mut o = as_object(&v, "")?;
-        o.schema_version()?;
-        let a = AuthorMetadata::read(&mut o)?;
-        o.done()?;
-        Ok(a)
-    }
-
     fn read(o: &mut Object) -> Result<AuthorMetadata, Error> {
         Ok(AuthorMetadata {
             description: o.string("description", &bounded_text(1, MAX_DESCRIPTION))?,
@@ -62,8 +51,6 @@ impl AuthorMetadata {
         ])
     }
 }
-
-// --- 8.4 submission.json ----------------------------------------------------------------
 
 /// A library's submission.json: what `rack package prepare` made and the author submits for
 /// review with the library's source.
@@ -97,7 +84,7 @@ impl Submission {
         mo.schema_version()?;
         let author_metadata = AuthorMetadata::read(&mut mo)?;
         mo.done()?;
-        let source_file_hashes = o.string_map("sourceFileHashes", MAX_PACKAGE_FILES, &check_relative_path, &check_digest)?;
+        let source_file_hashes = o.string_map("sourceFileHashes", Some(MAX_PACKAGE_FILES), &check_relative_path, &check_digest)?;
         if source_file_hashes.is_empty() {
             return Err(field_error("sourceFileHashes", "must list the package's files"));
         }
@@ -373,7 +360,7 @@ impl ProofReport {
         let build = ProofReportStep::read(v, &path)?;
         let (v, path) = o.field("test")?;
         let test = ProofReportStep::read(v, &path)?;
-        let tests = o.string_map("tests", 64, &bounded_text(1, 256), &one_of(&["PASSED"]))?;
+        let tests = o.string_map("tests", Some(64), &bounded_text(1, 256), &one_of(&["PASSED"]))?;
         if tests.is_empty() {
             return Err(field_error("tests", "must record the release's tests"));
         }

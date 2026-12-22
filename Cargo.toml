@@ -21,7 +21,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.33.2245"
+version = "0.34.2412"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -42,6 +42,8 @@ rack-licenses = { path = "crates/licenses" }
 rack-publish = { path = "crates/publish" }
 rack-workflow = { path = "crates/workflow" }
 rack-release = { path = "crates/release" }
+# A project's manifest, rack.toml, read with where each of its fields stands.
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 # SHA-256 of payloads, records and files.
 sha2 = "0.10"
 # Ed25519: verifying signed catalogs, and signing them (rack registry sign).

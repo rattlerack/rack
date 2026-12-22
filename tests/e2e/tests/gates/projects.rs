@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Origin, Outcome, REGISTRY_ID, SyntheticSdk, digest, fixtures, publish, record};
-use rack_schema::{Lock, SdkRecord, Status};
+use rack_registrytest::{Catalog, Library, Origin, Outcome, REGISTRY_ID, SyntheticSdk, digest, fixtures, publish, record};
+use rack_schema::{Lock, SdkRecord, Status, Submission};
 use serde_json::Value;
 
 const CONTRACT: &str = "ensures { result ≡ specs.clamped value low high }";
@@ -50,7 +50,9 @@ pub fn t03_to_t06_projects() -> Outcome {
     // An SDK the catalog lists and no place installs.
     let other = SyntheticSdk::new("0.9.0");
     let other = record(&other.manifest, &other.archive(), Status::Active, issued);
-    let packages = publish(Some(&origin), &fixtures(&manifest.id, "0.9.0"), issued).unwrap();
+    let mut libraries = fixtures(&manifest.id, "0.9.0");
+    libraries.extend(many_libraries(&manifest.id));
+    let packages = publish(Some(&origin), &libraries, issued).unwrap();
     let catalog = Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk.clone(), other], packages };
     deploy(&origin, &catalog);
     let site = Site::new("e2e-projects", &origin);
@@ -60,6 +62,7 @@ pub fn t03_to_t06_projects() -> Outcome {
     let work = a.work();
     let mut gate = Gate { rack, origin, site, a, work, catalog, sdk };
     t03(&gate);
+    the_manifest(&gate);
     let lock = t04(&gate);
     t05(&mut gate, &lock);
     t06(&gate, &lock);
@@ -104,12 +107,12 @@ fn t03(g: &Gate) {
         g.refused(&g.work, exit, code, args);
     }
 
-    let manifest_file = demo.join("rack.json");
+    let manifest_file = demo.join("rack.toml");
     let good = read(&manifest_file);
     for bad in [
-        r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{},"registry":"https://elsewhere.test"}"#,
-        r#"{"schema":1,"name":"demo","name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#,
-        r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{"hex":"1.0.0"}}"#,
+        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\nregistry = \"https://elsewhere.test\"\n",
+        "schema = 1\nname = \"demo\"\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n",
+        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n\n[dependencies]\nhex = \"1.0.0\"\n",
     ] {
         fs::write(&manifest_file, bad).unwrap();
         g.refused(&demo, 2, "INVALID_MANIFEST", &["lock"]);
@@ -135,6 +138,45 @@ fn t03(g: &Gate) {
     assert_eq!(kept, 1, "copies of the hand-edited MODULE.bazel");
     // The same manifest and snapshot give the same lock bytes.
     assert!(read(&lock_file) == lock && second["lockSha256"] == first["lockSha256"], "a second lock of the same manifest and snapshot differs");
+}
+
+/// The forty libraries of section 11's synthetic catalog that depend on nothing, one release each.
+fn many_libraries(sdk: &str) -> Vec<Library> {
+    let many: Vec<Library> = scale_libraries(sdk).into_iter().filter(|l| l.deps.is_empty() && l.version == "1.0.4").skip(1).take(40).collect();
+    assert_eq!(many.len(), 40);
+    many
+}
+
+/// A fresh library from its one manifest to its submission: rack.toml keeps its author's comments
+/// and layout through rack's edits, neither makes the lock stale, more dependencies than thirty-two
+/// lock and build, and publishing needs the fields only publishing needs.
+fn the_manifest(g: &Gate) {
+    g.cli(&g.work, 0, &["init", "rt_fresh", "--kind", "lib"]);
+    let fresh = g.work.join("rt_fresh");
+    let manifest_file = fresh.join("rack.toml");
+    let mut mine = String::from_utf8(read(&manifest_file)).unwrap().replace("[dependencies]\n", "[dependencies] # many\n");
+    for l in many_libraries(&g.sdk.id) {
+        mine.push_str(&format!("  {} = '{}'\n", l.name, l.version));
+    }
+    fs::write(&manifest_file, &mine).unwrap();
+    g.cli(&fresh, 0, &["add", "rt_base@1.1.0"]);
+    mine = mine.replace("# many\n", "# many\n  rt_base = \"1.1.0\"\n");
+    assert_eq!(String::from_utf8(read(&manifest_file)).unwrap(), mine, "add changed more than its own entry");
+    let locked = g.cli(&fresh, 0, &["lock"]);
+    assert_eq!(packages(&locked).len(), 41, "lock: {locked}");
+    fs::write(&manifest_file, format!("# My library.\n\n{}", mine.replace('\'', "\""))).unwrap();
+    g.cli(&fresh, 0, &["deps"]);
+    assert_eq!(g.cli(&fresh, 0, &["build"])["proofsChecked"], true);
+    let out = g.work.join("fresh-submission");
+    g.cli(&fresh, 0, &["package", "prepare", "--out", out.to_str().unwrap()]);
+    assert!(read(&out.join("source/rack.toml")) == read(&manifest_file), "the package's rack.toml is not its author's");
+    let s = Submission::parse(&read(&out.join("submission.json"))).unwrap();
+    assert_eq!(s.manifest_sha256, Lock::parse(&read(&fresh.join("rack.lock"))).unwrap().manifest_sha256);
+
+    edit(&manifest_file, "homepage = ", "# homepage = ");
+    g.cli(&fresh, 0, &["lock"]);
+    let e = g.refused(&fresh, 8, "POLICY", &["package", "prepare", "--out", g.work.join("no-homepage").to_str().unwrap()]);
+    assert!(text(&e["message"]).contains("homepage: is required to publish"), "prepare with no homepage: {e}");
 }
 
 /// Dependencies resolved through Bazel. Returns the diamond's lock.
@@ -180,9 +222,9 @@ fn t04(g: &Gate) -> Vec<u8> {
     g.cli(&app, 0, &["deps"]);
 
     // Tampering is caught, and nothing re-locks.
-    let manifest_file = app.join("rack.json");
+    let manifest_file = app.join("rack.toml");
     let good = read(&manifest_file);
-    edit(&manifest_file, r#""rt_right":"1.0.0""#, r#""rt_right":"1.0.1""#);
+    edit(&manifest_file, "rt_right = \"1.0.0\"", "rt_right = \"1.0.1\"");
     g.refused(&app, 5, "STALE_LOCK", &["deps"]);
     g.refused(&app, 5, "STALE_LOCK", &["build"]);
     unchanged("a build with a tampered manifest");
@@ -241,7 +283,7 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     let b = g.site.place("b/deeper/still");
     b.rack(&g.rack, 0, &["sdk", "install", &g.sdk.id]);
     let copy = b.work().join("app");
-    for f in ["rack.json", "rack.lock", "MODULE.bazel", "BUILD.bazel", "src/main.rt", "proofs/Lib.antt", "specs/Lib.antt"] {
+    for f in ["rack.toml", "rack.lock", "MODULE.bazel", "BUILD.bazel", "src/main.rt", "proofs/Lib.antt", "specs/Lib.antt"] {
         let to = copy.join(f);
         fs::create_dir_all(to.parent().unwrap()).unwrap();
         fs::write(to, read(&app.join(f))).unwrap();

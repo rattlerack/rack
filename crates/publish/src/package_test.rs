@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use rack_registrytest::Home;
-use rack_schema::{AuthorMetadata, Manifest, Submission, Time};
+use rack_schema::{Manifest, Submission, Time};
 
 use crate::fixture_test::*;
 use crate::*;
@@ -115,6 +115,9 @@ fn test_check_package_accepts_a_library() {
         .set("src/lib.rt", b"// extern is a word in a comment, \"extern\" in a string\n/* extern /* nested */ extern */\nlet s = r#\"extern\"#;\nlet c = 'e'; fn f<'a>() {}\n")
         .set(NOTICE_FILE, b"Notice\n")
         .set("lemmas/More.antt", b"-- lemmas\n");
+    // The author's own layout and comments are theirs to keep.
+    let manifest = [b"# Hex, both ways.\n", tree.get(rack_project::MANIFEST_FILE).unwrap(), b"\n# The end.\n"].concat();
+    let tree = tree.set(rack_project::MANIFEST_FILE, &manifest);
     let pkg = check_package(&tree, &sdk.manifest).unwrap();
     assert!(pkg.manifest.name == "rt_hex" && pkg.metadata.license == "Apache-2.0", "{pkg:?}");
 }
@@ -131,15 +134,15 @@ fn test_check_package_refuses() {
         assert!(s.contains(old), "generated BUILD.bazel has no {old:?}");
         s.replacen(old, new, 1).into_bytes()
     };
-    let mit = rack_schema::canonical(&AuthorMetadata { description: "Hex".into(), homepage: "https://example.test/rt_hex".into(), license: "MIT".into() }.value()).unwrap();
-    let mut non_canonical = good.get(rack_project::MANIFEST_FILE).unwrap().to_vec();
-    non_canonical.push(b'\n');
-    let bin = Manifest { name: "rt_hex".into(), kind: "bin".into(), version: "1.0.0".into(), sdk: sdk.manifest.id.clone(), dependencies: Default::default() };
-    let bin_manifest = rack_project::encode_manifest(&bin).unwrap();
+    let manifest = |change: &dyn Fn(&mut Manifest)| {
+        let mut m = Manifest::parse(good.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+        change(&mut m);
+        good.set(rack_project::MANIFEST_FILE, m.text().as_bytes())
+    };
     let altered = String::from_utf8(rack_licenses::apache2().to_vec()).unwrap().replacen("perpetual", "revocable", 1);
     let cases: Vec<(&str, Tree, &str)> = vec![
         ("name outside the rt_ namespace", lib_tree(&sdk.manifest, "hex", "1.0.0", &[]), RULE_NAMESPACE),
-        ("licence that is not package.json's", good.set(METADATA_FILE, &mit), RULE_LICENSE),
+        ("licence that is not rack.toml's", manifest(&|m| m.license = Some("MIT".into())), RULE_LICENSE),
         ("licence text altered", good.set(LICENSE_FILE, altered.as_bytes()), RULE_LICENSE),
         ("BUILD with an unproved module", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    unproved = [\"lib\"],\n)")), RULE_GENERATED),
         ("BUILD that skips proofs", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    proved = False,\n)")), RULE_GENERATED),
@@ -166,13 +169,24 @@ fn test_check_package_refuses() {
         ("a path over 240 bytes", good.set(&format!("src/{}.rt", "a".repeat(240)), b"a\n"), RULE_LIMITS),
         ("no LICENSE", good.without(LICENSE_FILE), RULE_FILES),
         ("two library roots", good.set("src/lib.rs", b"x\n"), RULE_FILES),
-        ("rack.json not canonical", good.set(rack_project::MANIFEST_FILE, &non_canonical), RULE_MANIFEST),
-        ("a program", good.set(rack_project::MANIFEST_FILE, &bin_manifest), RULE_MANIFEST),
+        ("rack.toml with an unknown field", good.set(rack_project::MANIFEST_FILE, b"schema = 1\nproved = true\n"), RULE_MANIFEST),
+        ("a program", manifest(&|m| m.kind = "bin".into()), RULE_MANIFEST),
+        ("a file no package has", good.set("package.json", b"{}\n"), RULE_FILES),
     ];
     for (name, tree, rule) in cases {
         let res = check_package(&tree, &sdk.manifest);
         assert_eq!(res.as_ref().err().map(rule_of), Some(rule.to_string()), "{name}: {:?}", res.as_ref().err().map(|e| e.to_string()));
         want_rule(res.map(|_| ()), rule);
+    }
+    // Each field that only publishing needs, missing: the refusal names it.
+    for (field, tree) in [
+        ("description", manifest(&|m| m.description = None)),
+        ("homepage", manifest(&|m| m.homepage = None)),
+        ("license", manifest(&|m| m.license = None)),
+    ] {
+        let err = check_package(&tree, &sdk.manifest).unwrap_err();
+        assert_eq!(rule_of(&err), RULE_MANIFEST, "{err}");
+        assert!(err.to_string().contains(&format!("{field}: is required to publish")), "{err}");
     }
     // Another SDK.
     want_rule(check_package(&good, &new_sdk("0.2.0").manifest).map(|_| ()), RULE_SDK);

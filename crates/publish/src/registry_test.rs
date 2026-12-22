@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, code_of};
 use rack_registrytest::Origin;
-use rack_schema::{AuthorMetadata, Envelope, PackageRecord, ProofReport, ProofReportSdk, ProofReportStep, Status, Submission, Time};
+use rack_schema::{Envelope, Manifest, PackageRecord, ProofReport, ProofReportSdk, ProofReportStep, Status, Submission, Time};
 use rack_transport::Cancel;
 use rack_trust::{Store, Use};
 
@@ -638,11 +638,9 @@ fn test_site_capacity() {
 fn test_site_is_deterministic() {
     let mut f = Fixture::new();
     let tree = lib_tree(&f.sdk.manifest, "rt_hex", "1.0.0", &[]);
-    let meta = rack_schema::canonical(
-        &AuthorMetadata { description: "Hex <script>alert(1)</script>".into(), homepage: "https://example.test/rt_hex".into(), license: "Apache-2.0".into() }.value(),
-    )
-    .unwrap();
-    let rel = f.submit(&tree.set(METADATA_FILE, &meta), "alice", None);
+    let mut m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+    m.description = Some("Hex <script>alert(1)</script>".into());
+    let rel = f.submit(&tree.set(rack_project::MANIFEST_FILE, m.text().as_bytes()), "alice", None);
     f.publish(&rel);
     f.reopen();
     f.snapshot();

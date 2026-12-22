@@ -17,7 +17,6 @@ pub const MAX_PAYLOAD_BYTES: usize = 8 << 20;
 pub const MAX_ENVELOPE_BYTES: usize = 16 << 20;
 pub const MAX_CONFIG_BYTES: usize = 64 << 10;
 pub const MAX_TRUST_STATE_BYTES: usize = MAX_ENVELOPE_BYTES + (64 << 10);
-pub const MAX_DIRECT_DEPS: usize = 32;
 pub const MAX_LOCKED_PACKAGES: usize = 256;
 pub const MAX_PACKAGE_RELEASES: usize = 500;
 /// 1.5 GiB.
@@ -76,49 +75,6 @@ pub(crate) fn check_status(s: &str, path: &str) -> Result<(), Error> {
 /// Parses `data` strictly and returns its value, which the caller reads as an object.
 pub(crate) fn parse_document(data: &[u8], limit: usize) -> Result<Value, Error> {
     parse(data, Mode::Strict, limit)
-}
-
-// --- 7.1 Project manifest ---------------------------------------------------------------
-
-/// A project's rack.json.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Manifest {
-    pub name: String,
-    pub kind: String,
-    pub version: String,
-    pub sdk: String,
-    pub dependencies: BTreeMap<String, String>,
-}
-
-impl Manifest {
-    /// Reads and validates rack.json.
-    pub fn parse(data: &[u8]) -> Result<Manifest, Error> {
-        let v = parse_document(data, MAX_MANIFEST_BYTES)?;
-        let mut o = as_object(&v, "")?;
-        o.schema_version()?;
-        let name = o.string("name", &check_project_name)?;
-        let kind = o.string("kind", &one_of(&["bin", "lib"]))?;
-        let version = o.string("version", &check_version)?;
-        let sdk = o.string("sdk", &check_version)?;
-        let dependencies = o.string_map("dependencies", MAX_DIRECT_DEPS, &check_package_name, &check_version)?;
-        if dependencies.contains_key(&name) {
-            return Err(field_error("name", format!("{name:?} is also the name of a dependency")));
-        }
-        o.done()?;
-        Ok(Manifest { name, kind, version, sdk, dependencies })
-    }
-
-    /// The manifest as a JSON value.
-    pub fn value(&self) -> Value {
-        Value::obj(vec![
-            m("schema", Value::int(1)),
-            m("name", Value::str(&self.name)),
-            m("kind", Value::str(&self.kind)),
-            m("version", Value::str(&self.version)),
-            m("sdk", Value::str(&self.sdk)),
-            m("dependencies", string_map(&self.dependencies)),
-        ])
-    }
 }
 
 // --- 7.2 SDK record ---------------------------------------------------------------------
@@ -258,7 +214,7 @@ impl PackageRecord {
         let description = o.string("description", &bounded_text(1, 256))?;
         let homepage = o.string("homepage", &check_https_url)?;
         let license = o.string("license", &one_of(LICENSES))?;
-        let dependencies = o.string_map("dependencies", MAX_DIRECT_DEPS, &check_package_name, &check_version)?;
+        let dependencies = o.string_map("dependencies", None, &check_package_name, &check_version)?;
         if dependencies.contains_key(&name) {
             return Err(field_error(&join(path, "dependencies"), "names the package itself"));
         }
@@ -279,8 +235,8 @@ impl PackageRecord {
             }
             supported_sdks.push(id);
         }
-        let proof_report_sha256_by_sdk = o.string_map("proofReportSha256BySdk", 64, &check_version, &check_digest)?;
-        let proof_report_url_by_sdk = o.string_map("proofReportUrlBySdk", 64, &check_version, &check_release_url)?;
+        let proof_report_sha256_by_sdk = o.string_map("proofReportSha256BySdk", Some(64), &check_version, &check_digest)?;
+        let proof_report_url_by_sdk = o.string_map("proofReportUrlBySdk", Some(64), &check_version, &check_release_url)?;
         for (field, map) in [("proofReportSha256BySdk", &proof_report_sha256_by_sdk), ("proofReportUrlBySdk", &proof_report_url_by_sdk)] {
             if map.len() != supported.len() {
                 return Err(field_error(&join(path, field), "must have exactly the SDKs of supportedSdks"));
@@ -465,7 +421,7 @@ impl Payload {
             }
             packages.push(r);
         }
-        let owners = o.string_map("owners", MAX_PACKAGE_RELEASES, &check_package_name, &check_login)?;
+        let owners = o.string_map("owners", Some(MAX_PACKAGE_RELEASES), &check_package_name, &check_login)?;
         for name in &names {
             if !owners.contains_key(name) {
                 return Err(field_error(&join("owners", name), format!("is required: the catalog lists releases of {name}")));
@@ -523,7 +479,7 @@ impl LockedPackage {
             let name = po.string("name", &check_package_name)?;
             let version = po.string("version", &check_version)?;
             let archive_sha256 = po.string("archiveSha256", &check_digest)?;
-            let dependencies = po.string_map("dependencies", MAX_DIRECT_DEPS, &check_package_name, &check_version)?;
+            let dependencies = po.string_map("dependencies", None, &check_package_name, &check_version)?;
             po.done()?;
             if let Some(prev) = out.last()
                 && prev.name >= name

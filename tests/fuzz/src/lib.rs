@@ -151,20 +151,32 @@ fn uri_seeds() -> Vec<Vec<u8>> {
     .to_vec()
 }
 
-/// A manifest either fails or writes back as one that parses to the same canonical bytes.
+/// A manifest either fails or, written anew, reads back as the same one; and an edit of its own text
+/// that adds a dependency and takes it away reads back so too.
 pub fn manifest(data: &[u8]) {
     let Ok(m) = Manifest::parse(data) else { return };
-    let out = canonical(&m.value()).expect("a manifest has a canonical form");
-    let again = Manifest::parse(&out).unwrap_or_else(|e| panic!("the written manifest {:?} does not parse: {e}", String::from_utf8_lossy(&out)));
-    assert!(canonical(&again.value()).expect("a manifest has a canonical form") == out, "a manifest's round trip differs");
+    assert!(Manifest::parse(m.text().as_bytes()).as_ref() == Ok(&m), "a manifest's round trip differs");
+    let mut more = m.clone();
+    more.dependencies.insert("rt_fuzz".into(), "9.9.9".into());
+    // A manifest named rt_fuzz cannot depend on itself, and one at the size limit cannot grow.
+    if more.check().is_err() || data.len() + 256 > rack_schema::MAX_MANIFEST_BYTES {
+        return;
+    }
+    let edited = more.edit(data).expect("a dependency can be added");
+    m.edit(&edited).expect("a dependency can be removed or set back");
 }
 
 fn manifest_seeds() -> Vec<Vec<u8>> {
-    let seeds: [&[u8]; 2] = [
-        br#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{"rt_packet":"1.0.0"}}"#,
-        br#"{"schema":1,"name":"rattle","kind":"lib","version":"1.0.0","sdk":"0.1.0","dependencies":{}}"#,
-    ];
-    seeds.map(<[u8]>::to_vec).to_vec()
+    let head = "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n";
+    [
+        format!("{head}\n[dependencies]\nrt_packet = \"1.0.0\"\n"),
+        format!("{head}description = 'Hex' # mine\nhomepage = \"https://example.test/x\"\nlicense = \"MIT\"\n"),
+        format!("{head}dependencies = {{ rt_hex = \"1.0.0\", rt_packet = \"1.0.0\" }}\n"),
+        format!("{head}dependencies.rt_hex = \"1.0.0\"\n"),
+        head.replace("demo", "rattle"),
+    ]
+    .map(String::into_bytes)
+    .to_vec()
 }
 
 #[cfg(test)]

@@ -11,9 +11,9 @@ Usage: rack [--json] add NAME@MINIMUM
 
 Each runs in the project folder it is started in.
 
-  add       make NAME@MINIMUM a direct dependency in rack.json; the release
+  add       make NAME@MINIMUM a direct dependency in rack.toml; the release
             must be active and checked with the project's SDK; no resolution
-  remove    remove a direct dependency from rack.json
+  remove    remove a direct dependency from rack.toml
   update    change a direct dependency's minimum and lock, as one transaction
   sdk use   select installed SDK ID for the project
   lock      resolve the graph with Bazel from the signed catalog and write

@@ -1,6 +1,6 @@
 [package]
 name = "rack-schema"
-description = "rack's JSON documents: strict JSON, RFC 8785 canonical form, and the schemas of specification sections 7 and 8"
+description = "rack's documents: the manifest's TOML, strict JSON, RFC 8785 canonical form, and the schemas of specification sections 7 and 8"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +9,4 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+toml_edit.workspace = true

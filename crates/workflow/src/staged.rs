@@ -36,7 +36,7 @@ pub struct Staged {
     pub jobs: i32,
     pub memory_mb: i64,
     pub limits: Limits,
-    /// Replace managed files (rack.json, rack.lock, MODULE.bazel, BUILD.bazel), by name, with
+    /// Replace managed files (rack.toml, rack.lock, MODULE.bazel, BUILD.bazel), by name, with
     /// new bytes not yet committed, as rack lock stages the files it is about to write.
     pub overrides: BTreeMap<String, Vec<u8>>,
     /// The graph the lock pins: a build or test fails with STALE_LOCK before Bazel builds

@@ -1,0 +1,382 @@
+//! The project manifest, rack.toml (specification section 7.1): read from TOML with the line of
+//! each field, written anew, and edited in place, so that an edit leaves the author's own layout
+//! and comments as they were.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use toml_edit::{Document, Item, Key, TableLike, Value as Toml};
+
+use crate::documents::{LICENSES, MAX_MANIFEST_BYTES};
+use crate::encode::{m, string_map};
+use crate::fields::*;
+use crate::json::Value;
+use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
+use crate::Error;
+
+const DEPENDENCIES: &str = "dependencies";
+
+/// Every field a manifest may have.
+const FIELDS: [&str; 9] = ["schema", "name", "kind", "version", "sdk", "description", "homepage", "license", DEPENDENCIES];
+
+/// A project's rack.toml. The description, homepage and licence are what publishing needs: a
+/// project that is not published may leave them out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    pub name: String,
+    pub kind: String,
+    pub version: String,
+    pub sdk: String,
+    pub description: Option<String>,
+    pub homepage: Option<String>,
+    pub license: Option<String>,
+    pub dependencies: BTreeMap<String, String>,
+}
+
+impl Manifest {
+    /// A manifest with no dependency and nothing of what publishing needs.
+    pub fn new(name: &str, kind: &str, version: &str, sdk: &str) -> Manifest {
+        Manifest {
+            name: name.into(),
+            kind: kind.into(),
+            version: version.into(),
+            sdk: sdk.into(),
+            description: None,
+            homepage: None,
+            license: None,
+            dependencies: BTreeMap::new(),
+        }
+    }
+
+    /// Reads and validates rack.toml. An error names the field and its line.
+    pub fn parse(data: &[u8]) -> Result<Manifest, Error> {
+        let file = File::read(data)?;
+        let manifest = file.manifest()?;
+        manifest.check().map_err(|e| file.locate(e))?;
+        Ok(manifest)
+    }
+
+    /// Checks every field's value, as [`Manifest::parse`] does.
+    pub fn check(&self) -> Result<(), Error> {
+        check_project_name(&self.name, "name")?;
+        one_of(&["bin", "lib"])(&self.kind, "kind")?;
+        check_version(&self.version, "version")?;
+        check_version(&self.sdk, "sdk")?;
+        if let Some(s) = &self.description {
+            bounded_text(1, MAX_DESCRIPTION)(s, "description")?;
+        }
+        if let Some(s) = &self.homepage {
+            check_https_url(s, "homepage")?;
+        }
+        if let Some(s) = &self.license {
+            one_of(LICENSES)(s, "license")?;
+        }
+        for (name, version) in &self.dependencies {
+            let path = join(DEPENDENCIES, name);
+            check_package_name(name, &path)?;
+            check_version(version, &path)?;
+        }
+        if self.dependencies.contains_key(&self.name) {
+            return Err(field_error("name", format!("{:?} is also the name of a dependency", self.name)));
+        }
+        Ok(())
+    }
+
+    /// The manifest's content as a JSON value, whose RFC 8785 canonical form is what
+    /// manifestSha256 hashes: every field the manifest has, and always its dependencies, which are
+    /// an empty object when it names none.
+    pub fn value(&self) -> Value {
+        let mut members = vec![
+            m("schema", Value::int(1)),
+            m("name", Value::str(&self.name)),
+            m("kind", Value::str(&self.kind)),
+            m("version", Value::str(&self.version)),
+            m("sdk", Value::str(&self.sdk)),
+            m(DEPENDENCIES, string_map(&self.dependencies)),
+        ];
+        for (name, value) in [("description", &self.description), ("homepage", &self.homepage), ("license", &self.license)] {
+            if let Some(s) = value {
+                members.push(m(name, Value::str(s)));
+            }
+        }
+        Value::obj(members)
+    }
+
+    /// What publishing needs of the manifest: a field it lacks is an error that names it.
+    pub fn author_metadata(&self) -> Result<AuthorMetadata, Error> {
+        let need = |name: &str, value: &Option<String>| value.clone().ok_or_else(|| field_error(name, "is required to publish"));
+        Ok(AuthorMetadata {
+            description: need("description", &self.description)?,
+            homepage: need("homepage", &self.homepage)?,
+            license: need("license", &self.license)?,
+        })
+    }
+
+    /// The manifest as rack writes a new rack.toml.
+    pub fn text(&self) -> String {
+        let mut out = String::from("schema = 1\n");
+        let fields = [
+            ("name", Some(&self.name)),
+            ("kind", Some(&self.kind)),
+            ("version", Some(&self.version)),
+            ("sdk", Some(&self.sdk)),
+            ("description", self.description.as_ref()),
+            ("homepage", self.homepage.as_ref()),
+            ("license", self.license.as_ref()),
+        ];
+        for (name, value) in fields {
+            if let Some(s) = value {
+                out.push_str(&format!("{name} = {}\n", quoted(s)));
+            }
+        }
+        out.push_str("\n[dependencies]\n");
+        for (name, version) in &self.dependencies {
+            out.push_str(&format!("{name} = {}\n", quoted(version)));
+        }
+        out
+    }
+
+    /// Edits the rack.toml `data` so that it declares this manifest, which may differ from it in
+    /// its SDK and its dependencies. Only the text of what differs changes.
+    pub fn edit(&self, data: &[u8]) -> Result<Vec<u8>, Error> {
+        self.check()?;
+        let old = Manifest::parse(data)?;
+        let mut text = File::read(data)?.text.to_string();
+        if old.sdk != self.sdk {
+            let file = File::read(text.as_bytes())?;
+            let at = file.item("sdk").and_then(Item::span).expect("a parsed value has its place");
+            text.replace_range(at, &quoted(&self.sdk));
+        }
+        for name in old.dependencies.keys().filter(|name| !self.dependencies.contains_key(*name)) {
+            text = File::read(text.as_bytes())?.without_dependency(name);
+        }
+        for (name, version) in self.dependencies.iter().filter(|(name, version)| old.dependencies.get(*name) != Some(version)) {
+            text = File::read(text.as_bytes())?.with_dependency(name, version);
+        }
+        if Manifest::parse(text.as_bytes())? != *self {
+            return Err(field_error("", "the edit would change more than the SDK and the dependencies"));
+        }
+        Ok(text.into_bytes())
+    }
+}
+
+/// `s` as a TOML string.
+fn quoted(s: &str) -> String {
+    Toml::from(s).to_string()
+}
+
+/// A key's place in the text.
+fn key_span(key: &Key) -> Range<usize> {
+    key.span().expect("a parsed key has its place")
+}
+
+/// The text of a rack.toml, and what the TOML parser read from it.
+struct File<'a> {
+    text: &'a str,
+    doc: Document<&'a str>,
+}
+
+impl<'a> File<'a> {
+    fn read(data: &'a [u8]) -> Result<File<'a>, Error> {
+        if data.len() > MAX_MANIFEST_BYTES {
+            return Err(Error::TooLarge { size: data.len(), limit: MAX_MANIFEST_BYTES });
+        }
+        let line_at = |offset: usize| 1 + data[..offset.min(data.len())].iter().filter(|b| **b == b'\n').count();
+        let text = std::str::from_utf8(data).map_err(|e| Error::Toml { line: line_at(e.valid_up_to()), msg: "invalid UTF-8".into() })?;
+        let doc = Document::parse(text).map_err(|e| {
+            let at = e.span().unwrap_or(text.len()..text.len());
+            let named = if e.message() == "duplicate key" { text.get(at.clone()).map(|key| format!(" {key}")) } else { None };
+            Error::Toml { line: line_at(at.start), msg: format!("{}{}", e.message(), named.unwrap_or_default()) }
+        })?;
+        Ok(File { text, doc })
+    }
+
+    fn item(&self, name: &str) -> Option<&Item> {
+        self.doc.as_table().get(name)
+    }
+
+    fn dependencies(&self) -> Option<&dyn TableLike> {
+        self.item(DEPENDENCIES).and_then(Item::as_table_like)
+    }
+
+    /// The line of the field at `path`, when the file has it.
+    fn line(&self, path: &str) -> Option<usize> {
+        let key = match path.split_once('.') {
+            None => self.doc.as_table().key(path),
+            Some((_, name)) => self.dependencies().and_then(|t| t.key(name)),
+        }?;
+        Some(1 + self.text[..key_span(key).start].matches('\n').count())
+    }
+
+    /// `e` with the line of the field it names.
+    fn locate(&self, e: Error) -> Error {
+        match e {
+            Error::Field(f) => Error::Field(FieldError { line: self.line(&f.path), ..f }),
+            e => e,
+        }
+    }
+
+    fn error(&self, path: &str, msg: impl Into<String>) -> Error {
+        self.locate(field_error(path, msg))
+    }
+
+    /// The manifest the file declares: every field known, of its type and, when the manifest
+    /// needs it, present. The values are still to be checked.
+    fn manifest(&self) -> Result<Manifest, Error> {
+        if let Some((name, _)) = self.doc.as_table().iter().find(|(name, _)| !FIELDS.contains(name)) {
+            return Err(self.error(name, "is not a known field"));
+        }
+        let string = |path: &str, item: &Item| match item.as_str() {
+            Some(s) => Ok(s.to_string()),
+            None => Err(self.error(path, format!("must be a string, not {}", item.type_name()))),
+        };
+        let optional = |name: &str| self.item(name).map(|item| string(name, item)).transpose();
+        let required = |name: &str| optional(name)?.ok_or_else(|| self.error(name, "is required"));
+        let schema = self.item("schema").ok_or_else(|| self.error("schema", "is required"))?;
+        match schema.as_integer() {
+            Some(1) => {}
+            Some(n) => return Err(self.error("schema", format!("must be 1, not {n}"))),
+            None => return Err(self.error("schema", format!("must be an integer, not {}", schema.type_name()))),
+        }
+        let mut dependencies = BTreeMap::new();
+        if let Some(item) = self.item(DEPENDENCIES) {
+            let table = item.as_table_like().ok_or_else(|| self.error(DEPENDENCIES, format!("must be a table, not {}", item.type_name())))?;
+            for (name, version) in table.iter() {
+                dependencies.insert(name.to_string(), string(&join(DEPENDENCIES, name), version)?);
+            }
+        }
+        Ok(Manifest {
+            name: required("name")?,
+            kind: required("kind")?,
+            version: required("version")?,
+            sdk: required("sdk")?,
+            description: optional("description")?,
+            homepage: optional("homepage")?,
+            license: optional("license")?,
+            dependencies,
+        })
+    }
+
+    // --- Edits --------------------------------------------------------------------------
+
+    /// The dependencies' keys and values by place, in the file's order.
+    fn entries(&self) -> Vec<(String, Range<usize>, Range<usize>)> {
+        let Some(table) = self.dependencies() else { return vec![] };
+        let mut out: Vec<_> = table
+            .iter()
+            .map(|(name, item)| {
+                let key = table.key(name).expect("an entry has its key");
+                (name.to_string(), key_span(key), item.span().expect("a parsed value has its place"))
+            })
+            .collect();
+        out.sort_by_key(|(_, key, _)| key.start);
+        out
+    }
+
+    /// Where the line that holds `at` starts.
+    fn line_start(&self, at: usize) -> usize {
+        self.text[..at].rfind('\n').map_or(0, |i| i + 1)
+    }
+
+    /// Where the line that holds `at` ends, past its newline.
+    fn line_end(&self, at: usize) -> usize {
+        self.text[at..].find('\n').map_or(self.text.len(), |i| at + i + 1)
+    }
+
+    /// The file's line ending: its first line's.
+    fn newline(&self) -> &'static str {
+        match self.text.split_once('\n') {
+            Some((first, _)) if first.ends_with('\r') => "\r\n",
+            _ => "\n",
+        }
+    }
+
+    /// The text with `insert` in place of `at`.
+    fn spliced(&self, at: Range<usize>, insert: &str) -> String {
+        format!("{}{insert}{}", &self.text[..at.start], &self.text[at.end..])
+    }
+
+    /// The place of the comma that follows `from` in an inline table, past any comment.
+    fn comma(&self, from: usize) -> Option<usize> {
+        let mut comment = false;
+        for (i, c) in self.text[from..].char_indices() {
+            match c {
+                '\n' => comment = false,
+                _ if comment => {}
+                '#' => comment = true,
+                ',' => return Some(from + i),
+                c if c.is_whitespace() => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether the dependencies are an inline table, `dependencies = { ... }`.
+    fn inline(&self) -> bool {
+        self.item(DEPENDENCIES).is_some_and(Item::is_inline_table)
+    }
+
+    /// The text with the dependency `name` at `version`: its value replaced, or an entry added
+    /// after the one whose name comes before it.
+    fn with_dependency(&self, name: &str, version: &str) -> String {
+        let entries = self.entries();
+        if let Some((_, _, value)) = entries.iter().find(|(n, ..)| n == name) {
+            return self.spliced(value.clone(), &quoted(version));
+        }
+        let entry = format!("{name} = {}", quoted(version));
+        let newline = self.newline();
+        let before = entries.iter().filter(|(n, ..)| n.as_str() < name).max_by(|a, b| a.0.cmp(&b.0));
+        let Some(item) = self.item(DEPENDENCIES) else {
+            let end = if self.text.is_empty() || self.text.ends_with('\n') { "" } else { newline };
+            return format!("{}{end}{newline}[{DEPENDENCIES}]{newline}{entry}{newline}", self.text);
+        };
+        if self.inline() {
+            if let Some((_, _, value)) = before {
+                return self.spliced(value.end..value.end, &format!(", {entry}"));
+            }
+            if let Some((_, key, _)) = entries.first() {
+                return self.spliced(key.start..key.start, &format!("{entry}, "));
+            }
+            let open = item.span().expect("a parsed value has its place").start + 1;
+            let close = if self.text[open..].starts_with('}') { " " } else { "" };
+            return self.spliced(open..open, &format!(" {entry}{close}"));
+        }
+        // An entry on a line of its own, laid out as the entry it follows: its indent, and
+        // `dependencies.` where the entries are dotted keys.
+        let dotted = item.as_table().is_some_and(|t| t.is_dotted());
+        let (after, lead) = match before.or(if dotted { entries.first() } else { None }) {
+            Some((_, key, value)) => (value.end, &self.text[self.line_start(key.start)..key.start]),
+            None => {
+                let header = key_span(self.doc.as_table().key(DEPENDENCIES).expect("the table has its key"));
+                let lead = entries.first().map_or("", |(_, key, _)| &self.text[self.line_start(key.start)..key.start]);
+                (header.end, lead)
+            }
+        };
+        let at = self.line_end(after);
+        let start = if self.text[..at].ends_with('\n') { "" } else { newline };
+        self.spliced(at..at, &format!("{start}{lead}{entry}{newline}"))
+    }
+
+    /// The text without the dependency `name`, which it has: its line, or its entry of an inline
+    /// table with one comma. Comments on other lines stay.
+    fn without_dependency(&self, name: &str) -> String {
+        let entries = self.entries();
+        let i = entries.iter().position(|(n, ..)| n == name).expect("the dependency to remove is there");
+        let (_, key, value) = &entries[i];
+        if !self.inline() {
+            return self.spliced(self.line_start(key.start)..self.line_end(value.end), "");
+        }
+        let blanks = |from: usize| from + self.text[from..].bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
+        if let Some(comma) = self.comma(value.end) {
+            let kept = &self.text[value.end..comma];
+            return self.spliced(key.start..blanks(comma + 1), kept);
+        }
+        let mut text = self.spliced(key.start..blanks(value.end), "");
+        if i > 0 {
+            let comma = self.comma(entries[i - 1].2.end).expect("a comma parts two entries");
+            text.remove(comma);
+        }
+        text
+    }
+}

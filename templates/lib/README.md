@@ -2,13 +2,13 @@
 
 A Rattle library, made with `rack init {{name}} --kind lib` for RattleRack SDK {{sdk}}.
 
-- `rack.json` declares the project: its name, version, SDK and direct dependencies. Edit it with
+- `rack.toml` declares the project: its name, version, SDK and direct dependencies. Edit it with
   `rack add`, `rack remove`, `rack update` and `rack sdk use`.
 - `rack lock` resolves the dependencies and writes `rack.lock`. Commit both files.
-- `MODULE.bazel` and `BUILD.bazel` are generated from `rack.json`: do not edit them.
+- `MODULE.bazel` and `BUILD.bazel` are generated from `rack.toml`: do not edit them.
 - `src/lib.rt` is the library, `specs/` what its contracts say, and `proofs/` how they are proved.
-- `package.json` is the author's metadata that publishing needs: replace its description and
-  homepage with your own. `LICENSE` must match its licence. A library is published under a name
+- Publishing needs the `description`, `homepage` and `license` in `rack.toml`: replace the first two
+  with your own. `LICENSE` must be the text of its licence. A library is published under a name
   that starts with `rt_`.
 
 ```sh

@@ -123,7 +123,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool) -> Result<()> {
     for pkg in &l.packages {
         let key = rack_registry::key(&pkg.name, &pkg.version);
         let Some(r) = d.releases.get(&key) else {
-            return Err(Error::new(Code::StaleLock, format!("rack.lock pins {key}, which rack.json's graph does not reach: run `rack lock`")));
+            return Err(Error::new(Code::StaleLock, format!("rack.lock pins {key}, which rack.toml's graph does not reach: run `rack lock`")));
         };
         if r.dependencies != pkg.dependencies {
             return Err(Error::new(Code::Integrity, format!("rack.lock gives {key} dependencies its signed record does not")));
@@ -392,7 +392,7 @@ pub struct DepsResult {
     pub packages: Vec<DepsEntry>,
 }
 
-/// One locked package: direct when rack.json names it, transitive otherwise.
+/// One locked package: direct when rack.toml names it, transitive otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsEntry {
     pub name: String,

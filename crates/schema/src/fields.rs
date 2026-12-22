@@ -9,15 +9,19 @@ use crate::time::{Time, parse_time};
 use crate::Error;
 
 /// A document field that is missing, unknown or invalid, named by its path (for example
-/// `packages[3].archive.sha256`).
+/// `packages[3].archive.sha256`), and in a manifest by its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
     pub path: String,
     pub msg: String,
+    pub line: Option<usize>,
 }
 
 impl fmt::Display for FieldError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(line) = self.line {
+            write!(f, "line {line}: ")?;
+        }
         if self.path.is_empty() { f.write_str(&self.msg) } else { write!(f, "{}: {}", self.path, self.msg) }
     }
 }
@@ -25,7 +29,7 @@ impl fmt::Display for FieldError {
 impl std::error::Error for FieldError {}
 
 pub(crate) fn field_error(path: &str, msg: impl Into<String>) -> Error {
-    Error::Field(FieldError { path: path.to_string(), msg: msg.into() })
+    Error::Field(FieldError { path: path.to_string(), msg: msg.into(), line: None })
 }
 
 pub(crate) fn join(path: &str, name: &str) -> String {
@@ -81,11 +85,13 @@ pub(crate) fn as_string(v: &Value, path: &str, check: Check) -> Result<String, E
     Ok(s.clone())
 }
 
-pub(crate) fn as_string_map(v: &Value, path: &str, max: usize, check_name: Check, check_value: Check) -> Result<BTreeMap<String, String>, Error> {
+pub(crate) fn as_string_map(v: &Value, path: &str, max: Option<usize>, check_name: Check, check_value: Check) -> Result<BTreeMap<String, String>, Error> {
     let Value::Object(members) = v else {
         return Err(field_error(path, format!("must be an object, not {}", v.kind())));
     };
-    if members.len() > max {
+    if let Some(max) = max
+        && members.len() > max
+    {
         return Err(field_error(path, format!("has {} entries, more than {max}", members.len())));
     }
     let mut out = BTreeMap::new();
@@ -153,8 +159,9 @@ impl<'a> Object<'a> {
         Ok((elements, path))
     }
 
-    /// Reads an object whose names and values are all strings, each checked.
-    pub fn string_map(&mut self, name: &str, max: usize, check_name: Check, check_value: Check) -> Result<BTreeMap<String, String>, Error> {
+    /// Reads an object whose names and values are all strings, each checked, of at most `max`
+    /// entries when it is given.
+    pub fn string_map(&mut self, name: &str, max: Option<usize>, check_name: Check, check_value: Check) -> Result<BTreeMap<String, String>, Error> {
         let (v, path) = self.field(name)?;
         as_string_map(v, &path, max, check_name, check_value)
     }

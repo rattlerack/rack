@@ -2,10 +2,10 @@
 
 A Rattle program, made with `rack init {{name}} --kind bin` for RattleRack SDK {{sdk}}.
 
-- `rack.json` declares the project: its name, version, SDK and direct dependencies. Edit it with
+- `rack.toml` declares the project: its name, version, SDK and direct dependencies. Edit it with
   `rack add`, `rack remove`, `rack update` and `rack sdk use`.
 - `rack lock` resolves the dependencies and writes `rack.lock`. Commit both files.
-- `MODULE.bazel` and `BUILD.bazel` are generated from `rack.json`: do not edit them.
+- `MODULE.bazel` and `BUILD.bazel` are generated from `rack.toml`: do not edit them.
 - `src/main.rt` is the program, `specs/` what its contracts say, and `proofs/` how they are proved.
 
 ```sh

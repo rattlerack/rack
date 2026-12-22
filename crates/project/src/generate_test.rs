@@ -1,6 +1,5 @@
 //! rack's tests of the generated files and the manifest.
 
-use std::collections::BTreeMap;
 use std::fs;
 
 use rack_failure::Code;
@@ -30,13 +29,9 @@ pub(crate) fn test_sdk() -> SdkManifest {
 }
 
 pub(crate) fn manifest(name: &str, kind: &str, version: &str, sdk: &str, deps: &[(&str, &str)]) -> Manifest {
-    Manifest {
-        name: name.into(),
-        kind: kind.into(),
-        version: version.into(),
-        sdk: sdk.into(),
-        dependencies: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<BTreeMap<_, _>>(),
-    }
+    let mut m = Manifest::new(name, kind, version, sdk);
+    m.dependencies = deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    m
 }
 
 pub(crate) fn demo() -> Manifest {
@@ -153,41 +148,43 @@ fn classify_generated_states() {
     }
 }
 
-// The manifest is written canonically, and hashed canonically whatever spacing its file has.
+// manifestSha256 is of the manifest's content: its file's layout and comments do not change it,
+// and every field does.
 #[test]
-fn manifest_encoding_and_hash() {
-    let data = encode_manifest(&demo()).unwrap();
+fn manifest_hash_is_of_the_content() {
     let want = r#"{"dependencies":{"rt_hex":"1.1.0","rt_packet":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0","version":"0.1.0"}"#;
-    assert_eq!(String::from_utf8(data).unwrap(), want);
     let dir = temp_dir("manifest");
-    let pretty = "{\n  \"schema\": 1,\n  \"name\": \"demo\",\n  \"kind\": \"bin\",\n  \"version\": \"0.1.0\",\n  \"sdk\": \"0.1.0\",\n  \"dependencies\": {\"rt_packet\": \"1.0.0\", \"rt_hex\": \"1.1.0\"}\n}\n";
-    fs::write(dir.join(MANIFEST_FILE), pretty).unwrap();
-    let m = read_manifest(&dir).unwrap();
-    assert_eq!(manifest_sha256(&m).unwrap(), sha256(want.as_bytes()), "manifestSha256 depends on the file's spacing");
+    for text in [
+        demo().text(),
+        "# mine\nsdk = '0.1.0'\nversion = \"0.1.0\" # mine\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n[dependencies]\nrt_packet = \"1.0.0\"\n\nrt_hex = \"1.1.0\"\n".to_string(),
+    ] {
+        fs::write(dir.join(MANIFEST_FILE), text).unwrap();
+        assert_eq!(manifest_sha256(&read_manifest(&dir).unwrap()).unwrap(), sha256(want.as_bytes()));
+    }
+    let mut described = demo();
+    described.description = Some("Frames".into());
+    assert_ne!(manifest_sha256(&described).unwrap(), sha256(want.as_bytes()));
     remove_tree(&dir).unwrap();
 }
 
 #[test]
 fn read_manifest_rejects() {
-    let too_large = format!("{{\"schema\":1,{}}}", " ".repeat(rack_schema::MAX_MANIFEST_BYTES));
+    let with = |old: &str, new: &str| demo().text().replacen(old, new, 1);
     let cases = [
-        ("unknown field", r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{},"registry":"x"}"#),
-        ("duplicate key", r#"{"schema":1,"name":"demo","name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#),
-        ("duplicate dep", r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{"rt_a":"1.0.0","rt_a":"1.0.1"}}"#),
-        ("invalid dep", r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{"rt_a":"^1.0"}}"#),
-        ("missing field", r#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","dependencies":{}}"#),
-        ("schema 2", r#"{"schema":2,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#),
-        ("self dependent", r#"{"schema":1,"name":"rt_a","kind":"lib","version":"0.1.0","sdk":"0.1.0","dependencies":{"rt_a":"1.0.0"}}"#),
-        ("too large", too_large.as_str()),
+        ("unknown field", with("kind", "registry = \"x\"\nkind"), "line 3: registry: "),
+        ("duplicate key", with("kind", "name = \"demo\"\nkind"), "line 3: duplicate key name"),
+        ("invalid dependency", with("\"1.1.0\"", "\"^1.0\""), "line 8: dependencies.rt_hex: "),
+        ("missing field", with("sdk = \"0.1.0\"\n", ""), "sdk: is required"),
+        ("too large", " ".repeat(rack_schema::MAX_MANIFEST_BYTES + 1), "more than 65536"),
     ];
-    for (name, body) in cases {
+    for (name, body, mention) in cases {
         let dir = temp_dir("reject");
         fs::write(dir.join(MANIFEST_FILE), body).unwrap();
         let err = read_manifest(&dir).expect_err(name);
-        assert_eq!(err.code, Code::InvalidManifest, "{name}: {err}");
+        assert!(err.code == Code::InvalidManifest && err.to_string().contains(mention), "{name}: {err}");
         remove_tree(&dir).unwrap();
     }
     let dir = temp_dir("none");
-    assert_eq!(read_manifest(&dir).unwrap_err().code, Code::InvalidArgument, "no rack.json");
+    assert_eq!(read_manifest(&dir).unwrap_err().code, Code::InvalidArgument, "no rack.toml");
     remove_tree(&dir).unwrap();
 }

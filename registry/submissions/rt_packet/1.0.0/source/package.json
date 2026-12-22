@@ -1,1 +1,0 @@
-{"schema":1,"description":"Frames for byte payloads: lowercase hex, ':' and an eight-digit CRC-32, proved to round-trip and to refuse any other checksum","homepage":"https://github.com/rattlerack/rack/tree/main/registry/seeds/rt_packet","license":"Apache-2.0"}

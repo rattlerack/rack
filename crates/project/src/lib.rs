@@ -1,6 +1,6 @@
 //! rack's projects and on-disk transactions (specification sections 7.5, 7.6, 8.2 and 8.3, and
 //! S04): OS advisory locks that serialize installs and updates, atomic replacement of files,
-//! private state directories; a project's rack.json and rack.lock, its generated MODULE.bazel
+//! private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel
 //! and BUILD.bazel with their seals, the decisions whether its lock is fresh and what rack lock
 //! does with its generated files, rack init, and the project's transactions.
 //!
@@ -31,7 +31,7 @@ pub use generate::{
     test_target,
 };
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, init, rename_no_replace};
-pub use manifest::{LOCK_FILE, MANIFEST_FILE, encode_lock, encode_manifest, manifest_sha256, read_bounded, read_lock, read_manifest, sha256};
+pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use txn::{DEFAULT_PROJECT_WAIT, OUT_DIR, Project, REPORTS_DIR, STATE_DIR, TRANSACTED};
 
 /// The start of the name of every temporary file or directory rack makes. Whatever carries it

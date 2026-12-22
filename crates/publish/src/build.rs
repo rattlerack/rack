@@ -46,7 +46,7 @@ pub struct CheckResult {
 pub type Checker<'a> = &'a dyn Fn(&CheckRequest) -> Result<CheckResult>;
 
 /// Writes a candidate's package as a project in `dir`, selecting the SDK it is checked against:
-/// for another SDK than its own, rack.json and MODULE.bazel are written for that SDK, as a
+/// for another SDK than its own, rack.toml and MODULE.bazel are written for that SDK, as a
 /// consumer's registry module is.
 fn stage(c: &Candidate, dir: &Path) -> Result<()> {
     for f in &c.package.tree.files {
@@ -60,7 +60,7 @@ fn stage(c: &Candidate, dir: &Path) -> Result<()> {
     }
     let mut m = c.package.manifest.clone();
     m.sdk = c.sdk.id.clone();
-    let manifest = rack_project::encode_manifest(&m)?;
+    let manifest = rack_project::edit_manifest(c.package.tree.get(MANIFEST_FILE).unwrap_or_default(), &m)?;
     let module = rack_project::generate_module(&m, &c.sdk)?;
     for (name, data) in [(MANIFEST_FILE, manifest), (MODULE_FILE, module)] {
         fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {name}")))?;

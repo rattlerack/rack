@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{self as schema, AuthorMetadata, Envelope, Manifest, Mode, Payload, SdkRecord, Submission, Time, Value};
+use rack_schema::{self as schema, Envelope, Manifest, Payload, SdkRecord, Submission, Time, Value};
 use rack_trust::*;
 
 fn testdata(path: &str) -> PathBuf {
@@ -193,9 +193,9 @@ fn rewritten_rehearsal_snapshot_is_refused_for_its_signature() {
 
 // --- Documents --------------------------------------------------------------------------
 
-// The three submissions: each is canonical JSON that rack writes back byte
-// for byte, its manifest digest and every source file digest are those of the copied source,
-// and its author metadata is the source's package.json.
+// The seeds' submissions: each is canonical JSON that rack writes back byte for byte, its manifest
+// digest and every source file digest are those of its source, and its author metadata is the
+// source's rack.toml's.
 #[test]
 fn submissions_are_reproduced() {
     for name in ["rt_crc32", "rt_hex", "rt_packet"] {
@@ -203,43 +203,19 @@ fn submissions_are_reproduced() {
         let doc = read(&format!("{dir}/submission.json"));
         let s = Submission::parse(&doc).unwrap();
         assert_eq!(canon(&s.value()), doc, "{name}: the submission written back");
-        let manifest = read(&format!("{dir}/source/rack.json"));
-        assert_eq!(s.manifest_sha256, sha256_hex(&manifest), "{name}: the manifest's digest");
-        let m = Manifest::parse(&manifest).unwrap();
-        assert_eq!(canon(&m.value()), manifest, "{name}: the manifest written back");
+        let m = Manifest::parse(&read(&format!("{dir}/source/rack.toml"))).unwrap();
+        assert_eq!(s.manifest_sha256, sha256_hex(&canon(&m.value())), "{name}: the manifest's digest");
         assert_eq!((m.name.as_str(), m.version.as_str()), (s.name.as_str(), s.version.as_str()));
         for (path, digest) in &s.source_file_hashes {
             assert_eq!(&sha256_hex(&read(&format!("{dir}/source/{path}"))), digest, "{name}: {path}");
         }
-        let metadata = read(&format!("{dir}/source/package.json"));
-        assert_eq!(AuthorMetadata::parse(&metadata).unwrap(), s.author_metadata, "{name}: the author metadata");
-        assert_eq!(canon(&s.author_metadata.value()), schema::canonical_bytes(&metadata, Mode::Strict, 0).unwrap());
+        assert_eq!(m.author_metadata().unwrap(), s.author_metadata, "{name}: the author metadata");
     }
 }
 
-// The seeds' and the demo's manifests, the seeds' and the template's author metadata, and the
-// release builds' SDK records: each parses, and its canonical form is the one rack writes.
+// The release builds' SDK records: each parses, and its canonical form is the one rack writes.
 #[test]
-fn documents_parse_and_write_back() {
-    for path in [
-        "../examples/demo/rack.json",
-        "../registry/seeds/rt_crc32/rack.json",
-        "../registry/seeds/rt_hex/rack.json",
-        "../registry/seeds/rt_packet/rack.json",
-    ] {
-        let doc = read(path);
-        assert_eq!(canon(&Manifest::parse(&doc).unwrap().value()), doc, "{path}");
-    }
-    for path in [
-        "../registry/seeds/rt_crc32/package.json",
-        "../registry/seeds/rt_hex/package.json",
-        "../registry/seeds/rt_packet/package.json",
-        "../templates/lib/package.json",
-    ] {
-        let doc = read(path);
-        let written = canon(&AuthorMetadata::parse(&doc).unwrap().value());
-        assert_eq!(written, schema::canonical_bytes(&doc, Mode::Strict, 0).unwrap(), "{path}");
-    }
+fn sdk_records_parse_and_write_back() {
     for path in ["documents/sdk-0.1.0-record.json", "release/sdk-0.1.0-record.json"] {
         let record = read(path);
         assert_eq!(canon(&SdkRecord::parse(&record).unwrap().value()), strip_newline(&record), "{path}");

@@ -15,7 +15,7 @@ pub struct Library {
     pub deps: BTreeMap<String, String>,
     /// src/lib.rt.
     pub source: String,
-    /// The SDKs its record says it was checked with; the first is the one its rack.json
+    /// The SDKs its record says it was checked with; the first is the one its rack.toml
     /// selects.
     pub sdks: Vec<String>,
     /// Its record's state and reason.
@@ -73,18 +73,19 @@ impl Library {
     }
 
     /// The library's package files, as rack package prepare lays them out: its manifest, the
-    /// generated MODULE.bazel and BUILD.bazel, its source, proofs, metadata and licence.
+    /// generated MODULE.bazel and BUILD.bazel, its source, proofs and licence.
     pub fn files(&self) -> rack_failure::Result<BTreeMap<String, Entry>> {
-        let m = Manifest { name: self.name.clone(), kind: "lib".into(), version: self.version.clone(), sdk: self.sdks[0].clone(), dependencies: self.deps.clone() };
-        let manifest = rack_project::encode_manifest(&m)?;
+        let mut m = Manifest::new(&self.name, "lib", &self.version, &self.sdks[0]);
+        m.description = Some("A fixture library".into());
+        m.homepage = Some(format!("https://example.test/{}", self.name));
+        m.license = Some("Apache-2.0".into());
+        m.dependencies = self.deps.clone();
         let module = rack_project::generate_module(&m, &generation_sdk(&self.sdks[0]))?;
         let build = rack_project::generate_build(&m)?;
-        let metadata = format!(r#"{{"description":"A fixture library","homepage":"https://example.test/{}","license":"Apache-2.0","schema":1}}"#, self.name);
         Ok([
-            (rack_project::MANIFEST_FILE, Entry::file(manifest)),
+            (rack_project::MANIFEST_FILE, Entry::file(m.text())),
             (rack_project::MODULE_FILE, Entry::file(module)),
             (rack_project::BUILD_FILE, Entry::file(build)),
-            ("package.json", Entry::file(metadata)),
             ("LICENSE", Entry::file(APACHE_2)),
             ("src/lib.rt", Entry::file(self.source.clone())),
             ("proofs/Lib.antt", Entry::file(PROOF)),

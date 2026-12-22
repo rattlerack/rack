@@ -8,7 +8,7 @@ use rack_project::MANIFEST_FILE;
 use rack_schema::{Archive, Change, PackageRecord, Review, SdkManifest, Status, Submission, Time};
 
 use crate::archive::{archive_name, file_hashes, pack};
-use crate::policy::{Package, check_package, policy_error, METADATA_FILE, RULE_MANIFEST, RULE_MUTATION, RULE_REVIEW, RULE_SDK};
+use crate::policy::{Package, check_package, policy_error, RULE_MANIFEST, RULE_MUTATION, RULE_REVIEW, RULE_SDK};
 use crate::state::State;
 use crate::tree::{Git, clean_path};
 
@@ -132,7 +132,7 @@ impl State {
 /// submission.json describes exactly the reviewed source and the archive rebuilt from it, and
 /// that the ledger lets the submitter publish this version checked against the target SDK. It
 /// reads only the reviewed commit, never the working tree. The target is the SDK of the
-/// package's rack.json for a new version (an empty `target`); another one adds that SDK to a
+/// package's rack.toml for a new version (an empty `target`); another one adds that SDK to a
 /// published version. Each SDK must be installed and be the ledger's.
 pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) -> Result<Candidate> {
     let g = Git { dir: s.repo.clone() };
@@ -153,7 +153,7 @@ pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) ->
     let pkg = check_package(&tree, &own)?;
     let m = &pkg.manifest;
     if m.name != sub.name || m.version != sub.version {
-        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.json is {}@{}, but the submission is {}@{}", m.name, m.version, sub.name, sub.version)));
+        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.toml is {}@{}, but the submission is {}@{}", m.name, m.version, sub.name, sub.version)));
     }
     check_submission(&pkg, &sub)?;
     let archive = pack(&m.name, &m.version, &tree)?;
@@ -220,10 +220,10 @@ fn check_submission(pkg: &Package, sub: &Submission) -> Result<()> {
         }
     }
     if rack_project::manifest_sha256(&pkg.manifest)? != sub.manifest_sha256 {
-        return Err(policy_error(RULE_MUTATION, MANIFEST_FILE, "rack.json is not the manifest the author prepared"));
+        return Err(policy_error(RULE_MUTATION, MANIFEST_FILE, "rack.toml is not the manifest the author prepared"));
     }
     if sub.author_metadata != pkg.metadata {
-        return Err(policy_error(RULE_MUTATION, METADATA_FILE, "package.json is not the metadata the author prepared"));
+        return Err(policy_error(RULE_MUTATION, SUBMISSION_FILE, "submission.json's authorMetadata is not rack.toml's"));
     }
     Ok(())
 }

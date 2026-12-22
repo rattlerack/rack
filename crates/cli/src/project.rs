@@ -142,11 +142,11 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
     };
     let outcome: Result<(J, String)> = match name {
         "add" => rack_workflow::add(&e, &dir, &cl.args[0]).map(|r| {
-            let text = format!("rack.json requires {}@{} or later{}\n", r.name, r.minimum, stale_note(r.lock_stale));
+            let text = format!("rack.toml requires {}@{} or later{}\n", r.name, r.minimum, stale_note(r.lock_stale));
             (J::obj([("name", J::str(&r.name)), ("minimum", J::str(&r.minimum)), ("lockStale", J::Bool(r.lock_stale))]), text)
         }),
         "remove" => rack_workflow::remove(&e, &dir, &cl.args[0]).map(|r| {
-            let text = if r.removed { format!("removed {} from rack.json{}\n", r.name, stale_note(r.lock_stale)) } else { format!("{} is not a dependency of rack.json\n", r.name) };
+            let text = if r.removed { format!("removed {} from rack.toml{}\n", r.name, stale_note(r.lock_stale)) } else { format!("{} is not a dependency of rack.toml\n", r.name) };
             (J::obj([("name", J::str(&r.name)), ("removed", J::Bool(r.removed)), ("lockStale", J::Bool(r.lock_stale))]), text)
         }),
         "update" | "lock" => {

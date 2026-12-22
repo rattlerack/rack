@@ -18,8 +18,8 @@ Commands:
   sdk default ID     make installed SDK ID the default for new projects
   sdk remove ID      remove installed SDK ID
   sdk use ID         select installed SDK ID for the project here
-  add NAME@MINIMUM   add a direct dependency to rack.json
-  remove NAME        remove a direct dependency from rack.json
+  add NAME@MINIMUM   add a direct dependency to rack.toml
+  remove NAME        remove a direct dependency from rack.toml
   update NAME@MINIMUM
                      change a direct dependency's minimum and lock
   lock [--regenerate]

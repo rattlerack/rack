@@ -116,69 +116,10 @@ fn set(v: &mut Value, name: &str, to: Value) {
     }
 }
 
-fn remove(v: &mut Value, name: &str) {
-    let ms = members(v);
-    let i = ms.iter().position(|m| m.name == name).unwrap_or_else(|| panic!("no member {name}"));
-    ms.remove(i);
-}
-
 fn want_field_error<T: std::fmt::Debug>(name: &str, got: Result<T, Error>, path: &str) {
     match got {
         Err(Error::Field(fe)) => assert_eq!(fe.path, path, "{name}: error at {:?} ({fe}), want {path:?}", fe.path),
         other => panic!("{name}: got {other:?}, want a field error at {path:?}"),
-    }
-}
-
-const MANIFEST: &[u8] = br#"{"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{"rt_packet":"1.0.0"}}"#;
-
-#[test]
-fn manifest_valid_and_round_trips() {
-    let m = Manifest::parse(MANIFEST).unwrap();
-    assert_eq!((m.name.as_str(), m.kind.as_str(), m.dependencies["rt_packet"].as_str()), ("demo", "bin", "1.0.0"));
-    assert_eq!(canon(&m.value()), canonical_bytes(MANIFEST, Mode::Strict, 0).unwrap());
-}
-
-#[test]
-fn manifest_rejects() {
-    let cases: Vec<(&str, Box<dyn FnOnce(&mut Value)>, &str)> = vec![
-        ("unknown field", Box::new(|v| set(v, "registry", Value::str("x"))), "registry"),
-        ("missing field", Box::new(|v| remove(v, "sdk")), "sdk"),
-        ("schema 2", Box::new(|v| set(v, "schema", Value::int(2))), "schema"),
-        ("reserved name", Box::new(|v| set(v, "name", Value::str("rattle"))), "name"),
-        ("bad name", Box::new(|v| set(v, "name", Value::str("Demo"))), "name"),
-        ("name is a dependency", Box::new(|v| set(v, "name", Value::str("rt_packet"))), "name"),
-        ("bad kind", Box::new(|v| set(v, "kind", Value::str("app"))), "kind"),
-        ("leading zero version", Box::new(|v| set(v, "version", Value::str("01.0.0"))), "version"),
-        ("prerelease version", Box::new(|v| set(v, "version", Value::str("1.0.0-rc1"))), "version"),
-        ("dependency outside rt_", Box::new(|v| set(v, "dependencies", string_map(&map(&[("hex", "1.0.0")])))), "dependencies.hex"),
-        ("dependency version", Box::new(|v| set(v, "dependencies", string_map(&map(&[("rt_hex", "1.0")])))), "dependencies.rt_hex"),
-        ("dependency as number", Box::new(|v| set(v, "dependencies", Value::obj(vec![m("rt_hex", Value::int(1))]))), "dependencies.rt_hex"),
-    ];
-    for (name, f, path) in cases {
-        want_field_error(name, Manifest::parse(&edit(MANIFEST, f)), path);
-    }
-    let many: BTreeMap<String, String> = (0..=MAX_DIRECT_DEPS).map(|i| (format!("rt_d{}", "x".repeat(i)), "1.0.0".to_string())).collect();
-    want_field_error("33 dependencies", Manifest::parse(&edit(MANIFEST, |v| set(v, "dependencies", string_map(&many)))), "dependencies");
-
-    for (name, raw) in [
-        ("duplicate key", r#"{"schema":1,"schema":1,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#),
-        ("float schema", r#"{"schema":1.0,"name":"demo","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#),
-        ("not an object", "[]"),
-    ] {
-        assert!(Manifest::parse(raw.as_bytes()).is_err(), "{name}: parsed");
-    }
-    assert!(matches!(Manifest::parse(" ".repeat(MAX_MANIFEST_BYTES + 1).as_bytes()), Err(Error::TooLarge { .. })), "oversize manifest");
-}
-
-// The manifest fuzz target's seeds: a manifest either fails or writes back as one that parses to the same
-// canonical bytes.
-#[test]
-fn manifest_seeds_round_trip() {
-    for seed in [MANIFEST, br#"{"schema":1,"name":"rattle","kind":"lib","version":"1.0.0","sdk":"0.1.0","dependencies":{}}"#] {
-        let Ok(m) = Manifest::parse(seed) else { continue };
-        let out = canon(&m.value());
-        let again = Manifest::parse(&out).expect("a written manifest parses");
-        assert_eq!(canon(&again.value()), out);
     }
 }
 
@@ -288,9 +229,8 @@ fn envelope_rejects() {
     }
 }
 
-#[test]
-fn lock_valid_and_rejects() {
-    let l = Lock {
+fn sample_lock() -> Lock {
+    Lock {
         manifest_sha256: DIGEST_A.into(),
         registry_id: REGISTRY.into(),
         catalog_sequence: 7,
@@ -305,8 +245,12 @@ fn lock_valid_and_rejects() {
         upstream_inputs_sha256: DIGEST_A.into(),
         generated_module_sha256: DIGEST_A.into(),
         generated_build_sha256: DIGEST_B.into(),
-    };
-    let doc = canon(&l.value());
+    }
+}
+
+#[test]
+fn lock_valid_and_rejects() {
+    let doc = canon(&sample_lock().value());
     let got = Lock::parse(&doc).unwrap();
     assert_eq!(canon(&got.value()), doc);
     let unsorted = edit(&doc, |v| {
@@ -382,4 +326,16 @@ fn review_needs_an_independent_reviewer() {
     for (s, mt, r) in [("alice", "bob", "alice"), ("alice", "bob", "ALICE"), ("alice", "bob", "bob"), ("alice", "bob", "Bob")] {
         assert!(Review::parse(review(s, mt, r).as_bytes()).is_err(), "submitter {s}, maintainer {mt}, reviewer {r}: accepted");
     }
+}
+
+// Neither a release's record nor a locked package bounds how many dependencies it names.
+#[test]
+fn records_and_locks_name_any_number_of_dependencies() {
+    let many: BTreeMap<String, String> = (0..200).map(|i| (format!("rt_d{i}"), "1.0.0".to_string())).collect();
+    let mut p = sample_payload();
+    p.packages[0].dependencies = many.clone();
+    assert_eq!(Payload::parse(&canon(&p.value())).unwrap().packages[0].dependencies, many);
+    let mut l = sample_lock();
+    l.packages[0].dependencies = many.clone();
+    assert_eq!(Lock::parse(&canon(&l.value())).unwrap().packages[0].dependencies, many);
 }

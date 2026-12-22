@@ -212,7 +212,7 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
     let root_got = g.package_edges(ROOT_KEY);
     if root_got != root_want {
         return Err(bad(format!(
-            "the root's packages are {}, not rack.json's dependencies {}",
+            "the root's packages are {}, not rack.toml's dependencies {}",
             go_list(&root_got.iter().collect::<Vec<_>>()),
             go_list(&root_want.iter().collect::<Vec<_>>())
         )));
@@ -276,7 +276,7 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
         visit(g, k, &mut vec![ROOT_REQUESTER.to_string()], &mut state)?;
     }
     if state.len() != locked.len() {
-        return Err(bad(format!("it holds {} packages, of which {} are reachable from rack.json", locked.len(), state.len())));
+        return Err(bad(format!("it holds {} packages, of which {} are reachable from rack.toml", locked.len(), state.len())));
     }
     Ok(locked)
 }

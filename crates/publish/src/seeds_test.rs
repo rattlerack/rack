@@ -42,7 +42,7 @@ fn test_seeds_are_publishable_packages() {
         let tree = read_project(&registry().join("seeds").join(name)).unwrap();
         let pkg = check_package(&tree, &sdk_010()).unwrap_or_else(|e| panic!("{name}: {e}"));
         let m = &pkg.manifest;
-        assert!(m.name == name && m.version == "1.0.0" && m.kind == "lib" && m.dependencies == deps, "{name}: rack.json is {m:?}");
+        assert!(m.name == name && m.version == "1.0.0" && m.kind == "lib" && m.dependencies == deps, "{name}: rack.toml is {m:?}");
         assert_eq!(pkg.metadata.license, "Apache-2.0", "{name}");
         let first = pack(&m.name, &m.version, &tree).unwrap();
         let again = pack(&m.name, &m.version, &tree).unwrap();

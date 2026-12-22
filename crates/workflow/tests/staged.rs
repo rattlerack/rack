@@ -67,7 +67,7 @@ fn new_project(home: &Home, sdk: &SdkManifest, name: &str, kind: &str, deps: &BT
     let dir = rack_project::init(home.path(), name, kind, sdk).unwrap().path;
     let mut m = rack_project::read_manifest(&dir).unwrap();
     m.dependencies = deps.clone();
-    fs::write(dir.join(rack_project::MANIFEST_FILE), rack_project::encode_manifest(&m).unwrap()).unwrap();
+    fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, sdk).unwrap()).unwrap();
     fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m).unwrap()).unwrap();
     if !source.is_empty() {

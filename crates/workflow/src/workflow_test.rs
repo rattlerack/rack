@@ -118,7 +118,7 @@ fn want_code<T: std::fmt::Debug>(what: &str, res: rack_failure::Result<T>, code:
 }
 
 // T04: add validates the exact release against the signed catalog and the project's SDK, and
-// edits only rack.json; remove is idempotent.
+// edits only rack.toml; remove is idempotent.
 #[test]
 fn test_add_and_remove() {
     let f = Fixture::new();
@@ -143,12 +143,34 @@ fn test_add_and_remove() {
     ] {
         want_code(&format!("add {req}"), add(&e, &dir, req), code, mention);
     }
-    assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.len(), 2, "refused adds changed rack.json");
+    assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.len(), 2, "refused adds changed rack.toml");
 
     let res = remove(&e, &dir, "rt_base").unwrap();
     assert!(res.removed && res.lock_stale, "remove: {res:?}");
     assert!(!remove(&e, &dir, "rt_base").unwrap().removed, "remove again");
     want_code("remove nope", remove(&e, &dir, "nope"), Code::InvalidArgument, "");
+}
+
+// add, remove and sdk use change their own entry of rack.toml and leave the rest of it, the
+// author's layout and comments, as it was; so does an edit that changes nothing.
+#[test]
+fn test_edits_keep_the_authors_manifest() {
+    let f = Fixture::new();
+    let e = f.env();
+    f.manager.install(&f.cancel, "0.9.0").unwrap();
+    let dir = f.project("app", "bin");
+    let manifest = dir.join(rack_project::MANIFEST_FILE);
+    let read = || std::fs::read_to_string(&manifest).unwrap();
+    let mine = "# My program.\nname = 'app'\nschema = 1\nkind = \"bin\" # it runs\nversion = \"0.1.0\"\nsdk    = \"0.1.0\" # tested\n\n[dependencies]\n# levels\n  rt_base = \"1.0.0\" # enough\n";
+    std::fs::write(&manifest, mine).unwrap();
+    add(&e, &dir, "rt_base@1.0.0").unwrap();
+    assert_eq!(read(), mine);
+    add(&e, &dir, "rt_left@1.0.0").unwrap();
+    assert_eq!(read(), format!("{mine}  rt_left = \"1.0.0\"\n"));
+    add(&e, &dir, "rt_base@1.2.0").unwrap();
+    remove(&e, &dir, "rt_left").unwrap();
+    use_sdk(&e, &dir, "0.9.0").unwrap();
+    assert_eq!(read(), mine.replace("\"1.0.0\"", "\"1.2.0\"").replace("sdk    = \"0.1.0\"", "sdk    = \"0.9.0\""));
 }
 
 // add and the like refuse an invalid manifest, naming the field.
@@ -158,10 +180,10 @@ fn test_commands_refuse_an_invalid_manifest() {
     let e = f.env();
     let dir = f.project("app", "bin");
     let manifest = dir.join(rack_project::MANIFEST_FILE);
-    std::fs::write(&manifest, r#"{"schema":1,"name":"app","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{},"registry":"https://elsewhere"}"#).unwrap();
-    want_code("unknown field", add(&e, &dir, "rt_left@1.0.0"), Code::InvalidManifest, "registry");
-    std::fs::write(&manifest, r#"{"schema":1,"name":"app","name":"other","kind":"bin","version":"0.1.0","sdk":"0.1.0","dependencies":{}}"#).unwrap();
-    want_code("duplicate key", deps(&e, &dir), Code::InvalidManifest, "");
+    std::fs::write(&manifest, "schema = 1\nname = \"app\"\nregistry = \"https://elsewhere\"\n").unwrap();
+    want_code("unknown field", add(&e, &dir, "rt_left@1.0.0"), Code::InvalidManifest, "line 3: registry: ");
+    std::fs::write(&manifest, "schema = 1\nname = \"app\"\nname = \"other\"\n").unwrap();
+    want_code("duplicate key", deps(&e, &dir), Code::InvalidManifest, "line 3: duplicate key name");
 }
 
 #[test]
@@ -219,7 +241,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     assert_eq!(std::fs::read(&backups[0]).unwrap(), edited, "the backup is not the hand-edited file");
     assert_eq!(snapshot(), before, "a failed lock changed the project's files");
     // An update to a minimum that does not exist, or of a package that is not a dependency,
-    // leaves rack.json as it was.
+    // leaves rack.toml as it was.
     std::fs::write(&module, &original).unwrap();
     want_code("update to a missing release", lock(&e, &dir, &LockOptions { regenerate: false, update: Some("rt_left@9.0.0".into()) }), Code::Resolution, "");
     want_code(
@@ -229,7 +251,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
         "rack add",
     );
     let m = rack_project::read_manifest(&dir).unwrap();
-    assert!(m.dependencies.len() == 1 && m.dependencies["rt_left"] == "1.0.0", "a failed update changed rack.json: {:?}", m.dependencies);
+    assert!(m.dependencies.len() == 1 && m.dependencies["rt_left"] == "1.0.0", "a failed update changed rack.toml: {:?}", m.dependencies);
 }
 
 // rack says it is fetching a package only when it downloads it: a package the cache already
@@ -299,7 +321,7 @@ fn test_package_prepare_checks_before_the_build() {
     std::fs::write(&license, "All rights reserved.\n").unwrap();
     let err = package_prepare(&e, &dir, &out).unwrap_err();
     assert_eq!(err.details.get("rule").map(String::as_str), Some(rack_publish::RULE_LICENSE), "the refusal names no licence rule: {err}");
-    want_code::<()>("a licence package.json does not declare", Err(err), Code::Policy, "LICENSE");
+    want_code::<()>("a licence rack.toml does not declare", Err(err), Code::Policy, "LICENSE");
     std::fs::write(&license, original).unwrap();
 
     want_code("a package that passes every check, with no sandbox", package_prepare(&e, &dir, &out), Code::UnsupportedHost, "");
@@ -333,9 +355,9 @@ fn test_check_package_archive() {
         out
     };
     let other_manifest = |change: &dyn Fn(&mut Manifest)| {
-        let mut m = Manifest { name: "rt_left".into(), kind: "lib".into(), version: "1.0.0".into(), sdk: "0.1.0".into(), dependencies: [("rt_base".to_string(), "1.0.0".to_string())].into() };
+        let mut m = Manifest::parse(&good["rack.toml"].body).unwrap();
         change(&mut m);
-        String::from_utf8(rack_schema::canonical(&m.value()).unwrap()).unwrap()
+        m.text()
     };
     let build = String::from_utf8(good["BUILD.bazel"].body.clone()).unwrap().replacen("rattle_library", "cc_library", 1);
     let cases: Vec<(&str, BTreeMap<String, Entry>, &str, &str)> = vec![
@@ -344,11 +366,11 @@ fn test_check_package_archive() {
         ("a .bzl file", with("defs.bzl", ""), "rt_left-1.0.0", "holds defs.bzl"),
         ("a build script", with("build.sh", "#!/bin/sh"), "rt_left-1.0.0", "holds build.sh"),
         ("a binary in src", with("src/lib.o", "\x7fELF"), "rt_left-1.0.0", "holds src/lib.o"),
-        ("no rack.json", without("rack.json"), "rt_left-1.0.0", "has no rack.json"),
+        ("no rack.toml", without("rack.toml"), "rt_left-1.0.0", "has no rack.toml"),
         ("edited rules", with("BUILD.bazel", &build), "rt_left-1.0.0", "BUILD.bazel that is not what rack generates"),
-        ("another dependency", with("rack.json", &other_manifest(&|m| { m.dependencies.insert("rt_base".into(), "1.1.0".into()); })), "rt_left-1.0.0", "declares dependencies"),
-        ("a program", with("rack.json", &other_manifest(&|m| m.kind = "bin".into())), "rt_left-1.0.0", "not a library"),
-        ("an unlisted SDK", with("rack.json", &other_manifest(&|m| m.sdk = "0.9.0".into())), "rt_left-1.0.0", "SDK 0.9.0"),
+        ("another dependency", with("rack.toml", &other_manifest(&|m| { m.dependencies.insert("rt_base".into(), "1.1.0".into()); })), "rt_left-1.0.0", "declares dependencies"),
+        ("a program", with("rack.toml", &other_manifest(&|m| m.kind = "bin".into())), "rt_left-1.0.0", "not a library"),
+        ("an unlisted SDK", with("rack.toml", &other_manifest(&|m| m.sdk = "0.9.0".into())), "rt_left-1.0.0", "SDK 0.9.0"),
     ];
     for (name, entries, top, mention) in cases {
         let err = check_package_archive(open(&entries, top).as_slice(), &r, &scratch).err().unwrap_or_else(|| panic!("{name}: accepted"));
@@ -370,7 +392,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     let dir = rack_project::init(home.path(), "app", "bin", &sdk).unwrap().path;
     let mut m = rack_project::read_manifest(&dir).unwrap();
     m.dependencies = deps.clone();
-    std::fs::write(dir.join(rack_project::MANIFEST_FILE), rack_project::encode_manifest(&m).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &sdk).unwrap()).unwrap();
     std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m).unwrap()).unwrap();
     std::fs::write(dir.join("src/main.rt"), DIAMOND_APP).unwrap();
@@ -409,7 +431,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     }
     walk(&staged, &staged, &mut files);
     files.sort();
-    assert_eq!(files.join(" "), ".rack/registry/bazel_registry.json BUILD.bazel MODULE.bazel proofs/Lib.antt rack.json specs/Lib.antt src/main.rt");
+    assert_eq!(files.join(" "), ".rack/registry/bazel_registry.json BUILD.bazel MODULE.bazel proofs/Lib.antt rack.toml specs/Lib.antt src/main.rt");
     assert!(staged.join(".rack/registry/modules/rt_base/1.1.0/source.json").exists());
     rack_project::remove_tree(&staged).unwrap();
 

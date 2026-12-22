@@ -34,7 +34,7 @@ fn sdk() -> SdkManifest {
     syn.manifest
 }
 
-/// The recorded projects whose generated files are compared: each folder holds rack.json,
+/// The recorded projects whose generated files are compared: each folder holds rack.toml,
 /// MODULE.bazel and BUILD.bazel as recorded.
 const GENERATED: [&str; 6] = [
     "../examples/demo",
@@ -45,7 +45,7 @@ const GENERATED: [&str; 6] = [
     "init/rt_example",
 ];
 
-// rack writes each recorded project's rack.json and generates its MODULE.bazel and
+// rack writes each recorded project's rack.toml and generates its MODULE.bazel and
 // BUILD.bazel, seals included, byte for byte as recorded.
 #[test]
 fn generated_files_are_the_recorded_ones() {
@@ -53,7 +53,7 @@ fn generated_files_are_the_recorded_ones() {
     for rel in GENERATED {
         let dir = testdata(rel);
         let m = read_manifest(&dir).unwrap_or_else(|e| panic!("{rel}: {e}"));
-        assert_eq!(encode_manifest(&m).unwrap(), read(&dir.join(MANIFEST_FILE)), "{rel}: rack.json");
+        assert_eq!(m.text(), String::from_utf8(read(&dir.join(MANIFEST_FILE))).unwrap(), "{rel}: rack.toml");
         let module = read(&dir.join(MODULE_FILE));
         let build = read(&dir.join(BUILD_FILE));
         assert!(sealed(&module) && sealed(&build), "{rel}: the recorded files carry seals that hold");
@@ -105,8 +105,7 @@ fn copy_project(from: &Path, to: &Path) {
     }
 }
 
-/// A lock for a recorded project, its manifest and generated digests those of its own
-/// files; the demo's packages are the seed libraries it depends on.
+/// A lock for a recorded project, its generated digests those of the files in its folder; the demo's packages are the seed libraries it depends on.
 fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
     let packages = if m.dependencies.is_empty() {
         vec![]
@@ -123,7 +122,7 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
         ]
     };
     Lock {
-        manifest_sha256: sha256(&read(&dir.join(MANIFEST_FILE))),
+        manifest_sha256: manifest_sha256(m).unwrap(),
         registry_id: "0421c466-9ad0-4401-82a0-9cf238ef46a1".into(),
         catalog_sequence: 7,
         catalog_payload_sha256: "099d5aea0aa1153d1a8b118058ed80dd72d311445999d1ae8e2e73ed0c70ab2a".into(),
@@ -149,7 +148,6 @@ fn accepts_as_fresh_a_recorded_project() {
         copy_project(&from, &dir);
         let m = read_manifest(&dir).unwrap();
         let lock = recorded_lock(&from, &m);
-        assert_eq!(lock.manifest_sha256, manifest_sha256(&m).unwrap(), "{rel}: the manifest's digest is that of the recorded rack.json");
         let data = encode_lock(&lock).unwrap();
         fs::write(dir.join(LOCK_FILE), &data).unwrap();
         let p = Project::open(&dir, Duration::from_secs(5)).unwrap();

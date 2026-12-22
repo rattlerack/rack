@@ -141,11 +141,11 @@ fn check_fresh_verdicts() {
     type Prepare = fn(Lock) -> Option<Lock>;
     let cases: [(&str, Prepare, Option<Vec<u8>>, &str); 7] = [
         ("no lock", |_| None, Some(module.clone()), "no rack.lock"),
-        ("manifest changed", |mut l| { l.manifest_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "rack.json changed"),
+        ("manifest changed", |mut l| { l.manifest_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "rack.toml changed"),
         ("sdk changed", |mut l| { l.sdk_id = "0.2.0".into(); Some(l) }, Some(module.clone()), "written for SDK 0.2.0"),
         ("hand edit", Some, Some(edited), "lock --regenerate"),
-        ("outdated", Some, Some(old_module), "not what rack.json generates"),
-        ("missing", Some, None, "not what rack.json generates"),
+        ("outdated", Some, Some(old_module), "not what rack.toml generates"),
+        ("missing", Some, None, "not what rack.toml generates"),
         ("lock digests", |mut l| { l.generated_build_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "records other generated files"),
     ];
     for (name, prepare, module_on_disk, mention) in cases {
