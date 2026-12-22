@@ -5,6 +5,11 @@
   "version": {
     "major": 0,
     "file": "version.txt",
-    "detect_manifests": true
+    "detect_manifests": true,
+    "carried": {
+      "commit": "7c1503f0b14a82bb7de13e26e6a05c94bf042b37",
+      "version": "0.37.2709",
+      "counted": "0.26.1882"
+    }
   }
 }
