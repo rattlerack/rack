@@ -171,7 +171,7 @@ fn test_check_package_refuses() {
         ("two library roots", good.set("src/lib.rs", b"x\n"), RULE_FILES),
         ("rack.toml with an unknown field", good.set(rack_project::MANIFEST_FILE, b"schema = 1\nproved = true\n"), RULE_MANIFEST),
         ("a program", manifest(&|m| m.kind = "bin".into()), RULE_MANIFEST),
-        ("a file no package has", good.set("package.json", b"{}\n"), RULE_FILES),
+        ("a file no package has", good.set("notes.txt", b"mine\n"), RULE_FILES),
     ];
     for (name, tree, rule) in cases {
         let res = check_package(&tree, &sdk.manifest);

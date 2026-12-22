@@ -35,8 +35,8 @@ home page is <https://rattlerack.com>.
 | Path | Contents |
 |---|---|
 | `crates/failure` | The failure codes of specification section 8.1 and their exit statuses |
-| `crates/schema` | Strict JSON, its RFC 8785 canonical form, and every document of sections 7 and 8 |
-| `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.json and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, and the project's transactions |
+| `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document of sections 7 and 8 |
+| `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
