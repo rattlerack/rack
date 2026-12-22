@@ -6,13 +6,13 @@ use rack_registrytest::{Catalog, ORIGIN, Outcome, REGISTRY_ID, RELEASES, Synthet
 
 /// The executable embeds the fixture registry's origin, id and key and the fixture release line, which its
 /// doctor names, and
-/// reports the CLI version release/versions/cli.txt holds.
+/// reports the version version.txt holds.
 pub fn embeds_the_fixture_root() -> Outcome {
     let rack = rack_under_test()?;
     let home = rack_registrytest::Home::new("e2e-root");
     let run = |args: &[&str]| -> Ran { std::process::Command::new(&rack).args(args).env_clear().env("HOME", home.path()).env("PATH", "/usr/bin:/bin").env("RACK_SELF_UPDATE_CHECK", "off").output().unwrap().into() };
     let version = run(&["--version"]);
-    assert_eq!((version.code, version.stdout), (0, format!("rack {}\n", released("cli"))));
+    assert_eq!((version.code, version.stdout), (0, format!("rack {}\n", rack_version())));
     let doctor = run(&["doctor"]);
     let trust = doctor.stdout.lines().find(|l| l.starts_with("trust-state")).unwrap_or_else(|| panic!("the doctor names no trust state: {doctor:?}"));
     let root = format!("registry {REGISTRY_ID} at {ORIGIN}, key {};", digest(&key().verifying_key().to_bytes()));

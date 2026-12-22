@@ -1,0 +1,3 @@
+# What a checkout needs and the source a release publishes does not.
+/.gitattributes export-ignore
+/.wsb export-ignore

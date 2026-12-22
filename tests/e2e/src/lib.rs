@@ -75,9 +75,18 @@ fn name_on_loopback() -> Result<(), String> {
     Ok(())
 }
 
-/// The version of the release's `name`, cli or sdk: what release/versions/NAME.txt holds.
-pub fn released(name: &str) -> String {
-    let file = repository().join(format!("release/versions/{name}.txt"));
+/// The version of the checkout's rack, which version.txt holds.
+pub fn rack_version() -> String {
+    recorded("version.txt")
+}
+
+/// The id of the SDK the release ships with, which release/versions/sdk.txt holds.
+pub fn shipped_sdk() -> String {
+    recorded("release/versions/sdk.txt")
+}
+
+fn recorded(name: &str) -> String {
+    let file = repository().join(name);
     fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display())).trim_end().to_string()
 }
 

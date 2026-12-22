@@ -52,7 +52,7 @@ home page is <https://rattlerack.com>.
 | `docs/` | The documentation |
 | `examples/demo` | A program that uses the seed libraries, with the files rack generated for it |
 | `registry/` | The seed libraries and their submissions |
-| `release/versions/` | The version of the CLI, the id of the SDK it ships with, and when that SDK was first released |
+| `release/versions/` | The id of the SDK rack ships with, and when that SDK was first released |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real SDK on a supported host |
@@ -76,10 +76,9 @@ rack builds with [QuickRust](https://github.com/machinefabric/quickrust):
 qrust build
 ```
 
-on the Rust release `rust-toolchain.toml` names. `rack --version` prints the CLI version
-that `release/versions/cli.txt` holds; `sdk.txt` beside it holds the id of
-the SDK the release ships with. `version.txt` is the repository's build stamp, which every
-commit raises; it is not a product version.
+on the Rust release `rust-toolchain.toml` names. `rack --version` prints the version
+that `version.txt` holds, which every commit raises: a released rack has the version of the commit it was
+built from. `release/versions/sdk.txt` holds the id of the SDK the release ships with.
 
 The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its

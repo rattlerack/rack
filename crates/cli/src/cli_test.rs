@@ -108,10 +108,10 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
 }
 
-// --version prints this rack's version, the one release/versions/cli.txt holds.
+// --version prints this rack's version, the one version.txt gives its commit.
 #[test]
 fn test_version_prints_the_version() {
-    let version = std::fs::read_to_string(testdata().join("../release/versions/cli.txt")).unwrap();
+    let version = std::fs::read_to_string(testdata().join("../version.txt")).unwrap();
     let version = version.trim_end();
     let ran = invoke(&["--version"]);
     assert!(ran.code == 0 && ran.stdout == format!("rack {version}\n") && ran.stderr.is_empty(), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
