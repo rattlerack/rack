@@ -1,7 +1,7 @@
 //! A registry for tests: a fixture signing key that no release trusts, signed catalogs built
 //! with rack's own schema and canonical encoding, SDK and package archives packed as the
-//! release packs them, and a local HTTPS origin that serves both the registry and GitHub
-//! Release asset URLs (specification section 14); and the harness of the test binaries that run
+//! release packs them, and a local HTTPS origin that serves both the registry's
+//! catalogs and its release registry (specification section 14); and the harness of the test binaries that run
 //! the sandbox. Only tests use it.
 
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ mod packages;
 mod releases;
 
 pub use harness::{Outcome, Test, run_tests};
-pub use origin::{HOSTS, Origin, REGISTRY_HOST};
+pub use origin::{Origin, REGISTRY_HOST};
 pub use releases::{RELEASES, ReleaseKey, ReleaseLine, stand_in};
 pub use packages::{Library, OWNER, PROOF, fixtures, package_asset_url, publish};
 
@@ -94,9 +94,9 @@ impl Catalog {
     }
 }
 
-/// The GitHub Release asset URL of an SDK archive, named as section 13.3 names it.
+/// The release registry's URL of an SDK archive, named as section 13.3 names it.
 pub fn asset_url(id: &str, digest: &str) -> String {
-    format!("https://github.com/rattlerack-test/rack/releases/download/sdk-{id}/sdk-{id}-{}-{digest}.tar.gz", rack_schema::SDK_TARGET)
+    format!("{RELEASES}/rattlerack-sdk/release/{id}/sdk-{id}-{}-{digest}.tar.gz", rack_schema::SDK_TARGET)
 }
 
 /// The catalog record of an SDK archive whose sdk.json is `m`.

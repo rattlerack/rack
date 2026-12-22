@@ -14,7 +14,7 @@ use rack_failure::{Code, Error, Result};
 #[derive(Clone, Debug)]
 pub struct Policy {
     /// The hosts a fetch may reach, by exact name, the request's and every redirect's: the
-    /// registry origin, and GitHub's release asset hosts.
+    /// registry origin for catalogs, and the release registry for archives.
     pub hosts: Vec<String>,
     /// Bounds the connection and TLS handshake.
     pub connect: Duration,
@@ -41,9 +41,6 @@ pub struct Transport {
 
 /// The most redirects a fetch follows.
 pub const MAX_REDIRECTS: usize = 5;
-
-/// The hosts that serve GitHub Release assets, to which github.com redirects their downloads.
-pub const GITHUB_ASSET_HOSTS: [&str; 3] = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
 
 /// The policy for catalog documents: 10 s to connect, 60 s in all (section 8.6).
 pub fn catalog_policy<S: AsRef<str>>(hosts: &[S]) -> Policy {

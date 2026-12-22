@@ -352,9 +352,9 @@ mod tests {
 
     #[test]
     fn parses_as_go_does() {
-        let u = parse("https://github.com/o/r/releases/download/t/f.tar.gz").unwrap();
-        assert_eq!((u.scheme.as_str(), u.host.as_str(), u.path.as_str()), ("https", "github.com", "/o/r/releases/download/t/f.tar.gz"));
-        assert_eq!(u.escaped_path(), "/o/r/releases/download/t/f.tar.gz");
+        let u = parse("https://releases.example.org/p/release/1.0.0/f.tar.gz").unwrap();
+        assert_eq!((u.scheme.as_str(), u.host.as_str(), u.path.as_str()), ("https", "releases.example.org", "/p/release/1.0.0/f.tar.gz"));
+        assert_eq!(u.escaped_path(), "/p/release/1.0.0/f.tar.gz");
 
         let u = parse("HTTPS://h:8443/x?y=1").unwrap();
         assert_eq!((u.scheme.as_str(), u.host.as_str(), u.hostname(), u.raw_query.as_str()), ("https", "h:8443", "h", "y=1"));

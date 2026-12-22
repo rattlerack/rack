@@ -39,22 +39,14 @@ fn root() -> Root {
     Root { origin: "https://registry.example".into(), registry_id: REGISTRY_ID.into(), public_key: signing_key().verifying_key().to_bytes() }
 }
 
-/// Each envelope `rack registry sign` wrote, with the SHA-256 of its bytes and of its payload
-/// as `sha256sum` gave them.
+/// Each signed catalog, with the SHA-256 of its envelope and of its payload as testdata/README.md
+/// says they were made.
 const SIGNED: &[(&str, &str, &str)] = &[
-    ("1", "e6f64d6831da3b4fb63b94f745f67f5bb107515067b39bd5a5c33c7013a5106b", "21dd789b6f3239bee96a494d7a91cab433b0350241eab22c695907dd1e05f80c"),
-    ("2", "5b21a1eb1d5c02451f11d0a5b6a7ec0a7fa64ac8ef79e34a4a05e29e143e8006", "f9a247ae67d95f0880c15da4f0818e26c9c89517ca903e89d57b68bd7d382ff7"),
-    ("3", "2ec93ad99377769297a0fb78f0bf2a4f8ebb649d0a63ba796e71433e2584d5de", "ed5b1c857a1110d2decce2ba4cf0bd519a38fc186bf49e52fd9a9b0e546ce7be"),
-    (
-        "1-equivocating",
-        "2a1ebf58c4371397554ac44222f9a4c00bfe4941a9eef872038fd2318134065d",
-        "98542dcebf13fcff3836b77c5602b9dc4f40d643e45d994b4a88e76865b3a5f0",
-    ),
-    (
-        "1-other-registry",
-        "b5ae6d7953ece0f07794de27a3afd1e2853e83afedda30973f63dcea4ff003ac",
-        "0d956e3e152da25bf4aafd958422e77348221ba237b42992c1a3df1d9ea43439",
-    ),
+    ("1", "82a6b139254980a39c4abb779943534108fbefb914da7455d228504c3e7f0298", "55123d0f3da1cc5e31288c469c8777dc39f34f2b772591e1f2d50da8e0a1bc73"),
+    ("2", "08f9668764d073d35bd039d7bab3afb18ceec91f991a3d243a0ce397de088b6e", "ae0598f20e4167a4579cb08d8841f1f5b11f331a2f0fcaecea48683bf859c026"),
+    ("3", "d94f1326d8aa3db85bfc295c8c668549e1e3e3ef73033536bc303e04e89c50ef", "e99d74764ab2075adf79a59dc0789dfb932f1ab0dd3e6760239cff72f2b75ed6"),
+    ("1-equivocating", "3a5b61d59e0ca1ff8e74e6c3ddfcb7ccb5e251e95c3c6cdb8ee80699af99a171", "1f2e0d881027cc28960cbb5e51c3c9828f190e5f04f75612732282dee032557a"),
+    ("1-other-registry", "bd0652c640afbca525d6696e680cf078bb3cc5c893ad615f4c3b2cd48aa73b99", "0ffce13f3b80c152e4b27d289d3fd19c706b09fcf0598e2d7d56a0b30e2fe7c9"),
 ];
 
 fn signed(name: &str) -> Vec<u8> {
@@ -79,8 +71,8 @@ fn signed_catalogs_are_reproduced_byte_for_byte() {
         assert_eq!(payload_hash(&env.payload), *payload_sha256, "{name}: the payload's digest");
         let p = Payload::parse(&env.payload).unwrap();
         assert_eq!(canon(&p.value()), env.payload, "{name}: the payload written back");
-        // The signature verifies, and Ed25519 being deterministic, rack's signature of the
-        // same payload with the same key is it, byte for byte.
+        // OpenSSL's signature verifies, and Ed25519 being deterministic, rack's signature of the
+        // same payload with the same key is OpenSSL's, byte for byte.
         assert!(verify_signature(&root().public_key, &env.payload, &env.signature), "{name}: the signature does not verify");
         assert_eq!(signing_key().sign(&env.payload).to_bytes().to_vec(), env.signature, "{name}: the signature");
     }
@@ -176,46 +168,7 @@ fn signed_catalogs_get_their_verdicts() {
     assert!(msg.ends_with(&Reason::BadSignature.to_string()), "{msg}");
 }
 
-// --- The rehearsal's release, and its rewritten snapshot ---------------------------------
-
-fn base64_value(doc: &[u8], name: &str) -> String {
-    let Value::Object(members) = schema::parse(doc, Mode::Strict, 0).unwrap() else { panic!("not an object") };
-    match &members.iter().find(|m| m.name == name).unwrap().value {
-        Value::String(s) => s.clone(),
-        v => panic!("{name} is {v:?}"),
-    }
-}
-
-fn member<'a>(v: &'a Value, name: &str) -> &'a Value {
-    let Value::Object(members) = v else { panic!("not an object") };
-    &members.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no {name}")).value
-}
-
-// The release manifest of a release candidate, signed with the rehearsal registry's
-// key: the signature verifies under the trust root, and the SDK record it names has the digest
-// the manifest gives and is canonical.
-#[test]
-fn release_verifies() {
-    let trust_root = read("release/trust-root.json");
-    let key = schema::base64::decode_canonical(&base64_value(&trust_root, "publicKey")).unwrap();
-    let key: [u8; 32] = key.try_into().unwrap();
-    let manifest = read("release/rack-1.0.0-release.json");
-    let signature = schema::base64::decode_canonical(std::str::from_utf8(strip_newline(&read("release/rack-1.0.0-release.json.sig"))).unwrap()).unwrap();
-    assert!(verify_signature(&key, &manifest, &signature), "the release manifest's signature does not verify");
-    let mut altered = manifest.clone();
-    altered[10] ^= 1;
-    assert!(!verify_signature(&key, &altered, &signature), "an altered manifest verified");
-
-    let doc = schema::parse(strip_newline(&manifest), Mode::Strict, 0).unwrap();
-    assert_eq!(canon(&doc), strip_newline(&manifest), "the manifest is canonical JSON and a newline");
-    assert_eq!(member(member(&doc, "registry"), "keyId"), &Value::str(sha256_hex(&key)));
-    let Value::Array(assets) = member(&doc, "assets") else { panic!("assets") };
-    let record_asset = assets.iter().find(|a| member(a, "kind") == &Value::str("sdk-record")).unwrap();
-    let record = read("release/sdk-0.1.0-record.json");
-    assert_eq!(member(record_asset, "sha256"), &Value::str(sha256_hex(&record)), "the SDK record's digest");
-    let parsed = SdkRecord::parse(&record).unwrap();
-    assert_eq!(canon(&parsed.value()), strip_newline(&record), "the SDK record written back");
-}
+// --- The rehearsal's rewritten snapshot ---------------------------------
 
 // One of the rehearsal's seven snapshots, whose payload was altered after it was signed:
 // it is refused for its signature. Its payload is still canonical JSON.
@@ -265,7 +218,7 @@ fn submissions_are_reproduced() {
 }
 
 // The seeds' and the demo's manifests, the seeds' and the template's author metadata, and the
-// release build's SDK record: each parses, and its canonical form is the one rack writes.
+// release builds' SDK records: each parses, and its canonical form is the one rack writes.
 #[test]
 fn documents_parse_and_write_back() {
     for path in [
@@ -287,6 +240,8 @@ fn documents_parse_and_write_back() {
         let written = canon(&AuthorMetadata::parse(&doc).unwrap().value());
         assert_eq!(written, schema::canonical_bytes(&doc, Mode::Strict, 0).unwrap(), "{path}");
     }
-    let record = read("documents/sdk-0.1.0-record.json");
-    assert_eq!(canon(&SdkRecord::parse(&record).unwrap().value()), strip_newline(&record));
+    for path in ["documents/sdk-0.1.0-record.json", "release/sdk-0.1.0-record.json"] {
+        let record = read(path);
+        assert_eq!(canon(&SdkRecord::parse(&record).unwrap().value()), strip_newline(&record), "{path}");
+    }
 }

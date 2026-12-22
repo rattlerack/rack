@@ -24,7 +24,7 @@ pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, descri
 pub use policy::*;
 pub use prepare::{Prepared, prepare, read_project};
 pub use publication::{Built, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_sdk, publish, read_built, set_owner, set_release, set_sdk, write_built};
-pub use review::{Candidate, REVIEW_FILE, SOURCE_DIR, SUBMISSION_FILE, SdkSource, asset_url, release_tag, report_name, review, submission_rel};
+pub use review::{CHANNEL, Candidate, REVIEW_FILE, SDK_PRODUCT, SOURCE_DIR, SUBMISSION_FILE, SdkSource, asset_url, report_name, review, submission_rel};
 pub use site::{LATEST_PATH, MAX_SITE_BYTES, SEARCH_INDEX_PATH, Site, build_site, latest_active, snapshot_file, snapshot_path};
 pub use snapshot::{PAYLOAD_FILE, SEED_SIZE, SITE_DIR, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, write_new};
 pub use state::{CONFIG_FILE, LEDGER_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, create_file, init_state};

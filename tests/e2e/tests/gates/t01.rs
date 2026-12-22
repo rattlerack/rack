@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rack_bazel::{BUILD_LIMITS, Limits, Sandbox, Workspace, build, test};
 use rack_e2e::*;
 use rack_failure::Code;
-use rack_registrytest::{Catalog, HOSTS, Outcome, REGISTRY_HOST, root};
+use rack_registrytest::{Catalog, Outcome, REGISTRY_HOST, root};
 use rack_sdk::{Dirs, Host, Manager};
 use rack_transport::{Cancel, archive_policy, catalog_policy};
 
@@ -61,7 +61,7 @@ pub fn t01_sdk_at_two_places() -> Outcome {
             root: root(),
             host: Host::system(),
             catalog_policy: catalog_policy(&[REGISTRY_HOST]),
-            archive_policy: archive_policy(&HOSTS[1..]),
+            archive_policy: archive_policy(&[REGISTRY_HOST]),
             now: None,
             lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
             progress: None,

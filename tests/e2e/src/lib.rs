@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use rack_registrytest::{Catalog, HOSTS, Home, Library, ORIGIN, Origin};
+use rack_registrytest::{Catalog, Home, Library, ORIGIN, Origin, REGISTRY_HOST};
 use rack_schema::{SdkManifest, SdkRecord, Status, Time};
 use serde_json::Value;
 
@@ -56,25 +56,29 @@ pub fn real_sdk() -> Result<(PathBuf, Vec<u8>), String> {
 /// The address a rack reaches the fixture origin at: HTTPS's port on the loopback.
 pub const PUBLIC_ADDRESS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 443);
 
-/// Starts the fixture origin where a rack looks for the registry and for GitHub's releases. This
-/// needs the origin's names ([`HOSTS`]) mapped to the loopback, whose port 443 this user may
+/// Starts the fixture origin where a rack looks for the registry and its releases. This
+/// needs the origin's name ([`REGISTRY_HOST`]) mapped to the loopback, whose port 443 this user may
 /// bind; a supported host must allow both, and elsewhere the reason is why the test is skipped.
 pub fn public_origin() -> Result<Origin, String> {
-    let started = names_on_loopback().and_then(|()| Origin::at(PUBLIC_ADDRESS).map_err(|e| format!("cannot listen on {PUBLIC_ADDRESS}: {e}")));
+    let started = name_on_loopback().and_then(|()| Origin::at(PUBLIC_ADDRESS).map_err(|e| format!("cannot listen on {PUBLIC_ADDRESS}: {e}")));
     match started {
         Err(why) if on_supported_host() => panic!("{why}"),
         other => other,
     }
 }
 
-fn names_on_loopback() -> Result<(), String> {
-    for host in HOSTS {
-        let found: Vec<SocketAddr> = (host, 443).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
-        if found.is_empty() || found.iter().any(|a| !a.ip().is_loopback()) {
-            return Err(format!("needs {host} mapped to the loopback, in /etc/hosts"));
-        }
+fn name_on_loopback() -> Result<(), String> {
+    let found: Vec<SocketAddr> = (REGISTRY_HOST, 443).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
+    if found.is_empty() || found.iter().any(|a| !a.ip().is_loopback()) {
+        return Err(format!("needs {REGISTRY_HOST} mapped to the loopback, in /etc/hosts"));
     }
     Ok(())
+}
+
+/// The version of the release's `name`, cli or sdk: what release/versions/NAME.txt holds.
+pub fn released(name: &str) -> String {
+    let file = repository().join(format!("release/versions/{name}.txt"));
+    fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display())).trim_end().to_string()
 }
 
 /// Serves the signed `catalog` as the registry's latest and as its own snapshot.

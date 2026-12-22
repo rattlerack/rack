@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use rack_schema::{Archive, Manifest, PackageRecord, SdkBazel, SdkManifest, SdkTools, Status, Time};
 
-use crate::{Entry, Origin, digest, pack};
+use crate::{Entry, Origin, RELEASES, digest, pack};
 
 /// A fixture library release: a real Rattle crate, packed as a source package (section 8.4)
 /// under the root folder NAME-VERSION.
@@ -106,7 +106,7 @@ impl Library {
         let urls = self
             .sdks
             .iter()
-            .map(|id| (id.clone(), format!("https://github.com/rattlerack-test/rack/releases/download/pkg-{}-{}/report-{id}.md", self.name, self.version)))
+            .map(|id| (id.clone(), format!("{RELEASES}/{}/release/{}/report-{id}.json", self.name, self.version)))
             .collect();
         let active = self.state == Status::Active;
         PackageRecord {
@@ -130,9 +130,9 @@ impl Library {
     }
 }
 
-/// The GitHub Release asset URL of a package archive, named as section 13.3 names it.
+/// The release registry's URL of a package archive, named as section 13.3 names it.
 pub fn package_asset_url(name: &str, version: &str, digest: &str) -> String {
-    format!("https://github.com/rattlerack-test/rack/releases/download/pkg-{name}-{version}/pkg-{name}-{version}-{digest}.tar.gz")
+    format!("{RELEASES}/{name}/release/{version}/pkg-{name}-{version}-{digest}.tar.gz")
 }
 
 /// A library whose level() is n, proved.

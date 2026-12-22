@@ -16,7 +16,7 @@ use crate::{Context, Invocation, REGISTRY_USAGE, split_command};
 /// The maintainer's commands and the options each takes, all required but sign's --previous.
 fn options_of(sub: &str) -> Option<&'static [&'static str]> {
     Some(match sub {
-        "init" => &["repo", "registry-id", "origin", "release-repo", "public-key"],
+        "init" => &["repo", "registry-id", "origin", "release-registry", "source-repo", "public-key"],
         "validate" => &["repo", "submission"],
         "build" => &["repo", "submission", "sdk", "out"],
         "publish" => &["repo", "build"],
@@ -120,7 +120,7 @@ fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json:
             let key: [u8; 32] = rack_schema::base64::decode_canonical(&opt("public-key"))
                 .and_then(|k| k.try_into().ok())
                 .ok_or_else(|| Error::new(Code::InvalidArgument, "--public-key must be the standard base64 of a 32-byte Ed25519 public key"))?;
-            let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_repo: opt("release-repo") };
+            let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_registry: opt("release-registry"), source_repo: opt("source-repo") };
             let repo = PathBuf::from(opt("repo"));
             rack_publish::init_state(&repo, &c)?;
             let path = shown(&repo.join(rack_publish::STATE_DIR).join(rack_publish::CONFIG_FILE));
@@ -212,12 +212,13 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
                 ("out".into(), J::str(opt("out"))),
             ]);
             let text = format!(
-                "checked {}@{} with SDK {}, every proof and test passing; its archive, proof report and release record are in {}: upload the archive and proof report to {}, then run rack registry publish --build {}\n",
+                "checked {}@{} with SDK {}, every proof and test passing; its archive, proof report and release record are in {}: publish the archive and proof report as {} {}, then run rack registry publish --build {}\n",
                 rec.name,
                 rec.version,
                 c.sdk.id,
                 opt("out"),
-                rack_publish::release_tag(&rec.name, &rec.version),
+                rec.name,
+                rec.version,
                 opt("out")
             );
             Ok(Done::Result(res, text))

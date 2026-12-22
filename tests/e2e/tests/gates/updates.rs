@@ -10,8 +10,7 @@ use rack_registrytest::{Catalog, Outcome, ReleaseLine, SyntheticSdk, digest, sta
 pub fn rack_updates_itself_over_https() -> Outcome {
     let rack = rack_under_test()?;
     let origin = public_origin()?;
-    let versions: serde_json::Value = serde_json::from_slice(&std::fs::read(repository().join("release/versions.json")).unwrap()).unwrap();
-    let (version, sdk) = (text(&versions["cli"]), SyntheticSdk::new(text(&versions["sdk"])));
+    let (version, sdk) = (released("cli"), SyntheticSdk::new(&released("sdk")));
     let issued = a_minute_ago();
     let record = publish_sdk(&origin, &sdk.manifest, &sdk.archive(), issued);
     deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record], packages: vec![] });
@@ -23,7 +22,7 @@ pub fn rack_updates_itself_over_https() -> Outcome {
 
     let done = a.rack(&rack, 0, &["setup"]);
     let installed = a.home.join("data/rattlerack/bin/rack");
-    assert!(done["program"] == installed.to_str().unwrap() && done["sdk"] == versions["sdk"], "setup: {done}");
+    assert!(done["program"] == installed.to_str().unwrap() && done["sdk"] == released("sdk").as_str(), "setup: {done}");
     assert_eq!(file_sha256(&installed), file_sha256(&rack), "setup installed another executable");
     let shell = std::process::Command::new("/bin/sh").args(["-c", ". \"$HOME/.profile\"; command -v rack"]).env_clear().env("HOME", &a.home).env("PATH", "/usr/bin:/bin").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&shell.stdout).trim(), installed.to_str().unwrap());

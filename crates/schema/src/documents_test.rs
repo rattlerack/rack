@@ -28,7 +28,7 @@ fn sample_sdk() -> SdkRecord {
         bazel_version: "9.3.1".into(),
         compiler_sha256: DIGEST_B.into(),
         archive: Archive {
-            url: format!("https://github.com/o/rack/releases/download/sdk-0.1.0/sdk-{DIGEST_A}.tar.gz"),
+            url: format!("https://registry.rattlerack.test/releases/rattlerack-sdk/release/0.1.0/sdk-{DIGEST_A}.tar.gz"),
             sha256: DIGEST_A.into(),
             size_bytes: 833398491,
         },
@@ -49,7 +49,7 @@ fn sample_package(name: &str, version: &str) -> PackageRecord {
         license: "MIT".into(),
         dependencies: BTreeMap::new(),
         archive: Archive {
-            url: format!("https://github.com/o/registry/releases/download/{name}-{version}/{DIGEST_A}.tar.gz"),
+            url: format!("https://registry.rattlerack.test/releases/{name}/release/{version}/{DIGEST_A}.tar.gz"),
             sha256: DIGEST_A.into(),
             size_bytes: 4096,
         },
@@ -57,7 +57,7 @@ fn sample_package(name: &str, version: &str) -> PackageRecord {
         source_path: format!("packages/{name}"),
         supported_sdks: vec!["0.1.0".into()],
         proof_report_sha256_by_sdk: map(&[("0.1.0", DIGEST_B)]),
-        proof_report_url_by_sdk: map(&[("0.1.0", "https://github.com/o/registry/releases/download/r/report.json")]),
+        proof_report_url_by_sdk: map(&[("0.1.0", "https://registry.rattlerack.test/releases/rt_hex/release/1.0.0/report.json")]),
         state: Status::Active,
         reason: None,
         published_at: ISSUED,
@@ -337,26 +337,31 @@ fn config_and_trust_state() {
 #[test]
 fn parse_release_url_cases() {
     for good in [
-        "https://github.com/owner/repo/releases/download/v1.0.0/file.tar.gz".to_string(),
-        format!("https://github.com/o-1/r.e_p/releases/download/t/{DIGEST_A}.tar.gz"),
+        "https://releases.example.org/rack/release/1.0.0/rack-1.0.0.tar.gz".to_string(),
+        format!("https://releases.example.org/rt_hex/nightly/0.1.12/{DIGEST_A}.tar.gz"),
+        "https://example.org/lab/one/rattlerack-sdk/release/0.1.0/sdk_1.json".to_string(),
     ] {
         parse_release_url(&good).unwrap_or_else(|e| panic!("{good}: {e}"));
     }
     for bad in [
-        "http://github.com/owner/repo/releases/download/v1/file",
-        "https://github.com:8443/owner/repo/releases/download/v1/file",
-        "https://user@github.com/owner/repo/releases/download/v1/file",
-        "https://github.com/owner/repo/releases/download/v1/file?x=1",
-        "https://github.com/owner/repo/releases/download/v1/file#frag",
-        "https://github.com/owner/repo/releases/download/v1/../file",
-        "https://github.com/owner/repo/releases/download/v1/a%2Fb",
-        "https://github.com/owner/repo/archive/v1.tar.gz",
-        "https://github.com.evil.org/owner/repo/releases/download/v1/file",
-        "https://objects.githubusercontent.com/owner/repo/releases/download/v1/file",
-        "https://github.com/owner/repo/releases/download/v1/fi le",
-        "https://github.com/-owner/repo/releases/download/v1/file",
-        "https://github.com/owner/repo/releases/download//file",
-        "https:///owner/repo/releases/download/v1/file",
+        "http://releases.example.org/rack/release/1.0.0/file",
+        "https://releases.example.org:8443/rack/release/1.0.0/file",
+        "https://user@releases.example.org/rack/release/1.0.0/file",
+        "https://releases.example.org/rack/release/1.0.0/file?x=1",
+        "https://releases.example.org/rack/release/1.0.0/file?",
+        "https://releases.example.org/rack/release/1.0.0/file#frag",
+        "https://releases.example.org/../rack/release/1.0.0/file",
+        "https://releases.example.org/rack/release/1.0.0/..",
+        "https://releases.example.org/rack/release/1.0.0/a%2Fb",
+        "https://releases.example.org/rack/release/1.0.0/fi le",
+        "https://releases.example.org/rack/release/1.0.0/",
+        "https://releases.example.org//rack/release/1.0.0/file",
+        "https://releases.example.org/rack/beta/1.0.0/file",
+        "https://releases.example.org/rack/release/1.0/file",
+        "https://releases.example.org/Rack/release/1.0.0/file",
+        "https://releases.example.org/release/1.0.0/file",
+        "https://github.com/owner/repo/releases/download/v1.0.0/file.tar.gz",
+        "https:///rack/release/1.0.0/file",
         "",
     ] {
         assert!(parse_release_url(bad).is_err(), "{bad:?} parsed as a release URL");

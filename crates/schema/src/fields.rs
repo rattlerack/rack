@@ -378,27 +378,41 @@ pub(crate) fn check_https_url(s: &str, path: &str) -> Result<(), Error> {
     parse_https_url(s).map(|_| ()).map_err(|e| field_error(path, e))
 }
 
-/// Validates a GitHub Release asset URL:
-/// `https://github.com/OWNER/REPO/releases/download/TAG/FILE`, with no query.
+/// The channels a release registry publishes on.
+const CHANNELS: [&str; 2] = ["release", "nightly"];
+
+/// Validates the URL of a file a release registry publishes: the registry's anchor, then
+/// `/PRODUCT/CHANNEL/VERSION/FILE`, with no port and no query.
 pub fn parse_release_url(s: &str) -> Result<gourl::Url, String> {
     let u = parse_https_url(s)?;
-    if u.host != "github.com" || !u.raw_query.is_empty() || u.force_query {
-        return Err(format!("URL {s:?} is not a GitHub Release asset URL on github.com without a query"));
+    if u.host != u.hostname() || !u.raw_query.is_empty() || u.force_query {
+        return Err(format!("URL {s:?} is not a release registry's file: it has a port or a query"));
     }
     let escaped = u.escaped_path();
     let parts: Vec<&str> = escaped.strip_prefix('/').unwrap_or(&escaped).split('/').collect();
-    if parts.len() != 6 || parts[2] != "releases" || parts[3] != "download" {
-        return Err(format!("URL {s:?} is not of the form https://github.com/OWNER/REPO/releases/download/TAG/FILE"));
+    let plain = |p: &&str| *p != "." && *p != ".." && is_repo_name(p);
+    let [.., product, channel, version, file] = parts[..] else {
+        return Err(format!("URL {s:?} is not of the form https://REGISTRY/PRODUCT/CHANNEL/VERSION/FILE"));
+    };
+    if !parts[..parts.len() - 1].iter().all(plain) || !is_file_name(file) {
+        return Err(format!("URL {s:?} has a path segment that is empty, a dot segment, or not plain letters, digits, '.', '_' and '-'"));
     }
-    for p in [parts[0], parts[1], parts[4], parts[5]] {
-        if p.is_empty() || p == "." || p == ".." || p.contains("%2") || p.contains("%5") {
-            return Err(format!("URL {s:?} has an empty, dot or encoded-separator path segment"));
-        }
-    }
-    if !is_login(parts[0]) {
-        return Err(format!("URL {s:?} names owner {:?}, which is not a GitHub login", parts[0]));
+    if !is_product(product) || !CHANNELS.contains(&channel) || !is_version(version) {
+        return Err(format!("URL {s:?} is not of the form https://REGISTRY/PRODUCT/CHANNEL/VERSION/FILE"));
     }
     Ok(u)
+}
+
+/// `[a-z][a-z0-9_-]{0,63}`, a product's name in a release registry.
+fn is_product(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=64).contains(&b.len()) && b[0].is_ascii_lowercase() && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9._-]{0,254}`, the name of a published file, which holds a digest.
+fn is_file_name(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=255).contains(&b.len()) && b[0].is_ascii_alphanumeric() && b.iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
 pub(crate) fn check_release_url(s: &str, path: &str) -> Result<(), Error> {

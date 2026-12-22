@@ -200,11 +200,11 @@ fn parse_seeds_canonicalize_stably() {
 }
 
 // The uri fuzz target's seeds: an accepted URL is https, has a host, carries no user
-// information or fragment, and a release URL is on github.com.
+// information or fragment, and a release URL also has no port and no query.
 #[test]
 fn https_url_seeds() {
     for seed in [
-        "https://github.com/o/r/releases/download/t/f.tar.gz",
+        "https://releases.example.org/p/release/1.0.0/f.tar.gz",
         "https://example.org/x?y=1",
         "http://example.org",
         "https://user@host/",
@@ -217,7 +217,7 @@ fn https_url_seeds() {
             assert!(u.scheme == "https" && !u.hostname().is_empty() && !u.has_user && u.fragment.is_empty(), "accepted {seed:?} as {u:?}");
         }
         if let Ok(u) = parse_release_url(seed) {
-            assert_eq!(u.host, "github.com", "accepted release URL {seed:?}");
+            assert!(u.host == u.hostname() && u.raw_query.is_empty(), "accepted release URL {seed:?}");
         }
     }
     assert!(parse_https_url("https://example.org/x?y=1").is_ok());

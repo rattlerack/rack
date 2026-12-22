@@ -52,7 +52,7 @@ home page is <https://rattlerack.com>.
 | `docs/` | The documentation |
 | `examples/demo` | A program that uses the seed libraries, with the files rack generated for it |
 | `registry/` | The seed libraries and their submissions |
-| `release/versions.json` | The version of the CLI, the id of the SDK it ships with, and when that SDK was first released |
+| `release/versions/` | The version of the CLI, the id of the SDK it ships with, and when that SDK was first released |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real SDK on a supported host |
@@ -77,7 +77,7 @@ qrust build
 ```
 
 on the Rust release `rust-toolchain.toml` names. `rack --version` prints the CLI version
-that `release/versions.json` records as `cli`; the file also records, as `sdk`, the id of
+that `release/versions/cli.txt` holds; `sdk.txt` beside it holds the id of
 the SDK the release ships with. `version.txt` is the repository's build stamp, which every
 commit raises; it is not a product version.
 
@@ -86,8 +86,8 @@ The `rack` executable embeds the registry trust root it is built with, from
 UUID) and `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
 raw 32 bytes) at build time; a build without them refuses to reach a registry. A release also
 carries its release line, from the variables `crates/release/src/line.rs` describes; a build
-without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none and never looks for a
-newer rack. A release's
+without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none: it never looks for a
+newer rack, and fetches no SDK or library, which come from the line's release registry. A release's
 is static, linked with musl.
 
 `qrust test` runs everywhere. The tests that need more are skipped where it is missing, and say

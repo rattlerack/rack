@@ -15,7 +15,7 @@ use crate::*;
 /// 2026-12-19T12:00:00Z.
 pub(crate) const T0: Time = Time::from_unix(1_797_681_600);
 
-pub(crate) const RELEASE_REPO: &str = "https://github.com/rattlerack-test/registry";
+pub(crate) const SOURCE_REPO: &str = "https://github.com/rattlerack-test/registry";
 
 pub(crate) struct FixtureSdk {
     pub manifest: SdkManifest,
@@ -86,7 +86,8 @@ pub(crate) fn new_registry(sdk: FixtureSdk) -> TestRegistry {
         registry_id: rack_registrytest::REGISTRY_ID.into(),
         origin: rack_registrytest::ORIGIN.into(),
         public_key: key.verifying_key().to_bytes(),
-        release_repo: RELEASE_REPO.into(),
+        release_registry: rack_registrytest::RELEASES.into(),
+        source_repo: SOURCE_REPO.into(),
     };
     init_state(&repo, &cfg).unwrap();
     let mut state = State::open(&repo).unwrap();

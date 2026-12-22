@@ -11,10 +11,10 @@ use rack_registrytest::Origin;
 use rack_schema::{Change, LockedPackage, ProofReportStep, RegistryConfig, Review, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
 use rack_transport::{Cancel, Cas};
 
-/// The repository's catalog state's id, origin and release repository.
+/// The repository's catalog state's id, origin and source repository.
 pub const REGISTRY_ID: &str = "3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42";
 pub const ORIGIN: &str = "https://registry.rattlerack.test";
-pub const RELEASE_REPO: &str = "https://github.com/rattlerack-test/registry";
+pub const SOURCE_REPO: &str = "https://github.com/rattlerack-test/registry";
 
 /// The signing key's seed: every byte 0x01, a test key no registry trusts.
 pub const SEED: [u8; 32] = [1; 32];
@@ -123,7 +123,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, 0, &["init", "-q", "-b", "main"]);
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
-    init_state(&repo, &RegistryConfig { registry_id: REGISTRY_ID.into(), origin: ORIGIN.into(), public_key: key.verifying_key().to_bytes(), release_repo: RELEASE_REPO.into() }).unwrap();
+    init_state(&repo, &RegistryConfig { registry_id: REGISTRY_ID.into(), origin: ORIGIN.into(), public_key: key.verifying_key().to_bytes(), release_registry: rack_registrytest::RELEASES.into(), source_repo: SOURCE_REPO.into() }).unwrap();
     let mut s = State::open(&repo).unwrap();
     s.append(Change::AddSdk(sdk_record()), at(1)).unwrap();
     git(&repo, 1, &["add", "-A"]);

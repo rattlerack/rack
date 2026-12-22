@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rack_e2e::*;
 use rack_publish::{Built, EVIDENCE_DIR, PAYLOAD_FILE, REVIEW_FILE, SNAPSHOTS_DIR, SOURCE_DIR, STATE_DIR, SUBMISSION_FILE, read_built};
-use rack_registrytest::{Catalog, ORIGIN, Origin, Outcome, REGISTRY_ID, key};
+use rack_registrytest::{Catalog, ORIGIN, Origin, Outcome, REGISTRY_ID, RELEASES, key};
 use rack_schema::{ProofReportStep, Review, SdkRecord, Status};
 
 /// A maintainer's registry repository, started with one SDK.
@@ -26,8 +26,8 @@ impl Registry {
         git(&repo, &["init", "-q", "-b", "main"]);
         let r = Registry { repo, rack: rack.into(), root, pulls: 0 };
         let public = rack_schema::base64::encode(&key().verifying_key().to_bytes());
-        let release_repo = "https://github.com/rattlerack-test/registry";
-        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-repo", release_repo, "--public-key", &public]);
+        let source_repo = "https://github.com/rattlerack-test/registry";
+        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--source-repo", source_repo, "--public-key", &public]);
         let record = r.root.join("sdk.json");
         fs::write(&record, rack_schema::canonical(&sdk.value()).unwrap()).unwrap();
         r.run(place, "add-sdk", &["--record", record.to_str().unwrap()]);

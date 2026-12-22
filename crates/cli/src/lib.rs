@@ -66,10 +66,10 @@ const REGISTRY_ORIGIN: Option<&str> = option_env!("RACK_REGISTRY_ORIGIN");
 const REGISTRY_ID: Option<&str> = option_env!("RACK_REGISTRY_ID");
 const REGISTRY_KEY: Option<&str> = option_env!("RACK_REGISTRY_KEY");
 
-/// This rack's version: the CLI version of release/versions.json (build.rs).
+/// This rack's version: what release/versions/cli.txt holds (build.rs).
 pub const VERSION: &str = env!("RACK_CLI_VERSION");
 
-/// The SDK this rack ships with, which rack setup installs: the SDK of release/versions.json.
+/// The SDK this rack ships with, which rack setup installs: the id release/versions/sdk.txt holds.
 pub const SDK: &str = env!("RACK_SDK_ID");
 
 /// A parsed command line: the global flags, the command's words (its name, arguments and own
@@ -461,6 +461,14 @@ pub fn trust_root() -> Result<Root> {
     Ok(root)
 }
 
+/// The host SDKs and packages are fetched from: the release registry's in this build's release
+/// line. A rack built from source has no line, and fetches none.
+fn release_hosts() -> Result<Vec<String>> {
+    let Some(line) = rack_release::baked() else { return Ok(vec![]) };
+    let anchor = rack_schema::parse_https_url(&line.registry).map_err(|e| Error::new(Code::Signature, format!("this rack's release registry {:?} is not an HTTPS URL: {e}", line.registry)))?;
+    Ok(vec![anchor.hostname().to_string()])
+}
+
 /// The manager of this user, with the trust root this build embeds.
 pub fn system_manager(getenv: Getenv, stderr: &Out, _json: bool) -> Result<Manager> {
     let dirs = rack_sdk::Dirs::from_env(getenv)?;
@@ -469,7 +477,7 @@ pub fn system_manager(getenv: Getenv, stderr: &Out, _json: bool) -> Result<Manag
     Ok(Manager {
         dirs,
         catalog_policy: rack_transport::catalog_policy(&[origin.hostname()]),
-        archive_policy: rack_transport::archive_policy(&rack_transport::GITHUB_ASSET_HOSTS),
+        archive_policy: rack_transport::archive_policy(&release_hosts()?),
         root,
         host: rack_sdk::Host::system(),
         now: None,

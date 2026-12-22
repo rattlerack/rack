@@ -174,7 +174,7 @@ fn index_page(p: &Page, install: &str, rows: &[PackageRow]) -> String {
     head(p, &mut out);
     out.push_str("<h1>RattleRack registry</h1>\n");
     out.push_str(&format!(
-        "<p><a href=\"{}\">Install rack and an SDK</a>. Verify the rack you download against the digest and key fingerprint its maintainers publish before you run it. Search with <code>rack search</code> or use the <a href=\"{}\">search index</a>; the signed catalog is <a href=\"catalog/latest.json\">catalog/latest.json</a>.</p>\n",
+        "<p><a href=\"{}\">Install rack and an SDK</a>. Search with <code>rack search</code> or use the <a href=\"{}\">search index</a>; the signed catalog is <a href=\"catalog/latest.json\">catalog/latest.json</a>.</p>\n",
         url_start(install),
         url_start(SEARCH_INDEX_PATH)
     ));
@@ -214,7 +214,7 @@ fn index_page(p: &Page, install: &str, rows: &[PackageRow]) -> String {
     out
 }
 
-fn package_page(p: &Page, row: &PackageRow, homepage: &str, release_repo: &str, releases: &[&PackageRecord]) -> String {
+fn package_page(p: &Page, row: &PackageRow, homepage: &str, source_repo: &str, releases: &[&PackageRecord]) -> String {
     let mut out = String::new();
     head(p, &mut out);
     out.push_str(&format!("<h1>{}</h1>\n<p>{}</p>\n<dl>\n", html(&row.name), html(&row.description)));
@@ -240,7 +240,7 @@ fn package_page(p: &Page, row: &PackageRow, homepage: &str, release_repo: &str, 
             r.archive.size_bytes,
             html(&r.archive.sha256)
         ));
-        let source = format!("{release_repo}/tree/{}/{}", r.source_commit, r.source_path);
+        let source = format!("{source_repo}/tree/{}/{}", r.source_commit, r.source_path);
         out.push_str(&format!("<dt>Source</dt><dd><a href=\"{}\">{} at {}</a></dd>\n", url_start(&source), html(&r.source_path), html(&r.source_commit)));
         out.push_str("<dt>Checked SDKs</dt><dd><ul>");
         for sdk in &r.supported_sdks {
@@ -312,7 +312,7 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
         let title = format!("{name} — RattleRack registry");
         let mut pg = page("", "../../");
         pg.title = &title;
-        let html = package_page(&pg, &row, &shown.homepage, &s.config.release_repo, releases);
+        let html = package_page(&pg, &row, &shown.homepage, &s.config.source_repo, releases);
         site.files.insert(format!("packages/{name}/index.html"), html.into_bytes());
         rows.push(row);
 
@@ -327,7 +327,7 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
             ]));
         }
     }
-    let install = format!("{}#readme", s.config.release_repo);
+    let install = format!("{}#readme", s.config.source_repo);
     site.files.insert("index.html".into(), index_page(&page("RattleRack registry", ""), &install, &rows).into_bytes());
     site.files.insert("style.css".into(), STYLESHEET.as_bytes().to_vec());
     let search = rack_schema::canonical(&Value::obj(vec![m("schema", Value::int(1)), m("catalogSequence", Value::int(p.sequence)), m("packages", Value::arr(index))]))

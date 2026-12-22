@@ -1,1 +1,1 @@
-{"at":"2026-12-26T08:20:00Z","change":{"kind":"set-release","name":"rt_hex","reason":"a bug in decode","status":"yanked","version":"1.0.0"},"index":5,"previousSha256":"4859cc2a2928c64fd2199628247d41eb3eef3e87b40819ef89e7a9fa828b1ba3","schema":1}
+{"at":"2026-12-26T08:20:00Z","change":{"kind":"set-release","name":"rt_hex","reason":"a bug in decode","status":"yanked","version":"1.0.0"},"index":5,"previousSha256":"9af6116f635094d0f33f735ed8166265be4e76bd95a753e3d3ba4a225a1af089","schema":1}

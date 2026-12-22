@@ -90,7 +90,7 @@ impl Fixture {
     }
 
     /// Serves a build's archive and report at their release URLs, as the maintainer's upload to
-    /// GitHub Releases would.
+    /// the release registry would.
     pub fn upload(&self, rec: &PackageRecord, archive: &[u8], report: &[u8]) {
         self.server.put(&rec.archive.url, archive.to_vec());
         self.server.put(&rec.proof_report_url_by_sdk[&rec.supported_sdks[0]], report.to_vec());
@@ -324,7 +324,7 @@ fn test_publication_refuses_a_mismatched_proof_report() {
     let name = report_name(&rec.name, &rec.version, &id, &rack_project::sha256(&forged));
     write_file(&out.join(&name), &forged);
     rec.proof_report_sha256_by_sdk.insert(id.clone(), rack_project::sha256(&forged));
-    rec.proof_report_url_by_sdk.insert(id.clone(), asset_url(RELEASE_REPO, &release_tag(&rec.name, &rec.version), &name));
+    rec.proof_report_url_by_sdk.insert(id.clone(), asset_url(rack_registrytest::RELEASES, &rec.name, &rec.version, &name));
     std::fs::write(out.join(RELEASE_FILE), rack_schema::canonical(&rec.value()).unwrap()).unwrap();
     f.upload(&rec, &f.archive_of(&out, &rec), &forged);
     want_rule(f.publish_build(&out), RULE_REPORT);
@@ -577,12 +577,12 @@ fn test_release_capacity() {
             homepage: "https://example.test".into(),
             license: "MIT".into(),
             dependencies: Default::default(),
-            archive: rack_schema::Archive { url: "https://github.com/o/r/releases/download/t/a.tar.gz".into(), sha256: rack_project::sha256(i.to_string().as_bytes()), size_bytes: 1 },
+            archive: rack_schema::Archive { url: "https://registry.rattlerack.test/releases/rt_a/release/1.0.0/a.tar.gz".into(), sha256: rack_project::sha256(i.to_string().as_bytes()), size_bytes: 1 },
             source_commit: "a".repeat(40),
             source_path: "registry/submissions/rt_bulk/source".into(),
             supported_sdks: vec!["0.1.0".into()],
             proof_report_sha256_by_sdk: [("0.1.0".to_string(), rack_project::sha256(b"r"))].into(),
-            proof_report_url_by_sdk: [("0.1.0".to_string(), "https://github.com/o/r/releases/download/t/r.json".to_string())].into(),
+            proof_report_url_by_sdk: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/rt_a/release/1.0.0/r.json".to_string())].into(),
             state: Status::Active,
             reason: None,
             published_at: T0,

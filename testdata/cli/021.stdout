@@ -4,7 +4,7 @@ The registry maintainer's commands. Each works on the local, reviewed registry
 repository DIR and its catalog state in release/catalog-state; none uploads,
 deploys or signs on its own.
 
-  init --repo DIR --registry-id UUID --origin URL --release-repo URL --public-key KEY
+  init --repo DIR --registry-id UUID --origin URL --release-registry URL --source-repo URL --public-key KEY
       start the catalog state of a new registry (KEY: base64 Ed25519 public key)
   validate --repo DIR --submission DIR
       review a committed submission against the publication policy and ledger

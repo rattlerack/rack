@@ -8,7 +8,7 @@ mod hold;
 
 pub use cas::{Cas, DEFAULT_CACHE_CAP, DEFAULT_LOCK_WAIT, free_bytes, is_digest, sha256_hex};
 pub use extract::{File, Limits, PACKAGE_LIMITS, SDK_LIMITS, extract};
-pub use fetch::{Cancel, GITHUB_ASSET_HOSTS, MAX_REDIRECTS, Policy, Transport, archive_policy, catalog_policy, fetch_bytes};
+pub use fetch::{Cancel, MAX_REDIRECTS, Policy, Transport, archive_policy, catalog_policy, fetch_bytes};
 pub use hold::{Held, PruneResult, VIEW_PREFIX};
 
 #[cfg(test)]

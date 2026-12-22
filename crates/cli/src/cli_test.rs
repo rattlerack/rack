@@ -108,12 +108,11 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
 }
 
-// --version prints this rack's version, the one release/versions.json names.
+// --version prints this rack's version, the one release/versions/cli.txt holds.
 #[test]
 fn test_version_prints_the_version() {
-    let versions = std::fs::read(testdata().join("../release/versions.json")).unwrap();
-    let versions: serde_json::Value = serde_json::from_slice(&versions).unwrap();
-    let version = versions["cli"].as_str().unwrap();
+    let version = std::fs::read_to_string(testdata().join("../release/versions/cli.txt")).unwrap();
+    let version = version.trim_end();
     let ran = invoke(&["--version"]);
     assert!(ran.code == 0 && ran.stdout == format!("rack {version}\n") && ran.stderr.is_empty(), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
     let ran = invoke(&["--json", "--version"]);
@@ -415,7 +414,7 @@ fn test_registry_commands_from_nothing_to_yank() {
     std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
     let public = rack_schema::base64::encode(&key.verifying_key().to_bytes());
     let repo_s = repo.to_string_lossy().into_owned();
-    f.cli(0, &["registry", "init", "--repo", &repo_s, "--registry-id", rack_registrytest::REGISTRY_ID, "--origin", ORIGIN, "--release-repo", "https://github.com/rattlerack-test/registry", "--public-key", &public]);
+    f.cli(0, &["registry", "init", "--repo", &repo_s, "--registry-id", rack_registrytest::REGISTRY_ID, "--origin", ORIGIN, "--release-registry", rack_registrytest::RELEASES, "--source-repo", "https://github.com/rattlerack-test/registry", "--public-key", &public]);
 
     // The SDK release, uploaded and added.
     let syn = SyntheticSdk::new("0.1.0");

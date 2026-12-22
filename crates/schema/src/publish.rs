@@ -162,6 +162,15 @@ fn check_repo(s: &str, path: &str) -> Result<(), Error> {
     }
 }
 
+/// An HTTPS URL with no port, query or slash at its end: a release registry's anchor.
+fn check_anchor(s: &str, path: &str) -> Result<(), Error> {
+    let u = parse_https_url(s).map_err(|e| field_error(path, e))?;
+    if u.host != u.hostname() || !u.raw_query.is_empty() || u.force_query || s.ends_with('/') {
+        return Err(field_error(path, format!("{s:?} is not a release registry's anchor: an HTTPS URL with no port, query or slash at its end")));
+    }
+    Ok(())
+}
+
 /// The maintainer's record of a submission's review (sections 8.4, 8.5 and S06): who submitted
 /// it in which pull request, the maintainer who approved its licence and ownership, and the
 /// separate reviewer of its source.
@@ -222,14 +231,16 @@ impl Review {
 // --- release/catalog-state/registry.json ------------------------------------------------
 
 /// The registry's identity in its catalog state: its id, the origin that serves its catalog,
-/// the public key its catalogs are signed with, and the GitHub repository whose releases hold
-/// its assets.
+/// the public key its catalogs are signed with, the release registry that publishes its SDKs and
+/// packages, and the GitHub repository of its reviewed sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryConfig {
     pub registry_id: String,
     pub origin: String,
     pub public_key: [u8; PUBLIC_KEY_SIZE],
-    pub release_repo: String,
+    /// The release registry's anchor, with no slash at its end.
+    pub release_registry: String,
+    pub source_repo: String,
 }
 
 impl RegistryConfig {
@@ -249,9 +260,10 @@ impl RegistryConfig {
         let public_key: [u8; PUBLIC_KEY_SIZE] = raw.as_slice().try_into().map_err(|_| {
             field_error("publicKey", format!("decodes to {} bytes, not the {PUBLIC_KEY_SIZE} of an Ed25519 public key", raw.len()))
         })?;
-        let release_repo = o.string("releaseRepo", &check_repo)?;
+        let release_registry = o.string("releaseRegistry", &check_anchor)?;
+        let source_repo = o.string("sourceRepo", &check_repo)?;
         o.done()?;
-        Ok(RegistryConfig { registry_id, origin, public_key, release_repo })
+        Ok(RegistryConfig { registry_id, origin, public_key, release_registry, source_repo })
     }
 
     /// The configuration as a JSON value.
@@ -261,7 +273,8 @@ impl RegistryConfig {
             m("registryId", Value::str(&self.registry_id)),
             m("origin", Value::str(&self.origin)),
             m("publicKey", Value::str(base64::encode(&self.public_key))),
-            m("releaseRepo", Value::str(&self.release_repo)),
+            m("releaseRegistry", Value::str(&self.release_registry)),
+            m("sourceRepo", Value::str(&self.source_repo)),
         ])
     }
 }
@@ -427,7 +440,7 @@ pub fn check_notes(s: &str) -> Result<(), Error> {
     bounded_bytes(crate::documents::MAX_SDK_NOTES_BYTES)(s, "notes")
 }
 
-/// Validates a GitHub Release asset URL.
+/// Validates the URL of a file a release registry publishes.
 pub fn check_release_url_string(s: &str) -> Result<(), Error> {
     check_release_url(s, "")
 }

@@ -19,19 +19,20 @@ pub const SUBMISSION_FILE: &str = "submission.json";
 pub const REVIEW_FILE: &str = "review.json";
 pub const SOURCE_DIR: &str = "source";
 
-/// The GitHub release that holds a package release's assets.
-pub fn release_tag(name: &str, version: &str) -> String {
-    format!("pkg-{name}-{version}")
-}
+/// The product the release registry publishes SDKs as. A package is published as a product of its
+/// own name.
+pub const SDK_PRODUCT: &str = "rattlerack-sdk";
+/// The channel SDKs and packages are published on.
+pub const CHANNEL: &str = "release";
 
-/// The release asset name of a proof report.
+/// The published file name of a proof report.
 pub fn report_name(name: &str, version: &str, sdk: &str, digest: &str) -> String {
     format!("proof-{name}-{version}-sdk-{sdk}-{digest}.json")
 }
 
-/// The GitHub Release download URL of an asset of a release.
-pub fn asset_url(repo: &str, tag: &str, file: &str) -> String {
-    format!("{}/releases/download/{tag}/{file}", repo.strip_suffix('/').unwrap_or(repo))
+/// The URL a release registry publishes a file of a product's version at.
+pub fn asset_url(registry: &str, product: &str, version: &str, file: &str) -> String {
+    format!("{registry}/{product}/{CHANNEL}/{version}/{file}")
 }
 
 /// Gives the sdk.json of an installed SDK.
@@ -178,7 +179,7 @@ pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) ->
         license: pkg.metadata.license.clone(),
         dependencies: m.dependencies.clone(),
         archive: Archive {
-            url: asset_url(&s.config.release_repo, &release_tag(&m.name, &m.version), &archive_name(&m.name, &m.version, &digest)),
+            url: asset_url(&s.config.release_registry, &m.name, &m.version, &archive_name(&m.name, &m.version, &digest)),
             sha256: digest.clone(),
             size_bytes: archive.len() as i64,
         },

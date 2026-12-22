@@ -125,20 +125,20 @@ fn envelope_seeds() -> Vec<Vec<u8>> {
 }
 
 /// An accepted URL is https, has a host, and carries no user information or fragment; a release
-/// URL is on github.com.
+/// URL also has no port and no query.
 pub fn uri(data: &[u8]) {
     let Ok(s) = std::str::from_utf8(data) else { return };
     if let Ok(u) = parse_https_url(s) {
         assert!(u.scheme == "https" && !u.hostname().is_empty() && !u.has_user && u.fragment.is_empty(), "accepted {s:?} as {u:?}");
     }
     if let Ok(u) = parse_release_url(s) {
-        assert_eq!(u.host, "github.com", "accepted the release URL {s:?}");
+        assert!(u.host == u.hostname() && u.raw_query.is_empty(), "accepted the release URL {s:?}");
     }
 }
 
 fn uri_seeds() -> Vec<Vec<u8>> {
     [
-        "https://github.com/o/r/releases/download/t/f.tar.gz",
+        "https://releases.example.org/p/release/1.0.0/f.tar.gz",
         "https://example.org/x?y=1",
         "http://example.org",
         "https://user@host/",

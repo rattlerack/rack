@@ -1,20 +1,17 @@
-//! The fixture origin: it serves bytes by host and path, for the registry and GitHub's release
-//! asset hosts alike.
+//! The fixture origin: it serves bytes by host and path, for the registry's
+//! catalogs and its release registry alike.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rack_transport::{GITHUB_ASSET_HOSTS, Policy, archive_policy, catalog_policy};
+use rack_transport::{Policy, archive_policy, catalog_policy};
 
 use crate::https::{Certificates, Request, Responder, Server};
 
 /// The registry's host.
 pub const REGISTRY_HOST: &str = "registry.rattlerack.test";
-
-/// The names the fixture origin answers for: the registry and GitHub's release asset hosts.
-pub const HOSTS: [&str; 4] = [REGISTRY_HOST, GITHUB_ASSET_HOSTS[0], GITHUB_ASSET_HOSTS[1], GITHUB_ASSET_HOSTS[2]];
 
 #[derive(Default)]
 struct Files {
@@ -42,10 +39,10 @@ impl Origin {
         Origin::at("127.0.0.1:0".parse().expect("an address")).expect("a loopback port")
     }
 
-    /// Starts the origin at `addr`: at the loopback's port 443, with [`HOSTS`] mapped to the
+    /// Starts the origin at `addr`: at the loopback's port 443, with [`REGISTRY_HOST`] mapped to the
     /// loopback, a rack that trusts its authority reaches it as it reaches a public registry.
     pub fn at(addr: SocketAddr) -> std::io::Result<Origin> {
-        let certs = Arc::new(Certificates::new(&HOSTS));
+        let certs = Arc::new(Certificates::new(&[REGISTRY_HOST]));
         let files = Arc::new(Mutex::new(Files::default()));
         let shared = files.clone();
         let server = Server::start_at(addr, certs, Arc::new(move |req: &Request, w: &mut Responder| serve(&shared, req, w)))?;
@@ -73,7 +70,7 @@ impl Origin {
     /// The catalog and archive policies of a client of the origin, with short retry delays.
     pub fn policies(&self) -> (Policy, Policy) {
         let mut catalog = catalog_policy(&[REGISTRY_HOST]);
-        let mut archive = archive_policy(&GITHUB_ASSET_HOSTS);
+        let mut archive = archive_policy(&[REGISTRY_HOST]);
         for p in [&mut catalog, &mut archive] {
             p.transport = Some(self.server.transport());
             p.delays = vec![Duration::from_millis(10), Duration::from_millis(20)];

@@ -11,7 +11,7 @@ use rack_transport::{Cancel, Cas, Policy};
 
 use crate::archive::archive_name;
 use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_REPORT, RULE_REVIEW, RULE_SDK, RULE_STATUS, RULE_UPLOAD};
-use crate::review::{Candidate, SOURCE_DIR, SdkSource, asset_url, release_tag, report_name, review};
+use crate::review::{Candidate, SOURCE_DIR, SdkSource, asset_url, report_name, review};
 use crate::state::{State, create_file};
 use crate::tree::read_regular;
 
@@ -136,7 +136,7 @@ pub fn publish(s: &mut State, build_dir: &Path, sdks: SdkSource, u: &Uploads, no
     if b.archive != c.archive {
         return Err(policy_error(RULE_MUTATION, "", "the built archive is not the one rebuilt from the reviewed source"));
     }
-    let report_url = asset_url(&s.config.release_repo, &release_tag(&rec.name, &rec.version), &report_name(&rec.name, &rec.version, &sdk.id, &rack_project::sha256(&b.report)));
+    let report_url = asset_url(&s.config.release_registry, &rec.name, &rec.version, &report_name(&rec.name, &rec.version, &sdk.id, &rack_project::sha256(&b.report)));
     let have_url = rec.proof_report_url_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or("");
     if have_url != report_url {
         return Err(policy_error(RULE_REPORT, RELEASE_FILE, format!("the proof report's URL is {have_url}, not {report_url}")));
@@ -237,7 +237,7 @@ pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Resul
     check_report(&parsed, rec, &ledger_sdk, &c.sdk)?;
     let digest = rack_project::sha256(report);
     let name = report_name(&rec.name, &rec.version, &c.sdk.id, &digest);
-    let release = release_of(&c.change(&digest, &asset_url(&s.config.release_repo, &release_tag(&rec.name, &rec.version), &name)));
+    let release = release_of(&c.change(&digest, &asset_url(&s.config.release_registry, &rec.name, &rec.version, &name)));
     let data = rack_schema::canonical(&release.value()).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot encode {RELEASE_FILE}")))?;
     PackageRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
     for (file, bytes) in [(archive_name(&rec.name, &rec.version, &rec.archive.sha256), c.archive.as_slice()), (name, report), (RELEASE_FILE.to_string(), data.as_slice())] {

@@ -1,5 +1,0 @@
-signature: valid, key 25e9cd947092d2e97b503e9356b77271fa95eac2f884b104a9a0fd04a454b415
-sdk: sdk-0.1.0-linux-x86_64-avx2-33eda835fedd562a78d110572148ce401259bf5f19240d5a665797d672d5fdab.tar.gz verified
-cli: rack-1.0.0-linux-x86_64-0553fb12b034b56edcfbc9e433e4f0ad7a6cbea3ade8e512d1187405f2aeed30.tar.gz, 4006138 bytes, static, rack 1.0.0, trust root embedded
-sources: rack-1.0.0-source-2fc41f2912ec8f43f5a246b5fb87946bfe9e8bb672042e70030075108f7ae213.tar.gz, sdk-0.1.0-source-18666885ecd9a509d181d8dc29d038eb863e4c428d4d5a273d8d4b01815bf956.tar.gz
-release rack 1.0.0 with SDK 0.1.0: verified
