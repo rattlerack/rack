@@ -11,7 +11,7 @@
 
 set -euo pipefail
 export LC_ALL=C
-repo=$(realpath "$(dirname "$0")/../..")
+repo=$(realpath "$(dirname "$0")/..")
 prefix='# rack-generated sha256:'
 failures=0 count=0
 while IFS= read -r -d '' file; do

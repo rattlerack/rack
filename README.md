@@ -57,7 +57,7 @@ home page is <https://rattlerack.com>.
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real SDK on a supported host |
 | `tests/fuzz` | The fuzz targets, a Cargo workspace of their own |
-| `tests/release` | The seal of every committed file that rack generated |
+| `tests/generated-seals-test.sh` | The seal of every committed file that rack generated |
 | `tests/sdk`, `tests/sandbox` | The crates and the malicious build step that the sandbox's tests and the end-to-end gates build |
 | `testdata/` | Documents, signed catalogs and project files, with the bytes and outcomes rack's tests expect of them; its README describes them |
 
