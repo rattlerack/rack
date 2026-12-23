@@ -699,7 +699,9 @@ fn test_a_later_command_tells_a_newer_release_once() {
     rack.terminal = true;
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "nothing was found yet");
     let checked = run_as(&f, &rack, &["self", "check", "--background"]);
-    assert!(checked.code == 0 && checked.stderr.contains("rack 999.0.0 is available"), "{} {}", checked.stdout, checked.stderr);
+    assert!(checked.code == 0 && checked.stdout.contains("rack 999.0.0 is available"), "{} {}", checked.stdout, checked.stderr);
+    // It is what was asked for: one who wants to hear of errors only still has it.
+    assert!(run_as(&f, &rack, &["-q", "self", "check"]).stdout.contains("rack 999.0.0 is available"));
 
     rack.terminal = false;
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "a script was told");

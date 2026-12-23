@@ -199,7 +199,7 @@ fn self_check(ctx: &Context) -> Result<Answer> {
         ("newest", J::opt(&newest.map(|v| v.to_string()))),
         ("update", J::opt(&newer.map(|_| update))),
     ]);
-    Ok(Answer::did(result, text))
+    Ok(Answer::shows(result, format!("{text}\n")))
 }
 
 fn self_update(ctx: &Context) -> Result<Answer> {
