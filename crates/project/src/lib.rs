@@ -19,12 +19,14 @@ use std::time::{Duration, Instant};
 
 use rack_failure::{Code, Error, Result};
 
+mod check;
 mod fresh;
 mod generate;
 mod init;
 mod manifest;
 pub(crate) mod txn;
 
+pub use check::{CheckFacts, CheckPlan, PartAction, PartFacts, Reason, decide_check, decide_part};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, decide_fresh, decide_generated};
 pub use generate::{
     BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, SDK_LINK, STD_LABEL, classify_generated, generate_build, generate_module, can_label, root_target, sealed,

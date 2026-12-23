@@ -1,10 +1,10 @@
 //! Generates the Rust package of the Lean model in ../../formal with lungo's Rust code
-//! generation: the model's five state machines are compiled and exported, their laws read for
+//! generation: the model's six modules of decisions are compiled and exported, their laws read for
 //! their assurance records, and every decision rack mirrors must rest on a proved claim.
 
 fn main() -> lungo_build::Result<()> {
     let mut build = lungo_build::configure().facade_namespace("Rack").deny_axioms(true);
-    for module in ["Catalog", "Ledger", "SdkStore", "Project", "SelfUpdate"] {
+    for module in ["Catalog", "Ledger", "SdkStore", "Project", "SelfUpdate", "Check"] {
         build = build.root_module(format!("RackFormal.{module}")).assurance_module(format!("RackFormal.{module}Laws"));
     }
     for claim in [
@@ -22,6 +22,8 @@ fn main() -> lungo_build::Result<()> {
         "Rack.SelfUpdate.start",
         "Rack.SelfUpdate.tell",
         "Rack.SelfUpdate.decideUpdate",
+        "Rack.Check.decidePart",
+        "Rack.Check.decide",
     ] {
         build = build.require_claims(claim);
     }

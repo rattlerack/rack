@@ -8,3 +8,5 @@ import RackFormal.Project
 import RackFormal.ProjectLaws
 import RackFormal.SelfUpdate
 import RackFormal.SelfUpdateLaws
+import RackFormal.Check
+import RackFormal.CheckLaws

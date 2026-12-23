@@ -15,11 +15,13 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/ProjectLaws.lean` | Their laws, proved and registered as lungo claims: a lock is fresh exactly when everything it pins matches, a hand edit is reported as one, rack lock never overwrites a hand-edited file unless told to and then keeps a copy, and the version picked for a can is a requested one no smaller than any request. |
 | `RackFormal/SelfUpdate.lean` | rack's decisions about its own releases of sections 8.7 and 9 (F20): `start`, when a command starts a check for a newer rack; `tell`, when one tells what a check found; and `decideUpdate`, whether an update replaces the rack that runs. |
 | `RackFormal/SelfUpdateLaws.lean` | Their laws, proved and registered as lungo claims: a check starts, and a newer release is told, at most once a day, and only by a released rack outside CI with the check on; what is told is newer than the rack that runs; and an update installs exactly the newer releases. |
+| `RackFormal/Check.lean` | `rack check`'s decision of sections 7.6 and 8.2 (F21) about the state it keeps: `decidePart`, whether a part is used, made, or made again and why; and `decide`, for the three parts. |
+| `RackFormal/CheckLaws.lean` | Their laws, proved and registered as lungo claims: a part is used exactly when it is finished, for this check and undamaged; one that is there and cannot be used is replaced with a reason; and nothing about a project's own parts remakes the one that every project shares. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, `crates/publish`'s
 `step` the ledger's `apply`, `crates/sdk` the store's steps, `crates/project`
-`decideFresh` and `decideGenerated`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
+`decideFresh`, `decideGenerated` and the check's `decide`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
 `decideUpdate`. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
@@ -31,7 +33,7 @@ and on 20,000 generated cases, `crates/publish` and the model on every refusal, 
 the 500-release capacity and on 2,000 random sequences of 40 ledger events,
 `crates/sdk` and the model on 2,000 random sequences of installs, removals and
 default changes from random stores, `crates/project` and the model on every
-combination of a lock's facts and of the generated files' states,
+combination of a lock's facts, of the generated files' states and of the facts of a check's parts,
 `crates/registry` and the model on 3,000 random lists of requested versions, and
 `crates/release` and the model under every setting on 300 random states, times and
 versions each.

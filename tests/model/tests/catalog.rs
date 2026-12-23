@@ -384,11 +384,11 @@ fn model_claims_are_proved() {
     for c in a.claims {
         assert_eq!(c.status, ClaimStatus::Proved, "claim {} is not proved", c.name);
     }
-    for (prefix, want) in [("Rack.Catalog.", 12), ("Rack.Ledger.", 4), ("Rack.Project.", 6), ("Rack.SdkStore.", 9), ("Rack.SelfUpdate.", 7)] {
+    for (prefix, want) in [("Rack.Catalog.", 12), ("Rack.Ledger.", 4), ("Rack.Project.", 6), ("Rack.SdkStore.", 9), ("Rack.SelfUpdate.", 7), ("Rack.Check.", 4)] {
         let got = a.claims.iter().filter(|c| c.name.starts_with(prefix)).count();
         assert_eq!(got, want, "claims under {prefix}, want the model's {want} laws");
     }
-    assert_eq!(a.claims.len(), 38, "claims, want the model's 38 laws");
+    assert_eq!(a.claims.len(), 42, "claims, want the model's 42 laws");
     for export in [
         "Rack.Catalog.decide",
         "Rack.Catalog.step",
@@ -404,6 +404,8 @@ fn model_claims_are_proved() {
         "Rack.SelfUpdate.start",
         "Rack.SelfUpdate.tell",
         "Rack.SelfUpdate.decideUpdate",
+        "Rack.Check.decidePart",
+        "Rack.Check.decide",
     ] {
         let d = __meta::declaration(export).unwrap_or_else(|| panic!("the model exports no {export}"));
         assert!(!d.assurance.claims.is_empty(), "{export} has no claim");

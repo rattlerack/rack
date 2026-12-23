@@ -68,7 +68,7 @@ before it publishes one, and rack checks them again when you build with it.
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step`, `usable` and `old`,
 `crates/publish` its `Rack.Ledger.apply`, `crates/sdk` its `Rack.SdkStore`
 decisions, `crates/project` its `Rack.Project.decideFresh` and
-`decideGenerated`, `crates/release` its `Rack.SelfUpdate` decisions, and `crates/registry` its `Rack.Project.wanted`, definition
+`decideGenerated` and `Rack.Check.decide`, `crates/release` its `Rack.SelfUpdate` decisions, and `crates/registry` its `Rack.Project.wanted`, definition
 by definition. A defect in them is fixed in the
 model first.
 
