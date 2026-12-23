@@ -931,7 +931,7 @@ fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
 fn test_the_catalog_and_its_archives_come_from_the_registrys_host() {
     let home = rack_registrytest::Home::new("cli-hosts");
     let path = home.path().to_str().unwrap().to_string();
-    let dirs = rack_toolchain::Dirs::from_env(&|name: &str| (name == "HOME").then(|| path.clone().into())).unwrap();
+    let dirs = rack_toolchain::Dirs::from_env(|name: &str| (name == "HOME").then(|| path.clone().into())).unwrap();
     let m = manager(rack_registrytest::root(), dirs, &rack_progress::Progress::default()).unwrap();
     assert_eq!((m.catalog_policy.hosts, m.archive_policy.hosts), (vec![rack_registrytest::REGISTRY_HOST.to_string()], vec![rack_registrytest::REGISTRY_HOST.to_string()]));
 }
