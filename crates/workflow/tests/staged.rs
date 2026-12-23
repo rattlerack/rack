@@ -30,7 +30,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &sdk_dir, &sdk, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 5] = [
+    let tests: [Test; 6] = [
+        ("quick_check_of_a_program_with_cans", quick_check_of_a_program_with_cans),
         ("quick_check_survives_a_kill", quick_check_survives_a_kill),
         ("quick_check_finds_what_a_build_would", quick_check_finds_what_a_build_would),
         ("quick_check_reads_only_what_it_checked", quick_check_reads_only_what_it_checked),
@@ -138,6 +139,35 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
     }
     let tests = run.unwrap().outcome.unwrap().tests;
     assert_eq!(tests.get("//:app_test").map(String::as_str), Some("PASSED"), "tests {tests:?}");
+    Ok(())
+}
+
+// A program that uses cans is checked against their contracts, which the project's own part holds,
+// and nothing of theirs is in the part that every project shares.
+fn quick_check_of_a_program_with_cans() -> Outcome {
+    let (s, sdk_dir, sdk) = real_sdk()?;
+    let home = Home::new("quick-cans");
+    let (cas, records) = fixture_cans(&home, &sdk.id);
+    let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    let (dir, m) = new_project(&home, &sdk, "app", "bin", &deps, DIAMOND_APP);
+    let d = rack_registry::walk(&records, &deps, None).unwrap();
+    let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
+    let st = staged(&dir, &m, &sdk_dir, &sdk, releases, Some(cas));
+    let prepared = home.path().join("prepared");
+    let folders = |dir: &Path| fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<std::collections::BTreeSet<_>>();
+    let started = std::time::Instant::now();
+    assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
+    println!("the first check took {:?}", started.elapsed());
+    let (own, shared) = (folders(&dir.join(".rack/check/project/files/modules")), folders(&prepared.join("the-sdk/files")));
+    for can in ["left", "right", "base"] {
+        assert!(own.iter().any(|f| f.contains(can)), "{can} is not in the project's part: {own:?}");
+        assert!(!shared.iter().any(|f| f.contains(can)), "{can} is in the shared part: {shared:?}");
+    }
+    let started = std::time::Instant::now();
+    assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
+    println!("the next check took {:?}", started.elapsed());
+    edit(&dir.join("src/main.rt"), "    left::left()\n}\n\n#[test]", "    left::nothing()\n}\n\n#[test]");
+    assert!(matches!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::DoesNotCompile(_)), "a function no can has");
     Ok(())
 }
 

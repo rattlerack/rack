@@ -3,6 +3,11 @@
 //! SHA-256 and its stamp: its size, inode, and times of modification and change. A user can set a
 //! file's modification time back, but not its change time, so a file with its recorded stamp was
 //! not written since, short of damage below the file system.
+//!
+//! Nothing here waits for the disk: a check runs at every edit, and what it keeps can be made again.
+//! A crash of the host may so lose what a file held and keep its stamp, so stamps count only until
+//! the host starts again: the record names the boot it was written in, and in another every file is
+//! hashed.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -42,6 +47,8 @@ struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
     key: String,
+    /// The boot of the host in which the stamps were taken.
+    boot: String,
     files: BTreeMap<String, Entry>,
     links: BTreeMap<String, String>,
 }
@@ -57,6 +64,12 @@ pub(crate) struct Part {
 fn io_err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> Error {
     let what = format!("{what} {}", path.display());
     move |e| Error::wrap(Code::Io, e, what)
+}
+
+/// The host's present boot. A stamp is taken for good only with one, so a host that names none has
+/// its files hashed each time.
+fn boot() -> String {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default()
 }
 
 fn hash(path: &Path) -> io::Result<String> {
@@ -122,7 +135,8 @@ impl Part {
         if links != record.links || !files.keys().eq(record.files.keys()) {
             return false;
         }
-        if files.values().eq(record.files.values().map(|e| &e.stamp)) {
+        let boot = boot();
+        if !boot.is_empty() && record.boot == boot && files.values().eq(record.files.values().map(|e| &e.stamp)) {
             return true;
         }
         if !record.files.iter().all(|(rel, e)| hash(&root.join(rel)).is_ok_and(|h| h == e.sha256)) {
@@ -131,6 +145,7 @@ impl Part {
         for (rel, stamp) in files {
             record.files.get_mut(&rel).expect("the same files").stamp = stamp;
         }
+        record.boot = boot;
         // Not written, the next check hashes the files again.
         let _ = self.seal(&self.dir, &record);
         true
@@ -138,7 +153,8 @@ impl Part {
 
     fn seal(&self, dir: &Path, record: &Record) -> Result<()> {
         let data = serde_json::to_vec(record).map_err(|e| Error::wrap(Code::Internal, e, "cannot write a record"))?;
-        rack_project::write_file_atomic(&dir.join(RECORD), &data, 0o600)
+        let (new, at) = (dir.join(format!("{RECORD}.new")), dir.join(RECORD));
+        fs::write(&new, &data).and_then(|()| fs::rename(&new, &at)).map_err(io_err("cannot write", &at))
     }
 
     /// Puts the files of the folder `made`, which it takes, with these links in the part's place,
@@ -167,14 +183,12 @@ impl Part {
         let mut files = BTreeMap::new();
         for (rel, stamp) in stamps {
             let path = root.join(&rel);
-            File::open(&path).and_then(|f| f.sync_all()).map_err(io_err("cannot sync", &path))?;
             let sha256 = hash(&path).map_err(io_err("cannot read", &path))?;
             files.insert(rel, Entry { sha256, stamp });
         }
-        self.seal(temp, &Record { key: self.key.clone(), files, links })?;
+        self.seal(temp, &Record { key: self.key.clone(), boot: boot(), files, links })?;
         rack_project::remove_tree(&self.dir).map_err(io_err("cannot replace", &self.dir))?;
-        fs::rename(temp, &self.dir).map_err(io_err("cannot put in place", &self.dir))?;
-        rack_project::sync_dir(self.dir.parent().expect("a part lies in a folder"))
+        fs::rename(temp, &self.dir).map_err(io_err("cannot put in place", &self.dir))
     }
 
     /// A new folder beside the part to make it in. What an ended making or [`Part::put`] left is

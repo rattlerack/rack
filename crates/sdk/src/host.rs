@@ -26,7 +26,8 @@ pub const MIN_MEMORY_BYTES: u64 = 11 << 30;
 /// The disk section 1.3 asks for, counting what rack already holds: free space and its installed
 /// SDKs and cache together. An SDK takes 4.4 GiB installed with its archive in the cache, and a
 /// checked build adds next to nothing on disk, as its outputs stay in the sandbox's memory;
-/// replacing an SDK holds two at once, which 10 GiB leaves room for.
+/// what quick checks prepare of an SDK takes 1.1 GiB. Replacing an SDK holds two at once, which
+/// 10 GiB leaves room for.
 pub const HOST_FREE_GIB: u64 = 10;
 /// [`HOST_FREE_GIB`] in bytes: free and held by rack together.
 pub const MIN_FREE_BYTES: u64 = HOST_FREE_GIB << 30;

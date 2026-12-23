@@ -613,7 +613,8 @@ impl Sandbox {
                 let size = f.metadata().map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?.len();
                 if size > 0 {
                     let limits = rack_transport::Limits { files: MAX_EXPORTED, bytes: scratch_limit, file_bytes: scratch_limit };
-                    match rack_transport::extract(&mut f, dir, limits, "") {
+                    // What a command keeps of its exports it writes, and syncs, itself.
+                    match rack_transport::extract_unsynced(&mut f, dir, limits, "") {
                         // The init could not export everything, and said why: nothing is taken.
                         Err(e) if e.code == Code::Integrity && result.exit_code == crate::init::FAILED => {}
                         other => {

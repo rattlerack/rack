@@ -100,6 +100,26 @@ fn a_copied_part_is_used_once_its_files_are_hashed() {
     assert_eq!(decide_part(bad.look()), PartAction::Remake(Reason::Damaged));
 }
 
+// A crash of the host may leave a file with its stamp and without its bytes, so in another boot the
+// bytes decide.
+#[test]
+fn stamps_count_only_in_their_boot() {
+    let home = Home::new("kept-boot");
+    let p = put(&home, "k");
+    let record = p.dir.join("record.json");
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let before = fs::read_to_string(&record).unwrap();
+    assert_eq!(before.matches(boot.trim()).count(), 1, "{before}");
+    let earlier = before.replace(boot.trim(), "an-earlier-boot");
+    fs::write(&record, &earlier).unwrap();
+    assert_eq!(decide_part(p.look()), PartAction::Use);
+    assert_eq!(fs::read_to_string(&record).unwrap(), before, "the record keeps the earlier boot");
+
+    // The stamp is the file's, and its bytes are not the recorded ones.
+    fs::write(&record, earlier.replace(&rack_project::sha256(b"contracts"), &rack_project::sha256(b"other"))).unwrap();
+    assert_eq!(decide_part(p.look()), PartAction::Remake(Reason::Damaged));
+}
+
 // What an ended put leaves is not a part, and the next making removes it.
 #[test]
 fn an_unfinished_part_is_never_used() {

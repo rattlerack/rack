@@ -115,6 +115,16 @@ fn type_name(t: u8) -> String {
 /// beside `dest` that is renamed to `dest` only when every entry passed; on failure nothing
 /// remains. It returns every file it wrote.
 pub fn extract(archive: impl Read, dest: &Path, limits: Limits, strip: &str) -> Result<Vec<File>> {
+    extract_to(archive, dest, limits, strip, true)
+}
+
+/// [`extract`], for files that need not outlive a crash of the host: it waits for no disk.
+pub fn extract_unsynced(archive: impl Read, dest: &Path, limits: Limits, strip: &str) -> Result<Vec<File>> {
+    extract_to(archive, dest, limits, strip, false)
+}
+
+fn extract_to(archive: impl Read, dest: &Path, limits: Limits, strip: &str, synced: bool) -> Result<Vec<File>> {
+    let sync = |dir: &Path| if synced { rack_project::sync_dir(dir) } else { Ok(()) };
     match fs::symlink_metadata(dest) {
         Ok(_) => return Err(Error::new(Code::Io, format!("{} already exists", dest.display()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -123,13 +133,13 @@ pub fn extract(archive: impl Read, dest: &Path, limits: Limits, strip: &str) -> 
     let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let base = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = make_temp_dir(parent, &format!("{TEMP_PREFIX}{base}-")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot extract into {}", parent.display())))?;
-    let done = extract_into(archive, &temp, limits, strip).and_then(|files| rack_project::sync_dir(&temp).map(|()| files)).and_then(|files| {
+    let done = extract_into(archive, &temp, limits, strip).and_then(|files| sync(&temp).map(|()| files)).and_then(|files| {
         fs::rename(&temp, dest).map_err(|e| Error::wrap(Code::Io, e, format!("cannot move the extracted archive to {}", dest.display())))?;
         Ok(files)
     });
     match done {
         Ok(files) => {
-            rack_project::sync_dir(parent)?;
+            sync(parent)?;
             Ok(files)
         }
         Err(e) => {
