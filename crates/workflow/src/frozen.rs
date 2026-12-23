@@ -595,6 +595,9 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
                 ..Default::default()
             };
             let res = s.run(e.cancel, &spec)?;
+            if res.cancelled {
+                return Err(Error::new(Code::Cancelled, format!("{name} was ended: rack was cancelled")));
+            }
             if let Some(why) = res.ended() {
                 e.progress.warning(format!("the program was ended: {why}"));
                 return Ok(128 + 9);

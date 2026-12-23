@@ -231,8 +231,9 @@ with every version of the can. -v adds the digests and addresses.",
         name: "add",
         params: &[CANS],
         what: "add cans to rack.toml as direct dependencies",
-        more: "Each release must be active and checked with the project's SDK. Nothing is resolved: the
-lock is then stale.",
+        more: "Each release must be active and checked with the project's SDK. Another member of the
+workspace is added by its name alone, in the version it has. Nothing is resolved: the lock
+is then stale.",
         result: "{name, minimum, lockStale} for one can, {cans: [{name, minimum}], lockStale} for several",
         ..PLAIN
     },

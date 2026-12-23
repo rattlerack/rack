@@ -214,3 +214,31 @@ fn a_member_that_is_refused_is_not_made() {
     assert!(e.code == 0 && e.stderr.contains("made the library other for SDK 0.1.0, a member of the workspace"), "{e:?}");
     assert!(std::fs::read_to_string(w.at("site/rack-workspace.toml")).unwrap().contains("\"more/other\""));
 }
+
+// A member's name stands for the member, whose version is its own: nothing of the registry is asked.
+#[test]
+fn another_member_is_added_by_its_name_alone() {
+    let w = world("add-member");
+    let policy = || std::fs::read_to_string(w.at("site/policy/rack.toml")).unwrap();
+    let e = w.rack("site/policy", &["add", "wire"]).terminals(false, false, false).env("RACK_WORLD_NO_NETWORK", Some("1")).run();
+    assert!(e.code == 0 && policy().contains("wire = \"0.1.0\""), "{e:?}");
+    assert!(e.stderr.contains("the same, asking nothing: rack add wire@0.1.0"), "{}", e.stderr);
+
+    // Of a dependency that is a member, an update takes the version it has now.
+    let toml = w.at("site/wire/rack.toml");
+    std::fs::write(&toml, std::fs::read_to_string(&toml).unwrap().replace("version = \"0.1.0\"", "version = \"0.2.0\"")).unwrap();
+    let e = w.rack("site/policy", &["update", "wire"]).terminals(false, false, false).run();
+    assert!(e.code == 0 && policy().contains("wire = \"0.2.0\""), "{e:?}");
+}
+
+#[test]
+fn the_other_members_are_offered_beside_the_cans() {
+    let w = world("offer-members");
+    let mut s = ask(&w, "site/policy", &["add"]);
+    s.sees("Choose a can to add:").types("member").sees("Choose a can to add: member  1/").sees("› wire  a member of the workspace, 0.1.0").types("\r");
+    let e = s.end();
+    assert!(e.code == 0 && e.screen.contains(&"the same, asking nothing: rack add wire@0.1.0".to_string()), "{e:?}");
+    let mut s = ask(&w, "site/policy", &["update"]);
+    s.sees("› wire  0.1.0 or later, a member of the workspace").types("\r");
+    assert_eq!(s.end().code, 0);
+}

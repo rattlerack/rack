@@ -119,6 +119,23 @@ fn a_running_program_has_ctrl_c_and_its_own_status() {
 }
 
 #[test]
+fn a_program_that_rack_ends_is_told_of_on_the_terminal_too() {
+    let w = world("ended");
+    let e = w.rack("app", &["run"]).terminals(true, true, true).build("overruns").run();
+    assert_eq!(e.screen, ["ready", "warning: the program was ended: it ran past its time limit", "rack: the program exited with status 137"]);
+    assert!(e.code == 137 && e.given_back, "{e:?}");
+
+    // SIGTERM is not the program's: it cancels the command, whatever that runs.
+    let mut s = w.rack("app", &["run"]).terminals(true, true, true).start();
+    s.sees("ready");
+    // SAFETY: the process is the one this test started, and is not waited for yet.
+    unsafe { libc::kill(s.pid(), libc::SIGTERM) };
+    let e = s.end();
+    assert_eq!(e.screen, ["ready", "error: rack run was cancelled before it was done"]);
+    assert_eq!(e.code, 130);
+}
+
+#[test]
 fn ctrl_z_stops_the_build_with_rack_and_fg_goes_on() {
     let w = world("suspend");
     let mut s = w.rack("app", &["build"]).terminals(true, true, true).slow(30).shell("\"$@\"; echo \"stopped $?\"; read -r line; echo \"typed $line\"; fg > /dev/null; echo \"ended $?\"").start();

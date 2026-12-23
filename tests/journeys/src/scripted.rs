@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rack_bazel::{Confine, RunResult, Sink, Spec};
 use rack_failure::{Code, Error, Result};
@@ -25,6 +25,8 @@ pub enum Build {
     Stubborn,
     /// rack itself fails in the middle of it.
     Panics,
+    /// It passes, and the program it makes is ended by the sandbox's time limit.
+    Overruns,
 }
 
 /// The sandbox: what builds do, and how long each line of Bazel's takes.
@@ -42,6 +44,7 @@ impl Scripted {
             Ok("refuted") => Build::Refuted,
             Ok("stubborn") => Build::Stubborn,
             Ok("panics") => Build::Panics,
+            Ok("overruns") => Build::Overruns,
             Ok(other) => panic!("no build is {other:?}"),
         };
         let ms = std::env::var("RACK_WORLD_LINE_MS").map_or(1, |v| v.parse().expect("milliseconds"));
@@ -185,14 +188,34 @@ impl Scripted {
     fn program(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
         let name = spec.command[0].rsplit('/').next().unwrap();
         let mut child = Command::new(spec.input.as_ref().unwrap().join(name)).args(&spec.command[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
-        let _known = cancel.runs(Arc::new(Program(child.id() as libc::pid_t)));
+        let group = child.id() as libc::pid_t;
+        let _known = cancel.runs(Arc::new(Program(group)));
         let mut out = child.stdout.take().unwrap();
-        let mut buf = [0u8; 256];
-        while let Ok(n @ 1..) = out.read(&mut buf) {
-            say(&spec.stdout, &String::from_utf8_lossy(&buf[..n]));
-        }
-        let status = child.wait().unwrap();
-        Ok(RunResult { exit_code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap()), started: true, ..RunResult::default() })
+        let to = spec.stdout.clone();
+        let telling = std::thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            while let Ok(n @ 1..) = out.read(&mut buf) {
+                say(&to, &String::from_utf8_lossy(&buf[..n]));
+            }
+        });
+        // The watchdog, as the real sandbox has it.
+        let (began, mut result) = (Instant::now(), RunResult { started: true, ..RunResult::default() });
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            result.cancelled = cancel.is_cancelled();
+            result.timed_out = self.build == Build::Overruns && began.elapsed() > Duration::from_millis(300);
+            if result.cancelled || result.timed_out {
+                // SAFETY: a signal to the group of the process this started, which is not waited for yet.
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+                break child.wait().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        telling.join().unwrap();
+        result.exit_code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap());
+        Ok(result)
     }
 }
 

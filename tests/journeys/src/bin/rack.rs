@@ -13,7 +13,10 @@ fn main() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set: the journeys start this"));
     let (at, issued) = (PathBuf::from(var("RACK_WORLD")), rack_schema::parse_time(&var("RACK_WORLD_ISSUED")).expect("a time"));
     let pace = std::env::var("RACK_WORLD_PACE_MS").ok().map(|ms| Duration::from_millis(ms.parse().expect("milliseconds")));
-    let (registry, script) = (Registry::new(issued, pace), Scripted::from_env());
+    let (mut registry, script) = (Registry::new(issued, pace), Scripted::from_env());
+    if std::env::var_os("RACK_WORLD_NO_NETWORK").is_some() {
+        registry.origin.server.stop();
+    }
     if script.build == Build::Panics {
         // A report that takes a moment to be read: nothing may be drawn over it meanwhile.
         let report = std::panic::take_hook();

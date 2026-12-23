@@ -10,6 +10,7 @@ use rack_failure::{Code, Error, Missing, Result};
 use rack_progress::{Event, Listener, Progress, Unit};
 use rack_sdk::Manager;
 use rack_terminal::{Asker, Choice, Conflict, Form, Lines, Live, Outcome, Paint, Phase, Place, RECORD_EVERY, Settled, Stream, Style, Warnings, Ways, can_ask, outcome, settle, time_text, worth_telling};
+use rack_trust::Catalog;
 
 use crate::json::J;
 use crate::line::{Global, Line};
@@ -162,15 +163,12 @@ impl Listener for Records {
 
 /// The live view of a command, open while a step runs and closed while something is asked.
 struct Viewed {
-    out: Out,
-    style: Style,
-    title: String,
-    steps: &'static [&'static str],
-    verbose: bool,
+    /// Opens a view.
+    view: Box<dyn Fn() -> std::io::Result<Live> + Send + Sync>,
     open: Mutex<Option<Live>>,
-    /// A program has the terminal.
+    /// No view is opened any more: a program has the terminal, or none could be drawn.
     over: AtomicBool,
-    /// What tells the progress when a view cannot be opened.
+    /// What tells of the command where there is no view.
     lines: Lines,
 }
 
@@ -193,16 +191,19 @@ impl Listener for Viewed {
             self.over.store(true, Ordering::SeqCst);
             return self.close();
         }
+        // What a user should know is told beside a program too, and the progress of a command that no
+        // view can be drawn for as well: a program runs in no step.
         if self.over.load(Ordering::SeqCst) {
-            return;
+            return self.lines.hear(event);
         }
         let mut open = self.open();
         if open.is_none() && matches!(event, Event::Began { .. } | Event::Waiting { .. }) {
-            match Live::open(self.out.clone(), self.style, self.title.clone(), self.steps, self.verbose) {
+            match (self.view)() {
                 Ok(l) => *open = Some(l),
                 Err(e) => {
                     self.over.store(true, Ordering::SeqCst);
-                    return self.lines.hear(Event::Warning(format!("the live view cannot be drawn, so progress is not shown: {e}")));
+                    self.lines.hear(Event::Warning(format!("the live view cannot be drawn, so progress is told as lines: {e}")));
+                    return self.lines.hear(event);
                 }
             }
         }
@@ -253,6 +254,7 @@ pub struct Session<'a> {
     form: Form,
     /// Whether a person is there to answer.
     asks: bool,
+    catalog: OnceCell<Catalog>,
     view: Option<Arc<Viewed>>,
     began: Instant,
     /// What was asked and answered.
@@ -303,23 +305,24 @@ impl<'a> Session<'a> {
             Form::Lines if steps.is_empty() => Progress::to(Brief(lines())),
             Form::Lines => Progress::to(lines()),
             Form::Live => {
-                let v = Arc::new(Viewed {
-                    out: ctx.stderr.clone(),
-                    style: styles.err,
-                    title: line.words(&[]),
-                    steps,
-                    verbose,
-                    open: Mutex::new(None),
-                    over: AtomicBool::new(false),
-                    lines: lines(),
-                });
+                let (out, title) = (ctx.stderr.clone(), line.words(&[]));
+                let open_one = move || Live::open(out.clone(), styles.err, title.clone(), steps, verbose);
+                let v = Arc::new(Viewed { view: Box::new(open_one), open: Mutex::new(None), over: AtomicBool::new(false), lines: lines() });
                 view = Some(v.clone());
                 Progress::to(Held(v))
             }
             Form::Silent if !global.asked.quiet => Progress::to(Warnings(lines())),
             Form::Silent | Form::Answer | Form::Refused(_) => Progress::default(),
         };
-        Session { ctx, line, global, styles, progress, form, asks: can_ask(place(ctx), global.asked), view, began: Instant::now(), answers: Mutex::default(), manager: OnceCell::new() }
+        Session { ctx, line, global, styles, progress, form, asks: can_ask(place(ctx), global.asked), view, began: Instant::now(), answers: Mutex::default(), manager: OnceCell::new(), catalog: OnceCell::new() }
+    }
+
+    /// The latest catalog, read once: every question of a command is about the same one.
+    pub fn catalog(&self) -> Result<&Catalog> {
+        if self.catalog.get().is_none() {
+            let _ = self.catalog.set(self.manager()?.catalog(self.ctx.cancel, false)?);
+        }
+        Ok(self.catalog.get().expect("the catalog just read"))
     }
 
     fn close_view(&self) {
@@ -521,5 +524,32 @@ pub fn wrote(ctx: &Context, styles: Styles, written: std::io::Result<()>, status
             Code::Io.exit_status()
         }
         _ => status,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A command whose view cannot be drawn tells its progress as lines, and warns as it would have.
+    #[test]
+    fn what_no_view_shows_is_told_as_lines() {
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let v = Viewed {
+            view: Box::new(|| Err(std::io::Error::other("no such terminal"))),
+            open: Mutex::new(None),
+            over: AtomicBool::new(false),
+            lines: Lines::new(out.clone(), Style::default(), false, &["inputs"]),
+        };
+        let progress = Progress::to(Held(Arc::new(v)));
+        let step = progress.begin("inputs");
+        progress.warning("SDK 0.1.0 is yanked");
+        step.done("");
+        progress.hand_over();
+        progress.warning("the program was ended: it ran past its time limit");
+        assert_eq!(
+            String::from_utf8(out.lock().unwrap().clone()).unwrap(),
+            "warning: the live view cannot be drawn, so progress is told as lines: no such terminal\n[1/1] inputs  started\nwarning: SDK 0.1.0 is yanked\n[1/1] inputs  done\nwarning: the program was ended: it ran past its time limit\n"
+        );
     }
 }

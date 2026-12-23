@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
+use rack_project::Member;
 use rack_publish::{Compared, Difference};
 use rack_sdk::{Installed, Manager};
 use rack_terminal::Choice;
@@ -117,38 +118,60 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
     Ok(Answer::did(J::obj([("path", J::str(&path)), ("name", J::str(&made.name)), ("sdk", J::str(&made.sdk))]), format!("made the {what} {} for SDK {}{whose}", made.name, made.sdk)).made(vec![path]))
 }
 
-/// The direct dependencies of the project here, to choose from.
-fn dependencies(s: &Session) -> Result<Vec<Choice>> {
-    let place = rack_project::locate(&s.ctx.cwd()?)?;
-    let w = place.read()?;
-    let here = place.here.as_ref().and_then(|f| w.by_folder(f));
-    Ok(here.map(|m| m.manifest.dependencies.iter().map(|(n, v)| Choice { value: n.clone(), what: format!("{v} or later") }).collect()).unwrap_or_default())
+/// The project here, and the workspace it is a member of.
+struct Near {
+    here: Member,
+    /// The other members, by name.
+    others: BTreeMap<String, Member>,
 }
 
-/// The SDK of the project here, whose cans are checked with it.
-fn sdk_here(s: &Session) -> Result<String> {
-    Ok(rack_project::locate(&s.ctx.cwd()?)?.read()?.sdk().to_string())
+impl Near {
+    fn read(s: &Session) -> Result<Near> {
+        let place = rack_project::locate(&s.ctx.cwd()?)?;
+        let w = place.read()?;
+        let here = place.here.as_ref().and_then(|f| w.by_folder(f)).cloned();
+        // The command itself refuses to run where no project is, in its own words.
+        let here = here.ok_or_else(|| Error::new(Code::InvalidArgument, format!("this folder holds {} and no project: run the command in a member's folder", rack_project::WORKSPACE_FILE)))?;
+        let others = w.members.iter().filter(|m| m.folder != here.folder).map(|m| (m.manifest.name.clone(), m.clone())).collect();
+        Ok(Near { here, others })
+    }
+
+    /// The direct dependencies of the project, to choose from.
+    fn dependencies(&self) -> Vec<Choice> {
+        let member = |n: &str| if self.others.contains_key(n) { ", a member of the workspace" } else { "" };
+        self.here.manifest.dependencies.iter().map(|(n, v)| Choice { value: n.clone(), what: format!("{v} or later{}", member(n)) }).collect()
+    }
+
+    /// What the project can come to depend on: the workspace's other libraries, and the cans of the
+    /// catalog. A name of both is the member's.
+    fn libraries(&self, catalog: &rack_schema::Payload) -> Vec<Choice> {
+        let members = self.others.values().filter(|m| m.manifest.kind == "lib");
+        let mut all: Vec<Choice> = members.map(|m| Choice { value: m.manifest.name.clone(), what: format!("a member of the workspace, {}", m.manifest.version) }).collect();
+        all.extend(cans(catalog).into_iter().filter(|c| c.value != self.here.manifest.name && !self.others.contains_key(&c.value)));
+        all
+    }
 }
 
-/// Each NAME@MINIMUM the line gives; where it gives none, or a name alone, the user chooses the can,
-/// or its version, of those that `names` gives.
-fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&rack_schema::Payload) -> Result<Vec<Choice>>) -> Result<Vec<String>> {
+/// Each NAME@MINIMUM the line gives; where it gives none, the user chooses the can. A name alone is
+/// completed with a version: a member's own, or, of a can, one the user chooses.
+fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&Near) -> Result<Vec<Choice>>) -> Result<Vec<String>> {
     let mut given = s.line.all("cans").to_vec();
     if !given.is_empty() && given.iter().all(|r| r.contains('@')) {
         return Ok(given);
     }
-    // Both questions are about one catalog.
-    let catalog = match s.manager().and_then(|m| m.catalog(s.ctx.cancel, false)) {
-        Ok(c) => c,
-        Err(e) => return s.part("cans", what, false, none, Err(e)).map(|name| vec![name]),
-    };
     if given.is_empty() {
-        given.push(s.part("cans", what, false, none, names(&catalog.parsed))?);
+        given.push(s.part("cans", what, false, none, Near::read(s).and_then(|n| names(&n)))?);
     }
-    let sdk = sdk_here(s)?;
+    let near = Near::read(s)?;
+    let sdk = &near.here.manifest.sdk;
     for r in given.iter_mut().filter(|r| !r.contains('@')) {
-        let all = versions(&catalog.parsed, r, &sdk).into_iter().map(|c| Choice { value: format!("{r}@{}", c.value), ..c }).collect();
-        *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("no active release of {r} was checked with SDK {sdk}"), Ok(all))?;
+        if let Some(m) = near.others.get(r.as_str()) {
+            *r = format!("{r}@{}", m.manifest.version);
+            s.answered("cans", r);
+            continue;
+        }
+        let all = s.catalog().map(|c| versions(&c.parsed, r, sdk).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect());
+        *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("no active release of {r} was checked with SDK {sdk}"), all)?;
     }
     Ok(given)
 }
@@ -195,9 +218,9 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
     let dir = ctx.cwd()?;
     // What the line leaves out comes first: it needs less of the host than the command does.
     let asked = match line.command.name {
-        "add" => requirements(s, "a can to add", "the catalog lists no can", |c| Ok(cans(c)))?,
-        "update" => requirements(s, "a dependency to update", "rack.toml has no dependency", |_| dependencies(s))?,
-        "remove" if line.all("cans").is_empty() => vec![s.chosen("cans", "a dependency to remove", false, "rack.toml has no dependency", dependencies(s))?],
+        "add" => requirements(s, "a can to add", "there is no can to add", |n| Ok(n.libraries(&s.catalog()?.parsed)))?,
+        "update" => requirements(s, "a dependency to update", "rack.toml has no dependency", |n| Ok(n.dependencies()))?,
+        "remove" if line.all("cans").is_empty() => vec![s.chosen("cans", "a dependency to remove", false, "rack.toml has no dependency", Near::read(s).map(|n| n.dependencies()))?],
         _ => line.all("cans").to_vec(),
     };
     let m = s.manager()?;
