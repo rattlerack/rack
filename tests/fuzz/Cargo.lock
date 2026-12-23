@@ -532,7 +532,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rack-failure"
-version = "0.74.3528"
+version = "0.75.3567"
 
 [[package]]
 name = "rack-fuzz"
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "rack-project"
-version = "0.74.3528"
+version = "0.75.3567"
 dependencies = [
  "libc",
  "rack-failure",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "rack-registrytest"
-version = "0.74.3528"
+version = "0.75.3567"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -574,14 +574,14 @@ dependencies = [
 
 [[package]]
 name = "rack-schema"
-version = "0.74.3528"
+version = "0.75.3567"
 dependencies = [
  "toml_edit",
 ]
 
 [[package]]
 name = "rack-transport"
-version = "0.74.3528"
+version = "0.75.3567"
 dependencies = [
  "flate2",
  "libc",
@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "rack-trust"
-version = "0.74.3528"
+version = "0.75.3567"
 dependencies = [
  "ed25519-dalek",
  "rack-failure",

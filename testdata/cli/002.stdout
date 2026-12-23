@@ -1,60 +1,65 @@
-Usage: rack [--json] [--offline] COMMAND [ARGUMENTS]
+Usage: rack COMMAND [ARGUMENTS] [FLAGS]
        rack --version | --help
 
-Commands:
-  init NAME --kind bin|lib [--sdk ID]
-                     make a new project in the folder NAME
-  setup              install rack and its SDK for this user, first on PATH
-  self check         look for a newer rack
-  self update        replace rack by its newest release
-  self uninstall --yes
-                     remove rack and everything it keeps
-  doctor             check this host, rack itself, the trust state and the
-                     default SDK
-  sdk list           list installed SDKs and, online, the catalog's SDKs
-  sdk install ID     install SDK ID from the signed catalog
-  sdk default ID     make installed SDK ID the default for new projects
-  sdk remove ID      remove installed SDK ID
-  sdk use ID         select installed SDK ID for the project here
-  add NAME@MINIMUM   add a can to rack.toml as a direct dependency
-  remove NAME        remove a direct dependency from rack.toml
-  update NAME@MINIMUM
-                     change a direct dependency's minimum and lock
-  lock [--regenerate]
-                     resolve the graph with Bazel and write rack.lock
-  deps               show the locked graph
-  fetch              cache every locked input for offline use
-  check [NAME]       check the code quickly while you edit it
-  build              build from the lock, every proof checked
-  test               run the tests from the lock, every proof checked
-  verify             check every proof again from scratch
-  run [-- ARGS...]   build the program and run it confined
-  cache prune        remove cached archives nothing needs
-  can list           show the files this library's can holds, and what it
-                     leaves out
-  can prepare --out DIR
-                     check, build and test this library from its lock and
-                     write its candidate submission to DIR
-  search [QUERY]     search the catalog's cans by name and description
-  info NAME          show a can's release (--version V for another)
-  registry ...       the registry maintainer's commands (rack registry --help)
+Start:
+  init    make a new project in the folder NAME
+  setup   install rack and its SDK for this user, first on PATH
+  doctor  check this host, rack itself, the trust state and the default SDK
 
-A rattle can (a can, for short) is a Rattle library published in rack's
-registry: its source, specifications and proofs in one archive that never
-changes, every proof checked before it is published and again when you build.
+Work on a project:
+  check   check the code quickly while you edit it
+  test    run the tests from the lock, every proof checked
+  build   build from the lock, every proof checked
+  run     build the program and run it confined
+  verify  check every proof again from scratch
 
-Flags:
-  --json      print one JSON result on stdout: {"ok":true,"result":...} or
-              {"ok":false,"error":{"code","message","details"}}
-  --offline   use no network (doctor, sdk list, search, info, deps, check,
-              build, test, verify and run only); needs a cached catalog and
-              the inputs
-  --version   print the rack version and exit
-  --help      print this help and exit
+Its cans:
+  search  search the catalog's cans by name and description
+  info    show a can's release
+  add     add cans to rack.toml as direct dependencies
+  remove  remove direct dependencies from rack.toml
+  update  change direct dependencies' least versions, and lock
+  lock    resolve the graph and write rack.lock
+  deps    show the locked graph, each can direct or transitive
+  fetch   cache and check every locked input for offline use
 
-Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache
-prerequisite, 4 network, authenticity or revocation, 5 resolution, 6 build,
-test or proof, 7 I/O or concurrent operation, 8 policy, 9 internal.
+Publish a library:
+  can list     show the files this library's can holds, and what it leaves out
+  can prepare  check, build and test this library and write its candidate submission
 
-Rattle is experimental research software; a proof rack reports is checked by
-that research toolchain, not a production-safety guarantee.
+SDKs:
+  sdk list     list installed SDKs and, online, the catalog's
+  sdk install  install an SDK from the signed catalog
+  sdk default  make an installed SDK the default for new projects
+  sdk remove   remove an installed SDK, unless it is the default or in use
+  sdk use      select an installed SDK for the project here
+
+rack itself:
+  self check      look for a newer rack
+  self update     replace rack by its newest release
+  self uninstall  remove rack and everything it keeps
+  cache prune     remove cached archives nothing needs
+
+The registry maintainer's commands are under `rack registry --help`.
+
+Flags, before or after the command:
+  --progress HOW  auto: a live view on a terminal, lines elsewhere (the default); live;
+                  plain: lines; none
+  --no-input      ask nothing: what is missing is an error that says what gives it
+  --color WHEN    auto: on a terminal, unless NO_COLOR is set (the default); always;
+                  never
+  --json          print records on stdout, one a line, the last of them the result
+  --input FILE    read the command's arguments and flags as one JSON object; - is stdin
+  --offline       use no network; needs a cached catalog and every input on disk
+  -v              say more: digests, addresses and each action of a build
+  -q              say only errors
+
+`rack COMMAND --help` says all about one command, and `rack --json COMMAND --help` says it
+to a program.
+
+Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache prerequisite,
+4 network, authenticity or revocation, 5 resolution, 6 build, test or proof, 7 I/O or
+concurrent operation, 8 policy, 9 internal, 130 cancelled.
+
+Rattle is experimental research software; a proof rack reports is checked by that
+research toolchain, not a production-safety guarantee.

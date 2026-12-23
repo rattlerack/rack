@@ -10,6 +10,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 use rack_project::TEMP_PREFIX;
 use sha2::{Digest, Sha256};
@@ -31,6 +32,8 @@ pub struct Cas {
     /// Bounds how long a fetch waits for another fetch of its digest; zero means
     /// [`DEFAULT_LOCK_WAIT`].
     pub lock_wait: Duration,
+    /// Where a download is reported, and as what.
+    pub telling: Option<(Progress, String)>,
 }
 
 /// Whether `s` is a lowercase hex SHA-256, the only name an entry has.
@@ -111,7 +114,13 @@ thread_local! {
 impl Cas {
     /// The cache in `dir`, with the default cap and lock wait.
     pub fn new(dir: impl Into<PathBuf>) -> Cas {
-        Cas { dir: dir.into(), cap: 0, lock_wait: Duration::ZERO }
+        Cas { dir: dir.into(), cap: 0, lock_wait: Duration::ZERO, telling: None }
+    }
+
+    /// The cache, reporting how far each download is, as work on `what`.
+    pub fn telling(mut self, progress: &Progress, what: impl Into<String>) -> Cas {
+        self.telling = Some((progress.clone(), what.into()));
+        self
     }
 
     /// The folder of the entries.
@@ -268,7 +277,8 @@ impl Cas {
         // The entry, once made, is a separate link: the temporary name always goes.
         let result = (|| -> Result<()> {
             let mut h = Sha256::new();
-            let mut body = resp.body.take(size + 1);
+            let (progress, what) = self.telling.clone().unwrap_or_default();
+            let mut body = progress.reading(resp.body.take(size + 1), size, what);
             let mut buf = vec![0u8; 256 << 10];
             let mut n: u64 = 0;
             loop {

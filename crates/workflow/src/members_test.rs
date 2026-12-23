@@ -14,6 +14,10 @@ use crate::pick::Open;
 use crate::workflow_test::{Fixture, want_code};
 use crate::*;
 
+fn open(dir: &Path) -> rack_failure::Result<Open> {
+    Open::at(dir, rack_project::Wait { limit: Duration::from_secs(2), progress: &Default::default(), stop: &|| false })
+}
+
 /// A workspace of three members in folders of other names: floor, which stands alone, mid, which
 /// uses it, and the program app, which uses mid.
 fn workspace(parent: &Path) -> PathBuf {
@@ -42,7 +46,7 @@ fn write(dir: &Path, m: &Manifest) {
 fn lock_by_hand(f: &Fixture, top: &Path) {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
     let inst = f.manager.use_sdk("0.1.0").unwrap();
-    let o = Open::at(top, Duration::from_secs(2)).unwrap();
+    let o = open(top).unwrap();
     let members = o.w.members.iter().zip(o.p.read_generated(&o.w, &inst.manifest).unwrap()).map(|(m, g)| LockedMember {
         folder: m.folder.clone(),
         name: m.manifest.name.clone(),
@@ -70,7 +74,7 @@ fn lock_by_hand(f: &Fixture, top: &Path) {
 fn a_command_is_for_the_member_here_or_the_ones_asked_for() {
     let home = Home::new("pick");
     let top = workspace(home.path());
-    let open = |dir: &Path| Open::at(dir, Duration::from_secs(2)).unwrap();
+    let open = |dir: &Path| open(dir).unwrap();
     let picked = |dir: &Path, pick: Pick| {
         let o = open(dir);
         let picked = o.picked(&pick);
@@ -112,15 +116,15 @@ fn one_lock_is_for_all_members() {
     want_code("an edited source", test(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
 
     // The edit is of the member here, and the other member it names is its version's authority.
-    let e_ = |r: &str| add(&e, &mid, r);
+    let e_ = |r: &str| add(&e, &mid, &[r.into()]);
     want_code("a version floor has not", e_("floor@0.2.0"), Code::InvalidManifest, "mid asks for floor 0.2.0, and crates/a is 0.1.0");
-    want_code("a cycle", add(&e, &top.join("crates/a"), "mid@0.1.0"), Code::InvalidManifest, "in a cycle: mid → floor → mid");
+    want_code("a cycle", add(&e, &top.join("crates/a"), &["mid@0.1.0".into()]), Code::InvalidManifest, "in a cycle: mid → floor → mid");
     want_code("a program", e_("app@0.1.0"), Code::InvalidManifest, "app, which is a program");
-    want_code("no member here", add(&e, &top, "floor@0.1.0"), Code::InvalidArgument, "in a member's folder");
+    want_code("no member here", add(&e, &top, &["floor@0.1.0".into()]), Code::InvalidArgument, "in a member's folder");
     assert!(!e_("floor@0.1.0").unwrap().lock_stale, "the same request again");
-    assert!(add(&e, &top.join("app"), "floor@0.1.0").unwrap().lock_stale);
+    assert!(add(&e, &top.join("app"), &["floor@0.1.0".into()]).unwrap().lock_stale);
     want_code("another member's manifest changed", build(&e, &mid, &Pick::Here, false), Code::StaleLock, "app/rack.toml changed");
-    remove(&e, &top.join("app"), "floor").unwrap();
+    remove(&e, &top.join("app"), &["floor".into()]).unwrap();
     want_code("changed back", build(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
 
     // A hand edit is named by its path.
@@ -177,6 +181,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         limits: rack_bazel::BUILD_LIMITS,
         overrides: BTreeMap::new(),
         expect: None,
+        progress: Default::default(),
     }
 }
 

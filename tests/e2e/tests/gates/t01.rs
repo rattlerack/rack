@@ -65,7 +65,7 @@ pub fn t01_sdk_at_two_places() -> Outcome {
             now: None,
             lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
             told_old: Default::default(),
-            progress: None,
+            progress: Default::default(),
         };
         let sdk = manager.use_sdk(&manifest.id).unwrap_or_else(|e| panic!("use: {e}"));
         assert!(sdk.dir.starts_with(&p.home), "the SDK is at {}, not under {}", sdk.dir.display(), p.home.display());
@@ -79,6 +79,7 @@ pub fn t01_sdk_at_two_places() -> Outcome {
             memory_mb: 8000,
             limits: limits(),
             links: Default::default(),
+            progress: Default::default(),
         };
         let out = |name: &str| site.path().join(format!("{name}-{i}"));
         let (o, ended) = build(&Cancel::new(), &sandbox, &w, &targets(&["//bounds", "//app"]), &targets(&["workspace/bazel-bin/app/app"]), &out("build"));

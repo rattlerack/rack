@@ -16,6 +16,7 @@ mod projects;
 mod publication;
 mod seeds;
 mod t01;
+mod terminal;
 mod updates;
 mod workspace;
 
@@ -26,7 +27,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
-    let tests: [Test; 11] = [
+    let tests: [Test; 12] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -34,6 +35,7 @@ fn main() {
         ("t03_to_t06_projects", projects::t03_to_t06_projects),
         ("a_workspace_builds_from_one_lock", workspace::a_workspace_builds_from_one_lock),
         ("a_failure_says_what_failed_and_where", failures::a_failure_says_what_failed_and_where),
+        ("a_real_build_is_seen_told_and_cancelled", terminal::a_real_build_is_seen_told_and_cancelled),
         ("a_year_old_catalog_stops_nothing", old_catalog::a_year_old_catalog_stops_nothing),
         ("t07_publication", publication::t07_publication),
         ("seeds_and_the_example", seeds::seeds_and_the_example),

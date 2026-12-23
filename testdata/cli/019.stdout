@@ -1,6 +1,12 @@
-Usage: rack [--json] [--offline] search [QUERY]
+Usage: rack search [QUERY]
 
-Lists the cans of the verified catalog whose name or description contains
-QUERY, ignoring case (every can without one), each by its newest active
-release, sorted by name, at most 100. Online it refreshes the signed catalog
-first; --offline uses the cached one.
+Search the catalog's cans by name and description.
+
+Lists each can by its newest active release, sorted by name, at most 100. A rattle can (a
+can, for short) is a Rattle library published in rack's registry: its source,
+specifications and proofs in one archive that never changes, every proof checked before
+it is published and again when you build.
+
+  QUERY  what a can's name or description has, in any case; every can without it
+
+Every command also takes the flags that `rack --help` lists.

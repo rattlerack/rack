@@ -18,6 +18,8 @@ path = "src/main.rs"
 
 [dependencies]
 rack-failure.workspace = true
+rack-progress.workspace = true
+rack-terminal.workspace = true
 rack-schema.workspace = true
 rack-project.workspace = true
 rack-trust.workspace = true

@@ -1,0 +1,2 @@
+error: --progress live needs stdin and stderr to be a terminal that can move its cursor, in the foreground: leave it out, or give --progress plain
+hint: usage: rack build [--member MEMBER] [--all]

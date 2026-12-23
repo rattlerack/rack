@@ -1,1 +1,1 @@
-{"error":{"code":"INVALID_ARGUMENT","details":{},"message":"--offline is not allowed with sdk default"},"ok":false}
+{"type":"result","ok":false,"error":{"code":"INVALID_ARGUMENT","details":{},"message":"--offline is not allowed with sdk default"}}

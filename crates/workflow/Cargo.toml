@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 rack-failure.workspace = true
+rack-progress.workspace = true
 rack-schema.workspace = true
 rack-project.workspace = true
 rack-trust.workspace = true
@@ -22,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+rack-terminal.workspace = true
 rack-registrytest.workspace = true
 
 [[test]]

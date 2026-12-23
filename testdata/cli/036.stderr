@@ -1,17 +1,2 @@
-rack: unknown sdk subcommand "upgrade"
-
-Usage: rack [--json] [--offline] sdk list
-       rack [--json] sdk install ID
-       rack [--json] sdk default ID
-       rack [--json] sdk remove ID
-       rack [--json] sdk use ID
-
-  list      installed SDKs with their target, status, default flag and digest;
-            online, also the catalog's SDKs (--offline allowed)
-  install   refresh the signed catalog, fetch and verify SDK ID's archive,
-            check it and install it; an SDK installed from the same archive
-            is checked again
-  default   make installed, active SDK ID the default for new projects
-  remove    remove installed SDK ID unless it is the default or in use
-  use       select installed, active SDK ID for the project in this folder,
-            in its rack.toml; its lock is then stale
+error: unknown command "sdk upgrade"
+hint: sdk has list, install, default, remove, use

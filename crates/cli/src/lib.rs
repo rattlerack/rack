@@ -8,21 +8,27 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rack_failure::{Code, Error, Result};
+use rack_progress::Progress;
 use rack_sdk::Manager;
+use rack_terminal::{Choice, Paint};
 use rack_transport::Cancel;
 use rack_trust::Root;
 
+mod commands;
 mod discover;
 mod failures;
 pub mod json;
+mod line;
 mod project;
 mod registry;
+pub mod signals;
+mod speak;
 mod updates;
-mod usage;
 
 use json::J;
+use line::{Asks, Global, parse};
+use speak::{Answer, Ended, Session};
 pub use updates::{ReleaseSource, start_background_check};
-pub use usage::*;
 
 /// Where a command writes: stdout or stderr, shared with what reports progress.
 pub type Out = Arc<Mutex<dyn Write + Send>>;
@@ -30,13 +36,36 @@ pub type Out = Arc<Mutex<dyn Write + Send>>;
 /// Reads the environment: a variable's value, if it is set.
 pub type Getenv<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
-/// Makes the SDK manager a command runs with, from the environment, reporting progress on
-/// stderr; tests give one of their own.
-pub type Environment<'a> = &'a dyn Fn(Getenv, &Out, bool) -> Result<Manager>;
+/// Makes the SDK manager a command runs with, from the environment, reporting its progress; tests
+/// give one of their own.
+pub type Environment<'a> = &'a dyn Fn(Getenv, &Progress) -> Result<Manager>;
 
 /// Makes the sandbox the project and registry commands build in; tests give one that refuses,
-/// as an unsupported host does.
-pub type SandboxMaker<'a> = &'a (dyn Fn() -> Result<rack_bazel::Sandbox> + Sync);
+/// as an unsupported host does, or one that plays a script.
+pub type SandboxMaker<'a> = &'a (dyn Fn() -> Result<Box<dyn rack_bazel::Confine>> + Sync);
+
+/// Which of a command's streams are terminals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Attached {
+    pub stdin: bool,
+    pub stdout: bool,
+    pub stderr: bool,
+    /// Another job of the shell has the terminal.
+    pub background: bool,
+}
+
+impl Attached {
+    /// This process's.
+    pub fn now() -> Attached {
+        use std::io::IsTerminal;
+        Attached {
+            stdin: std::io::stdin().is_terminal(),
+            stdout: std::io::stdout().is_terminal(),
+            stderr: std::io::stderr().is_terminal(),
+            background: rack_terminal::in_background(),
+        }
+    }
+}
 
 /// What one invocation runs with.
 pub struct Context<'a> {
@@ -54,13 +83,10 @@ pub struct Context<'a> {
     pub releases: Option<ReleaseSource>,
     /// The SDK rack setup installs: [`SDK`] but in a test, whose registry publishes a synthetic one.
     pub sdk: ShippedSdk<'a>,
-    /// Whether stderr is a terminal: a newer release is told to a person, not to a script.
-    pub terminal: bool,
+    pub attached: Attached,
     /// Starts `rack self check --background`, detached, writing to the log it is given.
     pub background: &'a dyn Fn(&std::path::Path) -> std::io::Result<()>,
 }
-
-pub const EXIT_OK: i32 = 0;
 
 /// The registry trust root this build embeds (section 7.4, S02), set when it is built: the
 /// registry's HTTPS origin, its UUID, and its Ed25519 public key as standard base64 of the raw 32
@@ -84,111 +110,19 @@ pub struct ShippedSdk<'a> {
 /// The SDK this rack ships with, which rack setup installs: the published archive sdk.txt names.
 pub const SDK: ShippedSdk<'static> = ShippedSdk { id: env!("RACK_SDK_ID"), sha256: env!("RACK_SDK_SHA256") };
 
-/// A parsed command line: the global flags, the command's words (its name, arguments and own
-/// flags, in order), and what follows "--".
-#[derive(Default)]
-pub(crate) struct Invocation {
-    pub json: bool,
-    pub offline: bool,
-    pub help: bool,
-    pub version: bool,
-    pub words: Vec<String>,
-    /// The arguments after "--", which only run takes.
-    pub passthrough: Vec<String>,
-    pub dashdash: bool,
-}
-
-/// Reads the global flags wherever they stand, and leaves every other word, a command's own
-/// flags among them, to the command. --version is global only before a command: after one it is
-/// the command's (rack info --version).
-fn parse(args: &[String]) -> (Invocation, Result<()>) {
-    let mut inv = Invocation::default();
-    for (i, a) in args.iter().enumerate() {
-        match a.as_str() {
-            "--" => {
-                inv.dashdash = true;
-                inv.passthrough = args[i + 1..].to_vec();
-                return (inv, Ok(()));
-            }
-            "--json" => inv.json = true,
-            "--offline" => inv.offline = true,
-            "--help" | "-h" => inv.help = true,
-            "--version" if inv.words.is_empty() => inv.version = true,
-            _ if a.starts_with('-') && inv.words.is_empty() => {
-                return (inv, Err(Error::new(Code::InvalidArgument, format!("unknown flag {}", rack_publish::go_quote(a)))));
-            }
-            _ => inv.words.push(a.clone()),
-        }
-    }
-    (inv, Ok(()))
-}
-
-/// A command's words split into its arguments and its flags.
-#[derive(Default)]
-pub(crate) struct CommandLine {
-    pub args: Vec<String>,
-    pub values: std::collections::BTreeMap<String, String>,
-    pub set: std::collections::BTreeSet<String>,
-}
-
-/// Splits a command's words (after its name) into arguments and flags: those in `valued` take a
-/// value, as --name VALUE or --name=VALUE, and those in `boolean` take none. Any other flag, or a
-/// flag given twice, is an invalid invocation.
-pub(crate) fn split_command(words: &[String], valued: &[&str], boolean: &[&str]) -> Result<CommandLine> {
-    let mut c = CommandLine::default();
-    let mut i = 0;
-    while i < words.len() {
-        let w = &words[i];
-        i += 1;
-        if !w.starts_with('-') {
-            c.args.push(w.clone());
-            continue;
-        }
-        let (name, value) = match w.split_once('=') {
-            Some((n, v)) => (n, Some(v.to_string())),
-            None => (w.as_str(), None),
-        };
-        if valued.contains(&name) {
-            let value = match value {
-                Some(v) => v,
-                None => {
-                    let Some(v) = words.get(i) else {
-                        return Err(Error::new(Code::InvalidArgument, format!("{name} needs a value")));
-                    };
-                    i += 1;
-                    v.clone()
-                }
-            };
-            if c.values.contains_key(name) {
-                return Err(Error::new(Code::InvalidArgument, format!("{name} is given twice")));
-            }
-            c.values.insert(name.to_string(), value);
-        } else if boolean.contains(&name) && value.is_none() {
-            if !c.set.insert(name.to_string()) {
-                return Err(Error::new(Code::InvalidArgument, format!("{name} is given twice")));
-            }
-        } else {
-            return Err(Error::new(Code::InvalidArgument, format!("unknown flag {}", rack_publish::go_quote(w))));
-        }
-    }
-    Ok(c)
-}
-
 impl Context<'_> {
-    pub(crate) fn out(&self, text: &str) {
-        if let Ok(mut w) = self.stdout.lock() {
-            let _ = w.write_all(text.as_bytes());
-        }
+    fn write(to: &Out, text: &str) -> std::io::Result<()> {
+        let mut w = to.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        w.write_all(text.as_bytes()).and_then(|()| w.flush())
     }
 
+    pub(crate) fn out(&self, text: &str) -> std::io::Result<()> {
+        Context::write(&self.stdout, text)
+    }
+
+    /// Writes to stderr. One that cannot be written has nobody to be told on.
     pub(crate) fn err(&self, text: &str) {
-        if let Ok(mut w) = self.stderr.lock() {
-            let _ = w.write_all(text.as_bytes());
-        }
-    }
-
-    pub(crate) fn manager(&self, json: bool) -> Result<Manager> {
-        (self.environment)(self.getenv, &self.stderr, json)
+        let _ = Context::write(&self.stderr, text);
     }
 
     pub(crate) fn cwd(&self) -> Result<PathBuf> {
@@ -197,195 +131,149 @@ impl Context<'_> {
             Err(e) => Err(Error::new(Code::Io, format!("cannot find the current folder: {e}"))),
         }
     }
-
-    /// Writes a result: as the JSON envelope on stdout, or as its text.
-    pub(crate) fn succeed(&self, json: bool, result: J, text: &str) -> i32 {
-        if json {
-            let envelope = J::obj([("ok", J::Bool(true)), ("result", result)]);
-            if let Ok(mut w) = self.stdout.lock() {
-                let _ = w.write_all(&envelope.encode());
-            }
-        } else {
-            self.out(text);
-        }
-        EXIT_OK
-    }
-
-    /// Reports a failure: as the JSON error envelope on stdout, or as a message on stderr,
-    /// followed by help text for an invalid invocation.
-    pub(crate) fn fail(&self, json: bool, err: &Error, help: &str) -> i32 {
-        let code = rack_failure::code_of(err);
-        let message = err.to_string();
-        if json {
-            let error = J::obj([("code", J::str(code.as_str())), ("details", failures::details(err)), ("message", J::str(message))]);
-            let envelope = J::obj([("error", error), ("ok", J::Bool(false))]);
-            if let Ok(mut w) = self.stdout.lock() {
-                let _ = w.write_all(&envelope.encode());
-            }
-        } else {
-            let mut text = format!("rack: {message}\n");
-            text.push_str(&failures::text(&err.failures));
-            for (k, v) in &err.details {
-                text.push_str(&format!("  {k}: {v}\n"));
-            }
-            if code == Code::InvalidArgument && !help.is_empty() {
-                text.push('\n');
-                text.push_str(help);
-            }
-            self.err(&text);
-        }
-        code.exit_status()
-    }
 }
 
 /// Executes one rack invocation and returns its exit status.
 pub fn run(ctx: &Context, args: &[String]) -> i32 {
-    let (inv, parsed) = parse(args);
-    if let Err(e) = parsed {
-        return ctx.fail(inv.json, &e, USAGE);
+    let parsed = parse(args);
+    let global = parsed.global;
+    if global.asked.json {
+        signals::answer_on(Some(ctx.stdout.clone()));
     }
-    if inv.version {
-        if !inv.words.is_empty() || inv.help {
-            return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "--version takes no command"), USAGE);
-        }
-        if inv.json {
-            return ctx.succeed(true, J::obj([("version", J::str(VERSION))]), "");
-        }
-        ctx.out(&format!("rack {VERSION}\n"));
-        return EXIT_OK;
-    }
-    let Some(command) = inv.words.first().cloned() else {
-        if inv.help {
-            ctx.out(USAGE);
-            return EXIT_OK;
-        }
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "no command given"), USAGE);
-    };
-    if inv.dashdash && command != "run" {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "only rack run takes arguments after --"), USAGE);
-    }
-    if inv.help {
-        return help(ctx, &inv, &command);
-    }
-    let check_off = match updates::check_is_off(ctx.getenv) {
-        Ok(off) => off,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    let status = dispatch(ctx, &inv, &command);
-    updates::after_command(ctx, &inv, check_off);
+    let status = invoked(ctx, &global, parsed.command, parsed.asks);
+    signals::answer_on(None);
     status
 }
 
-/// Prints a command's help.
-fn help(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
-    ctx.out(match command {
-        c if project::is_project_command(c) => PROJECT_USAGE,
-        "init" => INIT_USAGE,
-        "doctor" => DOCTOR_USAGE,
-        "cache" => CACHE_USAGE,
-        "sdk" => SDK_USAGE,
-        "can" => CAN_USAGE,
-        "search" => SEARCH_USAGE,
-        "info" => INFO_USAGE,
-        "registry" => REGISTRY_USAGE,
-        "setup" => SETUP_USAGE,
-        "self" => SELF_USAGE,
-        _ => return unknown_command(ctx, inv, command),
-    });
-    EXIT_OK
+fn invoked(ctx: &Context, global: &Global, command: Option<&'static commands::Command>, asks: Result<Asks>) -> i32 {
+    let styles = speak::styles(ctx, global);
+    // A line that cannot be read is told how the command is used.
+    let refused = |e: Error| {
+        let e = match (command, e.hinted()) {
+            (Some(c), None) => e.hint(format!("usage: {}", c.usage())),
+            (None, None) => e.hint("`rack --help` lists the commands and flags"),
+            _ => e,
+        };
+        speak::fail(ctx, global, styles, &e)
+    };
+    let shown = |result: J, text: String| {
+        let written = if global.asked.json { speak::record(&ctx.stdout, &speak::answered(result)) } else { ctx.out(&text) };
+        speak::wrote(ctx, styles, written, 0)
+    };
+    let mut line = match asks {
+        Ok(Asks::Run(line)) => line,
+        Ok(Asks::Version) => return shown(J::obj([("version", J::str(VERSION))]), format!("rack {VERSION}\n")),
+        Ok(Asks::Help(topic)) => return shown(topic.json(), topic.text()),
+        Err(e) => return refused(e),
+    };
+    let given = global.input.as_ref().map_or(Ok(()), |from| read_input(from).and_then(|data| line.take(&data)));
+    let form = match given.and_then(|()| speak::conflict(ctx, global)) {
+        Ok(form) => form,
+        Err(e) => return refused(e),
+    };
+    let check_off = match updates::check_is_off(ctx.getenv) {
+        Ok(off) => off,
+        Err(e) => return speak::fail(ctx, global, styles, &e),
+    };
+    let session = Session::new(ctx, &line, global, form);
+    let ended = dispatch(&session);
+    let status = session.end(ended);
+    updates::after_command(ctx, &line, global, styles, check_off);
+    status
 }
 
-fn unknown_command(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
-    ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("unknown command {}", rack_publish::go_quote(command))), USAGE)
+/// Reads what `--input` names.
+fn read_input(from: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    let read = if from == "-" { std::io::stdin().lock().read_to_end(&mut data) } else { std::fs::File::open(from).and_then(|mut f| f.read_to_end(&mut data)) };
+    read.map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--input {from} cannot be read")))?;
+    Ok(data)
 }
 
-fn dispatch(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
-    match command {
-        c if project::is_project_command(c) => project::project_command(ctx, inv),
-        "init" => project::init_command(ctx, inv),
-        "doctor" => {
-            if inv.words.len() != 1 {
-                return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "doctor takes no arguments"), DOCTOR_USAGE);
-            }
-            match ctx.manager(inv.json) {
-                Ok(m) => doctor(ctx, &m, inv),
-                Err(e) => ctx.fail(inv.json, &e, ""),
-            }
+fn dispatch(s: &Session) -> Result<Ended> {
+    match s.line.command.name {
+        "run" => project::run(s).map(Ended::Program),
+        name => match name.split_once(' ') {
+            Some(("sdk", sub)) => sdk_command(s, sub),
+            Some(("registry", sub)) => registry::registry_command(s, sub),
+            Some(("self", sub)) => updates::self_command(s, sub),
+            Some(("can", "list")) => project::can_list(s),
+            Some(("can", _)) => project::can_prepare(s),
+            Some(_) => project::cache_prune(s),
+            None => match name {
+                "init" => project::init(s),
+                "setup" => updates::setup_command(s),
+                "doctor" => doctor(s),
+                "search" => discover::search(s),
+                "info" => discover::info(s),
+                _ => project::project_command(s),
+            },
         }
-        "cache" => project::cache_command(ctx, inv),
-        "sdk" => sdk_command(ctx, inv),
-        "can" => project::can_command(ctx, inv),
-        "search" | "info" => discover::discover_command(ctx, inv),
-        "registry" => registry::registry_command(ctx, inv),
-        "setup" => updates::setup_command(ctx, inv),
-        "self" => updates::self_command(ctx, inv),
-        _ => unknown_command(ctx, inv, command),
+        .map(Ended::from),
     }
 }
 
-fn sdk_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let words = &inv.words[1..];
-    let Some(sub) = words.first() else {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "sdk needs a subcommand"), SDK_USAGE);
-    };
-    let cl = match split_command(&words[1..], &[], &[]) {
-        Ok(cl) => cl,
-        Err(e) => return ctx.fail(inv.json, &e, SDK_USAGE),
-    };
-    let want = match sub.as_str() {
-        "list" => 0,
-        "install" | "default" | "remove" | "use" => 1,
-        _ => return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("unknown sdk subcommand {}", rack_publish::go_quote(sub))), SDK_USAGE),
-    };
-    if cl.args.len() != want {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("sdk {sub} takes {want} argument(s), got {}", cl.args.len())), SDK_USAGE);
-    }
-    if inv.offline && sub != "list" {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("--offline is not allowed with sdk {sub}")), SDK_USAGE);
-    }
-    let m = match ctx.manager(inv.json) {
-        Ok(m) => m,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    match sub.as_str() {
-        "list" => match m.list(ctx.cancel, inv.offline) {
-            Ok(res) => ctx.succeed(inv.json, list_json(&res), &list_text(&res, inv.offline)),
-            Err(e) => ctx.fail(inv.json, &e, ""),
-        },
-        "install" => match m.install(ctx.cancel, &cl.args[0]) {
-            Ok(res) => ctx.succeed(
-                inv.json,
-                J::obj([("id", J::str(&res.id)), ("sha256", J::str(&res.sha256)), ("installed", J::Bool(res.installed))]),
-                &format!("installed SDK {} (sha256 {})\n", res.id, res.sha256),
-            ),
-            Err(e) => ctx.fail(inv.json, &e, ""),
-        },
-        "default" => match m.set_default(ctx.cancel, &cl.args[0]) {
-            Ok(res) => ctx.succeed(inv.json, J::obj([("id", J::str(&res.id))]), &format!("SDK {} is the default for new projects\n", res.id)),
-            Err(e) => ctx.fail(inv.json, &e, ""),
-        },
+/// The installed SDKs to choose from, but the default when it may not be chosen.
+fn installed(m: &Manager, but_default: bool) -> Result<Vec<Choice>> {
+    let (store, default) = (m.store()?, m.default_sdk()?);
+    let is_default = |id: &str| default.as_deref() == Some(id);
+    Ok(store
+        .installed
+        .iter()
+        .rev()
+        .filter(|s| !but_default || !is_default(&s.id))
+        .map(|s| Choice { value: s.id.clone(), what: if is_default(&s.id) { "the default SDK".into() } else { "installed".into() } })
+        .collect())
+}
+
+fn sdk_command(s: &Session, sub: &str) -> Result<Answer> {
+    let ctx = s.ctx;
+    const NONE: &str = "no SDK is installed: run `rack sdk install`";
+    match sub {
+        "list" => s.manager()?.list(ctx.cancel, s.global.offline).map(|res| Answer::shows(list_json(&res), list_text(&res, s))),
+        "install" => {
+            let id = s.choose("id", "an SDK to install", false, "every SDK the catalog lists is installed", || {
+                let m = s.manager()?;
+                let have = m.store()?;
+                let mut sdks: Vec<Choice> = m
+                    .catalog(ctx.cancel, false)?
+                    .parsed
+                    .sdks
+                    .iter()
+                    .filter(|r| r.status == rack_schema::Status::Active && have.lookup(&r.id).is_none())
+                    .map(|r| Choice { value: r.id.clone(), what: format!("{:.1} GB to download", r.archive.size_bytes as f64 / 1e9) })
+                    .collect();
+                sdks.reverse();
+                Ok(sdks)
+            })?;
+            let res = s.manager()?.install(ctx.cancel, &id)?;
+            Ok(Answer::did(J::obj([("id", J::str(&res.id)), ("sha256", J::str(&res.sha256)), ("installed", J::Bool(res.installed))]), format!("installed SDK {}", res.id)).digest(s, &res.sha256))
+        }
+        "default" => {
+            let id = s.choose("id", "the default SDK", true, NONE, || installed(s.manager()?, true))?;
+            let res = s.manager()?.set_default(ctx.cancel, &id)?;
+            Ok(Answer::did(J::obj([("id", J::str(&res.id))]), format!("SDK {} is the default for new projects", res.id)))
+        }
         "use" => {
-            let dir = match ctx.cwd() {
-                Ok(d) => d,
-                Err(e) => return ctx.fail(inv.json, &e, ""),
-            };
-            let env = project::workflow_env(ctx, &m);
-            match rack_workflow::use_sdk(&env, &dir, &cl.args[0]) {
-                Ok(res) => ctx.succeed(
-                    inv.json,
-                    J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale))]),
-                    &format!("the project now uses SDK {}{}\n", res.id, project::stale_note(res.lock_stale)),
-                ),
-                Err(e) => ctx.fail(inv.json, &e, SDK_USAGE),
-            }
+            let id = s.choose("id", "the project's SDK", true, NONE, || installed(s.manager()?, false))?;
+            let env = project::workflow_env(ctx, s.manager()?);
+            let res = rack_workflow::use_sdk(&env, &ctx.cwd()?, &id)?;
+            Ok(project::stale_note(Answer::did(J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale))]), format!("the project now uses SDK {}", res.id)), res.lock_stale))
         }
-        _ => match m.remove(&cl.args[0]) {
-            Ok(res) => {
-                let text = if res.removed { format!("removed SDK {}\n", res.id) } else { format!("SDK {} is not installed\n", res.id) };
-                ctx.succeed(inv.json, J::obj([("id", J::str(&res.id)), ("removed", J::Bool(res.removed))]), &text)
-            }
-            Err(e) => ctx.fail(inv.json, &e, ""),
-        },
+        _ => {
+            let id = s.choose("id", "an SDK to remove", false, "no SDK but the default is installed", || installed(s.manager()?, true))?;
+            let res = s.manager()?.remove(ctx.cancel, &id)?;
+            let did = if res.removed { format!("removed SDK {}", res.id) } else { format!("SDK {} is not installed", res.id) };
+            Ok(Answer::did(J::obj([("id", J::str(&res.id)), ("removed", J::Bool(res.removed))]), did))
+        }
+    }
+}
+
+impl Answer {
+    /// The answer with a digest in its summary, where the user asked for more.
+    fn digest(self, s: &Session, sha256: &str) -> Answer {
+        if s.verbose() { self.more(format!("sha256 {sha256}")) } else { self }
     }
 }
 
@@ -404,16 +292,17 @@ fn list_json(res: &rack_sdk::ListResult) -> J {
     J::Obj(members)
 }
 
-fn list_text(res: &rack_sdk::ListResult, offline: bool) -> String {
+fn list_text(res: &rack_sdk::ListResult, s: &Session) -> String {
     let mut b = String::new();
     if res.installed.is_empty() {
         b.push_str("no SDK is installed\n");
     }
-    for s in &res.installed {
-        let mark = if s.default { "*" } else { " " };
-        b.push_str(&format!("{mark} {}  {}  {}  {}\n", s.id, s.target, s.status, s.sha256));
+    for sdk in &res.installed {
+        let mark = if sdk.default { "*" } else { " " };
+        let more = if s.verbose() { format!("  {}  {}", sdk.target, sdk.sha256) } else { String::new() };
+        b.push_str(&format!("{mark} {}  {}{more}\n", s.styles.out.paint(Paint::Name, &sdk.id), sdk.status));
     }
-    if !offline {
+    if !s.global.offline {
         let avail: Vec<String> = res.available.iter().flatten().map(|a| format!("{} ({})", a.id, a.status)).collect();
         b.push_str(&format!("catalog {} lists: {}\n", res.catalog_sequence, avail.join(", ")));
     } else {
@@ -422,42 +311,44 @@ fn list_text(res: &rack_sdk::ListResult, offline: bool) -> String {
     b
 }
 
-fn doctor(ctx: &Context, m: &Manager, inv: &Invocation) -> i32 {
+fn doctor(s: &Session) -> Result<Answer> {
+    let (ctx, m) = (s.ctx, s.manager()?);
     let mut r = m.doctor(ctx.cancel);
     match updates::installation(ctx) {
         Ok(i) => r.checks.extend(i.checks(ctx.releases.as_ref(), rack_schema::Time::now())),
         Err(e) => r.checks.push(rack_sdk::Check { name: "setup".into(), status: rack_sdk::FAIL.into(), message: e.to_string() }),
     }
     let failed = r.failed();
-    if !inv.json {
-        let mut text = String::new();
-        for c in &r.checks {
-            text.push_str(&format!("{:<14} {:<11} {}\n", c.name, c.status, c.message));
-        }
-        text.push_str("\nRattle is experimental research software: a proof rack reports is checked by that\nresearch toolchain under the trust assumptions its proof report states, not a\nproduction-safety guarantee.\n");
-        ctx.out(&text);
+    let mut text = String::new();
+    for c in &r.checks {
+        let paint = match c.status.as_str() {
+            rack_sdk::PASS => Paint::Good,
+            rack_sdk::WARNING => Paint::Doubtful,
+            rack_sdk::FAIL => Paint::Bad,
+            _ => Paint::Aside,
+        };
+        text.push_str(&format!("{:<14} {}{} {}\n", c.name, s.styles.out.paint(paint, &c.status), " ".repeat(11usize.saturating_sub(c.status.len())), c.message));
     }
+    text.push_str("\nRattle is experimental research software: a proof rack reports is checked by that\nresearch toolchain under the trust assumptions its proof report states, not a\nproduction-safety guarantee.\n");
     if failed.is_empty() {
-        if inv.json {
-            let report = J::obj([
-                ("host", J::obj([("os", J::str(&r.host.os)), ("arch", J::str(&r.host.arch))])),
-                ("sdk", J::opt(&r.sdk)),
-                ("checks", J::Arr(r.checks.iter().map(|c| J::obj([("name", J::str(&c.name)), ("status", J::str(&c.status)), ("message", J::str(&c.message))])).collect())),
-            ]);
-            return ctx.succeed(true, report, "");
-        }
-        return EXIT_OK;
+        let report = J::obj([
+            ("host", J::obj([("os", J::str(&r.host.os)), ("arch", J::str(&r.host.arch))])),
+            ("sdk", J::opt(&r.sdk)),
+            ("checks", J::Arr(r.checks.iter().map(|c| J::obj([("name", J::str(&c.name)), ("status", J::str(&c.status)), ("message", J::str(&c.message))])).collect())),
+        ]);
+        return Ok(Answer::shows(report, text));
     }
     let names: Vec<&str> = failed.iter().map(|c| c.name.as_str()).collect();
     let mut e = Error::new(Code::UnsupportedHost, format!("host checks failed: {}", names.join(", ")));
-    for c in &failed {
-        e = e.with(c.name.clone(), c.message.clone());
+    if s.global.asked.json {
+        for c in &failed {
+            e = e.with(c.name.clone(), c.message.clone());
+        }
+    } else {
+        // The report is what was asked for, failed checks and all.
+        let _ = ctx.out(&text);
     }
-    if inv.json {
-        return ctx.fail(true, &e, "");
-    }
-    ctx.err(&format!("rack: {}\n", e.message));
-    e.code.exit_status()
+    Err(e)
 }
 
 /// The trust root this build embeds.
@@ -485,7 +376,7 @@ fn release_hosts() -> Result<Vec<String>> {
 }
 
 /// The manager of this user, with the trust root this build embeds.
-pub fn system_manager(getenv: Getenv, stderr: &Out, _json: bool) -> Result<Manager> {
+pub fn system_manager(getenv: Getenv, progress: &Progress) -> Result<Manager> {
     let dirs = rack_sdk::Dirs::from_env(getenv)?;
     let root = trust_root()?;
     let origin = rack_schema::gourl::parse(&root.origin).map_err(|e| Error::new(Code::Signature, format!("this rack's registry origin is invalid: {e}")))?;
@@ -497,7 +388,7 @@ pub fn system_manager(getenv: Getenv, stderr: &Out, _json: bool) -> Result<Manag
         host: rack_sdk::Host::system(),
         now: None,
         lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
-        progress: Some(stderr.clone()),
+        progress: progress.clone(),
         told_old: Default::default(),
     })
 }

@@ -83,7 +83,20 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
         let _ = writeln!(stderr, "rack sandbox: bad configuration: no command");
         return FAILED;
     };
-    let mut child = match Command::new(program).args(rest).current_dir(WORKSPACE_PATH).env_clear().envs(&cfg.env).spawn() {
+    // An interrupt is the command's to take: the init waits for it to end, and says how.
+    // SAFETY: ignoring a signal touches no memory of this process.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+    let mut command = Command::new(program);
+    command.args(rest).current_dir(WORKSPACE_PATH).env_clear().envs(&cfg.env);
+    // SAFETY: signal(2) is async-signal-safe.
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            Ok(())
+        });
+    }
+    let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => {
             let _ = writeln!(stderr, "rack sandbox: cannot run {program}: {e}");

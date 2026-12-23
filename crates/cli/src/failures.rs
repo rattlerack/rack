@@ -2,6 +2,7 @@
 //! details give it.
 
 use rack_failure::{Error, Failure, Place};
+use rack_terminal::{Paint, Style};
 
 use crate::json::J;
 
@@ -10,6 +11,12 @@ pub(crate) fn details(err: &Error) -> J {
     let mut members: Vec<(String, J)> = err.details.iter().map(|(k, v)| (k.clone(), J::str(v))).collect();
     if !err.failures.is_empty() {
         members.push(("failures".into(), J::Arr(err.failures.iter().map(json).collect())));
+    }
+    if let Some(m) = err.left_out() {
+        members.push(("flag".into(), J::str(&m.flag)));
+        if !m.choices.is_empty() {
+            members.push(("choices".into(), J::Arr(m.choices.iter().map(|(value, what)| J::obj([("value", J::str(value)), ("what", J::str(what))])).collect())));
+        }
     }
     J::sorted(members)
 }
@@ -54,7 +61,7 @@ fn json(f: &Failure) -> J {
 }
 
 /// The failures as lines of text: what failed and where come first, then why.
-pub(crate) fn text(failures: &[Failure]) -> String {
+pub(crate) fn text(failures: &[Failure], style: Style) -> String {
     let mut out = String::new();
     let mut add = |indent: usize, text: &str| {
         for line in text.lines() {
@@ -64,7 +71,7 @@ pub(crate) fn text(failures: &[Failure]) -> String {
     for f in failures {
         match f {
             Failure::Test { name, reason, message, place, output, declared } => {
-                add(2, &format!("FAILED {name}: {reason}"));
+                add(2, &format!("{} {name}: {reason}", style.paint(Paint::Bad, "FAILED")));
                 if let Some(p) = place {
                     add(4, &format!("--> {p}"));
                 }
@@ -82,7 +89,7 @@ pub(crate) fn text(failures: &[Failure]) -> String {
                 }
             }
             Failure::Compiler { message, place, goals, text } => {
-                add(2, &format!("error: {message}"));
+                add(2, &format!("{} {message}", style.paint(Paint::Bad, "error:")));
                 if let Some(p) = place {
                     add(4, &format!("--> {p}"));
                 }
@@ -115,7 +122,7 @@ mod tests {
             goals: vec![Goal { name: "returns".into(), line: Some(28), text: "goal returns, line 28 : ⟦n ≤ 3⟧\n  -- it does not follow".into() }],
             text: String::new(),
         }];
-        assert_eq!(text(&err.failures), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    goal returns, line 28 : ⟦n ≤ 3⟧\n      -- it does not follow\n");
+        assert_eq!(text(&err.failures, Style::default()), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    goal returns, line 28 : ⟦n ≤ 3⟧\n      -- it does not follow\n");
         let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"goal returns, line 28 : ⟦n ≤ 3⟧\\n  -- it does not follow\"}]}],\"log\":\"/p/.rack/reports/build.log\"}\n";
         assert_eq!(String::from_utf8(details(&err).encode()).unwrap(), want);
     }
@@ -124,10 +131,10 @@ mod tests {
     fn a_failed_test_shows_its_name_message_and_places() {
         let test = |message: Option<&str>, place| Failure::Test { name: "wire::adds".into(), reason: "panicked".into(), message: message.map(str::to_string), place, output: None, declared: at("src/lib.rt", 7, None) };
         let told = test(Some("too large"), at("src/lib.rt", 9, Some(5)));
-        assert_eq!(text(std::slice::from_ref(&told)), "  FAILED wire::adds: panicked\n    --> src/lib.rt:9:5\n    the test is at src/lib.rt:7\n    too large\n");
+        assert_eq!(text(std::slice::from_ref(&told), Style::default()), "  FAILED wire::adds: panicked\n    --> src/lib.rt:9:5\n    the test is at src/lib.rt:7\n    too large\n");
         let silent = test(None, None);
         assert_eq!(
-            text(std::slice::from_ref(&silent)),
+            text(std::slice::from_ref(&silent), Style::default()),
             "  FAILED wire::adds: panicked\n    the test is at src/lib.rt:7\n    it gave no message: Rattle's assertions print one only in an unconfined crate\n"
         );
         assert_eq!(

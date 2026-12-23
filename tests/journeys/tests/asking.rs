@@ -1,0 +1,216 @@
+//! What rack asks a person, and that it never waits for an answer where nobody can give one.
+
+use rack_journeys::{Session, World};
+
+const UP: &str = "\x1b[A";
+const DOWN: &str = "\x1b[B";
+const ESC: &str = "\x1b";
+
+fn world(name: &str) -> World {
+    World::new(env!("CARGO_BIN_EXE_rack-on-a-world"), name)
+}
+
+fn ask(w: &World, dir: &str, args: &[&str]) -> Session {
+    w.rack(dir, args).start()
+}
+
+#[test]
+fn a_new_project_is_asked_for_what_it_needs() {
+    let w = world("init");
+    let mut s = ask(&w, "", &["init"]);
+    s.sees("The project's name: _").types("wirf\x7fe").sees("The project's name: wire_").types("\r");
+    s.sees("Choose what wire is:").sees("› bin  a program").sees("the same as --kind bin");
+    s.types(DOWN).sees("› lib  a library, which can be published as a can").types("\r");
+    let e = s.end();
+    let path = w.at("wire").to_string_lossy().into_owned();
+    assert_eq!(e.screen, ["the same, asking nothing: rack init wire --kind lib", "✓ made the library wire for SDK 0.1.0", &format!("  → {path}")]);
+    assert!(e.code == 0 && e.stdout == format!("{path}\n") && e.given_back);
+    assert!(std::fs::read_to_string(w.at("wire/rack.toml")).unwrap().contains("kind = \"lib\""));
+}
+
+#[test]
+fn a_can_is_found_by_typing_and_its_version_chosen() {
+    let w = world("add");
+    let mut s = ask(&w, "app", &["add"]);
+    s.sees("Choose a can to add:").sees("type to filter").types("library bas").sees("Choose a can to add: library bas  1/").types("\r");
+    s.sees("Choose the least version of base:").sees("› base@2.0.0  the newest").types(DOWN).types(DOWN).types(UP).sees("› base@1.2.0").types("\r");
+    let e = s.end();
+    assert_eq!(e.screen[..2], ["the same, asking nothing: rack add base@1.2.0", "✓ rack.toml requires base 1.2.0 or later"], "{:?}", e.screen);
+    assert_eq!(e.screen[2], "  rack.lock is stale now: run `rack lock`");
+    assert!(std::fs::read_to_string(w.at("app/rack.toml")).unwrap().contains("base = \"1.2.0\""));
+
+    // A name alone leaves its version open, and one can of several is asked for by itself.
+    let mut s = ask(&w, "app", &["add", "left@1.0.0", "base"]);
+    s.sees("Choose the least version of base:").types("\r");
+    let e = s.end();
+    assert_eq!(e.screen[0], "the same, asking nothing: rack add left@1.0.0 base@2.0.0", "{:?}", e.screen);
+
+    let mut s = ask(&w, "app", &["remove"]);
+    s.sees("Choose a dependency to remove:").types(DOWN).sees("› left").types("\r");
+    assert_eq!(s.end().screen[1], "✓ removed left from rack.toml");
+}
+
+#[test]
+fn declining_changes_nothing_and_ends_as_cancelled() {
+    let w = world("decline");
+    let before = w.files("app");
+    for (what, keys) in [("Esc", ESC), ("Ctrl-C", "\x03")] {
+        let mut s = ask(&w, "app", &["add"]);
+        s.sees("Choose a can to add:").types(keys);
+        let e = s.end();
+        assert!(e.code == 130 && e.given_back, "{what}: {e:?}");
+        assert_eq!(e.screen.len(), 1, "{what} left the picker on the screen: {:?}", e.screen);
+        assert!(w.files("app") == before, "{what} changed the project");
+    }
+}
+
+#[test]
+fn an_edited_file_is_replaced_only_when_the_user_says_so() {
+    let w = world("edited");
+    let file = w.at("app/BUILD.bazel");
+    let mine = std::fs::read_to_string(&file).unwrap() + "# mine\n";
+    std::fs::write(&file, &mine).unwrap();
+    let mut s = ask(&w, "app", &["lock"]);
+    s.sees("Choose what to do about BUILD.bazel, which was edited by hand:").sees("› keep").types("\r");
+    let e = s.end();
+    assert!(e.code == 2 && std::fs::read_to_string(&file).unwrap() == mine, "{e:?}");
+    let mut s = ask(&w, "app", &["lock"]);
+    s.sees("› keep").types(DOWN).sees("› replace").types("\r");
+    let e = s.end();
+    assert!(e.code == 0 && !std::fs::read_to_string(&file).unwrap().contains("mine"), "{e:?}");
+    assert!(e.screen.contains(&"the same, asking nothing: rack lock --regenerate".to_string()), "{:?}", e.screen);
+}
+
+#[test]
+fn a_workspaces_program_and_an_sdk_are_chosen() {
+    let w = world("choose");
+    let mut s = ask(&w, "site", &["run", "--", "once", "there"]);
+    s.sees("Choose a program to run:").sees("› policy").types(DOWN).sees("› probe").types("\r");
+    let e = s.end();
+    assert!(e.code == 0 && e.stdout == "hello there\n", "{e:?}");
+
+    // The one SDK that can be removed is asked about too: taking something away is never assumed.
+    assert_eq!(w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
+    let mut s = ask(&w, "", &["sdk", "remove"]);
+    s.sees("Choose an SDK to remove:").sees("› 0.2.0").types("\r");
+    assert_eq!(s.end().screen[1], "✓ removed SDK 0.2.0");
+}
+
+#[test]
+fn rack_and_all_it_keeps_go_only_when_the_user_says_so() {
+    let w = world("uninstall");
+    let sdk = w.at("home/.local/share/rattlerack/sdks/0.1.0");
+    let mut s = ask(&w, "", &["self", "uninstall"]);
+    s.sees("this removes ").sees("› keep").types("\r");
+    assert!(s.end().code == 130 && sdk.exists());
+    let mut s = ask(&w, "", &["self", "uninstall"]);
+    s.sees("› keep").types(DOWN).types("\r");
+    assert!(s.end().code == 0 && !sdk.exists());
+}
+
+/// Every command line that can ask, and what gives the answer instead.
+const ASKS: [(&str, &[&str], &str); 13] = [
+    ("", &["init"], "NAME"),
+    ("", &["init", "new"], "--kind"),
+    ("", &["sdk", "install"], "ID"),
+    ("", &["sdk", "remove"], "ID"),
+    ("app", &["add"], "NAME@MINIMUM"),
+    ("app", &["add", "base"], "NAME@MINIMUM"),
+    ("app", &["remove"], "NAME"),
+    ("app", &["update"], "NAME@MINIMUM"),
+    ("app", &["info"], "NAME"),
+    ("site", &["run"], "--member"),
+    ("frames", &["can", "prepare"], "--out"),
+    ("app", &["lock"], "--regenerate"),
+    ("", &["self", "uninstall"], "--yes"),
+];
+
+// Nothing is typed, and the harness fails a command that waits.
+#[test]
+fn nobody_is_asked_where_nobody_can_answer() {
+    let w = world("nobody");
+    assert_eq!(w.rack("app", &["add", "left@1.0.0", "base@1.0.0"]).terminals(false, false, false).run().code, 0);
+    let build = w.at("app/BUILD.bazel");
+    std::fs::write(&build, std::fs::read_to_string(&build).unwrap() + "# mine\n").unwrap();
+    let (app, site) = (w.files("app"), w.files("site"));
+    for (dir, args, gives) in ASKS {
+        // The one before asks for an SDK that is not installed yet, and this for one that is.
+        if args == ["sdk", "remove"] {
+            assert_eq!(w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
+        }
+        let places = [
+            ("a pipe", w.rack(dir, args).terminals(false, false, false)),
+            ("a pipe for stdin", w.rack(dir, args).input("bin\n")),
+            ("CI", w.rack(dir, args).env("CI", Some("1"))),
+            ("a dumb terminal", w.rack(dir, args).env("TERM", Some("dumb"))),
+            ("--no-input", w.rack(dir, &[args, &["--no-input"]].concat())),
+            ("--json", w.rack(dir, &[args, &["--json"]].concat())),
+        ];
+        // All at once: each is a command of its own. A program that owns stdout takes no --json.
+        let started: Vec<_> = places.into_iter().filter(|(place, _)| !(args == ["run"] && *place == "--json")).map(|(place, cmd)| (place, cmd.start())).collect();
+        for (place, s) in started {
+            let e = s.end();
+            let told = format!("{}{}{}", e.screen.join("\n"), e.stderr, e.stdout);
+            assert!(e.code == 2 && told.contains(gives), "{args:?} in {place}: {} {told}", e.code);
+            assert!(!e.drawn.contains("\x1b[?25l"), "{args:?} in {place} drew something");
+            if place == "--json" {
+                let last: serde_json::Value = serde_json::from_str(e.stdout.lines().last().unwrap()).unwrap();
+                assert!(last["type"] == "result" && last["ok"] == false, "{last}");
+            }
+        }
+    }
+    assert!(w.files("app") == app && w.files("site") == site, "a refused command changed a project");
+}
+
+#[test]
+fn a_program_is_told_what_it_can_choose() {
+    let w = world("choices");
+    let e = w.rack("app", &["--json", "add", "base"]).terminals(false, false, false).run();
+    let last: serde_json::Value = serde_json::from_str(e.stdout.lines().last().unwrap()).unwrap();
+    let details = &last["error"]["details"];
+    assert_eq!(details["flag"], "NAME@MINIMUM");
+    assert_eq!(details["choices"][0], serde_json::json!({ "value": "base@2.0.0", "what": "the newest" }));
+    let again = details["choices"][0]["value"].as_str().unwrap().to_string();
+    assert_eq!(w.rack("app", &["--json", "add", &again]).terminals(false, false, false).run().code, 0);
+}
+
+#[test]
+fn a_program_gives_a_command_as_json() {
+    let w = world("input");
+    let run = |args: &[&str], input: &str| {
+        let e = w.rack("app", args).terminals(false, false, false).input(input).run();
+        let last: serde_json::Value = serde_json::from_str(e.stdout.lines().last().unwrap()).unwrap();
+        (e.code, last)
+    };
+    let (code, r) = run(&["--json", "--input", "-", "add"], r#"{"cans":["left@1.0.0","base@1.1.0"]}"#);
+    assert_eq!((code, &r["result"]), (0, &serde_json::json!({ "cans": [{ "name": "left", "minimum": "1.0.0" }, { "name": "base", "minimum": "1.1.0" }], "lockStale": true })));
+    // All or none.
+    let before = w.files("app");
+    let (code, r) = run(&["--json", "--input", "-", "add"], r#"{"cans":["right@1.0.0","nothing@1.0.0"]}"#);
+    assert!(code == 5 && r["ok"] == false && w.files("app") == before, "{r}");
+    let (code, r) = run(&["--json", "--input", "-", "add"], r#"{"can":["left@1.0.0"]}"#);
+    assert!(code == 2 && r["error"]["details"]["field"] == "can", "{r}");
+    let (code, _) = run(&["--json", "--input=-", "lock"], "{}");
+    assert_eq!(code, 0);
+    let (_, r) = run(&["--json", "deps"], "");
+    let locked: Vec<_> = r["result"]["cans"].as_array().unwrap().iter().map(|c| format!("{}@{}", c["name"].as_str().unwrap(), c["version"].as_str().unwrap())).collect();
+    assert_eq!(locked, ["base@1.1.0", "left@1.0.0"]);
+    let (code, r) = run(&["--json", "init", "--help"], "");
+    assert!(code == 0 && r["result"]["arguments"][0]["name"] == "name" && r["result"]["flags"][0]["name"] == "kind", "{r}");
+}
+
+// The members are decided on with the new project before anything is made.
+#[test]
+fn a_member_that_is_refused_is_not_made() {
+    let w = world("member");
+    let before = w.files("site");
+    std::fs::create_dir(w.at("site/more")).unwrap();
+    for (args, why) in [(&["init", "wire", "--kind", "lib"][..], "wire"), (&["init", "other", "--kind", "lib", "--sdk", "9.9.9"], "SDK 9.9.9")] {
+        let e = w.rack("site/more", args).terminals(false, false, false).run();
+        assert!(e.code != 0 && e.stderr.contains(why), "{args:?}: {e:?}");
+        assert!(w.files("site") == before, "{args:?} made or changed something");
+    }
+    let e = w.rack("site/more", &["init", "other", "--kind", "lib"]).terminals(false, false, false).run();
+    assert!(e.code == 0 && e.stderr.contains("made the library other for SDK 0.1.0, a member of the workspace"), "{e:?}");
+    assert!(std::fs::read_to_string(w.at("site/rack-workspace.toml")).unwrap().contains("\"more/other\""));
+}

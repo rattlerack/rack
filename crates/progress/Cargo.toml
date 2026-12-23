@@ -1,0 +1,9 @@
+[package]
+name = "rack-progress"
+description = "What a rack command reports while it works: its steps, how far each is, notes and warnings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true

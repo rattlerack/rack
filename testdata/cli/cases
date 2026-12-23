@@ -41,7 +41,7 @@ sdk remove 0.1.0 --offline
 --json --offline sdk default 0.1.0
 --json sdk
 add
-add a@1.0.0 b@1.0.0
+add a@1.0.0 b@1.0.0 --force
 remove
 update
 deps extra
@@ -128,3 +128,20 @@ build --member a --all
 run --all
 lock --member a
 test one
+--json init --help
+--json sdk --help
+-q -v build
+-q --progress plain build
+--json --progress live build
+--progress live build
+--progress fast build
+--color red build
+--input
+--input - --input - init
+--json=yes deps
+--no-input init
+--no-input init demo
+--no-input add
+--no-input remove
+--no-input info
+--no-input can prepare

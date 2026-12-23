@@ -39,6 +39,8 @@ before it publishes one, and rack checks them again when you build with it.
 | Path | Contents |
 |---|---|
 | `crates/failure` | The failure codes of specification section 8.1 and their exit statuses |
+| `crates/progress` | What a command reports while it works: its steps, how far each is, notes and warnings |
+| `crates/terminal` | How rack speaks to a person: the live view, lines, questions, colours and marks, and what Ctrl-C does |
 | `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document of sections 7 and 8 |
 | `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
@@ -50,7 +52,7 @@ before it publishes one, and rack checks them again when you build with it.
 | `crates/publish` | A can's canonical archive and submission, the publication policy, the registry's ledger and catalog state, review, the checked build, publication, signed catalog snapshots and the static site |
 | `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
-| `crates/cli` | The `rack` command: every command, its help, flags and `--json` results, and its exit statuses |
+| `crates/cli` | The `rack` command: every command, its help, flags, questions and `--json` records, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |
 | `templates/` | The project templates rack init copies |
 | `docs/` | The documentation |
@@ -58,6 +60,7 @@ before it publishes one, and rack checks them again when you build with it.
 | `registry/` | The seed cans and their submissions |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
+| `tests/journeys` | rack played on a terminal the tests read, on a scripted registry and sandbox |
 | `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real SDK on a supported host |
 | `tests/fuzz` | The fuzz targets, a Cargo workspace of their own |
 | `tests/generated-seals-test.sh` | The seal of every committed file that rack generated |

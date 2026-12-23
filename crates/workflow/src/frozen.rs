@@ -14,7 +14,7 @@ use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Use, locked_state};
 
 use crate::archive::{generation_sdk, temp_dir};
-use crate::consumer::{Env, CanRef, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
+use crate::consumer::{Env, CanRef, count_of, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, test_staged};
@@ -62,7 +62,8 @@ pub(crate) fn prepare(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result
 
 /// [`prepare`], with the members that `pick` names and the installed SDK as `sdk` takes it.
 fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> Result<Vec<String>>, sdk: impl FnOnce(&str) -> Result<Installed>) -> Result<Prepared> {
-    let o = Open::at(dir, e.lock_wait)?;
+    let step = e.progress.begin("inputs");
+    let o = e.open(dir)?;
     let checked = (|| {
         let picked = pick(&o)?;
         let lock = rack_project::read_lock(&o.p.dir)?;
@@ -70,7 +71,10 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
         Ok((picked, lock.expect("a fresh project has a lock")))
     })();
     let (picked, (l, lock_bytes)) = match checked {
-        Ok(checked) => checked,
+        Ok(checked) => {
+            e.progress.about(vec![checked.0.join(", "), format!("SDK {}", checked.1.0.sdk_id)]);
+            checked
+        }
         Err(err) => {
             o.p.close()?;
             return Err(err);
@@ -78,7 +82,10 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
     };
     let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None };
     match prepare_in(e, &mut pr, offline, sdk) {
-        Ok(()) => Ok(pr),
+        Ok(()) => {
+            step.done(format!("{}, SDK {} and {} checked", rack_project::LOCK_FILE, pr.l.sdk_id, count_of(pr.l.cans.len(), "can")));
+            Ok(pr)
+        }
         Err(err) => {
             pr.close()?;
             Err(err)
@@ -93,7 +100,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) 
     }
     let latest = e.manager.catalog(e.cancel, offline)?;
     if offline {
-        e.say(&format!(
+        e.progress.note(format!(
             "offline: statuses from cached catalog {}, issued {}; rack cannot learn of later revocations",
             latest.parsed.sequence,
             format_time(latest.parsed.issued_at)
@@ -108,7 +115,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) 
         return Err(Error::new(Code::Integrity, format!("rack.lock's SDK {} (archive {}) is not the one catalog {} lists", l.sdk_id, l.sdk_archive_sha256, l.catalog_sequence)));
     };
     if let Some(warning) = latest.use_sdk(&l.sdk_id, Use::Locked(locked_state(locked.status)))? {
-        e.say(&format!("warning: {warning}"));
+        e.progress.warning(warning);
     }
     pr.inst = Some(sdk(&l.sdk_id)?);
     let inst = pr.inst();
@@ -135,7 +142,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) 
         // Discovery already refused a release the latest catalog forbids; the policy's answer is
         // taken whole here all the same, its warning shown.
         if let Some(w) = latest.use_can(&can.name, &can.version, Use::Locked(locked_state(r.state)))? {
-            e.say(&format!("warning: {w}; the lock keeps it"));
+            e.progress.warning(format!("{w}; the lock keeps it"));
         }
     }
     pr.releases = frozen_releases(&d);
@@ -220,6 +227,7 @@ fn with_prepared<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, f: impl FnO
 /// offline build needs nothing more.
 pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
     with_prepared(e, dir, &Pick::Here, false, |pr| {
+        let step = e.progress.begin("write");
         let reg = pr.p.state("registry");
         if reg.exists() {
             rack_project::remove_tree(&reg).map_err(|err| Error::wrap(Code::Io, err, format!("cannot replace {}", reg.display())))?;
@@ -242,6 +250,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
                 rack_project::write_file_atomic(&root.join(name), data, 0o644)?;
             }
         }
+        step.done("what Bazel run by hand reads");
         Ok(FetchResult { sdk: pr.l.sdk_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
 }
@@ -340,9 +349,12 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let (out, parent) = export_dir(&pr.p)?;
     let st = frozen_staged(e, pr);
     let result = (|| {
-        e.say(&format!("building {} with every proof checked", shown(&st, str::to_string)));
-        let (run, err) = build_staged(e.cancel, &s, &st, &out);
+        let step = e.progress.begin("build");
+        e.progress.working_on(shown(&st, str::to_string));
+        let (run, err) = build_staged(e.cancel, &*s, &st, &out);
         BUILD_REPORTS.keep(&pr.p, run.as_ref(), err)?;
+        step.done("every proof checked");
+        let step = e.progress.begin("result");
         let run = run.expect("a finished build has its run");
         let dest = pr.p.state("out");
         fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
@@ -359,6 +371,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
                 Some(_) => {}
             }
         }
+        step.done(rack_project::STATE_DIR.to_string() + "/out");
         Ok(BuildResult { workspace: pr.w.listed, built, sdk: pr.l.sdk_id.clone(), proofs_checked: true })
     })();
     let _ = rack_project::remove_tree(&parent);
@@ -372,14 +385,16 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
         let st = frozen_staged(e, pr);
-        e.say(&format!("testing {} with every proof checked", shown(&st, rack_project::test_target)));
-        let (run, err) = test_staged(e.cancel, &s, &st, &out);
+        let step = e.progress.begin("build and tests");
+        e.progress.working_on(shown(&st, rack_project::test_target));
+        let (run, err) = test_staged(e.cancel, &*s, &st, &out);
         // Before the logs become the project's.
         let passed = run.as_ref().and_then(|r| r.outcome.as_ref()).map_or(Ok(BTreeMap::new()), |o| o.passed_tests());
         let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
         let mut passed = passed?;
+        step.done(format!("every proof checked, {} passed", count_of(passed.values().map(Vec::len).sum(), "test")));
         let tested = pr.picked.iter().map(|name| {
             let target = st.label(name, &rack_project::test_target(name));
             Tested { name: name.clone(), tests: passed.remove(&target).unwrap_or_default(), target }
@@ -427,23 +442,25 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
         Ok(())
     };
     let mut checked = Vec::new();
+    let step = e.progress.begin("check");
     for name in &pr.picked {
         let st = Staged { targets: vec![name.clone()], ..frozen_staged(e, pr) };
-        check_one(e, pr, &s, &st, &inventory, &check_sdk, only)?;
+        check_one(e, pr, &*s, &st, &inventory, &check_sdk, only)?;
         checked.push((name.clone(), st.label(name, name)));
     }
+    step.done("no open goals");
     Ok(CheckResult { workspace: pr.w.listed, checked, only: only.map(str::to_string), sdk: pr.l.sdk_id.clone() })
 }
 
 /// Checks the one target of `st`.
-fn check_one(e: &Env, pr: &Prepared, s: &rack_bazel::Sandbox, st: &Staged, inventory: &rack_sdk::Inventory, check_sdk: &dyn Fn() -> Result<()>, only: Option<&str>) -> Result<()> {
+fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, inventory: &rack_sdk::Inventory, check_sdk: &dyn Fn() -> Result<()>, only: Option<&str>) -> Result<()> {
     let name = &st.targets[0];
-    let say = |line: &str| e.say(line);
+    let say = |line: &str| e.progress.note(line);
     let q = Quick::new(st, inventory, check_sdk, &e.manager.dirs.prepared(), &pr.inst().record.archive_sha256, &pr.lock_bytes, &say)?;
-    let _held = q.prepare(e.cancel, s, &e.manager.dirs.prepared(), e.lock_wait)?;
-    e.say(&match only {
-        Some(only) => format!("checking the functions of {name} whose names start with {only}, quickly"),
-        None => format!("checking {name} and its tests, quickly"),
+    let _held = q.prepare(e.cancel, s, &e.manager.dirs.prepared(), rack_project::Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
+    e.progress.working_on(match only {
+        Some(only) => format!("the functions of {name} whose names start with {only}"),
+        None => format!("{name} and its tests"),
     });
     let reports = pr.p.dir.join(rack_project::REPORTS_DIR);
     let log = reports.join("check.log");
@@ -473,16 +490,20 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
     with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
-        e.say(&format!("checking every proof of the graph of {} from scratch", pr.picked.join(", ")));
-        let (run, err) = check_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
+        let step = e.progress.begin("proofs");
+        e.progress.working_on(pr.picked.join(", "));
+        let (run, err) = check_staged(e.cancel, &*s, &frozen_staged(e, pr), &out);
         let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
+        step.done("each checked from scratch");
+        let step = e.progress.begin("trust report");
         let report = pr.p.state("reports/trust-report.md");
         let reports = report.parent().expect("the reports folder");
         fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
         rack_project::write_file_atomic(&report, trust_report(pr).as_bytes(), 0o644)?;
-        e.say(&format!(
+        step.done(".rack/reports/trust-report.md");
+        e.progress.note(format!(
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
             report.display()
         ));
@@ -561,7 +582,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
             copy_regular(&built.built[0].artifact_path, &program, true)?;
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
-            e.say(&format!("running {name}"));
+            e.progress.hand_over();
             let mut command = vec![format!("{}/{}", rack_bazel::WORKSPACE_PATH, name)];
             command.extend(args.iter().cloned());
             let spec = rack_bazel::Spec {
@@ -575,7 +596,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
             };
             let res = s.run(e.cancel, &spec)?;
             if let Some(why) = res.ended() {
-                e.say(&format!("the program was ended: {why}"));
+                e.progress.warning(format!("the program was ended: {why}"));
                 return Ok(128 + 9);
             }
             if !res.started {
@@ -621,7 +642,7 @@ pub struct DepsEntry {
 /// Shows the locked graph (rack deps). It reads only the project or workspace: no catalog, cache or
 /// network. A missing or stale lock fails with STALE_LOCK.
 pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
-    let o = Open::at(dir, e.lock_wait)?;
+    let o = e.open(dir)?;
     let result = (|| {
         let lock = rack_project::read_lock(&o.p.dir)?;
         o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_sdk(o.w.sdk()))?;

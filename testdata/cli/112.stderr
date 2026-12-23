@@ -1,14 +1,2 @@
-rack: setup takes options only
-
-Usage: rack [--json] setup [--sdk ID|none] [--no-modify-path]
-
-Installs the rack you run for this user, and the SDK it ships with: rack goes
-to ~/.local/share/rattlerack/bin, which your shell's startup files then put
-first on PATH, and the SDK becomes the default when there is none. Run again,
-it repairs what is missing. It needs no root.
-
-  --sdk             another SDK to install, or none
-  --no-modify-path  leave the startup files alone
-
-A rack that a package manager installed is linked to, not copied: its manager
-updates and removes it.
+error: setup takes no argument, got 1
+hint: usage: rack setup [--sdk ID|none] [--no-modify-path]

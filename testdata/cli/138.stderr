@@ -1,0 +1,2 @@
+error: --color is auto, always or never, not "red"
+hint: usage: rack build [--member MEMBER] [--all]

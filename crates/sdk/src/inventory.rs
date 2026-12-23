@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
+use rack_progress::{Progress, Unit};
 use rack_failure::{Code, Error, Result};
 use rack_schema::{SDK_INVENTORY_NAME, SdkManifest};
 use sha2::{Digest, Sha256};
@@ -90,8 +91,8 @@ pub(crate) fn hash_file(file: &Path) -> io::Result<String> {
 /// Checks an installed SDK folder against its inventory, reading every file again: only regular
 /// files and folders, exactly the files listed, each with its digest (S04: before each cold
 /// use).
-pub fn verify_tree(inv: &Inventory, root: &Path) -> Result<()> {
-    fn walk(inv: &Inventory, root: &Path, dir: &Path, seen: &mut usize) -> Result<()> {
+pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<()> {
+    fn walk(inv: &Inventory, root: &Path, dir: &Path, seen: &mut usize, progress: &Progress) -> Result<()> {
         let read_err = |e: io::Error| Error::wrap(Code::Io, e, format!("cannot read the SDK at {}", root.display()));
         let mut entries: Vec<_> = fs::read_dir(dir).map_err(read_err)?.collect::<io::Result<_>>().map_err(read_err)?;
         entries.sort_by_key(|e| e.file_name());
@@ -100,7 +101,7 @@ pub fn verify_tree(inv: &Inventory, root: &Path) -> Result<()> {
             let rel = path.strip_prefix(root).expect("a walked path lies under the root").to_string_lossy().into_owned();
             let t = e.file_type().map_err(read_err)?;
             if t.is_dir() {
-                walk(inv, root, &path, seen)?;
+                walk(inv, root, &path, seen, progress)?;
                 continue;
             }
             if !t.is_file() {
@@ -117,11 +118,12 @@ pub fn verify_tree(inv: &Inventory, root: &Path) -> Result<()> {
                 return Err(integrity(format!("the SDK's {rel} no longer matches files.sha256")).with("file", &rel));
             }
             *seen += 1;
+            progress.count(*seen as u64, inv.len() as u64, Unit::Files, "checking the SDK's files");
         }
         Ok(())
     }
     let mut seen = 0;
-    walk(inv, root, root, &mut seen)?;
+    walk(inv, root, root, &mut seen, progress)?;
     if seen != inv.len()
         && let Some(p) = inv.keys().find(|p| fs::symlink_metadata(root.join(p)).is_err()) {
             return Err(integrity(format!("the SDK lacks {p}, which files.sha256 lists")).with("file", p));

@@ -65,7 +65,7 @@ impl Fixture {
             now: None,
             lock_wait: Duration::from_secs(5),
             told_old: Default::default(),
-            progress: None,
+            progress: Default::default(),
         };
         Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, sdks: vec![], cans: vec![] }, m, home }
     }
@@ -338,12 +338,12 @@ fn default_and_remove() {
         "list: {list:?}"
     );
 
-    want_code("remove the default", f.m.remove("0.1.0"), Code::InvalidArgument);
+    want_code("remove the default", f.m.remove(&no_cancel(), "0.1.0"), Code::InvalidArgument);
     let inst = f.m.use_sdk("0.2.0").unwrap();
-    want_code("remove an SDK in use", f.m.remove("0.2.0"), Code::Locked);
+    want_code("remove an SDK in use", f.m.remove(&no_cancel(), "0.2.0"), Code::Locked);
     inst.release().unwrap();
-    assert_eq!(f.m.remove("0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: true });
-    assert_eq!(f.m.remove("0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: false });
+    assert_eq!(f.m.remove(&no_cancel(), "0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: true });
+    assert_eq!(f.m.remove(&no_cancel(), "0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: false });
     assert_eq!(f.state().join(" "), "sdks/0.1.0 installs/0.1.0.json");
     want_code("use a removed SDK", f.m.use_sdk("0.2.0"), Code::SdkMissing);
 

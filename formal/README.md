@@ -19,12 +19,14 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/CheckLaws.lean` | Their laws, proved and registered as lungo claims: a part is used exactly when it is finished, for this check and undamaged; one that is there and cannot be used is replaced with a reason; and nothing about a project's own parts remakes the one that every project shares. |
 | `RackFormal/Workspace.lean` | What a workspace is, of sections 7.1, 8.2 and 8.4 (F22): `decide`, whether a list of members is one, with an order that has dependencies first, or why not; and `unpublished`, the members that a member's publication waits for. |
 | `RackFormal/WorkspaceLaws.lean` | Their laws, proved and registered as lungo claims: an accepted workspace's order holds each member once, after all it depends on, so none is in a cycle; its folders and names differ, its SDK is one, and what a member asks of another is given; what a refusal says is so, a cycle's path included; and a publication waits for exactly the members it uses that are not published. |
+| `RackFormal/Terminal.lean` | How a command speaks and to whom, of section 8.1: `canAsk`, whether a person is there to answer; `form`, whether its progress is a live view, lines, records or nothing, or which flags cannot be followed; `settle`, what is done about a value the command line leaves out; `worthTelling`, when a step's progress is told again; `colour`, whether a stream is coloured; `interrupt`, what Ctrl-C does; and `outcome`, whether the command then succeeded, failed or was cancelled. |
+| `RackFormal/TerminalLaws.lean` | Their laws, proved and registered as lungo claims: only a person at a terminal is asked, never with `--json` or `--no-input`, in CI or in the background; a live view is drawn only where one can be; `--json` gives records or the answer, and nothing else does; only the one way there is, where it may be, is taken unasked; a step is told of no more often than it may be, unless `-v` asks for each thing it works on, and never goes silent for longer; what a program reads is never coloured; the first interrupt cancels and every later one ends rack at once; and only interrupted, unfinished work is reported cancelled. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, `crates/publish`'s
 `step` the ledger's `apply`, `crates/sdk` the store's steps, `crates/project`
 `decideFresh`, `decideGenerated`, the check's `decide` and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
-`decideUpdate`. A defect is
+`decideUpdate`, and `crates/terminal` the decisions about showing a command. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
 
@@ -39,7 +41,7 @@ combination of a lock's facts with two members', of the generated files' states 
 and on 6,000 random lists of members,
 `crates/registry` and the model on 3,000 random lists of requested versions, and
 `crates/release` and the model under every setting on 300 random states, times and
-versions each.
+versions each, and `crates/terminal` and the model on every combination of flags and of what a stream is.
 
 ## Building
 

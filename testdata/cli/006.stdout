@@ -1,15 +1,11 @@
-Usage: rack [--json] [--offline] sdk list
-       rack [--json] sdk install ID
-       rack [--json] sdk default ID
-       rack [--json] sdk remove ID
-       rack [--json] sdk use ID
+Usage: rack sdk COMMAND
 
-  list      installed SDKs with their target, status, default flag and digest;
-            online, also the catalog's SDKs (--offline allowed)
-  install   refresh the signed catalog, fetch and verify SDK ID's archive,
-            check it and install it; an SDK installed from the same archive
-            is checked again
-  default   make installed, active SDK ID the default for new projects
-  remove    remove installed SDK ID unless it is the default or in use
-  use       select installed, active SDK ID for the project in this folder,
-            in its rack.toml; its lock is then stale
+Install, choose and remove SDKs.
+
+  sdk list     list installed SDKs and, online, the catalog's
+  sdk install  install an SDK from the signed catalog
+  sdk default  make an installed SDK the default for new projects
+  sdk remove   remove an installed SDK, unless it is the default or in use
+  sdk use      select an installed SDK for the project here
+
+`rack sdk COMMAND --help` says all about one.

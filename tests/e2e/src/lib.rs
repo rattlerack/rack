@@ -208,6 +208,12 @@ impl Place {
         Place { home, env }
     }
 
+    /// Sets a variable of the place's environment.
+    pub fn set(&mut self, name: &str, value: &str) {
+        self.env.retain(|(k, _)| k != name);
+        self.env.push((name.into(), value.into()));
+    }
+
     /// The value of a variable of the place's environment.
     pub fn getenv(&self, name: &str) -> Option<std::ffi::OsString> {
         self.env.iter().find(|(k, _)| k == name).map(|(_, v)| v.into())
@@ -259,20 +265,23 @@ fn json_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
     std::iter::once("--json").chain(args.iter().copied()).collect()
 }
 
-/// Runs a rack --json command: it must end as wanted and write one envelope, whose result or error
-/// this returns.
+/// Runs a rack --json command: it must end as wanted and write records, the last of them its answer,
+/// whose result or error this returns. It says nothing on stderr.
 fn envelope(mut command: Command, want: Want, args: &[&str]) -> Value {
     let started = Instant::now();
     let ran: Ran = command.output().unwrap_or_else(|e| panic!("rack {args:?}: {e}")).into();
     let tail = last_lines(&ran.stderr, 30);
-    let out: Value = serde_json::from_str(&ran.stdout).unwrap_or_else(|e| panic!("rack {args:?}: not one JSON envelope ({e}), exit {}: {:?}\n{tail}", ran.code, ran.stdout));
+    let records: Vec<Value> =
+        ran.stdout.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("rack {args:?}: {l:?} is no record ({e}), exit {}\n{tail}", ran.code))).collect();
+    let out = records.last().filter(|r| r["type"] == "result").unwrap_or_else(|| panic!("rack {args:?}: no answer, exit {}: {:?}\n{tail}", ran.code, ran.stdout));
+    assert!(ran.stderr.is_empty(), "rack {args:?} said beside its records: {tail}");
     let ended_as_wanted = match want {
         Want::Exit(code) => ran.code == code,
         Want::AnyFailure => ran.code != 0,
     };
     assert!(ended_as_wanted, "rack {args:?}: exit {}, want {want:?}: {}\n{tail}", ran.code, ran.stdout);
     println!("rack {}: exit {} in {:.1?}", args.join(" "), ran.code, started.elapsed());
-    let ok = out["ok"].as_bool().expect("an envelope says whether it is ok");
+    let ok = out["ok"].as_bool().expect("an answer says whether it is ok");
     assert_eq!(ok, ran.code == 0, "rack {args:?}: exit {} with {}", ran.code, ran.stdout);
     out[if ok { "result" } else { "error" }].clone()
 }

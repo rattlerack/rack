@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::Sandbox;
+use rack_bazel::Confine;
 use rack_failure::{Code, Error, Result};
 use rack_publish::{CheckRequest, CheckResult, Prepared as Submission};
 use rack_project::{Member, Project, Workspace};
@@ -14,9 +14,9 @@ use rack_transport::{Cas, Held};
 use rack_trust::Catalog;
 
 use crate::archive::{check_can_archive, temp_dir};
-use crate::consumer::{Env, frozen_releases, lockable_sdk, record_of, resolve_lock};
+use crate::consumer::{count_of, Env, frozen_releases, lockable_sdk, record_of, resolve_lock};
 use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare};
-use crate::pick::{Open, Pick};
+use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, build_staged, graph_text, same_graph, test_staged};
 
 fn only_libraries(name: &str) -> Error {
@@ -32,7 +32,7 @@ struct CheckedLibrary {
 /// The crate built with every proof checked, then its tests run, each exporting its logs under
 /// `export_dir`/build and `export_dir`/test; `export_dir` must not exist, and its folder must.
 /// Both resolve to the same graph.
-fn check_library(e: &Env, s: &Sandbox, st: &Staged, export_dir: &Path) -> (CheckedLibrary, Result<()>) {
+fn check_library(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (CheckedLibrary, Result<()>) {
     let mut c = CheckedLibrary { build: None, test: None };
     if st.member(&st.targets[0]).manifest.kind != "lib" {
         return (c, Err(only_libraries(&st.targets[0])));
@@ -40,11 +40,14 @@ fn check_library(e: &Env, s: &Sandbox, st: &Staged, export_dir: &Path) -> (Check
     if let Err(err) = fs::create_dir(export_dir) {
         return (c, Err(Error::wrap(Code::Io, err, format!("cannot make the export folder {}", export_dir.display()))));
     }
+    let step = e.progress.begin("build");
     let (build, err) = build_staged(e.cancel, s, st, &export_dir.join("build"));
     c.build = build;
     if let Err(err) = err {
         return (c, Err(err));
     }
+    step.done("every proof checked");
+    let step = e.progress.begin("tests");
     let (test, err) = test_staged(e.cancel, s, st, &export_dir.join("test"));
     c.test = test;
     if let Err(err) = err {
@@ -55,6 +58,7 @@ fn check_library(e: &Env, s: &Sandbox, st: &Staged, export_dir: &Path) -> (Check
         let err = Error::new(Code::Resolution, format!("the build resolved to {} but the tests to {}", graph_text(&b.graph), graph_text(&t.graph)));
         return (c, Err(err));
     }
+    step.done("");
     (c, Ok(()))
 }
 
@@ -102,9 +106,9 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         limits: e.limits,
         overrides: Default::default(),
         expect: None,
+        progress: e.progress.clone(),
     };
-    e.say(&format!("building //:{} and running its tests with every proof checked, with SDK {}", m.name, inst.id));
-    let (c, err) = check_library(e, &s, &st, &exports.join("out"));
+    let (c, err) = check_library(e, &*s, &st, &exports.join("out"));
     err?;
     let (b, t) = (c.build.expect("a finished build"), c.test.expect("finished tests"));
     let log = |r: &StagedRun| r.events_log.clone().unwrap_or_default();
@@ -171,9 +175,10 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Submission> {
         pr.close()?;
         return result;
     }
-    let o = Open::at(dir, e.lock_wait)?;
+    let o = e.open(dir)?;
     let result = (|| {
         let m = o.here()?;
+        let step = e.progress.begin("inputs");
         let cat = e.manager.catalog(e.cancel, false)?;
         let infos = o.w.infos();
         let info = infos.iter().find(|i| i.folder == m.folder).expect("a member has its facts");
@@ -186,13 +191,16 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Submission> {
                 .with("members", awaited.into_iter().map(|(name, _)| name).collect::<Vec<_>>().join(",")));
         }
         let (record, inst) = lockable_sdk(e, &cat, &m.manifest.sdk)?;
+        step.done(format!("SDK {} checked", inst.id));
         let made = can_prepare_with(e, &o.p, m, &inst, &cat, out, true, || {
             let generated: Vec<_> = o.p.read_generated(&o.w, &inst.manifest)?.into_iter().filter(|g| g.folder == m.folder).collect();
             let alone = Workspace::alone(m.manifest.clone(), m.text.clone())?;
             let mut st = e.staged(&o.p, &alone, vec![m.manifest.name.clone()], &inst, vec![], Default::default());
             st.top = o.p.dir.join(&m.folder);
-            e.say(&format!("resolving {} from the registry alone, as its can will be", m.manifest.name));
+            let step = e.progress.begin("resolve");
+            e.progress.working_on(format!("{} from the registry alone, as its can will be", m.manifest.name));
             let (l, held) = resolve_lock(e, &o.p, st.clone(), &cat, &record, &inst, &generated)?;
+            step.done("from the registry alone, as the can will be");
             let roots = st.roots();
             let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &l.sdk_id, &roots, Mode::ForFrozenLock)?;
             st.releases = frozen_releases(&frozen);
@@ -220,30 +228,31 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     if abs.starts_with(&dir) {
         return Err(Error::new(Code::InvalidArgument, format!("--out {} is inside the project: the submission is written outside it", out.display())));
     }
+    let step = e.progress.begin("files");
     let tree = rack_publish::read_project(&dir)?;
     rack_publish::check_can(&tree, &inst.manifest)?;
     let compared = rack_publish::compare_with_commit(&dir, &tree)?;
     rack_publish::require_committed(&compared)?;
     if compared == rack_publish::Compared::NoRepository {
-        e.say("the project is in no git repository: its files are packed as they are here");
+        e.progress.note("the project is in no git repository: its files are packed as they are here");
     }
     let left_out = rack_publish::left_out(&dir)?;
     if !left_out.is_empty() {
-        e.say(&format!("not in the can: {}", left_out.join(", ")));
+        e.progress.note(format!("not in the can: {}", left_out.join(", ")));
     }
     if let Some(notice) = rack_publish::notice_outside(&dir, &tree)? {
-        e.say(&rack_publish::notice_remark(&notice));
+        e.progress.note(rack_publish::notice_remark(&notice));
     }
     let new = !cat.parsed.owners.contains_key(name);
     if let Some(why) = inst.names()?.clash(name, new) {
         return Err(rack_publish::policy_error(rack_publish::RULE_NAME, rack_project::MANIFEST_FILE, format!("{name} {why} {}: a can needs a name of its own", inst.id)));
     }
+    step.done(count_of(tree.files.len(), "file"));
     let c = candidate()?;
     let checked = (|| {
         let s = (e.sandbox)()?;
         let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
-        e.say(&format!("building //:{name} and running its tests with every proof checked"));
-        let (c, err) = check_library(e, &s, &c.st, &parent.join("out"));
+        let (c, err) = check_library(e, &*s, &c.st, &parent.join("out"));
         let result = match &c.test {
             Some(test) => {
                 let build = BUILD_REPORTS.keep(p, c.build.as_ref(), Ok(()));
@@ -266,10 +275,11 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     if rack_publish::file_hashes(&tree) != rack_publish::file_hashes(&after) {
         return Err(Error::new(Code::Io, "the project's files changed during its checked build: run rack can prepare again"));
     }
-    e.say(&format!("packing {name}@{}", m.manifest.version));
+    let step = e.progress.begin("pack");
     let made = rack_publish::prepare(&tree, &inst.manifest, &rack_project::sha256(&c.lock_bytes), &abs)?;
     if keep_lock {
         rack_project::write_file_atomic(&abs.join(rack_project::LOCK_FILE), &c.lock_bytes, 0o644)?;
     }
+    step.done(format!("{name}@{}", m.manifest.version));
     Ok(made)
 }

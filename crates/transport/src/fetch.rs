@@ -75,6 +75,8 @@ pub struct Cancel {
 
 #[derive(Default)]
 struct CancelInner {
+    /// What the command runs now.
+    running: Mutex<Option<Arc<dyn Running>>>,
     cancelled: AtomicBool,
     /// The connections of the fetches under way.
     watches: Mutex<Vec<Weak<Watch>>>,
@@ -86,7 +88,51 @@ struct Watch {
     sockets: Mutex<Vec<TcpStream>>,
 }
 
+/// What a command runs that signals of the terminal must reach: a sandboxed program or build.
+pub trait Running: Send + Sync {
+    /// Passes an interrupt on, and says whether what runs takes interrupts itself, as a user's own
+    /// program does.
+    fn interrupt(&self) -> bool;
+    /// Stops what runs where it is, or lets it go on. Its time limit does not run meanwhile.
+    fn freeze(&self, frozen: bool);
+}
+
+/// Keeps what runs known to its [`Cancel`] until dropped.
+pub struct Known<'a>(&'a Cancel);
+
+impl Drop for Known<'_> {
+    fn drop(&mut self) {
+        *self.0.running() = None;
+    }
+}
+
 impl Cancel {
+    fn running(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn Running>>> {
+        self.inner.running.lock().expect("what runs is never poisoned")
+    }
+
+    /// Has [`Cancel::interrupt`] and [`Cancel::freeze`] reach `r` until what this returns is dropped.
+    #[must_use = "what runs is forgotten when this is dropped"]
+    pub fn runs(&self, r: Arc<dyn Running>) -> Known<'_> {
+        *self.running() = Some(r);
+        Known(self)
+    }
+
+    /// Passes an interrupt to what runs, and says whether that takes interrupts itself: the command
+    /// is then not to be cancelled.
+    pub fn interrupt(&self) -> bool {
+        let r = self.running().clone();
+        r.is_some_and(|r| r.interrupt())
+    }
+
+    /// Stops what runs where it is, or lets it go on.
+    pub fn freeze(&self, frozen: bool) {
+        let r = self.running().clone();
+        if let Some(r) = r {
+            r.freeze(frozen);
+        }
+    }
+
     /// A token nothing has cancelled.
     pub fn new() -> Cancel {
         Cancel::default()

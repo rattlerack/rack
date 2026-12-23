@@ -66,7 +66,7 @@ The rack executable
 -------------------
 
 The rack executable (crates/cli) is rack's libraries (rack-failure,
-rack-schema, rack-project, rack-trust, rack-transport, rack-registry,
+rack-progress, rack-terminal, rack-schema, rack-project, rack-trust, rack-transport, rack-registry,
 rack-bazel, rack-sdk, rack-licenses, rack-publish, rack-workflow, rack-release
 and rack-cli)
 with the crates below, all linked into it statically. The released executable is
@@ -153,6 +153,7 @@ The crates rack's libraries use:
   thiserror 1.0.69           MIT OR Apache-2.0
   tinystr 0.8.5              Unicode-3.0
   typenum 1.20.1             MIT OR Apache-2.0
+  unicode-width 0.2.3        MIT OR Apache-2.0
   untrusted 0.9.0            ISC
   ureq 2.12.1                MIT OR Apache-2.0
   url 2.5.9                  MIT OR Apache-2.0
@@ -192,6 +193,15 @@ which rack's libraries never link:
   time 0.3.55                MIT OR Apache-2.0
   time-core 0.1.9            MIT OR Apache-2.0
   yasna 0.5.2                MIT OR Apache-2.0
+
+Linked into the journeys (tests/journeys), which rack's libraries never link:
+
+  arrayvec 0.7.9             MIT OR Apache-2.0
+  unicode-width 0.1.14       MIT OR Apache-2.0
+  utf8parse 0.2.2            Apache-2.0 OR MIT
+  vt100 0.15.2               MIT
+  vte 0.11.1                 Apache-2.0 OR MIT
+  vte_generate_state_changes 0.1.2   Apache-2.0 OR MIT
 
 Linked into the model tests (tests/model), which rack's libraries never
 link, with the package lungo generates from formal/:

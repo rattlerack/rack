@@ -3,6 +3,8 @@ resolver = "3"
 exclude = ["tests/fuzz"]
 members = [
     "crates/failure",
+    "crates/progress",
+    "crates/terminal",
     "crates/schema",
     "crates/project",
     "crates/trust",
@@ -18,10 +20,11 @@ members = [
     "crates/cli",
     "tests/e2e",
     "tests/model",
+    "tests/journeys",
 ]
 
 [workspace.package]
-version = "0.74.3528"
+version = "0.75.3567"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -30,6 +33,8 @@ publish = false
 
 [workspace.dependencies]
 rack-failure = { path = "crates/failure" }
+rack-progress = { path = "crates/progress" }
+rack-terminal = { path = "crates/terminal" }
 rack-schema = { path = "crates/schema" }
 rack-project = { path = "crates/project" }
 rack-trust = { path = "crates/trust" }
@@ -42,6 +47,7 @@ rack-licenses = { path = "crates/licenses" }
 rack-publish = { path = "crates/publish" }
 rack-workflow = { path = "crates/workflow" }
 rack-release = { path = "crates/release" }
+rack-journeys = { path = "tests/journeys" }
 rack-cli = { path = "crates/cli" }
 # A project's manifest, rack.toml, read with where each of its fields stands.
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
@@ -53,6 +59,8 @@ ed25519-dalek = "2"
 mg-srel = "0.9"
 # flock(2) and getuid(2) for the transaction locks and private state directories.
 libc = "0.2"
+# How many columns a terminal gives a text (crates/terminal).
+unicode-width = "0.2"
 # HTTPS fetches: ureq over rustls with ring, its TLS connections made by rack (crates/transport),
 # trusting the roots the system trusts.
 ureq = { version = "2.12", default-features = false }
@@ -65,6 +73,8 @@ tar = { version = "0.4", default-features = false }
 # to any depth rack bounds itself.
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["unbounded_depth"] }
+# A terminal's screen as a person sees it (tests/journeys).
+vt100 = "0.15"
 # The test origin's certificate authority and server certificate (crates/registrytest).
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
 # The Rust package lungo generates from formal/, and its runtime: the release formal/ pins.

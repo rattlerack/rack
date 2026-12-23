@@ -1,0 +1,2 @@
+error: info needs NAME
+hint: usage: rack info NAME [--version V]

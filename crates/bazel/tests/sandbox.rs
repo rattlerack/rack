@@ -25,7 +25,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(init(&args[2..]));
     }
-    let tests: [Test; 17] = [
+    let tests: [Test; 19] = [
         ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
         ("unsupported_host_fails_closed", unsupported_host_fails_closed),
         ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -33,6 +33,8 @@ fn main() {
         ("t08_malicious_command_is_contained", t08_malicious_command_is_contained),
         ("watchdog_leaves_no_child", watchdog_leaves_no_child),
         ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
+        ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
+        ("a_frozen_sandbox_stands_still", a_frozen_sandbox_stands_still),
         ("limits_hold", limits_hold),
         ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
         ("export_of_a_folder", export_of_a_folder),
@@ -267,6 +269,65 @@ fn watchdog_ends_timed_out_and_cancelled_runs() -> Outcome {
     Ok(())
 }
 
+/// Runs `script` announced, as rack run runs a program, and calls `then` with its token once it wrote
+/// "ready".
+fn announced(s: &Sandbox, script: &str, limits: Limits, then: impl FnOnce(&Cancel) + Send + 'static) -> (RunResult, String) {
+    let (out, cancel) = (Arc::new(Mutex::new(Vec::<u8>::new())), Cancel::new());
+    let (written, token) = (out.clone(), cancel.clone());
+    let acting = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !String::from_utf8_lossy(&written.lock().unwrap()).contains("ready") {
+            assert!(Instant::now() < deadline, "the program never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        then(&token);
+    });
+    let res = s.run(&cancel, &Spec { command: cmd(script), stdout: Some(out.clone() as Sink), announce: true, limits, ..Spec::default() }).unwrap();
+    acting.join().unwrap();
+    let said = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+    (res, said)
+}
+
+// Ctrl-C reaches the user's program and what it started, which end as they like; neither rack's init
+// nor bubblewrap ends them.
+fn an_interrupt_is_the_programs() -> Outcome {
+    let s = supported_host()?;
+    let handles = "trap 'echo caught; exit 7' INT; echo ready; while :; do sleep 0.05; done";
+    let (res, said) = announced(&s, handles, test_limits(), |c| assert!(c.interrupt(), "the program does not take interrupts"));
+    assert!(res.exit_code == 7 && !res.cancelled && said == "ready\ncaught\n", "{res:?} {said:?}");
+    let (res, _) = announced(&s, "echo ready; exec sleep 600", test_limits(), |c| assert!(c.interrupt()));
+    assert_eq!(res.exit_code, 128 + libc::SIGINT, "a program that leaves the interrupt to the system: {res:?}");
+    // A build is rack's: an interrupt is not passed on, and cancels it instead.
+    let cancel = Cancel::new();
+    let token = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!token.interrupt(), "an interrupt was passed on to a build");
+        token.cancel();
+    });
+    let res = s.run(&cancel, &Spec { command: cmd("sleep 600"), limits: test_limits(), ..Spec::default() }).unwrap();
+    assert!(res.cancelled && !cancel.interrupt(), "{res:?}");
+    no_operation_cgroups(&s);
+    Ok(())
+}
+
+// Stopped with rack, a sandbox does nothing, and its time limit does not run.
+fn a_frozen_sandbox_stands_still() -> Outcome {
+    let s = supported_host()?;
+    let limits = Limits { timeout: Duration::from_secs(4), ..test_limits() };
+    let counts = "echo ready; for i in $(seq 20); do echo $i; sleep 0.1; done";
+    let started = Instant::now();
+    let (res, said) = announced(&s, counts, limits, |c| {
+        c.freeze(true);
+        std::thread::sleep(Duration::from_secs(5));
+        c.freeze(false);
+    });
+    assert!(started.elapsed() > Duration::from_secs(5) && !res.timed_out && res.exit_code == 0, "{res:?}");
+    assert!(said.ends_with("20\n") && res.duration < limits.timeout, "{res:?} {said:?}");
+    no_operation_cgroups(&s);
+    Ok(())
+}
+
 fn limits_hold() -> Outcome {
     let s = supported_host()?;
     type Check = fn(&RunResult, &str, &str) -> Option<&'static str>;
@@ -460,7 +521,7 @@ fn build_limits() -> Limits {
 }
 
 fn workspace(sdk: &Path, m: &rack_schema::SdkManifest, input: &Path) -> Workspace {
-    Workspace { sdk: sdk.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new() }
+    Workspace { sdk: sdk.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default() }
 }
 
 /// Copies a fixture folder.

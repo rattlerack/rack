@@ -1,1 +1,1 @@
-{"error":{"code":"INVALID_ARGUMENT","details":{},"message":"run takes no --json: the program owns stdout"},"ok":false}
+{"type":"result","ok":false,"error":{"code":"INVALID_ARGUMENT","details":{},"message":"run takes no --json: the program owns stdout"}}

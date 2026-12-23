@@ -1,7 +1,6 @@
 //! Which members of a workspace a command acts on (section 8.2).
 
 use std::path::Path;
-use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{Member, Place, Project, WORKSPACE_FILE, Workspace, locate};
@@ -27,9 +26,9 @@ pub(crate) struct Open {
 
 impl Open {
     /// Opens the project or workspace of `dir`.
-    pub fn at(dir: &Path, wait: Duration) -> Result<Open> {
+    pub fn at(dir: &Path, wait: rack_project::Wait) -> Result<Open> {
         let place = locate(dir)?;
-        let p = Project::open(&place.top, wait)?;
+        let p = Project::open_telling(&place.top, wait)?;
         match place.read() {
             Ok(w) => Ok(Open { place, p, w }),
             Err(e) => {

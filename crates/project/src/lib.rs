@@ -17,6 +17,7 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 
 mod check;
@@ -180,20 +181,57 @@ pub struct Lock {
 /// How often [`acquire`] retries a lock another holder has.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+/// How an operation waits for another that holds what it needs.
+#[derive(Clone, Copy)]
+pub struct Wait<'a> {
+    /// How long at most; zero means the default of what is waited for.
+    pub limit: Duration,
+    /// Where it is told that the operation waits.
+    pub progress: &'a Progress,
+    /// Whether to give up now.
+    pub stop: &'a (dyn Fn() -> bool + 'a),
+}
+
+impl Wait<'_> {
+    /// The wait, with `default` for a limit of zero.
+    pub fn or(self, default: Duration) -> Self {
+        if self.limit.is_zero() { Wait { limit: default, ..self } } else { self }
+    }
+}
+
+/// [`acquire`], telling that it waits, and giving up when asked to.
+pub fn acquire_telling(path: &Path, wait: Wait) -> Result<Lock> {
+    telling(path, libc::LOCK_EX, wait)
+}
+
+/// [`acquire_shared`], telling that it waits, and giving up when asked to.
+pub fn acquire_shared_telling(path: &Path, wait: Wait) -> Result<Lock> {
+    telling(path, libc::LOCK_SH, wait)
+}
+
+fn telling(path: &Path, how: libc::c_int, wait: Wait) -> Result<Lock> {
+    match acquire_how(path, how, Some(Duration::ZERO), &|| false) {
+        Err(e) if e.code == Code::Locked => {}
+        taken => return taken,
+    }
+    let _waiting = wait.progress.waiting(format!("another rack, which holds {}", path.display()));
+    acquire_how(path, how, Some(wait.limit), wait.stop)
+}
+
 /// Takes the exclusive lock on `path`, creating the lock file if needed, and waits for
 /// another holder for at most `wait` (without bound if `None`): then it fails with LOCKED.
 pub fn acquire(path: &Path, wait: Option<Duration>) -> Result<Lock> {
-    acquire_how(path, libc::LOCK_EX, wait)
+    acquire_how(path, libc::LOCK_EX, wait, &|| false)
 }
 
 /// Takes a shared lock on `path`, which any number of holders may have at once and which keeps
 /// [`acquire`] waiting: an operation that uses a thing holds it shared, and one that removes
 /// the thing exclusive.
 pub fn acquire_shared(path: &Path, wait: Option<Duration>) -> Result<Lock> {
-    acquire_how(path, libc::LOCK_SH, wait)
+    acquire_how(path, libc::LOCK_SH, wait, &|| false)
 }
 
-fn acquire_how(path: &Path, how: libc::c_int, wait: Option<Duration>) -> Result<Lock> {
+fn acquire_how(path: &Path, how: libc::c_int, wait: Option<Duration>, stop: &dyn Fn() -> bool) -> Result<Lock> {
     let shown = path.display();
     let file = OpenOptions::new()
         .read(true)
@@ -214,7 +252,7 @@ fn acquire_how(path: &Path, how: libc::c_int, wait: Option<Duration>) -> Result<
             io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock => {}
             _ => return Err(Error::wrap(Code::Io, e, format!("cannot lock {shown}"))),
         }
-        if deadline.is_some_and(|d| Instant::now() >= d) {
+        if stop() || deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(Error::new(Code::Locked, format!("another rack operation holds {shown}")).with("lock", shown.to_string()));
         }
         std::thread::sleep(POLL_INTERVAL);

@@ -1,0 +1,30 @@
+[package]
+name = "rack-journeys"
+description = "rack as a person at a terminal and as a program meet it: journeys played on a terminal the tests read, on a scripted registry and sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-failure.workspace = true
+rack-progress.workspace = true
+rack-schema.workspace = true
+rack-project.workspace = true
+rack-transport.workspace = true
+rack-registrytest.workspace = true
+rack-bazel.workspace = true
+rack-sdk.workspace = true
+rack-workflow.workspace = true
+rack-cli.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+vt100.workspace = true
+
+# rack itself, on the journeys' world.
+[[bin]]
+name = "rack-on-a-world"
+path = "src/bin/rack.rs"
+test = false

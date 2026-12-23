@@ -1,55 +1,57 @@
-//! rack search and rack info, on the verified catalog.
+//! rack search and rack info, on the verified catalog, and what there is to choose of it.
 
-use rack_failure::{Code, Error};
-use rack_registry::{InfoResult, SearchResult};
+use rack_failure::Result;
+use rack_registry::{InfoResult, SearchResult, compare_versions};
+use rack_schema::{Payload, Status};
+use rack_terminal::{Choice, Paint, Style};
+use rack_trust::Catalog;
 
 use crate::json::J;
-use crate::{Context, INFO_USAGE, Invocation, SEARCH_USAGE, split_command};
+use crate::speak::{Answer, Session};
 
-pub(crate) fn discover_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let command = inv.words[0].as_str();
-    let help = if command == "info" { INFO_USAGE } else { SEARCH_USAGE };
-    if inv.dashdash {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("{command} takes no arguments after --")), help);
+/// The cans with an active release, by name, each with what its newest one is.
+pub(crate) fn cans(p: &Payload) -> Vec<Choice> {
+    let mut newest: std::collections::BTreeMap<&str, &rack_schema::CanRecord> = Default::default();
+    for r in p.cans.iter().filter(|r| r.state == Status::Active) {
+        let n = newest.entry(&r.name).or_insert(r);
+        if compare_versions(&r.version, &n.version).is_gt() {
+            *n = r;
+        }
     }
-    let valued: &[&str] = if command == "info" { &["--version"] } else { &[] };
-    let line = match split_command(&inv.words[1..], valued, &[]) {
-        Ok(l) => l,
-        Err(e) => return ctx.fail(inv.json, &e, help),
-    };
-    if command == "search" && line.args.len() > 1 {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "search takes at most one query; quote a query with spaces"), help);
+    newest.into_iter().map(|(name, r)| Choice { value: name.into(), what: format!("{}, {}", r.description, r.version) }).collect()
+}
+
+/// The active releases of a can that were checked with an SDK, the newest first.
+pub(crate) fn versions(p: &Payload, name: &str, sdk: &str) -> Vec<Choice> {
+    let mut all: Vec<_> = p.cans.iter().filter(|r| r.name == name && r.state == Status::Active && r.supported_sdks.iter().any(|s| s == sdk)).collect();
+    all.sort_by(|a, b| compare_versions(&b.version, &a.version));
+    let what = |i: usize| if i == 0 { "the newest".to_string() } else { String::new() };
+    all.iter().enumerate().map(|(i, r)| Choice { value: r.version.clone(), what: what(i) }).collect()
+}
+
+/// The catalog a command shows, telling what one that is offline cannot know.
+fn catalog(s: &Session) -> Result<Catalog> {
+    let cat = s.manager()?.catalog(s.ctx.cancel, s.global.offline)?;
+    if s.global.offline {
+        s.progress.note(format!("from cached catalog {}, issued {}; offline, rack cannot learn of later yanks or revocations", cat.parsed.sequence, rack_schema::format_time(cat.parsed.issued_at)));
     }
-    if command == "info" && line.args.len() != 1 {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "info takes one can's name"), help);
+    Ok(cat)
+}
+
+pub(crate) fn search(s: &Session) -> Result<Answer> {
+    let res = rack_registry::search(&catalog(s)?.parsed, s.line.one("query").unwrap_or(""))?;
+    Ok(Answer::shows(search_json(&res), search_text(&res, s.styles.out)))
+}
+
+pub(crate) fn info(s: &Session) -> Result<Answer> {
+    // What cannot be asked for is refused before the catalog is.
+    if s.line.one("name").is_none() && !s.asks() {
+        return Err(s.missing("name", vec![]));
     }
-    let m = match ctx.manager(inv.json) {
-        Ok(m) => m,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    let cat = match m.catalog(ctx.cancel, inv.offline) {
-        Ok(c) => c,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    if inv.offline {
-        ctx.err(&format!(
-            "rack: from cached catalog {}, issued {}; offline, rack cannot learn of later yanks or revocations\n",
-            cat.parsed.sequence,
-            rack_schema::format_time(cat.parsed.issued_at)
-        ));
-    }
-    if command == "search" {
-        let query = line.args.first().map(String::as_str).unwrap_or("");
-        return match rack_registry::search(&cat.parsed, query) {
-            Ok(res) => ctx.succeed(inv.json, search_json(&res), &search_text(&res)),
-            Err(e) => ctx.fail(inv.json, &e, help),
-        };
-    }
-    let version = line.values.get("--version").map(String::as_str).filter(|v| !v.is_empty());
-    match rack_registry::info(&cat.parsed, &line.args[0], version) {
-        Ok(res) => ctx.succeed(inv.json, info_json(&res), &info_text(&res)),
-        Err(e) => ctx.fail(inv.json, &e, ""),
-    }
+    let cat = catalog(s)?;
+    let name = s.choose("name", "a can", false, "the catalog lists no can", || Ok(cans(&cat.parsed)))?;
+    let res = rack_registry::info(&cat.parsed, &name, s.line.one("version").filter(|v| !v.is_empty()))?;
+    Ok(Answer::shows(info_json(&res), info_text(&res, s.styles.out, s.verbose())))
 }
 
 fn search_json(res: &SearchResult) -> J {
@@ -62,13 +64,13 @@ fn search_json(res: &SearchResult) -> J {
     J::obj([("catalogSequence", J::Int(res.catalog_sequence)), ("cans", cans), ("truncated", J::Bool(res.truncated))])
 }
 
-fn search_text(res: &SearchResult) -> String {
+fn search_text(res: &SearchResult, style: Style) -> String {
     let mut b = String::new();
     if res.cans.is_empty() {
         b.push_str("no can matches\n");
     }
     for p in &res.cans {
-        b.push_str(&format!("{} {}  {}  (SDK {})\n", p.name, p.latest, p.description, p.supported_sdks.join(", ")));
+        b.push_str(&format!("{} {}  {}  (SDK {})\n", style.paint(Paint::Name, &p.name), p.latest, p.description, p.supported_sdks.join(", ")));
     }
     if res.truncated {
         b.push_str(&format!("more than {} cans match: narrow the query\n", rack_registry::MAX_SEARCH_RESULTS));
@@ -101,8 +103,8 @@ fn info_json(r: &InfoResult) -> J {
     ])
 }
 
-fn info_text(r: &InfoResult) -> String {
-    let mut b = format!("{} {} ({})\n", r.name, r.version, r.state);
+fn info_text(r: &InfoResult, style: Style, verbose: bool) -> String {
+    let mut b = format!("{} {} ({})\n", style.paint(Paint::Name, &r.name), r.version, r.state);
     if let Some(reason) = &r.reason {
         b.push_str(&format!("  reason:       {reason}\n"));
     }
@@ -112,11 +114,16 @@ fn info_text(r: &InfoResult) -> String {
     b.push_str(&format!("  licence:      {}\n", r.license));
     let deps: Vec<String> = r.dependencies.iter().map(|(n, v)| format!("{n} >= {v}")).collect();
     b.push_str(&format!("  dependencies: {}\n", if deps.is_empty() { "none".to_string() } else { deps.join(", ") }));
-    b.push_str(&format!("  archive:      {}\n                sha256 {}, {} bytes\n", r.archive.url, r.archive.sha256, r.archive.size_bytes));
-    b.push_str(&format!("  source:       {} at {}\n", r.source_path, r.source_commit));
+    if verbose {
+        b.push_str(&format!("  archive:      {}\n                sha256 {}, {} bytes\n", r.archive.url, r.archive.sha256, r.archive.size_bytes));
+        b.push_str(&format!("  source:       {} at {}\n", r.source_path, r.source_commit));
+    }
     b.push_str(&format!("  review:       {}\n", if r.reviewed { "by someone other than its author and the maintainer" } else { rack_registry::NOT_REVIEWED }));
     for p in &r.proof_reports {
-        b.push_str(&format!("  checked with SDK {}: proof report {}\n                sha256 {}\n", p.sdk, p.url, p.sha256));
+        b.push_str(&format!("  checked with: SDK {}\n", p.sdk));
+        if verbose {
+            b.push_str(&format!("                proof report {}\n                sha256 {}\n", p.url, p.sha256));
+        }
     }
     let versions: Vec<String> = r.versions.iter().map(|v| format!("{} ({})", v.version, v.state)).collect();
     b.push_str(&format!("  versions:     {}\n", versions.join(", ")));

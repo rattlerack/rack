@@ -1,0 +1,249 @@
+//! A sandbox that plays a script in place of Bazel.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Read;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rack_bazel::{Confine, RunResult, Sink, Spec};
+use rack_failure::{Code, Error, Result};
+use rack_transport::{Cancel, Running};
+
+/// What a build does, by the name a journey gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Build {
+    #[default]
+    Passes,
+    /// A proof does not check.
+    Refuted,
+    /// It goes on when it is cancelled.
+    Stubborn,
+    /// rack itself fails in the middle of it.
+    Panics,
+}
+
+/// The sandbox: what builds do, and how long each line of Bazel's takes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Scripted {
+    pub build: Build,
+    pub line: Duration,
+}
+
+impl Scripted {
+    /// The script that the variables RACK_WORLD_BUILD and RACK_WORLD_LINE_MS name.
+    pub fn from_env() -> Scripted {
+        let build = match std::env::var("RACK_WORLD_BUILD").as_deref() {
+            Err(_) => Build::Passes,
+            Ok("refuted") => Build::Refuted,
+            Ok("stubborn") => Build::Stubborn,
+            Ok("panics") => Build::Panics,
+            Ok(other) => panic!("no build is {other:?}"),
+        };
+        let ms = std::env::var("RACK_WORLD_LINE_MS").map_or(1, |v| v.parse().expect("milliseconds"));
+        Scripted { build, line: Duration::from_millis(ms) }
+    }
+}
+
+fn say(to: &Option<Sink>, text: &str) {
+    if let Some(s) = to {
+        s.lock().unwrap().write_all(text.as_bytes()).unwrap();
+    }
+}
+
+/// A build under way, as the terminal's signals reach it.
+#[derive(Default)]
+struct Playing(AtomicBool);
+
+impl Running for Playing {
+    fn interrupt(&self) -> bool {
+        false
+    }
+
+    fn freeze(&self, frozen: bool) {
+        self.0.store(frozen, Ordering::SeqCst);
+        // A real sandbox is processes of its own, which do not stop with rack: that they are told to is
+        // for the journey to see.
+        if let Ok(world) = std::env::var("RACK_WORLD") {
+            let mut told = fs::OpenOptions::new().create(true).append(true).open(Path::new(&world).join("told")).unwrap();
+            std::io::Write::write_all(&mut told, if frozen { b"stop\n" } else { b"go on\n" }).unwrap();
+        }
+    }
+}
+
+/// The user's program, running.
+struct Program(libc::pid_t);
+
+impl Running for Program {
+    fn interrupt(&self) -> bool {
+        // SAFETY: a signal to the group of the process this started.
+        unsafe { libc::kill(-self.0, libc::SIGINT) };
+        true
+    }
+
+    fn freeze(&self, frozen: bool) {
+        // SAFETY: as above.
+        unsafe { libc::kill(-self.0, if frozen { libc::SIGSTOP } else { libc::SIGCONT }) };
+    }
+}
+
+/// Bazel's lines for a build of one hundred actions, some of the compiler's among them.
+fn lines(target: &str) -> Vec<String> {
+    let mut out = vec!["Loading: 1 packages loaded".to_string(), "Analyzing: target (9 packages loaded, 6 targets configured)".into(), "INFO: Analyzed target (138 packages loaded, 5841 targets configured).".into()];
+    for n in 1..=100 {
+        let what = match n {
+            ..30 => "Running the object step of @rattle//library/core:core".to_string(),
+            30..60 => "Taking the theorem of @rattle//library/core:core".into(),
+            _ => format!("Checking the theorem of {target}"),
+        };
+        out.push(format!("[{n} / 100] {what}; {}s processwrapper-sandbox ... (2 actions, 1 running)", n / 10));
+        if n == 50 {
+            out.push("warning: unused variable `x`".into());
+        }
+    }
+    out
+}
+
+const REFUTED: &str = "ERROR: /scratch/workspace/BUILD.bazel:9:15: Checking the theorem of //:app failed: (Exit 1): rattle failed\n\nerror: `clamp` has goals that its tactic doesn't prove\n  --> src/main.rt:19:1\n   |\n19 | pub fn clamp(n: u32) -> u32\n   | ^\n    goal returns, line 21 : ⟦result ≤ 9⟧ where result = args.n\n      -- at `known.args.n` = `10`\n\nfound 1 error\nTarget //:app failed to build\n";
+
+/// The module graph of a staged project, as Bazel chooses it from the staged registry: of each can,
+/// the largest version anything asks for.
+fn graph(input: &Path) -> String {
+    type Deps = BTreeMap<String, String>;
+    let deps = |file: &Path| -> Deps {
+        let text = fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        let value = |line: &str, name: &str| line.split_once(&format!("{name} = \"")).and_then(|(_, rest)| rest.split('"').next()).map(str::to_string);
+        text.lines().filter(|l| l.starts_with("bazel_dep(")).map(|l| (value(l, "name").unwrap(), value(l, "version").unwrap())).collect()
+    };
+    let member = |module: &str| input.join(".rack/members").join(module.trim_start_matches("can.")).join("MODULE.bazel");
+    let file = |module: &str, version: &str| if member(module).exists() { member(module) } else { input.join(".rack/registry/modules").join(module).join(version).join("MODULE.bazel") };
+    let root = deps(&input.join("MODULE.bazel"));
+    let mut chosen: Deps = root.clone();
+    loop {
+        let mut next = chosen.clone();
+        for (module, version) in chosen.iter().filter(|(m, _)| m.starts_with("can.")) {
+            for (m, v) in deps(&file(module, version)) {
+                let at = next.entry(m).or_insert_with(|| v.clone());
+                if rack_schema_newer(&v, at) {
+                    *at = v;
+                }
+            }
+        }
+        if next == chosen {
+            break;
+        }
+        chosen = next;
+    }
+    let key = |module: &str| if module == "rattle" || member(module).exists() { format!("{module}@_") } else { format!("{module}@{}", chosen[module]) };
+    let mut seen = BTreeSet::new();
+    fn node(module: &str, key: &dyn Fn(&str) -> String, below: &dyn Fn(&str) -> Vec<String>, seen: &mut BTreeSet<String>) -> serde_json::Value {
+        if !seen.insert(module.to_string()) {
+            return serde_json::json!({ "key": key(module), "name": module, "unexpanded": true });
+        }
+        let children: Vec<_> = below(module).iter().map(|m| node(m, key, below, seen)).collect();
+        serde_json::json!({ "key": key(module), "name": module, "dependencies": children })
+    }
+    let below = |module: &str| if module == "rattle" { vec![] } else { deps(&file(module, &chosen[module])).into_keys().collect() };
+    let children: Vec<_> = root.keys().map(|m| node(m, &key, &below, &mut seen)).collect();
+    serde_json::json!({ "key": "<root>", "name": "", "dependencies": children }).to_string()
+}
+
+fn rack_schema_newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u64>().unwrap()).collect::<Vec<_>>();
+    parts(a) > parts(b)
+}
+
+impl Scripted {
+    /// Plays a build's lines, and says whether it was cancelled.
+    fn play(&self, cancel: &Cancel, spec: &Spec, target: &str) -> bool {
+        let playing = Arc::new(Playing::default());
+        let _known = cancel.runs(playing.clone());
+        for (n, line) in lines(target).iter().enumerate() {
+            if n == 80 && self.build == Build::Panics {
+                panic!("a defect in rack");
+            }
+            std::thread::sleep(self.line);
+            while playing.0.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if cancel.is_cancelled() && self.build != Build::Stubborn {
+                return true;
+            }
+            say(&spec.stderr, &format!("{line}\n"));
+        }
+        while cancel.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    /// Runs the user's program, which is a script here.
+    fn program(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
+        let name = spec.command[0].rsplit('/').next().unwrap();
+        let mut child = Command::new(spec.input.as_ref().unwrap().join(name)).args(&spec.command[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
+        let _known = cancel.runs(Arc::new(Program(child.id() as libc::pid_t)));
+        let mut out = child.stdout.take().unwrap();
+        let mut buf = [0u8; 256];
+        while let Ok(n @ 1..) = out.read(&mut buf) {
+            say(&spec.stdout, &String::from_utf8_lossy(&buf[..n]));
+        }
+        let status = child.wait().unwrap();
+        Ok(RunResult { exit_code: status.code().unwrap_or_else(|| 128 + status.signal().unwrap()), started: true, ..RunResult::default() })
+    }
+}
+
+impl Confine for Scripted {
+    fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
+        if spec.announce {
+            return self.program(cancel, spec);
+        }
+        let has = |word: &str| spec.command.iter().any(|w| w == word);
+        if has("mod") {
+            say(&spec.stdout, &graph(spec.input.as_ref().unwrap()));
+            return Ok(RunResult::default());
+        }
+        if !has("build") && !has("test") {
+            return Err(Error::new(Code::Internal, format!("no script for {:?}", spec.command)));
+        }
+        let target = spec.command.last().unwrap();
+        if self.play(cancel, spec, target) {
+            return Ok(RunResult { cancelled: true, exit_code: 137, ..RunResult::default() });
+        }
+        let refuted = self.build == Build::Refuted;
+        if refuted {
+            say(&spec.stderr, REFUTED);
+        }
+        let out = spec.export_dir.as_ref().unwrap();
+        let write = |rel: String, body: String| {
+            let path = out.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        let mut events = String::new();
+        for t in spec.command.iter().skip_while(|w| *w != "--").skip(1) {
+            if has("test") {
+                events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n"));
+            }
+            if refuted {
+                events.push_str(&format!("{{\"id\":{{}},\"action\":{{\"success\":false,\"label\":\"{t}\",\"type\":\"RattleTheorem\"}}}}\n"));
+            }
+        }
+        events.push_str("{\"id\":{},\"finished\":{}}\n");
+        for log in &spec.logs {
+            write(format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { events.clone() } else { "test app::adds ... ok\ntest app::clamps ... ok\n".into() });
+        }
+        if !refuted {
+            for r in &spec.results {
+                write(format!("results/{r}"), PROGRAM.into());
+            }
+        }
+        Ok(RunResult { exit_code: i32::from(refuted), ..RunResult::default() })
+    }
+}
+
+/// The program every build makes: it runs until it is interrupted, and then ends as it likes.
+const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile :; do sleep 0.05; done\n";

@@ -12,24 +12,8 @@ use rack_sdk::{Installed, Manager};
 
 use crate::json::J;
 use crate::project::workflow_env;
-use crate::{Context, Invocation, REGISTRY_USAGE, split_command};
-
-/// The maintainer's commands and the options each takes, all required but sign's --previous.
-fn options_of(sub: &str) -> Option<&'static [&'static str]> {
-    Some(match sub {
-        "init" => &["repo", "registry-id", "origin", "release-registry", "source-repo", "public-key", "review"],
-        "validate" => &["repo", "submission"],
-        "build" => &["repo", "submission", "sdk", "out"],
-        "publish" => &["repo", "build"],
-        "add-sdk" => &["repo", "record"],
-        "snapshot" => &["repo", "sequence", "out"],
-        "sign" => &["payload", "key", "previous", "out"],
-        "yank" | "unyank" | "revoke" => &["repo", "name", "version", "reason"],
-        "yank-sdk" | "unyank-sdk" | "revoke-sdk" => &["repo", "id", "reason"],
-        "owner" => &["repo", "name", "owner", "reason"],
-        _ => return None,
-    })
-}
+use crate::Context;
+use crate::speak::{Answer, Session};
 
 /// Installed SDKs' sdk.json and the names each takes, each verified and held against removal until released.
 struct SdkSource<'a> {
@@ -56,49 +40,27 @@ impl SdkSource<'_> {
     }
 }
 
-pub(crate) fn registry_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let words = &inv.words[1..];
-    let Some(sub) = words.first() else {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "registry needs a command"), REGISTRY_USAGE);
-    };
-    let Some(names) = options_of(sub) else {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("unknown registry command {}", rack_publish::go_quote(sub))), REGISTRY_USAGE);
-    };
-    if inv.offline {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("--offline is not allowed with registry {sub}")), REGISTRY_USAGE);
-    }
-    if inv.dashdash {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("registry {sub} takes no arguments after --")), REGISTRY_USAGE);
-    }
-    let valued: Vec<String> = names.iter().map(|n| format!("--{n}")).collect();
-    let valued: Vec<&str> = valued.iter().map(String::as_str).collect();
-    let line = match split_command(&words[1..], &valued, &[]) {
-        Ok(l) => l,
-        Err(e) => return ctx.fail(inv.json, &e, REGISTRY_USAGE),
-    };
-    if let Some(arg) = line.args.first() {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("registry {sub} takes options only, not {}", rack_publish::go_quote(arg))), REGISTRY_USAGE);
-    }
-    let opts: BTreeMap<String, String> = line.values.iter().map(|(k, v)| (k.trim_start_matches("--").to_string(), v.clone())).collect();
-    for n in names {
-        if !opts.contains_key(*n) && !(sub == "sign" && *n == "previous") {
-            return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, format!("registry {sub} needs --{n}")), REGISTRY_USAGE);
+pub(crate) fn registry_command(s: &Session, sub: &str) -> Result<Answer> {
+    let mut opts = BTreeMap::new();
+    for f in s.line.command.flags {
+        match s.line.one(f.name) {
+            Some(v) => {
+                opts.insert(f.name.to_string(), v.to_string());
+            }
+            // Nothing is asked: these commands sign, publish and revoke.
+            None if f.needed => return Err(s.missing(f.name, vec![])),
+            None => {}
         }
     }
-    match run_registry(ctx, sub, &opts, inv.json) {
-        Ok((res, text)) => ctx.succeed(inv.json, res, &text),
-        Err(e) => ctx.fail(inv.json, &e, ""),
-    }
+    run_registry(s, sub, &opts)
 }
 
 /// The result of a command that adds a ledger event.
-fn event_of(e: &LedgerEvent) -> (J, String) {
+fn event_of(e: &LedgerEvent) -> Answer {
     let path = format!("{}/{}/{:06}.json", rack_publish::STATE_DIR, rack_publish::LEDGER_DIR, e.index);
     let kind = e.change.kind();
-    (
-        J::obj([("event", J::Int(e.index)), ("change", J::str(kind)), ("path", J::str(&path))]),
-        format!("recorded ledger event {} ({kind}) in {path}: review and commit it\n", e.index),
-    )
+    let result = J::obj([("event", J::Int(e.index)), ("change", J::str(kind)), ("path", J::str(&path))]);
+    Answer::did(result, format!("recorded ledger event {} ({kind})", e.index)).made(vec![path]).more("review and commit it")
 }
 
 fn status_for(sub: &str) -> Status {
@@ -113,7 +75,7 @@ fn shown(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json: bool) -> Result<(J, String)> {
+fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -> Result<Answer> {
     let now = Time::now();
     let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
     match sub {
@@ -125,16 +87,16 @@ fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json:
                 .ok_or_else(|| Error::new(Code::InvalidArgument, format!("--review must be required or optional, not {}", rack_publish::go_quote(&opt("review")))))?;
             let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_registry: opt("release-registry"), review, source_repo: opt("source-repo") };
             let repo = PathBuf::from(opt("repo"));
-            rack_publish::check_review_policy(&c, || Ok(ctx.manager(json)?.root))?;
+            rack_publish::check_review_policy(&c, || Ok(session.manager()?.root.clone()))?;
             rack_publish::init_state(&repo, &c)?;
             let path = shown(&repo.join(rack_publish::STATE_DIR).join(rack_publish::CONFIG_FILE));
-            return Ok((J::sorted(vec![("path".into(), J::str(&path))]), format!("wrote {path}: review and commit it\n")));
+            return Ok(Answer::did(J::sorted(vec![("path".into(), J::str(&path))]), "started the registry's catalog state").made(vec![path]).more("review and commit it"));
         }
-        "sign" => return sign(ctx, opts, now, json),
+        "sign" => return sign(session, opts, now),
         _ => {}
     }
     let mut s = State::open(Path::new(&opt("repo")))?;
-    rack_publish::check_review_policy(&s.config, || Ok(ctx.manager(json)?.root))?;
+    rack_publish::check_review_policy(&s.config, || Ok(session.manager()?.root.clone()))?;
     let reason = opt("reason");
     let event = match sub {
         "yank" | "unyank" | "revoke" => rack_publish::set_release(&mut s, &opt("name"), &opt("version"), status_for(sub), &reason, now)?,
@@ -153,16 +115,17 @@ fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json:
                 ("siteDir".into(), J::str(shown(&out.join(rack_publish::SITE_DIR)))),
                 ("sha256".into(), J::str(&sha)),
             ]);
-            return Ok((res, format!("wrote snapshot {seq}'s payload (sha256 {sha}) and site in {}: sign the payload offline\n", opt("out"))));
+            let a = Answer::did(res, format!("wrote snapshot {seq}'s payload and site")).made(vec![shown(&out.join(rack_publish::PAYLOAD_FILE)), shown(&out.join(rack_publish::SITE_DIR))]);
+            return Ok(a.more(format!("payload sha256 {sha}")).more("sign the payload offline"));
         }
         _ => {
-            let m = ctx.manager(json)?;
-            let sdks = SdkSource { m: &m, held: Mutex::new(vec![]) };
-            let result = maintainer(ctx, sub, &mut s, &m, &sdks, opts, now);
+            let m = session.manager()?;
+            let sdks = SdkSource { m, held: Mutex::new(vec![]) };
+            let result = maintainer(session.ctx, sub, &mut s, m, &sdks, opts, now);
             sdks.release();
             match result? {
                 Done::Event(e) => *e,
-                Done::Result(res, text) => return Ok((res, text)),
+                Done::Answer(a) => return Ok(*a),
             }
         }
     };
@@ -171,7 +134,7 @@ fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json:
 
 enum Done {
     Event(Box<LedgerEvent>),
-    Result(J, String),
+    Answer(Box<Answer>),
 }
 
 fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSource, opts: &BTreeMap<String, String>, now: Time) -> Result<Done> {
@@ -190,11 +153,8 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
                 ("sourceCommit".into(), J::str(&c.commit)),
                 ("archiveSha256".into(), J::str(&c.record.archive.sha256)),
             ]);
-            let text = format!(
-                "{}@{} passes review at commit {} (archive sha256 {}): build it with rack registry build\n",
-                c.record.name, c.record.version, c.commit, c.record.archive.sha256
-            );
-            Ok(Done::Result(res, text))
+            let did = format!("{}@{} passes review at commit {}", c.record.name, c.record.version, c.commit);
+            Ok(Done::Answer(Box::new(Answer::did(res, did).more(format!("archive sha256 {}", c.record.archive.sha256)).more("build it with `rack registry build`"))))
         }
         "build" => {
             let rel = rack_publish::submission_rel(Path::new(&opt("repo")), Path::new(&opt("submission")))?;
@@ -216,17 +176,9 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
                 ("proofReportSha256".into(), J::str(&report)),
                 ("out".into(), J::str(opt("out"))),
             ]);
-            let text = format!(
-                "checked {}@{} with SDK {}, every proof and test passing; its archive, proof report and release record are in {}: publish the archive and proof report as {} {}, then run rack registry publish --build {}\n",
-                rec.name,
-                rec.version,
-                c.sdk.id,
-                opt("out"),
-                rec.name,
-                rec.version,
-                opt("out")
-            );
-            Ok(Done::Result(res, text))
+            let did = format!("checked {}@{} with SDK {}, every proof and test passing", rec.name, rec.version, c.sdk.id);
+            let next = format!("publish its archive and proof report as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, opt("out"));
+            Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![opt("out")]).more(next))))
         }
         "publish" => Ok(Done::Event(Box::new(rack_publish::publish(s, Path::new(&opt("build")), &get, &uploads, now)?))),
         _ => {
@@ -239,16 +191,16 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
 
 /// The review policy a payload is signed under: this rack's trust root's when the payload is of that
 /// registry and the key is its own, and a required one for any other.
-fn signing_policy(ctx: &Context, payload: &[u8], key: &[u8; 32], json: bool) -> Result<ReviewPolicy> {
+fn signing_policy(session: &Session, payload: &[u8], key: &[u8; 32]) -> Result<ReviewPolicy> {
     let payload = rack_schema::Payload::parse(payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the payload is invalid"))?;
     if payload.cans.iter().all(|r| r.reviewed) {
         return Ok(ReviewPolicy::Required);
     }
-    let root = ctx.manager(json)?.root;
+    let root = &session.manager()?.root;
     Ok(if root.registry_id == payload.registry_id && &root.public_key == key { root.review } else { ReviewPolicy::Required })
 }
 
-fn sign(ctx: &Context, opts: &BTreeMap<String, String>, now: Time, json: bool) -> Result<(J, String)> {
+fn sign(session: &Session, opts: &BTreeMap<String, String>, now: Time) -> Result<Answer> {
     let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
     let payload = std::fs::read(opt("payload")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read the payload {}", opt("payload"))))?;
     let key = rack_publish::read_signing_key(Path::new(&opt("key")))?;
@@ -256,9 +208,9 @@ fn sign(ctx: &Context, opts: &BTreeMap<String, String>, now: Time, json: bool) -
         Some(p) => Some(std::fs::read(p).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read the previous snapshot {p}")))?),
         None => None,
     };
-    let review = signing_policy(ctx, &payload, &key.verifying_key().to_bytes(), json)?;
+    let review = signing_policy(session, &payload, &key.verifying_key().to_bytes())?;
     let envelope = rack_publish::sign(&payload, &key, previous.as_deref(), review, now)?;
     rack_publish::write_new(Path::new(&opt("out")), &envelope)?;
     let res = J::sorted(vec![("path".into(), J::str(opt("out"))), ("sha256".into(), J::str(rack_project::sha256(&envelope)))]);
-    Ok((res, format!("signed {} into {}\n", opt("payload"), opt("out"))))
+    Ok(Answer::did(res, format!("signed {}", opt("payload"))).made(vec![opt("out")]))
 }

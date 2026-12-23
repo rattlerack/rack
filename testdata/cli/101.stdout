@@ -1,1 +1,1 @@
-{"error":{"code":"INVALID_ARGUMENT","details":{},"message":"registry publish needs --build"},"ok":false}
+{"type":"result","ok":false,"error":{"code":"INVALID_ARGUMENT","details":{"flag":"--build"},"message":"registry publish needs --build"}}

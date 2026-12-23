@@ -90,7 +90,7 @@ fn report(project: &Path, name: &str) -> String {
 }
 
 /// Checks that the texts stand in `told` in this order.
-fn in_order(told: &str, texts: &[&str]) {
+pub fn in_order(told: &str, texts: &[&str]) {
     let mut from = 0;
     for t in texts {
         from += told[from..].find(t).unwrap_or_else(|| panic!("no {t:?} where it is due in:\n{told}")) + t.len();

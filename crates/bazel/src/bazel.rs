@@ -7,6 +7,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use rack_progress::{Progress, Unit};
 use rack_failure::{Code, Error, Result};
 use rack_schema::SdkManifest;
 use rack_schema::names::{can_of_module, module_name};
@@ -14,7 +15,7 @@ use rack_transport::Cancel;
 use serde::Deserialize;
 
 use crate::report;
-use crate::sandbox::{Limits, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec, Tree};
+use crate::sandbox::{Limits, RunResult, SCRATCH_PATH, SDK_PATH, Confine, Sink, Spec, Tree};
 
 /// A Bazel workspace that an installed SDK builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -36,6 +37,8 @@ pub struct Workspace {
     pub limits: Limits,
     /// Links made in the workspace before Bazel runs ([`Spec::links`]).
     pub links: BTreeMap<String, String>,
+    /// Where a build reports how far it is.
+    pub progress: Progress,
 }
 
 // Paths, under /scratch, of what Bazel writes besides the workspace.
@@ -190,12 +193,12 @@ impl Workspace {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn invoke(&self, cancel: &Cancel, s: &Sandbox, command: &str, targets: &[String], results: &[String], trees: Vec<Tree>, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    fn invoke(&self, cancel: &Cancel, s: &dyn Confine, command: &str, targets: &[String], results: &[String], trees: Vec<Tree>, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
         if let Err(e) = self.validate(targets) {
             return (None, Err(e));
         }
         // The sandbox bounds the output, so all of it is kept.
-        let diagnostics = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let diagnostics = Arc::new(Mutex::new(Followed::new(self.progress.clone())));
         let mut spec = self.spec(self.argv(command, targets));
         spec.results = results.to_vec();
         spec.logs = vec![EVENTS_LOG.into()];
@@ -209,7 +212,7 @@ impl Workspace {
             Ok(r) => r,
             Err(e) => return (None, Err(e)),
         };
-        let diag = String::from_utf8_lossy(&diagnostics.lock().unwrap()).into_owned();
+        let diag = String::from_utf8_lossy(&diagnostics.lock().unwrap().all).into_owned();
         let test_logs = test_logs.into_iter().map(|(t, log)| (t, export_dir.join("logs").join(log))).filter(|(_, log)| log.exists()).collect();
         let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs, export_dir: Some(export_dir.to_path_buf()) };
         if let Some(why) = o.result.ended() {
@@ -274,19 +277,19 @@ impl std::fmt::Display for FailedAction {
 /// Builds targets, checking every proof, and exports the results given (paths under /scratch)
 /// to `export_dir`. It fails with PROOF_FAILED when a proof does not check, BUILD_FAILED for any
 /// other failure. The outcome is given whenever the sandbox ran, with or without the failure.
-pub fn build(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+pub fn build(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
     w.invoke(cancel, s, "build", targets, results, vec![], export_dir)
 }
 
 /// Builds targets as [`build`] does, and exports a folder of what it made, a path under /scratch.
-pub fn build_tree(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], tree: &str, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+pub fn build_tree(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], tree: &str, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
     w.invoke(cancel, s, "build", targets, &[], vec![Tree { path: tree.into(), always: false }], export_dir)
 }
 
 /// Runs test targets with proofs checked: rattle_test's harness on the crate's tests. It fails
 /// with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
 /// tests did not all run and pass, and BUILD_FAILED for any other failure.
-pub fn test(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
     w.invoke(cancel, s, "test", targets, &[], vec![], export_dir)
 }
 
@@ -478,6 +481,55 @@ pub(crate) fn last_lines(s: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
+/// How far a line of Bazel's says that a build is: `[DONE / TOTAL] WHAT; 18s STRATEGY`, without what
+/// only Bazel's own user needs; or `Analyzing: WHAT (...)`, before it has actions to count.
+fn told_progress(line: &str) -> Option<(Option<(u64, u64)>, String)> {
+    if let Some(rest) = line.strip_prefix("Analyzing: ") {
+        return Some((None, format!("reading {}", rest.split(" (").next().unwrap_or(rest))));
+    }
+    let (count, what) = line.strip_prefix('[')?.split_once("] ")?;
+    let (done, total) = count.split_once(" / ")?;
+    let number = |s: &str| s.trim().replace(',', "").parse::<u64>().ok();
+    let what = what.strip_prefix("[Prepa] ").unwrap_or(what);
+    let what = what.split("; ").next().unwrap_or(what);
+    let what = what.split(" ... (").next().unwrap_or(what);
+    Some((Some((number(done)?, number(total)?)), what.trim().to_string()))
+}
+
+/// Keeps all that Bazel writes, and reports from each whole line how far the build is.
+struct Followed {
+    all: Vec<u8>,
+    /// Where the line that is still being written starts in `all`.
+    line: usize,
+    progress: Progress,
+}
+
+impl Followed {
+    fn new(progress: Progress) -> Followed {
+        Followed { all: Vec::new(), line: 0, progress }
+    }
+}
+
+impl Write for Followed {
+    fn write(&mut self, p: &[u8]) -> io::Result<usize> {
+        self.all.extend_from_slice(p);
+        while let Some(end) = self.all[self.line..].iter().position(|b| *b == b'\n') {
+            let line = String::from_utf8_lossy(&self.all[self.line..self.line + end]).into_owned();
+            self.line += end + 1;
+            match told_progress(&line) {
+                Some((Some((done, total)), what)) => self.progress.count(done, total, Unit::Actions, what),
+                Some((None, what)) => self.progress.working_on(what),
+                None => self.progress.output(line),
+            }
+        }
+        Ok(p.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Keeps the last bytes written to it, for a resolution's bounded diagnostics.
 struct Tail {
     max: usize,
@@ -534,7 +586,7 @@ const MAX_GRAPH_BYTES: usize = 16 << 20;
 
 /// Resolves the workspace's module graph in the sandbox, without fetching any module's source,
 /// and returns Bazel's JSON graph. It fails with RESOLUTION when Bazel cannot resolve the graph.
-pub fn mod_graph(cancel: &Cancel, s: &Sandbox, w: &Workspace) -> (Option<Outcome>, Result<Vec<u8>>) {
+pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Outcome>, Result<Vec<u8>>) {
     if let Err(e) = w.validate(&["//...".to_string()]) {
         return (None, Err(e));
     }
@@ -564,6 +616,44 @@ pub fn mod_graph(cancel: &Cancel, s: &Sandbox, w: &Workspace) -> (Option<Outcome
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bazels_lines_tell_how_far_a_build_is() {
+        for (line, count, what) in [
+            ("[41 / 201] Running the object step of @rattle//library/core:core; 1s processwrapper-sandbox ... (2 actions, 1 running)", Some((41, 201)), "Running the object step of @rattle//library/core:core"),
+            ("[114 / 209] [Prepa] Taking the contracts of @rattle//library/global:global ... (2 actions, 0 running)", Some((114, 209)), "Taking the contracts of @rattle//library/global:global"),
+            ("[1,234 / 5,841] checking cached actions", Some((1234, 5841)), "checking cached actions"),
+            ("Analyzing: 28 targets (9 packages loaded, 6 targets configured)", None, "reading 28 targets"),
+        ] {
+            assert_eq!(told_progress(line), Some((count, what.to_string())), "{line}");
+        }
+        for line in ["INFO: Analyzed 28 targets", "error: `[1 / 2] x` is no progress", "[a / b] c", "", "[1 / 2]"] {
+            assert_eq!(told_progress(line), None, "{line}");
+        }
+    }
+
+    // Bazel's output comes in pieces of any length; all of it is kept, and each line read once.
+    #[test]
+    fn a_followed_build_keeps_all_its_output() {
+        #[derive(Clone, Default)]
+        struct Heard(Arc<Mutex<Vec<rack_progress::Event>>>);
+        impl rack_progress::Listener for Heard {
+            fn hear(&self, event: rack_progress::Event) {
+                self.0.lock().unwrap().push(event);
+            }
+        }
+        let output = "[1 / 9] one; 0s x\nerror: `f` ⟦n⟧\n[2 / 9] two\n";
+        for piece in [1, 7, 1000] {
+            let heard = Heard::default();
+            let progress = Progress::to(heard.clone());
+            let step = progress.begin("build");
+            let mut f = Followed::new(progress);
+            output.as_bytes().chunks(piece).for_each(|c| f.write_all(c).unwrap());
+            step.done("");
+            assert_eq!(String::from_utf8(f.all).unwrap(), output);
+            assert_eq!(heard.0.lock().unwrap().len(), 5, "in pieces of {piece}: began, two counts, a line of output and done");
+        }
+    }
 
     #[test]
     fn target_labels() {

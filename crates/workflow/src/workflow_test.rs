@@ -34,7 +34,7 @@ fn fake_host(root: &Path) -> Host {
     h
 }
 
-fn no_sandbox() -> rack_failure::Result<rack_bazel::Sandbox> {
+fn no_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
     Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
 }
 
@@ -46,6 +46,11 @@ pub(crate) struct Fixture {
     pub manager: Manager,
     pub cancel: Cancel,
     progress: Arc<Mutex<Vec<u8>>>,
+}
+
+/// Progress written to `out` as lines, each thing worked on told.
+fn told(out: &Arc<Mutex<Vec<u8>>>) -> rack_progress::Progress {
+    rack_progress::Progress::to(rack_terminal::Lines::new(out.clone(), rack_terminal::Style::default(), true, &[]))
 }
 
 impl Fixture {
@@ -81,7 +86,7 @@ impl Fixture {
             host: fake_host(&home.path().join("host")),
             now: None,
             lock_wait: Duration::from_secs(2),
-            progress: Some(progress.clone()),
+            progress: told(&progress),
             told_old: Default::default(),
         };
         let cancel = Cancel::new();
@@ -97,7 +102,7 @@ impl Fixture {
             memory_mb: 1024,
             limits: rack_bazel::BUILD_LIMITS,
             run_limits: rack_bazel::RUN_LIMITS,
-            progress: Some(self.progress.clone()),
+            progress: self.manager.progress.clone(),
             lock_wait: Duration::from_secs(2),
             cancel: &self.cancel,
         }
@@ -131,12 +136,12 @@ fn test_add_and_remove() {
     let e = f.env();
     let dir = f.project("app", "bin");
     let before = std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap();
-    let r = add(&e, &dir, "left@1.0.0").unwrap();
-    assert_eq!(r, AddResult { name: "left".into(), minimum: "1.0.0".into(), lock_stale: true });
+    let r = add(&e, &dir, &["left@1.0.0".into()]).unwrap();
+    assert_eq!(r, AddResult { cans: vec![("left".into(), "1.0.0".into())], lock_stale: true });
     assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.get("left").map(String::as_str), Some("1.0.0"));
     assert_eq!(std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap(), before, "add changed MODULE.bazel: it resolves and generates nothing");
-    add(&e, &dir, "left@1.0.0").expect("the same minimum again");
-    add(&e, &dir, "base@1.2.0").expect("another can");
+    add(&e, &dir, &["left@1.0.0".into()]).expect("the same minimum again");
+    add(&e, &dir, &["base@1.2.0".into()]).expect("another can");
     for (req, code, mention) in [
         ("yanked@1.0.0", Code::Yanked, "superseded"),
         ("revoked@1.0.0", Code::Revoked, "a defect"),
@@ -147,14 +152,14 @@ fn test_add_and_remove() {
         ("left@1.0", Code::InvalidArgument, "NAME@MINIMUM"),
         ("left@^1.0.0", Code::InvalidArgument, "NAME@MINIMUM"),
     ] {
-        want_code(&format!("add {req}"), add(&e, &dir, req), code, mention);
+        want_code(&format!("add {req}"), add(&e, &dir, &[req.to_string()]), code, mention);
     }
     assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.len(), 2, "refused adds changed rack.toml");
 
-    let res = remove(&e, &dir, "base").unwrap();
-    assert!(res.removed && res.lock_stale, "remove: {res:?}");
-    assert!(!remove(&e, &dir, "base").unwrap().removed, "remove again");
-    want_code("remove no-name", remove(&e, &dir, "no-name"), Code::InvalidArgument, "");
+    let res = remove(&e, &dir, &["base".into()]).unwrap();
+    assert!(res.cans == [("base".to_string(), true)] && res.lock_stale, "remove: {res:?}");
+    assert!(!remove(&e, &dir, &["base".into()]).unwrap().cans[0].1, "remove again");
+    want_code("remove no-name", remove(&e, &dir, &["no-name".into()]), Code::InvalidArgument, "");
 }
 
 // add, remove and sdk use change their own entry of rack.toml and leave the rest of it, the
@@ -169,12 +174,12 @@ fn test_edits_keep_the_authors_manifest() {
     let read = || std::fs::read_to_string(&manifest).unwrap();
     let mine = "# My program.\nname = 'app'\nschema = 1\nkind = \"bin\" # it runs\nversion = \"0.1.0\"\nsdk    = \"0.1.0\" # tested\n\n[dependencies]\n# levels\n  base = \"1.0.0\" # enough\n";
     std::fs::write(&manifest, mine).unwrap();
-    add(&e, &dir, "base@1.0.0").unwrap();
+    add(&e, &dir, &["base@1.0.0".into()]).unwrap();
     assert_eq!(read(), mine);
-    add(&e, &dir, "left@1.0.0").unwrap();
+    add(&e, &dir, &["left@1.0.0".into()]).unwrap();
     assert_eq!(read(), format!("{mine}  left = \"1.0.0\"\n"));
-    add(&e, &dir, "base@1.2.0").unwrap();
-    remove(&e, &dir, "left").unwrap();
+    add(&e, &dir, &["base@1.2.0".into()]).unwrap();
+    remove(&e, &dir, &["left".into()]).unwrap();
     use_sdk(&e, &dir, "0.9.0").unwrap();
     assert_eq!(read(), mine.replace("\"1.0.0\"", "\"1.2.0\"").replace("sdk    = \"0.1.0\"", "sdk    = \"0.9.0\""));
 }
@@ -187,7 +192,7 @@ fn test_commands_refuse_an_invalid_manifest() {
     let dir = f.project("app", "bin");
     let manifest = dir.join(rack_project::MANIFEST_FILE);
     std::fs::write(&manifest, "schema = 1\nname = \"app\"\nregistry = \"https://elsewhere\"\n").unwrap();
-    want_code("unknown field", add(&e, &dir, "left@1.0.0"), Code::InvalidManifest, "line 3: registry: ");
+    want_code("unknown field", add(&e, &dir, &["left@1.0.0".into()]), Code::InvalidManifest, "line 3: registry: ");
     std::fs::write(&manifest, "schema = 1\nname = \"app\"\nname = \"other\"\n").unwrap();
     want_code("duplicate key", deps(&e, &dir), Code::InvalidManifest, "line 3: duplicate key name");
 }
@@ -232,7 +237,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     let f = Fixture::new();
     let e = f.env();
     let dir = f.project("app", "bin");
-    add(&e, &dir, "left@1.0.0").unwrap();
+    add(&e, &dir, &["left@1.0.0".into()]).unwrap();
     let module = dir.join(rack_project::MODULE_FILE);
     let original = std::fs::read(&module).unwrap();
     let edited = [original.as_slice(), b"bazel_dep(name = \"rules_go\", version = \"0.50.0\")\n"].concat();
@@ -244,7 +249,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     want_code::<()>("a hand edit", Err(err), Code::InvalidManifest, "MODULE.bazel was edited by hand");
     // With --regenerate the lock goes on, keeps a copy, and here fails at the sandbox: nothing
     // is written.
-    want_code("no sandbox", lock(&e, &dir, &LockOptions { regenerate: true, update: None }), Code::UnsupportedHost, "");
+    want_code("no sandbox", lock(&e, &dir, &LockOptions { regenerate: true, update: vec![] }), Code::UnsupportedHost, "");
     let reports = dir.join(rack_project::REPORTS_DIR);
     let backups: Vec<PathBuf> = std::fs::read_dir(&reports)
         .unwrap()
@@ -257,10 +262,10 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     // An update to a minimum that does not exist, or of a can that is not a dependency,
     // leaves rack.toml as it was.
     std::fs::write(&module, &original).unwrap();
-    want_code("update to a missing release", lock(&e, &dir, &LockOptions { regenerate: false, update: Some("left@9.0.0".into()) }), Code::Resolution, "");
+    want_code("update to a missing release", lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["left@9.0.0".into()] }), Code::Resolution, "");
     want_code(
         "update of a can that is not a dependency",
-        lock(&e, &dir, &LockOptions { regenerate: false, update: Some("right@1.0.0".into()) }),
+        lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["right@1.0.0".into()] }),
         Code::InvalidArgument,
         "rack add",
     );
@@ -423,7 +428,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
             let lines: Vec<&str> = said.lines().filter(|l| l.contains(" days old")).collect();
             assert_eq!(lines.len(), usize::from(warns), "{what} on a catalog {days} days old said {said:?}");
             if warns {
-                assert!(lines[0].starts_with("rack: warning: catalog 1 is 365 days old") && lines[0].contains("revoked or yanked since"), "{what}: {lines:?}");
+                assert!(lines[0].starts_with("warning: catalog 1 is 365 days old") && lines[0].contains("revoked or yanked since"), "{what}: {lines:?}");
             }
         };
         said("sdk install, and reading the catalog twice more");
@@ -455,7 +460,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
         use_sdk(&e, &bin, "0.1.0").unwrap();
         said("sdk use");
         fresh();
-        add(&e, &bin, "left@1.0.0").unwrap();
+        add(&e, &bin, &["left@1.0.0".into()]).unwrap();
         said("add");
         for offline in [false, true] {
             fresh();
@@ -576,6 +581,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         limits: rack_bazel::BUILD_LIMITS,
         overrides: BTreeMap::new(),
         expect: None,
+        progress: Default::default(),
     };
     let staged = st.stage().unwrap();
     let mut files = Vec::new();

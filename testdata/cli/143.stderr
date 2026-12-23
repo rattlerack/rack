@@ -1,0 +1,4 @@
+error: init needs --kind
+  --kind bin  a program
+  --kind lib  a library, which can be published as a can
+hint: usage: rack init NAME --kind bin|lib [--sdk ID]

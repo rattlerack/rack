@@ -27,11 +27,12 @@ pub enum Code {
     Locked,
     Policy,
     Internal,
+    Cancelled,
 }
 
 impl Code {
     /// Every code, in section 8.1's order.
-    pub const ALL: [Code; 19] = [
+    pub const ALL: [Code; 20] = [
         Code::InvalidArgument,
         Code::InvalidManifest,
         Code::UnsupportedHost,
@@ -51,6 +52,7 @@ impl Code {
         Code::Locked,
         Code::Policy,
         Code::Internal,
+        Code::Cancelled,
     ];
 
     /// The code's name as section 8.1 spells it, such as `INVALID_ARGUMENT`.
@@ -75,13 +77,14 @@ impl Code {
             Code::Locked => "LOCKED",
             Code::Policy => "POLICY",
             Code::Internal => "INTERNAL",
+            Code::Cancelled => "CANCELLED",
         }
     }
 
     /// The exit status of a failure with this code: 2 invalid invocation or manifest, 3 missing
     /// prerequisite, 4 network, authenticity or revocation, 5 resolution or stale lock, 6
     /// build, test or proof, 7 I/O, state integrity or concurrent operation, 8 publication
-    /// policy, 9 internal. A yanked release fails resolution: yanking stops new locks.
+    /// policy, 9 internal, 130 cancelled by the user. A yanked release fails resolution: yanking stops new locks.
     pub fn exit_status(self) -> i32 {
         match self {
             Code::InvalidArgument | Code::InvalidManifest => 2,
@@ -92,6 +95,7 @@ impl Code {
             Code::Io | Code::Locked => 7,
             Code::Policy => 8,
             Code::Internal => 9,
+            Code::Cancelled => 130,
         }
     }
 }
@@ -158,6 +162,23 @@ pub enum Failure {
     },
 }
 
+/// What the command line left out: the flag or argument that gives it, and what there is to give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    /// `--kind`, or an argument's name in the command's usage, such as `NAME`.
+    pub flag: String,
+    /// Each thing to give, with what it is; empty when it is the user's to make up.
+    pub choices: Vec<(String, String)>,
+}
+
+/// What to do about a failure.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Next {
+    /// What to give, when something was left out.
+    pub missing: Option<Missing>,
+    pub hint: Option<String>,
+}
+
 /// A failure: its code, an actionable message, bounded non-secret details, what in the user's
 /// code failed, and the error that caused it.
 #[derive(Debug)]
@@ -166,18 +187,42 @@ pub struct Error {
     pub message: String,
     pub details: BTreeMap<String, String>,
     pub failures: Vec<Failure>,
+    /// What to do next, when that is known.
+    pub next: Option<Box<Next>>,
     pub source: Option<Box<dyn StdError + Send + Sync + 'static>>,
 }
 
 impl Error {
     /// A failure with a message.
     pub fn new(code: Code, message: impl Into<String>) -> Error {
-        Error { code, message: message.into(), details: BTreeMap::new(), failures: Vec::new(), source: None }
+        Error { code, message: message.into(), details: BTreeMap::new(), failures: Vec::new(), next: None, source: None }
     }
 
     /// A failure caused by `err`.
     pub fn wrap(code: Code, err: impl Into<Box<dyn StdError + Send + Sync + 'static>>, message: impl Into<String>) -> Error {
-        Error { code, message: message.into(), details: BTreeMap::new(), failures: Vec::new(), source: Some(err.into()) }
+        Error { code, message: message.into(), details: BTreeMap::new(), failures: Vec::new(), next: None, source: Some(err.into()) }
+    }
+
+    /// The failure with what to do next.
+    pub fn hint(mut self, hint: impl Into<String>) -> Error {
+        self.next.get_or_insert_default().hint = Some(hint.into());
+        self
+    }
+
+    /// The failure of a command line that left something out.
+    pub fn missing(mut self, missing: Missing) -> Error {
+        self.next.get_or_insert_default().missing = Some(missing);
+        self
+    }
+
+    /// What was left out, if that is what failed.
+    pub fn left_out(&self) -> Option<&Missing> {
+        self.next.as_ref()?.missing.as_ref()
+    }
+
+    /// What to do next, if that is known.
+    pub fn hinted(&self) -> Option<&str> {
+        self.next.as_ref()?.hint.as_deref()
     }
 
     /// The failure with one more detail.
@@ -245,6 +290,7 @@ mod tests {
             (Code::Locked, 7, "LOCKED"),
             (Code::Policy, 8, "POLICY"),
             (Code::Internal, 9, "INTERNAL"),
+            (Code::Cancelled, 130, "CANCELLED"),
         ];
         assert_eq!(want.len(), Code::ALL.len());
         for (code, status, name) in want {

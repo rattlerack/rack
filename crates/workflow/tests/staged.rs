@@ -105,6 +105,7 @@ fn staged(dir: &Path, m: &Manifest, sdk_dir: &Path, sdk: &SdkManifest, releases:
         limits: test_limits(),
         overrides: BTreeMap::new(),
         expect: None,
+        progress: Default::default(),
     }
 }
 
@@ -227,7 +228,7 @@ fn quick(s: &Sandbox, st: &Staged, prepared: &Path, only: Option<&str>) -> (Resu
     let cancel = Cancel::new();
     let result = (|| {
         let q = Quick::new(st, &inventory, &|| Ok(()), prepared, "the-sdk", b"the lock", &say)?;
-        let _held = q.prepare(&cancel, s, prepared, Duration::from_secs(60))?;
+        let _held = q.prepare(&cancel, s, prepared, rack_project::Wait { limit: Duration::from_secs(60), progress: &Default::default(), stop: &|| false })?;
         q.trial(&cancel, s, only)
     })();
     (result, said.into_inner())

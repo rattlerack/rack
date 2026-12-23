@@ -1,30 +1,18 @@
 //! The commands that make a project or work on the project in the current folder.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use rack_failure::{Code, Error, Result};
 use rack_publish::{Compared, Difference};
 use rack_sdk::{Installed, Manager};
-use rack_workflow::{Pick, CanList, CanRef, Env, LockOptions};
+use rack_terminal::Choice;
+use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick};
 
+use crate::Context;
+use crate::discover::{cans, versions};
 use crate::json::J;
-use crate::{CACHE_USAGE, Context, INIT_USAGE, Invocation, CAN_USAGE, PROJECT_USAGE, split_command};
-
-/// The commands that work on the project in the current folder: how many arguments each takes,
-/// whether --offline is allowed, and its flags.
-fn project_spec(name: &str) -> Option<(usize, bool, &'static [&'static str])> {
-    Some(match name {
-        "add" | "remove" | "update" => (1, false, &[]),
-        "lock" => (0, false, &["--regenerate"]),
-        "deps" => (0, true, &[]),
-        "fetch" => (0, false, &[]),
-        "build" | "test" | "verify" | "check" => (0, true, &["--all"]),
-        "run" => (0, true, &[]),
-        _ => return None,
-    })
-}
-
-pub(crate) fn is_project_command(name: &str) -> bool {
-    project_spec(name).is_some()
-}
+use crate::speak::{Answer, Session};
 
 /// The CPUs this process may run on.
 fn cpus() -> i32 {
@@ -47,14 +35,15 @@ pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Env<'a> {
         memory_mb: 12 << 10,
         limits: rack_bazel::BUILD_LIMITS,
         run_limits: rack_bazel::RUN_LIMITS,
-        progress: Some(ctx.stderr.clone()),
+        progress: m.progress.clone(),
         lock_wait: m.lock_wait,
         cancel: ctx.cancel,
     }
 }
 
-pub(crate) fn stale_note(stale: bool) -> &'static str {
-    if stale { "; rack.lock is stale: run `rack lock`" } else { "" }
+/// The answer, saying that the lock no longer fits when it does not.
+pub(crate) fn stale_note(a: Answer, stale: bool) -> Answer {
+    if stale { a.more("rack.lock is stale now: run `rack lock`") } else { a }
 }
 
 fn refs_json(ps: &[CanRef]) -> J {
@@ -86,300 +75,288 @@ fn select_sdk(m: &Manager, given: Option<&String>) -> Result<Installed> {
     m.use_sdk(&id)
 }
 
-pub(crate) fn init_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let cl = match split_command(&inv.words[1..], &["--kind", "--sdk"], &[]) {
-        Ok(cl) => cl,
-        Err(e) => return ctx.fail(inv.json, &e, INIT_USAGE),
-    };
-    let kind = cl.values.get("--kind").cloned().unwrap_or_default();
-    let err = if inv.offline {
-        Some(Error::new(Code::InvalidArgument, "--offline is not allowed with init"))
-    } else if cl.args.len() != 1 {
-        Some(Error::new(Code::InvalidArgument, format!("init takes one name, got {}", cl.args.len())))
-    } else if kind.is_empty() {
-        Some(Error::new(Code::InvalidArgument, "init needs --kind bin or --kind lib"))
-    } else {
-        None
-    };
-    if let Some(e) = err {
-        return ctx.fail(inv.json, &e, INIT_USAGE);
+pub(crate) fn init(s: &Session) -> Result<Answer> {
+    let ctx = s.ctx;
+    let name = s.typed("name", "The project's name", "a-z, then up to 47 of a-z, 0-9 and _")?;
+    let kind = s.choose("kind", &format!("what {name} is"), false, "", || {
+        Ok(vec![Choice { value: "bin".into(), what: "a program".into() }, Choice { value: "lib".into(), what: "a library, which can be published as a can".into() }])
+    })?;
+    let (m, cwd) = (s.manager()?, ctx.cwd()?);
+    // Below a workspace, the project becomes its member, and has its SDK.
+    let top = rack_project::workspace_above(&cwd)?;
+    let mut sdk = s.line.one("sdk").map(str::to_string);
+    if let (None, Some(top)) = (&sdk, &top)
+        && !rack_project::lists_none(top)?
+    {
+        sdk = Some(rack_project::Place { top: top.clone(), listed: true, here: None }.read()?.sdk().to_string());
     }
-    let m = match ctx.manager(inv.json) {
-        Ok(m) => m,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    let name = &cl.args[0];
-    let made = ctx.cwd().and_then(|cwd| {
-        // Below a workspace, the project becomes its member, and has its SDK.
-        let top = rack_project::workspace_above(&cwd)?;
-        let mut sdk = cl.values.get("--sdk").cloned();
-        if let (None, Some(top)) = (&sdk, &top)
-            && !rack_project::lists_none(top)?
-        {
-            sdk = Some(rack_project::Place { top: top.clone(), listed: true, here: None }.read()?.sdk().to_string());
+    if sdk.is_none() && m.default_sdk()?.is_none() {
+        let have = crate::installed(m, false)?;
+        if !have.is_empty() {
+            let chosen = s.chosen("sdk", "the project's SDK", true, "", Ok(have));
+            // The code that a project with no SDK to use has always had.
+            sdk = Some(chosen.map_err(|e| if e.left_out().is_some() { Error { code: Code::SdkMissing, ..e } } else { e })?);
         }
-        let installed = select_sdk(&m, sdk.as_ref())?;
-        let made = installed.names().and_then(|names| match names.clash(name, true) {
-            Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", name)),
-            None => match &top {
-                Some(top) => rack_project::init_member(top, &cwd, name, &kind, &installed.manifest, m.lock_wait),
-                None => rack_project::init(&cwd, name, &kind, &installed.manifest),
-            },
-        });
-        installed.release()?;
-        Ok((made?, top))
+    }
+    let installed = select_sdk(m, sdk.as_ref())?;
+    let made = installed.names().and_then(|names| match names.clash(&name, true) {
+        Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", &name)),
+        None => match &top {
+            Some(top) => {
+                let wait = rack_project::Wait { limit: m.lock_wait, progress: &s.progress, stop: &|| ctx.cancel.is_cancelled() };
+                rack_project::init_member(top, &cwd, &name, &kind, &installed.manifest, wait)
+            }
+            None => rack_project::init(&cwd, &name, &kind, &installed.manifest),
+        },
     });
-    let (res, top) = match made {
-        Ok(made) => made,
-        Err(e) => return ctx.fail(inv.json, &e, INIT_USAGE),
-    };
-    let path = res.path.to_string_lossy().into_owned();
-    ctx.succeed(
-        inv.json,
-        J::obj([("path", J::str(&path)), ("name", J::str(&res.name)), ("sdk", J::str(&res.sdk))]),
-        &format!("made {kind} project {} at {path} for SDK {}{}\n", res.name, res.sdk, if top.is_some() { ", a member of the workspace" } else { "" }),
-    )
+    installed.release()?;
+    let made = made?;
+    let path = made.path.to_string_lossy().into_owned();
+    let what = if kind == "bin" { "program" } else { "library" };
+    let whose = if top.is_some() { ", a member of the workspace" } else { "" };
+    Ok(Answer::did(J::obj([("path", J::str(&path)), ("name", J::str(&made.name)), ("sdk", J::str(&made.sdk))]), format!("made the {what} {} for SDK {}{whose}", made.name, made.sdk)).made(vec![path]))
 }
 
-pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let name = inv.words[0].as_str();
-    let (nargs, offline_ok, flags) = project_spec(name).expect("a project command");
-    let valued: &[&str] = if name == "run" || flags.contains(&"--all") { &["--member"] } else { &[] };
-    let cl = match split_command(&inv.words[1..], valued, flags) {
-        Ok(cl) => cl,
-        Err(e) => return ctx.fail(inv.json, &e, PROJECT_USAGE),
+/// The direct dependencies of the project here, to choose from.
+fn dependencies(s: &Session) -> Result<Vec<Choice>> {
+    let place = rack_project::locate(&s.ctx.cwd()?)?;
+    let w = place.read()?;
+    let here = place.here.as_ref().and_then(|f| w.by_folder(f));
+    Ok(here.map(|m| m.manifest.dependencies.iter().map(|(n, v)| Choice { value: n.clone(), what: format!("{v} or later") }).collect()).unwrap_or_default())
+}
+
+/// The SDK of the project here, whose cans are checked with it.
+fn sdk_here(s: &Session) -> Result<String> {
+    Ok(rack_project::locate(&s.ctx.cwd()?)?.read()?.sdk().to_string())
+}
+
+/// Each NAME@MINIMUM the line gives; where it gives none, or a name alone, the user chooses the can,
+/// or its version, of those that `names` gives.
+fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&rack_schema::Payload) -> Result<Vec<Choice>>) -> Result<Vec<String>> {
+    let mut given = s.line.all("cans").to_vec();
+    if !given.is_empty() && given.iter().all(|r| r.contains('@')) {
+        return Ok(given);
+    }
+    // Both questions are about one catalog.
+    let catalog = match s.manager().and_then(|m| m.catalog(s.ctx.cancel, false)) {
+        Ok(c) => c,
+        Err(e) => return s.part("cans", what, false, none, Err(e)).map(|name| vec![name]),
     };
-    let pick = match (cl.values.get("--member"), cl.set.contains("--all")) {
-        (Some(_), true) => return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "--member and --all exclude each other"), PROJECT_USAGE),
-        (Some(member), false) => Pick::Member(member.clone()),
+    if given.is_empty() {
+        given.push(s.part("cans", what, false, none, names(&catalog.parsed))?);
+    }
+    let sdk = sdk_here(s)?;
+    for r in given.iter_mut().filter(|r| !r.contains('@')) {
+        let all = versions(&catalog.parsed, r, &sdk).into_iter().map(|c| Choice { value: format!("{r}@{}", c.value), ..c }).collect();
+        *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("no active release of {r} was checked with SDK {sdk}"), Ok(all))?;
+    }
+    Ok(given)
+}
+
+/// What the command does with `cans` cans, in words.
+fn names<T>(cans: &[(String, T)]) -> String {
+    cans.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// The member a command that takes one is for: the one here or named, or, at a workspace's top, the
+/// one chosen of its programs.
+fn program(s: &Session, dir: &Path) -> Result<Pick> {
+    if let Some(name) = s.line.one("member") {
+        return Ok(Pick::Member(name.to_string()));
+    }
+    let place = rack_project::locate(dir)?;
+    if place.here.is_some() || !place.listed {
+        return Ok(Pick::Here);
+    }
+    let programs = place.read()?.ordered().filter(|m| m.manifest.kind == "bin").map(|m| Choice { value: m.manifest.name.clone(), what: m.folder.clone() }).collect();
+    s.chosen("member", "a program to run", true, "no member of the workspace is a program", Ok(programs)).map(Pick::Member)
+}
+
+/// Runs the project's program, and returns its status.
+pub(crate) fn run(s: &Session) -> Result<i32> {
+    let (ctx, m) = (s.ctx, s.manager()?);
+    let dir = ctx.cwd()?;
+    let pick = program(s, &dir)?;
+    let status = rack_workflow::run(&workflow_env(ctx, m), &dir, &pick, s.global.offline, &s.line.rest, ctx.stdout.clone(), ctx.stderr.clone())?;
+    if status != 0 && !s.global.asked.quiet {
+        ctx.err(&format!("rack: the program exited with status {status}\n"));
+    }
+    Ok(status)
+}
+
+pub(crate) fn project_command(s: &Session) -> Result<Answer> {
+    let (ctx, line, offline) = (s.ctx, s.line, s.global.offline);
+    let pick = match (line.one("member"), line.on("all")) {
+        (Some(_), true) => return Err(Error::new(Code::InvalidArgument, "--member and --all exclude each other")),
+        (Some(member), false) => Pick::Member(member.to_string()),
         (None, true) => Pick::All,
         (None, false) => Pick::Here,
     };
-    // rack check takes a function's name, or none.
-    let nargs = if name == "check" { cl.args.len().min(1) } else { nargs };
-    let err = if cl.args.len() != nargs {
-        Some(Error::new(Code::InvalidArgument, format!("{name} takes {nargs} argument(s), got {}", cl.args.len())))
-    } else if inv.offline && !offline_ok {
-        Some(Error::new(Code::InvalidArgument, format!("--offline is not allowed with {name}")))
-    } else if name == "run" && inv.json {
-        Some(Error::new(Code::InvalidArgument, "run takes no --json: the program owns stdout"))
-    } else {
-        None
+    let dir = ctx.cwd()?;
+    // What the line leaves out comes first: it needs less of the host than the command does.
+    let asked = match line.command.name {
+        "add" => requirements(s, "a can to add", "the catalog lists no can", |c| Ok(cans(c)))?,
+        "update" => requirements(s, "a dependency to update", "rack.toml has no dependency", |_| dependencies(s))?,
+        "remove" if line.all("cans").is_empty() => vec![s.chosen("cans", "a dependency to remove", false, "rack.toml has no dependency", dependencies(s))?],
+        _ => line.all("cans").to_vec(),
     };
-    if let Some(e) = err {
-        return ctx.fail(inv.json, &e, PROJECT_USAGE);
-    }
-    let m = match ctx.manager(inv.json) {
-        Ok(m) => m,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    let e = workflow_env(ctx, &m);
-    let dir = match ctx.cwd() {
-        Ok(d) => d,
-        Err(err) => return ctx.fail(inv.json, &err, ""),
-    };
-    let outcome: Result<(J, String)> = match name {
-        "add" => rack_workflow::add(&e, &dir, &cl.args[0]).map(|r| {
-            let text = format!("rack.toml requires {}@{} or later{}\n", r.name, r.minimum, stale_note(r.lock_stale));
-            (J::obj([("name", J::str(&r.name)), ("minimum", J::str(&r.minimum)), ("lockStale", J::Bool(r.lock_stale))]), text)
-        }),
-        "remove" => rack_workflow::remove(&e, &dir, &cl.args[0]).map(|r| {
-            let text = if r.removed { format!("removed {} from rack.toml{}\n", r.name, stale_note(r.lock_stale)) } else { format!("{} is not a dependency of rack.toml\n", r.name) };
-            (J::obj([("name", J::str(&r.name)), ("removed", J::Bool(r.removed)), ("lockStale", J::Bool(r.lock_stale))]), text)
-        }),
-        "update" | "lock" => {
-            let opts = LockOptions { regenerate: cl.set.contains("--regenerate"), update: (name == "update").then(|| cl.args[0].clone()) };
-            rack_workflow::lock(&e, &dir, &opts).map(|r| {
-                let mut text = format!("locked {} can(s) from catalog {} for SDK {} (rack.lock sha256 {})\n", r.cans.len(), r.catalog_sequence, r.sdk, r.lock_sha256);
-                for p in &r.cans {
-                    text.push_str(&format!("  {}@{}  {}\n", p.name, p.version, p.sha256));
-                }
-                let j = J::obj([("sdk", J::str(&r.sdk)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256))]);
-                (j, text)
-            })
+    let m = s.manager()?;
+    let e = workflow_env(ctx, m);
+    match line.command.name {
+        "add" => {
+            let r = rack_workflow::add(&e, &dir, &asked)?;
+            let of = |(n, v): &(String, String)| vec![("name", J::str(n)), ("minimum", J::str(v))];
+            let did = r.cans.iter().map(|(n, v)| format!("{n} {v} or later")).collect::<Vec<_>>().join(", ");
+            Ok(stale_note(Answer::did(one_or_all(&r.cans, of, r.lock_stale), format!("rack.toml requires {did}")), r.lock_stale))
         }
-        "deps" => rack_workflow::deps(&e, &dir).map(|r| {
-            let mut text = format!("SDK {}\n", r.sdk);
-            for m in &r.members {
-                text.push_str(&format!("member     {}@{}  {}\n", m.name, m.version, m.folder));
-                for (d, v) in &m.dependencies {
-                    text.push_str(&format!("             requires {d}@{v}\n"));
-                }
+        "remove" => {
+            let r = rack_workflow::remove(&e, &dir, &asked)?;
+            let of = |(n, removed): &(String, bool)| vec![("name", J::str(n)), ("removed", J::Bool(*removed))];
+            let (gone, never): (Vec<_>, Vec<_>) = r.cans.iter().cloned().partition(|(_, removed)| *removed);
+            let mut did = vec![];
+            if !gone.is_empty() {
+                did.push(format!("removed {} from rack.toml", names(&gone)));
             }
-            if r.cans.is_empty() {
-                text.push_str("no can\n");
+            if !never.is_empty() {
+                did.push(format!("{} {} no dependency of rack.toml", names(&never), if never.len() == 1 { "is" } else { "are" }));
             }
-            for p in &r.cans {
-                text.push_str(&format!("{:<10} {}@{}  {}\n", p.label, p.name, p.version, p.sha256));
-                for (d, v) in &p.dependencies {
-                    text.push_str(&format!("             requires {d}@{v}\n"));
-                }
-            }
-            let cans = J::Arr(
-                r.cans
-                    .iter()
-                    .map(|p| {
-                        J::obj([
-                            ("name", J::str(&p.name)),
-                            ("version", J::str(&p.version)),
-                            ("sha256", J::str(&p.sha256)),
-                            ("label", J::str(&p.label)),
-                            ("dependencies", J::map(&p.dependencies)),
-                        ])
-                    })
-                    .collect(),
-            );
-            let members = J::Arr(r.members.iter().map(|m| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies))])).collect());
-            let mut j = vec![("sdk", J::str(&r.sdk)), ("cans", cans)];
-            if !r.members.is_empty() {
-                j.push(("members", members));
-            }
-            (J::obj(j), text)
-        }),
+            Ok(stale_note(Answer::did(one_or_all(&r.cans, of, r.lock_stale), did.join("; ")), r.lock_stale))
+        }
+        "update" => lock(s, &e, &dir, LockOptions { regenerate: false, update: asked }),
+        "lock" => lock(s, &e, &dir, LockOptions { regenerate: line.on("regenerate"), update: vec![] }),
+        "deps" => rack_workflow::deps(&e, &dir).map(|r| deps(s, &r)),
         "fetch" => rack_workflow::fetch(&e, &dir).map(|r| {
-            let text = format!("prepared SDK {} and {} can(s) for offline use\n", r.sdk, r.cans.len());
-            (J::obj([("sdk", J::str(&r.sdk)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]), text)
+            let result = J::obj([("sdk", J::str(&r.sdk)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]);
+            Answer::did(result, format!("SDK {} and {} can(s) are ready for offline use", r.sdk, r.cans.len()))
         }),
-        "build" => rack_workflow::build(&e, &dir, &pick, inv.offline).map(|r| {
+        "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| {
             let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
-            let text = r.built.iter().map(|b| format!("built {} with every proof checked: {}\n", b.target, path(b))).collect();
             let of = |b: &rack_workflow::Built| vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
-            (results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]), text)
+            let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]);
+            let built = r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
+            Answer::did(result, format!("built {built}, every proof checked")).made(r.built.iter().map(path).collect())
         }),
-        "check" => rack_workflow::check(&e, &dir, &pick, inv.offline, cl.args.first().map(String::as_str)).map(|r| {
-            let targets = r.checked.iter().map(|(_, target)| target.as_str()).collect::<Vec<_>>().join(", ");
-            let what = match (&r.only, r.checked.len()) {
-                (Some(name), _) => format!("the functions of {targets} whose names start with {name}"),
-                (None, 1) => format!("{targets} and its tests"),
-                (None, _) => format!("{targets} and their tests"),
-            };
-            let text = format!("no open goals in {what}. This is a quick check, not a build: `rack build` checks every proof\n");
-            let rest = vec![("only", J::opt(&r.only)), ("sdk", J::str(&r.sdk)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))];
-            (results(r.workspace, r.checked.iter().map(|(name, target)| (name, vec![("target", J::str(target))])), rest), text)
-        }),
-        "test" => rack_workflow::test(&e, &dir, &pick, inv.offline).map(|r| {
-            let text = r.tested.iter().map(|t| {
-                let n = t.tests.len();
-                format!("{} passed, with every proof checked: {n} test{}\n", t.target, if n == 1 { "" } else { "s" })
-            });
+        "check" => check(s, &e, &dir, &pick),
+        "test" => rack_workflow::test(&e, &dir, &pick, offline).map(|r| {
             let of = |t: &rack_workflow::Tested| vec![("target", J::str(&t.target)), ("tests", J::strs(&t.tests))];
-            (results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed))]), text.collect())
+            let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed))]);
+            let of_one = |t: &rack_workflow::Tested| format!("{}: {} test{}", t.name, t.tests.len(), if t.tests.len() == 1 { "" } else { "s" });
+            Answer::did(result, format!("{} passed, every proof checked", r.tested.iter().map(of_one).collect::<Vec<_>>().join(", ")))
         }),
-        "verify" => rack_workflow::verify(&e, &dir, &pick, inv.offline).map(|r| {
+        _ => rack_workflow::verify(&e, &dir, &pick, offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();
-            let whose = if r.workspace { format!(" of {}", r.verified.join(", ")) } else { String::new() };
-            let text = format!("every proof{whose} checked from scratch with SDK {}; trust report: {path}\n", r.sdk);
             let rest = vec![("sdk", J::str(&r.sdk)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))];
-            (results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest), text)
+            let result = results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest);
+            Answer::did(result, format!("checked every proof of {} from scratch with SDK {}", r.verified.join(", "), r.sdk)).made(vec![path])
         }),
-        _ => {
-            return match rack_workflow::run(&e, &dir, &pick, inv.offline, &inv.passthrough, ctx.stdout.clone(), ctx.stderr.clone()) {
-                Err(err) => ctx.fail(false, &err, PROJECT_USAGE),
-                Ok(status) => {
-                    if status != 0 {
-                        ctx.err(&format!("rack: the program exited with status {status}\n"));
-                    }
-                    status
+    }
+}
+
+/// The result of a command on one can or several: one's own fields at the top, or a list of each.
+fn one_or_all<T>(cans: &[T], of: impl Fn(&T) -> Vec<(&'static str, J)>, stale: bool) -> J {
+    let mut fields = match cans {
+        [one] => of(one),
+        all => vec![("cans", J::Arr(all.iter().map(|c| J::obj(of(c))).collect()))],
+    };
+    fields.push(("lockStale", J::Bool(stale)));
+    J::obj(fields)
+}
+
+/// Locks; where a generated file was edited by hand, a person says whether to replace it.
+fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
+    let r = match rack_workflow::lock(e, dir, &opts) {
+        // The one failure of a lock that names files is of those that were edited.
+        Err(err) if !opts.regenerate && opts.update.is_empty() && err.code == Code::InvalidManifest && err.details.contains_key("files") => {
+            let files = err.details["files"].replace(',', " and ");
+            let keep = Choice { value: "keep".into(), what: "leave the edit as it is, and lock nothing".into() };
+            let replace = Choice { value: "replace".into(), what: format!("generate it again, with a copy of the edit in {}", rack_project::REPORTS_DIR) };
+            match s.confirm(&format!("what to do about {files}, which was edited by hand"), keep, replace)? {
+                Some(true) => {
+                    s.answered("regenerate", "");
+                    rack_workflow::lock(e, dir, &LockOptions { regenerate: true, ..opts })?
                 }
-            };
+                _ => return Err(err),
+            }
         }
+        done => done?,
     };
-    match outcome {
-        Ok((j, text)) => ctx.succeed(inv.json, j, &text),
-        Err(err) => ctx.fail(inv.json, &err, PROJECT_USAGE),
+    let mut text = String::new();
+    for p in &r.cans {
+        let digest = if s.verbose() { format!("  {}", p.sha256) } else { String::new() };
+        text.push_str(&format!("{}@{}{digest}\n", p.name, p.version));
     }
+    let result = J::obj([("sdk", J::str(&r.sdk)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256))]);
+    let a = Answer::did(result, format!("locked {} can(s) from catalog {} for SDK {}", r.cans.len(), r.catalog_sequence, r.sdk)).text(text);
+    Ok(if s.verbose() { a.more(format!("rack.lock sha256 {}", r.lock_sha256)) } else { a })
 }
 
-pub(crate) fn cache_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let checked = split_command(&inv.words[1..], &[], &[]).and_then(|cl| {
-        if cl.args.len() != 1 || cl.args[0] != "prune" {
-            return Err(Error::new(Code::InvalidArgument, "cache takes one subcommand, prune"));
-        }
-        if inv.offline {
-            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with cache prune"));
-        }
-        Ok(())
-    });
-    if let Err(e) = checked {
-        return ctx.fail(inv.json, &e, CACHE_USAGE);
+fn deps(s: &Session, r: &rack_workflow::DepsResult) -> Answer {
+    let requires = |deps: &BTreeMap<String, String>| deps.iter().map(|(d, v)| format!("             requires {d}@{v}\n")).collect::<String>();
+    let mut text = format!("SDK {}\n", r.sdk);
+    for m in &r.members {
+        text.push_str(&format!("member     {}@{}  {}\n{}", m.name, m.version, m.folder, requires(&m.dependencies)));
     }
-    let m = match ctx.manager(inv.json) {
-        Ok(m) => m,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
+    if r.cans.is_empty() {
+        text.push_str("no can\n");
+    }
+    for p in &r.cans {
+        let digest = if s.verbose() { format!("  {}", p.sha256) } else { String::new() };
+        text.push_str(&format!("{:<10} {}@{}{digest}\n{}", p.label, p.name, p.version, requires(&p.dependencies)));
+    }
+    let can = |p: &rack_workflow::DepsEntry| {
+        J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256)), ("label", J::str(&p.label)), ("dependencies", J::map(&p.dependencies))])
     };
-    match rack_workflow::cache_prune(&workflow_env(ctx, &m)) {
-        Ok(r) => ctx.succeed(
-            inv.json,
-            J::obj([("removedBytes", J::Int(r.removed_bytes as i64)), ("retainedBytes", J::Int(r.retained_bytes as i64))]),
-            &format!("removed {} bytes; the cache keeps {}\n", r.removed_bytes, r.retained_bytes),
-        ),
-        Err(e) => ctx.fail(inv.json, &e, ""),
+    let mut j = vec![("sdk", J::str(&r.sdk)), ("cans", J::Arr(r.cans.iter().map(can).collect()))];
+    if !r.members.is_empty() {
+        let member = |m: &rack_workflow::DepsMember| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies))]);
+        j.push(("members", J::Arr(r.members.iter().map(member).collect())));
     }
+    Answer::shows(J::obj(j), text)
 }
 
-pub(crate) fn can_command(ctx: &Context, inv: &Invocation) -> i32 {
-    if inv.words.get(1).is_some_and(|w| w == "list") {
-        return can_list_command(ctx, inv);
-    }
-    let checked = split_command(&inv.words[1..], &["--out"], &[]).and_then(|cl| {
-        if cl.args.len() != 1 || cl.args[0] != "prepare" {
-            return Err(Error::new(Code::InvalidArgument, "can takes one subcommand, list or prepare"));
-        }
-        let out = cl.values.get("--out").cloned().unwrap_or_default();
-        if out.is_empty() {
-            return Err(Error::new(Code::InvalidArgument, "can prepare needs --out DIR"));
-        }
-        if inv.offline {
-            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with can prepare"));
-        }
-        Ok(out)
-    });
-    let out = match checked {
-        Ok(out) => out,
-        Err(e) => return ctx.fail(inv.json, &e, CAN_USAGE),
+fn check(s: &Session, e: &Env, dir: &Path, pick: &Pick) -> Result<Answer> {
+    let only = s.line.one("name");
+    let r = rack_workflow::check(e, dir, pick, s.global.offline, only).map_err(|err| match (only, &err.failures[..]) {
+        // The function's own check is the quickest way round.
+        (None, [rack_failure::Failure::Compiler { message, goals, .. }, ..]) if !goals.is_empty() => match message.split('`').nth(1) {
+            Some(function) => {
+                let hint = format!("`rack check {function}` checks this function alone");
+                err.hint(hint)
+            }
+            None => err,
+        },
+        _ => err,
+    })?;
+    let whose = r.checked.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ");
+    let what = match &r.only {
+        Some(name) => format!("the functions of {whose} whose names start with {name}"),
+        None => format!("{whose}, tests included"),
     };
-    let m = match ctx.manager(inv.json) {
-        Ok(m) => m,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    let dir = match ctx.cwd() {
-        Ok(d) => d,
-        Err(e) => return ctx.fail(inv.json, &e, ""),
-    };
-    match rack_workflow::can_prepare(&workflow_env(ctx, &m), &dir, std::path::Path::new(&out)) {
-        Ok(r) => {
-            let (archive, manifest) = (r.archive_path.to_string_lossy().into_owned(), r.manifest_path.to_string_lossy().into_owned());
-            ctx.succeed(
-                inv.json,
-                J::obj([("archivePath", J::str(&archive)), ("manifestPath", J::str(&manifest)), ("sha256", J::str(&r.sha256))]),
-                &format!(
-                    "prepared {archive} (sha256 {}) and {manifest}: submit {} and source/ through the registry's pull request; the archive is not committed\n",
-                    r.sha256,
-                    rack_publish::SUBMISSION_FILE
-                ),
-            )
-        }
-        Err(e) => ctx.fail(inv.json, &e, CAN_USAGE),
-    }
+    let rest = vec![("only", J::opt(&r.only)), ("sdk", J::str(&r.sdk)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))];
+    let result = results(r.workspace, r.checked.iter().map(|(name, target)| (name, vec![("target", J::str(target))])), rest);
+    Ok(Answer::did(result, format!("no open goals in {what}")).more("a quick check is not a build: `rack build` checks every proof"))
 }
 
-fn can_list_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let checked = split_command(&inv.words[1..], &[], &[]).and_then(|cl| {
-        if cl.args.len() != 1 {
-            return Err(Error::new(Code::InvalidArgument, "can list takes no argument"));
-        }
-        if inv.offline {
-            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with can list"));
-        }
-        Ok(())
-    });
-    if let Err(e) = checked {
-        return ctx.fail(inv.json, &e, CAN_USAGE);
-    }
-    let list = match ctx.cwd().and_then(|dir| rack_workflow::can_list(&dir)) {
-        Ok(l) => l,
-        Err(e) => return ctx.fail(inv.json, &e, CAN_USAGE),
-    };
+pub(crate) fn cache_prune(s: &Session) -> Result<Answer> {
+    let m = s.manager()?;
+    let r = rack_workflow::cache_prune(&workflow_env(s.ctx, m))?;
+    let size = |bytes: u64| if bytes < 1_000_000 { format!("{bytes} bytes") } else { format!("{:.1} MB", bytes as f64 / 1e6) };
+    let result = J::obj([("removedBytes", J::Int(r.removed_bytes as i64)), ("retainedBytes", J::Int(r.retained_bytes as i64))]);
+    Ok(Answer::did(result, format!("removed {}; the cache keeps {}", size(r.removed_bytes), size(r.retained_bytes))))
+}
+
+pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
+    let out = s.typed("out", "The folder for the submission", "outside the project, new or empty")?;
+    let m = s.manager()?;
+    let r = rack_workflow::can_prepare(&workflow_env(s.ctx, m), &s.ctx.cwd()?, Path::new(&out))?;
+    let (archive, manifest) = (r.archive_path.to_string_lossy().into_owned(), r.manifest_path.to_string_lossy().into_owned());
+    let result = J::obj([("archivePath", J::str(&archive)), ("manifestPath", J::str(&manifest)), ("sha256", J::str(&r.sha256))]);
+    let a = Answer::did(result, "prepared the can's submission").made(vec![archive, manifest]);
+    Ok(a.more(format!("submit {} and source/ through the registry's pull request; the archive is not committed", rack_publish::SUBMISSION_FILE)))
+}
+
+pub(crate) fn can_list(s: &Session) -> Result<Answer> {
+    let list = rack_workflow::can_list(&s.ctx.cwd()?)?;
     let (repository, commit, differences) = match &list.compared {
         Compared::NoRepository => (false, J::Null, &[][..]),
         Compared::NoCommit => (true, J::Null, &[][..]),
@@ -395,7 +372,7 @@ fn can_list_command(ctx: &Context, inv: &Invocation) -> i32 {
         ("commit", commit),
         ("notAsCommitted", J::Arr(differences.iter().map(|d| J::obj([("path", J::str(&d.path)), ("state", J::str(d.state.name()))])).collect())),
     ]);
-    ctx.succeed(inv.json, result, &can_list_text(&list, differences))
+    Ok(Answer::shows(result, can_list_text(&list, differences)))
 }
 
 fn can_list_text(list: &CanList, differences: &[Difference]) -> String {

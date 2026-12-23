@@ -1,0 +1,2 @@
+error: -q says only errors, so --progress live or plain cannot go with it
+hint: usage: rack build [--member MEMBER] [--all]

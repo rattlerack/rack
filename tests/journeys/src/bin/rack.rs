@@ -1,0 +1,36 @@
+//! rack on a journey's world: its own command line, terminal and signals, with the registry served
+//! by this process and the sandbox played from a script.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rack_cli::{Attached, Context, ShippedSdk};
+use rack_journeys::{Registry, Scripted, manager};
+use rack_transport::Cancel;
+
+fn main() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set: the journeys start this"));
+    let (at, issued) = (PathBuf::from(var("RACK_WORLD")), rack_schema::parse_time(&var("RACK_WORLD_ISSUED")).expect("a time"));
+    let pace = std::env::var("RACK_WORLD_PACE_MS").ok().map(|ms| Duration::from_millis(ms.parse().expect("milliseconds")));
+    let (registry, script) = (Registry::new(issued, pace), Scripted::from_env());
+    let cancel = Cancel::new();
+    rack_cli::signals::watch(&cancel);
+    let ctx = Context {
+        stdout: Arc::new(Mutex::new(std::io::stdout())),
+        stderr: Arc::new(Mutex::new(std::io::stderr())),
+        getenv: &|k| std::env::var_os(k),
+        environment: &|_, progress| manager(&at, &registry, progress),
+        sandbox: &|| Ok(Box::new(script) as Box<dyn rack_bazel::Confine>),
+        cancel: &cancel,
+        cwd: std::env::current_dir().map_err(|e| e.to_string()),
+        program: std::env::current_exe().map_err(|e| e.to_string()),
+        releases: None,
+        sdk: ShippedSdk { id: "0.1.0", sha256: &registry.sdk },
+        attached: Attached::now(),
+        background: &|_: &Path| Ok(()),
+    };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let status = rack_cli::run(&ctx, &args);
+    std::process::exit(status);
+}

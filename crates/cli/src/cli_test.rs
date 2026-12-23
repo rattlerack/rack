@@ -20,11 +20,25 @@ struct Ran {
     stderr: String,
 }
 
-fn no_env(_: Getenv, _: &Out, _: bool) -> rack_failure::Result<Manager> {
+impl Ran {
+    /// The answer of a command run with --json: the last record, each of the others being one of
+    /// progress. Nothing is said on stderr.
+    #[track_caller]
+    fn answer(&self) -> &str {
+        assert!(self.stdout.ends_with('\n') && self.stderr.is_empty(), "{:?} {:?}", self.stdout, self.stderr);
+        let records: Vec<serde_json::Value> = self.stdout.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l:?} is no record: {e}"))).collect();
+        let answers = records.iter().filter(|r| r["type"] == "result").count();
+        assert!(answers == 1 && records.last().unwrap()["type"] == "result", "{}", self.stdout);
+        assert_eq!(records.last().unwrap()["ok"].as_bool(), Some(self.code == 0), "{}", self.stdout);
+        self.stdout.trim_end().rsplit('\n').next().unwrap()
+    }
+}
+
+fn no_env(_: Getenv, _: &Progress) -> rack_failure::Result<Manager> {
     Err(Error::new(Code::Internal, "this invocation reached the environment"))
 }
 
-fn refused_sandbox() -> rack_failure::Result<rack_bazel::Sandbox> {
+fn refused_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
     Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
 }
 
@@ -36,6 +50,7 @@ struct Rack {
     /// The SDK it ships with, by id and archive digest; `None` for the one this build names.
     sdk: Option<(String, String)>,
     env: std::collections::BTreeMap<&'static str, OsString>,
+    /// Whether stderr is a terminal, and no other stream.
     terminal: bool,
     program: PathBuf,
     started: std::cell::Cell<usize>,
@@ -66,7 +81,7 @@ fn invoke_as(rack: &Rack, environment: Environment, cwd: &Path, args: &[&str]) -
         program: Ok(rack.program.clone()),
         releases: rack.releases.clone(),
         sdk: rack.sdk.as_ref().map_or(SDK, |(id, sha256)| ShippedSdk { id, sha256 }),
-        terminal: rack.terminal,
+        attached: Attached { stderr: rack.terminal, ..Attached::default() },
         background: &background,
     };
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -119,7 +134,7 @@ fn test_version_prints_the_version() {
     let ran = invoke(&["--version"]);
     assert!(ran.code == 0 && ran.stdout == format!("rack {version}\n") && ran.stderr.is_empty(), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
     let ran = invoke(&["--json", "--version"]);
-    assert_eq!(ran.stdout, format!("{{\"ok\":true,\"result\":{{\"version\":\"{version}\"}}}}\n"));
+    assert_eq!(ran.stdout, format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"version\":\"{version}\"}}}}\n"));
 }
 
 #[test]
@@ -138,25 +153,27 @@ fn test_invalid_invocation_exits_two() {
         &["sdk", "remove", "0.1.0", "--offline"],
     ] {
         let ran = invoke(args);
-        assert!(ran.code == 2 && ran.stdout.is_empty() && ran.stderr.contains("Usage: rack"), "{args:?}: {} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
+        assert!(ran.code == 2 && ran.stdout.is_empty() && ran.stderr.starts_with("error: ") && ran.stderr.contains("\nhint: "), "{args:?}: {} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
     }
     let ran = invoke(&["--json", "--offline", "sdk", "default", "0.1.0"]);
-    assert!(ran.code == 2 && ran.stdout.starts_with("{\"error\":{\"code\":\"INVALID_ARGUMENT\""), "{:?}", ran.stdout);
+    assert!(ran.code == 2 && ran.answer().starts_with("{\"type\":\"result\",\"ok\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\""), "{:?}", ran.stdout);
 }
 
 #[test]
 fn test_help_lists_commands() {
     for (args, want) in [
-        ("--help", "can prepare --out DIR"),
-        ("registry --help", "build --repo DIR --submission DIR --sdk ID --out DIR"),
-        ("sdk --help", "remove    remove"),
+        ("--help", "can prepare "),
+        ("--help", "--no-input"),
+        ("registry --help", "registry add-sdk"),
+        ("registry build --help", "rack registry build --repo DIR --submission DIR --sdk ID --out DIR"),
+        ("sdk --help", "sdk remove   remove"),
         ("doctor --help", "delegated"),
         ("lock --help", "--regenerate"),
         ("cache --help", "prune"),
         ("run --help", "128 plus the signal"),
-        ("can --help", "source/"),
+        ("can prepare --help", "source/"),
         ("can --help", "can list"),
-        ("info --help", "--version VERSION"),
+        ("info --help", "[--version V]"),
     ] {
         let args: Vec<&str> = args.split(' ').collect();
         let ran = invoke(&args);
@@ -186,7 +203,7 @@ fn test_no_trust_root_fails_closed() {
         program: Err("not run".into()),
         releases: None,
         sdk: SDK,
-        terminal: false,
+        attached: Attached::default(),
         background: &|_| Ok(()),
     };
     let code = run(&ctx, &["--json".into(), "sdk".into(), "install".into(), "0.1.0".into()]);
@@ -242,7 +259,7 @@ impl Fixture {
         cat
     }
 
-    fn manager(&self, stderr: &Out) -> rack_failure::Result<Manager> {
+    fn manager(&self, progress: &Progress) -> rack_failure::Result<Manager> {
         let h = self.home.path().join("home");
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h)))?;
         let (catalog_policy, archive_policy) = self.origin.policies();
@@ -255,19 +272,18 @@ impl Fixture {
             now: None,
             lock_wait: Duration::from_secs(5),
             told_old: Default::default(),
-            progress: Some(stderr.clone()),
+            progress: progress.clone(),
         })
     }
 
-    /// Runs rack with --json in `cwd`, checks its exit status, and returns its envelope.
+    /// Runs rack with --json in `cwd`, checks its exit status, and returns its answer.
     fn cli_in(&self, cwd: &Path, want: i32, args: &[&str]) -> String {
-        let env = |_: Getenv, stderr: &Out, _: bool| self.manager(stderr);
+        let env = |_: Getenv, progress: &Progress| self.manager(progress);
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
         let ran = invoke_in(&env, cwd, &all);
-        assert!(ran.stdout.ends_with('\n') && ran.stdout.matches('\n').count() == 1, "{args:?}: stdout is not one JSON document: {:?} ({})", ran.stdout, ran.stderr);
         assert_eq!(ran.code, want, "{args:?}: {} {}", ran.stdout, ran.stderr);
-        ran.stdout
+        ran.answer().to_string()
     }
 
     fn cli(&self, want: i32, args: &[&str]) -> String {
@@ -280,16 +296,16 @@ fn test_sdk_commands_json_and_exit_statuses() {
     let f = Fixture::new("cli-sdk");
     f.serve(&[("0.1.0", Status::Active), ("0.2.0", Status::Yanked), ("0.3.0", Status::Revoked)]);
     let out = f.cli(0, &["sdk", "install", "0.1.0"]);
-    assert!(out.starts_with("{\"ok\":true,\"result\":{\"id\":\"0.1.0\",\"sha256\":\"") && out.ends_with("\",\"installed\":true}}\n"), "install: {out}");
+    assert!(out.starts_with("{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.1.0\",\"sha256\":\"") && out.ends_with("\",\"installed\":true}}"), "install: {out}");
     assert!(f.cli(5, &["sdk", "install", "0.2.0"]).contains("\"code\":\"YANKED\""));
     assert!(f.cli(4, &["sdk", "install", "0.3.0"]).contains("\"code\":\"REVOKED\""));
     assert!(f.cli(3, &["sdk", "install", "9.9.9"]).contains("\"code\":\"SDK_MISSING\""));
-    assert_eq!(f.cli(0, &["sdk", "default", "0.1.0"]), "{\"ok\":true,\"result\":{\"id\":\"0.1.0\"}}\n");
+    assert_eq!(f.cli(0, &["sdk", "default", "0.1.0"]), "{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.1.0\"}}");
     let out = f.cli(2, &["sdk", "remove", "0.1.0"]);
     assert!(out.contains("\"code\":\"INVALID_ARGUMENT\"") && out.contains("\"sdk\":\"0.1.0\""), "remove default: {out}");
     let out = f.cli(0, &["--offline", "sdk", "list"]);
     assert!(out.contains("\"default\":true") && !out.contains("available"), "offline list: {out}");
-    assert_eq!(f.cli(0, &["sdk", "remove", "0.4.0"]), "{\"ok\":true,\"result\":{\"id\":\"0.4.0\",\"removed\":false}}\n");
+    assert_eq!(f.cli(0, &["sdk", "remove", "0.4.0"]), "{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.4.0\",\"removed\":false}}");
     // The doctor's host checks fail here (no delegated cgroup), so it exits with 3 and names
     // each failed check.
     let out = f.cli(3, &["doctor"]);
@@ -309,7 +325,7 @@ fn test_init_command() {
     assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"SDK_MISSING\""), "no default SDK");
     f.cli(0, &["sdk", "default", "0.1.0"]);
     let out = f.cli_in(&cwd, 0, &["init", "demo", "--kind", "bin"]);
-    assert_eq!(out, format!("{{\"ok\":true,\"result\":{{\"path\":\"{}\",\"name\":\"demo\",\"sdk\":\"0.1.0\"}}}}\n", cwd.join("demo").display()));
+    assert_eq!(out, format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"name\":\"demo\",\"sdk\":\"0.1.0\"}}}}", cwd.join("demo").display()));
     let out = f.cli_in(&cwd, 0, &["init", "example", "--kind=lib", "--sdk", "0.2.0"]);
     assert!(out.contains("\"sdk\":\"0.2.0\""), "init --sdk: {out}");
     let data = std::fs::read_to_string(cwd.join("example/rack.toml")).unwrap();
@@ -346,7 +362,6 @@ fn test_init_command() {
 fn test_project_commands_reject_invalid_invocations() {
     for args in [
         &["add"][..],
-        &["add", "a@1.0.0", "b@1.0.0"],
         &["remove"],
         &["update"],
         &["deps", "extra"],
@@ -377,7 +392,7 @@ fn test_project_commands_reject_invalid_invocations() {
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
         let ran = invoke(&all);
-        assert!(ran.code == 2 && ran.stdout.starts_with("{\"error\":{\"code\":\"INVALID_ARGUMENT\""), "{args:?}: {} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
+        assert!(ran.code == 2 && ran.answer().starts_with("{\"type\":\"result\",\"ok\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\""), "{args:?}: {} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
     }
 }
 
@@ -551,8 +566,7 @@ fn registry_from_nothing_to_yank(folder: &str, review: ReviewPolicy) {
     f.cli(2, &["registry", "build", "--repo", &repo_s, "--submission", &sub_s, "--out", &refused_s]);
 
     // The checked build's output, as rack registry build writes it, uploaded.
-    let stderr: Out = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let m = f.manager(&stderr).unwrap();
+    let m = f.manager(&Progress::default()).unwrap();
     let state = rack_publish::State::open(&repo).unwrap();
     let inst = m.use_sdk("0.1.0").unwrap();
     let manifest = inst.manifest.clone();
@@ -604,7 +618,7 @@ fn registry_from_nothing_to_yank(folder: &str, review: ReviewPolicy) {
     assert!(!f.cli(0, &["search"]).contains("hexbite"), "a yanked can is listed");
     assert!(f.cli(5, &["info", "hexbite"]).contains("\"code\":\"RESOLUTION\""));
     assert!(f.cli(0, &["--offline", "info", "hexbite", "--version", "1.0.0"]).contains("\"state\":\"yanked\""));
-    let env = |_: Getenv, stderr: &Out, _: bool| f.manager(stderr);
+    let env = |_: Getenv, progress: &Progress| f.manager(progress);
     let ran = invoke_in(&env, f.home.path(), &["--offline", "info", "hexbite", "--version", "1.0.0"]);
     assert_eq!(ran.stdout.contains("review:       not reviewed"), review == ReviewPolicy::Optional, "{}", ran.stdout);
     assert!(ran.code == 0 && ran.stdout.contains("a bug in decode") && ran.stderr.contains("cannot learn of later yanks or revocations"), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
@@ -633,7 +647,7 @@ fn released(f: &Fixture) -> Rack {
 
 /// Runs rack as the fixture's user.
 fn run_as(f: &Fixture, rack: &Rack, args: &[&str]) -> Ran {
-    invoke_as(rack, &|_, stderr, _| f.manager(stderr), f.home.path(), args)
+    invoke_as(rack, &|_, progress| f.manager(progress), f.home.path(), args)
 }
 
 // Once a day, after a command, a released rack starts a check in the background: not in CI, not
@@ -680,12 +694,12 @@ fn test_a_later_command_tells_a_newer_release_once() {
     f.serve(&[("0.1.0", Status::Active)]);
     rack_registrytest::ReleaseLine::new().publish(&f.origin, "999.0.0", rack_registrytest::stand_in("999.0.0"));
     let mut rack = released(&f);
-    let note = format!("rack: rack 999.0.0 is available (this is {VERSION}): run `rack self update` to update\n");
-    let list = ["--json", "sdk", "list"];
+    let note = format!("hint: rack 999.0.0 is available (this is {VERSION}): run `rack self update` to update\n");
+    let list = ["sdk", "list"];
     rack.terminal = true;
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "nothing was found yet");
     let checked = run_as(&f, &rack, &["self", "check", "--background"]);
-    assert!(checked.code == 0 && checked.stdout.contains("rack 999.0.0 is available"), "{} {}", checked.stdout, checked.stderr);
+    assert!(checked.code == 0 && checked.stderr.contains("rack 999.0.0 is available"), "{} {}", checked.stdout, checked.stderr);
 
     rack.terminal = false;
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "a script was told");
@@ -693,9 +707,11 @@ fn test_a_later_command_tells_a_newer_release_once() {
     rack.env.insert("CI", "true".into());
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "told in CI");
     rack.env.remove("CI");
+    assert_eq!(run_as(&f, &rack, &["--json", "sdk", "list"]).stderr, "", "told a program");
+    assert!(!run_as(&f, &rack, &["-q", "sdk", "list"]).stderr.contains("available"), "told one who asked for errors only");
     let told = run_as(&f, &rack, &list);
     assert!(told.stderr.ends_with(&note), "{:?}", told.stderr);
-    assert!(told.stdout.matches('\n').count() == 1 && !told.stdout.contains("999"), "{:?}", told.stdout);
+    assert!(!told.stdout.contains("999"), "{:?}", told.stdout);
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "told twice in one day");
 }
 
@@ -712,7 +728,7 @@ fn test_setup_refuses_a_catalog_with_another_archive_for_the_shipped_sdk() {
     let ran = |code: i32, args: &[&str]| -> serde_json::Value {
         let r = run_as(&f, &rack, &[&["--json"], args].concat());
         assert_eq!(r.code, code, "{args:?}: {} {}", r.stdout, r.stderr);
-        serde_json::from_str(&r.stdout).unwrap()
+        serde_json::from_str(r.answer()).unwrap()
     };
     let installed = || !ran(0, &["sdk", "list"])["result"]["installed"].as_array().unwrap().is_empty();
 
@@ -765,7 +781,7 @@ fn test_setup_update_and_uninstall_commands() {
     let ran = |rack: &Rack, code: i32, args: &[&str]| -> serde_json::Value {
         let r = run_as(&f, rack, &[&["--json"], args].concat());
         assert_eq!(r.code, code, "{args:?}: {} {}", r.stdout, r.stderr);
-        serde_json::from_str(&r.stdout).unwrap()
+        serde_json::from_str(r.answer()).unwrap()
     };
     let done = ran(&rack, 0, &["setup"]);
     assert_eq!(done["result"], serde_json::json!({ "version": VERSION, "program": installed, "manager": null, "pathEdits": done["result"]["pathEdits"], "sdk": "0.1.0" }));
@@ -830,14 +846,14 @@ fn test_can_list() {
     assert!(ran.code == 0 && ran.stdout.contains("the can has no NOTICE, and its repository has") && ran.stdout.contains("no commit yet"), "{} {}", ran.stdout, ran.stderr);
 }
 
-// On a catalog a year old the commands that read it succeed, and say on stderr, once and with --json
-// too, how old it is; stdout stays the result alone.
+// On a catalog a year old the commands that read it succeed, and say once how old it is: on stderr,
+// or with --json in a record of its own.
 #[test]
 fn test_an_old_catalog_warns_and_succeeds() {
     let f = Fixture::new("cli-old-catalog");
     f.serve(&[("0.1.0", Status::Active)]);
-    let year_on = |_: Getenv, stderr: &Out, _: bool| {
-        let mut m = f.manager(stderr)?;
+    let year_on = |_: Getenv, progress: &Progress| {
+        let mut m = f.manager(progress)?;
         m.now = Some(Box::new(|| Time::now().add(365 * 24 * 60 * 60)));
         Ok(m)
     };
@@ -851,8 +867,13 @@ fn test_an_old_catalog_warns_and_succeeds() {
     ] {
         let ran = invoke_in(&year_on, f.home.path(), args);
         assert_eq!(ran.code, 0, "{args:?}: {} {}", ran.stdout, ran.stderr);
-        assert_eq!(ran.stderr.matches("rack: warning: catalog 1 is 365 days old").count(), 1, "{args:?}: {}", ran.stderr);
-        assert!(!ran.stdout.contains("days old"), "{args:?}: {}", ran.stdout);
+        if args[0] == "--json" {
+            assert_eq!(ran.stdout.matches("{\"type\":\"warning\",\"message\":\"catalog 1 is 365 days old").count(), 1, "{args:?}: {}", ran.stdout);
+            assert!(!ran.answer().contains("days old"), "{args:?}: {}", ran.stdout);
+        } else {
+            assert_eq!(ran.stderr.matches("warning: catalog 1 is 365 days old").count(), 1, "{args:?}: {}", ran.stderr);
+            assert!(!ran.stdout.contains("days old"), "{args:?}: {}", ran.stdout);
+        }
     }
     let ran = invoke_in(&year_on, f.home.path(), &["doctor"]);
     let trust = ran.stdout.lines().find(|l| l.starts_with("trust-state")).unwrap_or_else(|| panic!("doctor names no trust state: {}", ran.stdout));

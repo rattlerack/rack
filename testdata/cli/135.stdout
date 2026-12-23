@@ -1,0 +1,1 @@
+{"type":"result","ok":false,"error":{"code":"INVALID_ARGUMENT","details":{},"message":"with --json, progress is records: --progress takes auto or none"}}

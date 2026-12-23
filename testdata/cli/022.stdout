@@ -1,35 +1,12 @@
-Usage: rack [--json] registry COMMAND OPTIONS
+Usage: rack registry yank --repo DIR --name NAME --version V --reason TEXT
 
-The registry maintainer's commands. Each works on the local registry DIR,
-a git repository or a folder of one, and its catalog state in
-release/catalog-state; none uploads, deploys or signs on its own.
+Stop new resolution of a release.
 
-  init --repo DIR --registry-id UUID --origin URL --release-registry URL --source-repo URL --public-key KEY --review required|optional
-      start the catalog state of a new registry (KEY: base64 Ed25519 public key);
-      optional review is only for the registry this rack is built for, when that
-      one's trust root says so
-  validate --repo DIR --submission DIR
-      review a committed submission against the publication policy and ledger
-  build --repo DIR --submission DIR --sdk ID --out DIR
-      review it again, then build it with every proof checked and run its
-      tests with installed SDK ID, writing its archive, proof report, release
-      record and build evidence to OUT for upload
-  publish --repo DIR --build DIR
-      catalogue a checked build after fetching its uploaded archive and proof
-      report and comparing them byte for byte
-  add-sdk --repo DIR --record FILE
-      add an SDK release, after fetching its uploaded archive and checking it
-  snapshot --repo DIR --sequence N --out DIR
-      write the next catalog payload, OUT/payload.json, and the static site,
-      OUT/site, for signing and deployment
-  sign --payload FILE --key FILE [--previous FILE] --out FILE
-      sign a payload offline; --previous is the signed snapshot it follows
-  yank|unyank|revoke --repo DIR --name NAME --version V --reason TEXT
-      stop new resolution of a release, restore it, or block every use of it
-  yank-sdk|unyank-sdk|revoke-sdk --repo DIR --id ID --reason TEXT
-      the same for an SDK
-  owner --repo DIR --name NAME --owner LOGIN --reason TEXT
-      give a can another owner, after the transfer's own review
+Every change is a new event in the ledger; nothing is ever removed or replaced.
 
-A revoked release or SDK never changes again. Every change is a new event in
-the ledger; nothing is ever removed or replaced.
+  --repo DIR     the registry's folder
+  --name NAME    the can
+  --version V    its version
+  --reason TEXT  why, for the ledger
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.

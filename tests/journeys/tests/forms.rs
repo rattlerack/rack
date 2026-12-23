@@ -1,0 +1,290 @@
+//! How rack speaks in each place it can run in: a journey for every row of the table in the command
+//! reference (docs/reference/cli.md, "Where rack runs").
+
+use rack_journeys::{Cmd, Ended, World};
+
+fn world(name: &str) -> World {
+    World::new(env!("CARGO_BIN_EXE_rack-on-a-world"), name)
+}
+
+/// Progress as lines: on stderr, or on the screen where that is the terminal, and nothing drawn.
+#[track_caller]
+fn tells_lines(e: &Ended) {
+    let told = format!("{}\n{}", e.screen.join("\n"), e.stderr);
+    for line in ["[1/3] inputs  started", "[1/3] inputs  done: rack.lock, SDK 0.1.0 and 0 cans checked", "[2/3] build  started", "[2/3] build  done: every proof checked", "[3/3] result  done"] {
+        assert!(told.contains(line), "no {line:?} in\n{told}");
+    }
+    assert!(!e.drawn.contains("\x1b[?25l") && !told.contains("Ctrl-C cancel"), "a view was drawn:\n{told}");
+    assert_eq!(e.code, 0, "{told}");
+}
+
+/// A live view, cleared at the end: only the summary is left.
+#[track_caller]
+fn draws_a_view(e: &Ended, screen: &[&str]) {
+    assert!(e.drawn.contains("Ctrl-C cancel"), "no view was drawn: {:?}", e.drawn);
+    assert!(!e.drawn.contains("[1/3]"), "lines were told beside the view");
+    assert_eq!(e.screen, screen);
+    assert!(e.given_back, "the terminal was not given back");
+    assert_eq!(e.code, 0);
+}
+
+fn build(w: &World) -> Cmd {
+    w.rack("app", &["build"])
+}
+
+#[test]
+fn a_terminal_shows_a_live_view_and_the_path_once() {
+    let w = world("terminal");
+    let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
+    let mut s = build(&w).terminals(true, true, true).size(100, 30).slow(20).start();
+    s.sees("rack build · app · SDK 0.1.0").sees("of 100   Taking the theorem of @rattle//library/core:core");
+    let screen = s.screen();
+    assert!(screen[1].starts_with(" ✓ inputs      rack.lock, SDK 0.1.0 and 0 cans checked"), "{screen:?}");
+    assert!(screen[2].starts_with("›◐ build       ━"), "{screen:?}");
+    assert_eq!(screen[3], " · result");
+    assert!(screen[4].starts_with(" Ctrl-C cancel"), "{screen:?}");
+    let e = s.end();
+    let took = e.screen[1].rsplit(" · ").next().unwrap().to_string();
+    draws_a_view(&e, &[&app, &format!("✓ built app, every proof checked · {took}")]);
+}
+
+#[test]
+fn stdout_in_a_pipe_leaves_the_view_and_names_the_path_in_both() {
+    let w = world("stdout-pipe");
+    let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
+    let e = build(&w).run();
+    assert_eq!(e.stdout, format!("{app}\n"));
+    draws_a_view(&e, &["✓ built app, every proof checked", &format!("  → {app}")]);
+}
+
+#[test]
+fn stderr_in_a_pipe_tells_lines() {
+    let w = world("stderr-pipe");
+    let e = build(&w).terminals(true, true, false).run();
+    tells_lines(&e);
+    assert!(!e.stderr.contains('\x1b'), "a pipe was coloured: {:?}", e.stderr);
+}
+
+#[test]
+fn stdin_in_a_pipe_tells_lines() {
+    let e = build(&world("stdin-pipe")).input("").run();
+    tells_lines(&e);
+    assert!(e.drawn.contains("\x1b[32mdone\x1b[0m"), "stderr is a terminal, which takes colour: {:?}", e.drawn);
+}
+
+#[test]
+fn ci_tells_lines_on_a_terminal_too() {
+    let w = world("ci");
+    tells_lines(&build(&w).env("CI", Some("true")).run());
+    // "CI=false" is no CI.
+    let e = build(&w).env("CI", Some("false")).run();
+    assert!(e.drawn.contains("\x1b[?25l"), "no view: {:?}", e.drawn);
+}
+
+#[test]
+fn a_job_in_the_background_tells_lines_and_is_not_stopped() {
+    let e = build(&world("background")).shell("\"$@\" & wait $!").run();
+    tells_lines(&e);
+}
+
+#[test]
+fn a_terminal_that_moves_no_cursor_tells_lines_without_colour() {
+    let w = world("dumb");
+    for term in [Some("dumb"), None] {
+        let e = build(&w).env("TERM", term).run();
+        tells_lines(&e);
+        assert!(!e.drawn.contains('\x1b'), "TERM {term:?}: {:?}", e.drawn);
+    }
+}
+
+#[test]
+fn colour_is_the_users_to_refuse_and_to_ask_for() {
+    let w = world("colour");
+    for (cmd, coloured) in [
+        (build(&w), true),
+        (build(&w).env("NO_COLOR", Some("1")), false),
+        (w.rack("app", &["build", "--color", "never"]), false),
+        (w.rack("app", &["build", "--color=always"]).env("NO_COLOR", Some("1")), true),
+    ] {
+        let e = cmd.run();
+        // The view is drawn all the same: moving the cursor is no colour.
+        assert!(e.drawn.contains("\x1b[?25l"));
+        assert_eq!(e.drawn.contains("\x1b[32m"), coloured, "{:?}", e.drawn);
+    }
+    let e = w.rack("app", &["--color", "always", "search", "base"]).terminals(false, false, false).run();
+    assert!(e.stdout.contains("\x1b[1mbase\x1b[0m"), "{:?}", e.stdout);
+}
+
+#[test]
+fn a_locale_without_unicode_gets_ascii_marks() {
+    let w = world("ascii");
+    let e = build(&w).env("LANG", Some("C")).run();
+    let app = w.at("app/.rack/out/app");
+    draws_a_view(&e, &["+ built app, every proof checked", &format!("  -> {}", app.display())]);
+    assert!(e.drawn.is_ascii(), "{:?}", e.drawn);
+}
+
+#[test]
+fn no_input_asks_nothing_and_tells_lines() {
+    tells_lines(&world("no-input").rack("app", &["build", "--no-input"]).run());
+}
+
+/// The records of a command run with --json, each one's own line.
+fn records(e: &Ended) -> Vec<serde_json::Value> {
+    assert!(e.stderr.is_empty() && e.screen.is_empty(), "said beside its records: {:?} {:?}", e.stderr, e.screen);
+    e.stdout.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|why| panic!("{l:?}: {why}"))).collect()
+}
+
+#[test]
+fn json_gives_records_and_the_answer_last() {
+    let w = world("json");
+    for terminals in [(false, false, false), (true, false, true)] {
+        let e = w.rack("app", &["--json", "build"]).terminals(terminals.0, terminals.1, terminals.2).slow(15).run();
+        let r = records(&e);
+        assert_eq!(r[0], serde_json::json!({ "type": "step", "step": "inputs", "index": 1, "of": 3, "state": "running" }));
+        let far: Vec<_> = r.iter().filter(|r| r["step"] == "build" && r["unit"] == "actions").collect();
+        assert!(!far.is_empty() && far.len() < 10 && far.iter().all(|r| r["total"] == 100 && r["done"].as_u64().unwrap() <= 100), "{far:?}");
+        assert!(r.iter().any(|r| r["step"] == "build" && r["state"] == "done"));
+        let last = r.last().unwrap();
+        assert!(last["type"] == "result" && last["ok"] == true && last["result"]["target"] == "//:app", "{last}");
+        assert_eq!(r.iter().filter(|r| r["type"] == "result").count(), 1);
+    }
+}
+
+#[test]
+fn json_answers_a_failure_too_and_alone_when_asked() {
+    let w = world("json-fails");
+    let e = w.rack("app", &["--json", "build"]).build("refuted").run();
+    let r = records(&e);
+    let last = r.last().unwrap();
+    assert!(e.code == 6 && last["type"] == "result" && last["ok"] == false, "{last}");
+    assert!(last["error"]["code"] == "PROOF_FAILED" && last["error"]["details"]["failures"][0]["goals"][0]["line"] == 21, "{last}");
+    assert!(r.iter().any(|r| r["step"] == "build" && r["state"] == "failed"));
+    for args in [&["--json", "--progress", "none", "build"][..], &["--json", "-q", "build"]] {
+        assert_eq!(records(&w.rack("app", args).run()).len(), 1, "{args:?}");
+    }
+}
+
+#[test]
+fn progress_says_which_form_whatever_the_place() {
+    let w = world("progress");
+    tells_lines(&w.rack("app", &["build", "--progress", "plain"]).run());
+    let live = w.rack("app", &["build", "--progress", "live"]).env("CI", Some("1")).run();
+    assert!(live.code == 0 && live.drawn.contains("\x1b[?25l"), "{live:?}");
+    let refused = w.rack("app", &["build", "--progress", "live"]).terminals(true, true, false).run();
+    assert!(refused.code == 2 && refused.stderr.contains("--progress live needs stdin and stderr to be a terminal"), "{refused:?}");
+    let none = w.rack("app", &["build", "--progress", "none"]).terminals(false, false, false).run();
+    assert!(none.code == 0 && none.stderr.starts_with("✓ built app") && none.stderr.lines().count() == 2, "{none:?}");
+    let quiet = w.rack("app", &["build", "-q"]).terminals(false, false, false).run();
+    assert!(quiet.code == 0 && quiet.stderr.is_empty() && quiet.stdout.ends_with("/app\n"), "{quiet:?}");
+}
+
+#[test]
+fn verbose_tells_each_action_and_digests() {
+    let w = world("verbose");
+    let e = w.rack("app", &["-v", "build"]).terminals(false, false, false).run();
+    assert!(e.stderr.contains("[2/3] build  1 of 100, Running the object step") && e.stderr.contains("[2/3] build  60 of 100, Checking the theorem of //:app"), "{}", e.stderr);
+    let digest = |args: &[&str]| w.rack("app", args).terminals(false, false, false).run().stdout.split_whitespace().any(|w| w.len() == 64);
+    assert!(digest(&["-v", "info", "base"]) && !digest(&["info", "base"]));
+}
+
+#[test]
+fn a_download_says_how_far_it_is() {
+    let w = world("download");
+    let mut s = w.rack("", &["sdk", "install", "0.2.0"]).env("RACK_WORLD_PACE_MS", Some("120")).start();
+    s.sees("›◐ download").sees(" MB/s · ").sees(" left   SDK 0.2.0");
+    let e = s.end();
+    assert!(e.code == 0 && e.screen[0].starts_with("✓ installed SDK 0.2.0 · "), "{:?}", e.screen);
+    let e = w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run();
+    assert!(e.stderr.contains("[5/5] install  done: SDK 0.2.0 was installed from this archive, and is whole"), "{}", e.stderr);
+}
+
+#[test]
+fn a_failure_shows_what_and_where_and_what_next() {
+    let w = world("failure");
+    let e = build(&w).build("refuted").run();
+    let log = w.at("app/.rack/reports/build.log");
+    assert_eq!(
+        e.screen,
+        [
+            "error: a proof does not check: //:app (RattleTheorem)",
+            "  error: `clamp` has goals that its tactic doesn't prove",
+            "    --> src/main.rt:19:1",
+            "    goal returns, line 21 : ⟦result ≤ 9⟧ where result = args.n",
+            "      -- at `known.args.n` = `10`",
+            "  exitCode: 1",
+            &format!("  log: {}", log.display()),
+        ]
+    );
+    assert!(e.code == 6 && e.given_back && e.stdout.is_empty());
+}
+
+#[test]
+fn a_stdout_that_cannot_be_written_is_an_error() {
+    let w = world("full");
+    for args in [&["search"][..], &["--json", "search"], &["--version"], &["--help"]] {
+        let e = w.rack("app", args).terminals(false, false, false).shell("\"$@\" > /dev/full").run();
+        assert!(e.code == 7 && e.stderr.contains("stdout cannot be written: No space left on device"), "{args:?}: {e:?}");
+    }
+    // A reader that has what it wanted is no error.
+    let e = w.rack("app", &["search"]).terminals(false, false, false).shell("\"$@\" | true; exit ${PIPESTATUS[0]}").run();
+    assert_eq!(e.code, 0, "{e:?}");
+}
+
+/// The steps that a command's own help declares, and those its records report as done.
+fn steps(w: &World, dir: &str, args: &[&str]) -> (Vec<String>, Vec<String>) {
+    let words: Vec<&str> = args.iter().copied().take_while(|a| !a.starts_with('-') && !a.contains(['.', '/'])).collect();
+    let help = records(&w.rack("", &[&["--json", "--help"], &words[..]].concat()).terminals(false, false, false).run());
+    let declared = help[0]["result"]["steps"].as_array().unwrap_or_else(|| panic!("{words:?}: {}", help[0])).iter().map(|s| s.as_str().unwrap().to_string()).collect();
+    let e = w.rack(dir, &[&["--json"], args].concat()).terminals(false, false, false).run();
+    assert_eq!(e.code, 0, "{args:?}: {e:?}");
+    let done = records(&e).iter().filter(|r| r["type"] == "step" && r["state"] == "done").map(|r| r["step"].as_str().unwrap().to_string()).collect();
+    (declared, done)
+}
+
+#[test]
+fn each_long_command_reports_the_steps_it_declares() {
+    let w = world("steps");
+    for (dir, args) in [
+        ("app", &["build"][..]),
+        ("site", &["build", "--all"]),
+        ("app", &["test"]),
+        ("app", &["verify"]),
+        ("frames", &["lock"]),
+        ("app", &["fetch"]),
+        ("", &["sdk", "install", "0.2.0"]),
+        ("", &["sdk", "default", "0.2.0"]),
+        ("app", &["sdk", "use", "0.2.0"]),
+    ] {
+        let (declared, done) = steps(&w, dir, args);
+        assert!(!declared.is_empty() && declared == done, "{args:?} declares {declared:?} and reports {done:?}");
+    }
+}
+
+#[test]
+fn setting_up_and_preparing_a_can_report_their_steps() {
+    let w = world("steps-more");
+    let out = w.at("submission").to_string_lossy().into_owned();
+    let (declared, done) = steps(&w, "", &["setup", "--sdk", "0.2.0"]);
+    assert_eq!(declared, done);
+    assert_eq!(steps(&w, "frames", &["lock"]).1.len(), 5);
+    // Only a member of a workspace is resolved for its can alone.
+    let (mut declared, done) = steps(&w, "frames", &["can", "prepare", "--out", &out]);
+    declared.retain(|s| s != "resolve");
+    assert_eq!(declared, done);
+    let (declared, done) = steps(&w, "site/wire", &["can", "prepare", "--out", &format!("{out}-wire")]);
+    assert_eq!(declared, done);
+}
+
+#[test]
+fn a_command_that_is_over_at_once_gives_its_answer_alone() {
+    let w = world("brief");
+    for args in [&["search"][..], &["info", "base"], &["sdk", "list"], &["add", "base@1.0.0"], &["remove", "base"], &["deps"]] {
+        if args != ["deps"] {
+            assert!(steps(&w, "app", args).0.is_empty(), "{args:?}");
+        }
+        let run = |args: &[&str]| w.rack("app", args).terminals(false, false, false).run();
+        assert_eq!(records(&run(&[&["--json"], args].concat())).len(), 1, "{args:?}");
+        assert!(!run(args).stderr.contains("started"), "{args:?}");
+    }
+}

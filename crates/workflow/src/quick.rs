@@ -9,7 +9,7 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
-use rack_bazel::{GIVEN_PATH, Sandbox, Spec, Tree, build_tree, read_links};
+use rack_bazel::{Confine, GIVEN_PATH, Spec, Tree, build_tree, read_links};
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, CheckFacts, MODULE_FILE, PartAction, decide_check, decide_part, member_path};
 use rack_sdk::Inventory;
@@ -189,7 +189,7 @@ struct Prepared {
 }
 
 /// Has Bazel build what a project's trial reads, and exports it to `out`.
-fn prepare(cancel: &Cancel, s: &Sandbox, st: &Staged, input: &Path, out: &Path) -> Result<Prepared> {
+fn prepare(cancel: &Cancel, s: &dyn Confine, st: &Staged, input: &Path, out: &Path) -> Result<Prepared> {
     let (name, own) = (&st.targets[0], own_folder(st));
     let target = format!("{name}.tests.dev");
     let tree = format!("{}/{target}.runfiles", st.built(name));
@@ -250,19 +250,19 @@ impl<'a> Quick<'a> {
 
     /// Makes what is missing or cannot be used, saying so, and holds the shared part: until the lock
     /// returned is dropped, no other check replaces it and no prune removes it.
-    pub fn prepare(&self, cancel: &Cancel, s: &Sandbox, prepared: &Path, wait: std::time::Duration) -> Result<rack_project::Lock> {
+    pub fn prepare(&self, cancel: &Cancel, s: &dyn Confine, prepared: &Path, wait: rack_project::Wait) -> Result<rack_project::Lock> {
         rack_project::ensure_private_dir(prepared)?;
         let name = self.shared.dir.file_name().unwrap_or_default().to_string_lossy();
         let at = prepared.join(format!("{name}.lock"));
-        let wait = Some(if wait.is_zero() { rack_project::DEFAULT_PROJECT_WAIT } else { wait });
+        let wait = wait.or(rack_project::DEFAULT_PROJECT_WAIT);
         loop {
-            let held = rack_project::acquire_shared(&at, wait)?;
+            let held = rack_project::acquire_shared_telling(&at, wait)?;
             if decide_part(self.shared.look()) == PartAction::Use {
                 self.make(cancel, s)?;
                 return Ok(held);
             }
             held.release()?;
-            let alone = rack_project::acquire(&at, wait)?;
+            let alone = rack_project::acquire_telling(&at, wait)?;
             // Another check may have made it meanwhile.
             let action = decide_part(self.shared.look());
             if action != PartAction::Use {
@@ -280,7 +280,7 @@ impl<'a> Quick<'a> {
     }
 
     /// Makes the project's own parts where they are missing or cannot be used.
-    fn make(&self, cancel: &Cancel, s: &Sandbox) -> Result<()> {
+    fn make(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let plan = decide_check(self.facts());
         if plan.project != PartAction::Use {
             (self.check_sdk)()?;
@@ -295,7 +295,7 @@ impl<'a> Quick<'a> {
 
     /// The part every project shares is made from a crate of rack's own, in a sandbox that holds no
     /// project's files.
-    fn make_shared(&self, cancel: &Cancel, s: &Sandbox) -> Result<()> {
+    fn make_shared(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.shared.workshop()?;
         let result = (|| {
             let seed = rack_project::init(&temp, "seed", "lib", &self.st.sdk)?.path;
@@ -310,7 +310,7 @@ impl<'a> Quick<'a> {
     }
 
     /// The project's own part: its cans' folders, and its scripts.
-    fn make_project(&self, cancel: &Cancel, s: &Sandbox) -> Result<()> {
+    fn make_project(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.project.workshop()?;
         let result = (|| {
             let input = self.st.stage()?;
@@ -373,7 +373,7 @@ impl<'a> Quick<'a> {
 
     /// Runs the trial, of the functions whose names start with `only` or of all. Every part but the
     /// cache is ready.
-    pub fn trial(&self, cancel: &Cancel, s: &Sandbox, only: Option<&str>) -> Result<Trial> {
+    pub fn trial(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>) -> Result<Trial> {
         self.st.validate()?;
         let temp = self.cache.workshop()?;
         let result = self.trial_in(cancel, s, only, &temp);
@@ -381,7 +381,7 @@ impl<'a> Quick<'a> {
         result
     }
 
-    fn trial_in(&self, cancel: &Cancel, s: &Sandbox, only: Option<&str>, temp: &Path) -> Result<Trial> {
+    fn trial_in(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path) -> Result<Trial> {
         let (input, sdk) = (temp.join("input"), temp.join("sdk"));
         let main = input.join(MAIN);
         for dir in [&main, &sdk] {

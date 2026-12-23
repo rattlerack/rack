@@ -8,9 +8,12 @@ use rack_failure::{Code, Error, Result};
 use rack_release::{Installation, Setting, Version};
 use rack_schema::Time;
 use rack_sdk::Dirs;
+use rack_terminal::{Choice, Paint};
 
 use crate::json::J;
-use crate::{Context, Getenv, Invocation, SELF_USAGE, SETUP_USAGE, ShippedSdk, VERSION, split_command};
+use crate::line::{Global, Line};
+use crate::speak::{Answer, Session, Styles};
+use crate::{Context, Getenv, ShippedSdk, VERSION};
 
 pub use rack_release::Source as ReleaseSource;
 
@@ -19,7 +22,7 @@ const CHECK_VARIABLE: &str = "RACK_SELF_UPDATE_CHECK";
 /// The variables any of which says that rack runs in CI.
 const CI_VARIABLES: [&str; 7] = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION"];
 
-fn in_ci(getenv: Getenv) -> bool {
+pub(crate) fn in_ci(getenv: Getenv) -> bool {
     CI_VARIABLES.iter().any(|k| getenv(k).is_some_and(|v| !v.is_empty() && v != "false" && v != "0"))
 }
 
@@ -46,17 +49,19 @@ pub(crate) fn installation(ctx: &Context) -> Result<Installation> {
 
 /// After a command: tells a newer release an earlier check found, and starts a check when one is
 /// due. The command's own result stands whatever goes wrong here, and `rack self check` says it.
-pub(crate) fn after_command(ctx: &Context, inv: &Invocation, off: bool) {
+pub(crate) fn after_command(ctx: &Context, line: &Line, global: &Global, styles: Styles, off: bool) {
     let Some(source) = &ctx.releases else { return };
-    let looks = !inv.offline && !ctx.cancel.is_cancelled() && !matches!(inv.words[0].as_str(), "run" | "setup" | "self");
+    let looks = !global.offline && !ctx.cancel.is_cancelled() && !matches!(line.command.name.split(' ').next(), Some("run" | "setup" | "self"));
     let setting = Setting { released: true, ci: in_ci(ctx.getenv), off, looks };
     let Ok(rack) = installation(ctx) else { return };
     let (state, now) = (rack.dirs.update_state(), Time::now());
-    if ctx.terminal
+    if ctx.attached.stderr
+        && !global.asked.json
+        && !global.asked.quiet
         && let Ok(update) = rack.update_command()
         && let Some(newest) = rack_release::note(&state, &source.line, setting, current(), now)
     {
-        ctx.err(&format!("rack: {}\n", available(newest, &update)));
+        ctx.err(&format!("{} {}\n", styles.err.paint(Paint::Active, "hint:"), available(newest, &update)));
     }
     if rack_release::start_check(&state, &source.line, setting, now) {
         let _ = (ctx.background)(&rack.dirs.update_log());
@@ -92,32 +97,16 @@ fn paths(files: &[PathBuf]) -> Vec<String> {
     files.iter().map(|f| f.display().to_string()).collect()
 }
 
-pub(crate) fn setup_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let parsed = split_command(&inv.words[1..], &["--sdk"], &["--no-modify-path"]).and_then(|cl| {
-        if inv.offline {
-            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with setup"));
+pub(crate) fn setup_command(s: &Session) -> Result<Answer> {
+    let sdk = match s.line.one("sdk") {
+        None => SetupSdk::Shipped(s.ctx.sdk),
+        Some("none") => SetupSdk::None,
+        Some(id) => {
+            rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--sdk {id:?} is neither an SDK id nor none")))?;
+            SetupSdk::Named(id.into())
         }
-        if !cl.args.is_empty() {
-            return Err(Error::new(Code::InvalidArgument, "setup takes options only"));
-        }
-        let sdk = match cl.values.get("--sdk").map(String::as_str) {
-            None => SetupSdk::Shipped(ctx.sdk),
-            Some("none") => SetupSdk::None,
-            Some(id) => {
-                rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--sdk {id:?} is neither an SDK id nor none")))?;
-                SetupSdk::Named(id.into())
-            }
-        };
-        Ok((sdk, !cl.set.contains("--no-modify-path")))
-    });
-    let (sdk, modify_path) = match parsed {
-        Ok(p) => p,
-        Err(e) => return ctx.fail(inv.json, &e, SETUP_USAGE),
     };
-    match set_up(ctx, inv.json, &sdk, modify_path) {
-        Ok((result, text)) => ctx.succeed(inv.json, result, &text),
-        Err(e) => ctx.fail(inv.json, &e, ""),
-    }
+    set_up(s, &sdk, !s.line.on("no-modify-path"))
 }
 
 /// The SDK rack setup installs.
@@ -129,7 +118,8 @@ enum SetupSdk<'a> {
     None,
 }
 
-fn set_up(ctx: &Context, json: bool, sdk: &SetupSdk, modify_path: bool) -> Result<(J, String)> {
+fn set_up(s: &Session, sdk: &SetupSdk, modify_path: bool) -> Result<Answer> {
+    let ctx = s.ctx;
     let rack = installation(ctx)?;
     let id = match sdk {
         SetupSdk::Shipped(s) => Some(s.id),
@@ -137,21 +127,24 @@ fn set_up(ctx: &Context, json: bool, sdk: &SetupSdk, modify_path: bool) -> Resul
         SetupSdk::None => None,
     };
     // A rack that can reach no registry says so before it changes anything.
-    let manager = id.map(|id| ctx.manager(json).map(|m| (m, id))).transpose()?;
+    let manager = id.map(|id| s.manager().map(|m| (m, id))).transpose()?;
+    let step = s.progress.begin("program");
     let done = rack.setup(VERSION, modify_path, Time::now())?;
     let program = done.program.display().to_string();
-    let mut text = match &done.package {
-        Some(p) => format!("rack {VERSION} is set up: {program} links to the rack {} installed, which `{}` keeps current\n", p.manager, p.update),
-        None => format!("rack {VERSION} is installed at {program}\n"),
+    step.done(&program);
+    let did = match &done.package {
+        Some(p) => format!("rack {VERSION} is set up: it links to the rack {} installed, which `{}` keeps current", p.manager, p.update),
+        None => format!("rack {VERSION} is installed"),
     };
+    let mut more = vec![];
     if !done.path_edits.is_empty() {
-        text.push_str(&format!("put {} first on PATH, in {}\n", rack.dirs.bin().display(), paths(&done.path_edits).join(", ")));
+        more.push(format!("{} is first on PATH, in {}", rack.dirs.bin().display(), paths(&done.path_edits).join(", ")));
     }
     if let Some((m, id)) = &manager {
         let store = m.store()?;
         match (sdk, store.lookup(id)) {
-            (SetupSdk::Shipped(s), installed) if installed != Some(s.sha256) => {
-                m.install_shipped(ctx.cancel, id, s.sha256)?;
+            (SetupSdk::Shipped(sdk), installed) if installed != Some(sdk.sha256) => {
+                m.install_shipped(ctx.cancel, id, sdk.sha256)?;
             }
             (SetupSdk::Named(_), None) => {
                 m.install(ctx.cancel, id)?;
@@ -161,11 +154,11 @@ fn set_up(ctx: &Context, json: bool, sdk: &SetupSdk, modify_path: bool) -> Resul
         if m.default_sdk()?.is_none() {
             m.set_default(ctx.cancel, id)?;
         }
-        text.push_str(&format!("SDK {id} is installed, and new projects use SDK {}\n", m.default_sdk()?.unwrap_or_default()));
+        more.push(format!("SDK {id} is installed, and new projects use SDK {}", m.default_sdk()?.unwrap_or_default()));
     }
     if !done.path_edits.is_empty() {
         let line = |f: &str| rack.source_line(&rack.dirs.data.join(f));
-        text.push_str(&format!("open a new shell, or run: {}  (fish: {})\n", line("env"), line("env.fish")));
+        more.push(format!("open a new shell, or run: {}  (fish: {})", line("env"), line("env.fish")));
     }
     let result = J::obj([
         ("version", J::str(VERSION)),
@@ -174,38 +167,14 @@ fn set_up(ctx: &Context, json: bool, sdk: &SetupSdk, modify_path: bool) -> Resul
         ("pathEdits", J::strs(&paths(&done.path_edits))),
         ("sdk", J::opt(&id.map(str::to_string))),
     ]);
-    Ok((result, text))
+    Ok(more.into_iter().fold(Answer::did(result, did).made(vec![program]), Answer::more))
 }
 
-pub(crate) fn self_command(ctx: &Context, inv: &Invocation) -> i32 {
-    let usage = |message: String| ctx.fail(inv.json, &Error::new(Code::InvalidArgument, message), SELF_USAGE);
-    let Some(sub) = inv.words.get(1).map(String::as_str) else {
-        return usage("self needs a subcommand".into());
-    };
-    let flags: &[&str] = match sub {
-        "check" => &["--background"],
-        "update" => &[],
-        "uninstall" => &["--yes"],
-        _ => return usage(format!("unknown self subcommand {}", rack_publish::go_quote(sub))),
-    };
-    let line = match split_command(&inv.words[2..], &[], flags) {
-        Ok(l) => l,
-        Err(e) => return ctx.fail(inv.json, &e, SELF_USAGE),
-    };
-    if !line.args.is_empty() {
-        return usage(format!("self {sub} takes no arguments"));
-    }
-    if inv.offline {
-        return usage(format!("--offline is not allowed with self {sub}"));
-    }
-    let done = match sub {
-        "check" => self_check(ctx),
-        "update" => self_update(ctx),
-        _ => self_uninstall(ctx, line.set.contains("--yes")),
-    };
-    match done {
-        Ok((result, text)) => ctx.succeed(inv.json, result, &text),
-        Err(e) => ctx.fail(inv.json, &e, ""),
+pub(crate) fn self_command(s: &Session, sub: &str) -> Result<Answer> {
+    match sub {
+        "check" => self_check(s.ctx),
+        "update" => self_update(s.ctx),
+        _ => self_uninstall(s),
     }
 }
 
@@ -214,7 +183,7 @@ fn source<'a>(ctx: &'a Context) -> Result<&'a ReleaseSource> {
     ctx.releases.as_ref().ok_or_else(|| Error::new(Code::InvalidArgument, "this rack was built from source, so it has no release line: build the newer source, or install a release"))
 }
 
-fn self_check(ctx: &Context) -> Result<(J, String)> {
+fn self_check(ctx: &Context) -> Result<Answer> {
     let source = source(ctx)?;
     let rack = installation(ctx)?;
     let update = rack.update_command()?;
@@ -230,26 +199,32 @@ fn self_check(ctx: &Context) -> Result<(J, String)> {
         ("newest", J::opt(&newest.map(|v| v.to_string()))),
         ("update", J::opt(&newer.map(|_| update))),
     ]);
-    Ok((result, format!("{text}\n")))
+    Ok(Answer::did(result, text))
 }
 
-fn self_update(ctx: &Context) -> Result<(J, String)> {
+fn self_update(ctx: &Context) -> Result<Answer> {
     let source = source(ctx)?;
     let done = installation(ctx)?.update(source, current(), ctx.cancel, Time::now())?;
-    let text = if done.from == done.to { format!("rack {} is the newest on the {} channel\n", done.to, source.line.channel) } else { format!("rack {} is installed (it was {})\n", done.to, done.from) };
-    Ok((J::obj([("from", J::str(done.from.to_string())), ("to", J::str(done.to.to_string()))]), text))
+    let text = if done.from == done.to { format!("rack {} is the newest on the {} channel", done.to, source.line.channel) } else { format!("rack {} is installed (it was {})", done.to, done.from) };
+    Ok(Answer::did(J::obj([("from", J::str(done.from.to_string())), ("to", J::str(done.to.to_string()))]), text))
 }
 
-fn self_uninstall(ctx: &Context, yes: bool) -> Result<(J, String)> {
-    let rack = installation(ctx)?;
-    if !yes {
+fn self_uninstall(s: &Session) -> Result<Answer> {
+    let rack = installation(s.ctx)?;
+    if !s.line.on("yes") {
         let d = &rack.dirs;
-        return Err(Error::new(
-            Code::InvalidArgument,
-            format!("`rack self uninstall --yes` removes {}, {} and {} with everything in them (rack, its SDKs, cache and settings), and the lines rack setup added to your shell's startup files", d.data.display(), d.cache.display(), d.config.display()),
-        ));
+        let all = format!("{}, {} and {} with everything in them (rack, its SDKs, cache and settings), and the lines rack setup added to your shell's startup files", d.data.display(), d.cache.display(), d.config.display());
+        if s.asks() {
+            s.progress.note(format!("this removes {all}"));
+        }
+        let keep = Choice { value: "keep".into(), what: "remove nothing".into() };
+        match s.confirm("what to do", keep, Choice { value: "remove".into(), what: "remove all of it".into() })? {
+            Some(true) => s.answered("yes", ""),
+            Some(false) => return Err(Error::new(Code::Cancelled, "nothing is removed")),
+            None => return Err(Error::new(Code::InvalidArgument, format!("`rack self uninstall --yes` removes {all}")).hint("give --yes to remove it")),
+        }
     }
     let removed = rack.uninstall()?;
-    let text = if removed.is_empty() { "rack keeps nothing here\n".into() } else { removed.iter().map(|r| format!("removed {r}\n")).collect() };
-    Ok((J::obj([("removed", J::strs(&removed))]), text))
+    let did = if removed.is_empty() { "rack keeps nothing here" } else { "removed rack and what it kept" };
+    Ok(removed.iter().fold(Answer::did(J::obj([("removed", J::strs(&removed))]), did), |a, r| a.more(r.clone())))
 }

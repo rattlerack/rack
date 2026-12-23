@@ -1,1 +1,1 @@
-{"error":{"code":"INVALID_ARGUMENT","details":{},"message":"unknown flag \"--force\""},"ok":false}
+{"type":"result","ok":false,"error":{"code":"INVALID_ARGUMENT","details":{},"message":"unknown flag \"--force\""}}

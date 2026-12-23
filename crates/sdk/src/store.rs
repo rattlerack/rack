@@ -3,13 +3,13 @@
 //! transaction lock.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 use rack_project::{Lock, TEMP_PREFIX};
 use rack_schema::names::SdkNames;
@@ -25,9 +25,6 @@ use crate::smoke::smoke;
 /// How long an operation waits by default for another's lock.
 pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(30 * 60);
 
-/// Receives one line per step of a long operation.
-pub type Progress = Arc<Mutex<dyn Write + Send>>;
-
 /// One user's SDK store.
 pub struct Manager {
     pub dirs: Dirs,
@@ -41,7 +38,8 @@ pub struct Manager {
     pub now: Option<Box<dyn Fn() -> Time + Send + Sync>>,
     /// Bounds how long an operation waits for another's lock; zero means [`DEFAULT_LOCK_WAIT`].
     pub lock_wait: Duration,
-    pub progress: Option<Progress>,
+    /// Where its operations report what they do.
+    pub progress: Progress,
     /// Whether this run has told its user that the catalog is old, which it does once.
     pub told_old: AtomicBool,
 }
@@ -101,6 +99,7 @@ pub struct Installed {
     pub dir: PathBuf,
     pub manifest: SdkManifest,
     pub record: Install,
+    progress: Progress,
     lock: Lock,
 }
 
@@ -118,7 +117,7 @@ impl Installed {
 
     /// Checks every file of the SDK, as [`Manager::use_sdk`] does.
     pub fn verify(&self) -> Result<()> {
-        verify_tree(&self.inventory()?, &self.dir).map_err(|e| broken(&self.id, e))
+        verify_tree(&self.inventory()?, &self.dir, &self.progress).map_err(|e| broken(&self.id, e))
     }
 
     /// Lets the SDK be removed again.
@@ -192,12 +191,6 @@ impl Manager {
         if self.lock_wait.is_zero() { DEFAULT_LOCK_WAIT } else { self.lock_wait }
     }
 
-    fn say(&self, line: String) {
-        if let Some(p) = &self.progress {
-            let _ = writeln!(p.lock().expect("the progress sink's lock is never poisoned"), "rack: {line}");
-        }
-    }
-
     pub(crate) fn trust_store(&self) -> rack_trust::Store {
         let mut s = rack_trust::Store::new(self.root.clone(), self.dirs.cache.clone());
         if !self.lock_wait.is_zero() {
@@ -208,7 +201,7 @@ impl Manager {
 
     /// The user's content-addressed archive cache (section 7.6).
     pub fn cache(&self) -> Cas {
-        Cas { dir: self.dirs.cas(), cap: 0, lock_wait: self.lock_wait }
+        Cas { dir: self.dirs.cas(), cap: 0, lock_wait: self.lock_wait, telling: None }
     }
 
     /// The catalog an operation decides by: online, the latest one, fetched from the registry and
@@ -219,7 +212,7 @@ impl Manager {
         if let Some(warning) = cat.age_warning(self.now())
             && !self.told_old.swap(true, Ordering::Relaxed)
         {
-            self.say(format!("warning: {warning}"));
+            self.progress.warning(warning);
         }
         Ok(cat)
     }
@@ -227,9 +220,12 @@ impl Manager {
     fn latest_catalog(&self, cancel: &Cancel) -> Result<Catalog> {
         self.root.validate().map_err(|e| Error::wrap(Code::Signature, io::Error::other(e), "this rack's registry trust root is invalid"))?;
         let url = format!("{}/catalog/latest.json", self.root.origin.trim_end_matches('/'));
-        self.say(format!("refreshing the catalog from {url}"));
+        let step = self.progress.begin("catalog");
+        self.progress.working_on(format!("refreshing it from {url}"));
         let envelope = rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64)?;
-        self.trust_store().accept(&envelope, self.now())
+        let cat = self.trust_store().accept(&envelope, self.now())?;
+        step.done(format!("number {}, issued {}", cat.parsed.sequence, rack_schema::format_time(cat.parsed.issued_at)));
+        Ok(cat)
     }
 
     /// The signed catalog snapshot of sequence `seq` whose payload has the digest
@@ -243,16 +239,21 @@ impl Manager {
             other => return other,
         }
         let url = format!("{}/catalog/snapshots/{seq}.json", self.root.origin.trim_end_matches('/'));
-        self.say(format!("fetching catalog snapshot {seq} from {url}"));
+        self.progress.working_on(format!("fetching catalog {seq} from {url}"));
         let envelope = rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64)?;
         store.record_snapshot(&envelope, seq, payload_sha256)
     }
 
-    fn lock_store(&self) -> Result<Lock> {
+    /// How this manager's operations wait for others, until `cancel` is cancelled.
+    fn telling<'a>(&'a self, stop: &'a dyn Fn() -> bool) -> rack_project::Wait<'a> {
+        rack_project::Wait { limit: self.wait(), progress: &self.progress, stop }
+    }
+
+    fn lock_store(&self, cancel: &Cancel) -> Result<Lock> {
         for dir in [self.dirs.data.clone(), self.dirs.locks(), self.dirs.sdks(), self.dirs.installs()] {
             rack_project::ensure_private_dir(&dir)?;
         }
-        let l = rack_project::acquire(&self.dirs.store_lock(), Some(self.wait()))?;
+        let l = rack_project::acquire_telling(&self.dirs.store_lock(), self.telling(&|| cancel.is_cancelled()))?;
         // What an interrupted install or removal left is never installed state.
         rack_project::clean_temp(&self.dirs.sdks())?;
         rack_project::clean_temp(&self.dirs.installs())?;
@@ -355,7 +356,7 @@ impl Manager {
     fn install_from(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<InstallResult> {
         rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not an SDK id")))?;
         self.host.check_cpu()?;
-        let _lock = self.lock_store()?;
+        let _lock = self.lock_store(cancel)?;
         let cat = self.catalog(cancel, false)?;
         cat.use_sdk(id, Use::Fresh)?;
         let record = cat.parsed.sdks.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed SDK").clone();
@@ -374,8 +375,9 @@ impl Manager {
         let s = self.store()?;
         match decide_install(&s, id, &record.archive.sha256) {
             InstallVerdict::Revalidate => {
-                self.say(format!("SDK {id} is installed from this archive; checking it again"));
+                let step = self.progress.begin("install");
                 self.verify_installed(id)?;
+                step.done(format!("SDK {id} was installed from this archive, and is whole"));
                 return Ok(InstallResult { id: id.into(), sha256: record.archive.sha256, installed: true });
             }
             InstallVerdict::Mismatch => {
@@ -392,13 +394,25 @@ impl Manager {
         remove_tree(&self.dirs.sdk(id))?;
 
         let size = record.archive.size_bytes as u64;
-        self.say(format!("fetching SDK {id} ({} bytes) from {}", record.archive.size_bytes, record.archive.url));
-        self.cache().fetch(cancel, &self.archive_policy, &record.archive.url, &record.archive.sha256, size)?;
+        let step = self.progress.begin("download");
+        self.cache().telling(&self.progress, format!("SDK {id}")).fetch(cancel, &self.archive_policy, &record.archive.url, &record.archive.sha256, size)?;
         let f = self.cache().open(&record.archive.sha256, size)?;
-        self.say(format!("extracting and checking SDK {id}"));
+        step.done("");
+        let step = self.progress.begin("unpack");
         let stage = self.dirs.sdks().join(format!("{TEMP_PREFIX}{id}"));
-        let files = rack_transport::extract(f, &stage, rack_transport::SDK_LIMITS, &format!("{}{id}", rack_schema::SDK_ARCHIVE_TOP_PREFIX))?;
-        let placed = self.check_stage(cancel, &stage, &record, &files).and_then(|()| make_read_only(&stage)).and_then(|()| {
+        let files = rack_transport::extract(self.progress.reading(f, size, format!("SDK {id}")), &stage, rack_transport::SDK_LIMITS, &format!("{}{id}", rack_schema::SDK_ARCHIVE_TOP_PREFIX))?;
+        let checked = self.check_stage(&stage, &record, &files);
+        if checked.is_ok() {
+            step.done(format!("{} files, each as the archive lists it", files.len()));
+        }
+        let mut placing = None;
+        let placed = checked.and_then(|manifest| {
+            let step = self.progress.begin("try tools");
+            smoke(cancel, &stage, &manifest)?;
+            step.done("Bazel, the compiler and AnTT run");
+            placing = Some(self.progress.begin("install"));
+            make_read_only(&stage)
+        }).and_then(|()| {
             fs::rename(&stage, self.dirs.sdk(id)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot install SDK {id}")))
         });
         if let Err(e) = placed {
@@ -417,25 +431,27 @@ impl Manager {
         };
         let data = rack_schema::canonical(&rec.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the install record"))?;
         rack_project::write_file_atomic(&self.dirs.record(id), &data, 0o600)?;
-        self.say(format!("installed SDK {id} at {}", self.dirs.sdk(id).display()));
+        if let Some(step) = placing {
+            step.done(self.dirs.sdk(id).display().to_string());
+        }
         Ok(InstallResult { id: id.into(), sha256: record.archive.sha256, installed: true })
     }
 
     /// Checks an extracted SDK before it is installed: its sdk.json names the catalog's SDK, its
-    /// files are exactly files.sha256's, and its tools pass the smoke check.
-    fn check_stage(&self, cancel: &Cancel, stage: &Path, record: &SdkRecord, files: &[rack_transport::File]) -> Result<()> {
+    /// files are exactly files.sha256's.
+    fn check_stage(&self, stage: &Path, record: &SdkRecord, files: &[rack_transport::File]) -> Result<SdkManifest> {
         let (manifest, inv) = read_sdk(stage)?;
         manifest.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the SDK archive's sdk.json does not name the catalog's SDK {}", record.id)))?;
         check_extracted(&inv, files)?;
         check_manifest(&manifest, &inv)?;
-        smoke(cancel, stage, &manifest)
+        Ok(manifest)
     }
 
     /// Checks an installed SDK in full: its record, its sdk.json against the record's id and
     /// target, and every file against files.sha256.
     fn verify_installed(&self, id: &str) -> Result<SdkManifest> {
         let (manifest, inv) = self.read_installed(id)?;
-        verify_tree(&inv, &self.dirs.sdk(id)).map_err(|e| broken(id, e))?;
+        verify_tree(&inv, &self.dirs.sdk(id), &self.progress).map_err(|e| broken(id, e))?;
         Ok(manifest)
     }
 
@@ -471,14 +487,14 @@ impl Manager {
         let lock = rack_project::acquire_shared(&self.dirs.use_lock(id), Some(self.wait()))?;
         let manifest = check(id)?;
         let record = self.read_record(id)?.ok_or_else(|| Error::new(Code::SdkMissing, format!("SDK {id} is not installed: run `rack sdk install {id}`")).with("sdk", id))?;
-        Ok(Installed { id: id.into(), dir: self.dirs.sdk(id), manifest, record, lock })
+        Ok(Installed { id: id.into(), dir: self.dirs.sdk(id), manifest, record, progress: self.progress.clone(), lock })
     }
 
     /// Makes an installed SDK the default for new projects, when the latest catalog allows its
     /// new use (active, neither yanked nor revoked). It changes no project's pin.
     pub fn set_default(&self, cancel: &Cancel, id: &str) -> Result<DefaultResult> {
         rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not an SDK id")))?;
-        let _lock = self.lock_store()?;
+        let _lock = self.lock_store(cancel)?;
         let s = self.store()?;
         if s.lookup(id).is_none() {
             return Err(Error::new(Code::SdkMissing, format!("SDK {id} is not installed: run `rack sdk install {id}` first")).with("sdk", id));
@@ -490,7 +506,9 @@ impl Manager {
             DefaultVerdict::RefuseCatalog => return Err(use_result.expect_err("the catalog refused the SDK")),
             DefaultVerdict::Proceed => {}
         }
+        let step = self.progress.begin("check");
         self.verify_installed(id)?;
+        step.done(format!("SDK {id} is whole"));
         rack_project::ensure_private_dir(&self.dirs.config)?;
         let data = rack_schema::canonical(&Config { default_sdk: Some(id.into()) }.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the configuration"))?;
         rack_project::write_file_atomic(&self.dirs.config_file(), &data, 0o600)?;
@@ -499,9 +517,9 @@ impl Manager {
 
     /// Removes an installed SDK that is not the default and that no operation uses. Removing an
     /// SDK that is not installed does nothing. It never touches a project.
-    pub fn remove(&self, id: &str) -> Result<RemoveResult> {
+    pub fn remove(&self, cancel: &Cancel, id: &str) -> Result<RemoveResult> {
         rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not an SDK id")))?;
-        let _lock = self.lock_store()?;
+        let _lock = self.lock_store(cancel)?;
         let s = self.store()?;
         match decide_remove(&s, id) {
             RemoveVerdict::Absent => {

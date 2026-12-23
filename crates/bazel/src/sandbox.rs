@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rack_failure::{Code, Error, Result};
-use rack_transport::Cancel;
+use rack_transport::{Cancel, Running};
 use serde::{Deserialize, Serialize};
 
 use crate::cgroup::{Cgroups, Op, delegated};
@@ -119,6 +119,66 @@ impl Sandbox {
         let self_exe = std::env::current_exe().map_err(|e| Error::wrap(Code::Internal, e, "cannot find rack's own executable"))?;
         let cgroups = delegated()?;
         Ok(Sandbox { bwrap, self_exe, cgroups })
+    }
+}
+
+/// What confines a command: [`Sandbox`], or, in rack's own tests, what stands in for it.
+pub trait Confine: Send + Sync {
+    /// Runs `spec`'s command confined and returns how it ended. An error means that the confinement
+    /// itself could not be made or cleaned up, never that the command failed.
+    fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult>;
+}
+
+impl Confine for Sandbox {
+    fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
+        self.run_as(cancel, spec, false)
+    }
+}
+
+/// A sandbox under way, as signals of the terminal reach it.
+struct Under {
+    /// The operation's cgroup.
+    dir: PathBuf,
+    /// bubblewrap, which ends the sandbox when it ends.
+    bwrap: libc::pid_t,
+    /// Whether its command is the user's own program, and has started.
+    program: bool,
+    started: Arc<AtomicBool>,
+    /// Since when it is frozen, and how long it was before that.
+    frozen: Mutex<(Option<Instant>, Duration)>,
+}
+
+impl Under {
+    fn frozen(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Duration)> {
+        self.frozen.lock().expect("a freeze never panics")
+    }
+}
+
+impl Running for Under {
+    /// A terminal interrupts every process of the job in its foreground, and the program's are not
+    /// of rack's job: rack passes it on to each. The init and bubblewrap's own ignore it.
+    fn interrupt(&self) -> bool {
+        if !self.program || !self.started.load(Ordering::SeqCst) {
+            return false;
+        }
+        let procs = fs::read_to_string(self.dir.join("cgroup.procs")).unwrap_or_default();
+        for pid in procs.lines().filter_map(|l| l.parse::<libc::pid_t>().ok()).filter(|p| *p > 0 && *p != self.bwrap) {
+            // SAFETY: sending a signal has no memory effects here; the process is of this sandbox's cgroup.
+            unsafe { libc::kill(pid, libc::SIGINT) };
+        }
+        true
+    }
+
+    fn freeze(&self, frozen: bool) {
+        let mut f = self.frozen();
+        if frozen != f.0.is_some() {
+            if let Some(since) = f.0.take() {
+                f.1 += since.elapsed();
+            } else {
+                f.0 = Some(Instant::now());
+            }
+            let _ = fs::write(self.dir.join("cgroup.freeze"), if frozen { "1" } else { "0" });
+        }
     }
 }
 
@@ -367,12 +427,6 @@ impl Sandbox {
         Ok(a)
     }
 
-    /// Runs `spec`'s command in the sandbox and returns how it ended. An error means the sandbox
-    /// itself could not be made or cleaned up, never that the command failed.
-    pub fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
-        self.run_as(cancel, spec, false)
-    }
-
     pub(crate) fn run_as(&self, cancel: &Cancel, spec: &Spec, probe: bool) -> Result<RunResult> {
         let limits = spec.limits;
         limits.validate()?;
@@ -564,6 +618,13 @@ impl Sandbox {
             unsafe { libc::kill(-pgid, libc::SIGKILL) };
             let _ = op.kill();
         };
+        let under = Arc::new(Under { dir: op.dir.clone(), bwrap: pgid, program: spec.announce, started: announced.clone(), frozen: Mutex::default() });
+        let known = cancel.runs(under.clone());
+        // How long it ran, or None while it is frozen.
+        let ran = || {
+            let f = under.frozen();
+            f.0.is_none().then(|| started.elapsed().saturating_sub(f.1))
+        };
         let (mut cancel_seen, mut exceeded_seen) = (false, false);
         let status: ExitStatus = loop {
             match child.try_wait() {
@@ -575,7 +636,7 @@ impl Sandbox {
                     return Err(Error::wrap(Code::Io, e, "cannot wait for the sandbox"));
                 }
             }
-            if !result.timed_out && started.elapsed() >= limits.timeout {
+            if !result.timed_out && ran().is_some_and(|t| t >= limits.timeout) {
                 result.timed_out = true;
                 kill();
             }
@@ -593,7 +654,8 @@ impl Sandbox {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        result.duration = started.elapsed();
+        drop(known);
+        result.duration = started.elapsed().saturating_sub(under.frozen().1);
         // Whatever the command left behind ends with it.
         let _ = op.kill();
         for p in pumps {

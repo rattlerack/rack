@@ -1,0 +1,2 @@
+error: -q says less and -v says more: give one of them
+hint: usage: rack build [--member MEMBER] [--all]

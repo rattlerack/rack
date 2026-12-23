@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use rack_bazel::{Limits, Sandbox};
+use rack_bazel::{Confine, Limits};
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, Generated, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, Project, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{Lock, LockedCan, LockedMember, Manifest, CanRecord, SdkRecord};
-use rack_sdk::{Installed, Manager, Progress};
+use rack_progress::Progress;
+use rack_sdk::{Installed, Manager};
 use rack_transport::{Cancel, Held};
 use rack_trust::{Catalog, Use};
 
@@ -22,27 +23,24 @@ use crate::staged::{Staged, resolve, same_graph};
 pub struct Env<'a> {
     pub manager: &'a Manager,
     /// Makes the sandbox; it fails closed on an unsupported host.
-    pub sandbox: &'a dyn Fn() -> Result<Sandbox>,
+    pub sandbox: &'a dyn Fn() -> Result<Box<dyn Confine>>,
     /// Bazel's sizing; `limits` bound a build or test, and `run_limits` a program's run
     /// (section 11, N10).
     pub jobs: i32,
     pub memory_mb: i64,
     pub limits: Limits,
     pub run_limits: Limits,
-    /// Receives one line per step, and warnings.
-    pub progress: Option<Progress>,
+    /// Where a command reports what it does.
+    pub progress: Progress,
     /// Bounds the wait for another operation on the project.
     pub lock_wait: Duration,
     pub cancel: &'a Cancel,
 }
 
 impl Env<'_> {
-    pub(crate) fn say(&self, line: &str) {
-        if let Some(p) = &self.progress
-            && let Ok(mut w) = p.lock()
-        {
-            let _ = writeln!(w, "rack: {line}");
-        }
+    /// Opens the project or workspace of `dir`, telling when that waits for another operation.
+    pub(crate) fn open(&self, dir: &Path) -> Result<Open> {
+        Open::at(dir, rack_project::Wait { limit: self.lock_wait, progress: &self.progress, stop: &|| self.cancel.is_cancelled() })
     }
 
     pub(crate) fn staged(&self, p: &Project, w: &Workspace, targets: Vec<String>, inst: &Installed, releases: Vec<Release>, overrides: BTreeMap<String, Vec<u8>>) -> Staged {
@@ -58,6 +56,7 @@ impl Env<'_> {
             jobs: self.jobs,
             memory_mb: self.memory_mb,
             limits: self.limits,
+            progress: self.progress.clone(),
             overrides,
             expect: None,
         }
@@ -79,16 +78,16 @@ pub(crate) fn refs(ps: &[LockedCan]) -> Vec<CanRef> {
 /// rack add's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddResult {
-    pub name: String,
-    pub minimum: String,
+    /// Each can's name and minimum version, as they were asked for.
+    pub cans: Vec<(String, String)>,
     pub lock_stale: bool,
 }
 
 /// rack remove's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoveResult {
-    pub name: String,
-    pub removed: bool,
+    /// Each name that was asked for, and whether it was a dependency.
+    pub cans: Vec<(String, bool)>,
     pub lock_stale: bool,
 }
 
@@ -109,6 +108,11 @@ pub fn parse_requirement(s: &str) -> Result<(String, String)> {
     m.dependencies.insert(name.to_string(), minimum.to_string());
     m.check().map_err(|_| bad())?;
     Ok((name.to_string(), minimum.to_string()))
+}
+
+/// `1 can`, `3 cans`.
+pub(crate) fn count_of(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Go's %v of a list of strings: [a b c].
@@ -162,7 +166,7 @@ fn changed(o: &Open, change: &mut dyn FnMut(&mut Manifest) -> Result<bool>, whic
 /// Changes the manifest of the project here under its lock, or every member's, and commits that
 /// alone; it resolves nothing. Returns whether the lock is stale.
 fn edit_manifests(e: &Env, dir: &Path, all: bool, change: &mut dyn FnMut(&Open, &mut Manifest) -> Result<bool>) -> Result<bool> {
-    let o = Open::at(dir, e.lock_wait)?;
+    let o = e.open(dir)?;
     let result = (|| {
         let here = if all { None } else { Some(o.here()?.folder.clone()) };
         let (w, files) = changed(&o, &mut |m| change(&o, m), &|m| here.as_ref().is_none_or(|h| *h == m.folder))?;
@@ -173,39 +177,63 @@ fn edit_manifests(e: &Env, dir: &Path, all: bool, change: &mut dyn FnMut(&Open, 
     result
 }
 
-/// Makes name@minimum a direct dependency (rack add): the release must exist, be active and have
-/// been checked with the project's SDK, or `name` be another member of the workspace, whose
-/// version gives it. The same minimum again changes nothing; another replaces it.
-pub fn add(e: &Env, dir: &Path, requirement: &str) -> Result<AddResult> {
-    let (name, minimum) = parse_requirement(requirement)?;
-    let stale = edit_manifests(e, dir, false, &mut |o, m| {
-        if name == m.name {
-            return Err(Error::new(Code::InvalidArgument, format!("{name} is the project itself")));
+/// Reads several NAME@MINIMUM, each of another can.
+fn parse_requirements(all: &[String]) -> Result<Vec<(String, String)>> {
+    let mut read: Vec<(String, String)> = Vec::new();
+    for r in all {
+        let (name, minimum) = parse_requirement(r)?;
+        if read.iter().any(|(n, _)| *n == name) {
+            return Err(Error::new(Code::InvalidArgument, format!("{name} is given twice")).with("name", name));
         }
-        if m.dependencies.get(&name) == Some(&minimum) {
-            return Ok(false);
-        }
-        if o.w.by_name(&name).is_none() {
-            check_release(&e.manager.catalog(e.cancel, false)?, &name, &minimum, &m.sdk)?;
-        }
-        m.dependencies.insert(name.clone(), minimum.clone());
-        Ok(true)
-    })?;
-    Ok(AddResult { name, minimum, lock_stale: stale })
+        read.push((name, minimum));
+    }
+    Ok(read)
 }
 
-/// Removes a direct dependency (rack remove); a missing one changes nothing. Transitive cans
-/// leave the graph at the next lock.
-pub fn remove(e: &Env, dir: &Path, name: &str) -> Result<RemoveResult> {
-    if parse_requirement(&format!("{name}@0.0.0")).is_err() {
-        return Err(Error::new(Code::InvalidArgument, format!("{} is not a can's name", rack_publish::go_quote(name))));
-    }
-    let mut removed = false;
-    let stale = edit_manifests(e, dir, false, &mut |_, m| {
-        removed = m.dependencies.remove(name).is_some();
-        Ok(removed)
+/// Makes each name@minimum a direct dependency (rack add), all of them or none: the release must
+/// exist, be active and have been checked with the project's SDK, or `name` be another member of
+/// the workspace, whose version gives it. The same minimum again changes nothing; another
+/// replaces it.
+pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
+    let cans = parse_requirements(requirements)?;
+    let stale = edit_manifests(e, dir, false, &mut |o, m| {
+        let mut catalog = None;
+        let mut changed = false;
+        for (name, minimum) in &cans {
+            if *name == m.name {
+                return Err(Error::new(Code::InvalidArgument, format!("{name} is the project itself")));
+            }
+            if m.dependencies.get(name) == Some(minimum) {
+                continue;
+            }
+            if o.w.by_name(name).is_none() {
+                if catalog.is_none() {
+                    catalog = Some(e.manager.catalog(e.cancel, false)?);
+                }
+                check_release(catalog.as_ref().expect("the catalog just read"), name, minimum, &m.sdk)?;
+            }
+            m.dependencies.insert(name.clone(), minimum.clone());
+            changed = true;
+        }
+        Ok(changed)
     })?;
-    Ok(RemoveResult { name: name.into(), removed, lock_stale: stale })
+    Ok(AddResult { cans, lock_stale: stale })
+}
+
+/// Removes direct dependencies (rack remove), together; a missing one changes nothing. Transitive
+/// cans leave the graph at the next lock.
+pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
+    for name in names {
+        if parse_requirement(&format!("{name}@0.0.0")).is_err() {
+            return Err(Error::new(Code::InvalidArgument, format!("{} is not a can's name", rack_publish::go_quote(name))));
+        }
+    }
+    let mut cans = Vec::new();
+    let stale = edit_manifests(e, dir, false, &mut |_, m| {
+        cans = names.iter().map(|n| (n.clone(), m.dependencies.remove(n).is_some())).collect();
+        Ok(cans.iter().any(|(_, removed)| *removed))
+    })?;
+    Ok(RemoveResult { cans, lock_stale: stale })
 }
 
 /// Sets the project's SDK, or that of every member of its workspace, which share one (rack sdk
@@ -214,7 +242,9 @@ pub fn use_sdk(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
     rack_schema::check_version_string(id).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("{} is not an SDK id", rack_publish::go_quote(id))))?;
     let cat = e.manager.catalog(e.cancel, false)?;
     cat.use_sdk(id, Use::Fresh)?;
+    let step = e.progress.begin("check");
     e.manager.use_sdk(id)?.release()?;
+    step.done(format!("SDK {id} is whole"));
     let stale = edit_manifests(e, dir, true, &mut |_, m| {
         if m.sdk == id {
             return Ok(false);
@@ -230,9 +260,9 @@ pub fn use_sdk(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
 pub struct LockOptions {
     /// Allows replacing hand-edited generated files.
     pub regenerate: bool,
-    /// When set, NAME@MINIMUM: an existing direct dependency's new minimum, changed and locked
-    /// in one transaction (rack update).
-    pub update: Option<String>,
+    /// Each NAME@MINIMUM: an existing direct dependency's new minimum, all changed and locked in one
+    /// transaction (rack update).
+    pub update: Vec<String>,
 }
 
 /// rack lock's result.
@@ -251,7 +281,7 @@ pub struct LockResult {
 /// the frozen inputs and must agree, and only then are the lock and generated files committed
 /// together. Any failure leaves the files as they were.
 pub fn lock(e: &Env, dir: &Path, opts: &LockOptions) -> Result<LockResult> {
-    let o = Open::at(dir, e.lock_wait)?;
+    let o = e.open(dir)?;
     let result = lock_in(e, &o, opts);
     o.p.close()?;
     result
@@ -260,19 +290,23 @@ pub fn lock(e: &Env, dir: &Path, opts: &LockOptions) -> Result<LockResult> {
 fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
     let cat = e.manager.catalog(e.cancel, false)?;
     let (mut w, mut files) = (o.w.clone(), BTreeMap::new());
-    if let Some(update) = &opts.update {
-        let (name, minimum) = parse_requirement(update)?;
+    if !opts.update.is_empty() {
+        let updates = parse_requirements(&opts.update)?;
         let here = o.here()?.folder.clone();
         (w, files) = changed(
             o,
             &mut |m| {
-                if !m.dependencies.contains_key(&name) {
-                    return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {update}`")));
+                let mut changed = false;
+                for (name, minimum) in &updates {
+                    if !m.dependencies.contains_key(name) {
+                        return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {name}@{minimum}`")));
+                    }
+                    if o.w.by_name(name).is_none() {
+                        check_release(&cat, name, minimum, &m.sdk)?;
+                    }
+                    changed |= m.dependencies.insert(name.clone(), minimum.clone()).as_ref() != Some(minimum);
                 }
-                if o.w.by_name(&name).is_none() {
-                    check_release(&cat, &name, &minimum, &m.sdk)?;
-                }
-                Ok(m.dependencies.insert(name.clone(), minimum.clone()) != Some(minimum.clone()))
+                Ok(changed)
             },
             &|m| m.folder == here,
         )?;
@@ -323,7 +357,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, sdk_record: &Sd
         GeneratedVerdict::WriteWithBackup => {
             for (name, data) in modified {
                 let backup = p.backup(&name, data)?;
-                e.say(&format!("replacing hand-edited {name}; its copy is {}", backup.display()));
+                e.progress.note(format!("replacing hand-edited {name}; its copy is {}", backup.display()));
             }
         }
         GeneratedVerdict::Write => {}
@@ -332,15 +366,15 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, sdk_record: &Sd
         files.insert(member_path(&g.folder, MODULE_FILE), g.want_module.clone());
         files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
     }
-    let what = if w.listed { "the workspace".to_string() } else { w.members[0].manifest.name.clone() };
-    e.say(&format!("resolving the graph of {what} with Bazel"));
     let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
     let (l, held) = resolve_lock(e, p, st, cat, sdk_record, inst, &generated)?;
     held.release();
+    let step = e.progress.begin("write");
     let data = rack_project::encode_lock(&l)?;
     let sha = rack_project::sha256(&data);
     files.insert(LOCK_FILE.into(), data);
     p.commit(&files)?;
+    step.done(LOCK_FILE);
     Ok(LockResult { sdk: l.sdk_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
 }
 
@@ -352,15 +386,21 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
     st.releases = rack_registry::discover(catalogs, &sdk, &roots, Mode::ForNewLock)?.exposed(cat);
     let s = (e.sandbox)()?;
-    let first = resolve(e.cancel, &s, &st)?;
+    let step = e.progress.begin("resolve");
+    e.progress.working_on("having Bazel choose each can's version");
+    let first = resolve(e.cancel, &*s, &st)?;
+    step.done(count_of(first.graph.len(), "can"));
     let held = fetch_and_check(e, p, cat, &first.graph, false)?;
     let locked = (|| {
         st.releases = frozen_releases(&rack_registry::discover(catalogs, &sdk, &roots, Mode::ForFrozenLock)?);
         st.cas_dir = Some(held.dir.clone());
-        let again = resolve(e.cancel, &s, &st)?;
+        let step = e.progress.begin("check the graph");
+        e.progress.working_on("having Bazel choose again, from what the lock pins");
+        let again = resolve(e.cancel, &*s, &st)?;
         if !same_graph(&first.graph, &again.graph) {
             return Err(Error::new(Code::Resolution, "Bazel resolved the frozen inputs to another graph than the first resolution"));
         }
+        step.done("");
         let members = st.workspace.members.iter().zip(generated).map(|(m, g)| {
             Ok(LockedMember {
                 folder: m.folder.clone(),
@@ -408,6 +448,7 @@ pub(crate) fn frozen_releases(d: &rack_registry::Discovery) -> Vec<Release> {
 /// Makes sure each can of the graph is cached, fetching it unless offline, checks each
 /// archive against its signed record, and holds them for the operation.
 pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[LockedCan], offline: bool) -> Result<Held> {
+    let step = e.progress.begin("cans");
     let cas = e.manager.cache();
     let mut sizes = BTreeMap::new();
     for can in graph {
@@ -430,13 +471,14 @@ pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[Lock
             }
             Err(err) if err.code != Code::CacheMiss && err.code != Code::Integrity => return Err(err),
             Err(_) => {
-                e.say(&format!("fetching {key}"));
-                cas.fetch(e.cancel, &e.manager.archive_policy, &r.archive.url, &r.archive.sha256, size)?;
+                e.manager.cache().telling(&e.progress, format!("fetching {key}")).fetch(e.cancel, &e.manager.archive_policy, &r.archive.url, &r.archive.sha256, size)?;
             }
         }
         let f = cas.open(&r.archive.sha256, size)?;
         check_can_archive(f, r, &p.state(""))?;
         sizes.insert(r.archive.sha256.clone(), size);
     }
-    cas.hold(&sizes)
+    let held = cas.hold(&sizes)?;
+    step.done(count_of(graph.len(), "can"));
+    Ok(held)
 }

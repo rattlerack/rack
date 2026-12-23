@@ -14,7 +14,9 @@ use rack_schema::{Member, Mode, Value};
 use crate::generate::{BUILD_FILE, MODULE_FILE};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, read_bounded, sha256};
 use crate::workspace::WORKSPACE_FILE;
-use crate::{Lock, TEMP_PREFIX, acquire, clean_temp, random_suffix, sync_dir, write_file_atomic};
+use rack_progress::Progress;
+
+use crate::{Lock, TEMP_PREFIX, Wait, acquire_telling, clean_temp, random_suffix, sync_dir, write_file_atomic};
 
 /// The project's own state folder. It is ignored by version control; nothing in it is
 /// authoritative.
@@ -125,6 +127,11 @@ impl Project {
     /// holds it (then failing with LOCKED), and finishes or discards what an interrupted
     /// transaction left. A zero wait means [`DEFAULT_PROJECT_WAIT`].
     pub fn open(dir: &Path, wait: Duration) -> Result<Project> {
+        Project::open_telling(dir, Wait { limit: wait, progress: &Progress::default(), stop: &|| false })
+    }
+
+    /// [`Project::open`], telling that it waits, and giving up when asked to.
+    pub fn open_telling(dir: &Path, wait: Wait) -> Result<Project> {
         let dir = std::path::absolute(dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the project folder"))?;
         let state = dir.join(STATE_DIR);
         if let Ok(info) = fs::symlink_metadata(&state)
@@ -132,8 +139,7 @@ impl Project {
                 return Err(Error::new(Code::Io, format!("{} is not a folder", state.display())));
             }
         fs::DirBuilder::new().recursive(true).mode(0o755).create(&state).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", state.display())))?;
-        let wait = if wait.is_zero() { DEFAULT_PROJECT_WAIT } else { wait };
-        let lock = acquire(&state.join(LOCK_NAME), Some(wait))?;
+        let lock = acquire_telling(&state.join(LOCK_NAME), wait.or(DEFAULT_PROJECT_WAIT))?;
         let p = Project { dir, lock };
         p.recover()?;
         clean_temp(&state)?;

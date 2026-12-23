@@ -1,6 +1,7 @@
-Usage: rack [--json] cache prune
+Usage: rack cache COMMAND
 
-Removes the cached can and SDK archives that no running operation holds
-and no installed SDK came from, and what quick checks prepared of each SDK
-that none is using, which the next check prepares again. The catalog and
-trust state stay. A later offline build may need rack fetch again.
+Tidy what rack keeps.
+
+  cache prune  remove cached archives nothing needs
+
+`rack cache COMMAND --help` says all about one.

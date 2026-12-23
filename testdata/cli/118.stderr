@@ -1,17 +1,2 @@
-rack: unknown self subcommand "upgrade"
-
-Usage: rack [--json] self check
-       rack [--json] self update
-       rack [--json] self uninstall --yes
-
-  check       look for a newer release on this rack's channel
-  update      replace the installed rack by the newest release of its channel,
-              once the signatures of the registry's charter and manifest and
-              the archive's digest verify against the roots rack was built with
-  uninstall   remove rack, its SDKs, cache and settings, and the lines rack
-              setup added to your shell's startup files
-
-Once a day, after a command, rack looks for a newer release in the background
-and a later command tells you of it. It never does in CI, with --offline, or
-with RACK_SELF_UPDATE_CHECK=off. A rack built from source has no release line:
-it checks nothing and has nothing to update from.
+error: unknown command "self upgrade"
+hint: self has check, update, uninstall

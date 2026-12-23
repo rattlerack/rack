@@ -6,7 +6,7 @@ use rack_e2e::*;
 use rack_registrytest::{Catalog, Outcome};
 use rack_schema::Time;
 
-const OLD: &str = "rack: warning: catalog 1 is 365 days old";
+const OLD: &str = "warning: catalog 1 is 365 days old";
 
 pub fn a_year_old_catalog_stops_nothing() -> Outcome {
     let (rack, archive) = real_sdk()?;

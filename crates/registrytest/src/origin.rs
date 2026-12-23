@@ -17,6 +17,7 @@ pub const REGISTRY_HOST: &str = "registry.rattlerack.test";
 struct Files {
     bodies: BTreeMap<String, Vec<u8>>,
     cut: BTreeMap<String, usize>,
+    paced: BTreeMap<String, Duration>,
     hits: BTreeMap<String, u64>,
 }
 
@@ -62,6 +63,11 @@ impl Origin {
         self.files.lock().unwrap().cut.insert(key(raw), n);
     }
 
+    /// Serves the URL a piece of 64 KiB at a time, each after `wait`: a slow network.
+    pub fn pace(&self, raw: &str, wait: Duration) {
+        self.files.lock().unwrap().paced.insert(key(raw), wait);
+    }
+
     /// How often the URL was requested.
     pub fn hits(&self, raw: &str) -> u64 {
         self.files.lock().unwrap().hits.get(&key(raw)).copied().unwrap_or(0)
@@ -88,10 +94,10 @@ impl Default for Origin {
 
 fn serve(files: &Mutex<Files>, req: &Request, w: &mut Responder) {
     let k = format!("{}{}", req.host, req.path);
-    let (body, cut) = {
+    let (body, cut, paced) = {
         let mut f = files.lock().unwrap();
         *f.hits.entry(k.clone()).or_default() += 1;
-        (f.bodies.get(&k).cloned(), f.cut.get(&k).copied())
+        (f.bodies.get(&k).cloned(), f.cut.get(&k).copied(), f.paced.get(&k).copied())
     };
     let Some(body) = body else {
         w.status(404);
@@ -100,7 +106,14 @@ fn serve(files: &Mutex<Files>, req: &Request, w: &mut Responder) {
     };
     w.header("Content-Length", &body.len().to_string());
     match cut {
-        None => w.write(&body),
+        None => match paced {
+            None => w.write(&body),
+            Some(wait) => body.chunks(64 << 10).for_each(|piece| {
+                std::thread::sleep(wait);
+                w.write(piece);
+                w.flush();
+            }),
+        },
         Some(n) => {
             w.write(&body[..n.min(body.len())]);
             w.abort();

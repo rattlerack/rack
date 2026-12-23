@@ -1,0 +1,710 @@
+//! The table of rack's commands: what each takes, does and gives. The command line, the help, the
+//! help as JSON and `--input` are all read from it.
+
+use crate::json::J;
+
+/// How many values an argument takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Many {
+    One,
+    Optional,
+    /// One or more.
+    Several,
+}
+
+/// An argument that stands by its place.
+#[derive(Debug, Clone, Copy)]
+pub struct Param {
+    /// Its name in `--input` and in the code.
+    pub field: &'static str,
+    /// Its name in the usage, such as `NAME@MINIMUM`.
+    pub shown: &'static str,
+    pub many: Many,
+    pub what: &'static str,
+}
+
+/// A flag of one command.
+#[derive(Debug, Clone, Copy)]
+pub struct Flag {
+    /// Without its dashes; its name in `--input` too.
+    pub name: &'static str,
+    /// What its value is called; `None` when it takes none.
+    pub value: Option<&'static str>,
+    /// Whether the command cannot do without it.
+    pub needed: bool,
+    /// What it means; [`OWN`] for one that only rack gives itself, which no help lists.
+    pub what: &'static str,
+}
+
+/// One command.
+#[derive(Debug, Clone, Copy)]
+pub struct Command {
+    /// `build`, or `sdk install`.
+    pub name: &'static str,
+    pub params: &'static [Param],
+    pub flags: &'static [Flag],
+    /// Whether it takes `--offline`.
+    pub offline: bool,
+    /// Whether it takes `--json`: a program that rack runs owns stdout.
+    pub json: bool,
+    /// Whether it takes arguments after `--`.
+    pub rest: bool,
+    /// The steps it reports, in order; none for a command that is over at once, which tells only its
+    /// answer.
+    pub steps: &'static [&'static str],
+    /// What it does, in a line.
+    pub what: &'static str,
+    /// The rest of its help.
+    pub more: &'static str,
+    /// The fields of its result.
+    pub result: &'static str,
+}
+
+/// The meaning of a flag that only rack gives itself.
+const OWN: &str = "";
+
+const PLAIN: Command = Command { name: "", params: &[], flags: &[], offline: false, json: true, rest: false, steps: &[], what: "", more: "", result: "" };
+
+const fn needed(field: &'static str, shown: &'static str, what: &'static str) -> Param {
+    Param { field, shown, many: Many::One, what }
+}
+
+const fn flag(name: &'static str, value: &'static str, needed: bool, what: &'static str) -> Flag {
+    Flag { name, value: Some(value), needed, what }
+}
+
+const fn switch(name: &'static str, what: &'static str) -> Flag {
+    Flag { name, value: None, needed: false, what }
+}
+
+const SDK_ID: Param = needed("id", "ID", "the SDK's id, such as 0.1.0");
+const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Several, what: "a can and its least version, such as hexbite@1.0.0; several are changed together or not at all" };
+const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's member of this name");
+const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
+const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
+const NAME: Flag = flag("name", "NAME", true, "the can");
+const VERSION: Flag = flag("version", "V", true, "its version");
+const REASON: Flag = flag("reason", "TEXT", true, "why, for the ledger");
+const SDK: Flag = flag("id", "ID", true, "the SDK");
+
+const STATUS_OF_A_CAN: &[Flag] = &[REPO, NAME, VERSION, REASON];
+const STATUS_OF_AN_SDK: &[Flag] = &[REPO, SDK, REASON];
+const AN_EVENT: &str = "{event, change, path}";
+const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever removed or replaced.";
+
+/// The headings that `rack --help` lists commands under, each with its commands in order.
+const SECTIONS: &[(&str, &[&str])] = &[
+    ("Start", &["init", "setup", "doctor"]),
+    ("Work on a project", &["check", "test", "build", "run", "verify"]),
+    ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
+    ("Publish a library", &["can list", "can prepare"]),
+    ("SDKs", &["sdk list", "sdk install", "sdk default", "sdk remove", "sdk use"]),
+    ("rack itself", &["self check", "self update", "self uninstall", "cache prune"]),
+];
+
+pub const COMMANDS: &[Command] = &[
+    Command {
+        name: "init",
+        params: &[needed("name", "NAME", "the project's name, and its new folder's: a-z, then up to 47 of a-z, 0-9 and _, the last not _")],
+        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library"), flag("sdk", "ID", false, "the installed SDK to use; by default, the workspace's, or else the default SDK")],
+        what: "make a new project in the folder NAME",
+        more: "Makes rack.toml, the kind's template (src/main.rt for bin, src/lib.rt with LICENSE for
+lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a .gitignore and a
+README. It overwrites nothing and makes no lock. Below a rack-workspace.toml, the project
+is added to the workspace's members; where they would be no workspace with it, nothing is
+made.
+
+A name that is Rattle's, its library's, a Bazel module's in the SDK or rack's own is
+refused, so that a library can be published as a can under the name it has.",
+        result: "{path, name, sdk}",
+        ..PLAIN
+    },
+    Command {
+        name: "setup",
+        flags: &[flag("sdk", "ID|none", false, "another SDK to install, or none"), switch("no-modify-path", "leave the startup files alone")],
+        steps: &["program", "catalog", "download", "unpack", "try tools", "install"],
+        what: "install rack and its SDK for this user, first on PATH",
+        more: "Installs the rack you run for this user, and the SDK it ships with: rack goes to
+~/.local/share/rattlerack/bin, which your shell's startup files then put first on PATH,
+and the SDK becomes the default when there is none. Run again, it repairs what is
+missing. It needs no root.
+
+A rack that a package manager installed is linked to, not copied: its manager updates
+and removes it.",
+        result: "{version, program, manager, pathEdits, sdk}",
+        ..PLAIN
+    },
+    Command {
+        name: "doctor",
+        offline: true,
+        what: "check this host, rack itself, the trust state and the default SDK",
+        more: "Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of memory, 10 GiB
+of disk free or held by rack, bash, coreutils, GCC, bubblewrap, delegated cgroups v2 and
+a working sandbox), the trust state, the default SDK, and rack itself: its release line,
+the newest release the last check found, and its setup. It fails when any check fails.
+It installs nothing.",
+        result: "{host: {os, arch}, sdk, checks: [{name, status, message}]}",
+        ..PLAIN
+    },
+    Command {
+        name: "check",
+        params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "check only the functions whose names start with NAME, and what they use" }],
+        flags: &[MEMBER, ALL],
+        offline: true,
+        steps: &["inputs", "check"],
+        what: "check the code quickly while you edit it",
+        more: "Checks the types, contracts and every open goal of the project and its tests. It builds
+nothing and runs no test, and its pass is not a build's.",
+        result: "{target, only, sdk, openGoals, proofsChecked}; in a workspace, members: [{name, target}]",
+        ..PLAIN
+    },
+    Command {
+        name: "test",
+        flags: &[MEMBER, ALL],
+        offline: true,
+        steps: &["inputs", "build and tests"],
+        what: "run the tests from the lock, every proof checked",
+        more: "In a member's folder of a workspace it is for that member, and at the workspace's top for
+all of them.",
+        result: "{target, passed, tests}; in a workspace, members: [{name, target, tests}]",
+        ..PLAIN
+    },
+    Command {
+        name: "build",
+        flags: &[MEMBER, ALL],
+        offline: true,
+        steps: &["inputs", "build", "result"],
+        what: "build from the lock, every proof checked",
+        more: "A program is written to .rack/out/NAME, and a library to .rack/out/NAME.EXT. rack never
+locks again on its own: a stale lock fails with status 5.",
+        result: "{target, artifactPath, sdk, proofsChecked}; in a workspace, members: [{name, target, artifactPath}]",
+        ..PLAIN
+    },
+    Command {
+        name: "run",
+        flags: &[MEMBER],
+        offline: true,
+        json: false,
+        rest: true,
+        steps: &["inputs", "build", "result"],
+        what: "build the program and run it confined",
+        more: "Its output is the program's, and so are Ctrl-C and the exit status once it has started:
+rack exits with its status, or 128 plus the signal that ended it.",
+        ..PLAIN
+    },
+    Command {
+        name: "verify",
+        flags: &[MEMBER, ALL],
+        offline: true,
+        steps: &["inputs", "proofs", "trust report"],
+        what: "check every proof again from scratch",
+        more: "Checks every proof of the graph with no recorded result taken, and writes
+.rack/reports/trust-report.md: what was checked, and what that trusts.",
+        result: "{sdk, lockSha256, proofsChecked, trustReportPath}; in a workspace, members: [{name}]",
+        ..PLAIN
+    },
+    Command {
+        name: "search",
+        params: &[Param { field: "query", shown: "QUERY", many: Many::Optional, what: "what a can's name or description has, in any case; every can without it" }],
+        offline: true,
+        what: "search the catalog's cans by name and description",
+        more: "Lists each can by its newest active release, sorted by name, at most 100. A rattle can (a
+can, for short) is a Rattle library published in rack's registry: its source,
+specifications and proofs in one archive that never changes, every proof checked before
+it is published and again when you build.",
+        result: "{catalogSequence, cans: [{name, description, latest, supportedSdks}], truncated}",
+        ..PLAIN
+    },
+    Command {
+        name: "info",
+        params: &[needed("name", "NAME", "the can")],
+        flags: &[flag("version", "V", false, "this release, whatever its state; by default the newest active one")],
+        offline: true,
+        what: "show a can's release",
+        more: "Shows its owner and publisher, licence, dependencies, whether anyone but its author and
+the registry's maintainer reviewed it, the SDKs it was checked against, and its status,
+with every version of the can. -v adds the digests and addresses.",
+        result: "{catalogSequence, name, version, owner, publisher, description, homepage, license, dependencies, supportedSdks, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
+        ..PLAIN
+    },
+    Command {
+        name: "add",
+        params: &[CANS],
+        what: "add cans to rack.toml as direct dependencies",
+        more: "Each release must be active and checked with the project's SDK. Nothing is resolved: the
+lock is then stale.",
+        result: "{name, minimum, lockStale} for one can, {cans: [{name, minimum}], lockStale} for several",
+        ..PLAIN
+    },
+    Command {
+        name: "remove",
+        params: &[Param { field: "cans", shown: "NAME", many: Many::Several, what: "a direct dependency; several are removed together" }],
+        what: "remove direct dependencies from rack.toml",
+        result: "{name, removed, lockStale} for one can, {cans: [{name, removed}], lockStale} for several",
+        ..PLAIN
+    },
+    Command {
+        name: "update",
+        params: &[CANS],
+        steps: &["catalog", "resolve", "cans", "check the graph", "write"],
+        what: "change direct dependencies' least versions, and lock",
+        more: "The manifest and the lock are changed together, or neither.",
+        result: "as lock",
+        ..PLAIN
+    },
+    Command {
+        name: "lock",
+        flags: &[switch("regenerate", "replace generated files edited by hand, keeping a copy of each in .rack/reports/")],
+        steps: &["catalog", "resolve", "cans", "check the graph", "write"],
+        what: "resolve the graph and write rack.lock",
+        more: "Has Bazel choose each can's version from the signed catalog, and writes rack.lock and the
+generated MODULE.bazel and BUILD.bazel, together or not at all.",
+        result: "{sdk, catalogSequence, cans: [{name, version, sha256}], lockSha256}",
+        ..PLAIN
+    },
+    Command {
+        name: "deps",
+        offline: true,
+        what: "show the locked graph, each can direct or transitive",
+        result: "{sdk, cans: [{name, version, sha256, label, dependencies}]}; in a workspace, members: [{name, version, folder, dependencies}]",
+        ..PLAIN
+    },
+    Command {
+        name: "fetch",
+        steps: &["inputs", "write"],
+        what: "cache and check every locked input for offline use",
+        result: "{sdk, cans: [{name, version, sha256}], prepared}",
+        ..PLAIN
+    },
+    Command {
+        name: "can list",
+        what: "show the files this library's can holds, and what it leaves out",
+        more: "A can holds rack.toml, MODULE.bazel, BUILD.bazel, LICENSE, README.md and NOTICE if they
+are there, and everything under src/, specs/, proofs/ and lemmas/; nothing else beside
+rack.toml is in it. The files that are not as the git commit has them are named. It
+needs no lock and builds nothing.",
+        result: "{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, repository, commit, notAsCommitted: [{path, state}]}",
+        ..PLAIN
+    },
+    Command {
+        name: "can prepare",
+        flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty")],
+        steps: &["inputs", "files", "resolve", "build", "tests", "pack"],
+        what: "check, build and test this library and write its candidate submission",
+        more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
+so that each machine packs the same. The can is checked against the publication policy,
+built with every proof checked and tested; then DIR gets:
+
+  NAME-VERSION-SHA256.tar.gz   the canonical source archive
+  submission.json              what the maintainer checks the archive against
+  source/                      the exact files packed
+
+Submit source/ and submission.json through the registry's pull request; the archive is
+not committed. Nothing is uploaded. A member of a workspace is prepared as if it were
+alone: other members that it uses must be published, and are taken from the registry.
+The lock made for that is written to DIR too, as rack.lock.",
+        result: "{archivePath, manifestPath, sha256}",
+        ..PLAIN
+    },
+    Command {
+        name: "sdk list",
+        offline: true,
+        what: "list installed SDKs and, online, the catalog's",
+        more: "* marks the default SDK. -v adds each SDK's target and digest.",
+        result: "{installed: [{id, target, status, default, sha256}], available: [{id, status}], catalogSequence}",
+        ..PLAIN
+    },
+    Command {
+        name: "sdk install",
+        params: &[SDK_ID],
+        steps: &["catalog", "download", "unpack", "try tools", "install"],
+        what: "install an SDK from the signed catalog",
+        more: "Fetches and verifies the SDK's archive, checks it and installs it. An SDK installed from
+the same archive is checked again.",
+        result: "{id, sha256, installed}",
+        ..PLAIN
+    },
+    Command {
+        name: "sdk default",
+        params: &[SDK_ID],
+        steps: &["catalog", "check"],
+        what: "make an installed SDK the default for new projects",
+        result: "{id}",
+        ..PLAIN
+    },
+    Command { name: "sdk remove", params: &[SDK_ID], what: "remove an installed SDK, unless it is the default or in use", result: "{id, removed}", ..PLAIN },
+    Command {
+        name: "sdk use",
+        params: &[SDK_ID],
+        steps: &["catalog", "check"],
+        what: "select an installed SDK for the project here",
+        more: "Changes rack.toml, or that of every member of the workspace; the lock is then stale.",
+        result: "{id, lockStale}",
+        ..PLAIN
+    },
+    Command {
+        name: "self check",
+        flags: &[switch("background", OWN)],
+        what: "look for a newer rack",
+        more: "Once a day, after a command, rack looks for a newer release in the background and a later
+command tells you of it. It never does in CI, with --offline, or with
+RACK_SELF_UPDATE_CHECK=off. A rack built from source has no release line: it checks
+nothing and has nothing to update from.",
+        result: "{version, newest, update}",
+        ..PLAIN
+    },
+    Command {
+        name: "self update",
+        what: "replace rack by its newest release",
+        more: "The new release is installed once the signatures of the registry's charter and manifest
+and the archive's digest verify against the roots rack was built with.",
+        result: "{from, to}",
+        ..PLAIN
+    },
+    Command {
+        name: "self uninstall",
+        flags: &[switch("yes", "remove without asking")],
+        what: "remove rack and everything it keeps",
+        more: "Removes rack, its SDKs, cache and settings, and the lines rack setup added to your
+shell's startup files. Projects stay.",
+        result: "{removed}",
+        ..PLAIN
+    },
+    Command {
+        name: "cache prune",
+        what: "remove cached archives nothing needs",
+        more: "Removes the cached can and SDK archives that no running operation holds and no installed
+SDK came from, and what quick checks prepared of each SDK that none is using, which the
+next check prepares again. The catalog and trust state stay. A later offline build may
+need rack fetch again.",
+        result: "{removedBytes, retainedBytes}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry init",
+        flags: &[
+            REPO,
+            flag("registry-id", "UUID", true, "the registry's id"),
+            flag("origin", "URL", true, "where its site is served"),
+            flag("release-registry", "URL", true, "where its archives are published"),
+            flag("source-repo", "URL", true, "the repository of the reviewed sources"),
+            flag("public-key", "KEY", true, "its Ed25519 public key, as base64"),
+            flag("review", "required|optional", true, "whether each release needs a second person's review"),
+        ],
+        what: "start the catalog state of a new registry",
+        more: "Optional review is only for the registry this rack is built for, when that one's trust
+root says so.",
+        result: "{path}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry validate",
+        flags: &[REPO, flag("submission", "DIR", true, "the committed submission")],
+        what: "review a submission against the publication policy and ledger",
+        result: "{name, version, change, sdk, sourceCommit, archiveSha256}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry build",
+        flags: &[REPO, flag("submission", "DIR", true, "the committed submission"), flag("sdk", "ID", true, "the installed SDK to check it with"), flag("out", "DIR", true, "where the build output goes")],
+        steps: &["build", "tests"],
+        what: "review a submission again, build it with every proof checked and test it",
+        more: "Writes its archive, proof report, release record and build evidence to DIR for upload.",
+        result: "{name, version, sdk, change, archiveSha256, proofReportSha256, out}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry publish",
+        flags: &[REPO, flag("build", "DIR", true, "the build output")],
+        what: "catalogue a checked build",
+        more: "Fetches its uploaded archive and proof report first, and compares them byte for byte.",
+        result: AN_EVENT,
+        ..PLAIN
+    },
+    Command {
+        name: "registry add-sdk",
+        flags: &[REPO, flag("record", "FILE", true, "the SDK's record")],
+        what: "add an SDK release",
+        more: "Fetches its uploaded archive first, and checks it.",
+        result: AN_EVENT,
+        ..PLAIN
+    },
+    Command {
+        name: "registry snapshot",
+        flags: &[REPO, flag("sequence", "N", true, "one more than the last signed snapshot's"), flag("out", "DIR", true, "where the payload and the site go")],
+        what: "write the next catalog payload and the static site",
+        result: "{sequence, payloadPath, siteDir, sha256}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry sign",
+        flags: &[
+            flag("payload", "FILE", true, "the payload to sign"),
+            flag("key", "FILE", true, "the signing key, which only its owner may read"),
+            flag("previous", "FILE", false, "the signed snapshot it follows; needed after the first"),
+            flag("out", "FILE", true, "the signed snapshot, a new file"),
+        ],
+        what: "sign a payload offline",
+        result: "{path, sha256}",
+        ..PLAIN
+    },
+    Command { name: "registry yank", flags: STATUS_OF_A_CAN, what: "stop new resolution of a release", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry unyank", flags: STATUS_OF_A_CAN, what: "restore a yanked release", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry revoke", flags: STATUS_OF_A_CAN, what: "block every use of a release, for good", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry yank-sdk", flags: STATUS_OF_AN_SDK, what: "stop new use of an SDK", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry unyank-sdk", flags: STATUS_OF_AN_SDK, what: "restore a yanked SDK", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry revoke-sdk", flags: STATUS_OF_AN_SDK, what: "block every use of an SDK, for good", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command {
+        name: "registry owner",
+        flags: &[REPO, NAME, flag("owner", "LOGIN", true, "its new owner"), REASON],
+        what: "give a can another owner, after the transfer's own review",
+        more: LEDGER,
+        result: AN_EVENT,
+        ..PLAIN
+    },
+];
+
+/// The commands with a second word, by their first.
+const GROUPS: &[(&str, &str)] = &[
+    ("sdk", "install, choose and remove SDKs"),
+    ("can", "prepare a library to be published as a can"),
+    ("self", "keep rack itself current, or remove it"),
+    ("cache", "tidy what rack keeps"),
+    ("registry", "the registry maintainer's commands"),
+];
+
+/// The flags every command takes.
+const GLOBAL: &[Flag] = &[
+    flag("progress", "HOW", false, "auto: a live view on a terminal, lines elsewhere (the default); live; plain: lines; none"),
+    switch("no-input", "ask nothing: what is missing is an error that says what gives it"),
+    flag("color", "WHEN", false, "auto: on a terminal, unless NO_COLOR is set (the default); always; never"),
+    switch("json", "print records on stdout, one a line, the last of them the result"),
+    flag("input", "FILE", false, "read the command's arguments and flags as one JSON object; - is stdin"),
+    switch("offline", "use no network; needs a cached catalog and every input on disk"),
+    switch("v", "say more: digests, addresses and each action of a build"),
+    switch("q", "say only errors"),
+];
+
+impl Command {
+    pub fn named(name: &str) -> Option<&'static Command> {
+        COMMANDS.iter().find(|c| c.name == name)
+    }
+
+    /// The flags that a user may give.
+    pub fn listed(&self) -> impl Iterator<Item = &'static Flag> {
+        self.flags.iter().filter(|f| f.what != OWN)
+    }
+
+    pub fn flag(&self, name: &str) -> Option<&'static Flag> {
+        self.flags.iter().find(|f| f.name == name)
+    }
+
+    /// `rack init NAME --kind bin|lib [--sdk ID]`
+    pub fn usage(&self) -> String {
+        let mut words = vec![format!("rack {}", self.name)];
+        words.extend(self.params.iter().map(|p| match p.many {
+            Many::One => p.shown.to_string(),
+            Many::Optional => format!("[{}]", p.shown),
+            Many::Several => format!("{}...", p.shown),
+        }));
+        words.extend(self.listed().map(|f| if f.needed { f.shown() } else { format!("[{}]", f.shown()) }));
+        if self.rest {
+            words.push("[-- ARGUMENTS...]".into());
+        }
+        words.join(" ")
+    }
+
+    fn help(&self) -> String {
+        let mut b = format!("Usage: {}\n\n{}.\n", self.usage(), capital(self.what));
+        if !self.more.is_empty() {
+            b.push_str(&format!("\n{}\n", self.more));
+        }
+        let mut rows: Vec<(String, &str)> = self.params.iter().map(|p| (p.shown.to_string(), p.what)).collect();
+        rows.extend(self.listed().map(|f| (f.shown(), f.what)));
+        if !rows.is_empty() {
+            b.push('\n');
+            b.push_str(&table(&rows));
+        }
+        let mut takes = "Every command also takes the flags that `rack --help` lists".to_string();
+        match (self.offline, self.json) {
+            (true, true) => {}
+            (false, true) => takes.push_str("; this one not --offline"),
+            (true, false) => takes.push_str("; this one not --json"),
+            (false, false) => takes.push_str("; this one neither --offline nor --json"),
+        }
+        b.push_str(&format!("\n{takes}.\n"));
+        b
+    }
+
+    fn json(&self) -> J {
+        let params = self.params.iter().map(|p| {
+            J::obj([("name", J::str(p.field)), ("shown", J::str(p.shown)), ("required", J::Bool(p.many != Many::Optional)), ("several", J::Bool(p.many == Many::Several)), ("what", J::str(p.what))])
+        });
+        J::obj([
+            ("command", J::str(self.name)),
+            ("usage", J::str(self.usage())),
+            ("what", J::str(self.what)),
+            ("arguments", J::Arr(params.collect())),
+            ("flags", J::Arr(self.listed().map(Flag::json).collect())),
+            ("argumentsAfterDashes", J::Bool(self.rest)),
+            ("offline", J::Bool(self.offline)),
+            ("json", J::Bool(self.json)),
+            ("steps", J::Arr(self.steps.iter().map(|s| J::str(*s)).collect())),
+            ("result", J::str(self.result)),
+        ])
+    }
+}
+
+impl Flag {
+    /// `--kind bin|lib`
+    fn shown(&self) -> String {
+        let dashes = if self.name.len() == 1 { "-" } else { "--" };
+        match self.value {
+            Some(v) => format!("{dashes}{} {v}", self.name),
+            None => format!("{dashes}{}", self.name),
+        }
+    }
+
+    fn json(&self) -> J {
+        J::obj([("name", J::str(self.name)), ("value", J::opt(&self.value.map(str::to_string))), ("required", J::Bool(self.needed)), ("what", J::str(self.what))])
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Rows of a name and what it is, the second column aligned and wrapped at 88 columns.
+fn table(rows: &[(String, &str)]) -> String {
+    let pad = rows.iter().map(|(n, _)| n.len()).filter(|n| *n <= 26).max().unwrap_or(0) + 2;
+    let mut b = String::new();
+    for (name, what) in rows {
+        let mut line = format!("  {name:pad$}");
+        if name.len() > 26 {
+            b.push_str(&format!("  {name}\n"));
+            line = " ".repeat(pad + 2);
+        }
+        let empty = " ".repeat(pad + 2);
+        let mut used = false;
+        for word in what.split(' ') {
+            if used && line.len() + word.len() + 1 > 88 {
+                b.push_str(&format!("{}\n", line.trim_end()));
+                (line, used) = (empty.clone(), false);
+            }
+            if used {
+                line.push(' ');
+            }
+            line.push_str(word);
+            used = true;
+        }
+        b.push_str(&format!("{}\n", line.trim_end()));
+    }
+    b
+}
+
+/// What help is asked about.
+#[derive(Debug, Clone, Copy)]
+pub enum Topic {
+    Rack,
+    /// The commands of a group, such as `sdk`.
+    Group(&'static str),
+    Command(&'static Command),
+}
+
+/// The group of this name.
+pub fn group(name: &str) -> Option<&'static str> {
+    GROUPS.iter().find(|(g, _)| *g == name).map(|(g, _)| *g)
+}
+
+/// The commands of a group.
+pub fn members(group: &str) -> impl Iterator<Item = &'static Command> {
+    COMMANDS.iter().filter(move |c| c.name.split_once(' ').is_some_and(|(g, _)| g == group))
+}
+
+impl Topic {
+    pub fn text(self) -> String {
+        match self {
+            Topic::Command(c) => c.help(),
+            Topic::Group(g) => {
+                let what = GROUPS.iter().find(|(n, _)| *n == g).map_or("", |(_, w)| w);
+                let rows: Vec<(String, &str)> = members(g).map(|c| (c.name.to_string(), c.what)).collect();
+                format!("Usage: rack {g} COMMAND\n\n{}.\n\n{}\n`rack {g} COMMAND --help` says all about one.\n", capital(what), table(&rows))
+            }
+            Topic::Rack => {
+                let mut b = "Usage: rack COMMAND [ARGUMENTS] [FLAGS]\n       rack --version | --help\n".to_string();
+                for (title, names) in SECTIONS {
+                    let rows: Vec<(String, &str)> = names.iter().filter_map(|n| Command::named(n)).map(|c| (c.name.to_string(), c.what)).collect();
+                    b.push_str(&format!("\n{title}:\n{}", table(&rows)));
+                }
+                b.push_str(&format!("\nThe registry maintainer's commands are under `rack registry --help`.\n\nFlags, before or after the command:\n{}", table(&GLOBAL.iter().map(|f| (f.shown(), f.what)).collect::<Vec<_>>())));
+                b.push_str(
+                    "
+`rack COMMAND --help` says all about one command, and `rack --json COMMAND --help` says it
+to a program.
+
+Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache prerequisite,
+4 network, authenticity or revocation, 5 resolution, 6 build, test or proof, 7 I/O or
+concurrent operation, 8 policy, 9 internal, 130 cancelled.
+
+Rattle is experimental research software; a proof rack reports is checked by that
+research toolchain, not a production-safety guarantee.
+",
+                );
+                b
+            }
+        }
+    }
+
+    pub fn json(self) -> J {
+        let list = |commands: &mut dyn Iterator<Item = &'static Command>| J::Arr(commands.map(|c| J::obj([("command", J::str(c.name)), ("usage", J::str(c.usage())), ("what", J::str(c.what))])).collect());
+        match self {
+            Topic::Command(c) => c.json(),
+            Topic::Group(g) => J::obj([("group", J::str(g)), ("commands", list(&mut members(g)))]),
+            Topic::Rack => J::obj([("commands", list(&mut COMMANDS.iter())), ("flags", J::Arr(GLOBAL.iter().map(Flag::json).collect()))]),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_is_listed_once_in_the_help() {
+        let mut listed: Vec<&str> = SECTIONS.iter().flat_map(|(_, names)| names.iter().copied()).collect();
+        listed.extend(members("registry").map(|c| c.name));
+        listed.sort();
+        let mut all: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
+        all.sort();
+        assert_eq!(listed, all);
+        for c in COMMANDS {
+            assert!(c.name.split_once(' ').is_none_or(|(g, _)| group(g).is_some()), "{} has no group", c.name);
+        }
+    }
+
+    #[test]
+    fn help_fits_a_terminal_of_90_columns() {
+        for topic in COMMANDS.iter().map(Topic::Command).chain([Topic::Rack]).chain(GROUPS.iter().map(|(g, _)| Topic::Group(g))) {
+            for line in topic.text().lines().filter(|l| !l.starts_with("Usage: ")) {
+                assert!(line.chars().count() <= 90, "{line}");
+            }
+        }
+    }
+
+    // An argument and a flag of one command share a namespace in --input.
+    #[test]
+    fn no_command_names_a_field_twice() {
+        for c in COMMANDS {
+            let mut fields: Vec<&str> = c.params.iter().map(|p| p.field).chain(c.flags.iter().map(|f| f.name)).collect();
+            if c.rest {
+                fields.push("args");
+            }
+            let all = fields.len();
+            fields.sort();
+            fields.dedup();
+            assert_eq!(fields.len(), all, "{}", c.name);
+            assert!(c.params.iter().rev().skip(1).all(|p| p.many == Many::One), "{}: only the last argument may be left out or repeated", c.name);
+        }
+    }
+}

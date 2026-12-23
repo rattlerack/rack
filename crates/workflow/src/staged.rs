@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::{Limits, Outcome, Sandbox, can_repo};
+use rack_bazel::{Confine, Limits, Outcome, can_repo};
+use rack_progress::Progress;
 use rack_failure::{Code, Error, Failure, Place, Result};
 use rack_project::{BUILD_FILE, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
@@ -47,6 +48,8 @@ pub struct Staged {
     /// The graph the lock pins: a build or test fails with STALE_LOCK before Bazel builds
     /// anything if the resolution differs (section 8.3).
     pub expect: Option<Vec<LockedCan>>,
+    /// Where a build reports how far it is.
+    pub progress: Progress,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -206,6 +209,7 @@ impl Staged {
             memory_mb: self.memory_mb,
             limits: self.limits,
             links: [(rack_project::SDK_LINK.to_string(), rack_bazel::SDK_PATH.to_string())].into(),
+            progress: self.progress.clone(),
         }
     }
 
@@ -219,7 +223,7 @@ impl Staged {
         Ok(())
     }
 
-    pub(crate) fn resolve_staged(&self, cancel: &Cancel, s: &Sandbox, input: &Path) -> Result<Resolution> {
+    pub(crate) fn resolve_staged(&self, cancel: &Cancel, s: &dyn Confine, input: &Path) -> Result<Resolution> {
         let records: Vec<_> = self.releases.iter().map(|r| r.record.clone()).collect();
         let roots = self.roots();
         let d = rack_registry::walk(&records, &roots, None)?;
@@ -234,7 +238,7 @@ impl Staged {
         Ok(Resolution { graph: locked, graph_json: data })
     }
 
-    fn run(&self, cancel: &Cancel, s: &Sandbox, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {
+    fn run(&self, cancel: &Cancel, s: &dyn Confine, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {
         if let Err(e) = self.validate() {
             return (None, Err(e));
         }
@@ -250,7 +254,7 @@ impl Staged {
         result
     }
 
-    fn run_staged(&self, cancel: &Cancel, s: &Sandbox, input: &Path, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {
+    fn run_staged(&self, cancel: &Cancel, s: &dyn Confine, input: &Path, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {
         let res = match self.resolve_staged(cancel, s, input) {
             Ok(r) => r,
             Err(e) => return (None, Err(e)),
@@ -382,7 +386,7 @@ pub struct Resolution {
 
 /// Has Bazel resolve the project's module graph from the staged registry, in the sandbox, and
 /// validates Bazel's selection against the releases ([`rack_registry::check_graph`]).
-pub fn resolve(cancel: &Cancel, s: &Sandbox, st: &Staged) -> Result<Resolution> {
+pub fn resolve(cancel: &Cancel, s: &dyn Confine, st: &Staged) -> Result<Resolution> {
     st.validate()?;
     let input = st.stage()?;
     let res = st.resolve_staged(cancel, s, &input);
@@ -417,19 +421,19 @@ enum RunKind {
 /// Resolves the project's graph and builds its crate in the sandbox, with every proof checked,
 /// exporting its results and logs to `export_dir`, which must not exist. A program is built with
 /// every pass (o3).
-pub fn build_staged(cancel: &Cancel, s: &Sandbox, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+pub fn build_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Build)
 }
 
 /// Resolves the project's graph and runs its tests, NAME_test, in the sandbox with every proof
 /// checked.
-pub fn test_staged(cancel: &Cancel, s: &Sandbox, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+pub fn test_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Test)
 }
 
 /// Builds the project's crate and its tests' harness, checking every proof of the graph, the
 /// root and its tests, and exports nothing but the build's logs (rack verify).
-pub fn check_staged(cancel: &Cancel, s: &Sandbox, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+pub fn check_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Check)
 }
 

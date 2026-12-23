@@ -1,0 +1,2 @@
+error: --input needs a value
+hint: `rack --help` lists the commands and flags

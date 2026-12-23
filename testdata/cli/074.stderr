@@ -1,17 +1,2 @@
-rack: init takes one name, got 0
-
-Usage: rack [--json] init NAME --kind bin|lib [--sdk ID]
-
-Makes the project NAME in a new folder NAME here: rack.toml, the kind's
-template (src/main.rt for bin, src/lib.rt with LICENSE for lib,
-specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
-.gitignore and a README. It overwrites nothing and makes no lock. Below a
-rack-workspace.toml, the project is added to the workspace's members.
-
-  --kind   bin for a program, lib for a library
-  --sdk    the installed SDK to use; by default, the workspace's, or else the
-           default SDK
-
-NAME is a-z, then up to 47 of a-z, 0-9 and _, the last not _. A name that is
-Rattle's, its library's, a Bazel module's in the SDK or rack's own is refused,
-so that a library can be published as a can under the name it has.
+error: init needs NAME
+hint: usage: rack init NAME --kind bin|lib [--sdk ID]
