@@ -6,6 +6,7 @@
 
 mod archive;
 mod consumer;
+mod declared;
 mod frozen;
 mod can;
 mod staged;

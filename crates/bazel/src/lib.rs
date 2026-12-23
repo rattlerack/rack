@@ -9,6 +9,7 @@ mod bazel;
 mod cgroup;
 mod init;
 mod probe;
+mod report;
 mod sandbox;
 mod seccomp;
 

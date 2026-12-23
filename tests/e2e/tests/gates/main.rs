@@ -9,6 +9,7 @@
 //! - the others build with the real SDK on a supported host, and are skipped elsewhere.
 
 mod consumer;
+mod failures;
 mod measures;
 mod projects;
 mod publication;
@@ -23,12 +24,13 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
-    let tests: [Test; 8] = [
+    let tests: [Test; 9] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
         ("t01_sdk_at_two_places", t01::t01_sdk_at_two_places),
         ("t03_to_t06_projects", projects::t03_to_t06_projects),
+        ("a_failure_says_what_failed_and_where", failures::a_failure_says_what_failed_and_where),
         ("t07_publication", publication::t07_publication),
         ("seeds_and_the_example", seeds::seeds_and_the_example),
         ("measures", measures::measures),

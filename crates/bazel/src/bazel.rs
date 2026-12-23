@@ -12,6 +12,7 @@ use rack_schema::SdkManifest;
 use rack_transport::Cancel;
 use serde::Deserialize;
 
+use crate::report;
 use crate::sandbox::{Limits, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec};
 
 /// A Bazel workspace that an installed SDK builds in a sandbox.
@@ -159,6 +160,10 @@ impl Workspace {
             // either way.
             "--spawn_strategy=processwrapper-sandbox".into(),
             format!("--build_event_json_file={SCRATCH_PATH}/{EVENTS_LOG}"),
+            // Bazel leaves out all of an action's output past this size, 1 MiB by default, and a
+            // proof's message can be longer. Half of what the sandbox may write leaves room for
+            // the rest of the build's.
+            format!("--experimental_ui_max_stdouterr_bytes={}", (self.limits.output_bytes / 2).min((1 << 30) - 1024)),
         ]);
         argv.extend(self.manifest.bazel.build_flags.iter().cloned());
         argv.push("--".into());
@@ -187,10 +192,13 @@ impl Workspace {
         if let Err(e) = self.validate(targets) {
             return (None, Err(e));
         }
-        let diagnostics = Arc::new(Mutex::new(Tail { max: 64 << 10, buf: Vec::new() }));
+        // The sandbox bounds the output, so all of it is kept.
+        let diagnostics = Arc::new(Mutex::new(Vec::<u8>::new()));
         let mut spec = self.spec(self.argv(command, targets));
         spec.results = results.to_vec();
         spec.logs = vec![EVENTS_LOG.into()];
+        let test_logs: BTreeMap<String, String> = if command == "test" { targets.iter().map(|t| (t.clone(), test_log(t))).collect() } else { BTreeMap::new() };
+        spec.logs.extend(test_logs.values().cloned());
         spec.export_dir = Some(export_dir.to_path_buf());
         spec.stdout = Some(diagnostics.clone() as Sink);
         spec.stderr = Some(diagnostics.clone() as Sink);
@@ -198,10 +206,11 @@ impl Workspace {
             Ok(r) => r,
             Err(e) => return (None, Err(e)),
         };
-        let diag = diagnostics.lock().unwrap().text();
-        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, export_dir: Some(export_dir.to_path_buf()) };
+        let diag = String::from_utf8_lossy(&diagnostics.lock().unwrap()).into_owned();
+        let test_logs = test_logs.into_iter().map(|(t, log)| (t, export_dir.join("logs").join(log))).filter(|(_, log)| log.exists()).collect();
+        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs, export_dir: Some(export_dir.to_path_buf()) };
         if let Some(why) = o.result.ended() {
-            let e = Error::new(Code::BuildFailed, format!("bazel {command} was ended: {why}")).with("diagnostics", last_lines(&o.diagnostics, 20));
+            let e = Error::new(Code::BuildFailed, format!("bazel {command} was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
             return (Some(o), Err(e));
         }
         let events = match read_events(&export_dir.join("logs").join(EVENTS_LOG)) {
@@ -215,14 +224,25 @@ impl Workspace {
     }
 }
 
-/// A Bazel command's result: how the sandbox ended, the actions and tests that failed, and the
-/// end of its diagnostics.
+/// The log Bazel keeps of a test target's run, by path under /scratch.
+fn test_log(target: &str) -> String {
+    let label = target.trim_start_matches("//");
+    let (package, name) = label.split_once(':').unwrap_or((label, label.rsplit('/').next().unwrap_or(label)));
+    let package = if package.is_empty() { String::new() } else { format!("{package}/") };
+    format!("workspace/bazel-testlogs/{package}{name}/test.log")
+}
+
+/// A Bazel command's result: how the sandbox ended, the actions and tests that failed, and what
+/// Bazel and the tests wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub result: RunResult,
     pub failed_actions: Vec<FailedAction>,
     pub tests: BTreeMap<String, String>,
+    /// All that Bazel, and the compiler under it, wrote.
     pub diagnostics: String,
+    /// The whole output of each test target that ran, a file under `export_dir`.
+    pub test_logs: BTreeMap<String, PathBuf>,
     /// Holds the exported results/ and logs/.
     pub export_dir: Option<PathBuf>,
 }
@@ -257,8 +277,16 @@ pub fn test(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], exp
 impl Outcome {
     fn classify(&self, command: &str, targets: &[String], e: &Events) -> Result<()> {
         let res = &self.result;
-        let detail = |err: Error| err.with("exitCode", res.exit_code.to_string()).with("diagnostics", last_lines(&self.diagnostics, 20));
-        let proofs: Vec<String> = self.failed_actions.iter().filter(|a| PROOF_MNEMONICS.contains(&a.mnemonic.as_str())).map(|a| a.to_string()).collect();
+        // What the compiler reports, or, when it reports nothing, the start of what Bazel does.
+        let detail = |err: Error| {
+            let err = err.with("exitCode", res.exit_code.to_string());
+            let found = report::compiler_failures(&self.diagnostics);
+            if found.failures.is_empty() { err.with("diagnostics", report::excerpt(&self.diagnostics)) } else { found.into_error(err) }
+        };
+        // One target may have two actions of a kind.
+        let mut proofs: Vec<String> = self.failed_actions.iter().filter(|a| PROOF_MNEMONICS.contains(&a.mnemonic.as_str())).map(|a| a.to_string()).collect();
+        proofs.sort();
+        proofs.dedup();
         if !proofs.is_empty() {
             return Err(detail(Error::new(Code::ProofFailed, format!("a proof does not check: {}", proofs.join(", ")))));
         }
@@ -267,7 +295,7 @@ impl Outcome {
         }
         if res.exit_code != 0 {
             if command == "test" && res.exit_code == 3 {
-                return Err(detail(Error::new(Code::TestFailed, format!("tests failed: {}", failed_tests(&self.tests)))));
+                return Err(self.test_detail(Error::new(Code::TestFailed, format!("tests failed: {}", failed_tests(&self.tests))))?);
             }
             if command == "test" && res.exit_code == 4 {
                 return Err(detail(Error::new(Code::TestFailed, "no tests ran")));
@@ -291,6 +319,24 @@ impl Outcome {
             }
         }
         Ok(())
+    }
+}
+
+impl Outcome {
+    /// A failure of the tests with each test that failed, from the tests' logs, or, when no log
+    /// names one, the end of what they wrote.
+    fn test_detail(&self, err: Error) -> Result<Error> {
+        let mut found = report::Found::default();
+        for log in self.test_logs.values() {
+            let f = File::open(log).map_err(|e| Error::wrap(Code::Io, e, "cannot read the tests' log"))?;
+            found.extend(report::test_failures(BufReader::new(f)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the tests' log"))?);
+        }
+        let err = err.with("exitCode", self.result.exit_code.to_string());
+        if !found.failures.is_empty() {
+            return Ok(found.into_error(err));
+        }
+        let output = if found.rest.is_empty() { report::plain(&last_lines(&self.diagnostics, 20)) } else { found.rest };
+        Ok(err.with("diagnostics", output))
     }
 }
 
@@ -397,7 +443,7 @@ pub(crate) fn last_lines(s: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// Keeps the last bytes written to it, for bounded diagnostics.
+/// Keeps the last bytes written to it, for a resolution's bounded diagnostics.
 struct Tail {
     max: usize,
     buf: Vec<u8>,
@@ -466,14 +512,14 @@ pub fn mod_graph(cancel: &Cancel, s: &Sandbox, w: &Workspace) -> (Option<Outcome
         Ok(r) => r,
         Err(e) => return (None, Err(e)),
     };
-    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), export_dir: None };
+    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), export_dir: None };
     if let Some(why) = o.result.ended() {
-        let e = Error::new(Code::Resolution, format!("bazel mod graph was ended: {why}")).with("diagnostics", last_lines(&o.diagnostics, 20));
+        let e = Error::new(Code::Resolution, format!("bazel mod graph was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
     }
     let g = graph.lock().unwrap();
     if o.result.exit_code != 0 || g.over {
-        let e = Error::new(Code::Resolution, format!("Bazel could not resolve the module graph (status {})", o.result.exit_code)).with("diagnostics", last_lines(&o.diagnostics, 20));
+        let e = Error::new(Code::Resolution, format!("Bazel could not resolve the module graph (status {})", o.result.exit_code)).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
     }
     let data = g.buf.clone();
@@ -492,6 +538,13 @@ mod tests {
         for t in ["bounds", "//a b", "//a:", "@r b//x", ":x", "//a:b:c", "@@//x:y"] {
             assert!(!target_label(t), "{t}");
         }
+    }
+
+    #[test]
+    fn test_logs_lie_under_bazels_testlogs() {
+        assert_eq!(test_log("//:wire_test"), "workspace/bazel-testlogs/wire_test/test.log");
+        assert_eq!(test_log("//bounds:bounds_test"), "workspace/bazel-testlogs/bounds/bounds_test/test.log");
+        assert_eq!(test_log("//a/b"), "workspace/bazel-testlogs/a/b/b/test.log");
     }
 
     #[test]

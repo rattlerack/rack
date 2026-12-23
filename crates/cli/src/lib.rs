@@ -13,6 +13,7 @@ use rack_transport::Cancel;
 use rack_trust::Root;
 
 mod discover;
+mod failures;
 pub mod json;
 mod project;
 mod registry;
@@ -205,13 +206,14 @@ impl Context<'_> {
         let code = rack_failure::code_of(err);
         let message = err.to_string();
         if json {
-            let error = J::obj([("code", J::str(code.as_str())), ("details", J::map(&err.details)), ("message", J::str(message))]);
+            let error = J::obj([("code", J::str(code.as_str())), ("details", failures::details(err)), ("message", J::str(message))]);
             let envelope = J::obj([("error", error), ("ok", J::Bool(false))]);
             if let Ok(mut w) = self.stdout.lock() {
                 let _ = w.write_all(&envelope.encode());
             }
         } else {
             let mut text = format!("rack: {message}\n");
+            text.push_str(&failures::text(&err.failures));
             for (k, v) in &err.details {
                 text.push_str(&format!("  {k}: {v}\n"));
             }

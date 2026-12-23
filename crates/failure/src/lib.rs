@@ -105,25 +105,82 @@ impl fmt::Display for Code {
     }
 }
 
-/// A failure: its code, an actionable message, bounded non-secret details, and the error that
-/// caused it.
+/// A place in a source file, with the file named as the tool that reports it names it: from the
+/// project's folder, for the project's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub file: String,
+    pub line: u32,
+    pub column: Option<u32>,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.file, self.line)?;
+        match self.column {
+            Some(c) => write!(f, ":{c}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A goal that a proof leaves open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub name: String,
+    /// The line, in its error's file, of the code that has to meet it.
+    pub line: Option<u32>,
+    /// The goal as the compiler states it, and why it does not hold.
+    pub text: String,
+}
+
+/// One thing in the user's code that failed a build or a test, as the tool that found it reports
+/// it. Its texts are bounded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// A test that failed.
+    Test {
+        name: String,
+        /// Why the test runner failed it, such as `panicked`.
+        reason: String,
+        /// The panic's message and place, when the test printed them.
+        message: Option<String>,
+        place: Option<Place>,
+        /// The end of what the test printed, when that holds no panic's message.
+        output: Option<String>,
+        /// Where the project declares the test.
+        declared: Option<Place>,
+    },
+    /// An error of the compiler, a proof's included.
+    Compiler {
+        message: String,
+        place: Option<Place>,
+        goals: Vec<Goal>,
+        /// The rest of the message, when it states no goal.
+        text: String,
+    },
+}
+
+/// A failure: its code, an actionable message, bounded non-secret details, what in the user's
+/// code failed, and the error that caused it.
 #[derive(Debug)]
 pub struct Error {
     pub code: Code,
     pub message: String,
     pub details: BTreeMap<String, String>,
+    pub failures: Vec<Failure>,
     pub source: Option<Box<dyn StdError + Send + Sync + 'static>>,
 }
 
 impl Error {
     /// A failure with a message.
     pub fn new(code: Code, message: impl Into<String>) -> Error {
-        Error { code, message: message.into(), details: BTreeMap::new(), source: None }
+        Error { code, message: message.into(), details: BTreeMap::new(), failures: Vec::new(), source: None }
     }
 
     /// A failure caused by `err`.
     pub fn wrap(code: Code, err: impl Into<Box<dyn StdError + Send + Sync + 'static>>, message: impl Into<String>) -> Error {
-        Error { code, message: message.into(), details: BTreeMap::new(), source: Some(err.into()) }
+        Error { code, message: message.into(), details: BTreeMap::new(), failures: Vec::new(), source: Some(err.into()) }
     }
 
     /// The failure with one more detail.

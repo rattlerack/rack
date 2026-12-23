@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use rack_bazel::*;
-use rack_failure::{Code, Error};
+use rack_failure::{Code, Error, Failure};
 use rack_registrytest::{Outcome, Test, run_tests};
 use rack_transport::Cancel;
 
@@ -25,7 +25,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(init(&args[2..]));
     }
-    let tests: [Test; 14] = [
+    let tests: [Test; 15] = [
         ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
         ("unsupported_host_fails_closed", unsupported_host_fails_closed),
         ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -39,6 +39,7 @@ fn main() {
         ("build_checks_proofs_and_tests_run", build_checks_proofs_and_tests_run),
         ("false_proof_fails_as_proof_failure", false_proof_fails_as_proof_failure),
         ("failing_test_fails_as_test_failure", failing_test_fails_as_test_failure),
+        ("a_long_message_is_kept_whole", a_long_message_is_kept_whole),
         ("t08_malicious_bazel_module_is_contained", t08_malicious_bazel_module_is_contained),
     ];
     run_tests(&tests);
@@ -466,6 +467,25 @@ fn failing_test_fails_as_test_failure() -> Outcome {
     edit(&input.join("bounds/src/lib.rt"), "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
     let (o, err) = test(&Cancel::new(), &s, &workspace(&sdk, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
     want_failure(&o, err, Code::TestFailed, "//bounds:bounds_test");
+    Ok(())
+}
+
+// An action's message longer than Bazel shows by default (1 MiB) is kept whole, and its error is
+// still given with its place and goal.
+fn a_long_message_is_kept_whole() -> Outcome {
+    let (s, sdk, m) = installed_sdk()?;
+    let dir = Scratch::new("long-message");
+    let input = dir.path().join("long");
+    fs::create_dir_all(&input).unwrap();
+    let facts = "      fact : a line of the message's middle\n".repeat(50_000);
+    fs::write(input.join("message.txt"), format!("error: `f` has goals that its tactic doesn't prove\n  --> src/lib.rt:3:1\n{facts}    goal returns, line 4 : ⟦n ≤ 3⟧\n      -- it does not follow\n\nfound 1 error\n")).unwrap();
+    fs::write(input.join("MODULE.bazel"), format!("module(name = \"long\")\n\nbazel_dep(name = \"rattle\", version = \"{}\")\n", m.id)).unwrap();
+    fs::write(input.join("BUILD.bazel"), "genrule(\n    name = \"long\",\n    srcs = [\"message.txt\"],\n    outs = [\"out\"],\n    cmd = \"cat $(location message.txt) >&2; exit 1\",\n)\n").unwrap();
+    let (o, err) = build(&Cancel::new(), &s, &workspace(&sdk, &m, &input), &targets(&["//:long"]), &[], &dir.path().join("out"));
+    let (o, failures) = (o.unwrap(), err.unwrap_err().failures);
+    assert_eq!(o.diagnostics.matches("a line of the message's middle").count(), 50_000);
+    let [Failure::Compiler { place: Some(place), goals, .. }] = &failures[..] else { panic!("{failures:?}") };
+    assert!(place.to_string() == "src/lib.rt:3:1" && goals.len() == 1 && goals[0].text == "goal returns, line 4 : ⟦n ≤ 3⟧\n  -- it does not follow", "{failures:?}");
     Ok(())
 }
 

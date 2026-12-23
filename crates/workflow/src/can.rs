@@ -12,7 +12,7 @@ use rack_transport::Cas;
 
 use crate::archive::{check_can_archive, temp_dir};
 use crate::consumer::Env;
-use crate::frozen::{frozen_staged, keep_report, prepare};
+use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare};
 use crate::staged::{Staged, StagedRun, build_staged, graph_text, same_graph, test_staged};
 
 /// A library's checked build and test, as rack build and rack test run them.
@@ -133,10 +133,19 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Submission> {
         let parent = temp_dir(&pr.p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
         e.say(&format!("building //:{} and running its tests with every proof checked", pr.m.name));
         let (c, err) = check_library(e, &s, &frozen_staged(e, &pr), &parent.join("out"));
-        keep_report(&pr.p, c.build.as_ref(), "build-events.json");
-        keep_report(&pr.p, c.test.as_ref(), "test-events.json");
+        let result = match &c.test {
+            Some(test) => {
+                let build = BUILD_REPORTS.keep(&pr.p, c.build.as_ref(), Ok(()));
+                TEST_REPORTS.keep(&pr.p, Some(test), err).and(build)
+            }
+            // The tests did not run: an earlier run's reports are not this one's.
+            None => {
+                let tests = TEST_REPORTS.keep(&pr.p, None, Ok(()));
+                BUILD_REPORTS.keep(&pr.p, c.build.as_ref(), err).and(tests)
+            }
+        };
         let _ = rack_project::remove_tree(&parent);
-        err?;
+        result?;
         let after = rack_publish::read_project(&pr.p.dir)?;
         if rack_publish::file_hashes(&tree) != rack_publish::file_hashes(&after) {
             return Err(Error::new(Code::Io, "the project's files changed during its checked build: run rack can prepare again"));

@@ -206,7 +206,7 @@ impl Staged {
         let w = self.workspace(input);
         let name = &self.manifest.name;
         let test_target = rack_project::root_target(&rack_project::test_target(name));
-        let (outcome, err) = match kind {
+        let (outcome, mut err) = match kind {
             RunKind::Test => rack_bazel::test(cancel, s, &w, &[test_target], export_dir),
             RunKind::Check => rack_bazel::build(cancel, s, &w, &[rack_project::root_target(name), test_target], &[], export_dir),
             RunKind::Build => {
@@ -218,6 +218,9 @@ impl Staged {
                 (outcome, err)
             }
         };
+        if let Err(e) = &mut err {
+            crate::declared::place_tests(input, &mut e.failures);
+        }
         r.outcome = outcome;
         if r.events_log.as_ref().is_some_and(|p| !p.exists()) {
             r.events_log = None;

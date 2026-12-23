@@ -13,8 +13,6 @@ use rack_registrytest::{Catalog, Library, Origin, Outcome, REGISTRY_ID, Syntheti
 use rack_schema::{Lock, SdkRecord, Status, Submission};
 use serde_json::Value;
 
-const CONTRACT: &str = "ensures { result ≡ specs.clamped value low high }";
-
 const DIAMOND_PROGRAM: &str = "//! Exits with the level of the base that the graph selected.
 
 #[total]
@@ -326,13 +324,6 @@ fn t06(g: &Gate, lock: &[u8]) {
     let tested = g.cli(&lib, 0, &["test"]);
     assert!(tested["passed"] == true && tested["target"] == "//:example_test", "library test: {tested}");
     g.refused(&lib, 2, "INVALID_ARGUMENT", &["run"]);
-    let source = lib.join("src/lib.rt");
-    let good = read(&source);
-    edit(&source, CONTRACT, "ensures { result ≡ value }");
-    g.refused(&lib, 6, "PROOF_FAILED", &["test"]);
-    fs::write(&source, &good).unwrap();
-    edit(&source, "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
-    g.refused(&lib, 6, "TEST_FAILED", &["test"]);
 }
 
 /// Checks rack.lock against section 7.5: exactly its fields, in canonical form, pinned to the

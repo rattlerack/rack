@@ -218,16 +218,60 @@ fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
     Ok((parent.join("out"), parent))
 }
 
-/// Copies a run's build events to .rack/reports/NAME.
-pub(crate) fn keep_report(p: &Project, r: Option<&StagedRun>, name: &str) {
-    let Some(log) = r.and_then(|r| r.events_log.as_ref()) else {
-        return;
-    };
-    let Ok(data) = fs::read(log) else {
-        return;
-    };
-    let _ = fs::create_dir_all(p.state("reports"));
-    let _ = rack_project::write_file_atomic(&p.state(&format!("reports/{name}")), &data, 0o644);
+/// The files that a run leaves in .rack/reports: Bazel's build events; all that Bazel and the
+/// compiler wrote; and, of a run of the tests, all that the tests wrote.
+pub(crate) struct Reports {
+    events: &'static str,
+    build: &'static str,
+    tests: Option<&'static str>,
+}
+
+pub(crate) const BUILD_REPORTS: Reports = Reports { events: "build-events.json", build: "build.log", tests: None };
+pub(crate) const TEST_REPORTS: Reports = Reports { events: "test-events.json", build: "test-build.log", tests: Some("test.log") };
+const VERIFY_REPORTS: Reports = Reports { events: "verify-events.json", build: "verify.log", tests: None };
+
+impl Reports {
+    /// Keeps a run's reports, in place of those of the run before, and returns the run's result:
+    /// a failed build, proof or test names the log that holds its whole message. The run's
+    /// exports must still be there.
+    pub(crate) fn keep(&self, p: &Project, r: Option<&StagedRun>, result: Result<()>) -> Result<()> {
+        let kept = self.write(p, r);
+        match (result, kept) {
+            (Ok(()), kept) => kept.map(|_| ()),
+            (Err(e), Ok(Some(log))) if matches!(e.code, Code::BuildFailed | Code::ProofFailed | Code::TestFailed) => Err(e.with("log", log.to_string_lossy())),
+            (Err(e), Ok(_)) => Err(e),
+            (Err(e), Err(why)) => Err(e.with("logNotKept", why.to_string())),
+        }
+    }
+
+    /// Writes the reports, and returns the log to read first: the tests', when they ran.
+    fn write(&self, p: &Project, r: Option<&StagedRun>) -> Result<Option<PathBuf>> {
+        let reports = p.dir.join(rack_project::REPORTS_DIR);
+        for name in [Some(self.events), Some(self.build), self.tests].into_iter().flatten() {
+            match fs::remove_file(reports.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", reports.join(name).display()))),
+                _ => {}
+            }
+        }
+        let Some(outcome) = r.and_then(|r| r.outcome.as_ref()) else {
+            return Ok(None);
+        };
+        let failed = |e, name: &str| Error::wrap(Code::Io, e, format!("cannot write {}", reports.join(name).display()));
+        fs::create_dir_all(&reports).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", reports.display())))?;
+        if let Some(events) = r.and_then(|r| r.events_log.as_ref()) {
+            fs::rename(events, reports.join(self.events)).map_err(|e| failed(e, self.events))?;
+        }
+        let mut log = reports.join(self.build);
+        rack_project::write_file_atomic(&log, outcome.diagnostics.as_bytes(), 0o644)?;
+        // A project has one test target.
+        if let (Some(name), Some(tests)) = (self.tests, outcome.test_logs.values().next()) {
+            log = reports.join(name);
+            // Bazel leaves its log executable.
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(tests, fs::Permissions::from_mode(0o644)).and_then(|()| fs::rename(tests, &log)).map_err(|e| failed(e, name))?;
+        }
+        Ok(Some(log))
+    }
 }
 
 /// Builds the project frozen from its lock (rack build), every proof checked, and exports the
@@ -242,8 +286,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let result = (|| {
         e.say(&format!("building //:{} with every proof checked", pr.m.name));
         let (run, err) = build_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
-        keep_report(&pr.p, run.as_ref(), "build-events.json");
-        err?;
+        BUILD_REPORTS.keep(&pr.p, run.as_ref(), err)?;
         let run = run.expect("a finished build has its run");
         let dest = pr.p.state("out");
         fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
@@ -271,9 +314,9 @@ pub fn test(e: &Env, dir: &Path, offline: bool) -> Result<TestResult> {
         let (out, parent) = export_dir(&pr.p)?;
         e.say(&format!("testing //:{} with every proof checked", rack_project::test_target(&pr.m.name)));
         let (run, err) = test_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
-        keep_report(&pr.p, run.as_ref(), "test-events.json");
+        let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
-        err?;
+        result?;
         Ok(TestResult { target: rack_project::root_target(&rack_project::test_target(&pr.m.name)), passed: true })
     })
 }
@@ -287,9 +330,9 @@ pub fn verify(e: &Env, dir: &Path, offline: bool) -> Result<VerifyResult> {
         let (out, parent) = export_dir(&pr.p)?;
         e.say(&format!("checking every proof of {}'s graph from scratch", pr.m.name));
         let (run, err) = check_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
-        keep_report(&pr.p, run.as_ref(), "verify-events.json");
+        let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
-        err?;
+        result?;
         let report = pr.p.state("reports/trust-report.md");
         let reports = report.parent().expect("the reports folder");
         fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;

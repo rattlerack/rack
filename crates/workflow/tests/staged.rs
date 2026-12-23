@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rack_bazel::{BUILD_LIMITS, INIT_COMMAND, Limits, Sandbox};
-use rack_failure::Code;
+use rack_failure::{Code, Failure};
 use rack_registrytest::{Home, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, SdkManifest, Time};
 use rack_transport::Cancel;
@@ -152,9 +152,24 @@ fn library_proofs_and_tests() -> Outcome {
     fs::write(dir.join("src/lib.rt"), false_proof).unwrap();
     let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-false"));
     assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "a false proof: {err:?}\n{}", diagnostics(&run));
+    // The error, its place and its goal are given, not the end of the message.
+    let line_of = |text: &str| source.lines().position(|l| l.contains(text)).unwrap() as u32 + 1;
+    // The goal is about what the body gives: the `if` whose last arm is `value`.
+    let returned = source.lines().position(|l| l == "        value").unwrap() as u32 + 2;
+    let failures = err.unwrap_err().failures;
+    let [Failure::Compiler { message, place: Some(place), goals, .. }] = &failures[..] else { panic!("a false proof's failures: {failures:?}\n{}", diagnostics(&run)) };
+    assert!(message.contains("`clamp` has goals") && place.file == "src/lib.rt" && place.line == line_of("pub fn clamp"), "{failures:?}");
+    assert!(goals.len() == 1 && goals[0].line == Some(returned) && goals[0].text.starts_with("goal returns"), "{failures:?}");
     let failing = source.replacen("assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);", 1);
     fs::write(dir.join("src/lib.rt"), failing).unwrap();
     let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-failing"));
     assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::TestFailed), "a failing test: {err:?}\n{}", diagnostics(&run));
+    // The test is named, with where it is declared: Rattle prints no message for its assertion.
+    let failures = err.unwrap_err().failures;
+    let [Failure::Test { name, reason, declared: Some(declared), .. }] = &failures[..] else { panic!("a failing test's failures: {failures:?}") };
+    assert!(name == "example::clamps_into_the_range" && reason == "panicked", "{failures:?}");
+    assert!(declared.file == "src/lib.rt" && declared.line == line_of("fn clamps_into_the_range"), "{failures:?}");
+    let log = fs::read_to_string(&run.unwrap().outcome.unwrap().test_logs["//:example_test"]).unwrap();
+    assert!(log.contains("FAILED  example::clamps_into_the_range: panicked") && log.contains("0 passed, 1 failed"), "the tests' log:\n{log}");
     Ok(())
 }
