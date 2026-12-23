@@ -14,18 +14,18 @@ pub enum Status {
     Revoked,
 }
 
-/// The model's `SdkRec`: an SDK's id, the digest of its immutable fields, and its status.
+/// The model's `ToolchainRec`: a toolchain's id, the digest of its immutable fields, and its status.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SdkFact {
+pub struct ToolchainFact {
     pub id: String,
     pub immutable: String,
     pub status: Status,
 }
 
-/// One proof report of a release: its SDK, and its digest and URL.
+/// One proof report of a release: its toolchain, and its digest and URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
-    pub sdk: String,
+    pub toolchain: String,
     pub value: String,
 }
 
@@ -47,7 +47,7 @@ pub struct Snapshot {
     pub sequence: i64,
     pub payload_hash: String,
     pub previous_hash: Option<String>,
-    pub sdks: Vec<SdkFact>,
+    pub toolchains: Vec<ToolchainFact>,
     pub cans: Vec<CanFact>,
 }
 
@@ -74,9 +74,9 @@ pub enum Reason {
     Rollback,
     Equivocation,
     BrokenChain,
-    SdkRemoved,
-    SdkMutated,
-    SdkUnrevoked,
+    ToolchainRemoved,
+    ToolchainMutated,
+    ToolchainUnrevoked,
     CanRemoved,
     CanMutated,
     CanUnrevoked,
@@ -94,9 +94,9 @@ impl Reason {
         Reason::Rollback,
         Reason::Equivocation,
         Reason::BrokenChain,
-        Reason::SdkRemoved,
-        Reason::SdkMutated,
-        Reason::SdkUnrevoked,
+        Reason::ToolchainRemoved,
+        Reason::ToolchainMutated,
+        Reason::ToolchainUnrevoked,
         Reason::CanRemoved,
         Reason::CanMutated,
         Reason::CanUnrevoked,
@@ -115,13 +115,13 @@ impl fmt::Display for Reason {
             Reason::Rollback => "the catalog's sequence is lower than the trusted one (a rollback)",
             Reason::Equivocation => "the catalog has the trusted sequence with another payload (equivocation)",
             Reason::BrokenChain => "the catalog does not chain to the trusted payload",
-            Reason::SdkRemoved => "the catalog drops an SDK record that the trusted one has",
-            Reason::SdkMutated => "the catalog changes an immutable field of an SDK record",
-            Reason::SdkUnrevoked => "the catalog returns a revoked SDK to use",
+            Reason::ToolchainRemoved => "the catalog drops a toolchain record that the trusted one has",
+            Reason::ToolchainMutated => "the catalog changes an immutable field of a toolchain record",
+            Reason::ToolchainUnrevoked => "the catalog returns a revoked toolchain to use",
             Reason::CanRemoved => "the catalog drops a can release that the trusted one has",
             Reason::CanMutated => "the catalog changes an immutable field of a can release",
             Reason::CanUnrevoked => "the catalog returns a revoked can release to use",
-            Reason::SupportWithdrawn => "the catalog withdraws a supported SDK or proof report of a release",
+            Reason::SupportWithdrawn => "the catalog withdraws a supported toolchain or proof report of a release",
         })
     }
 }
@@ -150,12 +150,12 @@ fn first_reason(reasons: impl IntoIterator<Item = Option<Reason>>) -> Option<Rea
     reasons.into_iter().flatten().next()
 }
 
-/// The model's `sdkBreak`.
-fn sdk_break(old: &SdkFact, news: &[SdkFact]) -> Option<Reason> {
+/// The model's `toolchainBreak`.
+fn toolchain_break(old: &ToolchainFact, news: &[ToolchainFact]) -> Option<Reason> {
     match news.iter().find(|n| n.id == old.id) {
-        None => Some(Reason::SdkRemoved),
-        Some(n) if n.immutable != old.immutable => Some(Reason::SdkMutated),
-        Some(n) if old.status == Status::Revoked && n.status != Status::Revoked => Some(Reason::SdkUnrevoked),
+        None => Some(Reason::ToolchainRemoved),
+        Some(n) if n.immutable != old.immutable => Some(Reason::ToolchainMutated),
+        Some(n) if old.status == Status::Revoked && n.status != Status::Revoked => Some(Reason::ToolchainUnrevoked),
         Some(_) => None,
     }
 }
@@ -179,7 +179,7 @@ fn can_break(old: &CanFact, news: &[CanFact]) -> Option<Reason> {
 
 /// The model's `preservationBreak`.
 pub fn preservation_break(old: &Snapshot, new: &Snapshot) -> Option<Reason> {
-    first_reason(old.sdks.iter().map(|o| sdk_break(o, &new.sdks)).chain(old.cans.iter().map(|o| can_break(o, &new.cans))))
+    first_reason(old.toolchains.iter().map(|o| toolchain_break(o, &new.toolchains)).chain(old.cans.iter().map(|o| can_break(o, &new.cans))))
 }
 
 /// The model's `reviewHolds`.

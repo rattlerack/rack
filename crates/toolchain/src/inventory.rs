@@ -1,4 +1,4 @@
-//! An SDK's files.sha256 (specification section 7.2), and the checks of an SDK's files against
+//! A toolchain's files.sha256 (specification section 7.2), and the checks of a toolchain's files against
 //! it.
 
 use std::collections::BTreeMap;
@@ -8,10 +8,10 @@ use std::path::Path;
 
 use rack_progress::{Progress, Unit};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{SDK_INVENTORY_NAME, SdkManifest};
+use rack_schema::{TOOLCHAIN_INVENTORY_NAME, ToolchainManifest};
 use sha2::{Digest, Sha256};
 
-/// An SDK's files.sha256: the SHA-256 of every regular file of the SDK but itself, by
+/// A toolchain's files.sha256: the SHA-256 of every regular file of the toolchain but itself, by
 /// slash-separated path.
 pub type Inventory = BTreeMap<String, String>;
 
@@ -47,8 +47,8 @@ pub fn parse_inventory(data: &[u8]) -> Result<Inventory> {
             Some((d, rest)) if d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) && rest.len() > 2 && rest.starts_with("  ") => (d, &rest[2..]),
             _ => return Err(integrity(format!("files.sha256 line {n} is not a digest, two spaces and a path"))),
         };
-        if p == SDK_INVENTORY_NAME || !plain_relative(p) || p.contains(['\\', '\0']) {
-            return Err(integrity(format!("files.sha256 line {n} names {p:?}, which is not a plain relative path of the SDK")));
+        if p == TOOLCHAIN_INVENTORY_NAME || !plain_relative(p) || p.contains(['\\', '\0']) {
+            return Err(integrity(format!("files.sha256 line {n} names {p:?}, which is not a plain relative path of the toolchain")));
         }
         if p <= previous.as_str() {
             return Err(integrity(format!("files.sha256 line {n} ({p}) is out of order or repeated")));
@@ -64,11 +64,11 @@ pub fn parse_inventory(data: &[u8]) -> Result<Inventory> {
 pub fn check_extracted(inv: &Inventory, files: &[rack_transport::File]) -> Result<()> {
     let mut seen = 0;
     for f in files {
-        if f.path == SDK_INVENTORY_NAME {
+        if f.path == TOOLCHAIN_INVENTORY_NAME {
             continue;
         }
         let Some(want) = inv.get(&f.path) else {
-            return Err(integrity(format!("the SDK holds {}, which files.sha256 does not list", f.path)).with("file", &f.path));
+            return Err(integrity(format!("the toolchain holds {}, which files.sha256 does not list", f.path)).with("file", &f.path));
         };
         if f.sha256 != *want {
             return Err(integrity(format!("{} does not match its digest in files.sha256", f.path)).with("file", &f.path));
@@ -77,7 +77,7 @@ pub fn check_extracted(inv: &Inventory, files: &[rack_transport::File]) -> Resul
     }
     if seen != inv.len()
         && let Some(p) = inv.keys().find(|p| !files.iter().any(|f| f.path == **p)) {
-            return Err(integrity(format!("files.sha256 lists {p}, which the SDK lacks")).with("file", p));
+            return Err(integrity(format!("files.sha256 lists {p}, which the toolchain lacks")).with("file", p));
         }
     Ok(())
 }
@@ -88,12 +88,12 @@ pub(crate) fn hash_file(file: &Path) -> io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Checks an installed SDK folder against its inventory, reading every file again: only regular
+/// Checks an installed toolchain folder against its inventory, reading every file again: only regular
 /// files and folders, exactly the files listed, each with its digest (S04: before each cold
 /// use).
 pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<()> {
     fn walk(inv: &Inventory, root: &Path, dir: &Path, seen: &mut usize, progress: &Progress) -> Result<()> {
-        let read_err = |e: io::Error| Error::wrap(Code::Io, e, format!("cannot read the SDK at {}", root.display()));
+        let read_err = |e: io::Error| Error::wrap(Code::Io, e, format!("cannot read the toolchain at {}", root.display()));
         let mut entries: Vec<_> = fs::read_dir(dir).map_err(read_err)?.collect::<io::Result<_>>().map_err(read_err)?;
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
@@ -105,20 +105,20 @@ pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<
                 continue;
             }
             if !t.is_file() {
-                return Err(integrity(format!("the SDK's {rel} is not a regular file or folder")).with("file", &rel));
+                return Err(integrity(format!("the toolchain's {rel} is not a regular file or folder")).with("file", &rel));
             }
-            if rel == SDK_INVENTORY_NAME {
+            if rel == TOOLCHAIN_INVENTORY_NAME {
                 continue;
             }
             let Some(want) = inv.get(&rel) else {
-                return Err(integrity(format!("the SDK holds {rel}, which files.sha256 does not list")).with("file", &rel));
+                return Err(integrity(format!("the toolchain holds {rel}, which files.sha256 does not list")).with("file", &rel));
             };
             let got = hash_file(&path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", path.display())))?;
             if got != *want {
-                return Err(integrity(format!("the SDK's {rel} no longer matches files.sha256")).with("file", &rel));
+                return Err(integrity(format!("the toolchain's {rel} no longer matches files.sha256")).with("file", &rel));
             }
             *seen += 1;
-            progress.count(*seen as u64, inv.len() as u64, Unit::Files, "checking the SDK's files");
+            progress.count(*seen as u64, inv.len() as u64, Unit::Files, "checking the toolchain's files");
         }
         Ok(())
     }
@@ -126,27 +126,27 @@ pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<
     walk(inv, root, root, &mut seen, progress)?;
     if seen != inv.len()
         && let Some(p) = inv.keys().find(|p| fs::symlink_metadata(root.join(p)).is_err()) {
-            return Err(integrity(format!("the SDK lacks {p}, which files.sha256 lists")).with("file", p));
+            return Err(integrity(format!("the toolchain lacks {p}, which files.sha256 lists")).with("file", p));
         }
     Ok(())
 }
 
-/// Checks that the files sdk.json names are in the inventory and that its digests are theirs.
-pub(crate) fn check_manifest(m: &SdkManifest, inv: &Inventory) -> Result<()> {
+/// Checks that the files toolchain.json names are in the inventory and that its digests are theirs.
+pub(crate) fn check_manifest(m: &ToolchainManifest, inv: &Inventory) -> Result<()> {
     for p in [&m.tools.bazel, &m.tools.rattle, &m.tools.antt, &m.proof_report, &m.sbom] {
         if !inv.contains_key(p) {
-            return Err(integrity(format!("sdk.json names {p}, which files.sha256 does not list")).with("file", p));
+            return Err(integrity(format!("toolchain.json names {p}, which files.sha256 does not list")).with("file", p));
         }
     }
     if inv[&m.tools.rattle] != m.compiler_sha256 {
-        return Err(integrity(format!("sdk.json's compilerSha256 is not the digest of {}", m.tools.rattle)));
+        return Err(integrity(format!("toolchain.json's compilerSha256 is not the digest of {}", m.tools.rattle)));
     }
     if inv[&m.proof_report] != m.proof_report_sha256 {
-        return Err(integrity(format!("sdk.json's proofReportSha256 is not the digest of {}", m.proof_report)));
+        return Err(integrity(format!("toolchain.json's proofReportSha256 is not the digest of {}", m.proof_report)));
     }
     for folder in [&m.bazel.module, &m.bazel.registry, &m.bazel.distdir] {
         if !inv.keys().any(|p| p.starts_with(&format!("{folder}/"))) {
-            return Err(integrity(format!("sdk.json names the folder {folder}, which holds no file of files.sha256")));
+            return Err(integrity(format!("toolchain.json names the folder {folder}, which holds no file of files.sha256")));
         }
     }
     Ok(())

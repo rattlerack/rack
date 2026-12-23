@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{self as schema, Envelope, CanRecord, Payload, ReviewPolicy, SdkRecord, Time, TrustState, Value};
+use rack_schema::{self as schema, Envelope, CanRecord, Payload, ReviewPolicy, ToolchainRecord, Time, TrustState, Value};
 use sha2::{Digest, Sha256};
 
 use crate::decide::*;
@@ -86,30 +86,30 @@ fn immutable_digest(v: Value, mutable: &[&str]) -> std::result::Result<String, s
     Ok(sha256_hex(&schema::canonical(&kept)?))
 }
 
-/// The decision's facts about an SDK record. Its status and notes may change; every other
+/// The decision's facts about a toolchain record. Its status and notes may change; every other
 /// field is immutable.
-pub fn sdk_fact_of(r: &SdkRecord) -> std::result::Result<SdkFact, schema::Error> {
-    Ok(SdkFact { id: r.id.clone(), immutable: immutable_digest(r.value(), &["status", "notes"])?, status: status_of(r.status) })
+pub fn toolchain_fact_of(r: &ToolchainRecord) -> std::result::Result<ToolchainFact, schema::Error> {
+    Ok(ToolchainFact { id: r.id.clone(), immutable: immutable_digest(r.value(), &["status", "notes"])?, status: status_of(r.status) })
 }
 
-/// The decision's facts about a release record. Its state, reason, supported SDKs and proof
+/// The decision's facts about a release record. Its state, reason, supported toolchains and proof
 /// reports may change; every other field is immutable.
 pub fn can_fact_of(r: &CanRecord) -> std::result::Result<CanFact, schema::Error> {
-    let immutable = immutable_digest(r.value(), &["state", "reason", "supportedSdks", "proofReportSha256BySdk", "proofReportUrlBySdk"])?;
+    let immutable = immutable_digest(r.value(), &["state", "reason", "supportedToolchains", "proofReportSha256ByToolchain", "proofReportUrlByToolchain"])?;
     Ok(CanFact {
         name: r.name.clone(),
         version: r.version.clone(),
         immutable,
         reviewed: r.reviewed,
         state: status_of(r.state),
-        supported: r.supported_sdks.clone(),
-        reports: r.proof_report_sha256_by_sdk.iter().map(|(id, digest)| report_of(id, digest, &r.proof_report_url_by_sdk[id])).collect(),
+        supported: r.supported_toolchains.clone(),
+        reports: r.proof_report_sha256_by_toolchain.iter().map(|(id, digest)| report_of(id, digest, &r.proof_report_url_by_toolchain[id])).collect(),
     })
 }
 
-/// The decision's fact of one proof report: its SDK, with its digest and URL.
-pub fn report_of(sdk: &str, digest: &str, url: &str) -> Report {
-    Report { sdk: sdk.to_string(), value: format!("{digest} {url}") }
+/// The decision's fact of one proof report: its toolchain, with its digest and URL.
+pub fn report_of(toolchain: &str, digest: &str, url: &str) -> Report {
+    Report { toolchain: toolchain.to_string(), value: format!("{digest} {url}") }
 }
 
 /// The decision's facts about a parsed payload.
@@ -118,7 +118,7 @@ pub fn snapshot_of(p: &Payload, payload: &[u8]) -> std::result::Result<Snapshot,
         sequence: p.sequence,
         payload_hash: payload_hash(payload),
         previous_hash: p.previous_payload_sha256.clone(),
-        sdks: p.sdks.iter().map(sdk_fact_of).collect::<std::result::Result<_, _>>()?,
+        toolchains: p.toolchains.iter().map(toolchain_fact_of).collect::<std::result::Result<_, _>>()?,
         cans: p.cans.iter().map(can_fact_of).collect::<std::result::Result<_, _>>()?,
     })
 }
@@ -138,7 +138,7 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
     let env = Envelope::parse(envelope).map_err(|e| Error::wrap(Code::Integrity, e, "the catalog envelope is malformed"))?;
     let key_matches = env.key_id == root.key_id();
     let signature_valid = verify_signature(&root.public_key, &env.payload, &env.signature);
-    let empty = Snapshot { sequence: 0, payload_hash: String::new(), previous_hash: None, sdks: vec![], cans: vec![] };
+    let empty = Snapshot { sequence: 0, payload_hash: String::new(), previous_hash: None, toolchains: vec![], cans: vec![] };
     if !key_matches || !signature_valid {
         // The model refuses on these facts alone, whatever the payload says.
         let c = Candidate { key_matches, signature_valid, registry_matches: false, review_optional: false, issued_at: 0, snapshot: empty };
@@ -181,21 +181,21 @@ impl Catalog {
         })
     }
 
-    /// Applies the use policy ([`usable`]) to an SDK of the catalog. It returns a warning when
-    /// a yanked SDK is used from a lock made while it was active, and a failure when the SDK
-    /// may not be used: REVOKED, YANKED, or SDK_MISSING when the catalog does not list it.
-    pub fn use_sdk(&self, id: &str, use_: Use) -> Result<Option<String>> {
-        let found = self.parsed.sdks.iter().rev().find(|r| r.id == id);
+    /// Applies the use policy ([`usable`]) to a toolchain of the catalog. It returns a warning when
+    /// a yanked toolchain is used from a lock made while it was active, and a failure when the toolchain
+    /// may not be used: REVOKED, YANKED, or TOOLCHAIN_MISSING when the catalog does not list it.
+    pub fn use_toolchain(&self, id: &str, use_: Use) -> Result<Option<String>> {
+        let found = self.parsed.toolchains.iter().rev().find(|r| r.id == id);
         match usable(found.map(|r| status_of(r.status)), use_) {
             UseVerdict::Allow => Ok(None),
-            UseVerdict::AllowWithWarning => Ok(Some(format!("SDK {id} is yanked: {}", found.map(|r| r.notes.as_str()).unwrap_or("")))),
-            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("SDK {id} is revoked and can no longer be used")).with("sdk", id)),
-            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("SDK {id} is yanked: choose another SDK")).with("sdk", id)),
-            UseVerdict::RejectUnknown => Err(Error::new(Code::SdkMissing, format!("the catalog lists no SDK {id}")).with("sdk", id)),
+            UseVerdict::AllowWithWarning => Ok(Some(format!("toolchain {id} is yanked: {}", found.map(|r| r.notes.as_str()).unwrap_or("")))),
+            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("toolchain {id} is revoked and can no longer be used")).with("toolchain", id)),
+            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("toolchain {id} is yanked: choose another toolchain")).with("toolchain", id)),
+            UseVerdict::RejectUnknown => Err(Error::new(Code::ToolchainMissing, format!("the catalog lists no toolchain {id}")).with("toolchain", id)),
         }
     }
 
-    /// Applies the use policy to a release of the catalog, as [`Catalog::use_sdk`] does; an
+    /// Applies the use policy to a release of the catalog, as [`Catalog::use_toolchain`] does; an
     /// unknown release fails resolution.
     pub fn use_can(&self, name: &str, version: &str, use_: Use) -> Result<Option<String>> {
         let found = self.parsed.cans.iter().rev().find(|r| r.name == name && r.version == version);

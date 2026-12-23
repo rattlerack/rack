@@ -6,6 +6,6 @@ module(name = "can.example")
 bazel_dep(name = "rattle", version = "0.1.0")
 local_path_override(
     module_name = "rattle",
-    path = ".rack/sdk/rattle",
+    path = ".rack/toolchain/rattle",
 )
-# rack-generated sha256:35d10967cfafa42e0dc421996c4c4696a77dcb9bf4702bd7007d47527263440d
+# rack-generated sha256:5268e534996ea721f74a02566455b8b6e64b81c7c53e21f41e576a5b98d7cf52

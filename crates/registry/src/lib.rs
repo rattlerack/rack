@@ -12,7 +12,7 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::names::module_name;
-use rack_schema::{CanRecord, SdkManifest, Value, m};
+use rack_schema::{CanRecord, ToolchainManifest, Value, m};
 
 mod discover;
 mod graph;
@@ -71,15 +71,15 @@ fn go_quote(s: &str) -> String {
 
 /// A release's MODULE.bazel in the registry, generated from its signed record and never taken
 /// from the can (section 8.3): its name, version and compatibility level (its major
-/// version), the SDK's rattle module, and its declared minimum versions, sorted.
-pub fn module_file(r: &CanRecord, sdk: &SdkManifest) -> Vec<u8> {
+/// version), the toolchain's rattle module, and its declared minimum versions, sorted.
+pub fn module_file(r: &CanRecord, toolchain: &ToolchainManifest) -> Vec<u8> {
     let mut b = format!(
         "module(\n    name = {},\n    version = {},\n    compatibility_level = {},\n)\n\n",
         go_quote(&module_name(&r.name)),
         go_quote(&r.version),
         major(&r.version)
     );
-    b.push_str(&format!("bazel_dep(name = {}, version = {})\n", go_quote(&sdk.bazel.module), go_quote(&sdk.sdk_module_version)));
+    b.push_str(&format!("bazel_dep(name = {}, version = {})\n", go_quote(&toolchain.bazel.module), go_quote(&toolchain.toolchain_module_version)));
     for (name, version) in &r.dependencies {
         b.push_str(&format!("bazel_dep(name = {}, version = {}, repo_name = {})\n", go_quote(&module_name(name)), go_quote(version), go_quote(name)));
     }
@@ -138,7 +138,7 @@ fn module_path(name: &str, version: &str, file: &str) -> String {
 }
 
 /// A registry's files, by slash path relative to its root.
-pub fn files(releases: &[Release], sdk: &SdkManifest, cas_dir: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+pub fn files(releases: &[Release], toolchain: &ToolchainManifest, cas_dir: &str) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut files = BTreeMap::from([("bazel_registry.json".to_string(), b"{}".to_vec())]);
     let mut by_name: BTreeMap<&str, Vec<&Release>> = BTreeMap::new();
     for r in releases {
@@ -146,7 +146,7 @@ pub fn files(releases: &[Release], sdk: &SdkManifest, cas_dir: &str) -> Result<B
         if files.contains_key(&path) {
             return Err(Error::new(Code::Internal, format!("release {} is given twice", key(&r.record.name, &r.record.version))));
         }
-        files.insert(path, module_file(&r.record, sdk));
+        files.insert(path, module_file(&r.record, toolchain));
         files.insert(module_path(&r.record.name, &r.record.version, "source.json"), source_file(&r.record, cas_dir)?);
         by_name.entry(&r.record.name).or_default().push(r);
     }
@@ -163,8 +163,8 @@ pub fn files(releases: &[Release], sdk: &SdkManifest, cas_dir: &str) -> Result<B
 
 /// Writes the registry of releases to `dir`, which must not exist: assembled in a temporary
 /// folder beside it and renamed into place whole.
-pub fn materialize(dir: &Path, releases: &[Release], sdk: &SdkManifest, cas_dir: &str) -> Result<()> {
-    let files = files(releases, sdk, cas_dir)?;
+pub fn materialize(dir: &Path, releases: &[Release], toolchain: &ToolchainManifest, cas_dir: &str) -> Result<()> {
+    let files = files(releases, toolchain, cas_dir)?;
     match fs::symlink_metadata(dir) {
         Ok(_) => return Err(Error::new(Code::Io, format!("{} already exists", dir.display()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}

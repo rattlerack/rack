@@ -1,2 +1,2 @@
-error: sdk install needs ID
-hint: usage: rack sdk install ID
+error: toolchain install needs ID
+hint: usage: rack toolchain install ID

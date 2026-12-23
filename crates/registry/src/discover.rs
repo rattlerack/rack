@@ -82,7 +82,7 @@ pub struct Discovery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// Every requested release must be active in the latest catalog and checked with the
-    /// project's SDK (sections 8.2 and 8.3).
+    /// project's toolchain (sections 8.2 and 8.3).
     ForNewLock,
     /// The releases are read from the locked snapshot, and none may be revoked in the latest
     /// catalog; a yanked one stays usable, as it was active when locked (F15, S03).
@@ -97,12 +97,12 @@ pub struct Catalogs<'a> {
     pub latest: &'a Catalog,
 }
 
-/// Walks the requests from the roots' direct minimums for SDK `sdk_id`. It fails with
-/// RESOLUTION when a requested release does not exist, was not checked with the SDK, or asks for
+/// Walks the requests from the roots' direct minimums for toolchain `toolchain_id`. It fails with
+/// RESOLUTION when a requested release does not exist, was not checked with the toolchain, or asks for
 /// another major version of a can than another request does; with YANKED or REVOKED when
 /// its state does not allow the use.
-pub fn discover(c: Catalogs, sdk_id: &str, roots: &Roots, mode: Mode) -> Result<Discovery> {
-    walk(&c.snapshot.cans, roots, Some(&|r: &CanRecord, by: &str| check_use(c, r, sdk_id, mode, by)))
+pub fn discover(c: Catalogs, toolchain_id: &str, roots: &Roots, mode: Mode) -> Result<Discovery> {
+    walk(&c.snapshot.cans, roots, Some(&|r: &CanRecord, by: &str| check_use(c, r, toolchain_id, mode, by)))
 }
 
 /// A requested release's check.
@@ -171,20 +171,20 @@ fn go_list(items: &[String]) -> String {
 }
 
 /// Applies the use policy to a requested release.
-fn check_use(c: Catalogs, r: &CanRecord, sdk_id: &str, mode: Mode, by: &str) -> Result<()> {
+fn check_use(c: Catalogs, r: &CanRecord, toolchain_id: &str, mode: Mode, by: &str) -> Result<()> {
     let k = key(&r.name, &r.version);
     let use_ = match mode {
         Mode::ForNewLock => Use::Fresh,
         Mode::ForFrozenLock => Use::Locked(locked_state(r.state)),
     };
     c.latest.use_can(&r.name, &r.version, use_).map_err(|e| e.with("requestedBy", by))?;
-    if !r.supported_sdks.iter().any(|id| id == sdk_id) {
+    if !r.supported_toolchains.iter().any(|id| id == toolchain_id) {
         return Err(Error::new(
             Code::Resolution,
-            format!("{by} asks for {k}, which was not checked with SDK {sdk_id} (it supports {})", go_list(&r.supported_sdks)),
+            format!("{by} asks for {k}, which was not checked with toolchain {toolchain_id} (it supports {})", go_list(&r.supported_toolchains)),
         )
         .with("can", &k)
-        .with("sdk", sdk_id));
+        .with("toolchain", toolchain_id));
     }
     Ok(())
 }

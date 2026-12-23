@@ -9,12 +9,12 @@ use rack_publish::{CheckRequest, CheckResult, Prepared};
 use rack_project::{Member, Project, Workspace};
 use rack_registry::{Catalogs, Mode};
 use rack_schema::ProofReportStep;
-use rack_sdk::Installed;
+use rack_toolchain::Installed;
 use rack_transport::{Cas, Held};
 use rack_trust::Catalog;
 
 use crate::archive::{check_can_archive, temp_dir};
-use crate::consumer::{count_of, Env, frozen_releases, lockable_sdk, record_of, resolve_lock};
+use crate::consumer::{count_of, Env, frozen_releases, lockable_toolchain, record_of, resolve_lock};
 use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare};
 use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, build_staged, graph_text, same_graph, test_staged};
@@ -77,12 +77,12 @@ fn step(target: &str, r: &StagedRun) -> Result<ProofReportStep> {
 
 /// The check rack registry build runs ([`rack_publish::Checker`], section 8.5 and S06): each
 /// dependency's archive is checked against its signed record, then the staged library is built
-/// with every proof checked and its tests run in the sandbox, with the SDK `inst`. The proof
+/// with every proof checked and its tests run in the sandbox, with the toolchain `inst`. The proof
 /// report's steps, tests and graph are what Bazel reported, and its evidence the build events of
 /// both runs.
 pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<CheckResult> {
-    if req.sdk.id != inst.id {
-        return Err(Error::new(Code::Internal, format!("the check is for SDK {}, but SDK {} is held", req.sdk.id, inst.id)));
+    if req.toolchain.id != inst.id {
+        return Err(Error::new(Code::Internal, format!("the check is for toolchain {}, but toolchain {} is held", req.toolchain.id, inst.id)));
     }
     let m = rack_project::read_manifest(&req.dir)?;
     let state = req.dir.join(rack_project::STATE_DIR);
@@ -99,8 +99,8 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         state: state.clone(),
         workspace: Workspace::alone(m.clone(), vec![])?,
         targets: vec![m.name.clone()],
-        sdk_dir: inst.dir.clone(),
-        sdk: req.sdk.clone(),
+        toolchain_dir: inst.dir.clone(),
+        toolchain: req.toolchain.clone(),
         releases: req.releases.clone(),
         cas_dir: Some(req.cas.clone()),
         jobs: e.jobs,
@@ -109,7 +109,7 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         overrides: Default::default(),
         expect: None,
         progress: e.progress.clone(),
-        results: crate::proofs::recording(&req.sdk, &state)?,
+        results: crate::proofs::recording(&req.toolchain, &state)?,
     };
     let (c, err) = check_library(e, &*s, &st, &exports.join("out"));
     err?;
@@ -140,7 +140,7 @@ pub struct CanList {
 }
 
 /// Lists the files that rack can prepare packs, from the project's folder alone: it reads no
-/// lock, SDK or catalog, and writes nothing. The files must be ones a can may hold, and all that
+/// lock, toolchain or catalog, and writes nothing. The files must be ones a can may hold, and all that
 /// it needs; those that are not the commit's are said to be so, and not refused.
 pub fn can_list(dir: &Path) -> Result<CanList> {
     let m = rack_project::read_manifest(dir)?;
@@ -195,8 +195,8 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
             return Err(rack_publish::policy_error(rack_publish::RULE_UNPUBLISHED, &file, format!("{} depends on {}, {are} not published: publish {them} first", m.manifest.name, names.join(" and ")))
                 .with("members", awaited.into_iter().map(|(name, _)| name).collect::<Vec<_>>().join(",")));
         }
-        let (record, inst) = lockable_sdk(e, &cat, &m.manifest.sdk)?;
-        step.done(format!("SDK {} checked", inst.id));
+        let (record, inst) = lockable_toolchain(e, &cat, &m.manifest.toolchain)?;
+        step.done(format!("toolchain {} checked", inst.id));
         let made = can_prepare_with(e, &o.p, m, &inst, &cat, out, true, || {
             let generated: Vec<_> = o.p.read_generated(&o.w, &inst.manifest)?.into_iter().filter(|g| g.folder == m.folder).collect();
             let alone = Workspace::alone(m.manifest.clone(), m.text.clone())?;
@@ -207,7 +207,7 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
             let (l, held) = resolve_lock(e, &o.p, st.clone(), &cat, &record, &inst, &generated)?;
             step.done("from the registry alone, as the can will be");
             let roots = st.roots();
-            let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &l.sdk_id, &roots, Mode::ForFrozenLock)?;
+            let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
             st.releases = frozen_releases(&frozen);
             st.cas_dir = Some(held.dir.clone());
             st.expect = Some(l.cans.clone());

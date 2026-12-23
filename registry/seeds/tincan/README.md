@@ -28,5 +28,5 @@ reads a digit.
   decodes to `InvalidChecksum` (`wrong-checksum`).
 
 The CRC detects accidental changes only: a frame is not authenticated. Every proof was checked by
-the Rattle research toolchain of SDK 0.1.0, under the trust assumptions of that SDK's proof report.
+the Rattle toolchain 0.1.0, under the trust assumptions of that toolchain's proof report.
 This is not a production-safety guarantee.

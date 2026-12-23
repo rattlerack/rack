@@ -1,6 +1,6 @@
 [package]
 name = "rack-e2e"
-description = "rack's end-to-end gates: the built rack executable against a signed registry served over HTTPS, with the real SDK on a supported host"
+description = "rack's end-to-end gates: the built rack executable against a signed registry served over HTTPS, with the real toolchain on a supported host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,7 +21,7 @@ tar.workspace = true
 rack-journeys.workspace = true
 rack-failure.workspace = true
 rack-transport.workspace = true
-rack-sdk.workspace = true
+rack-toolchain.workspace = true
 rack-bazel.workspace = true
 rack-publish.workspace = true
 

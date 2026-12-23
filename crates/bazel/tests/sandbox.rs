@@ -4,8 +4,8 @@
 //! INIT_COMMAND, it runs the init. Otherwise it runs the tests its arguments name, by substring,
 //! or exactly with --exact. Tests that need a supported host run only when RACK_SUPPORTED_HOST=1
 //! says they run on one (Ubuntu 24.04 with bubblewrap, started as the only process of a
-//! delegated cgroup scope), and are skipped otherwise; those that build need RACK_TEST_SDK, an
-//! unpacked SDK folder, too.
+//! delegated cgroup scope), and are skipped otherwise; those that build need RACK_TEST_TOOLCHAIN, an
+//! unpacked toolchain folder, too.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -210,11 +210,11 @@ fn t08_malicious_command_is_contained() -> Outcome {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
-    let sdk = input(&dir, "sdk", &[("marker", "sdk")]);
+    let toolchain = input(&dir, "toolchain", &[("marker", "toolchain")]);
     let (res, stdout, stderr) = run(
         &s,
         Spec {
-            sdk: Some(sdk.clone()),
+            toolchain: Some(toolchain.clone()),
             input: Some(input(&dir, "input", &[("abuse.sh", &script)])),
             command: vec!["bash".into(), "abuse.sh".into(), home.display().to_string(), secret.display().to_string(), repository.display().to_string(), port.to_string(), std::process::id().to_string()],
             limits: test_limits(),
@@ -228,7 +228,7 @@ fn t08_malicious_command_is_contained() -> Outcome {
     assert!(not_contained.is_empty(), "not contained: {not_contained:?}");
     assert_eq!(lines.len() - 1, 27, "attempts contained, want 27:\n{stdout}");
     assert!(listener.accept().is_err(), "the sandbox reached a port on the host's loopback");
-    assert!(!sdk.join("planted").exists(), "the sandbox wrote into the SDK");
+    assert!(!toolchain.join("planted").exists(), "the sandbox wrote into the toolchain");
     no_operation_cgroups(&s);
     Ok(())
 }
@@ -376,12 +376,12 @@ fn limits_hold() -> Outcome {
 fn export_only_results_of_success_and_no_links() -> Outcome {
     let s = supported_host()?;
     let dir = Scratch::new("export");
-    let sdk = input(&dir, "sdk", &[("tool", "sdk file")]);
+    let toolchain = input(&dir, "toolchain", &[("tool", "toolchain file")]);
     let dest = dir.path().join("out");
     let (res, _, errs) = run(
         &s,
         Spec {
-            sdk: Some(sdk.clone()),
+            toolchain: Some(toolchain.clone()),
             command: cmd("mkdir -p out && echo built > out/artifact && echo log > /scratch/build.log && ln -s artifact out/link"),
             results: vec!["workspace/out/artifact".into(), "workspace/out/link".into()],
             logs: vec!["build.log".into(), "missing.log".into()],
@@ -399,7 +399,7 @@ fn export_only_results_of_success_and_no_links() -> Outcome {
     // A result that resolves out of the scratch is refused.
     let (res, _, _) = run(
         &s,
-        Spec { sdk: Some(sdk), command: cmd("ln -s /sdk/tool escape"), results: vec!["workspace/escape".into()], export_dir: Some(dir.path().join("out2")), limits: test_limits(), ..Spec::default() },
+        Spec { toolchain: Some(toolchain), command: cmd("ln -s /toolchain/tool escape"), results: vec!["workspace/escape".into()], export_dir: Some(dir.path().join("out2")), limits: test_limits(), ..Spec::default() },
     );
     assert_ne!(res.exit_code, 0, "a result linking out of the scratch was exported");
 
@@ -423,16 +423,16 @@ fn export_only_results_of_success_and_no_links() -> Outcome {
 }
 
 // A folder is exported whole: its files' bytes, also those it links to elsewhere in the scratch,
-// and its links into the SDK and the workspace, which the host has itself. A folder kept for a
+// and its links into the toolchain and the workspace, which the host has itself. A folder kept for a
 // failure comes with one, the other does not; a link to anywhere else fails the export.
 fn export_of_a_folder() -> Outcome {
     let s = supported_host()?;
     let dir = Scratch::new("tree");
-    let (sdk, project) = (input(&dir, "sdk", &[("lib/std", "std")]), input(&dir, "project", &[("src/lib.rt", "own")]));
+    let (toolchain, project) = (input(&dir, "toolchain", &[("lib/std", "std")]), input(&dir, "project", &[("src/lib.rt", "own")]));
     let tree = |path: &str, always: bool| Tree { path: path.into(), always };
-    let make = "mkdir -p /scratch/made/deep /scratch/t/sub /scratch/kept && printf a > /scratch/t/plain && printf b > /scratch/made/deep/file && ln -s /scratch/made /scratch/t/sub/folder && ln -s /scratch/made/deep/file /scratch/t/one && ln -s /sdk/lib/std /scratch/t/std && ln -s /scratch/workspace/src/lib.rt /scratch/t/own && printf k > /scratch/kept/k";
+    let make = "mkdir -p /scratch/made/deep /scratch/t/sub /scratch/kept && printf a > /scratch/t/plain && printf b > /scratch/made/deep/file && ln -s /scratch/made /scratch/t/sub/folder && ln -s /scratch/made/deep/file /scratch/t/one && ln -s /toolchain/lib/std /scratch/t/std && ln -s /scratch/workspace/src/lib.rt /scratch/t/own && printf k > /scratch/kept/k";
     let spec = |script: String, out: &str| Spec {
-        sdk: Some(sdk.clone()),
+        toolchain: Some(toolchain.clone()),
         input: Some(project.clone()),
         command: cmd(&script),
         trees: vec![tree("t", false), tree("kept", true)],
@@ -446,9 +446,9 @@ fn export_of_a_folder() -> Outcome {
     for (file, want) in [("t/plain", "a"), ("t/one", "b"), ("t/sub/folder/deep/file", "b"), ("kept/k", "k")] {
         assert_eq!(fs::read_to_string(out.join("trees").join(file)).ok().as_deref(), Some(want), "trees/{file}");
     }
-    assert!(!out.join("trees/t/std").exists() && !out.join("trees/t/own").exists(), "the SDK's and the project's own files were exported");
+    assert!(!out.join("trees/t/std").exists() && !out.join("trees/t/own").exists(), "the toolchain's and the project's own files were exported");
     let links = read_links(&out, "t").unwrap();
-    assert_eq!(links, BTreeMap::from([("own".to_string(), "/scratch/workspace/src/lib.rt".to_string()), ("std".to_string(), "/sdk/lib/std".to_string())]));
+    assert_eq!(links, BTreeMap::from([("own".to_string(), "/scratch/workspace/src/lib.rt".to_string()), ("std".to_string(), "/toolchain/lib/std".to_string())]));
 
     let (res, _, _) = run(&s, spec(format!("{make}; exit 3"), "failed"));
     assert_eq!(res.exit_code, 3);
@@ -499,13 +499,13 @@ fn exported_links_are_checked() -> Outcome {
     let dir = Scratch::new("links");
     fs::create_dir_all(dir.path().join("links")).unwrap();
     for (links, good) in [
-        (r#"{"a/b":"/sdk/lib/std"}"#, true),
+        (r#"{"a/b":"/toolchain/lib/std"}"#, true),
         (r#"{"a":"/scratch/workspace/src/lib.rt"}"#, true),
         (r#"{"a":"/etc/passwd"}"#, false),
-        (r#"{"a":"/sdk/../etc/passwd"}"#, false),
-        (r#"{"../a":"/sdk/lib"}"#, false),
-        (r#"{"/a":"/sdk/lib"}"#, false),
-        (r#"{"a":"/sdkother/x"}"#, false),
+        (r#"{"a":"/toolchain/../etc/passwd"}"#, false),
+        (r#"{"../a":"/toolchain/lib"}"#, false),
+        (r#"{"/a":"/toolchain/lib"}"#, false),
+        (r#"{"a":"/toolchainother/x"}"#, false),
         ("[]", false),
     ] {
         fs::write(dir.path().join("links/t.json"), links).unwrap();
@@ -535,15 +535,15 @@ fn operation_bounds_swap() -> Outcome {
 
 // --- Bazel in the sandbox -----------------------------------------------------------------
 
-/// The SDK these tests build with: an unpacked SDK folder that RACK_TEST_SDK names, read-only.
+/// The toolchain these tests build with: an unpacked toolchain folder that RACK_TEST_TOOLCHAIN names, read-only.
 /// They need a supported host too.
-fn installed_sdk() -> Result<(Sandbox, PathBuf, rack_schema::SdkManifest), String> {
-    let Some(dir) = std::env::var_os("RACK_TEST_SDK") else {
-        return Err("needs an unpacked SDK: set RACK_TEST_SDK to its folder".into());
+fn installed_toolchain() -> Result<(Sandbox, PathBuf, rack_schema::ToolchainManifest), String> {
+    let Some(dir) = std::env::var_os("RACK_TEST_TOOLCHAIN") else {
+        return Err("needs an unpacked toolchain: set RACK_TEST_TOOLCHAIN to its folder".into());
     };
     let s = supported_host()?;
     let dir = PathBuf::from(dir);
-    let m = rack_schema::SdkManifest::parse(&fs::read(dir.join(rack_schema::SDK_MANIFEST_NAME)).unwrap()).unwrap();
+    let m = rack_schema::ToolchainManifest::parse(&fs::read(dir.join(rack_schema::TOOLCHAIN_MANIFEST_NAME)).unwrap()).unwrap();
     Ok((s, dir, m))
 }
 
@@ -552,8 +552,8 @@ fn build_limits() -> Limits {
     Limits { memory_bytes: 12 << 30, cpus: 4, timeout: Duration::from_secs(20 * 60), ..BUILD_LIMITS }
 }
 
-fn workspace(sdk: &Path, m: &rack_schema::SdkManifest, input: &Path) -> Workspace {
-    Workspace { sdk: sdk.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default(), results: None }
+fn workspace(toolchain: &Path, m: &rack_schema::ToolchainManifest, input: &Path) -> Workspace {
+    Workspace { toolchain: toolchain.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default(), results: None }
 }
 
 /// Copies a fixture folder.
@@ -580,7 +580,7 @@ fn want_failure(o: &Option<rack_bazel::Outcome>, err: Result<(), Error>, code: C
 }
 
 fn fixture() -> PathBuf {
-    repository_file("tests/sdk/w02_crates")
+    repository_file("tests/toolchain/w02_crates")
 }
 
 fn targets(t: &[&str]) -> Vec<String> {
@@ -590,9 +590,9 @@ fn targets(t: &[&str]) -> Vec<String> {
 // T01's build: a library and a program built and proof-checked offline in the sandbox, the
 // program run, and the library's tests run with proofs on.
 fn build_checks_proofs_and_tests_run() -> Outcome {
-    let (s, sdk, m) = installed_sdk()?;
+    let (s, toolchain, m) = installed_toolchain()?;
     let dir = Scratch::new("build");
-    let w = workspace(&sdk, &m, &copy_tree(&dir, &fixture()));
+    let w = workspace(&toolchain, &m, &copy_tree(&dir, &fixture()));
     let out = dir.path().join("out");
     let (o, err) = build(&Cancel::new(), &s, &w, &targets(&["//bounds", "//app"]), &targets(&["workspace/bazel-bin/app/app"]), &out);
     if let Err(e) = err {
@@ -610,22 +610,22 @@ fn build_checks_proofs_and_tests_run() -> Outcome {
 
 // The proof-enabled test adapter reports a false proof as a proof failure.
 fn false_proof_fails_as_proof_failure() -> Outcome {
-    let (s, sdk, m) = installed_sdk()?;
+    let (s, toolchain, m) = installed_toolchain()?;
     let dir = Scratch::new("false-proof");
     let input = copy_tree(&dir, &fixture());
     // The false contract: clamp returns its value unchanged.
     edit(&input.join("bounds/src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
-    let (o, err) = test(&Cancel::new(), &s, &workspace(&sdk, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
+    let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
     want_failure(&o, err, Code::ProofFailed, "RattleTheorem");
     Ok(())
 }
 
 fn failing_test_fails_as_test_failure() -> Outcome {
-    let (s, sdk, m) = installed_sdk()?;
+    let (s, toolchain, m) = installed_toolchain()?;
     let dir = Scratch::new("failing-test");
     let input = copy_tree(&dir, &fixture());
     edit(&input.join("bounds/src/lib.rt"), "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
-    let (o, err) = test(&Cancel::new(), &s, &workspace(&sdk, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
+    let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
     want_failure(&o, err, Code::TestFailed, "//bounds:bounds_test");
     Ok(())
 }
@@ -633,7 +633,7 @@ fn failing_test_fails_as_test_failure() -> Outcome {
 // An action's message longer than Bazel shows by default (1 MiB) is kept whole, and its error is
 // still given with its place and goal.
 fn a_long_message_is_kept_whole() -> Outcome {
-    let (s, sdk, m) = installed_sdk()?;
+    let (s, toolchain, m) = installed_toolchain()?;
     let dir = Scratch::new("long-message");
     let input = dir.path().join("long");
     fs::create_dir_all(&input).unwrap();
@@ -641,7 +641,7 @@ fn a_long_message_is_kept_whole() -> Outcome {
     fs::write(input.join("message.txt"), format!("error: `f` has goals that its tactic doesn't prove\n  --> src/lib.rt:3:1\n{facts}    goal returns, line 4 : ⟦n ≤ 3⟧\n      -- it does not follow\n\nfound 1 error\n")).unwrap();
     fs::write(input.join("MODULE.bazel"), format!("module(name = \"long\")\n\nbazel_dep(name = \"rattle\", version = \"{}\")\n", m.id)).unwrap();
     fs::write(input.join("BUILD.bazel"), "genrule(\n    name = \"long\",\n    srcs = [\"message.txt\"],\n    outs = [\"out\"],\n    cmd = \"cat $(location message.txt) >&2; exit 1\",\n)\n").unwrap();
-    let (o, err) = build(&Cancel::new(), &s, &workspace(&sdk, &m, &input), &targets(&["//:long"]), &[], &dir.path().join("out"));
+    let (o, err) = build(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//:long"]), &[], &dir.path().join("out"));
     let (o, failures) = (o.unwrap(), err.unwrap_err().failures);
     assert_eq!(o.diagnostics.matches("a line of the message's middle").count(), 50_000);
     let [Failure::Compiler { place: Some(place), goals, .. }] = &failures[..] else { panic!("{failures:?}") };
@@ -653,7 +653,7 @@ fn a_long_message_is_kept_whole() -> Outcome {
 // sandbox. Bazel's process-wrapper sandbox, the only strategy rack allows, confines nothing
 // itself: it only lays out inputs.
 fn t08_malicious_bazel_module_is_contained() -> Outcome {
-    let (s, sdk, m) = installed_sdk()?;
+    let (s, toolchain, m) = installed_toolchain()?;
     let script = fs::read_to_string(repository_file("tests/sandbox/abuse.sh")).unwrap();
     let dir = Scratch::new("t08-bazel");
     let home = dir.path().join("home");
@@ -679,7 +679,7 @@ fn t08_malicious_bazel_module_is_contained() -> Outcome {
         fs::write(input.join(name), content).unwrap();
     }
     let out = dir.path().join("out");
-    let (o, err) = build(&Cancel::new(), &s, &workspace(&sdk, &m, &input), &targets(&["//:abuse"]), &targets(&["workspace/bazel-bin/abuse.txt"]), &out);
+    let (o, err) = build(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//:abuse"]), &targets(&["workspace/bazel-bin/abuse.txt"]), &out);
     if let Err(e) = err {
         panic!("build: {e}\n{}", o.map(|o| o.diagnostics).unwrap_or_default());
     }

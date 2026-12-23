@@ -20,9 +20,9 @@ inductive Status where
   | revoked
   deriving DecidableEq, Repr
 
-/-- An SDK record: its id, the digest of its immutable fields (all but its status
+/-- A toolchain record: its id, the digest of its immutable fields (all but its status
 and notes), and its status. -/
-structure SdkRec where
+structure ToolchainRec where
   id : String
   immutable : String
   status : Status
@@ -30,7 +30,7 @@ structure SdkRec where
 
 /-- A can release: its identity, the digest of its immutable fields, whether
 someone other than its author and the maintainer reviewed it, its state, the
-SDKs it supports, and its proof reports as (SDK, digest and URL). -/
+toolchains it supports, and its proof reports as (toolchain, digest and URL). -/
 structure CanRec where
   name : String
   version : String
@@ -46,7 +46,7 @@ structure Snapshot where
   sequence : Nat
   payloadHash : String
   previousHash : Option String
-  sdks : List SdkRec
+  toolchains : List ToolchainRec
   cans : List CanRec
   deriving DecidableEq, Repr
 
@@ -72,9 +72,9 @@ inductive Reason where
   | rollback
   | equivocation
   | brokenChain
-  | sdkRemoved
-  | sdkMutated
-  | sdkUnrevoked
+  | toolchainRemoved
+  | toolchainMutated
+  | toolchainUnrevoked
   | canRemoved
   | canMutated
   | canUnrevoked
@@ -103,13 +103,13 @@ def firstReason : List (Option Reason) → Option Reason
   | some r :: _ => some r
   | none :: rest => firstReason rest
 
-/-- What, if anything, a newer snapshot breaks of an older SDK record. -/
-def sdkBreak (old : SdkRec) (news : List SdkRec) : Option Reason :=
+/-- What, if anything, a newer snapshot breaks of an older toolchain record. -/
+def toolchainBreak (old : ToolchainRec) (news : List ToolchainRec) : Option Reason :=
   match news.find? (fun n => n.id == old.id) with
-  | none => some .sdkRemoved
+  | none => some .toolchainRemoved
   | some n =>
-    if n.immutable ≠ old.immutable then some .sdkMutated
-    else if old.status = .revoked ∧ n.status ≠ .revoked then some .sdkUnrevoked
+    if n.immutable ≠ old.immutable then some .toolchainMutated
+    else if old.status = .revoked ∧ n.status ≠ .revoked then some .toolchainUnrevoked
     else none
 
 /-- What, if anything, a newer snapshot breaks of an older can release. -/
@@ -125,7 +125,7 @@ def canBreak (old : CanRec) (news : List CanRec) : Option Reason :=
 
 /-- The first record of `old` that `new` breaks. -/
 def preservationBreak (old new : Snapshot) : Option Reason :=
-  firstReason (old.sdks.map (fun o => sdkBreak o new.sdks) ++ old.cans.map (fun o => canBreak o new.cans))
+  firstReason (old.toolchains.map (fun o => toolchainBreak o new.toolchains) ++ old.cans.map (fun o => canBreak o new.cans))
 
 /-- Whether every release a candidate lists has the review its registry asks for. -/
 def reviewHolds (c : Candidate) : Bool :=

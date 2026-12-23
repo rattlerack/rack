@@ -33,7 +33,7 @@ mod workspace;
 pub use check::{CheckFacts, CheckPlan, PartAction, PartFacts, Reason, decide_check, decide_part};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, SDK_LINK, STD_LABEL, classify_generated, generate_build, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, generate_build, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, init, rename_no_replace};
@@ -157,7 +157,7 @@ fn make_owner_writable(path: &Path) {
 }
 
 /// Removes `path` and everything under it, if it exists. It first makes every folder in it
-/// writable by its owner: an SDK tree, and a staged one an interrupted install left, is
+/// writable by its owner: a toolchain tree, and a staged one an interrupted install left, is
 /// read-only, and only root can remove a read-only tree as it is. Links are removed, never
 /// followed.
 pub fn remove_tree(path: &Path) -> io::Result<()> {

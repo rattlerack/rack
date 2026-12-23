@@ -1,1 +1,1 @@
-{"type":"result","ok":false,"error":{"code":"INVALID_ARGUMENT","details":{},"message":"sdk needs a command: list, install, default, remove, use"}}
+{"type":"result","ok":false,"error":{"code":"INVALID_ARGUMENT","details":{},"message":"toolchain needs a command: list, install, default, remove, use"}}

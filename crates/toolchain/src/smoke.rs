@@ -1,4 +1,4 @@
-//! The SDK's smoke check: its tools run once each before it is installed or used.
+//! The toolchain's smoke check: its tools run once each before it is installed or used.
 
 use std::fs::File;
 use std::io::Read;
@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::SdkManifest;
+use rack_schema::ToolchainManifest;
 use rack_transport::Cancel;
 
 /// Bounds each smoke check's command.
@@ -86,19 +86,19 @@ fn run(cancel: &Cancel, root: &Path, home: &Path, tool: &str, args: &[&str]) -> 
     (String::from_utf8_lossy(&out).into_owned(), failure)
 }
 
-/// Runs the SDK's tools once each, with an environment of their own and nothing inherited:
-/// Bazel must report the version sdk.json names, the compiler must print its usage, and AnTT its
-/// version. The SDK's archive was authenticated before any of them runs.
-pub fn smoke(cancel: &Cancel, root: &Path, m: &SdkManifest) -> Result<()> {
+/// Runs the toolchain's tools once each, with an environment of their own and nothing inherited:
+/// Bazel must report the version toolchain.json names, the compiler must print its usage, and AnTT its
+/// version. The toolchain's archive was authenticated before any of them runs.
+pub fn smoke(cancel: &Cancel, root: &Path, m: &ToolchainManifest) -> Result<()> {
     let home = {
         use std::hash::{BuildHasher, Hasher};
         let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
         let dir = std::env::temp_dir().join(format!("rack-smoke-{n}"));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| Error::wrap(Code::Io, e, "cannot make a folder for the SDK's smoke check"))?;
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| Error::wrap(Code::Io, e, "cannot make a folder for the toolchain's smoke check"))?;
         dir
     };
     let checked = (|| {
-        let fail = |tool: &str, why: String| Error::new(Code::Integrity, format!("the SDK's smoke check failed: {tool} {why}")).with("tool", tool);
+        let fail = |tool: &str, why: String| Error::new(Code::Integrity, format!("the toolchain's smoke check failed: {tool} {why}")).with("tool", tool);
         let want = format!("bazel {}\n", m.bazel_version);
         let (out, err) = run(cancel, root, &home, &m.tools.bazel, &["--version"]);
         if err.is_some() || out != want {

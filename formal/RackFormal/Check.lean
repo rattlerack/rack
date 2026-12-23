@@ -7,7 +7,7 @@ sections 7.6 and 8.2, F21): which of its three parts a check uses as they
 are, and which it makes first. rack's crates/project follows these
 definitions; a defect is fixed here first.
 
-The parts are the standard library's, one for each SDK, which every project
+The parts are the standard library's, one for each toolchain, which every project
 shares; the project's own; and the cache of the project's last trial. Reading
 the facts, making a part and running the trial are outside the model.
 -/
@@ -19,7 +19,7 @@ structure PartFacts where
   present : Bool
   /-- It has the record that is written last, once all else is there. -/
   sealed : Bool
-  /-- The record names what this check needs: the SDK, and for the project's
+  /-- The record names what this check needs: the toolchain, and for the project's
   parts the lock and the generated files too. -/
   fits : Bool
   /-- Every file is as the record says. -/

@@ -6,7 +6,7 @@ use std::path::Path;
 use rack_failure::{Code, Error, Result};
 use rack_project::Member;
 use rack_publish::{Compared, Difference};
-use rack_sdk::{Installed, Manager};
+use rack_toolchain::{Installed, Manager};
 use rack_terminal::Choice;
 use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick};
 
@@ -64,16 +64,16 @@ fn results<'a>(workspace: bool, each: impl Iterator<Item = (&'a String, Vec<(&'s
     J::obj(out)
 }
 
-/// Verifies an installed SDK for a new project: the one --sdk names, or the default.
-fn select_sdk(m: &Manager, given: Option<&String>) -> Result<Installed> {
+/// Verifies an installed toolchain for a new project: the one --toolchain names, or the default.
+fn select_toolchain(m: &Manager, given: Option<&String>) -> Result<Installed> {
     let id = match given.filter(|g| !g.is_empty()) {
         Some(id) => id.clone(),
-        None => m.default_sdk()?.ok_or_else(|| {
-            Error::new(Code::SdkMissing, "no SDK is given and none is the default: pass --sdk ID, or run `rack sdk install ID` and `rack sdk default ID`")
+        None => m.default_toolchain()?.ok_or_else(|| {
+            Error::new(Code::ToolchainMissing, "no toolchain is given and none is the default: pass --toolchain ID, or run `rack toolchain install ID` and `rack toolchain default ID`")
         })?,
     };
-    rack_schema::check_version_string(&id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--sdk {} is not an SDK id", rack_publish::go_quote(&id))))?;
-    m.use_sdk(&id)
+    rack_schema::check_version_string(&id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {} is not a toolchain id", rack_publish::go_quote(&id))))?;
+    m.use_toolchain(&id)
 }
 
 pub(crate) fn init(s: &Session) -> Result<Answer> {
@@ -83,23 +83,23 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
         Ok(vec![Choice { value: "bin".into(), what: "a program".into() }, Choice { value: "lib".into(), what: "a library, which can be published as a can".into() }])
     })?;
     let (m, cwd) = (s.manager()?, ctx.cwd()?);
-    // Below a workspace, the project becomes its member, and has its SDK.
+    // Below a workspace, the project becomes its member, and has its toolchain.
     let top = rack_project::workspace_above(&cwd)?;
-    let mut sdk = s.line.one("sdk").map(str::to_string);
-    if let (None, Some(top)) = (&sdk, &top)
+    let mut toolchain = s.line.one("toolchain").map(str::to_string);
+    if let (None, Some(top)) = (&toolchain, &top)
         && !rack_project::lists_none(top)?
     {
-        sdk = Some(rack_project::Place { top: top.clone(), listed: true, here: None }.read()?.sdk().to_string());
+        toolchain = Some(rack_project::Place { top: top.clone(), listed: true, here: None }.read()?.toolchain().to_string());
     }
-    if sdk.is_none() && m.default_sdk()?.is_none() {
+    if toolchain.is_none() && m.default_toolchain()?.is_none() {
         let have = crate::installed(m, false)?;
         if !have.is_empty() {
-            let chosen = s.chosen("sdk", "the project's SDK", true, "", Ok(have));
-            // The code that a project with no SDK to use has always had.
-            sdk = Some(chosen.map_err(|e| if e.left_out().is_some() { Error { code: Code::SdkMissing, ..e } } else { e })?);
+            let chosen = s.chosen("toolchain", "the project's toolchain", true, "", Ok(have));
+            // The code that a project with no toolchain to use has always had.
+            toolchain = Some(chosen.map_err(|e| if e.left_out().is_some() { Error { code: Code::ToolchainMissing, ..e } } else { e })?);
         }
     }
-    let installed = select_sdk(m, sdk.as_ref())?;
+    let installed = select_toolchain(m, toolchain.as_ref())?;
     let made = installed.names().and_then(|names| match names.clash(&name, true) {
         Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", &name)),
         None => match &top {
@@ -115,7 +115,7 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
     let path = made.path.to_string_lossy().into_owned();
     let what = if kind == "bin" { "program" } else { "library" };
     let whose = if top.is_some() { ", a member of the workspace" } else { "" };
-    Ok(Answer::did(J::obj([("path", J::str(&path)), ("name", J::str(&made.name)), ("sdk", J::str(&made.sdk))]), format!("made the {what} {} for SDK {}{whose}", made.name, made.sdk)).made(vec![path]))
+    Ok(Answer::did(J::obj([("path", J::str(&path)), ("name", J::str(&made.name)), ("toolchain", J::str(&made.toolchain))]), format!("made the {what} {} for toolchain {}{whose}", made.name, made.toolchain)).made(vec![path]))
 }
 
 /// The project here, and the workspace it is a member of.
@@ -163,15 +163,15 @@ fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&Near) -
         given.push(s.part("cans", what, false, none, Near::read(s).and_then(|n| names(&n)))?);
     }
     let near = Near::read(s)?;
-    let sdk = &near.here.manifest.sdk;
+    let toolchain = &near.here.manifest.toolchain;
     for r in given.iter_mut().filter(|r| !r.contains('@')) {
         if let Some(m) = near.others.get(r.as_str()) {
             *r = format!("{r}@{}", m.manifest.version);
             s.answered("cans", r);
             continue;
         }
-        let all = s.catalog().map(|c| versions(&c.parsed, r, sdk).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect());
-        *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("no active release of {r} was checked with SDK {sdk}"), all)?;
+        let all = s.catalog().map(|c| versions(&c.parsed, r, toolchain).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect());
+        *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("no active release of {r} was checked with toolchain {toolchain}"), all)?;
     }
     Ok(given)
 }
@@ -249,15 +249,15 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         "lock" => lock(s, &e, &dir, LockOptions { regenerate: line.on("regenerate"), update: vec![] }),
         "deps" => rack_workflow::deps(&e, &dir).map(|r| deps(s, &r)),
         "fetch" => rack_workflow::fetch(&e, &dir).map(|r| {
-            let result = J::obj([("sdk", J::str(&r.sdk)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]);
-            Answer::did(result, format!("SDK {} and {} can(s) are ready for offline use", r.sdk, r.cans.len()))
+            let result = J::obj([("toolchain", J::str(&r.toolchain)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]);
+            Answer::did(result, format!("toolchain {} and {} can(s) are ready for offline use", r.toolchain, r.cans.len()))
         }),
         "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| {
             let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
             let of = |b: &rack_workflow::Built| vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
             let count = |n: usize| J::Int(n as i64);
             let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
-            let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts)]);
+            let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts)]);
             let built = r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
             let taken = r.results.as_ref().and_then(taken);
             let did = if taken.is_some() { format!("built {built}") } else { format!("built {built}, every proof checked") };
@@ -273,9 +273,9 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         }),
         _ => rack_workflow::verify(&e, &dir, &pick, offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();
-            let rest = vec![("sdk", J::str(&r.sdk)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))];
+            let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))];
             let result = results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest);
-            Answer::did(result, format!("checked every proof of {} from scratch with SDK {}", r.verified.join(", "), r.sdk)).made(vec![path])
+            Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}", r.verified.join(", "), r.toolchain)).made(vec![path])
         }),
     }
 }
@@ -313,14 +313,14 @@ fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
         let digest = if s.verbose() { format!("  {}", p.sha256) } else { String::new() };
         text.push_str(&format!("{}@{}{digest}\n", p.name, p.version));
     }
-    let result = J::obj([("sdk", J::str(&r.sdk)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256))]);
-    let a = Answer::did(result, format!("locked {} can(s) from catalog {} for SDK {}", r.cans.len(), r.catalog_sequence, r.sdk)).text(text);
+    let result = J::obj([("toolchain", J::str(&r.toolchain)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256))]);
+    let a = Answer::did(result, format!("locked {} can(s) from catalog {} for toolchain {}", r.cans.len(), r.catalog_sequence, r.toolchain)).text(text);
     Ok(if s.verbose() { a.more(format!("rack.lock sha256 {}", r.lock_sha256)) } else { a })
 }
 
 fn deps(s: &Session, r: &rack_workflow::DepsResult) -> Answer {
     let requires = |deps: &BTreeMap<String, String>| deps.iter().map(|(d, v)| format!("             requires {d}@{v}\n")).collect::<String>();
-    let mut text = format!("SDK {}\n", r.sdk);
+    let mut text = format!("toolchain {}\n", r.toolchain);
     for m in &r.members {
         text.push_str(&format!("member     {}@{}  {}\n{}", m.name, m.version, m.folder, requires(&m.dependencies)));
     }
@@ -334,7 +334,7 @@ fn deps(s: &Session, r: &rack_workflow::DepsResult) -> Answer {
     let can = |p: &rack_workflow::DepsEntry| {
         J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256)), ("label", J::str(&p.label)), ("dependencies", J::map(&p.dependencies))])
     };
-    let mut j = vec![("sdk", J::str(&r.sdk)), ("cans", J::Arr(r.cans.iter().map(can).collect()))];
+    let mut j = vec![("toolchain", J::str(&r.toolchain)), ("cans", J::Arr(r.cans.iter().map(can).collect()))];
     if !r.members.is_empty() {
         let member = |m: &rack_workflow::DepsMember| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies))]);
         j.push(("members", J::Arr(r.members.iter().map(member).collect())));
@@ -360,7 +360,7 @@ fn check(s: &Session, e: &Env, dir: &Path, pick: &Pick) -> Result<Answer> {
         Some(name) => format!("the functions of {whose} whose names start with {name}"),
         None => format!("{whose}, tests included"),
     };
-    let rest = vec![("only", J::opt(&r.only)), ("sdk", J::str(&r.sdk)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))];
+    let rest = vec![("only", J::opt(&r.only)), ("toolchain", J::str(&r.toolchain)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))];
     let result = results(r.workspace, r.checked.iter().map(|(name, target)| (name, vec![("target", J::str(target))])), rest);
     Ok(Answer::did(result, format!("no open goals in {what}")).more("a quick check is not a build: `rack build` checks every proof"))
 }
@@ -391,7 +391,7 @@ pub(crate) fn proofs(s: &Session, sub: &str) -> Result<Answer> {
     let path = s.ctx.cwd()?.join(named);
     let m = s.manager()?;
     let env = workflow_env(s.ctx, m);
-    let moved = |r: &rack_workflow::Moved| J::obj([("sha256", J::str(&r.sha256)), ("sdkArchiveSha256", J::str(&r.sdk_archive_sha256)), ("records", J::Int(r.records as i64)), ("bytes", J::Int(r.bytes as i64))]);
+    let moved = |r: &rack_workflow::Moved| J::obj([("sha256", J::str(&r.sha256)), ("toolchainArchiveSha256", J::str(&r.toolchain_archive_sha256)), ("records", J::Int(r.records as i64)), ("bytes", J::Int(r.bytes as i64))]);
     Ok(match sub {
         "export" => {
             let r = rack_workflow::proofs_export(&env, &s.ctx.cwd()?, &path)?;

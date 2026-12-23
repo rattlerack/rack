@@ -1,2 +1,2 @@
-error: --offline is not allowed with sdk remove
-hint: usage: rack sdk remove ID
+error: --offline is not allowed with toolchain remove
+hint: usage: rack toolchain remove ID

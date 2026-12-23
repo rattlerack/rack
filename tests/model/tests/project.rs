@@ -27,7 +27,7 @@ fn lock_verdict_of(v: &formal::LockVerdict) -> LockVerdict {
         formal::LockVerdict::Missing => LockVerdict::Missing,
         formal::LockVerdict::MembersChanged => LockVerdict::MembersChanged,
         formal::LockVerdict::ManifestChanged { folder } => LockVerdict::ManifestChanged(folder.clone()),
-        formal::LockVerdict::SdkChanged => LockVerdict::SdkChanged,
+        formal::LockVerdict::ToolchainChanged => LockVerdict::ToolchainChanged,
         formal::LockVerdict::GeneratedModified { folder } => LockVerdict::GeneratedModified(folder.clone()),
         formal::LockVerdict::GeneratedOutdated { folder } => LockVerdict::GeneratedOutdated(folder.clone()),
         formal::LockVerdict::GeneratedMismatch { folder } => LockVerdict::GeneratedMismatch(folder.clone()),
@@ -60,7 +60,7 @@ fn freshness_model_agrees() {
     let mut n = 0;
     for lock_present in bools {
         for members_match in bools {
-            for sdk_matches in bools {
+            for toolchain_matches in bools {
                 for a in &members {
                     for b in &members {
                         let facts: Vec<MemberFacts> = [("a", a), ("b", b)]
@@ -77,8 +77,8 @@ fn freshness_model_agrees() {
                                 generated_in_lock: m.generated_in_lock,
                             })
                             .collect();
-                        let f = LockFacts { lock_present, members_match, sdk_matches, members: facts };
-                        let v = formal::decide_fresh(formal::LockFacts { lock_present, members_match, sdk_matches, members: List(model) });
+                        let f = LockFacts { lock_present, members_match, toolchain_matches, members: facts };
+                        let v = formal::decide_fresh(formal::LockFacts { lock_present, members_match, toolchain_matches, members: List(model) });
                         assert_eq!(rack_project::decide_fresh(&f), lock_verdict_of(&v), "{f:?}");
                         n += 1;
                     }

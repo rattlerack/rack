@@ -167,9 +167,9 @@ mod tests {
     fn a_failed_step_and_a_warning_are_told() {
         let text = written(false, |p, _| {
             let _inputs = p.begin("inputs");
-            p.warning("SDK 0.1.0 is yanked");
+            p.warning("toolchain 0.1.0 is yanked");
         });
-        assert_eq!(text, "[1/2] inputs  started\nwarning: SDK 0.1.0 is yanked\n[1/2] inputs  failed\n");
+        assert_eq!(text, "[1/2] inputs  started\nwarning: toolchain 0.1.0 is yanked\n[1/2] inputs  failed\n");
     }
 
     #[test]

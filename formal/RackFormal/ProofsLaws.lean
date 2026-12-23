@@ -23,9 +23,9 @@ def ProvesAllItself (d : ReuseDecision) : Prop :=
 def ProjectCodeAddsNothing (d : ReuseDecision) : Prop :=
   ∀ able p, p.runsProject = true → (d able p).adds = false
 
-/-- An SDK whose rules cannot take results is used as if there were none. -/
+/-- A toolchain whose rules cannot take results is used as if there were none. -/
 @[lungo_spec "lungo.state"]
-def NothingWithoutTheSdk (d : ReuseDecision) : Prop :=
+def NothingWithoutTheToolchain (d : ReuseDecision) : Prop :=
   ∀ p, d false p = { takes := false, adds := false }
 
 @[lungo_claim "lungo.law" subject reuse spec ProvesAllItself]
@@ -38,8 +38,8 @@ theorem reuse_project_code_adds_nothing : ProjectCodeAddsNothing reuse := by
   intro able p h
   simp [reuse, h]
 
-@[lungo_claim "lungo.law" subject reuse spec NothingWithoutTheSdk]
-theorem reuse_nothing_without_the_sdk : NothingWithoutTheSdk reuse := by
+@[lungo_claim "lungo.law" subject reuse spec NothingWithoutTheToolchain]
+theorem reuse_nothing_without_the_toolchain : NothingWithoutTheToolchain reuse := by
   intro p
   simp [reuse]
 
@@ -106,7 +106,7 @@ theorem firstFault_some (l : List RecordFacts) (n i : Nat) (why : Fault)
 abbrev ImportDecision := ImportFacts → ImportVerdict
 
 /-- An import is taken exactly when it is the file that was asked for, whole, for
-an installed SDK, and every record in it is good: one bad record keeps out all. -/
+an installed toolchain, and every record in it is good: one bad record keeps out all. -/
 @[lungo_spec "lungo.state"]
 def TakenExactlyWhenAllIsGood (d : ImportDecision) : Prop :=
   ∀ f, d f = .accept ↔

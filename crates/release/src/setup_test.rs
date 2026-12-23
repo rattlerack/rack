@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 use rack_failure::Code;
 use rack_registrytest::{Home, Origin, ReleaseLine, digest, stand_in};
 use rack_schema::Time;
-use rack_sdk::Dirs;
+use rack_toolchain::Dirs;
 use rack_transport::Cancel;
 
 use crate::published_test::{source, version};
@@ -43,7 +43,7 @@ fn user(home: &Home) -> Installation {
     }
 }
 
-fn status<'a>(checks: &'a [rack_sdk::Check], name: &str) -> (&'a str, &'a str) {
+fn status<'a>(checks: &'a [rack_toolchain::Check], name: &str) -> (&'a str, &'a str) {
     let c = checks.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no check {name}"));
     (&c.status, &c.message)
 }
@@ -182,13 +182,13 @@ fn an_uninstall_under_a_package_manager_removes_what_is_the_users_and_leaves_the
     fs::write(program.with_file_name(MARKER), m.to_string()).unwrap();
     let u = Installation { running: program.clone(), ..user(&home) };
     let link = u.setup("1.0.0", true, Time::now()).unwrap().program;
-    let sdk = executable(&u.dirs.data.join("sdks/0.1.0/bin/rattle"), b"sdk");
+    let toolchain = executable(&u.dirs.data.join("toolchains/0.1.0/bin/rattle"), b"toolchain");
     let cached = executable(&u.dirs.cache.join("cas/sha256/0"), b"archive");
     let project = executable(&u.home.join("demo/src/main.rt"), b"fn main() {}");
 
     let done = u.uninstall().unwrap();
     assert_eq!(done.package.map(|p| p.uninstall).as_deref(), Some("sudo apt remove rack"));
-    for gone in [&link, &sdk, &cached, &u.dirs.data, &u.dirs.cache] {
+    for gone in [&link, &toolchain, &cached, &u.dirs.data, &u.dirs.cache] {
         assert!(fs::symlink_metadata(gone).is_err(), "{} is left", gone.display());
     }
     assert_eq!(fs::read_to_string(u.home.join(".profile")).unwrap(), "", "the PATH lines are left");

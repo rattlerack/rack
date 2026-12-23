@@ -14,12 +14,12 @@ use crate::proofs::{Counts, Moved, Origin, Report, Room, Step, Store, fetch_publ
 
 const WAIT: Duration = Duration::from_millis(50);
 
-fn sdk() -> String {
-    sha256_hex(b"an SDK's archive")
+fn toolchain() -> String {
+    sha256_hex(b"a toolchain's archive")
 }
 
 fn installed() -> BTreeSet<String> {
-    [sdk()].into()
+    [toolchain()].into()
 }
 
 fn key(n: u32) -> String {
@@ -96,7 +96,7 @@ impl Fixture {
 
     fn add(&self, keys: &[u32]) {
         let records: Vec<_> = keys.iter().map(|n| (key(*n), record(&key(*n), b"proved"))).collect();
-        assert_eq!(self.store.add(&sdk(), &self.made(&records), &plenty, &self.progress()).unwrap(), keys.len());
+        assert_eq!(self.store.add(&toolchain(), &self.made(&records), &plenty, &self.progress()).unwrap(), keys.len());
     }
 
     fn progress(&self) -> Progress {
@@ -104,16 +104,16 @@ impl Fixture {
     }
 
     fn at(&self, origin: Origin, n: u32) -> PathBuf {
-        self.home.path().join("proofs").join(sdk()).join(match origin { Origin::Own => "own", Origin::Imported => "imported", Origin::Published => "published" }).join(format!("{}.tar", key(n)))
+        self.home.path().join("proofs").join(toolchain()).join(match origin { Origin::Own => "own", Origin::Imported => "imported", Origin::Published => "published" }).join(format!("{}.tar", key(n)))
     }
 
     fn give(&self) -> rack_failure::Result<Vec<PathBuf>> {
-        self.store.give(&sdk(), &self.progress()).map(|u| u.folders.clone())
+        self.store.give(&toolchain(), &self.progress()).map(|u| u.folders.clone())
     }
 
     fn export(&self, keys: &[u32]) -> (PathBuf, Moved) {
         let out = self.home.path().join("results.tar.gz");
-        let moved = self.store.export(&sdk(), &keys.iter().map(|n| key(*n)).collect(), &out, &self.progress()).unwrap();
+        let moved = self.store.export(&toolchain(), &keys.iter().map(|n| key(*n)).collect(), &out, &self.progress()).unwrap();
         (out, moved)
     }
 
@@ -146,7 +146,7 @@ fn results_are_kept_privately_and_given_to_a_run() {
     assert!(f.said.lock().unwrap().is_empty());
     // One that is there is not written again.
     let again = f.made(&[(key(1), record(&key(1), b"other bytes"))]);
-    assert_eq!(f.store.add(&sdk(), &again, &plenty, &f.progress()).unwrap(), 0);
+    assert_eq!(f.store.add(&toolchain(), &again, &plenty, &f.progress()).unwrap(), 0);
     assert_eq!(fs::read(f.at(Origin::Own, 1)).unwrap(), record(&key(1), b"proved"));
 }
 
@@ -218,7 +218,7 @@ fn a_result_under_another_key_is_an_error_that_names_it() {
 fn a_run_leaves_only_records_of_their_own_key() {
     let f = Fixture::new("proofs-left");
     for (data, why) in [(record(&key(2), b"proved"), "another key"), (record_with_link(&key(1)), "plain files")] {
-        let e = f.store.add(&sdk(), &f.made(&[(key(1), data)]), &plenty, &f.progress()).unwrap_err();
+        let e = f.store.add(&toolchain(), &f.made(&[(key(1), data)]), &plenty, &f.progress()).unwrap_err();
         assert!(e.code == Code::Integrity && e.to_string().contains(why) && e.to_string().contains(&key(1)), "{e}");
     }
     assert_eq!(f.records(), 0);
@@ -235,19 +235,19 @@ fn the_least_recently_used_give_way() {
     ago(1, 300);
     ago(2, 200);
     ago(3, 100);
-    f.store.took(&sdk(), &[(Origin::Own, key(1))]).unwrap();
+    f.store.took(&toolchain(), &[(Origin::Own, key(1))]).unwrap();
     let size = record(&key(1), b"proved").len() as u64;
     let room = move || Ok(Room { cap: 3 * size, need: 0, free: 1 << 40, held: 0 });
     let new = f.made(&[(key(4), record(&key(4), b"proved"))]);
 
     // While another run uses the store nothing goes, and what finds no room is not kept.
-    let using = f.store.give(&sdk(), &f.progress()).unwrap();
-    assert_eq!(f.store.add(&sdk(), &new, &room, &f.progress()).unwrap(), 0);
+    let using = f.store.give(&toolchain(), &f.progress()).unwrap();
+    assert_eq!(f.store.add(&toolchain(), &new, &room, &f.progress()).unwrap(), 0);
     assert!(f.said.lock().unwrap().iter().any(|l| l.contains("no room to keep 1 of 1")), "{:?}", f.said.lock().unwrap());
     assert_eq!(f.records(), 3);
     drop(using);
 
-    assert_eq!(f.store.add(&sdk(), &new, &room, &f.progress()).unwrap(), 1);
+    assert_eq!(f.store.add(&toolchain(), &new, &room, &f.progress()).unwrap(), 1);
     let there = [1, 2, 3, 4].map(|n| f.at(Origin::Own, n).exists());
     assert_eq!(there, [true, false, true, true], "the second was used least recently");
 }
@@ -262,10 +262,10 @@ fn the_store_leaves_the_room_that_rack_needs() {
     let new = f.made(&[(key(3), record(&key(3), b"proved"))]);
     let room = |free: u64| move || Ok(Room { cap: 1 << 30, need: 100 * size, free, held: 90 * size });
     // With the two that are there: 90 + 2 + 9 = 101 sizes, so one may stay.
-    assert_eq!(f.store.add(&sdk(), &new, &room(9 * size), &f.progress()).unwrap(), 1);
+    assert_eq!(f.store.add(&toolchain(), &new, &room(9 * size), &f.progress()).unwrap(), 1);
     assert!(f.records() == 1 && f.at(Origin::Own, 3).exists());
     let new = f.made(&[(key(4), record(&key(4), b"proved"))]);
-    assert_eq!(f.store.add(&sdk(), &new, &room(0), &f.progress()).unwrap(), 0);
+    assert_eq!(f.store.add(&toolchain(), &new, &room(0), &f.progress()).unwrap(), 0);
     assert!(f.records() == 0 && f.said.lock().unwrap().iter().any(|l| l.contains("no room to keep")));
 }
 
@@ -274,7 +274,7 @@ fn exported_results_are_imported_on_another_machine() {
     let (a, b) = (Fixture::new("proofs-from"), Fixture::new("proofs-to"));
     a.add(&[1, 2, 3]);
     let (file, sent) = a.export(&[1, 2]);
-    assert_eq!((sent.records, sent.sdk_archive_sha256.clone()), (2, sdk()));
+    assert_eq!((sent.records, sent.toolchain_archive_sha256.clone()), (2, toolchain()));
     assert_eq!(sent.sha256, sha256_hex(&fs::read(&file).unwrap()));
     let got = b.store.import(&file, Some(&sent.sha256), &installed(), &plenty).unwrap();
     assert_eq!(got, sent);
@@ -307,9 +307,9 @@ fn bundle(path: &Path, members: &[(String, Vec<u8>)]) {
     tar.into_inner().unwrap().finish().unwrap();
 }
 
-fn index(sdk: &str, records: &[(String, &[u8])]) -> (String, Vec<u8>) {
+fn index(toolchain: &str, records: &[(String, &[u8])]) -> (String, Vec<u8>) {
     let records: Vec<_> = records.iter().map(|(key, data)| serde_json::json!({"key": key, "sha256": sha256_hex(data), "size": data.len()})).collect();
-    ("index.json".into(), serde_json::json!({"schema": 1, "sdkArchiveSha256": sdk, "records": records}).to_string().into_bytes())
+    ("index.json".into(), serde_json::json!({"schema": 1, "toolchainArchiveSha256": toolchain, "records": records}).to_string().into_bytes())
 }
 
 #[test]
@@ -319,18 +319,18 @@ fn an_import_with_any_fault_is_refused_whole_and_says_which() {
     let good = record(&key(1), b"proved");
     let one = (format!("{}.tar", key(1)), good.clone());
     let two = |data: Vec<u8>| (format!("{}.tar", key(2)), data);
-    let other_sdk = sha256_hex(b"another SDK's archive");
+    let other_toolchain = sha256_hex(b"another toolchain's archive");
     let (wrong_key, link, right) = (record(&key(3), b"proved"), record_with_link(&key(2)), record(&key(2), b"proved"));
-    let listed = |second: &[u8]| index(&sdk(), &[(key(1), &good), (key(2), second)]);
+    let listed = |second: &[u8]| index(&toolchain(), &[(key(1), &good), (key(2), second)]);
     let cases: Vec<(&str, Members, Vec<String>)> = vec![
-        ("another SDK", vec![index(&other_sdk, &[(key(1), &good)]), one.clone()], vec![other_sdk.clone(), sdk()]),
+        ("another toolchain", vec![index(&other_toolchain, &[(key(1), &good)]), one.clone()], vec![other_toolchain.clone(), toolchain()]),
         ("other bytes", vec![listed(&right), one.clone(), two(record(&key(2), b"forged"))], vec![key(2), "not those its index lists".into()]),
         ("a missing record", vec![listed(&right), one.clone()], vec![key(2), "not those its index lists".into()]),
         ("another key inside", vec![listed(&wrong_key), one.clone(), two(wrong_key.clone())], vec![key(2), "another key".into()]),
         ("a link inside", vec![listed(&link), one.clone(), two(link.clone())], vec![key(2), "plain files".into()]),
         ("an unlisted file", vec![listed(&right), one.clone(), two(right.clone()), ("extra".into(), vec![1])], vec!["holds extra".into()]),
         ("no index", vec![one.clone()], vec!["has no index.json".into()]),
-        ("a name that leaves the folder", vec![index(&sdk(), &[("../x".into(), &good)]), one.clone()], vec!["../x".into(), "no digest".into()]),
+        ("a name that leaves the folder", vec![index(&toolchain(), &[("../x".into(), &good)]), one.clone()], vec!["../x".into(), "no digest".into()]),
     ];
     for (what, members, want) in cases {
         bundle(&file, &members);
@@ -339,7 +339,7 @@ fn an_import_with_any_fault_is_refused_whole_and_says_which() {
         assert_eq!(f.records(), 0, "{what}: something was taken");
     }
     // The file itself is not the one asked for: both digests are named.
-    bundle(&file, &[index(&sdk(), &[(key(1), &good)]), one.clone()]);
+    bundle(&file, &[index(&toolchain(), &[(key(1), &good)]), one.clone()]);
     let (asked, is) = (sha256_hex(b"asked"), sha256_hex(&fs::read(&file).unwrap()));
     let e = f.store.import(&file, Some(&asked), &installed(), &plenty).unwrap_err();
     assert!(e.code == Code::Integrity && e.to_string().contains(&asked) && e.to_string().contains(&is), "{e}");
@@ -365,25 +365,25 @@ fn an_export_needs_every_result_and_a_new_file() {
     let f = Fixture::new("proofs-export");
     f.add(&[1]);
     let out = f.home.path().join("out.tar.gz");
-    let e = f.store.export(&sdk(), &[key(1), key(2)].into(), &out, &f.progress()).unwrap_err();
+    let e = f.store.export(&toolchain(), &[key(1), key(2)].into(), &out, &f.progress()).unwrap_err();
     assert!(e.code == Code::CacheMiss && e.to_string().contains(&key(2)) && !out.exists(), "{e}");
     fs::write(&out, "mine").unwrap();
-    let e = f.store.export(&sdk(), &[key(1)].into(), &out, &f.progress()).unwrap_err();
+    let e = f.store.export(&toolchain(), &[key(1)].into(), &out, &f.progress()).unwrap_err();
     assert!(e.code == Code::InvalidArgument && e.to_string().contains("is there already") && fs::read(&out).unwrap() == b"mine", "{e}");
     // Nor is a link followed to a file that is not there yet.
     let (link, to) = (f.home.path().join("link.tar.gz"), f.home.path().join("elsewhere"));
     std::os::unix::fs::symlink(&to, &link).unwrap();
-    let e = f.store.export(&sdk(), &[key(1)].into(), &link, &f.progress()).unwrap_err();
+    let e = f.store.export(&toolchain(), &[key(1)].into(), &link, &f.progress()).unwrap_err();
     assert!(e.code == Code::InvalidArgument && !to.exists(), "{e}");
 }
 
 #[test]
-fn pruning_forgets_the_results_of_sdks_that_are_gone() {
+fn pruning_forgets_the_results_of_toolchains_that_are_gone() {
     let f = Fixture::new("proofs-prune");
     f.add(&[1]);
     assert_eq!(f.store.prune(&installed()).unwrap().removed_bytes, 0);
     assert_eq!(f.records(), 1);
-    let using = f.store.give(&sdk(), &f.progress()).unwrap();
+    let using = f.store.give(&toolchain(), &f.progress()).unwrap();
     assert_eq!(f.store.prune(&BTreeSet::new()).unwrap().removed_bytes, 0, "a run is using it");
     drop(using);
     assert!(f.store.prune(&BTreeSet::new()).unwrap().removed_bytes > 0);
@@ -440,7 +440,7 @@ fn what_steps_leave_is_read_by_step() {
     );
     let names: BTreeSet<String> = made.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
     assert_eq!(names, [format!("{}.tar", key(1)), format!("{}.tar", key(4))].into());
-    assert_eq!(Report { schema: 1, sdk_archive_sha256: sdk(), steps }.counts(), Counts { proved: 2, taken: 2, imported: 1, published: 0 });
+    assert_eq!(Report { schema: 1, toolchain_archive_sha256: toolchain(), steps }.counts(), Counts { proved: 2, taken: 2, imported: 1, published: 0 });
     // A build with no proof step left nothing, and a step that failed an empty folder.
     assert_eq!(left(&home, &[]).unwrap(), (vec![], vec![]));
     fs::create_dir_all(home.path().join("gathered/app.theorem.record")).unwrap();
@@ -470,19 +470,19 @@ fn a_record_with_another_steps_outputs_is_refused() {
 }
 
 #[test]
-fn an_sdk_without_the_option_is_told_of_once() {
-    let mut m = crate::generation_sdk("0.1.0");
+fn a_toolchain_without_the_option_is_told_of_once() {
+    let mut m = crate::generation_toolchain("0.1.0");
     m.bazel.build_flags = vec!["--define=checked=take".into()];
     assert!(!takes_results(&m));
     m.bazel.build_flags.push("--define=reuse=off".into());
     assert!(takes_results(&m));
     let f = Fixture::new("proofs-told");
-    let other = sha256_hex(b"another SDK's archive");
-    let told = [f.store.first_told(&sdk()), f.store.first_told(&sdk()), f.store.first_told(&other)].map(|t| t.unwrap());
+    let other = sha256_hex(b"another toolchain's archive");
+    let told = [f.store.first_told(&toolchain()), f.store.first_told(&toolchain()), f.store.first_told(&other)].map(|t| t.unwrap());
     assert_eq!(told, [true, false, true]);
-    // An SDK that is gone, and comes back, is new.
+    // A toolchain that is gone, and comes back, is new.
     f.store.prune(&BTreeSet::new()).unwrap();
-    assert!(f.store.first_told(&sdk()).unwrap());
+    assert!(f.store.first_told(&toolchain()).unwrap());
 }
 
 /// Packs what a checked build of `wire` left: its own steps' records, and those of a can below it,
@@ -497,7 +497,7 @@ fn packed(home: &Home, make: &dyn Fn(&str, &[&str]) -> Vec<u8>) -> rack_failure:
     }
     let out = home.path().join("packed.tar.gz");
     let _ = fs::remove_file(&out);
-    assert!(pack_release(&sdk(), &run, &out, &Default::default())?);
+    assert!(pack_release(&toolchain(), &run, &out, &Default::default())?);
     Ok(fs::read(out).unwrap())
 }
 
@@ -519,14 +519,14 @@ fn a_release_has_its_own_steps_alone_and_the_same_bytes_each_time() {
     let run = home.path().join("run");
     fs::remove_file(run.join(format!("gathered/wire.theorem.record/{}.tar", key(2)))).unwrap();
     fs::write(run.join(format!("gathered/wire.theorem.record/{}.taken", key(2))), "/given/own\n").unwrap();
-    let e = pack_release(&sdk(), &run, &home.path().join("other.tar.gz"), &Default::default()).unwrap_err();
+    let e = pack_release(&toolchain(), &run, &home.path().join("other.tar.gz"), &Default::default()).unwrap_err();
     assert!(e.to_string().contains("took the result of //:wire.theorem"), "{e}");
 }
 
 /// The can wire as the catalog lists it, with a proof report and results that a registry serves.
 struct Published {
     f: crate::workflow_test::Fixture,
-    sdk: rack_schema::SdkManifest,
+    toolchain: rack_schema::ToolchainManifest,
     can: rack_schema::CanRecord,
     report: rack_schema::ProofReport,
 }
@@ -534,7 +534,7 @@ struct Published {
 impl Published {
     fn new() -> Published {
         let f = crate::workflow_test::Fixture::new();
-        let mut m = crate::generation_sdk("0.1.0");
+        let mut m = crate::generation_toolchain("0.1.0");
         m.bazel.build_flags = vec!["--define=reuse=off".into()];
         let library = rack_registrytest::Library::new("wire", "1.0.0", &[], String::new(), &["0.1.0"]);
         let archive = library.archive().unwrap();
@@ -547,7 +547,7 @@ impl Published {
             source_repo: can.source_repo.clone(),
             source_commit: can.source_commit.clone(),
             source_path: can.source_path.clone(),
-            sdk: rack_schema::ProofReportSdk { id: "0.1.0".into(), archive_sha256: sdk(), compiler_sha256: sha256_hex(b"compiler"), proof_report_sha256: sha256_hex(b"report") },
+            toolchain: rack_schema::ProofReportToolchain { id: "0.1.0".into(), archive_sha256: toolchain(), compiler_sha256: sha256_hex(b"compiler"), proof_report_sha256: sha256_hex(b"report") },
             graph: vec![],
             build: step("//:wire"),
             test: step("//:wire_test"),
@@ -556,7 +556,7 @@ impl Published {
             checked_at: rack_schema::Time::now(),
             results: None,
         };
-        Published { f, sdk: m, can, report }
+        Published { f, toolchain: m, can, report }
     }
 
     /// Serves results, and a report that names them, which the catalog names.
@@ -567,22 +567,22 @@ impl Published {
             self.f.origin.put(&url, data.to_vec());
         }
         let report = rack_schema::canonical(&self.report.value()).unwrap();
-        self.can.proof_report_sha256_by_sdk = [("0.1.0".to_string(), sha256_hex(&report))].into();
-        self.f.origin.put(&self.can.proof_report_url_by_sdk["0.1.0"], report);
+        self.can.proof_report_sha256_by_toolchain = [("0.1.0".to_string(), sha256_hex(&report))].into();
+        self.f.origin.put(&self.can.proof_report_url_by_toolchain["0.1.0"], report);
     }
 
     fn fetch(&self) -> rack_failure::Result<()> {
-        fetch_published(&self.f.env(), &self.sdk, &sdk(), [&self.can].into_iter())
+        fetch_published(&self.f.env(), &self.toolchain, &toolchain(), [&self.can].into_iter())
     }
 
     /// The published records that are kept.
     fn kept(&self) -> BTreeSet<String> {
-        let dir = self.f.manager.dirs.proofs().join(sdk()).join("published");
+        let dir = self.f.manager.dirs.proofs().join(toolchain()).join("published");
         fs::read_dir(dir).map_or(BTreeSet::new(), |d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tar")).collect())
     }
 
     fn report_hits(&self) -> u64 {
-        self.f.origin.hits(&self.can.proof_report_url_by_sdk["0.1.0"])
+        self.f.origin.hits(&self.can.proof_report_url_by_toolchain["0.1.0"])
     }
 }
 
@@ -590,21 +590,21 @@ impl Published {
 fn published_results_are_fetched_once_and_given_to_a_build() {
     let home = Home::new("proofs-published");
     let mut p = Published::new();
-    // An SDK that cannot take them asks for none.
+    // A toolchain that cannot take them asks for none.
     p.serve(Some(&packed(&home, &record_of).unwrap()));
-    fetch_published(&p.f.env(), &crate::generation_sdk("0.1.0"), &sdk(), [&p.can].into_iter()).unwrap();
+    fetch_published(&p.f.env(), &crate::generation_toolchain("0.1.0"), &toolchain(), [&p.can].into_iter()).unwrap();
     assert_eq!(p.report_hits(), 0);
     p.fetch().unwrap();
     let want: BTreeSet<String> = [1, 2].map(|n| format!("{}.tar", key(n))).into();
     assert_eq!((p.kept(), p.report_hits()), (want.clone(), 1));
-    let using = Store::new(p.f.manager.dirs.proofs(), WAIT).give(&sdk(), &Default::default()).unwrap();
+    let using = Store::new(p.f.manager.dirs.proofs(), WAIT).give(&toolchain(), &Default::default()).unwrap();
     assert!(using.folders[2].join(format!("{}.tar", key(2))).exists());
     drop(using);
     p.fetch().unwrap();
     assert_eq!(p.report_hits(), 1, "what is here was fetched again");
     // One that gave way is fetched again.
     for ext in ["tar", "json"] {
-        fs::remove_file(p.f.manager.dirs.proofs().join(sdk()).join("published").join(key(1)).with_extension(ext)).unwrap();
+        fs::remove_file(p.f.manager.dirs.proofs().join(toolchain()).join("published").join(key(1)).with_extension(ext)).unwrap();
     }
     p.fetch().unwrap();
     assert_eq!((p.kept(), p.report_hits()), (want, 2));
@@ -633,18 +633,18 @@ fn published_results_that_do_not_match_are_refused_by_the_can() {
     p.f.origin.put(&url, other);
     refused("other results", &p, "");
     p.f.origin.put(&url, good.clone());
-    let report = p.can.proof_report_url_by_sdk["0.1.0"].clone();
+    let report = p.can.proof_report_url_by_toolchain["0.1.0"].clone();
     p.f.origin.put(&report, rack_schema::canonical(&rack_schema::ProofReport { source_commit: "0".repeat(40), ..p.report.clone() }.value()).unwrap());
     refused("another report", &p, "that the signed catalog gives");
-    // What the catalog names, but of another release, or for another SDK.
+    // What the catalog names, but of another release, or for another toolchain.
     let mut p = Published::new();
     p.report.version = "2.0.0".into();
     p.serve(Some(&good));
     refused("another release's report", &p, "wire@2.0.0");
     let mut p = Published::new();
-    p.report.sdk.archive_sha256 = sha256_hex(b"another SDK");
+    p.report.toolchain.archive_sha256 = sha256_hex(b"another toolchain");
     p.serve(Some(&good));
-    refused("another SDK's report", &p, "another SDK");
+    refused("another toolchain's report", &p, "another toolchain");
     // Results that the catalog's chain names, and that are not what they say.
     let mut p = Published::new();
     p.serve(Some(b"no archive"));
@@ -693,7 +693,7 @@ fn a_prune_during_a_fetch_leaves_the_download() {
     let pruned = Arc::new(Mutex::new(None));
     let env = crate::Env { progress: Progress::to(Pruning { store: store.clone(), pruned: pruned.clone() }), ..p.f.env() };
     let step = env.progress.begin("proof results");
-    fetch_published(&env, &p.sdk, &sdk(), [&p.can].into_iter()).unwrap();
+    fetch_published(&env, &p.toolchain, &toolchain(), [&p.can].into_iter()).unwrap();
     step.done(String::new());
     pruned.lock().unwrap().take().expect("nothing was pruned during the download").unwrap();
     assert_eq!(p.kept().len(), 2, "the results that were downloaded are not kept");
@@ -713,9 +713,9 @@ fn notes_in_the_store_wait_for_a_prune() {
     let dir = p.f.manager.dirs.proofs();
     rack_project::ensure_private_dir(&dir).unwrap();
     let pruning = rack_project::acquire(&dir.join("change.lock"), None).unwrap();
-    assert_eq!(Store::new(dir, WAIT).first_told(&sdk()).unwrap_err().code, Code::Locked);
+    assert_eq!(Store::new(dir, WAIT).first_told(&toolchain()).unwrap_err().code, Code::Locked);
     let env = crate::Env { lock_wait: WAIT, ..p.f.env() };
-    assert_eq!(fetch_published(&env, &p.sdk, &sdk(), [&p.can].into_iter()).unwrap_err().code, Code::Locked);
+    assert_eq!(fetch_published(&env, &p.toolchain, &toolchain(), [&p.can].into_iter()).unwrap_err().code, Code::Locked);
     pruning.release().unwrap();
     p.fetch().unwrap();
 }
@@ -726,7 +726,7 @@ fn a_build_that_left_no_result_exports_none() {
     let f = Fixture::new("proofs-export-none");
     f.add(&[1]);
     let out = f.home.path().join("results.tar.gz");
-    let e = f.store.export(&sdk(), &BTreeSet::new(), &out, &f.progress()).unwrap_err();
+    let e = f.store.export(&toolchain(), &BTreeSet::new(), &out, &f.progress()).unwrap_err();
     assert!(e.code == Code::CacheMiss && e.to_string().contains("the last build left no proof result"), "{e}");
     assert!(!out.exists(), "a file of no results was written");
 }
@@ -781,7 +781,7 @@ fn a_disk_that_fills_on_the_way_stops_nothing() {
 fn at_host(p: &Published, name: &str, host: &str) -> rack_schema::CanRecord {
     let mut can = p.can.clone();
     can.name = name.into();
-    can.proof_report_url_by_sdk = [("0.1.0".to_string(), format!("https://{host}/{name}/report.json"))].into();
+    can.proof_report_url_by_toolchain = [("0.1.0".to_string(), format!("https://{host}/{name}/report.json"))].into();
     can
 }
 
@@ -804,7 +804,7 @@ fn a_host_that_does_not_answer_is_asked_once() {
         }
     });
     let cans = [missing, p.can.clone()];
-    fetch_published(&p.f.env(), &p.sdk, &sdk(), cans.iter()).unwrap();
+    fetch_published(&p.f.env(), &p.toolchain, &toolchain(), cans.iter()).unwrap();
     assert_eq!(p.kept().len(), 2, "a file that is not there kept the next can's results away: {}", p.f.said());
 
     let mut p = Published::new();
@@ -812,7 +812,7 @@ fn a_host_that_does_not_answer_is_asked_once() {
     transport.dial = Some(at);
     p.f.manager.archive_policy.transport = Some(transport);
     let cans = ["one", "two", "three"].map(|n| at_host(&p, n, rack_registrytest::REGISTRY_HOST));
-    fetch_published(&p.f.env(), &p.sdk, &sdk(), cans.iter()).unwrap();
+    fetch_published(&p.f.env(), &p.toolchain, &toolchain(), cans.iter()).unwrap();
     let tries = 1 + p.f.manager.archive_policy.delays.len();
     assert!(asked.load(std::sync::atomic::Ordering::SeqCst) <= tries, "{} connections for three cans, where one can takes {tries}", asked.load(std::sync::atomic::Ordering::SeqCst));
     let said = p.f.said();

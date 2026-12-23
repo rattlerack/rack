@@ -1,5 +1,5 @@
 //! A registry for tests: a fixture signing key that no release trusts, signed catalogs built
-//! with rack's own schema and canonical encoding, SDK and can archives packed as the
+//! with rack's own schema and canonical encoding, toolchain and can archives packed as the
 //! release packs them, and a local HTTPS origin that serves both the registry's
 //! catalogs and its release registry (specification section 14); and the harness of the test binaries that run
 //! the sandbox. Only tests use it.
@@ -9,8 +9,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
-use rack_schema::names::SdkNames;
-use rack_schema::{Archive, Envelope, Payload, ReviewPolicy, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
+use rack_schema::names::ToolchainNames;
+use rack_schema::{Archive, Envelope, Payload, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Status, Time};
 use rack_trust::Root;
 
 mod harness;
@@ -53,7 +53,7 @@ pub struct Catalog {
     pub sequence: i64,
     pub issued: Time,
     pub previous: Option<String>,
-    pub sdks: Vec<SdkRecord>,
+    pub toolchains: Vec<ToolchainRecord>,
     /// The can releases; each can's owner is its releases' owner.
     pub cans: Vec<rack_schema::CanRecord>,
 }
@@ -66,7 +66,7 @@ impl Catalog {
             registry_id: REGISTRY_ID.into(),
             sequence: self.sequence,
             issued_at: self.issued,
-            sdks: self.sdks.clone(),
+            toolchains: self.toolchains.clone(),
             cans: self.cans.clone(),
             owners,
             previous_payload_sha256: self.previous.clone(),
@@ -88,23 +88,23 @@ impl Catalog {
             sequence: self.sequence + 1,
             issued: self.issued.add(1),
             previous: Some(digest(&self.payload())),
-            sdks: self.sdks.clone(),
+            toolchains: self.toolchains.clone(),
             cans: self.cans.clone(),
         }
     }
 }
 
-/// The release registry's URL of an SDK archive, named as section 13.3 names it.
+/// The release registry's URL of a toolchain archive, named as section 13.3 names it.
 pub fn asset_url(id: &str, digest: &str) -> String {
-    format!("{RELEASES}/rattlerack-sdk/release/{id}/sdk-{id}-{}-{digest}.tar.gz", rack_schema::SDK_TARGET)
+    format!("{RELEASES}/rattle-toolchain/release/{id}/toolchain-{id}-{}-{digest}.tar.gz", rack_schema::TOOLCHAIN_TARGET)
 }
 
-/// The catalog record of an SDK archive whose sdk.json is `m`.
-pub fn record(m: &SdkManifest, archive: &[u8], status: Status, created: Time) -> SdkRecord {
+/// The catalog record of a toolchain archive whose toolchain.json is `m`.
+pub fn record(m: &ToolchainManifest, archive: &[u8], status: Status, created: Time) -> ToolchainRecord {
     let d = digest(archive);
-    SdkRecord {
+    ToolchainRecord {
         id: m.id.clone(),
-        sdk_module_version: m.sdk_module_version.clone(),
+        toolchain_module_version: m.toolchain_module_version.clone(),
         target: m.target.clone(),
         source_repo: m.source_repo.clone(),
         source_commit: m.source_commit.clone(),
@@ -116,7 +116,7 @@ pub fn record(m: &SdkManifest, archive: &[u8], status: Status, created: Time) ->
         status,
         created_at: created,
         proof_report_sha256: m.proof_report_sha256.clone(),
-        notes: "fixture SDK".into(),
+        notes: "fixture toolchain".into(),
     }
 }
 
@@ -140,7 +140,7 @@ impl Entry {
     }
 }
 
-/// Packs entries as a deterministic tar.gz under one top folder, as a released SDK is packed: folders first
+/// Packs entries as a deterministic tar.gz under one top folder, as a released toolchain is packed: folders first
 /// as their paths need them, then each entry in path order, every time zero.
 pub fn pack(top: &str, entries: &BTreeMap<String, Entry>) -> Vec<u8> {
     let mut tar = Vec::new();
@@ -210,25 +210,25 @@ fn put(tar: &mut Vec<u8>, name: &str, typeflag: u8, mode: u32, body: &[u8], link
 pub fn inventory(entries: &BTreeMap<String, Entry>) -> Vec<u8> {
     let mut out = String::new();
     for (p, e) in entries {
-        if p != rack_schema::SDK_INVENTORY_NAME && !e.link {
+        if p != rack_schema::TOOLCHAIN_INVENTORY_NAME && !e.link {
             out.push_str(&format!("{}  {p}\n", digest(&e.body)));
         }
     }
     out.into_bytes()
 }
 
-/// A small SDK with the real layout, for testing the installer: its tools are scripts that
+/// A small toolchain with the real layout, for testing the installer: its tools are scripts that
 /// answer the smoke check as the real ones do. It compiles nothing; builds are tested with the
-/// real SDK.
+/// real toolchain.
 #[derive(Clone, Debug)]
-pub struct SyntheticSdk {
-    pub manifest: SdkManifest,
+pub struct SyntheticToolchain {
+    pub manifest: ToolchainManifest,
     pub entries: BTreeMap<String, Entry>,
 }
 
-impl SyntheticSdk {
-    /// The synthetic SDK `id`, with a consistent sdk.json and files.sha256.
-    pub fn new(id: &str) -> SyntheticSdk {
+impl SyntheticToolchain {
+    /// The synthetic toolchain `id`, with a consistent toolchain.json and files.sha256.
+    pub fn new(id: &str) -> SyntheticToolchain {
         let entries: BTreeMap<String, Entry> = [
             ("bin/bazel", Entry::exe("#!/bin/sh\n[ \"$1\" = --version ] && echo 'bazel 9.3.1'\n")),
             ("bin/rattle", Entry::exe("#!/bin/sh\necho 'usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...'\n")),
@@ -238,17 +238,17 @@ impl SyntheticSdk {
             ("bootstrap-registry/modules/zlib/1.3.1/MODULE.bazel", Entry::file("module(name = \"zlib\")\n")),
             ("bootstrap-registry/bazel_registry.json", Entry::file("{\"module_base_path\": \"..\"}\n")),
             ("distfiles/rules.tar.gz", Entry::file("not really an archive")),
-            ("PROOF-REPORT.md", Entry::file(format!("# Proof trust report: fixture SDK {id}\n"))),
+            ("PROOF-REPORT.md", Entry::file(format!("# Proof trust report: fixture toolchain {id}\n"))),
             ("sbom.spdx.json", Entry::file("{\"spdxVersion\": \"SPDX-2.3\"}\n")),
             ("LICENSE", Entry::file("Apache-2.0\n")),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        let manifest = SdkManifest {
+        let manifest = ToolchainManifest {
             id: id.into(),
-            sdk_module_version: id.into(),
-            target: rack_schema::SDK_TARGET.into(),
+            toolchain_module_version: id.into(),
+            target: rack_schema::TOOLCHAIN_TARGET.into(),
             source_repo: "https://github.com/anthropics/rattle".into(),
             source_commit: "3237c1496bb7566637d2bacf51c67d8c984d4e56".into(),
             patch_set_sha256: digest(b"patches"),
@@ -256,38 +256,38 @@ impl SyntheticSdk {
             bazel_version: "9.3.1".into(),
             compiler_sha256: digest(&entries["bin/rattle"].body),
             proof_report_sha256: digest(&entries["PROOF-REPORT.md"].body),
-            tools: SdkTools { bazel: "bin/bazel".into(), rattle: "bin/rattle".into(), antt: "bin/antt".into() },
-            bazel: SdkBazel { module: "rattle".into(), registry: "bootstrap-registry".into(), distdir: "distfiles".into(), build_flags: vec!["--define=checked=take".into()] },
+            tools: ToolchainTools { bazel: "bin/bazel".into(), rattle: "bin/rattle".into(), antt: "bin/antt".into() },
+            bazel: ToolchainBazel { module: "rattle".into(), registry: "bootstrap-registry".into(), distdir: "distfiles".into(), build_flags: vec!["--define=checked=take".into()] },
             proof_report: "PROOF-REPORT.md".into(),
             sbom: "sbom.spdx.json".into(),
         };
-        SyntheticSdk { manifest, entries }
+        SyntheticToolchain { manifest, entries }
     }
 
-    /// Every file of the unpacked SDK: sdk.json from the manifest, files.sha256 over every other
+    /// Every file of the unpacked toolchain: toolchain.json from the manifest, files.sha256 over every other
     /// regular entry.
     pub fn files(&self) -> BTreeMap<String, Entry> {
         let mut entries = self.entries.clone();
-        let data = rack_schema::canonical(&self.manifest.value()).expect("a fixture sdk.json encodes");
-        entries.insert(rack_schema::SDK_MANIFEST_NAME.into(), Entry::file(data));
+        let data = rack_schema::canonical(&self.manifest.value()).expect("a fixture toolchain.json encodes");
+        entries.insert(rack_schema::TOOLCHAIN_MANIFEST_NAME.into(), Entry::file(data));
         let inv = inventory(&entries);
-        entries.insert(rack_schema::SDK_INVENTORY_NAME.into(), Entry::file(inv));
+        entries.insert(rack_schema::TOOLCHAIN_INVENTORY_NAME.into(), Entry::file(inv));
         entries
     }
 
-    /// The names the SDK takes, as its files.sha256 gives them.
-    pub fn names(&self) -> SdkNames {
-        SdkNames::read(&self.files()[rack_schema::SDK_INVENTORY_NAME].body, &self.manifest.bazel)
+    /// The names the toolchain takes, as its files.sha256 gives them.
+    pub fn names(&self) -> ToolchainNames {
+        ToolchainNames::read(&self.files()[rack_schema::TOOLCHAIN_INVENTORY_NAME].body, &self.manifest.bazel)
     }
 
-    /// The SDK packed under rattlerack-sdk-ID.
+    /// The toolchain packed under rattle-toolchain-ID.
     pub fn archive(&self) -> Vec<u8> {
-        pack(&format!("{}{}", rack_schema::SDK_ARCHIVE_TOP_PREFIX, self.manifest.id), &self.files())
+        pack(&format!("{}{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, self.manifest.id), &self.files())
     }
 }
 
-/// A fresh home folder for a test that installs SDKs, removed with everything under it when
-/// dropped. Installed SDKs are read-only, which only root may remove as they are: the removal
+/// A fresh home folder for a test that installs toolchains, removed with everything under it when
+/// dropped. Installed toolchains are read-only, which only root may remove as they are: the removal
 /// makes every folder writable first.
 pub struct Home(pub PathBuf);
 

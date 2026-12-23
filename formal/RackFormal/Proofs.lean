@@ -46,7 +46,7 @@ structure Reuse where
   adds : Bool
   deriving DecidableEq, Repr
 
-/-- `able` says that the SDK's rules can take results. -/
+/-- `able` says that the toolchain's rules can take results. -/
 def reuse (able : Bool) (p : Purpose) : Reuse :=
   { takes := able && !p.provesAll
     adds := able && !p.provesAll && !p.runsProject }
@@ -100,7 +100,7 @@ structure ImportFacts where
   asked : Bool
   /-- It has an index, and exactly the records that this lists. -/
   whole : Bool
-  /-- An installed SDK came from the archive that the index names. -/
+  /-- An installed toolchain came from the archive that the index names. -/
   installed : Bool
   records : List RecordFacts
   deriving DecidableEq, Repr
@@ -112,7 +112,7 @@ inductive ImportVerdict where
   /-- Nothing is. -/
   | otherFile
   | malformed
-  | otherSdk
+  | otherToolchain
   | badRecord (index : Nat) (why : Fault)
   deriving DecidableEq, Repr
 
@@ -134,7 +134,7 @@ def firstFault (at_ : Nat) : List RecordFacts → Option (Nat × Fault)
 def decideImport (f : ImportFacts) : ImportVerdict :=
   if !f.asked then .otherFile
   else if !f.whole then .malformed
-  else if !f.installed then .otherSdk
+  else if !f.installed then .otherToolchain
   else match firstFault 0 f.records with
     | some (index, why) => .badRecord index why
     | none => .accept

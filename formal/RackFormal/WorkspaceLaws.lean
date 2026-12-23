@@ -38,7 +38,7 @@ def Real (ms : List Member) : Refusal → Prop
   | .folderTwice f => ∃ a b, [a, b].Sublist ms ∧ a.folder = f ∧ b.folder = f
   | .nameTwice n x y => ∃ a b, [a, b].Sublist ms ∧ a.name = n ∧ b.name = n ∧ a.folder = x ∧ b.folder = y
   | .insideSources f outer => ∃ a ∈ ms, a.folder = f ∧ a.inside = some outer
-  | .sdkDiffers x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ a.sdk ≠ b.sdk
+  | .toolchainDiffers x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ a.toolchain ≠ b.toolchain
   | .onProgram x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ b.isProgram = true ∧ ∃ r ∈ a.dependencies, r.name = y
   | .notGiven x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ ∃ r ∈ a.dependencies, r.name = y ∧ gives b.version r.version = false
   | .cycle p => IsCycle ms p
@@ -149,22 +149,22 @@ theorem nested_none {ms : List Member} (h : nested ms = none) : ∀ m ∈ ms, m.
   intro m hm
   simpa using List.findSome?_eq_none_iff.mp h m hm
 
-theorem otherSdk_real {ms : List Member} {x y : String} (h : otherSdk ms = some (x, y)) :
-    ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ a.sdk ≠ b.sdk := by
+theorem otherToolchain_real {ms : List Member} {x y : String} (h : otherToolchain ms = some (x, y)) :
+    ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ a.toolchain ≠ b.toolchain := by
   cases ms with
   | nil => cases h
   | cons m rest =>
-    simp only [otherSdk, Option.map_eq_some_iff, Prod.mk.injEq] at h
+    simp only [otherToolchain, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨o, ho, hx, hy⟩ := h
-    have hs : o.sdk ≠ m.sdk := by simpa using List.find?_some ho
+    have hs : o.toolchain ≠ m.toolchain := by simpa using List.find?_some ho
     exact ⟨m, by simp, o, by simp [List.mem_of_find?_eq_some ho], hx, hy, fun e => hs e.symm⟩
 
-theorem otherSdk_none {ms : List Member} (h : otherSdk ms = none) : ∀ a ∈ ms, ∀ b ∈ ms, a.sdk = b.sdk := by
+theorem otherToolchain_none {ms : List Member} (h : otherToolchain ms = none) : ∀ a ∈ ms, ∀ b ∈ ms, a.toolchain = b.toolchain := by
   cases ms with
   | nil => intro a ha; cases ha
   | cons m rest =>
-    simp only [otherSdk, Option.map_eq_none_iff] at h
-    have all : ∀ a ∈ m :: rest, a.sdk = m.sdk := by
+    simp only [otherToolchain, Option.map_eq_none_iff] at h
+    have all : ∀ a ∈ m :: rest, a.toolchain = m.toolchain := by
       intro a ha
       rcases List.mem_cons.mp ha with e | e
       · rw [e]
@@ -409,11 +409,11 @@ def OrdersDependenciesFirst (d : WorkspaceDecision) : Prop :=
   ∀ ms o, d ms = .accepted o → o.Nodup ∧ (∀ n, n ∈ o ↔ n ∈ names ms) ∧ ∀ m ∈ ms, ComesAfterBelow ms o m
 
 /-- An accepted workspace has a member, no folder and no name twice, no member
-in another's sources, and one SDK. -/
+in another's sources, and one toolchain. -/
 @[lungo_spec "lungo.state"]
 def MembersAreApart (d : WorkspaceDecision) : Prop :=
   ∀ ms o, d ms = .accepted o →
-    ms ≠ [] ∧ (ms.map (·.folder)).Nodup ∧ (names ms).Nodup ∧ (∀ m ∈ ms, m.inside = none) ∧ ∀ a ∈ ms, ∀ b ∈ ms, a.sdk = b.sdk
+    ms ≠ [] ∧ (ms.map (·.folder)).Nodup ∧ (names ms).Nodup ∧ (∀ m ∈ ms, m.inside = none) ∧ ∀ a ∈ ms, ∀ b ∈ ms, a.toolchain = b.toolchain
 
 /-- In an accepted workspace, whatever a member asks of another is given: a
 library, of a version that gives what is asked. -/
@@ -430,7 +430,7 @@ def RefusalsAreReal (d : WorkspaceDecision) : Prop :=
 
 /-- The checks that an accepted workspace has passed. -/
 theorem decide_accepted {ms : List Member} {o : List String} (h : decide ms = .accepted o) :
-    ms ≠ [] ∧ repeatedFolder ms = none ∧ repeatedName ms = none ∧ nested ms = none ∧ otherSdk ms = none ∧ firstBad ms ms = none ∧ order ms = .accepted o := by
+    ms ≠ [] ∧ repeatedFolder ms = none ∧ repeatedName ms = none ∧ nested ms = none ∧ otherToolchain ms = none ∧ firstBad ms ms = none ∧ order ms = .accepted o := by
   unfold decide at h
   split at h
   · cases h
@@ -462,7 +462,7 @@ theorem decide_orders_dependencies_first : OrdersDependenciesFirst decide := by
 theorem decide_members_are_apart : MembersAreApart decide := by
   intro ms o h
   obtain ⟨he, hf, hn, hi, hs, -, -⟩ := decide_accepted h
-  exact ⟨he, repeatedFolder_none hf, repeatedName_none hn, nested_none hi, otherSdk_none hs⟩
+  exact ⟨he, repeatedFolder_none hf, repeatedName_none hn, nested_none hi, otherToolchain_none hs⟩
 
 @[lungo_claim "lungo.law" subject decide spec RequestsAreMet]
 theorem decide_requests_are_met : RequestsAreMet decide := by
@@ -507,7 +507,7 @@ theorem decide_refusals_are_real : RefusalsAreReal decide := by
         · split at h
           · rename_i hs
             cases h
-            exact otherSdk_real hs
+            exact otherToolchain_real hs
           · split at h
             · rename_i hb
               cases h

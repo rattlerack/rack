@@ -3,8 +3,8 @@ Usage: rack info NAME [--version V]
 Show a can's release.
 
 Shows its owner and publisher, licence, dependencies, whether anyone but its author and
-the registry's maintainer reviewed it, the SDKs it was checked against, and its status,
-with every version of the can. -v adds the digests and addresses.
+the registry's maintainer reviewed it, the toolchains it was checked against, and its
+status, with every version of the can. -v adds the digests and addresses.
 
   NAME         the can
   --version V  this release, whatever its state; by default the newest active one

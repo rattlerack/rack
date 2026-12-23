@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rack_cli::{Attached, Context, ShippedSdk};
+use rack_cli::{Attached, Context, ShippedToolchain};
 use rack_journeys::{Build, Registry, Scripted, manager};
 use rack_transport::Cancel;
 
@@ -37,7 +37,7 @@ fn main() {
         cwd: std::env::current_dir().map_err(|e| e.to_string()),
         program: std::env::current_exe().map_err(|e| e.to_string()),
         releases: None,
-        sdk: ShippedSdk { id: "0.1.0", sha256: &registry.sdk },
+        toolchain: ShippedToolchain { id: "0.1.0", sha256: &registry.toolchain },
         attached: Attached::now(),
         background: &|_: &Path| Ok(()),
     };

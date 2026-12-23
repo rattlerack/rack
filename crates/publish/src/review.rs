@@ -5,29 +5,29 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::MANIFEST_FILE;
-use rack_schema::names::SdkNames;
-use rack_schema::{Archive, CanRecord, Change, Review, SdkManifest, Status, Time};
+use rack_schema::names::ToolchainNames;
+use rack_schema::{Archive, CanRecord, Change, Review, ToolchainManifest, Status, Time};
 
 use crate::archive::{archive_name, pack};
 use crate::index::Index;
-use crate::policy::{Can, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_SDK, RULE_STATUS, check_can, policy_error, read_manifest};
+use crate::policy::{Can, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS, check_can, policy_error, read_manifest};
 use crate::state::State;
 use crate::tree::Git;
 
-/// The product the release registry publishes SDKs as. A can is published as a product of its
+/// The product the release registry publishes toolchains as. A can is published as a product of its
 /// own name.
-pub const SDK_PRODUCT: &str = "rattlerack-sdk";
-/// The channel SDKs and cans are published on.
+pub const TOOLCHAIN_PRODUCT: &str = "rattle-toolchain";
+/// The channel toolchains and cans are published on.
 pub const CHANNEL: &str = "release";
 
 /// The published file name of a proof report.
-pub fn report_name(name: &str, version: &str, sdk: &str, digest: &str) -> String {
-    format!("proof-{name}-{version}-sdk-{sdk}-{digest}.json")
+pub fn report_name(name: &str, version: &str, toolchain: &str, digest: &str) -> String {
+    format!("proof-{name}-{version}-toolchain-{toolchain}-{digest}.json")
 }
 
-/// The published file name of a release's proof results with an SDK.
-pub fn results_name(name: &str, version: &str, sdk: &str, digest: &str) -> String {
-    format!("results-{name}-{version}-sdk-{sdk}-{digest}.tar.gz")
+/// The published file name of a release's proof results with a toolchain.
+pub fn results_name(name: &str, version: &str, toolchain: &str, digest: &str) -> String {
+    format!("results-{name}-{version}-toolchain-{toolchain}-{digest}.tar.gz")
 }
 
 /// The URL a release registry publishes a file of a product's version at.
@@ -35,8 +35,8 @@ pub fn asset_url(registry: &str, product: &str, version: &str, file: &str) -> St
     format!("{registry}/{product}/{CHANNEL}/{version}/{file}")
 }
 
-/// Gives the sdk.json of an installed SDK.
-pub type SdkSource<'a> = &'a dyn Fn(&str) -> Result<(SdkManifest, SdkNames)>;
+/// Gives the toolchain.json of an installed toolchain.
+pub type ToolchainSource<'a> = &'a dyn Fn(&str) -> Result<(ToolchainManifest, ToolchainNames)>;
 
 /// A version to review: the index that lists it, and a clone of its repository.
 #[derive(Clone, Copy)]
@@ -56,11 +56,11 @@ pub struct Candidate {
     pub can: Can,
     /// The can's canonical archive, rebuilt from the reviewed source.
     pub archive: Vec<u8>,
-    /// Whether publication adds a new version, or adds an SDK to a published one.
+    /// Whether publication adds a new version, or adds a toolchain to a published one.
     pub attest: bool,
-    /// The sdk.json of the SDK the release is checked against.
-    pub sdk: SdkManifest,
-    /// The release record, with no proof report: its state active, its one SDK the target, and
+    /// The toolchain.json of the toolchain the release is checked against.
+    pub toolchain: ToolchainManifest,
+    /// The release record, with no proof report: its state active, its one toolchain the target, and
     /// publishedAt the published record's for an attestation or the review's time otherwise.
     /// Whether a second person reviewed it is not known before its review is recorded, and
     /// the record says until then that nobody did.
@@ -76,10 +76,10 @@ impl Candidate {
     /// The candidate's change with its review and a proof report.
     pub fn change(&self, review: &Review, report_sha256: &str, report_url: &str) -> Change {
         let mut r = self.record.clone();
-        let sdk = r.supported_sdks[0].clone();
+        let toolchain = r.supported_toolchains[0].clone();
         r.reviewed = review.reviewer.is_some();
-        r.proof_report_sha256_by_sdk = [(sdk.clone(), report_sha256.to_string())].into();
-        r.proof_report_url_by_sdk = [(sdk, report_url.to_string())].into();
+        r.proof_report_sha256_by_toolchain = [(toolchain.clone(), report_sha256.to_string())].into();
+        r.proof_report_url_by_toolchain = [(toolchain, report_url.to_string())].into();
         let review = review.clone();
         if self.attest { Change::Attest { release: r, review } } else { Change::Publish { release: r, review } }
     }
@@ -98,20 +98,20 @@ impl Candidate {
 }
 
 impl State {
-    /// An installed SDK's sdk.json, after checking that it is the ledger's SDK of that id.
-    fn ledger_sdk(&self, sdks: SdkSource, id: &str) -> Result<(SdkManifest, SdkNames)> {
-        let Some(record) = self.ledger.sdk(id) else {
-            return Err(policy_error(RULE_SDK, "", format!("the ledger has no SDK {id}")));
+    /// An installed toolchain's toolchain.json, after checking that it is the ledger's toolchain of that id.
+    fn ledger_toolchain(&self, toolchains: ToolchainSource, id: &str) -> Result<(ToolchainManifest, ToolchainNames)> {
+        let Some(record) = self.ledger.toolchain(id) else {
+            return Err(policy_error(RULE_TOOLCHAIN, "", format!("the ledger has no toolchain {id}")));
         };
-        let (m, names) = sdks(id)?;
-        m.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the installed SDK {id} is not the ledger's")))?;
+        let (m, names) = toolchains(id)?;
+        m.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the installed toolchain {id} is not the ledger's")))?;
         Ok((m, names))
     }
 
-    /// Refuses a can whose name the SDK it is checked with has for something of its own.
-    fn check_name(&self, name: &str, sdk: &SdkManifest, names: &SdkNames) -> Result<()> {
+    /// Refuses a can whose name the toolchain it is checked with has for something of its own.
+    fn check_name(&self, name: &str, toolchain: &ToolchainManifest, names: &ToolchainNames) -> Result<()> {
         match names.clash(name, self.ledger.owner(name).is_none()) {
-            Some(why) => Err(policy_error(RULE_NAME, MANIFEST_FILE, format!("{name} {why} {}: a can needs a name of its own", sdk.id))),
+            Some(why) => Err(policy_error(RULE_NAME, MANIFEST_FILE, format!("{name} {why} {}: a can needs a name of its own", toolchain.id))),
             None => Ok(()),
         }
     }
@@ -121,27 +121,27 @@ impl State {
 /// 8.4 and 8.5): that its commit is on a branch or tag of its repository, the can's files, licence
 /// and generated Bazel files, that the archive made from them is the one the index names by its
 /// digest, and that the ledger lets the can's owner publish this version checked against the
-/// target SDK. It reads only the commit, never the clone's working tree, and runs nothing of the
-/// can's. The target is the SDK of the can's rack.toml (an empty `target`), or another one, which
-/// is added to a published version. Each SDK must be installed and be the ledger's.
-pub fn review(s: &State, listed: Listed, target: &str, sdks: SdkSource, now: Time) -> Result<Candidate> {
+/// target toolchain. It reads only the commit, never the clone's working tree, and runs nothing of the
+/// can's. The target is the toolchain of the can's rack.toml (an empty `target`), or another one, which
+/// is added to a published version. Each toolchain must be installed and be the ledger's.
+pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSource, now: Time) -> Result<Candidate> {
     let (indexed, v) = listed.index.version(listed.name, listed.version)?;
     let published = s.ledger.release(listed.name, listed.version);
     if v.state != Status::Active && published.is_none() {
         return Err(policy_error(RULE_STATUS, "", format!("{}@{} is {} in the index and was never published: it is not published now", listed.name, listed.version, v.state)));
     }
     let tree = Git::new(listed.clone).read_version(v)?;
-    let selected = read_manifest(&tree)?.sdk;
+    let selected = read_manifest(&tree)?.toolchain;
     let target = if target.is_empty() { selected.clone() } else { target.to_string() };
-    let (own, own_names) = s.ledger_sdk(sdks, &selected)?;
-    let (target_sdk, target_names) = if target != selected { s.ledger_sdk(sdks, &target)? } else { (own.clone(), own_names.clone()) };
+    let (own, own_names) = s.ledger_toolchain(toolchains, &selected)?;
+    let (target_toolchain, target_names) = if target != selected { s.ledger_toolchain(toolchains, &target)? } else { (own.clone(), own_names.clone()) };
     let can = check_can(&tree, &own)?;
     let m = &can.manifest;
     if m.name != listed.name || m.version != listed.version {
         return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.toml is {}@{}, but the index lists it as {}@{}", m.name, m.version, listed.name, listed.version)));
     }
     s.check_name(&m.name, &own, &own_names)?;
-    s.check_name(&m.name, &target_sdk, &target_names)?;
+    s.check_name(&m.name, &target_toolchain, &target_names)?;
     let archive = pack(&m.name, &m.version, &tree)?;
     let digest = rack_project::sha256(&archive);
     if digest != v.sha256 {
@@ -168,14 +168,14 @@ pub fn review(s: &State, listed: Listed, target: &str, sdks: SdkSource, now: Tim
         source_commit: v.commit.clone(),
         source_path: v.folder.clone(),
         reviewed: false,
-        supported_sdks: vec![target],
-        proof_report_sha256_by_sdk: Default::default(),
-        proof_report_url_by_sdk: Default::default(),
+        supported_toolchains: vec![target],
+        proof_report_sha256_by_toolchain: Default::default(),
+        proof_report_url_by_toolchain: Default::default(),
         state: Status::Active,
         reason: None,
         published_at: published.map_or(now, |p| p.published_at),
     };
-    let c = Candidate { entry: indexed.data.clone(), can, archive, attest: published.is_some(), sdk: target_sdk, record };
+    let c = Candidate { entry: indexed.data.clone(), can, archive, attest: published.is_some(), toolchain: target_toolchain, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
     // checked build has yet to write.
     s.ledger.apply(&c.change(&c.review_to_come(), "", ""))?;

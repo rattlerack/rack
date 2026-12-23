@@ -2,13 +2,13 @@
 Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
-What the SDK store's decisions guarantee, proved, and registered with lungo as
+What the toolchain store's decisions guarantee, proved, and registered with lungo as
 claims about `install`, `remove` and `setDefault`.
 -/
 import Lungo
-import RackFormal.SdkStore
+import RackFormal.ToolchainStore
 
-namespace Rack.SdkStore
+namespace Rack.ToolchainStore
 
 /-! ## Lemmas -/
 
@@ -91,7 +91,7 @@ theorem decideDefault_proceed {s : Store} {id : String} {usable : Bool}
 
 /-! ## Specifications and claims -/
 
-/-- A store is well formed when its default SDK is installed. -/
+/-- A store is well formed when its default toolchain is installed. -/
 def WellFormed (s : Store) : Prop :=
   ∀ d, s.default = some d → (lookup s.installed d).isSome
 
@@ -104,7 +104,7 @@ def InstallKeepsDefaultInstalled (f : InstallStep) : Prop :=
   ∀ s id digest usable completed, WellFormed s → WellFormed (f s id digest usable completed)
 
 /-- An install never gives an installed id another archive, and leaves every
-other installed SDK as it was. -/
+other installed toolchain as it was. -/
 @[lungo_spec "lungo.state"]
 def InstallNeverOverwrites (f : InstallStep) : Prop :=
   ∀ s id digest usable completed x d, lookup s.installed x = some d →
@@ -175,8 +175,8 @@ removed. -/
 def RemoveKeepsDefaultInstalled (f : RemoveStep) : Prop :=
   ∀ s id, WellFormed s → WellFormed (f s id)
 
-/-- A removal never removes an SDK that a running operation holds, nor changes
-any SDK but the one removed. -/
+/-- A removal never removes a toolchain that a running operation holds, nor changes
+any toolchain but the one removed. -/
 @[lungo_spec "lungo.state"]
 def RemoveSparesOthersAndInUse (f : RemoveStep) : Prop :=
   ∀ s id x, (x ≠ id ∨ s.inUse.contains x = true) →
@@ -246,13 +246,13 @@ theorem remove_removes_or_keeps : RemoveRemovesOrKeeps remove := by
 /-- The type of a default step. -/
 abbrev DefaultStep := Store → String → Bool → Store
 
-/-- Making an SDK the default keeps a well-formed store well formed: only an
-installed SDK becomes the default. -/
+/-- Making a toolchain the default keeps a well-formed store well formed: only an
+installed toolchain becomes the default. -/
 @[lungo_spec "lungo.state"]
 def DefaultIsInstalled (f : DefaultStep) : Prop :=
   ∀ s id usable, WellFormed s → WellFormed (f s id usable)
 
-/-- Only an SDK the catalog allows becomes the default, and the step changes
+/-- Only a toolchain the catalog allows becomes the default, and the step changes
 nothing else. -/
 @[lungo_spec "lungo.state"]
 def DefaultNeedsCatalog (f : DefaultStep) : Prop :=
@@ -279,4 +279,4 @@ theorem setDefault_needs_catalog : DefaultNeedsCatalog setDefault := by
   · next hp => exact ⟨rfl, rfl, fun _ => (decideDefault_proceed hp).2⟩
   · next hp => exact ⟨rfl, rfl, fun ⟨h1, h2⟩ => absurd h1 h2⟩
 
-end Rack.SdkStore
+end Rack.ToolchainStore

@@ -1,7 +1,7 @@
 //! The registry's append-only ledger of events, `release/catalog-state/ledger/NNNNNN.json`.
 
 use crate::canonical::canonical;
-use crate::documents::{CanRecord, SdkRecord, Status, check_status, MAX_REASON_CHARACTERS};
+use crate::documents::{CanRecord, ToolchainRecord, Status, check_status, MAX_REASON_CHARACTERS};
 use crate::encode::{m, nullable};
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
@@ -14,8 +14,8 @@ pub const MAX_LEDGER_EVENT_BYTES: usize = 256 << 10;
 
 /// The kinds of change a ledger event makes (the Lean model's events,
 /// `formal/RackFormal/Ledger.lean`).
-pub const CHANGE_ADD_SDK: &str = "add-sdk";
-pub const CHANGE_SET_SDK: &str = "set-sdk";
+pub const CHANGE_ADD_TOOLCHAIN: &str = "add-toolchain";
+pub const CHANGE_SET_TOOLCHAIN: &str = "set-toolchain";
 pub const CHANGE_PUBLISH: &str = "publish";
 pub const CHANGE_ATTEST: &str = "attest";
 pub const CHANGE_SET_RELEASE: &str = "set-release";
@@ -34,13 +34,13 @@ pub struct LedgerEvent {
 /// What an event changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// A new SDK record.
-    AddSdk(SdkRecord),
-    /// An SDK's new status, and why.
-    SetSdk { id: String, status: Status, reason: String },
+    /// A new toolchain record.
+    AddToolchain(ToolchainRecord),
+    /// A toolchain's new status, and why.
+    SetToolchain { id: String, status: Status, reason: String },
     /// A release record and its review.
     Publish { release: CanRecord, review: Review },
-    /// A release's record with one more checked SDK, and its review.
+    /// A release's record with one more checked toolchain, and its review.
     Attest { release: CanRecord, review: Review },
     /// A release's new state, and why.
     SetRelease { name: String, version: String, status: Status, reason: String },
@@ -52,8 +52,8 @@ impl Change {
     /// The change's kind, as the ledger spells it.
     pub fn kind(&self) -> &'static str {
         match self {
-            Change::AddSdk(_) => CHANGE_ADD_SDK,
-            Change::SetSdk { .. } => CHANGE_SET_SDK,
+            Change::AddToolchain(_) => CHANGE_ADD_TOOLCHAIN,
+            Change::SetToolchain { .. } => CHANGE_SET_TOOLCHAIN,
             Change::Publish { .. } => CHANGE_PUBLISH,
             Change::Attest { .. } => CHANGE_ATTEST,
             Change::SetRelease { .. } => CHANGE_SET_RELEASE,
@@ -62,18 +62,18 @@ impl Change {
     }
 
     fn read(o: &mut Object) -> Result<Change, Error> {
-        const KINDS: &[&str] = &[CHANGE_ADD_SDK, CHANGE_SET_SDK, CHANGE_PUBLISH, CHANGE_ATTEST, CHANGE_SET_RELEASE, CHANGE_SET_OWNER];
+        const KINDS: &[&str] = &[CHANGE_ADD_TOOLCHAIN, CHANGE_SET_TOOLCHAIN, CHANGE_PUBLISH, CHANGE_ATTEST, CHANGE_SET_RELEASE, CHANGE_SET_OWNER];
         let kind = o.string("kind", &one_of(KINDS))?;
         let reason = |o: &mut Object| o.string("reason", &bounded_text(1, MAX_REASON_CHARACTERS));
         let change = match kind.as_str() {
-            CHANGE_ADD_SDK => {
+            CHANGE_ADD_TOOLCHAIN => {
                 let (v, path) = o.field("record")?;
-                Change::AddSdk(SdkRecord::read(v, &path)?)
+                Change::AddToolchain(ToolchainRecord::read(v, &path)?)
             }
-            CHANGE_SET_SDK => {
+            CHANGE_SET_TOOLCHAIN => {
                 let id = o.string("id", &check_version)?;
                 let status = Status::of(&o.string("status", &check_status)?);
-                Change::SetSdk { id, status, reason: reason(o)? }
+                Change::SetToolchain { id, status, reason: reason(o)? }
             }
             CHANGE_PUBLISH | CHANGE_ATTEST => {
                 let (v, path) = o.field("record")?;
@@ -104,8 +104,8 @@ impl Change {
     pub fn value(&self) -> Value {
         let mut members = vec![m("kind", Value::str(self.kind()))];
         match self {
-            Change::AddSdk(record) => members.push(m("record", record.value())),
-            Change::SetSdk { id, status, reason } => {
+            Change::AddToolchain(record) => members.push(m("record", record.value())),
+            Change::SetToolchain { id, status, reason } => {
                 members.extend([m("id", Value::str(id)), m("status", Value::str(status.as_str())), m("reason", Value::str(reason))]);
             }
             Change::Publish { release, review } | Change::Attest { release, review } => {
@@ -166,10 +166,10 @@ fn must_be_canonical(data: &[u8], limit: usize) -> Result<(), Error> {
     Ok(())
 }
 
-impl SdkRecord {
-    /// Reads and validates one SDK record, as a release's build writes it for the ledger.
-    pub fn parse(data: &[u8]) -> Result<SdkRecord, Error> {
-        SdkRecord::read(&parse(data, Mode::Strict, MAX_LEDGER_EVENT_BYTES)?, "")
+impl ToolchainRecord {
+    /// Reads and validates one toolchain record, as a release's build writes it for the ledger.
+    pub fn parse(data: &[u8]) -> Result<ToolchainRecord, Error> {
+        ToolchainRecord::read(&parse(data, Mode::Strict, MAX_LEDGER_EVENT_BYTES)?, "")
     }
 }
 

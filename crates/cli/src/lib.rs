@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use rack_failure::{Code, Error, Result};
 use rack_progress::Progress;
-use rack_sdk::Manager;
+use rack_toolchain::Manager;
 use rack_terminal::{Choice, Paint};
 use rack_transport::Cancel;
 use rack_trust::Root;
@@ -36,7 +36,7 @@ pub type Out = Arc<Mutex<dyn Write + Send>>;
 /// Reads the environment: a variable's value, if it is set.
 pub type Getenv<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
-/// Makes the SDK manager a command runs with, from the environment, reporting its progress; tests
+/// Makes the toolchain manager a command runs with, from the environment, reporting its progress; tests
 /// give one of their own.
 pub type Environment<'a> = &'a dyn Fn(Getenv, &Progress) -> Result<Manager>;
 
@@ -81,8 +81,8 @@ pub struct Context<'a> {
     pub program: std::result::Result<PathBuf, String>,
     /// Where this rack's own releases are read from; `None` for a rack built from source.
     pub releases: Option<ReleaseSource>,
-    /// The SDK rack setup installs: [`SDK`] but in a test, whose registry publishes a synthetic one.
-    pub sdk: ShippedSdk<'a>,
+    /// The toolchain rack setup installs: [`toolchain`] but in a test, whose registry publishes a synthetic one.
+    pub toolchain: ShippedToolchain<'a>,
     pub attached: Attached,
     /// Starts `rack self check --background`, detached, writing to the log it is given.
     pub background: &'a dyn Fn(&std::path::Path) -> std::io::Result<()>,
@@ -100,15 +100,15 @@ const REGISTRY_REVIEW: Option<&str> = option_env!("RACK_REGISTRY_REVIEW");
 /// This rack's version: the one its commit was given, which version.txt and the workspace's Cargo.toml hold.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// A published SDK, by its id and its archive's SHA-256.
+/// A published toolchain, by its id and its archive's SHA-256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShippedSdk<'a> {
+pub struct ShippedToolchain<'a> {
     pub id: &'a str,
     pub sha256: &'a str,
 }
 
-/// The SDK this rack ships with, which rack setup installs: the published archive sdk.txt names.
-pub const SDK: ShippedSdk<'static> = ShippedSdk { id: env!("RACK_SDK_ID"), sha256: env!("RACK_SDK_SHA256") };
+/// The toolchain this rack ships with, which rack setup installs: the published archive toolchain.txt names.
+pub const TOOLCHAIN: ShippedToolchain<'static> = ShippedToolchain { id: env!("RACK_TOOLCHAIN_ID"), sha256: env!("RACK_TOOLCHAIN_SHA256") };
 
 impl Context<'_> {
     fn write(to: &Out, text: &str) -> std::io::Result<()> {
@@ -200,7 +200,7 @@ fn dispatch(s: &Session) -> Result<Ended> {
     match s.line.command.name {
         "run" => project::run(s).map(Ended::Program),
         name => match name.split_once(' ') {
-            Some(("sdk", sub)) => sdk_command(s, sub),
+            Some(("toolchain", sub)) => toolchain_command(s, sub),
             Some(("registry", sub)) => registry::registry_command(s, sub),
             Some(("self", sub)) => updates::self_command(s, sub),
             Some(("can", "list")) => project::can_list(s),
@@ -220,61 +220,61 @@ fn dispatch(s: &Session) -> Result<Ended> {
     }
 }
 
-/// The installed SDKs to choose from, but the default when it may not be chosen.
+/// The installed toolchains to choose from, but the default when it may not be chosen.
 fn installed(m: &Manager, but_default: bool) -> Result<Vec<Choice>> {
-    let (store, default) = (m.store()?, m.default_sdk()?);
+    let (store, default) = (m.store()?, m.default_toolchain()?);
     let is_default = |id: &str| default.as_deref() == Some(id);
     Ok(store
         .installed
         .iter()
         .rev()
         .filter(|s| !but_default || !is_default(&s.id))
-        .map(|s| Choice { value: s.id.clone(), what: if is_default(&s.id) { "the default SDK".into() } else { "installed".into() } })
+        .map(|s| Choice { value: s.id.clone(), what: if is_default(&s.id) { "the default toolchain".into() } else { "installed".into() } })
         .collect())
 }
 
-fn sdk_command(s: &Session, sub: &str) -> Result<Answer> {
+fn toolchain_command(s: &Session, sub: &str) -> Result<Answer> {
     let ctx = s.ctx;
-    const NONE: &str = "no SDK is installed: run `rack sdk install`";
+    const NONE: &str = "no toolchain is installed: run `rack toolchain install`";
     match sub {
         "list" => s.manager()?.list(ctx.cancel, s.global.offline).map(|res| Answer::shows(list_json(&res), list_text(&res, s))),
         "install" => {
-            let id = s.choose("id", "an SDK to install", false, "every SDK the catalog lists is installed", || {
+            let id = s.choose("id", "a toolchain to install", false, "every toolchain the catalog lists is installed", || {
                 let m = s.manager()?;
                 let have = m.store()?;
-                let mut sdks: Vec<Choice> = m
+                let mut toolchains: Vec<Choice> = m
                     .catalog(ctx.cancel, false)?
                     .parsed
-                    .sdks
+                    .toolchains
                     .iter()
                     .filter(|r| r.status == rack_schema::Status::Active && have.lookup(&r.id).is_none())
                     .map(|r| Choice { value: r.id.clone(), what: format!("{:.1} GB to download", r.archive.size_bytes as f64 / 1e9) })
                     .collect();
-                sdks.reverse();
-                Ok(sdks)
+                toolchains.reverse();
+                Ok(toolchains)
             })?;
             let res = s.manager()?.install(ctx.cancel, &id)?;
-            Ok(Answer::did(J::obj([("id", J::str(&res.id)), ("sha256", J::str(&res.sha256)), ("installed", J::Bool(res.installed))]), format!("installed SDK {}", res.id)).digest(s, &res.sha256))
+            Ok(Answer::did(J::obj([("id", J::str(&res.id)), ("sha256", J::str(&res.sha256)), ("installed", J::Bool(res.installed))]), format!("installed toolchain {}", res.id)).digest(s, &res.sha256))
         }
         "default" => {
             let none = match s.manager().and_then(|m| installed(m, false)) {
-                Ok(all) if !all.is_empty() => "no SDK but the default is installed: run `rack sdk install` for another",
+                Ok(all) if !all.is_empty() => "no toolchain but the default is installed: run `rack toolchain install` for another",
                 _ => NONE,
             };
-            let id = s.choose("id", "the default SDK", false, none, || installed(s.manager()?, true))?;
+            let id = s.choose("id", "the default toolchain", false, none, || installed(s.manager()?, true))?;
             let res = s.manager()?.set_default(ctx.cancel, &id)?;
-            Ok(Answer::did(J::obj([("id", J::str(&res.id))]), format!("SDK {} is the default for new projects", res.id)))
+            Ok(Answer::did(J::obj([("id", J::str(&res.id))]), format!("toolchain {} is the default for new projects", res.id)))
         }
         "use" => {
-            let id = s.choose("id", "the project's SDK", false, NONE, || installed(s.manager()?, false))?;
+            let id = s.choose("id", "the project's toolchain", false, NONE, || installed(s.manager()?, false))?;
             let env = project::workflow_env(ctx, s.manager()?);
-            let res = rack_workflow::use_sdk(&env, &ctx.cwd()?, &id)?;
-            Ok(project::stale_note(Answer::did(J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale))]), format!("the project now uses SDK {}", res.id)), res.lock_stale))
+            let res = rack_workflow::use_toolchain(&env, &ctx.cwd()?, &id)?;
+            Ok(project::stale_note(Answer::did(J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale))]), format!("the project now uses toolchain {}", res.id)), res.lock_stale))
         }
         _ => {
-            let id = s.choose("id", "an SDK to remove", false, "no SDK but the default is installed", || installed(s.manager()?, true))?;
+            let id = s.choose("id", "a toolchain to remove", false, "no toolchain but the default is installed", || installed(s.manager()?, true))?;
             let res = s.manager()?.remove(ctx.cancel, &id)?;
-            let did = if res.removed { format!("removed SDK {}", res.id) } else { format!("SDK {} is not installed", res.id) };
+            let did = if res.removed { format!("removed toolchain {}", res.id) } else { format!("toolchain {} is not installed", res.id) };
             Ok(Answer::did(J::obj([("id", J::str(&res.id)), ("removed", J::Bool(res.removed))]), did))
         }
     }
@@ -287,7 +287,7 @@ impl Answer {
     }
 }
 
-fn list_json(res: &rack_sdk::ListResult) -> J {
+fn list_json(res: &rack_toolchain::ListResult) -> J {
     let installed = J::Arr(
         res.installed
             .iter()
@@ -302,15 +302,15 @@ fn list_json(res: &rack_sdk::ListResult) -> J {
     J::Obj(members)
 }
 
-fn list_text(res: &rack_sdk::ListResult, s: &Session) -> String {
+fn list_text(res: &rack_toolchain::ListResult, s: &Session) -> String {
     let mut b = String::new();
     if res.installed.is_empty() {
-        b.push_str("no SDK is installed\n");
+        b.push_str("no toolchain is installed\n");
     }
-    for sdk in &res.installed {
-        let mark = if sdk.default { "*" } else { " " };
-        let more = if s.verbose() { format!("  {}  {}", sdk.target, sdk.sha256) } else { String::new() };
-        b.push_str(&format!("{mark} {}  {}{more}\n", s.styles.out.paint(Paint::Name, &sdk.id), sdk.status));
+    for toolchain in &res.installed {
+        let mark = if toolchain.default { "*" } else { " " };
+        let more = if s.verbose() { format!("  {}  {}", toolchain.target, toolchain.sha256) } else { String::new() };
+        b.push_str(&format!("{mark} {}  {}{more}\n", s.styles.out.paint(Paint::Name, &toolchain.id), toolchain.status));
     }
     if !s.global.offline {
         let avail: Vec<String> = res.available.iter().flatten().map(|a| format!("{} ({})", a.id, a.status)).collect();
@@ -326,15 +326,15 @@ fn doctor(s: &Session) -> Result<Answer> {
     let mut r = m.doctor(ctx.cancel);
     match updates::installation(ctx) {
         Ok(i) => r.checks.extend(i.checks(ctx.releases.as_ref(), rack_schema::Time::now())),
-        Err(e) => r.checks.push(rack_sdk::Check { name: "setup".into(), status: rack_sdk::FAIL.into(), message: e.to_string() }),
+        Err(e) => r.checks.push(rack_toolchain::Check { name: "setup".into(), status: rack_toolchain::FAIL.into(), message: e.to_string() }),
     }
     let failed = r.failed();
     let mut text = String::new();
     for c in &r.checks {
         let paint = match c.status.as_str() {
-            rack_sdk::PASS => Paint::Good,
-            rack_sdk::WARNING => Paint::Doubtful,
-            rack_sdk::FAIL => Paint::Bad,
+            rack_toolchain::PASS => Paint::Good,
+            rack_toolchain::WARNING => Paint::Doubtful,
+            rack_toolchain::FAIL => Paint::Bad,
             _ => Paint::Aside,
         };
         text.push_str(&format!("{:<14} {}{} {}\n", c.name, s.styles.out.paint(paint, &c.status), " ".repeat(11usize.saturating_sub(c.status.len())), c.message));
@@ -343,7 +343,7 @@ fn doctor(s: &Session) -> Result<Answer> {
     if failed.is_empty() {
         let report = J::obj([
             ("host", J::obj([("os", J::str(&r.host.os)), ("arch", J::str(&r.host.arch))])),
-            ("sdk", J::opt(&r.sdk)),
+            ("toolchain", J::opt(&r.toolchain)),
             ("checks", J::Arr(r.checks.iter().map(|c| J::obj([("name", J::str(&c.name)), ("status", J::str(&c.status)), ("message", J::str(&c.message))])).collect())),
         ]);
         return Ok(Answer::shows(report, text));
@@ -377,7 +377,7 @@ pub fn trust_root() -> Result<Root> {
     Ok(root)
 }
 
-/// The host SDKs and cans are fetched from: the release registry's in this build's release
+/// The host toolchains and cans are fetched from: the release registry's in this build's release
 /// line. A rack built from source has no line, and fetches none.
 fn release_hosts() -> Result<Vec<String>> {
     let Some(line) = rack_release::baked() else { return Ok(vec![]) };
@@ -387,7 +387,7 @@ fn release_hosts() -> Result<Vec<String>> {
 
 /// The manager of this user, with the trust root this build embeds.
 pub fn system_manager(getenv: Getenv, progress: &Progress) -> Result<Manager> {
-    let dirs = rack_sdk::Dirs::from_env(getenv)?;
+    let dirs = rack_toolchain::Dirs::from_env(getenv)?;
     let root = trust_root()?;
     let origin = rack_schema::gourl::parse(&root.origin).map_err(|e| Error::new(Code::Signature, format!("this rack's registry origin is invalid: {e}")))?;
     Ok(Manager {
@@ -395,9 +395,9 @@ pub fn system_manager(getenv: Getenv, progress: &Progress) -> Result<Manager> {
         catalog_policy: rack_transport::catalog_policy(&[origin.hostname()]),
         archive_policy: rack_transport::archive_policy(&release_hosts()?),
         root,
-        host: rack_sdk::Host::system(),
+        host: rack_toolchain::Host::system(),
         now: None,
-        lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
+        lock_wait: rack_toolchain::DEFAULT_LOCK_WAIT,
         progress: progress.clone(),
         told_old: Default::default(),
     })

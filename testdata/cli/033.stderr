@@ -1,2 +1,2 @@
-error: sdk needs a command: list, install, default, remove, use
-hint: `rack sdk --help` says what each does
+error: toolchain needs a command: list, install, default, remove, use
+hint: `rack toolchain --help` says what each does

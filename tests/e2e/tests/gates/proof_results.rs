@@ -1,15 +1,15 @@
-//! Proof results kept for reuse, on the real SDK, through the CLI: two projects that use one can prove
+//! Proof results kept for reuse, on the real toolchain, through the CLI: two projects that use one can prove
 //! it once; what one place exported another imports and takes; rack verify takes none; and nothing that
 //! a project brings, in its sources or in a test that runs, leaves a result or changes one.
 //!
-//! With an SDK whose rules cannot take results, everything is proved each time, and rack says so once.
+//! With a toolchain whose rules cannot take results, everything is proved each time, and rack says so once.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Outcome, SyntheticSdk, digest, fixtures, publish, record};
+use rack_registrytest::{Catalog, Outcome, SyntheticToolchain, digest, fixtures, publish, record};
 use rack_schema::Status;
 use serde_json::Value;
 
@@ -73,24 +73,24 @@ fn forge(record: &Path) {
 }
 
 pub fn proof_results_are_reused() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    // An SDK that one of the cans supports, so the catalog lists it, and no place installs.
-    let other = SyntheticSdk::new("0.9.0");
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    // A toolchain that one of the cans supports, so the catalog lists it, and no place installs.
+    let other = SyntheticToolchain::new("0.9.0");
     let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let libraries = fixtures(&manifest.id, "0.9.0");
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk, other], cans: publish(Some(&origin), &libraries, issued).unwrap() });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap() });
     let site = Site::new("e2e-proofs", &origin);
     let a = site.place("a");
-    a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let one = project(&a, &rack, "one");
 
     if !manifest.bazel.build_flags.iter().any(|f| f == "--define=reuse=off") {
-        println!("SDK {} cannot take results: only that rack goes on without is checked", manifest.id);
+        println!("toolchain {} cannot take results: only that rack goes on without is checked", manifest.id);
         let told = "cannot take proof results from earlier builds";
         let ran = a.raw(&rack, &one, &["build"]);
         assert!(ran.code == 0 && ran.stderr.contains(told) && ran.stderr.contains("every proof checked"), "{}\n{}", ran.stdout, ran.stderr);
@@ -147,8 +147,8 @@ pub fn proof_results_are_reused() -> Outcome {
     let file = a.work().join("results.tar.gz");
     let sent = a.cli(&rack, &two, 0, &["proofs", "export", "--out", text(&file.to_str().unwrap().into())]);
     let b = site.place("b");
-    b.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    b.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    b.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    b.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let there = project(&b, &rack, "two");
     let name = file.to_str().unwrap();
     let wrong = digest(b"another file");

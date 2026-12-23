@@ -93,11 +93,11 @@ fn numbered(dir: &Path, number: fn(&str) -> Option<&str>) -> Result<Vec<String>>
     Ok(names)
 }
 
-/// The digest of the records a payload lists: its SDKs, releases and owners, without its
+/// The digest of the records a payload lists: its toolchains, releases and owners, without its
 /// sequence, times or chain.
 fn records_digest(p: &Payload) -> Result<String> {
     let Value::Object(members) = p.value() else { unreachable!("a payload is an object") };
-    let kept = Value::Object(members.into_iter().filter(|m| matches!(m.name.as_str(), "sdks" | "cans" | "owners")).collect());
+    let kept = Value::Object(members.into_iter().filter(|m| matches!(m.name.as_str(), "toolchains" | "cans" | "owners")).collect());
     let data = rack_schema::canonical(&kept).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the records"))?;
     Ok(rack_project::sha256(&data))
 }

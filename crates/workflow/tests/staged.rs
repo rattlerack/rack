@@ -1,10 +1,10 @@
-//! rack's staged builds and tests on the real SDK.
+//! rack's staged builds and tests on the real toolchain.
 //!
 //! The test binary is the sandbox's init too, as rack's executable is: started with
 //! INIT_COMMAND, it runs the init. Otherwise it runs the tests its arguments name, by substring,
 //! or exactly with --exact. They run only when RACK_SUPPORTED_HOST=1 says they run on a supported
 //! host (Ubuntu 24.04 with bubblewrap, started as the only process of a delegated cgroup scope)
-//! and RACK_TEST_SDK names an unpacked SDK folder, and are skipped otherwise.
+//! and RACK_TEST_TOOLCHAIN names an unpacked toolchain folder, and are skipped otherwise.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,7 +16,7 @@ use rack_failure::{Code, Failure};
 use rack_project::Workspace;
 use rack_registry::Roots;
 use rack_registrytest::{Home, Outcome, Test, fixtures, run_tests};
-use rack_schema::{Manifest, CanRecord, SdkManifest, Time};
+use rack_schema::{Manifest, CanRecord, ToolchainManifest, Time};
 use rack_transport::Cancel;
 use rack_workflow::{LIBRARY_OUTPUTS, Quick, Staged, Trial, StagedRun, build_staged, test_staged};
 
@@ -26,10 +26,10 @@ fn main() {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
     if args.get(1).map(String::as_str) == Some(PREPARE_HERE) {
-        let (s, sdk_dir, sdk) = real_sdk().unwrap();
+        let (s, toolchain_dir, toolchain) = real_toolchain().unwrap();
         let dir = PathBuf::from(&args[2]);
         let m = rack_project::read_manifest(&dir).unwrap();
-        quick(&s, &staged(&dir, &m, &sdk_dir, &sdk, vec![], None), Path::new(&args[3]), None).0.unwrap();
+        quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
     let tests: [Test; 6] = [
@@ -41,18 +41,18 @@ fn main() {
     run_tests(&tests);
 }
 
-/// The sandbox and the unpacked SDK these tests build with, on the supported host of section
+/// The sandbox and the unpacked toolchain these tests build with, on the supported host of section
 /// 1.3. There, a sandbox that cannot be made is a failure, not a skip.
-fn real_sdk() -> Result<(Sandbox, PathBuf, SdkManifest), String> {
+fn real_toolchain() -> Result<(Sandbox, PathBuf, ToolchainManifest), String> {
     if std::env::var("RACK_SUPPORTED_HOST").as_deref() != Ok("1") {
         return Err("needs a supported host: run with RACK_SUPPORTED_HOST=1 in a delegated scope (systemd-run --user --scope -p Delegate=yes)".into());
     }
-    let Some(dir) = std::env::var_os("RACK_TEST_SDK") else {
-        return Err("needs an unpacked SDK: set RACK_TEST_SDK to its folder".into());
+    let Some(dir) = std::env::var_os("RACK_TEST_TOOLCHAIN") else {
+        return Err("needs an unpacked toolchain: set RACK_TEST_TOOLCHAIN to its folder".into());
     };
     let s = Sandbox::new().unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}"));
     let dir = PathBuf::from(dir);
-    let m = SdkManifest::parse(&fs::read(dir.join(rack_schema::SDK_MANIFEST_NAME)).unwrap()).unwrap();
+    let m = ToolchainManifest::parse(&fs::read(dir.join(rack_schema::TOOLCHAIN_MANIFEST_NAME)).unwrap()).unwrap();
     Ok((s, dir, m))
 }
 
@@ -62,11 +62,11 @@ fn test_limits() -> Limits {
 }
 
 /// The fixture libraries' archives in a cache folder, with their releases.
-fn fixture_cans(home: &Home, sdk_id: &str) -> (PathBuf, Vec<CanRecord>) {
+fn fixture_cans(home: &Home, toolchain_id: &str) -> (PathBuf, Vec<CanRecord>) {
     let cas = home.path().join("cas");
     fs::create_dir_all(cas.join("sha256")).unwrap();
     let mut records = Vec::new();
-    for l in fixtures(sdk_id, "0.9.0") {
+    for l in fixtures(toolchain_id, "0.9.0") {
         let archive = l.archive().unwrap();
         let r = l.record(&archive, Time::now());
         fs::write(cas.join("sha256").join(&r.archive.sha256), archive).unwrap();
@@ -77,12 +77,12 @@ fn fixture_cans(home: &Home, sdk_id: &str) -> (PathBuf, Vec<CanRecord>) {
 
 /// A project from the templates with these dependencies and, when given, this src/main.rt or
 /// src/lib.rt.
-fn new_project(home: &Home, sdk: &SdkManifest, name: &str, kind: &str, deps: &BTreeMap<String, String>, source: &str) -> (PathBuf, Manifest) {
-    let dir = rack_project::init(home.path(), name, kind, sdk).unwrap().path;
+fn new_project(home: &Home, toolchain: &ToolchainManifest, name: &str, kind: &str, deps: &BTreeMap<String, String>, source: &str) -> (PathBuf, Manifest) {
+    let dir = rack_project::init(home.path(), name, kind, toolchain).unwrap().path;
     let mut m = rack_project::read_manifest(&dir).unwrap();
     m.dependencies = deps.clone();
     fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
-    fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, sdk).unwrap()).unwrap();
+    fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, toolchain).unwrap()).unwrap();
     fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m).unwrap()).unwrap();
     if !source.is_empty() {
         fs::write(dir.join(if kind == "lib" { "src/lib.rt" } else { "src/main.rt" }), source).unwrap();
@@ -90,14 +90,14 @@ fn new_project(home: &Home, sdk: &SdkManifest, name: &str, kind: &str, deps: &BT
     (dir, m)
 }
 
-fn staged(dir: &Path, m: &Manifest, sdk_dir: &Path, sdk: &SdkManifest, releases: Vec<rack_registry::Release>, cas: Option<PathBuf>) -> Staged {
+fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainManifest, releases: Vec<rack_registry::Release>, cas: Option<PathBuf>) -> Staged {
     Staged {
         top: dir.into(),
         state: dir.join(".rack"),
         workspace: Workspace::alone(m.clone(), vec![]).unwrap(),
         targets: vec![m.name.clone()],
-        sdk_dir: sdk_dir.into(),
-        sdk: sdk.clone(),
+        toolchain_dir: toolchain_dir.into(),
+        toolchain: toolchain.clone(),
         releases,
         cas_dir: cas,
         jobs: 3,
@@ -116,18 +116,18 @@ fn diagnostics(r: &Option<StagedRun>) -> String {
 
 const DIAMOND_APP: &str = "//! Exits with the level of the base that the graph selected.\n\n#[total]\nfn main() -> u8 {\n    left::left()\n}\n\n#[test]\nfn both_sides_agree() {\n    assert!(left::left() == right::right());\n}\n";
 
-// T04 and T06 on the real SDK: the diamond resolves to base 1.1.0 (the largest requested
+// T04 and T06 on the real toolchain: the diamond resolves to base 1.1.0 (the largest requested
 // minimum, not the newest 1.2.0), builds with every proof checked into a program that exits with
 // 11, and its tests pass.
 fn diamond_resolves_builds_and_tests() -> Outcome {
-    let (s, sdk_dir, sdk) = real_sdk()?;
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
     let home = Home::new("diamond");
-    let (cas, records) = fixture_cans(&home, &sdk.id);
+    let (cas, records) = fixture_cans(&home, &toolchain.id);
     let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-    let (dir, m) = new_project(&home, &sdk, "app", "bin", &deps, DIAMOND_APP);
+    let (dir, m) = new_project(&home, &toolchain, "app", "bin", &deps, DIAMOND_APP);
     let d = rack_registry::walk(&records, &Roots::Project(deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
-    let st = staged(&dir, &m, &sdk_dir, &sdk, releases, Some(cas));
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, releases, Some(cas));
     let cancel = Cancel::new();
     let (run, err) = build_staged(&cancel, &s, &st, &home.path().join("out-build"));
     if let Err(e) = err {
@@ -151,20 +151,20 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
 // A program that uses cans is checked against their contracts, which the project's own part holds,
 // and nothing of theirs is in the part that every project shares.
 fn quick_check_of_a_program_with_cans() -> Outcome {
-    let (s, sdk_dir, sdk) = real_sdk()?;
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
     let home = Home::new("quick-cans");
-    let (cas, records) = fixture_cans(&home, &sdk.id);
+    let (cas, records) = fixture_cans(&home, &toolchain.id);
     let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-    let (dir, m) = new_project(&home, &sdk, "app", "bin", &deps, DIAMOND_APP);
+    let (dir, m) = new_project(&home, &toolchain, "app", "bin", &deps, DIAMOND_APP);
     let d = rack_registry::walk(&records, &Roots::Project(deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
-    let st = staged(&dir, &m, &sdk_dir, &sdk, releases, Some(cas));
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, releases, Some(cas));
     let prepared = home.path().join("prepared");
     let folders = |dir: &Path| fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<std::collections::BTreeSet<_>>();
     let started = std::time::Instant::now();
     assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
     println!("the first check took {:?}", started.elapsed());
-    let (own, shared) = (folders(&dir.join(".rack/check/project/files/modules")), folders(&prepared.join("the-sdk/files")));
+    let (own, shared) = (folders(&dir.join(".rack/check/project/files/modules")), folders(&prepared.join("the-toolchain/files")));
     for can in ["left", "right", "base"] {
         assert!(own.iter().any(|f| f.contains(can)), "{can} is not in the project's part: {own:?}");
         assert!(!shared.iter().any(|f| f.contains(can)), "{can} is in the shared part: {shared:?}");
@@ -180,10 +180,10 @@ fn quick_check_of_a_program_with_cans() -> Outcome {
 // T06: a library from the template builds into its compiled crate; a false proof fails as a proof
 // failure and a failing test as a test failure.
 fn library_proofs_and_tests() -> Outcome {
-    let (s, sdk_dir, sdk) = real_sdk()?;
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
     let home = Home::new("library");
-    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
-    let st = staged(&dir, &m, &sdk_dir, &sdk, vec![], None);
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
     let cancel = Cancel::new();
     let (run, err) = build_staged(&cancel, &s, &st, &home.path().join("out-build"));
     if let Err(e) = err {
@@ -223,12 +223,12 @@ fn library_proofs_and_tests() -> Outcome {
 
 /// Runs the quick check of a staged project as rack check does, with its lines.
 fn quick(s: &Sandbox, st: &Staged, prepared: &Path, only: Option<&str>) -> (Result<Trial, rack_failure::Error>, Vec<String>) {
-    let inventory = rack_sdk::parse_inventory(&fs::read(st.sdk_dir.join(rack_schema::SDK_INVENTORY_NAME)).unwrap()).unwrap();
+    let inventory = rack_toolchain::parse_inventory(&fs::read(st.toolchain_dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).unwrap()).unwrap();
     let said = std::cell::RefCell::new(Vec::new());
     let say = |line: &str| said.borrow_mut().push(line.to_string());
     let cancel = Cancel::new();
     let result = (|| {
-        let q = Quick::new(st, &inventory, &|| Ok(()), prepared, "the-sdk", b"the lock", &say)?;
+        let q = Quick::new(st, &inventory, &|| Ok(()), prepared, "the-toolchain", b"the lock", &say)?;
         let _held = q.prepare(&cancel, s, prepared, rack_project::Wait { limit: Duration::from_secs(60), progress: &Default::default(), stop: &|| false })?;
         q.trial(&cancel, s, only)
     })();
@@ -253,20 +253,20 @@ fn one_error(report: &str) -> (String, usize, Vec<String>) {
 
 const PROVED: &str = "ensures { result ≡ specs.clamped value low high }";
 
-// The edit loop on the real SDK: a crate and its tests pass; a false contract is an open goal, by
+// The edit loop on the real toolchain: a crate and its tests pass; a false contract is an open goal, by
 // file and line, and only of the function named; an error in the source or in a test does not
 // compile; a new source file and a new proof file need no new preparation.
 fn quick_check_finds_what_a_build_would() -> Outcome {
-    let (s, sdk_dir, sdk) = real_sdk()?;
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
     let home = Home::new("quick");
-    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
-    let st = staged(&dir, &m, &sdk_dir, &sdk, vec![], None);
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
     let prepared = home.path().join("prepared");
     let check = |only: Option<&str>| quick(&s, &st, &prepared, only);
 
     let (first, said) = check(None);
     assert_eq!(first.unwrap(), Trial::Passed);
-    assert!(said.len() == 2 && said[0].starts_with("preparing SDK ") && said[1].starts_with("preparing example "), "{said:?}");
+    assert!(said.len() == 2 && said[0].starts_with("preparing toolchain ") && said[1].starts_with("preparing example "), "{said:?}");
     let (again, said) = check(None);
     assert_eq!((again.unwrap(), said), (Trial::Passed, vec![]), "a second check prepared something");
 
@@ -311,25 +311,25 @@ fn quick_check_finds_what_a_build_would() -> Outcome {
     Ok(())
 }
 
-// A check takes none of the SDK's files that changed, says when it makes a damaged part again, and
+// A check takes none of the toolchain's files that changed, says when it makes a damaged part again, and
 // goes on.
 fn quick_check_reads_only_what_it_checked() -> Outcome {
-    let (s, sdk_dir, sdk) = real_sdk()?;
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
     let home = Home::new("quick-harm");
-    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
     let prepared = home.path().join("prepared");
-    let st = staged(&dir, &m, &sdk_dir, &sdk, vec![], None);
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
     assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
 
-    // The same SDK with one file changed, of links to the installed one.
-    let changed = home.path().join("sdk");
-    let out = std::process::Command::new("cp").args(["-Rs", "--no-preserve=mode"]).arg(&sdk_dir).arg(&changed).output().unwrap();
+    // The same toolchain with one file changed, of links to the installed one.
+    let changed = home.path().join("toolchain");
+    let out = std::process::Command::new("cp").args(["-Rs", "--no-preserve=mode"]).arg(&toolchain_dir).arg(&changed).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let read = "rattle/logic/specs/src/Lib.antt";
-    let text = fs::read_to_string(sdk_dir.join(read)).unwrap();
+    let text = fs::read_to_string(toolchain_dir.join(read)).unwrap();
     fs::remove_file(changed.join(read)).unwrap();
     fs::write(changed.join(read), format!("{text}\n")).unwrap();
-    let e = quick(&s, &staged(&dir, &m, &changed, &sdk, vec![], None), &prepared, None).0.unwrap_err();
+    let e = quick(&s, &staged(&dir, &m, &changed, &toolchain, vec![], None), &prepared, None).0.unwrap_err();
     assert!(e.code == Code::Integrity && e.to_string().contains(read), "{e}");
 
     let cache = dir.join(".rack/check/cache/files/logic");
@@ -352,9 +352,9 @@ const PREPARE_HERE: &str = "check-here";
 // A check killed while the shared part is made, and again while it is put in place, leaves no part
 // at its place, and the next check makes it as if none had run.
 fn quick_check_survives_a_kill() -> Outcome {
-    let (s, sdk_dir, sdk) = real_sdk()?;
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
     let home = Home::new("quick-kill");
-    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
     let prepared = home.path().join("prepared");
     let temps = || -> Vec<PathBuf> { fs::read_dir(&prepared).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(".rack-tmp-")).collect()).unwrap_or_default() };
     // Bazel is at work; then the files are in the new part, which has no record yet.
@@ -375,12 +375,12 @@ fn quick_check_survives_a_kill() -> Outcome {
         }
         check.kill().unwrap();
         check.wait().unwrap();
-        assert!(!prepared.join("the-sdk").exists(), "killed while {at}, the check left a part");
+        assert!(!prepared.join("the-toolchain").exists(), "killed while {at}, the check left a part");
         assert!(!temps().is_empty(), "killed while {at}, the check left nothing to clear, so it was not {at}");
     }
-    let (got, said) = quick(&s, &staged(&dir, &m, &sdk_dir, &sdk, vec![], None), &prepared, None);
+    let (got, said) = quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), &prepared, None);
     assert_eq!(got.unwrap(), Trial::Passed);
-    assert_eq!(said, [format!("preparing SDK {} for quick checks, once for all projects", sdk.id), "preparing example for quick checks".into()]);
+    assert_eq!(said, [format!("preparing toolchain {} for quick checks, once for all projects", toolchain.id), "preparing example for quick checks".into()]);
     assert_eq!(temps(), Vec::<PathBuf>::new(), "what the killed checks left is still there");
     Ok(())
 }

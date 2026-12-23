@@ -26,7 +26,7 @@ structure Member where
   name : String
   isProgram : Bool
   version : Version
-  sdk : String
+  toolchain : String
   /-- The folder of a member whose sources hold this one's folder: it would be
   built and packed as a part of that member. -/
   inside : Option String
@@ -44,8 +44,8 @@ inductive Refusal where
   | nameTwice (name first second : String)
   /-- The first folder lies in the sources of the member in the second. -/
   | insideSources (folder outer : String)
-  /-- Two members select different SDKs. -/
-  | sdkDiffers (first second : String)
+  /-- Two members select different toolchains. -/
+  | toolchainDiffers (first second : String)
   /-- A member depends on one that is a program. -/
   | onProgram (member dependency : String)
   /-- A member asks for a version of another that its folder does not give:
@@ -90,10 +90,10 @@ def repeatedName : List Member → Option (String × String × String)
 def nested (ms : List Member) : Option (String × String) :=
   ms.findSome? (fun m => m.inside.map (fun outer => (m.folder, outer)))
 
-/-- The first member whose SDK is not the first one's, with the first. -/
-def otherSdk : List Member → Option (String × String)
+/-- The first member whose toolchain is not the first one's, with the first. -/
+def otherToolchain : List Member → Option (String × String)
   | [] => none
-  | m :: rest => (rest.find? (fun o => o.sdk != m.sdk)).map (fun o => (m.name, o.name))
+  | m :: rest => (rest.find? (fun o => o.toolchain != m.toolchain)).map (fun o => (m.name, o.name))
 
 /-- Whether a member's own version gives what a request asks: the same major
 version, and no earlier. -/
@@ -167,8 +167,8 @@ def decide (ms : List Member) : Verdict :=
         match nested ms with
         | some (f, outer) => .refused (.insideSources f outer)
         | none =>
-          match otherSdk ms with
-          | some (a, b) => .refused (.sdkDiffers a b)
+          match otherToolchain ms with
+          | some (a, b) => .refused (.toolchainDiffers a b)
           | none =>
             match firstBad ms ms with
             | some r => .refused r

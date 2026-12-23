@@ -24,7 +24,7 @@ Every command takes these flags, before its name or after it:
 | `--color WHEN` | `auto`, the default, colours a terminal; `always`; `never`. |
 | `--json` | Print [records](#records) on stdout, one a line, the last of them the result. `run` takes no `--json`: the program owns stdout. |
 | `--input FILE` | Read the command's arguments and flags [as JSON](#input-as-json) from FILE, or from stdin for `-`. |
-| `--offline` | Use no network. Allowed for `doctor`, `sdk list`, `search`, `info`, `deps`, `check`, `build`, `test`, `verify` and `run`; every other command refuses it. Needs a cached catalog and every input on disk; rack says that later yanks and revocations are unknown. |
+| `--offline` | Use no network. Allowed for `doctor`, `toolchain list`, `search`, `info`, `deps`, `check`, `build`, `test`, `verify` and `run`; every other command refuses it. Needs a cached catalog and every input on disk; rack says that later yanks and revocations are unknown. |
 | `-v` | Say more: digests, addresses and each action of a build. |
 | `-q` | Say only errors. |
 | `--help`, `-h` | Print the command's help, or rack's, and exit. With `--json` the help is a record: a command's arguments, flags, steps and result. |
@@ -65,8 +65,8 @@ While a command works, a row for each of its steps stands under it, in the norma
 cleared and the summary takes its place. Warnings are printed above it.
 
 ```text
-rack build · app · SDK 0.1.0                                          1 min 12 s
- ✓ inputs      rack.lock, SDK 0.1.0 and 2 cans checked
+rack build · app · toolchain 0.1.0                                          1 min 12 s
+ ✓ inputs      rack.lock, toolchain 0.1.0 and 2 cans checked
 ›◐ build       ━━━━━━──── 128 of 209   Checking the theorem of //:app · 18 s
  · result
  Ctrl-C cancel · l log · ↑ ↓ step
@@ -89,9 +89,9 @@ As lines, a step is told when it starts and ends, and how far it is every 10 sec
 
 ```text
 [1/4] inputs  started
-[1/4] inputs  done: rack.lock, SDK 0.1.0 and 2 cans checked
+[1/4] inputs  done: rack.lock, toolchain 0.1.0 and 2 cans checked
 [2/4] proof results  started
-[2/4] proof results  done: none: SDK 0.1.0 takes none
+[2/4] proof results  done: none: toolchain 0.1.0 takes none
 [3/4] build  started
 [3/4] build  128 of 209, Checking the theorem of //:app
 ```
@@ -105,8 +105,8 @@ Where a person can answer, a command asks for what its line leaves out:
 
 | Command | What it asks for |
 |---|---|
-| `init` | the name; a program or a library; the SDK, when several are installed and none is the default |
-| `sdk install`, `sdk default`, `sdk remove`, `sdk use` | the SDK |
+| `init` | the name; a program or a library; the toolchain, when several are installed and none is the default |
+| `toolchain install`, `toolchain default`, `toolchain remove`, `toolchain use` | the toolchain |
 | `add`, `update` | the can, or the other member of the workspace; and a can's version when the line gives a name alone |
 | `remove`, `info` | the can |
 | `run`, at the top of a workspace | the program |
@@ -117,8 +117,8 @@ Where a person can answer, a command asks for what its line leaves out:
 
 Type to filter a long list, move with ↑ and ↓, choose with Enter. Esc or Ctrl-C declines: nothing is changed, exit 130.
 Afterwards rack prints the line that would have asked nothing. The one version of a can, the one program of a
-workspace and the one SDK installed, for a new project, are taken unasked. `sdk default` and `sdk use` change a
-setting, so they ask however few SDKs there are.
+workspace and the one toolchain installed, for a new project, are taken unasked. `toolchain default` and `toolchain use` change a
+setting, so they ask however few toolchains there are.
 
 Nobody is asked whether to lock again when a lock is stale.
 
@@ -136,7 +136,7 @@ after Ctrl-C too:
 
 ```text
 {"type":"step","step":"build","index":3,"of":4,"state":"running","done":128,"total":209,"unit":"actions","what":"Checking the theorem of //:app"}
-{"type":"result","ok":true,"result":{"target":"//:app","artifactPath":"/home/you/app/.rack/out/app","sdk":"0.1.0","proofsChecked":true}}
+{"type":"result","ok":true,"result":{"target":"//:app","artifactPath":"/home/you/app/.rack/out/app","toolchain":"0.1.0","proofsChecked":true}}
 ```
 
 The answer is the only line of a command that is over at once, unless there is something to note, and of any command with
@@ -175,31 +175,31 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 
 | Command | What it does | `result` with `--json` |
 |---|---|---|
-| `setup [--sdk ID\|none] [--no-modify-path]` | Installs the rack you run for this user: copies it to `bin/rack` in rack's data folder, puts that folder first on `PATH` in the startup files of your shells (`.profile` always; `.bash_profile`, `.bashrc`, `.zshenv` and fish's `conf.d` where you use them), installs the SDK this rack ships with, from the one archive this rack was built for: a catalog that lists another under that version is refused with `INTEGRITY` (`--sdk` names an SDK to take as the catalog lists it, or none) and makes it the default when there is none. Run again, it repairs what is missing. `--no-modify-path` leaves the startup files alone. A rack that a package manager installed is linked to, not copied. | `{version, program, manager, pathEdits, sdk}` |
+| `setup [--toolchain ID\|none] [--no-modify-path]` | Installs the rack you run for this user: copies it to `bin/rack` in rack's data folder, puts that folder first on `PATH` in the startup files of your shells (`.profile` always; `.bash_profile`, `.bashrc`, `.zshenv` and fish's `conf.d` where you use them), installs the toolchain this rack ships with, from the one archive this rack was built for: a catalog that lists another under that version is refused with `INTEGRITY` (`--toolchain` names a toolchain to take as the catalog lists it, or none) and makes it the default when there is none. Run again, it repairs what is missing. `--no-modify-path` leaves the startup files alone. A rack that a package manager installed is linked to, not copied. | `{version, program, manager, pathEdits, toolchain}` |
 | `self check` | Looks for a newer release on this rack's channel, now. | `{version, newest, update}`: the newest release, and the command that installs it when it is newer |
-| `self update` | Replaces the installed rack by the newest release of its channel, if that is newer. It checks what it downloads, and that the new executable runs and is that release. A release that fails is refused and named, and the installed rack stays. SDKs and projects are untouched. | `{from, to}`, equal when rack was current |
-| `self uninstall [--yes]` | Removes rack, its SDKs, cache and settings, and the lines `setup` added to your startup files. Projects stay. So does a rack that a package manager installed: rack says the command that removes it. Without `--yes` it says what it would remove, and asks. Refused while another rack operation runs. | `{removed, uninstall}`; `uninstall` is the package manager's command that removes rack itself, or null |
-| `doctor` | Checks the host (OS, CPU, memory, disk, Bash, GCC, coreutils, bubblewrap, delegated cgroups and a sandbox probe), the catalog and the registry it comes from (`trust-state`), the default SDK with a smoke check of its Bazel, compiler and AnTT, and rack itself: `release-line`, where its releases come from; `newest-rack`, what the last check found; and `setup`, which fails when another `rack` comes first on `PATH`. Installs nothing. Before any SDK is installed or catalog fetched, those checks are `not-applicable`. Fails with `UNSUPPORTED_HOST` if a required check fails. | `{host: {os, arch}, sdk, checks: [{name, status, message}]}`; status `pass`, `warning`, `fail` or `not-applicable`. Only `fail` fails the command; `trust-state` is a `warning` when the cached catalog was issued more than 90 days ago |
-| `sdk list` | The installed SDKs and, online, the catalog's. | `{installed: [{id, target, status, default, sha256}], available: [{id, status}], catalogSequence}` |
-| `sdk install ID` | Refreshes the catalog, downloads SDK ID's archive, checks its SHA-256 and size while streaming, extracts it safely, checks every file against its inventory and its identity against the catalog record, runs each of its tools once (Bazel, the compiler and AnTT), and only then installs it. It does not change the default SDK: `sdk default` does. | `{id, sha256, installed}` |
-| `sdk default ID` | Makes installed SDK ID the default for new projects. | `{id}` |
-| `sdk remove ID` | Removes installed SDK ID. Refused for the default SDK and for an SDK in use. | `{id, removed}` |
-| `sdk use ID` | Selects installed SDK ID for the project in the current folder: changes `sdk` in `rack.toml` and nothing else there. In a workspace, it changes every member's, since they share one. | `{id, lockStale}` |
-| `init NAME --kind bin\|lib [--sdk ID]` | Makes the project NAME in a new folder NAME: `rack.toml`, the kind's template source, specs and proofs, and the generated Bazel files. `--sdk` defaults to the default SDK. Below a [workspace](#workspaces), it adds the project to the members, and the SDK is theirs; where the members would be no workspace with it, or the list cannot take its folder, it is refused and nothing is made. A name that is [already taken](#names-already-taken) is refused. | `{path, name, sdk}` |
+| `self update` | Replaces the installed rack by the newest release of its channel, if that is newer. It checks what it downloads, and that the new executable runs and is that release. A release that fails is refused and named, and the installed rack stays. Toolchains and projects are untouched. | `{from, to}`, equal when rack was current |
+| `self uninstall [--yes]` | Removes rack, its toolchains, cache and settings, and the lines `setup` added to your startup files. Projects stay. So does a rack that a package manager installed: rack says the command that removes it. Without `--yes` it says what it would remove, and asks. Refused while another rack operation runs. | `{removed, uninstall}`; `uninstall` is the package manager's command that removes rack itself, or null |
+| `doctor` | Checks the host (OS, CPU, memory, disk, Bash, GCC, coreutils, bubblewrap, delegated cgroups and a sandbox probe), the catalog and the registry it comes from (`trust-state`), the default toolchain with a smoke check of its Bazel, compiler and AnTT, and rack itself: `release-line`, where its releases come from; `newest-rack`, what the last check found; and `setup`, which fails when another `rack` comes first on `PATH`. Installs nothing. Before any toolchain is installed or catalog fetched, those checks are `not-applicable`. Fails with `UNSUPPORTED_HOST` if a required check fails. | `{host: {os, arch}, toolchain, checks: [{name, status, message}]}`; status `pass`, `warning`, `fail` or `not-applicable`. Only `fail` fails the command; `trust-state` is a `warning` when the cached catalog was issued more than 90 days ago |
+| `toolchain list` | The installed toolchains and, online, the catalog's. | `{installed: [{id, target, status, default, sha256}], available: [{id, status}], catalogSequence}` |
+| `toolchain install ID` | Refreshes the catalog, downloads toolchain ID's archive, checks its SHA-256 and size while streaming, extracts it safely, checks every file against its inventory and its identity against the catalog record, runs each of its tools once (Bazel, the compiler and AnTT), and only then installs it. It does not change the default toolchain: `toolchain default` does. | `{id, sha256, installed}` |
+| `toolchain default ID` | Makes installed toolchain ID the default for new projects. | `{id}` |
+| `toolchain remove ID` | Removes installed toolchain ID. Refused for the default toolchain and for a toolchain in use. | `{id, removed}` |
+| `toolchain use ID` | Selects installed toolchain ID for the project in the current folder: changes `toolchain` in `rack.toml` and nothing else there. In a workspace, it changes every member's, since they share one. | `{id, lockStale}` |
+| `init NAME --kind bin\|lib [--toolchain ID]` | Makes the project NAME in a new folder NAME: `rack.toml`, the kind's template source, specs and proofs, and the generated Bazel files. `--toolchain` defaults to the default toolchain. Below a [workspace](#workspaces), it adds the project to the members, and the toolchain is theirs; where the members would be no workspace with it, or the list cannot take its folder, it is refused and nothing is made. A name that is [already taken](#names-already-taken) is refused. | `{path, name, toolchain}` |
 | `add NAME@MINIMUM...` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none. The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
 | `remove NAME...` | Removes direct dependencies. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
 | `update NAME@MINIMUM...` | Changes direct dependencies' minimums and locks again, all together or not at all. | as `lock` |
-| `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and SDK, fetches and checks the selected archives, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files and keeps the old ones in `.rack/reports/`. The same manifest and catalog give the same lock bytes. | `{sdk, catalogSequence, cans: [{name, version, sha256}], lockSha256}` |
-| `deps` | The locked graph, from the project alone. | `{sdk, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies}]` |
-| `fetch` | Checks the lock, the SDK and the catalog, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{sdk, cans: [{name, version, sha256}], prepared}` |
-| `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, sdk, openGoals, proofsChecked}`; `proofsChecked` is `false` |
-| `build` | Builds the project from its lock, and copies the result to `.rack/out/`. A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. | `{target, artifactPath, sdk, proofsChecked, proofResults}`: `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with an SDK that cannot take results |
+| `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and toolchain, fetches and checks the selected archives, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files and keeps the old ones in `.rack/reports/`. The same manifest and catalog give the same lock bytes. | `{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}` |
+| `deps` | The locked graph, from the project alone. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies}]` |
+| `fetch` | Checks the lock, the toolchain and the catalog, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
+| `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
+| `build` | Builds the project from its lock, and copies the result to `.rack/out/`. A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. | `{target, artifactPath, toolchain, proofsChecked, proofResults}`: `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results |
 | `test` | Runs the project's tests from its lock, every proof checked or its kept result taken, and says how many ran. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran |
-| `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{sdk, lockSha256, proofsChecked, trustReportPath}` |
+| `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
-| `cache prune` | Removes cached archives that no installed SDK record or running operation needs, what quick checks prepared of each SDK that none is using, and the kept proof results of SDKs that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
-| `proofs export --out FILE` | Writes the proof results that the last build here used and made to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. | `{sha256, sdkArchiveSha256, records, bytes}` |
-| `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for an SDK that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. | as `proofs export` |
+| `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
+| `proofs export --out FILE` | Writes the proof results that the last build here used and made to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. | `{sha256, toolchainArchiveSha256, records, bytes}` |
+| `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
 | `can list`, `can prepare --out DIR` | See the [registry reference](registry.md#author-commands). | |
 | `search [QUERY]`, `info NAME [--version V]` | See the [registry reference](registry.md#discovery-commands). | |
@@ -207,18 +207,18 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 Every command that reads the registry refreshes the catalog first, online, and refuses a
 forged or rolled-back one, and what a catalog revokes. When the catalog it uses, fetched or cached, was issued more
 than 90 days ago, it warns of that once, and goes on. Commands that build check the lock against the
-manifest, the SDK and the catalog first; a lock that no longer matches fails with `STALE_LOCK`, and
+manifest, the toolchain and the catalog first; a lock that no longer matches fails with `STALE_LOCK`, and
 nothing re-locks on its own.
 
 ### The quick check
 
-`rack check` runs the SDK's own trial of your crate over what the last trial proved, so it does again only what
+`rack check` runs the toolchain's own trial of your crate over what the last trial proved, so it does again only what
 an edit changed. A pass says that no goal is open. It is not a build's pass: the proofs are not linked, the
 contracts of the project's cans are taken as they are, no test runs, and nothing is written to `.rack/out`.
 `rack build`, `rack test` and `rack verify` check everything afresh and read nothing that it keeps.
 
-The first check with an SDK has Bazel prepare what every project's check reads, and the first with a lock what
-your project's does. Of the SDK, a check then verifies the files that it reads, not all of them as other commands do.
+The first check with a toolchain has Bazel prepare what every project's check reads, and the first with a lock what
+your project's does. Of the toolchain, a check then verifies the files that it reads, not all of them as other commands do.
 What it keeps is made again when it no longer fits or is damaged, and rack says so.
 
 ### Workspaces
@@ -231,7 +231,7 @@ one in the folder or above it. A project below a workspace that does not list it
 |---|---|---|
 | `check`, `build`, `test`, `verify` | for that member | for every member |
 | `run`, `can list`, `can prepare`, `add`, `remove`, `update` | for that member | refused, but for `run --member NAME` |
-| `lock`, `deps`, `fetch`, `sdk use` | for the whole workspace | for the whole workspace |
+| `lock`, `deps`, `fetch`, `toolchain use` | for the whole workspace | for the whole workspace |
 
 | Flag | Meaning |
 |---|---|
@@ -282,7 +282,7 @@ A check that fails says nothing. It is recorded for `rack doctor`, and tried aga
 |---|---|---|
 | 0 | | Success. |
 | 2 | `INVALID_ARGUMENT`, `INVALID_MANIFEST` | The command line, or `rack.toml`, is wrong. |
-| 3 | `UNSUPPORTED_HOST`, `SDK_MISSING`, `CACHE_MISS` | A host prerequisite, the SDK or a cached input is missing. |
+| 3 | `UNSUPPORTED_HOST`, `TOOLCHAIN_MISSING`, `CACHE_MISS` | A host prerequisite, the toolchain or a cached input is missing. |
 | 4 | `NETWORK`, `SIGNATURE`, `INTEGRITY`, `REVOKED` | A download failed, or what was downloaded or cached is not authentic, intact, current or allowed. |
 | 5 | `YANKED`, `STALE_LOCK`, `RESOLUTION` | The dependency graph cannot be resolved, or the lock does not match. |
 | 6 | `BUILD_FAILED`, `PROOF_FAILED`, `TEST_FAILED` | The build, a proof or a test failed. |
@@ -335,13 +335,13 @@ The logs hold what was written as it was, so they name files by their paths insi
 
 | Path | What it holds |
 |---|---|
-| `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `sdks/ID/`, each installed SDK, read-only; `installs/ID.json`, its install record |
-| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of an SDK, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for an SDK, at most 10 GiB for all: `own/`, `imported/` and `published/`; `catalog/SEQUENCE.json`, the catalogs; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
-| `$XDG_CONFIG_HOME/rattlerack/config.json` (default `~/.config/rattlerack/`) | the default SDK |
+| `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record |
+| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `catalog/SEQUENCE.json`, the catalogs; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
+| `$XDG_CONFIG_HOME/rattlerack/config.json` (default `~/.config/rattlerack/`) | the default toolchain |
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
-| `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, SDK, the project's manifest and generated files by digest, every selected can and its digest; commit it |
+| `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |
 | `PROJECT/MODULE.bazel`, `PROJECT/BUILD.bazel` | generated from the manifest and lock; commit them or regenerate them |
-| `PROJECT/.rack/` | ignored by version control: `sdk`, a link to the SDK, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
+| `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
 
 In a workspace, `rack.lock` and `.rack/` are at its top, beside `rack-workspace.toml`, and members have neither. `fetch`
 also makes `.rack/bazel/` there, a module that depends on every member, to run Bazel in by hand.
@@ -365,7 +365,7 @@ members = [
 
 A member's name is the one in its `rack.toml`, whatever its folder is called. A member may lie below another, but not in
 its `src/`, `specs/`, `proofs/` or `lemmas/`. rack refuses the workspace, naming the members, when a folder is listed twice,
-two members have one name, they select different SDKs, one depends on a member that is a program or that is older than
+two members have one name, they select different toolchains, one depends on a member that is a program or that is older than
 it asks for or of another major version, or they depend on each other in a cycle.
 
 In a member's `dependencies`, a member's name is that member, never a can of the registry, and so it is for a can that asks
@@ -380,7 +380,7 @@ schema = 1
 name = "frames"
 kind = "lib"
 version = "0.1.0"
-sdk = "0.1.0"
+toolchain = "0.1.0"
 description = "Frames over packets"
 homepage = "https://example.org/frames"
 license = "Apache-2.0"
@@ -395,12 +395,12 @@ packets = "1.0.0"
 | `name` | a lowercase letter, then up to 47 of a–z, 0–9 and `_`, the last not `_`; not [a name already taken](#names-already-taken) |
 | `kind` | `"bin"` or `"lib"` |
 | `version` | the project's own version, `MAJOR.MINOR.PATCH` |
-| `sdk` | the SDK's id |
+| `toolchain` | the toolchain's id |
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib. Only publishing needs them. |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
 
 rack refuses any other key, a key given twice and a value of the wrong type, naming the field and its line.
-`rack add`, `remove`, `update` and `sdk use` change only the entry they are about: the layout and the
+`rack add`, `remove`, `update` and `toolchain use` change only the entry they are about: the layout and the
 comments stay as you wrote them. The lock names the manifest by its content, so spacing, key order and
 comments never make it stale, and neither does the project's own `version`; any other changed value does.
 
@@ -413,12 +413,12 @@ registry:
 | Names | Why |
 |---|---|
 | Rattle's keywords, such as `match`, `type` and `ghost` | the name is a crate's in Rattle code |
-| `rattle`, and the crates of Rattle's library: `std`, `core`, `alloc`, `access`, `arena`, `bump`, `global`, `heap`, `os`, `third_party`, and any other the SDK has | Rattle builds no crate on another of the same name |
-| the Bazel modules the SDK bundles, such as `zlib` and `protobuf`, and `bazel_tools` | nobody should have to ask which is meant |
+| `rattle`, and the crates of Rattle's library: `std`, `core`, `alloc`, `access`, `arena`, `bump`, `global`, `heap`, `os`, `third_party`, and any other the toolchain has | Rattle builds no crate on another of the same name |
+| the Bazel modules the toolchain bundles, such as `zlib` and `protobuf`, and `bazel_tools` | nobody should have to ask which is meant |
 | `rack`, `catalog`, `can`, `cans`, `antt` | rack's own, or an address of its registries |
 | a name that ends in `_test` | `NAME_test` is a project's tests |
 
-`rack lock` refuses a name edited into `rack.toml` when it is one of the SDK's crates.
+`rack lock` refuses a name edited into `rack.toml` when it is one of the toolchain's crates.
 
 State folders are private to the user (mode 0700). rack reads only `HOME`, `PATH`, the `XDG_RUNTIME_DIR`,
 `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_CONFIG_HOME` variables, those of [the daily check](#the-daily-check), and, for

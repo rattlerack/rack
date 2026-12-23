@@ -23,10 +23,10 @@ fn open(dir: &Path) -> rack_failure::Result<Open> {
 fn workspace(parent: &Path) -> PathBuf {
     let top = parent.join("ws");
     std::fs::create_dir_all(top.join("crates")).unwrap();
-    let sdk = generation_sdk("0.1.0");
+    let toolchain = generation_toolchain("0.1.0");
     for (folder, name, kind, dependency) in [("crates/a", "floor", "lib", None), ("crates/b", "mid", "lib", Some("floor")), ("app", "app", "bin", Some("mid"))] {
         let dir = top.join(folder);
-        std::fs::rename(rack_project::init(parent, name, kind, &sdk).unwrap().path, &dir).unwrap();
+        std::fs::rename(rack_project::init(parent, name, kind, &toolchain).unwrap().path, &dir).unwrap();
         let mut m = rack_project::read_manifest(&dir).unwrap();
         m.dependencies = dependency.map(|d| (d.to_string(), "0.1.0".to_string())).into_iter().collect();
         write(&dir, &m);
@@ -38,14 +38,14 @@ fn workspace(parent: &Path) -> PathBuf {
 /// Writes a manifest and what it generates.
 fn write(dir: &Path, m: &Manifest) {
     std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
-    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(m, &generation_sdk(&m.sdk)).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
     std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m).unwrap()).unwrap();
 }
 
 /// Writes the lock that rack lock would for a workspace that uses no can.
 fn lock_by_hand(f: &Fixture, top: &Path) {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
-    let inst = f.manager.use_sdk("0.1.0").unwrap();
+    let inst = f.manager.use_toolchain("0.1.0").unwrap();
     let o = open(top).unwrap();
     let members = o.w.members.iter().zip(o.p.read_generated(&o.w, &inst.manifest).unwrap()).map(|(m, g)| LockedMember {
         folder: m.folder.clone(),
@@ -59,11 +59,11 @@ fn lock_by_hand(f: &Fixture, top: &Path) {
         registry_id: cat.parsed.registry_id.clone(),
         catalog_sequence: cat.parsed.sequence,
         catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
-        sdk_id: "0.1.0".into(),
-        sdk_archive_sha256: crate::consumer::sdk_record_of(&cat, "0.1.0").unwrap().archive.sha256.clone(),
+        toolchain_id: "0.1.0".into(),
+        toolchain_archive_sha256: crate::consumer::toolchain_record_of(&cat, "0.1.0").unwrap().archive.sha256.clone(),
         bazel_version: inst.manifest.bazel_version.clone(),
         cans: vec![],
-        upstream_inputs_sha256: rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
+        upstream_inputs_sha256: rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
     };
     std::fs::write(top.join(rack_project::LOCK_FILE), rack_project::encode_lock(&l).unwrap()).unwrap();
     o.p.close().unwrap();
@@ -92,7 +92,7 @@ fn a_command_is_for_the_member_here_or_the_ones_asked_for() {
     want_code("no member's folder", o.here().map(|_| ()), Code::InvalidArgument, "run the command in a member's folder");
     o.p.close().unwrap();
 
-    let alone = rack_project::init(home.path(), "alone", "lib", &generation_sdk("0.1.0")).unwrap().path;
+    let alone = rack_project::init(home.path(), "alone", "lib", &generation_toolchain("0.1.0")).unwrap().path;
     assert_eq!(picked(&alone, Pick::Here).unwrap(), ["alone"]);
     for pick in [Pick::All, member("alone")] {
         want_code("a choice outside a workspace", picked(&alone, pick), Code::InvalidArgument, "no rack-workspace.toml is here or above");
@@ -150,14 +150,14 @@ fn one_lock_is_for_all_members() {
 }
 
 #[test]
-fn every_member_takes_the_sdk() {
+fn every_member_takes_the_toolchain() {
     let f = Fixture::new();
     f.manager.install(&f.cancel, "0.9.0").unwrap();
     let e = f.env();
     let top = workspace(&f.temp("ws"));
-    use_sdk(&e, &top, "0.9.0").unwrap();
+    use_toolchain(&e, &top, "0.9.0").unwrap();
     for folder in ["app", "crates/a", "crates/b"] {
-        assert_eq!(rack_project::read_manifest(&top.join(folder)).unwrap().sdk, "0.9.0", "{folder}");
+        assert_eq!(rack_project::read_manifest(&top.join(folder)).unwrap().toolchain, "0.9.0", "{folder}");
     }
 }
 
@@ -181,8 +181,8 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         state: top.join(".rack"),
         workspace: rack_project::locate(top).unwrap().read().unwrap(),
         targets: targets.iter().map(|t| t.to_string()).collect(),
-        sdk_dir: "/sdk".into(),
-        sdk: generation_sdk("0.1.0"),
+        toolchain_dir: "/toolchain".into(),
+        toolchain: generation_toolchain("0.1.0"),
         releases: vec![],
         cas_dir: None,
         jobs: 1,

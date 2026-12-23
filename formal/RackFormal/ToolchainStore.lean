@@ -2,41 +2,41 @@
 Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
-The SDK store's decisions (specification sections 7.6, 8.2 and 9, "SDK install
-state", F04): installing an SDK, making one the default, and removing one.
-rack's crates/sdk follows these definitions; a defect is fixed here
+The toolchain store's decisions (specification sections 7.6, 8.2 and 9, "toolchain install
+state", F04): installing a toolchain, making one the default, and removing one.
+rack's crates/toolchain follows these definitions; a defect is fixed here
 first.
 
-The store is what the decisions read: each installed SDK's id with the digest
-of the archive it was installed from, the default SDK, and the SDKs that a
-running operation holds. Whether the catalog allows an SDK's use is decided by
+The store is what the decisions read: each installed toolchain's id with the digest
+of the archive it was installed from, the default toolchain, and the toolchains that a
+running operation holds. Whether the catalog allows a toolchain's use is decided by
 `Rack.Catalog.usable` and given here as a Boolean; whether every stage of an
 install (fetch, verification, extraction, smoke check) completed is given the
 same way. The filesystem steps that carry a decision out are outside the model.
 -/
-namespace Rack.SdkStore
+namespace Rack.ToolchainStore
 
-/-- One installed SDK: its id and the digest of the archive it came from. -/
+/-- One installed toolchain: its id and the digest of the archive it came from. -/
 structure Installed where
   id : String
   digest : String
   deriving DecidableEq, Repr
 
-/-- The SDK store. -/
+/-- The toolchain store. -/
 structure Store where
   installed : List Installed
   default : Option String
   inUse : List String
   deriving DecidableEq, Repr
 
-/-- The digest of the archive an installed SDK came from, if it is installed. -/
+/-- The digest of the archive an installed toolchain came from, if it is installed. -/
 def lookup : List Installed → String → Option String
   | [], _ => none
   | i :: rest, id => if i.id = id then some i.digest else lookup rest id
 
 /-- What an install of an id from an archive does. -/
 inductive InstallVerdict where
-  /-- Fetch, verify and install the SDK. -/
+  /-- Fetch, verify and install the toolchain. -/
   | proceed
   /-- The same archive is installed: check it again, change nothing. -/
   | revalidate
@@ -62,9 +62,9 @@ def install (s : Store) (id digest : String) (usable completed : Bool) : Store :
 inductive RemoveVerdict where
   /-- The id is not installed: nothing to do. -/
   | absent
-  /-- The default SDK is never removed. -/
+  /-- The default toolchain is never removed. -/
   | refuseDefault
-  /-- An SDK a running operation holds is never removed. -/
+  /-- A toolchain a running operation holds is never removed. -/
   | refuseInUse
   /-- Remove it. -/
   | proceed
@@ -85,7 +85,7 @@ def remove (s : Store) (id : String) : Store :=
 
 /-- What making an id the default does. -/
 inductive DefaultVerdict where
-  /-- Only an installed SDK can be the default. -/
+  /-- Only an installed toolchain can be the default. -/
   | notInstalled
   /-- The catalog does not allow new use of it. -/
   | refuseCatalog
@@ -101,4 +101,4 @@ def decideDefault (s : Store) (id : String) (usable : Bool) : DefaultVerdict :=
 def setDefault (s : Store) (id : String) (usable : Bool) : Store :=
   if decideDefault s id usable = .proceed then { s with default := some id } else s
 
-end Rack.SdkStore
+end Rack.ToolchainStore

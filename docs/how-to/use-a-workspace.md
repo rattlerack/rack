@@ -5,7 +5,7 @@ order: 3
 ---
 
 This guide is for a repository that holds several Rattle projects that use each other: how to make it a workspace, work
-on its members and publish them. It assumes [rack and its SDK](install-rack.md). The [reference](../reference/cli.md#workspaces) has each command's rules.
+on its members and publish them. It assumes [rack and its toolchain](install-rack.md). The [reference](../reference/cli.md#workspaces) has each command's rules.
 
 ## Make the workspace
 

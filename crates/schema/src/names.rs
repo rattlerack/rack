@@ -4,10 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::sdk::SdkBazel;
+use crate::toolchain::ToolchainBazel;
 
 /// Starts the name of every can's and project's Bazel module. A name has no dot, and no module of
-/// an SDK starts with this, so a can's module is never an SDK's, whatever a later SDK bundles.
+/// a toolchain starts with this, so a can's module is never a toolchain's, whatever a later toolchain bundles.
 pub const MODULE_PREFIX: &str = "can.";
 
 /// The most characters of a name.
@@ -23,7 +23,7 @@ const KEYWORDS: [&str; 54] = [
     "type", "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// Rattle's module and the crates of its library, in every SDK so far.
+/// Rattle's module and the crates of its library, in every toolchain so far.
 const RATTLE: [&str; 11] = ["access", "alloc", "arena", "bump", "core", "global", "heap", "os", "rattle", "std", "third_party"];
 
 /// Addresses of a release registry that are not a can's, and the words rack uses for its own.
@@ -52,7 +52,7 @@ pub fn is_name(s: &str) -> bool {
         && b[b.len() - 1] != b'_'
 }
 
-/// What already has a name in every SDK, if anything does. A name that a can was published under
+/// What already has a name in every toolchain, if anything does. A name that a can was published under
 /// is never added here.
 pub fn reserved(name: &str) -> Option<&'static str> {
     if KEYWORDS.contains(&name) {
@@ -76,19 +76,19 @@ pub fn reserved(name: &str) -> Option<&'static str> {
     None
 }
 
-/// The names an SDK takes: the crates of its Rattle library and the Bazel modules it bundles.
+/// The names a toolchain takes: the crates of its Rattle library and the Bazel modules it bundles.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SdkNames {
+pub struct ToolchainNames {
     pub crates: BTreeSet<String>,
     pub modules: BTreeSet<String>,
 }
 
-impl SdkNames {
-    /// Reads them from the SDK's inventory, files.sha256, which lists every file it has.
-    pub fn read(inventory: &[u8], bazel: &SdkBazel) -> SdkNames {
+impl ToolchainNames {
+    /// Reads them from the toolchain's inventory, files.sha256, which lists every file it has.
+    pub fn read(inventory: &[u8], bazel: &ToolchainBazel) -> ToolchainNames {
         let library = format!("{}/library/", bazel.module);
         let modules = format!("{}/modules/", bazel.registry);
-        let mut names = SdkNames::default();
+        let mut names = ToolchainNames::default();
         for line in String::from_utf8_lossy(inventory).lines() {
             let Some((_, path)) = line.split_once("  ") else { continue };
             for (folder, into) in [(&library, &mut names.crates), (&modules, &mut names.modules)] {
@@ -100,15 +100,15 @@ impl SdkNames {
         names
     }
 
-    /// What of the SDK has the name, if anything does, to be followed by the SDK's id. A can already published keeps its name when
-    /// a later SDK bundles a module called that, since its own module is another ([`MODULE_PREFIX`]);
+    /// What of the toolchain has the name, if anything does, to be followed by the toolchain's id. A can already published keeps its name when
+    /// a later toolchain bundles a module called that, since its own module is another ([`MODULE_PREFIX`]);
     /// `new` says that the name is only now being given.
     pub fn clash(&self, name: &str, new: bool) -> Option<&'static str> {
         if self.crates.contains(name) {
-            return Some("is a crate of the Rattle library in SDK");
+            return Some("is a crate of the Rattle library in toolchain");
         }
         if new && self.modules.contains(name) {
-            return Some("is a Bazel module bundled in SDK");
+            return Some("is a Bazel module bundled in toolchain");
         }
         None
     }

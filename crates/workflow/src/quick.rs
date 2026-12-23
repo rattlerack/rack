@@ -1,6 +1,6 @@
-//! The quick check of a crate and its tests (rack check, sections 7.6 and 8.2, F21): the SDK's own
+//! The quick check of a crate and its tests (rack check, sections 7.6 and 8.2, F21): the toolchain's own
 //! trial of the crate's theorem, run over a cache of the last trial's, without Bazel. Bazel only
-//! prepares it: it builds what the trial reads, once for each SDK and once for each lock.
+//! prepares it: it builds what the trial reads, once for each toolchain and once for each lock.
 //!
 //! The trial gives no verdict, and no build, test or verify reads anything kept here.
 
@@ -12,7 +12,7 @@ use std::path::Path;
 use rack_bazel::{Confine, GIVEN_PATH, Spec, Tree, build_tree, read_links};
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, CheckFacts, MODULE_FILE, PartAction, decide_check, decide_part, member_path};
-use rack_sdk::Inventory;
+use rack_toolchain::Inventory;
 use rack_transport::Cancel;
 
 use crate::kept::{Part, why};
@@ -41,10 +41,10 @@ const DOES_NOT_PROVE: i32 = 4;
 /// What a quick check works on.
 pub struct Quick<'a> {
     st: &'a Staged,
-    /// The installed SDK's inventory.
+    /// The installed toolchain's inventory.
     inventory: &'a Inventory,
-    /// Checks the whole installed SDK, which Bazel is about to read.
-    check_sdk: &'a dyn Fn() -> Result<()>,
+    /// Checks the whole installed toolchain, which Bazel is about to read.
+    check_toolchain: &'a dyn Fn() -> Result<()>,
     shared: Part,
     project: Part,
     cache: Part,
@@ -53,7 +53,7 @@ pub struct Quick<'a> {
     reusing: Option<StartReusing<'a>>,
 }
 
-/// Starts a reuse of kept proof results, where the SDK and the run allow one.
+/// Starts a reuse of kept proof results, where the toolchain and the run allow one.
 pub type StartReusing<'a> = &'a dyn Fn() -> Result<Option<Reusing<'a>>>;
 
 /// How a trial ended.
@@ -71,7 +71,7 @@ fn io_err(what: impl Into<String>) -> impl FnOnce(std::io::Error) -> Error {
 }
 
 fn unknown(what: &str) -> Error {
-    Error::new(Code::Internal, format!("this SDK's quick check is not one rack knows: {what}"))
+    Error::new(Code::Internal, format!("this toolchain's quick check is not one rack knows: {what}"))
 }
 
 /// A word in a shell script, as Rattle's rules quote it.
@@ -190,7 +190,7 @@ struct Prepared {
     script: String,
     /// The folders of the modules it reads, on the host.
     modules: std::path::PathBuf,
-    /// The links in them, into the SDK.
+    /// The links in them, into the toolchain.
     links: BTreeMap<String, String>,
 }
 
@@ -232,24 +232,24 @@ fn folders(dir: &Path) -> Result<BTreeSet<String>> {
 }
 
 impl<'a> Quick<'a> {
-    /// The check of the one target of a frozen project whose rack.lock is `lock`, with the SDK that its archive's
+    /// The check of the one target of a frozen project whose rack.lock is `lock`, with the toolchain that its archive's
     /// digest names. `prepared` holds the parts that projects share.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(st: &'a Staged, inventory: &'a Inventory, check_sdk: &'a dyn Fn() -> Result<()>, prepared: &Path, sdk_sha256: &str, lock: &[u8], say: &'a dyn Fn(&str)) -> Result<Quick<'a>> {
+    pub fn new(st: &'a Staged, inventory: &'a Inventory, check_toolchain: &'a dyn Fn() -> Result<()>, prepared: &Path, toolchain_sha256: &str, lock: &[u8], say: &'a dyn Fn(&str)) -> Result<Quick<'a>> {
         // Raised when what a part holds changes.
         let format = 1;
         let listed: String = inventory.iter().map(|(path, digest)| format!("{digest}  {path}\n")).collect();
-        let sdk_key = rack_project::sha256(format!("{format}\n{sdk_sha256}\n{listed}").as_bytes());
+        let toolchain_key = rack_project::sha256(format!("{format}\n{toolchain_sha256}\n{listed}").as_bytes());
         let kept = st.state.join("check");
         // Each member of a workspace has its own.
         let kept = if st.workspace.listed { kept.join(&st.targets[0]) } else { kept };
         Ok(Quick {
             st,
             inventory,
-            check_sdk,
-            project: Part { dir: kept.join("project"), key: project_key(&sdk_key, lock, st)? },
-            cache: Part { dir: kept.join("cache"), key: rack_project::sha256(format!("{sdk_key}\n{}", rack_project::sha256(lock)).as_bytes()) },
-            shared: Part { dir: prepared.join(sdk_sha256), key: sdk_key },
+            check_toolchain,
+            project: Part { dir: kept.join("project"), key: project_key(&toolchain_key, lock, st)? },
+            cache: Part { dir: kept.join("cache"), key: rack_project::sha256(format!("{toolchain_key}\n{}", rack_project::sha256(lock)).as_bytes()) },
+            shared: Part { dir: prepared.join(toolchain_sha256), key: toolchain_key },
             say,
             reusing: None,
         })
@@ -279,8 +279,8 @@ impl<'a> Quick<'a> {
             // Another check may have made it meanwhile.
             let action = decide_part(self.shared.look());
             if action != PartAction::Use {
-                (self.check_sdk)()?;
-                (self.say)(&reason(action, &format!("preparing SDK {} for quick checks, once for all projects", self.st.sdk.id)));
+                (self.check_toolchain)()?;
+                (self.say)(&reason(action, &format!("preparing toolchain {} for quick checks, once for all projects", self.st.toolchain.id)));
                 self.make_shared(cancel, s)?;
             }
             alone.release()?;
@@ -296,7 +296,7 @@ impl<'a> Quick<'a> {
     fn make(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let plan = decide_check(self.facts());
         if plan.project != PartAction::Use {
-            (self.check_sdk)()?;
+            (self.check_toolchain)()?;
             (self.say)(&reason(plan.project, &format!("preparing {} for quick checks", self.st.targets[0])));
             self.make_project(cancel, s)?;
         }
@@ -311,7 +311,7 @@ impl<'a> Quick<'a> {
     fn make_shared(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.shared.workshop()?;
         let result = (|| {
-            let seed = rack_project::init(&temp, "seed", "lib", &self.st.sdk)?.path;
+            let seed = rack_project::init(&temp, "seed", "lib", &self.st.toolchain)?.path;
             let workspace = rack_project::Workspace::alone(rack_project::read_manifest(&seed)?, vec![])?;
             let (state, targets) = (seed.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
             let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides: BTreeMap::new(), expect: None, results: None, ..self.st.clone() };
@@ -351,7 +351,7 @@ impl<'a> Quick<'a> {
             fs::create_dir_all(part.join(MODULES)).map_err(io_err("cannot prepare the project"))?;
             fs::write(part.join(SCRIPT), trial).map_err(io_err("cannot prepare the project"))?;
             fs::write(part.join(SOURCE_STEP), source).map_err(io_err("cannot prepare the project"))?;
-            // What the SDK alone decides is the shared part's: a project's copy of it is not kept.
+            // What the toolchain alone decides is the shared part's: a project's copy of it is not kept.
             let shared = folders(&self.shared.files())?;
             for module in folders(&made.modules)?.difference(&shared) {
                 fs::rename(made.modules.join(module), part.join(MODULES).join(module)).map_err(io_err("cannot prepare the project"))?;
@@ -363,31 +363,31 @@ impl<'a> Quick<'a> {
         result
     }
 
-    /// Copies the SDK's files that the trial reads to `to`, each hashed as it is read, so that what
+    /// Copies the toolchain's files that the trial reads to `to`, each hashed as it is read, so that what
     /// was checked is what the sandbox is given.
-    fn copy_sdk(&self, to: &Path) -> Result<()> {
+    fn copy_toolchain(&self, to: &Path) -> Result<()> {
         for target in self.shared.links()?.values().chain(self.project.links()?.values()) {
-            let Some(rel) = target.strip_prefix(&format!("{}/", rack_bazel::SDK_PATH)) else {
-                return Err(Error::new(Code::Integrity, format!("a quick check's file leads to {target}, outside the SDK")));
+            let Some(rel) = target.strip_prefix(&format!("{}/", rack_bazel::TOOLCHAIN_PATH)) else {
+                return Err(Error::new(Code::Integrity, format!("a quick check's file leads to {target}, outside the toolchain")));
             };
             let file = to.join(rel);
             if file.exists() {
                 continue;
             }
-            let from = self.st.sdk_dir.join(rel);
+            let from = self.st.toolchain_dir.join(rel);
             let data = fs::read(&from).map_err(|e| self.damaged(rel, &e.to_string()))?;
             if self.inventory.get(rel) != Some(&rack_project::sha256(&data)) {
                 return Err(self.damaged(rel, "it no longer matches files.sha256"));
             }
             let parent = file.parent().expect("a file lies in a folder");
-            fs::create_dir_all(parent).and_then(|()| fs::write(&file, data)).map_err(io_err(format!("cannot stage the SDK's {rel}")))?;
+            fs::create_dir_all(parent).and_then(|()| fs::write(&file, data)).map_err(io_err(format!("cannot stage the toolchain's {rel}")))?;
         }
         Ok(())
     }
 
     fn damaged(&self, rel: &str, why: &str) -> Error {
-        let id = &self.st.sdk.id;
-        Error::new(Code::Integrity, format!("installed SDK {id} is damaged: run `rack sdk remove {id}` and install it again: {rel}: {why}")).with("sdk", id).with("file", rel)
+        let id = &self.st.toolchain.id;
+        Error::new(Code::Integrity, format!("installed toolchain {id} is damaged: run `rack toolchain remove {id}` and install it again: {rel}: {why}")).with("toolchain", id).with("file", rel)
     }
 
     /// Runs the trial, of the functions whose names start with `only` or of all. Every part but the
@@ -401,14 +401,14 @@ impl<'a> Quick<'a> {
     }
 
     fn trial_in(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path) -> Result<Trial> {
-        let (input, sdk) = (temp.join("input"), temp.join("sdk"));
+        let (input, toolchain) = (temp.join("input"), temp.join("toolchain"));
         let main = input.join(MAIN);
-        for dir in [&main, &sdk] {
+        for dir in [&main, &toolchain] {
             fs::DirBuilder::new().recursive(true).mode(0o755).create(dir).map_err(io_err("cannot stage the check"))?;
         }
         let own = input.join(own_folder(self.st));
         self.st.copy_sources(self.st.member(&self.st.targets[0]), &own)?;
-        self.copy_sdk(&sdk)?;
+        self.copy_toolchain(&toolchain)?;
         let read = |name: &str| fs::read_to_string(self.project.files().join(name)).map_err(io_err(format!("cannot read {name}")));
         let script = read(SCRIPT)?.replacen(PROOF_WORDS, &proof_words(&proof_files(&own)?, &to_own(self.st)), 1);
         for (name, text) in [(SCRIPT, script), (SOURCE_STEP, read(SOURCE_STEP)?)] {
@@ -431,7 +431,7 @@ impl<'a> Quick<'a> {
         let out = temp.join("out");
         let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
         let spec = Spec {
-            sdk: Some(sdk),
+            toolchain: Some(toolchain),
             input: Some(input),
             given,
             copies,
@@ -482,11 +482,11 @@ fn reason(action: PartAction, doing: &str) -> String {
     }
 }
 
-/// What the project's part is made from, beside the SDK: the lock, the crate's generated files,
+/// What the project's part is made from, beside the toolchain: the lock, the crate's generated files,
 /// and all the sources of the workspace's members below it, whose interfaces and contracts the
 /// part holds.
-fn project_key(sdk_key: &str, lock: &[u8], st: &Staged) -> Result<String> {
-    let mut all = format!("{sdk_key}\n{}\n", rack_project::sha256(lock));
+fn project_key(toolchain_key: &str, lock: &[u8], st: &Staged) -> Result<String> {
+    let mut all = format!("{toolchain_key}\n{}\n", rack_project::sha256(lock));
     let mut add = |path: &Path, shown: &str| -> Result<()> {
         let data = fs::read(path).map_err(io_err(format!("cannot read {shown}")))?;
         all.push_str(&format!("{shown} {}\n", rack_project::sha256(&data)));

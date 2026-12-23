@@ -5,18 +5,18 @@ use std::fs;
 use std::path::Path;
 
 use rack_failure::Code;
-use rack_registrytest::{Catalog, Home, Library, SyntheticSdk, fixtures, publish, record};
-use rack_schema::{Payload, SdkBazel, SdkManifest, SdkTools, Status, Time};
+use rack_registrytest::{Catalog, Home, Library, SyntheticToolchain, fixtures, publish, record};
+use rack_schema::{Payload, ToolchainBazel, ToolchainManifest, ToolchainTools, Status, Time};
 
 use super::*;
 
-pub(crate) const SDK_ID: &str = "0.1.0";
+pub(crate) const TOOLCHAIN_ID: &str = "0.1.0";
 pub(crate) const OTHER: &str = "0.9.0";
 
-pub(crate) fn test_sdk() -> SdkManifest {
-    let mut m = SyntheticSdk::new(SDK_ID).manifest;
-    m.tools = SdkTools { bazel: String::new(), rattle: String::new(), antt: String::new() };
-    m.bazel = SdkBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] };
+pub(crate) fn test_toolchain() -> ToolchainManifest {
+    let mut m = SyntheticToolchain::new(TOOLCHAIN_ID).manifest;
+    m.tools = ToolchainTools { bazel: String::new(), rattle: String::new(), antt: String::new() };
+    m.bazel = ToolchainBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] };
     m
 }
 
@@ -25,13 +25,13 @@ pub(crate) fn published() -> Time {
     rack_schema::parse_time("2026-12-19T00:00:00Z").unwrap()
 }
 
-/// A parsed catalog of the fixture libraries, with both SDKs listed.
+/// A parsed catalog of the fixture libraries, with both toolchains listed.
 pub(crate) fn fixture_catalog(libs: &[Library]) -> rack_trust::Catalog {
     let records = publish(None, libs, published()).unwrap();
-    let mut cat = Catalog { sequence: 1, issued: published(), previous: None, sdks: vec![], cans: records };
-    for id in [SDK_ID, OTHER] {
-        let syn = SyntheticSdk::new(id);
-        cat.sdks.push(record(&syn.manifest, &syn.archive(), Status::Active, published()));
+    let mut cat = Catalog { sequence: 1, issued: published(), previous: None, toolchains: vec![], cans: records };
+    for id in [TOOLCHAIN_ID, OTHER] {
+        let syn = SyntheticToolchain::new(id);
+        cat.toolchains.push(record(&syn.manifest, &syn.archive(), Status::Active, published()));
     }
     let payload = cat.payload();
     let parsed = Payload::parse(&payload).unwrap();
@@ -39,7 +39,7 @@ pub(crate) fn fixture_catalog(libs: &[Library]) -> rack_trust::Catalog {
 }
 
 pub(crate) fn latest() -> rack_trust::Catalog {
-    fixture_catalog(&fixtures(SDK_ID, OTHER))
+    fixture_catalog(&fixtures(TOOLCHAIN_ID, OTHER))
 }
 
 pub(crate) fn deps(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -55,7 +55,7 @@ fn module_and_source_files() {
     let c = latest();
     let right = c.parsed.cans.iter().find(|r| r.name == "right").unwrap();
     let want = "module(\n    name = \"can.right\",\n    version = \"1.0.0\",\n    compatibility_level = 1,\n)\n\nbazel_dep(name = \"rattle\", version = \"0.1.0\")\nbazel_dep(name = \"can.base\", version = \"1.1.0\", repo_name = \"base\")\n";
-    assert_eq!(String::from_utf8(module_file(right, &test_sdk())).unwrap(), want);
+    assert_eq!(String::from_utf8(module_file(right, &test_toolchain())).unwrap(), want);
     let source = source_file(right, "/cas").unwrap();
     let integrity = sri(&right.archive.sha256).unwrap();
     let want_source = format!(
@@ -87,12 +87,12 @@ fn read_tree(root: &Path) -> BTreeMap<String, String> {
 #[test]
 fn materialize_is_deterministic_and_complete() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0")])), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0")])), Mode::ForNewLock).unwrap();
     let home = Home::new("materialize");
     let read = |n: &str| {
         let dir = home.path().join(n).join("registry");
         fs::create_dir_all(dir.parent().unwrap()).unwrap();
-        materialize(&dir, &d.exposed(&c), &test_sdk(), "/cas").unwrap();
+        materialize(&dir, &d.exposed(&c), &test_toolchain(), "/cas").unwrap();
         read_tree(&dir)
     };
     let (a, b) = (read("a"), read("b"));
@@ -113,7 +113,7 @@ fn materialize_is_deterministic_and_complete() {
     ];
     assert_eq!(a.keys().collect::<Vec<_>>(), want.iter().collect::<Vec<_>>());
     assert_eq!(a["modules/can.base/metadata.json"], r#"{"homepage":"https://example.test/base","maintainers":[],"versions":["1.0.0","1.1.0"],"yanked_versions":{}}"#);
-    assert_eq!(materialize(home.path(), &[], &test_sdk(), "/cas").unwrap_err().code, Code::Io, "over an existing folder");
+    assert_eq!(materialize(home.path(), &[], &test_toolchain(), "/cas").unwrap_err().code, Code::Io, "over an existing folder");
 }
 
 // T04's resolution failures that the catalog alone decides.
@@ -129,12 +129,12 @@ fn discover_failures() {
         // A higher version elsewhere does not excuse a yanked minimum.
         ("yanked minimum transitively", &[("yanked", "1.1.0"), ("on_yanked", "1.0.0")], Code::Yanked, "yanked@1.0.0"),
         ("revoked", &[("revoked", "1.0.0")], Code::Revoked, "a defect"),
-        ("wrong SDK", &[("other_sdk", "1.0.0")], Code::Resolution, "not checked with SDK 0.1.0"),
+        ("wrong toolchain", &[("other_toolchain", "1.0.0")], Code::Resolution, "not checked with toolchain 0.1.0"),
         ("incompatible major", &[("left", "1.0.0"), ("major", "1.0.0")], Code::Resolution, "one major version"),
         ("incompatible major direct", &[("base", "2.0.0"), ("left", "1.0.0")], Code::Resolution, "one major version"),
     ];
     for (name, direct, code, mention) in cases {
-        let err = discover(both(&c), SDK_ID, &Roots::Project(deps(direct)), Mode::ForNewLock).expect_err(name);
+        let err = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(direct)), Mode::ForNewLock).expect_err(name);
         assert!(err.code == code && err.to_string().contains(mention), "{name}: {err} ({}), want {code} mentioning {mention:?}", err.code);
     }
 }
@@ -142,7 +142,7 @@ fn discover_failures() {
 #[test]
 fn discover_walks_every_request() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0"), ("cycle_a", "1.0.0")])), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0"), ("cycle_a", "1.0.0")])), Mode::ForNewLock).unwrap();
     assert_eq!(d.releases.keys().cloned().collect::<Vec<_>>().join(" "), "base@1.0.0 base@1.1.0 cycle_a@1.0.0 cycle_b@1.0.0 left@1.0.0 right@1.0.0");
     let w = d.wanted();
     assert!(w["base"] == "1.1.0" && w["left"] == "1.0.0" && w.len() == 5, "wanted {w:?}");
@@ -153,8 +153,8 @@ fn discover_walks_every_request() {
 // A frozen lock may use a release yanked since it was locked, never a revoked one.
 #[test]
 fn discover_frozen() {
-    let locked = fixture_catalog(&fixtures(SDK_ID, OTHER));
-    let mut libs = fixtures(SDK_ID, OTHER);
+    let locked = fixture_catalog(&fixtures(TOOLCHAIN_ID, OTHER));
+    let mut libs = fixtures(TOOLCHAIN_ID, OTHER);
     for l in &mut libs {
         if l.name == "base" && l.version == "1.1.0" {
             l.state = Status::Yanked;
@@ -167,7 +167,7 @@ fn discover_frozen() {
     }
     let now = fixture_catalog(&libs);
     let cats = Catalogs { snapshot: &locked.parsed, latest: &now };
-    discover(cats, SDK_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForFrozenLock).expect("a release yanked since the lock");
-    assert_eq!(discover(cats, SDK_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
-    assert_eq!(discover(cats, SDK_ID, &Roots::Project(deps(&[("left", "1.0.0")])), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
+    discover(cats, TOOLCHAIN_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForFrozenLock).expect("a release yanked since the lock");
+    assert_eq!(discover(cats, TOOLCHAIN_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
+    assert_eq!(discover(cats, TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0")])), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
 }

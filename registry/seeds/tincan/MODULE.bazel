@@ -6,9 +6,9 @@ module(name = "can.tincan")
 bazel_dep(name = "rattle", version = "0.1.0")
 local_path_override(
     module_name = "rattle",
-    path = ".rack/sdk/rattle",
+    path = ".rack/toolchain/rattle",
 )
 
 bazel_dep(name = "can.buzztail", version = "1.0.0", repo_name = "buzztail")
 bazel_dep(name = "can.hexbite", version = "1.0.0", repo_name = "hexbite")
-# rack-generated sha256:9aba9da2757d2f25d5393ee2d226034eb37abacf7ab526feca356ac576860b0e
+# rack-generated sha256:55c03a86f5efded979c2be30574dcfffef4f9876b57f7bdd869d093cd5db9757

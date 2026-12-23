@@ -23,16 +23,16 @@ pub const MAX_TRUST_STATE_BYTES: usize = MAX_ENVELOPE_BYTES + (64 << 10);
 pub const MAX_LOCKED_CANS: usize = 256;
 pub const MAX_CAN_RELEASES: usize = 500;
 /// 1.5 GiB.
-pub const MAX_SDK_ARCHIVE_BYTES: i64 = 3 << 29;
+pub const MAX_TOOLCHAIN_ARCHIVE_BYTES: i64 = 3 << 29;
 pub const MAX_CAN_ARCHIVE: i64 = 16 << 20;
-pub const MAX_SDK_NOTES_BYTES: usize = 2 << 10;
+pub const MAX_TOOLCHAIN_NOTES_BYTES: usize = 2 << 10;
 pub const MAX_REASON_CHARACTERS: usize = 512;
 
 /// Licences a can may use (specification section 5).
 pub const LICENSES: &[&str] = &["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib"];
 
-/// The one target an SDK record may name.
-pub const SDK_TARGET: &str = "linux-x86_64-avx2";
+/// The one target a toolchain record may name.
+pub const TOOLCHAIN_TARGET: &str = "linux-x86_64-avx2";
 
 /// A record's state in the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,7 +78,7 @@ pub(crate) fn parse_document(data: &[u8], limit: usize) -> Result<Value, Error> 
     parse(data, Mode::Strict, limit)
 }
 
-// --- 7.2 SDK record ---------------------------------------------------------------------
+// --- 7.2 toolchain record ---------------------------------------------------------------------
 
 /// A downloadable archive: its URL, digest and size.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,11 +103,11 @@ impl Archive {
     }
 }
 
-/// One SDK in the catalog.
+/// One toolchain in the catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SdkRecord {
+pub struct ToolchainRecord {
     pub id: String,
-    pub sdk_module_version: String,
+    pub toolchain_module_version: String,
     pub target: String,
     pub source_repo: String,
     pub source_commit: String,
@@ -122,15 +122,15 @@ pub struct SdkRecord {
     pub notes: String,
 }
 
-impl SdkRecord {
-    pub(crate) fn read(v: &Value, path: &str) -> Result<SdkRecord, Error> {
+impl ToolchainRecord {
+    pub(crate) fn read(v: &Value, path: &str) -> Result<ToolchainRecord, Error> {
         let mut o = as_object(v, path)?;
         let id = o.string("id", &check_version)?;
-        let sdk_module_version = o.string("sdkModuleVersion", &check_version)?;
-        if sdk_module_version != id {
-            return Err(field_error(&join(path, "sdkModuleVersion"), format!("is {sdk_module_version:?}, not the id {id:?}")));
+        let toolchain_module_version = o.string("toolchainModuleVersion", &check_version)?;
+        if toolchain_module_version != id {
+            return Err(field_error(&join(path, "toolchainModuleVersion"), format!("is {toolchain_module_version:?}, not the id {id:?}")));
         }
-        let target = o.string("target", &one_of(&[SDK_TARGET]))?;
+        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET]))?;
         let source_repo = o.string("sourceRepo", &check_https_url)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
         let patch_set_sha256 = o.string("patchSetSha256", &check_digest)?;
@@ -138,15 +138,15 @@ impl SdkRecord {
         let bazel_version = o.string("bazelVersion", &check_bazel)?;
         let compiler_sha256 = o.string("compilerSha256", &check_digest)?;
         let (archive, archive_path) = o.field("archive")?;
-        let archive = Archive::read(archive, &archive_path, MAX_SDK_ARCHIVE_BYTES)?;
+        let archive = Archive::read(archive, &archive_path, MAX_TOOLCHAIN_ARCHIVE_BYTES)?;
         let status = Status::of(&o.string("status", &check_status)?);
         let created_at = o.time("createdAt")?;
         let proof_report_sha256 = o.string("proofReportSha256", &check_digest)?;
-        let notes = o.string("notes", &bounded_bytes(MAX_SDK_NOTES_BYTES))?;
+        let notes = o.string("notes", &bounded_bytes(MAX_TOOLCHAIN_NOTES_BYTES))?;
         o.done()?;
-        Ok(SdkRecord {
+        Ok(ToolchainRecord {
             id,
-            sdk_module_version,
+            toolchain_module_version,
             target,
             source_repo,
             source_commit,
@@ -166,7 +166,7 @@ impl SdkRecord {
     pub fn value(&self) -> Value {
         Value::obj(vec![
             m("id", Value::str(&self.id)),
-            m("sdkModuleVersion", Value::str(&self.sdk_module_version)),
+            m("toolchainModuleVersion", Value::str(&self.toolchain_module_version)),
             m("target", Value::str(&self.target)),
             m("sourceRepo", Value::str(&self.source_repo)),
             m("sourceCommit", Value::str(&self.source_commit)),
@@ -205,9 +205,9 @@ pub struct CanRecord {
     /// Whether someone other than its author and the maintainer reviewed it. The record says so
     /// only when nobody did, as `"reviewed": false`.
     pub reviewed: bool,
-    pub supported_sdks: Vec<String>,
-    pub proof_report_sha256_by_sdk: BTreeMap<String, String>,
-    pub proof_report_url_by_sdk: BTreeMap<String, String>,
+    pub supported_toolchains: Vec<String>,
+    pub proof_report_sha256_by_toolchain: BTreeMap<String, String>,
+    pub proof_report_url_by_toolchain: BTreeMap<String, String>,
     pub state: Status,
     pub reason: Option<String>,
     pub published_at: Time,
@@ -240,28 +240,28 @@ impl CanRecord {
         } else {
             true
         };
-        let (sdks, sdks_path) = o.array("supportedSdks", 64)?;
-        if sdks.is_empty() {
-            return Err(field_error(&sdks_path, "must name at least one SDK"));
+        let (toolchains, toolchains_path) = o.array("supportedToolchains", 64)?;
+        if toolchains.is_empty() {
+            return Err(field_error(&toolchains_path, "must name at least one toolchain"));
         }
         let mut supported = BTreeSet::new();
-        let mut supported_sdks = Vec::new();
-        for (i, s) in sdks.iter().enumerate() {
-            let id = as_string(s, &index(&sdks_path, i), &check_version)?;
+        let mut supported_toolchains = Vec::new();
+        for (i, s) in toolchains.iter().enumerate() {
+            let id = as_string(s, &index(&toolchains_path, i), &check_version)?;
             if !supported.insert(id.clone()) {
-                return Err(field_error(&index(&sdks_path, i), format!("repeats SDK {id:?}")));
+                return Err(field_error(&index(&toolchains_path, i), format!("repeats toolchain {id:?}")));
             }
-            supported_sdks.push(id);
+            supported_toolchains.push(id);
         }
-        let proof_report_sha256_by_sdk = o.string_map("proofReportSha256BySdk", Some(64), &check_version, &check_digest)?;
-        let proof_report_url_by_sdk = o.string_map("proofReportUrlBySdk", Some(64), &check_version, &check_release_url)?;
-        for (field, map) in [("proofReportSha256BySdk", &proof_report_sha256_by_sdk), ("proofReportUrlBySdk", &proof_report_url_by_sdk)] {
+        let proof_report_sha256_by_toolchain = o.string_map("proofReportSha256ByToolchain", Some(64), &check_version, &check_digest)?;
+        let proof_report_url_by_toolchain = o.string_map("proofReportUrlByToolchain", Some(64), &check_version, &check_release_url)?;
+        for (field, map) in [("proofReportSha256ByToolchain", &proof_report_sha256_by_toolchain), ("proofReportUrlByToolchain", &proof_report_url_by_toolchain)] {
             if map.len() != supported.len() {
-                return Err(field_error(&join(path, field), "must have exactly the SDKs of supportedSdks"));
+                return Err(field_error(&join(path, field), "must have exactly the toolchains of supportedToolchains"));
             }
             for id in map.keys() {
                 if !supported.contains(id) {
-                    return Err(field_error(&join(&join(path, field), id), "is not in supportedSdks"));
+                    return Err(field_error(&join(&join(path, field), id), "is not in supportedToolchains"));
                 }
             }
         }
@@ -289,9 +289,9 @@ impl CanRecord {
             source_commit,
             source_path,
             reviewed,
-            supported_sdks,
-            proof_report_sha256_by_sdk,
-            proof_report_url_by_sdk,
+            supported_toolchains,
+            proof_report_sha256_by_toolchain,
+            proof_report_url_by_toolchain,
             state,
             reason,
             published_at,
@@ -312,9 +312,9 @@ impl CanRecord {
             m("sourceRepo", Value::str(&self.source_repo)),
             m("sourceCommit", Value::str(&self.source_commit)),
             m("sourcePath", Value::str(&self.source_path)),
-            m("supportedSdks", strings(&self.supported_sdks)),
-            m("proofReportSha256BySdk", string_map(&self.proof_report_sha256_by_sdk)),
-            m("proofReportUrlBySdk", string_map(&self.proof_report_url_by_sdk)),
+            m("supportedToolchains", strings(&self.supported_toolchains)),
+            m("proofReportSha256ByToolchain", string_map(&self.proof_report_sha256_by_toolchain)),
+            m("proofReportUrlByToolchain", string_map(&self.proof_report_url_by_toolchain)),
             m("state", Value::str(self.state.as_str())),
             m("reason", nullable(&self.reason)),
             m("publishedAt", Value::str(format_time(self.published_at))),
@@ -392,7 +392,7 @@ pub struct Payload {
     pub registry_id: String,
     pub sequence: i64,
     pub issued_at: Time,
-    pub sdks: Vec<SdkRecord>,
+    pub toolchains: Vec<ToolchainRecord>,
     pub cans: Vec<CanRecord>,
     pub owners: BTreeMap<String, String>,
     pub previous_payload_sha256: Option<String>,
@@ -413,15 +413,15 @@ impl Payload {
         let registry_id = o.string("registryId", &check_uuid)?;
         let sequence = o.integer("sequence", 1, MAX_SAFE_INTEGER)?;
         let issued_at = o.time("issuedAt")?;
-        let (sdk_values, sdks_path) = o.array("sdks", 1024)?;
-        let mut seen_sdk = BTreeSet::new();
-        let mut sdks = Vec::new();
-        for (i, s) in sdk_values.iter().enumerate() {
-            let r = SdkRecord::read(s, &index(&sdks_path, i))?;
-            if !seen_sdk.insert(r.id.clone()) {
-                return Err(field_error(&index(&sdks_path, i), format!("repeats SDK {:?}", r.id)));
+        let (toolchain_values, toolchains_path) = o.array("toolchains", 1024)?;
+        let mut seen_toolchain = BTreeSet::new();
+        let mut toolchains = Vec::new();
+        for (i, s) in toolchain_values.iter().enumerate() {
+            let r = ToolchainRecord::read(s, &index(&toolchains_path, i))?;
+            if !seen_toolchain.insert(r.id.clone()) {
+                return Err(field_error(&index(&toolchains_path, i), format!("repeats toolchain {:?}", r.id)));
             }
-            sdks.push(r);
+            toolchains.push(r);
         }
         let (can_values, cans_path) = o.array("cans", MAX_CAN_RELEASES)?;
         let mut seen_release = BTreeSet::new();
@@ -434,9 +434,9 @@ impl Payload {
                 return Err(field_error(&index(&cans_path, i), format!("repeats release {key}")));
             }
             names.insert(r.name.clone());
-            for id in &r.supported_sdks {
-                if !seen_sdk.contains(id) {
-                    return Err(field_error(&index(&cans_path, i), format!("supports SDK {id:?}, which the catalog does not list")));
+            for id in &r.supported_toolchains {
+                if !seen_toolchain.contains(id) {
+                    return Err(field_error(&index(&cans_path, i), format!("supports toolchain {id:?}, which the catalog does not list")));
                 }
             }
             cans.push(r);
@@ -459,7 +459,7 @@ impl Payload {
             _ => {}
         }
         o.done()?;
-        Ok(Payload { registry_id, sequence, issued_at, sdks, cans, owners, previous_payload_sha256 })
+        Ok(Payload { registry_id, sequence, issued_at, toolchains, cans, owners, previous_payload_sha256 })
     }
 
     /// The payload as a JSON value.
@@ -469,7 +469,7 @@ impl Payload {
             m("registryId", Value::str(&self.registry_id)),
             m("sequence", Value::int(self.sequence)),
             m("issuedAt", Value::str(format_time(self.issued_at))),
-            m("sdks", Value::arr(self.sdks.iter().map(SdkRecord::value).collect())),
+            m("toolchains", Value::arr(self.toolchains.iter().map(ToolchainRecord::value).collect())),
             m("cans", Value::arr(self.cans.iter().map(CanRecord::value).collect())),
             m("owners", string_map(&self.owners)),
             m("previousPayloadSha256", nullable(&self.previous_payload_sha256)),
@@ -575,8 +575,8 @@ pub struct Lock {
     pub registry_id: String,
     pub catalog_sequence: i64,
     pub catalog_payload_sha256: String,
-    pub sdk_id: String,
-    pub sdk_archive_sha256: String,
+    pub toolchain_id: String,
+    pub toolchain_archive_sha256: String,
     pub bazel_version: String,
     pub cans: Vec<LockedCan>,
     pub upstream_inputs_sha256: String,
@@ -593,14 +593,14 @@ impl Lock {
         let registry_id = o.string("registryId", &check_uuid)?;
         let catalog_sequence = o.integer("catalogSequence", 1, MAX_SAFE_INTEGER)?;
         let catalog_payload_sha256 = o.string("catalogPayloadSha256", &check_digest)?;
-        let sdk_id = o.string("sdkId", &check_version)?;
-        let sdk_archive_sha256 = o.string("sdkArchiveSha256", &check_digest)?;
+        let toolchain_id = o.string("toolchainId", &check_version)?;
+        let toolchain_archive_sha256 = o.string("toolchainArchiveSha256", &check_digest)?;
         let bazel_version = o.string("bazelVersion", &check_bazel)?;
         let (values, cans_path) = o.array("cans", MAX_LOCKED_CANS)?;
         let cans = LockedCan::read_list(values, &cans_path)?;
         let upstream_inputs_sha256 = o.string("upstreamInputsSha256", &check_digest)?;
         o.done()?;
-        Ok(Lock { members, registry_id, catalog_sequence, catalog_payload_sha256, sdk_id, sdk_archive_sha256, bazel_version, cans, upstream_inputs_sha256 })
+        Ok(Lock { members, registry_id, catalog_sequence, catalog_payload_sha256, toolchain_id, toolchain_archive_sha256, bazel_version, cans, upstream_inputs_sha256 })
     }
 
     /// The lock as a JSON value.
@@ -611,8 +611,8 @@ impl Lock {
             m("registryId", Value::str(&self.registry_id)),
             m("catalogSequence", Value::int(self.catalog_sequence)),
             m("catalogPayloadSha256", Value::str(&self.catalog_payload_sha256)),
-            m("sdkId", Value::str(&self.sdk_id)),
-            m("sdkArchiveSha256", Value::str(&self.sdk_archive_sha256)),
+            m("toolchainId", Value::str(&self.toolchain_id)),
+            m("toolchainArchiveSha256", Value::str(&self.toolchain_archive_sha256)),
             m("bazelVersion", Value::str(&self.bazel_version)),
             m("cans", Value::arr(self.cans.iter().map(LockedCan::value).collect())),
             m("upstreamInputsSha256", Value::str(&self.upstream_inputs_sha256)),
@@ -625,7 +625,7 @@ impl Lock {
 /// `$XDG_CONFIG_HOME/rattlerack/config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Config {
-    pub default_sdk: Option<String>,
+    pub default_toolchain: Option<String>,
 }
 
 impl Config {
@@ -634,14 +634,14 @@ impl Config {
         let v = parse_document(data, MAX_CONFIG_BYTES)?;
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
-        let default_sdk = o.nullable_string("defaultSdk", &check_version)?;
+        let default_toolchain = o.nullable_string("defaultToolchain", &check_version)?;
         o.done()?;
-        Ok(Config { default_sdk })
+        Ok(Config { default_toolchain })
     }
 
     /// The configuration as a JSON value.
     pub fn value(&self) -> Value {
-        Value::obj(vec![m("schema", Value::int(1)), m("defaultSdk", nullable(&self.default_sdk))])
+        Value::obj(vec![m("schema", Value::int(1)), m("defaultToolchain", nullable(&self.default_toolchain))])
     }
 }
 

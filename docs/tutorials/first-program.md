@@ -15,7 +15,7 @@ sandbox, and each takes from half a minute to a minute or so, by how fast the co
 
 ## Before you start
 
-You need rack and the SDK: see [Install rack and the Rattle SDK](../how-to/install-rack.md). Check that all is ready:
+You need rack and the toolchain: see [Install rack and the Rattle toolchain](../how-to/install-rack.md). Check that all is ready:
 
 ```sh
 rack doctor
@@ -34,7 +34,7 @@ cd ~/demo
 ls
 ```
 
-rack made `rack.toml`, the manifest, which names the program, its kind, its version and the SDK it
+rack made `rack.toml`, the manifest, which names the program, its kind, its version and the toolchain it
 uses; `src/main.rt`, the program, with its model in `specs/` and its proofs in `proofs/`;
 `MODULE.bazel` and `BUILD.bazel`, which rack generates and you never edit; and a `README.md` and a
 `.gitignore` that leaves rack's working folder `.rack/` out of version control.
@@ -56,7 +56,7 @@ executable.
 rack lock
 ```
 
-`rack lock` fetched the registry's catalog and wrote `rack.lock`, which names the SDK by its archive's
+`rack lock` fetched the registry's catalog and wrote `rack.lock`, which names the toolchain by its archive's
 SHA-256 and the catalog it was resolved from. The program uses no rattle can, a library from the
 registry, so the lock names none.
 

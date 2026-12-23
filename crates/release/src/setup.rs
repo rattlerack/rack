@@ -19,7 +19,7 @@ use std::time::Duration;
 use rack_failure::{Code, Error, Result};
 use rack_project::{Lock, TEMP_PREFIX};
 use rack_schema::Time;
-use rack_sdk::{Check, Dirs, FAIL, NOT_APPLICABLE, PASS};
+use rack_toolchain::{Check, Dirs, FAIL, NOT_APPLICABLE, PASS};
 use rack_transport::{Cancel, Cas, Limits};
 use serde::{Deserialize, Serialize};
 
@@ -314,7 +314,7 @@ impl Installation {
         Ok(Uninstalled { removed, package })
     }
 
-    /// Takes every lock an operation on this user's SDKs or on rack itself holds.
+    /// Takes every lock an operation on this user's toolchains or on rack itself holds.
     fn hold_everything(&self) -> Result<Vec<Lock>> {
         let entries = match fs::read_dir(self.dirs.locks()) {
             Ok(e) => e,

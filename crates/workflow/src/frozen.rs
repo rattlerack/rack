@@ -9,12 +9,12 @@ use rack_failure::{Code, Error, Result};
 use rack_project::{Project, Purpose, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{Lock, format_time};
-use rack_sdk::Installed;
+use rack_toolchain::Installed;
 use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Use, locked_state};
 
-use crate::archive::{generation_sdk, temp_dir};
-use crate::consumer::{Env, CanRef, count_of, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
+use crate::archive::{generation_toolchain, temp_dir};
+use crate::consumer::{Env, CanRef, count_of, fetch_and_check, frozen_releases, record_of, refs, toolchain_record_of};
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::proofs::{Counts, Reusing};
@@ -50,33 +50,33 @@ impl Prepared {
     }
 
     pub fn inst(&self) -> &Installed {
-        self.inst.as_ref().expect("a prepared project holds its SDK")
+        self.inst.as_ref().expect("a prepared project holds its toolchain")
     }
 }
 
 /// Checks a project's frozen inputs (sections 8.2, 8.3 and S03): the lock is fresh for the
 /// manifest and generated files; the latest catalog, refreshed online or the cached one offline,
-/// still allows the locked SDK and every release the graph reads; the snapshot the lock names
-/// verifies and holds the locked records; the installed SDK is the locked archive with the locked
+/// still allows the locked toolchain and every release the graph reads; the snapshot the lock names
+/// verifies and holds the locked records; the installed toolchain is the locked archive with the locked
 /// Bazel and upstream inputs; and every locked archive is cached, fetched online, and checked
 /// against its record. Nothing is re-locked.
 pub(crate) fn prepare(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
-    prepare_with(e, dir, offline, |o| o.picked(pick), |id| e.manager.use_sdk(id))
+    prepare_with(e, dir, offline, |o| o.picked(pick), |id| e.manager.use_toolchain(id))
 }
 
-/// [`prepare`], with the members that `pick` names and the installed SDK as `sdk` takes it.
-fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> Result<Vec<String>>, sdk: impl FnOnce(&str) -> Result<Installed>) -> Result<Prepared> {
+/// [`prepare`], with the members that `pick` names and the installed toolchain as `toolchain` takes it.
+fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> Result<Vec<String>>, toolchain: impl FnOnce(&str) -> Result<Installed>) -> Result<Prepared> {
     let step = e.progress.begin("inputs");
     let o = e.open(dir)?;
     let checked = (|| {
         let picked = pick(&o)?;
         let lock = rack_project::read_lock(&o.p.dir)?;
-        o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_sdk(o.w.sdk()))?;
+        o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
         Ok((picked, lock.expect("a fresh project has a lock")))
     })();
     let (picked, (l, lock_bytes)) = match checked {
         Ok(checked) => {
-            e.progress.about(vec![checked.0.join(", "), format!("SDK {}", checked.1.0.sdk_id)]);
+            e.progress.about(vec![checked.0.join(", "), format!("toolchain {}", checked.1.0.toolchain_id)]);
             checked
         }
         Err(err) => {
@@ -85,9 +85,9 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
         }
     };
     let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None, offline, asked: Default::default() };
-    match prepare_in(e, &mut pr, offline, sdk) {
+    match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
-            step.done(format!("{}, SDK {} and {} checked", rack_project::LOCK_FILE, pr.l.sdk_id, count_of(pr.l.cans.len(), "can")));
+            step.done(format!("{}, toolchain {} and {} checked", rack_project::LOCK_FILE, pr.l.toolchain_id, count_of(pr.l.cans.len(), "can")));
             Ok(pr)
         }
         Err(err) => {
@@ -97,7 +97,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
     }
 }
 
-fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) -> Result<Installed>) -> Result<()> {
+fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: impl FnOnce(&str) -> Result<Installed>) -> Result<()> {
     let l = pr.l.clone();
     if l.registry_id != e.manager.root.registry_id {
         return Err(Error::new(Code::Integrity, format!("rack.lock was made from registry {}, not this rack's {}", l.registry_id, e.manager.root.registry_id)));
@@ -114,27 +114,27 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) 
         return Err(Error::new(Code::Integrity, format!("rack.lock names catalog {}, newer than the latest, {}", l.catalog_sequence, latest.parsed.sequence)));
     }
     let snapshot = e.manager.snapshot(e.cancel, l.catalog_sequence, &l.catalog_payload_sha256, offline)?;
-    let locked = sdk_record_of(&snapshot, &l.sdk_id).filter(|r| r.archive.sha256 == l.sdk_archive_sha256).cloned();
+    let locked = toolchain_record_of(&snapshot, &l.toolchain_id).filter(|r| r.archive.sha256 == l.toolchain_archive_sha256).cloned();
     let Some(locked) = locked else {
-        return Err(Error::new(Code::Integrity, format!("rack.lock's SDK {} (archive {}) is not the one catalog {} lists", l.sdk_id, l.sdk_archive_sha256, l.catalog_sequence)));
+        return Err(Error::new(Code::Integrity, format!("rack.lock's toolchain {} (archive {}) is not the one catalog {} lists", l.toolchain_id, l.toolchain_archive_sha256, l.catalog_sequence)));
     };
-    if let Some(warning) = latest.use_sdk(&l.sdk_id, Use::Locked(locked_state(locked.status)))? {
+    if let Some(warning) = latest.use_toolchain(&l.toolchain_id, Use::Locked(locked_state(locked.status)))? {
         e.progress.warning(warning);
     }
-    pr.inst = Some(sdk(&l.sdk_id)?);
+    pr.inst = Some(toolchain(&l.toolchain_id)?);
     let inst = pr.inst();
-    if inst.record.archive_sha256 != l.sdk_archive_sha256 {
-        return Err(Error::new(Code::Integrity, format!("installed SDK {} came from archive {}, not the locked {}: reinstall it", l.sdk_id, inst.record.archive_sha256, l.sdk_archive_sha256))
-            .with("sdk", l.sdk_id.clone()));
+    if inst.record.archive_sha256 != l.toolchain_archive_sha256 {
+        return Err(Error::new(Code::Integrity, format!("installed toolchain {} came from archive {}, not the locked {}: reinstall it", l.toolchain_id, inst.record.archive_sha256, l.toolchain_archive_sha256))
+            .with("toolchain", l.toolchain_id.clone()));
     }
     if inst.manifest.bazel_version != l.bazel_version {
-        return Err(Error::new(Code::Integrity, format!("rack.lock pins Bazel {}, but SDK {} has {}", l.bazel_version, l.sdk_id, inst.manifest.bazel_version)));
+        return Err(Error::new(Code::Integrity, format!("rack.lock pins Bazel {}, but toolchain {} has {}", l.bazel_version, l.toolchain_id, inst.manifest.bazel_version)));
     }
-    if rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest)? != l.upstream_inputs_sha256 {
-        return Err(Error::new(Code::Integrity, format!("SDK {}'s upstream inputs are not the ones rack.lock pins", l.sdk_id)));
+    if rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest)? != l.upstream_inputs_sha256 {
+        return Err(Error::new(Code::Integrity, format!("toolchain {}'s upstream inputs are not the ones rack.lock pins", l.toolchain_id)));
     }
     let roots = e.staged(&pr.p, &pr.w, pr.picked.clone(), inst, vec![], BTreeMap::new()).roots();
-    let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.sdk_id, &roots, Mode::ForFrozenLock)?;
+    let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
     for can in &l.cans {
         let key = rack_registry::key(&can.name, &can.version);
         let Some(r) = d.releases.get(&key) else {
@@ -165,7 +165,7 @@ pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
 /// rack fetch's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchResult {
-    pub sdk: String,
+    pub toolchain: String,
     pub cans: Vec<CanRef>,
     pub prepared: bool,
 }
@@ -184,10 +184,10 @@ pub struct BuildResult {
     /// Whether this is a workspace's, whose members are given as a list, one or many.
     pub workspace: bool,
     pub built: Vec<Built>,
-    pub sdk: String,
+    pub toolchain: String,
     pub proofs_checked: bool,
     /// How many proof steps ran, and how many results were taken from earlier builds or an import; none
-    /// when the SDK cannot take any, and every step ran.
+    /// when the toolchain cannot take any, and every step ran.
     pub results: Option<Counts>,
 }
 
@@ -216,7 +216,7 @@ pub struct VerifyResult {
     pub workspace: bool,
     /// The members verified, by name.
     pub verified: Vec<String>,
-    pub sdk: String,
+    pub toolchain: String,
     pub lock_sha256: String,
     pub proofs_checked: bool,
     pub trust_report_path: PathBuf,
@@ -230,8 +230,8 @@ fn with_prepared<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, f: impl FnO
     result
 }
 
-/// Prepares the frozen inputs (rack fetch): it checks the lock, the SDK and the catalog, caches
-/// and checks every locked archive, and writes the project's .rack/registry and .rack/sdk link
+/// Prepares the frozen inputs (rack fetch): it checks the lock, the toolchain and the catalog, caches
+/// and checks every locked archive, and writes the project's .rack/registry and .rack/toolchain link
 /// for Bazel run by hand; for a workspace also .rack/bazel, the root module to run it in. A later
 /// offline build needs nothing more.
 pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
@@ -243,7 +243,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         }
         let cache = e.manager.cache();
         rack_registry::materialize(&reg, &pr.releases, &pr.inst().manifest, &cache.dir.to_string_lossy())?;
-        let link = pr.p.dir.join(rack_project::SDK_LINK);
+        let link = pr.p.dir.join(rack_project::TOOLCHAIN_LINK);
         if let Ok(meta) = fs::symlink_metadata(&link)
             && !meta.file_type().is_symlink()
         {
@@ -253,7 +253,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         std::os::unix::fs::symlink(&pr.inst().dir, &link).map_err(|err| Error::wrap(Code::Io, err, format!("cannot link {}", link.display())))?;
         if pr.w.listed {
             let root = pr.p.state("bazel");
-            let module = rack_project::generate_root_module(&pr.w, &pr.inst().manifest, "../sdk", &|m| member_path(&m.folder, "").trim_end_matches('/').split('/').filter(|n| !n.is_empty()).fold("../..".to_string(), |at, n| at + "/" + n));
+            let module = rack_project::generate_root_module(&pr.w, &pr.inst().manifest, "../toolchain", &|m| member_path(&m.folder, "").trim_end_matches('/').split('/').filter(|n| !n.is_empty()).fold("../..".to_string(), |at, n| at + "/" + n));
             fs::create_dir_all(&root).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", root.display())))?;
             for (name, data) in [(rack_project::MODULE_FILE, &module[..]), (rack_project::BUILD_FILE, b"")] {
                 rack_project::write_file_atomic(&root.join(name), data, 0o644)?;
@@ -263,7 +263,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         let step = e.progress.begin("proof results");
         fetch_results(e, pr)?;
         step.done(if crate::proofs::takes_results(&pr.inst().manifest) { "what the registry publishes with the cans".into() } else { takes_none(pr) });
-        Ok(FetchResult { sdk: pr.l.sdk_id.clone(), cans: refs(&pr.l.cans), prepared: true })
+        Ok(FetchResult { toolchain: pr.l.toolchain_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
 }
 
@@ -367,27 +367,27 @@ fn fetch_results(e: &Env, pr: &Prepared) -> Result<()> {
     crate::proofs::fetch_published(e, &pr.inst().manifest, &pr.inst().record.archive_sha256, cans)
 }
 
-/// What the step of the proof results comes to with an SDK that cannot take any.
+/// What the step of the proof results comes to with a toolchain that cannot take any.
 fn takes_none(pr: &Prepared) -> String {
-    format!("none: SDK {} takes none", pr.inst().id)
+    format!("none: toolchain {} takes none", pr.inst().id)
 }
 
 /// The user's kept proof results, for a run of this project that may take them.
 fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option<Reusing<'a>>> {
-    let (sdk, archive) = (&pr.inst().manifest, &pr.inst().record.archive_sha256);
+    let (toolchain, archive) = (&pr.inst().manifest, &pr.inst().record.archive_sha256);
     if !rack_project::reuse(true, purpose).takes {
-        return Reusing::start(e, sdk, archive, purpose);
+        return Reusing::start(e, toolchain, archive, purpose);
     }
     let step = e.progress.begin("proof results");
-    if !crate::proofs::takes_results(sdk) {
-        let reusing = Reusing::start(e, sdk, archive, purpose)?;
+    if !crate::proofs::takes_results(toolchain) {
+        let reusing = Reusing::start(e, toolchain, archive, purpose)?;
         step.done(takes_none(pr));
         return Ok(reusing);
     }
     if !pr.offline {
         fetch_results(e, pr)?;
     }
-    let reusing = Reusing::start(e, sdk, archive, purpose)?;
+    let reusing = Reusing::start(e, toolchain, archive, purpose)?;
     step.done(format!("{} at hand", count_of(reusing.as_ref().map_or(0, Reusing::at_hand), "result")));
     Ok(reusing)
 }
@@ -451,7 +451,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
             }
         }
         step.done(rack_project::STATE_DIR.to_string() + "/out");
-        Ok(BuildResult { workspace: pr.w.listed, built, sdk: pr.l.sdk_id.clone(), proofs_checked: true, results })
+        Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, results })
     })();
     let _ = rack_project::remove_tree(&parent);
     result
@@ -494,18 +494,18 @@ pub struct CheckResult {
     pub checked: Vec<(String, String)>,
     /// The name that the functions checked start with, or all of them.
     pub only: Option<String>,
-    pub sdk: String,
+    pub toolchain: String,
 }
 
 /// Checks the project's crate and its tests quickly (rack check): their syntax, types and contracts
 /// and every function's goals, or those of the functions whose names start with `only`, and of
 /// what they use. It is no build: it links no proof, takes the contracts of the project's cans as
 /// they are, runs no test and gives no verdict. It uses the frozen inputs as a build does, but
-/// checks only those files of the SDK that it reads.
+/// checks only those files of the toolchain that it reads.
 /// Members are checked one after another, dependencies first, and the first that fails ends it.
 pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<CheckResult> {
     let picked = |o: &Open| if only.is_some() { o.picked_one(pick, "a check of some functions").map(|n| vec![n]) } else { o.picked(pick) };
-    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.hold_sdk(id))?;
+    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.hold_toolchain(id))?;
     let result = check_prepared(e, &pr, only);
     pr.close()?;
     result
@@ -517,7 +517,7 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
     let inventory = inst.inventory()?;
     // Whole before Bazel reads it, and once for a check.
     let whole = std::cell::OnceCell::new();
-    let check_sdk = || {
+    let check_toolchain = || {
         if whole.get().is_none() {
             inst.verify()?;
             let _ = whole.set(());
@@ -528,18 +528,18 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
     let step = e.progress.begin("check");
     for name in &pr.picked {
         let st = Staged { targets: vec![name.clone()], ..frozen_staged(e, pr) };
-        check_one(e, pr, &*s, &st, &inventory, &check_sdk, only)?;
+        check_one(e, pr, &*s, &st, &inventory, &check_toolchain, only)?;
         checked.push((name.clone(), st.label(name, name)));
     }
     step.done("no open goals");
-    Ok(CheckResult { workspace: pr.w.listed, checked, only: only.map(str::to_string), sdk: pr.l.sdk_id.clone() })
+    Ok(CheckResult { workspace: pr.w.listed, checked, only: only.map(str::to_string), toolchain: pr.l.toolchain_id.clone() })
 }
 
 /// Checks the one target of `st`.
-fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, inventory: &rack_sdk::Inventory, check_sdk: &dyn Fn() -> Result<()>, only: Option<&str>) -> Result<()> {
+fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, inventory: &rack_toolchain::Inventory, check_toolchain: &dyn Fn() -> Result<()>, only: Option<&str>) -> Result<()> {
     let name = &st.targets[0];
     let say = |line: &str| e.progress.note(line);
-    let q = Quick::new(st, inventory, check_sdk, &e.manager.dirs.prepared(), &pr.inst().record.archive_sha256, &pr.lock_bytes, &say)?;
+    let q = Quick::new(st, inventory, check_toolchain, &e.manager.dirs.prepared(), &pr.inst().record.archive_sha256, &pr.lock_bytes, &say)?;
     let start = || reusing(e, pr, Purpose::Check);
     let q = q.with_results(&start);
     let _held = q.prepare(e.cancel, s, &e.manager.dirs.prepared(), rack_project::Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
@@ -570,7 +570,7 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
 
 /// Checks every proof of the graph, the root and its tests again from scratch (rack verify): a
 /// fresh, private Bazel output base, no proof result kept or imported for reuse, and none but the
-/// SDK's own for its standard library and logic, which its proof report states. It writes the trust report.
+/// toolchain's own for its standard library and logic, which its proof report states. It writes the trust report.
 pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyResult> {
     with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
@@ -594,21 +594,21 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
             report.display()
         ));
-        Ok(VerifyResult { workspace: pr.w.listed, verified: pr.picked.clone(), sdk: pr.l.sdk_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, trust_report_path: report })
+        Ok(VerifyResult { workspace: pr.w.listed, verified: pr.picked.clone(), toolchain: pr.l.toolchain_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, trust_report_path: report })
     })
 }
 
 /// What was checked and what it trusts. It holds no time or path, so the same inputs give the
 /// same report.
 fn trust_report(pr: &Prepared) -> String {
-    let (l, sdk) = (&pr.l, &pr.inst().manifest);
+    let (l, toolchain) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
     let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
     let label = |name: &str, target: &str| if pr.w.listed { rack_project::member_target(name, target) } else { rack_project::root_target(target) };
     b.push_str(&format!("# Trust report: {}\n\n", pr.picked.iter().map(|n| of(n)).collect::<Vec<_>>().join(", ")));
     let built: Vec<String> = pr.picked.iter().map(|n| format!("`{}` and `{}`", label(n, n), label(n, &rack_project::test_target(n)))).collect();
     b.push_str(&format!(
-        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the SDK's compiler and AnTT. No proof result was taken, kept from an earlier build or imported, but the SDK's own recorded results for its standard library and logic.\n\n",
+        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the toolchain's compiler and AnTT. No proof result was taken, kept from an earlier build or imported, but the toolchain's own recorded results for its standard library and logic.\n\n",
         built.join(", "),
         if pr.w.listed { "these members, of those they depend on" } else { "the project" }
     ));
@@ -620,12 +620,12 @@ fn trust_report(pr: &Prepared) -> String {
         l.registry_id
     ));
     b.push_str(&format!(
-        "- SDK {}: archive `{}`, compiler `{}`, Bazel {}, upstream `{}` at `{}`\n",
-        l.sdk_id, l.sdk_archive_sha256, sdk.compiler_sha256, l.bazel_version, sdk.source_repo, sdk.source_commit
+        "- toolchain {}: archive `{}`, compiler `{}`, Bazel {}, upstream `{}` at `{}`\n",
+        l.toolchain_id, l.toolchain_archive_sha256, toolchain.compiler_sha256, l.bazel_version, toolchain.source_repo, toolchain.source_commit
     ));
     b.push_str(&format!(
-        "- SDK proof report: `{}` in the SDK (sha256 `{}`): what the SDK's checked results mean and what they trust\n",
-        sdk.proof_report, sdk.proof_report_sha256
+        "- toolchain proof report: `{}` in the toolchain (sha256 `{}`): what the toolchain's checked results mean and what they trust\n",
+        toolchain.proof_report, toolchain.proof_report_sha256
     ));
     if pr.w.listed {
         b.push_str("\n## Members\n\n");
@@ -639,11 +639,11 @@ fn trust_report(pr: &Prepared) -> String {
     }
     let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
     for can in &l.cans {
-        let report = record_of(snapshot, &can.name, &can.version).and_then(|r| r.proof_report_sha256_by_sdk.get(&l.sdk_id).cloned()).unwrap_or_default();
-        b.push_str(&format!("- {}@{}: archive `{}`; publication proof report for SDK {}: `{report}`\n", can.name, can.version, can.archive_sha256, l.sdk_id));
+        let report = record_of(snapshot, &can.name, &can.version).and_then(|r| r.proof_report_sha256_by_toolchain.get(&l.toolchain_id).cloned()).unwrap_or_default();
+        b.push_str(&format!("- {}@{}: archive `{}`; publication proof report for toolchain {}: `{report}`\n", can.name, can.version, can.archive_sha256, l.toolchain_id));
     }
     b.push_str("\n## Assumptions\n\n");
-    b.push_str("A proof here holds under the trust assumptions the SDK's proof report states: the compiler, AnTT and their logic, the x86-64 and Linux models, and the axioms the standard library declares. Rattle is experimental research software, from a research preview that its maintainers caution against using in production or with untrusted code. This report is not a production-safety guarantee, and rack has not audited Rattle.\n");
+    b.push_str("A proof here holds under the trust assumptions the toolchain's proof report states: the compiler, AnTT and their logic, the x86-64 and Linux models, and the axioms the standard library declares. Rattle is experimental research software, from a research preview that its maintainers caution against using in production or with untrusted code. This report is not a production-safety guarantee, and rack has not audited Rattle.\n");
     b
 }
 
@@ -658,7 +658,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         }
         Ok(vec![name])
     };
-    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.use_sdk(id))?;
+    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.use_toolchain(id))?;
     let ran = (|| {
         let (pr, name) = (&pr, &pr.picked[0]);
         let built = build_prepared(e, pr)?;
@@ -704,7 +704,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
 /// rack deps's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsResult {
-    pub sdk: String,
+    pub toolchain: String,
     /// A workspace's members, dependencies first; none for a project alone.
     pub members: Vec<DepsMember>,
     pub cans: Vec<DepsEntry>,
@@ -735,7 +735,7 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
     let o = e.open(dir)?;
     let result = (|| {
         let lock = rack_project::read_lock(&o.p.dir)?;
-        o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_sdk(o.w.sdk()))?;
+        o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
         let (l, _) = lock.expect("a fresh project has a lock");
         let direct = |name: &String| o.w.members.iter().any(|m| m.manifest.dependencies.contains_key(name));
         let cans = l
@@ -751,16 +751,16 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
             .collect();
         let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone() };
         let members = if o.w.listed { o.w.ordered().map(member).collect() } else { vec![] };
-        Ok(DepsResult { sdk: l.sdk_id, members, cans })
+        Ok(DepsResult { toolchain: l.toolchain_id, members, cans })
     })();
     o.p.close()?;
     result
 }
 
-/// Removes the cached archives that no operation holds and no installed SDK came from, and what
-/// quick checks prepared of each SDK that none is using, and the proof results kept for SDKs that
+/// Removes the cached archives that no operation holds and no installed toolchain came from, and what
+/// quick checks prepared of each toolchain that none is using, and the proof results kept for toolchains that
 /// are not installed (rack cache prune). A later offline build
-/// may need rack fetch again, and the next check prepares its SDK again.
+/// may need rack fetch again, and the next check prepares its toolchain again.
 pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let kept: std::collections::BTreeSet<String> = e.manager.installed_archives()?.into_iter().collect();
     let cas = e.manager.cache();

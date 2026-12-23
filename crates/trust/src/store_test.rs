@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{Archive, Envelope, CanRecord, Payload, SdkRecord, Time, SDK_TARGET};
+use rack_schema::{Archive, Envelope, CanRecord, Payload, ToolchainRecord, Time, TOOLCHAIN_TARGET};
 
 use super::*;
 
@@ -37,18 +37,18 @@ fn key_id(k: &SigningKey) -> String {
     sha256_hex(k.verifying_key().as_bytes())
 }
 
-fn sdk(id: &str) -> SdkRecord {
-    SdkRecord {
+fn toolchain(id: &str) -> ToolchainRecord {
+    ToolchainRecord {
         id: id.into(),
-        sdk_module_version: id.into(),
-        target: SDK_TARGET.into(),
+        toolchain_module_version: id.into(),
+        target: TOOLCHAIN_TARGET.into(),
         source_repo: "https://github.com/rattlerack/rattle".into(),
         source_commit: COMMIT_A.into(),
         patch_set_sha256: DIGEST_A.into(),
         deps_lock_sha256: DIGEST_A.into(),
         bazel_version: "9.3.1".into(),
         compiler_sha256: DIGEST_B.into(),
-        archive: Archive { url: format!("https://registry.rattlerack.test/releases/rattlerack-sdk/release/0.1.0/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 1000 },
+        archive: Archive { url: format!("https://registry.rattlerack.test/releases/rattle-toolchain/release/0.1.0/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 1000 },
         status: rack_schema::Status::Active,
         created_at: ISSUED,
         proof_report_sha256: DIGEST_B.into(),
@@ -70,9 +70,9 @@ fn release(name: &str, version: &str) -> CanRecord {
         source_commit: COMMIT_A.into(),
         source_path: format!("cans/{name}"),
         reviewed: true,
-        supported_sdks: vec!["0.1.0".into()],
-        proof_report_sha256_by_sdk: [("0.1.0".to_string(), DIGEST_B.to_string())].into(),
-        proof_report_url_by_sdk: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json".to_string())].into(),
+        supported_toolchains: vec!["0.1.0".into()],
+        proof_report_sha256_by_toolchain: [("0.1.0".to_string(), DIGEST_B.to_string())].into(),
+        proof_report_url_by_toolchain: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json".to_string())].into(),
         state: rack_schema::Status::Active,
         reason: None,
         published_at: ISSUED,
@@ -86,12 +86,12 @@ struct Draft {
     seq: i64,
     issued: Time,
     previous: Option<String>,
-    sdks: Vec<SdkRecord>,
+    toolchains: Vec<ToolchainRecord>,
     cans: Vec<CanRecord>,
 }
 
 fn first_catalog() -> Draft {
-    Draft { registry: REGISTRY_ID.into(), seq: 1, issued: ISSUED, previous: None, sdks: vec![sdk("0.1.0")], cans: vec![release("hexbite", "1.0.0")] }
+    Draft { registry: REGISTRY_ID.into(), seq: 1, issued: ISSUED, previous: None, toolchains: vec![toolchain("0.1.0")], cans: vec![release("hexbite", "1.0.0")] }
 }
 
 impl Draft {
@@ -106,7 +106,7 @@ impl Draft {
             registry_id: self.registry.clone(),
             sequence: self.seq,
             issued_at: self.issued,
-            sdks: self.sdks.clone(),
+            toolchains: self.toolchains.clone(),
             cans: self.cans.clone(),
             owners,
             previous_payload_sha256: self.previous.clone(),
@@ -275,11 +275,11 @@ fn t02_refusals() {
     mutated.archive.sha256 = DIGEST_B.into();
     n.cans = vec![mutated];
     refused("release archive changed", &s, &n.envelope(), NOW, Code::Integrity, 4, Some(Reason::CanMutated));
-    let mut sdk_changed = first.next();
-    let mut changed = sdk("0.1.0");
+    let mut toolchain_changed = first.next();
+    let mut changed = toolchain("0.1.0");
     changed.compiler_sha256 = DIGEST_A.into();
-    sdk_changed.sdks = vec![changed];
-    refused("SDK compiler changed", &s, &sdk_changed.envelope(), NOW, Code::Integrity, 4, Some(Reason::SdkMutated));
+    toolchain_changed.toolchains = vec![changed];
+    refused("toolchain compiler changed", &s, &toolchain_changed.envelope(), NOW, Code::Integrity, 4, Some(Reason::ToolchainMutated));
     let mut dropped = first.next();
     dropped.cans = vec![];
     refused("release removed", &s, &dropped.envelope(), NOW, Code::Integrity, 4, Some(Reason::CanRemoved));
@@ -313,16 +313,16 @@ fn t02_refusals() {
     refused("damaged trust state", &s, &first.next().envelope(), NOW, Code::Io, 7, None);
 }
 
-// T02: yanked and revoked SDKs and releases, by the use policy.
+// T02: yanked and revoked toolchains and releases, by the use policy.
 #[test]
 fn t02_yanked_and_revoked_records() {
     let mut c = first_catalog();
-    let mut yanked_sdk = sdk("0.2.0");
-    yanked_sdk.status = rack_schema::Status::Yanked;
-    yanked_sdk.notes = "miscompiles shifts".into();
-    let mut revoked_sdk = sdk("0.3.0");
-    revoked_sdk.status = rack_schema::Status::Revoked;
-    c.sdks.extend([yanked_sdk, revoked_sdk]);
+    let mut yanked_toolchain = toolchain("0.2.0");
+    yanked_toolchain.status = rack_schema::Status::Yanked;
+    yanked_toolchain.notes = "miscompiles shifts".into();
+    let mut revoked_toolchain = toolchain("0.3.0");
+    revoked_toolchain.status = rack_schema::Status::Revoked;
+    c.toolchains.extend([yanked_toolchain, revoked_toolchain]);
     let mut yanked = release("buzztail", "1.0.0");
     yanked.state = rack_schema::Status::Yanked;
     yanked.reason = Some("wrong polynomial".into());
@@ -346,11 +346,11 @@ fn t02_yanked_and_revoked_records() {
     check("yanked release, locked while yanked", cat.use_can("buzztail", "1.0.0", Use::Locked(Status::Yanked)), Some(Code::Yanked), 5, false);
     check("revoked release, locked", cat.use_can("tincan", "1.0.0", Use::Locked(Status::Active)), Some(Code::Revoked), 4, false);
     check("unknown release", cat.use_can("none", "1.0.0", Use::Fresh), Some(Code::Resolution), 5, false);
-    check("active SDK", cat.use_sdk("0.1.0", Use::Fresh), None, 0, false);
-    check("yanked SDK, new install", cat.use_sdk("0.2.0", Use::Fresh), Some(Code::Yanked), 5, false);
-    check("yanked SDK, locked while active", cat.use_sdk("0.2.0", Use::Locked(Status::Active)), None, 0, true);
-    check("revoked SDK", cat.use_sdk("0.3.0", Use::Locked(Status::Active)), Some(Code::Revoked), 4, false);
-    check("unknown SDK", cat.use_sdk("9.9.9", Use::Fresh), Some(Code::SdkMissing), 3, false);
+    check("active toolchain", cat.use_toolchain("0.1.0", Use::Fresh), None, 0, false);
+    check("yanked toolchain, new install", cat.use_toolchain("0.2.0", Use::Fresh), Some(Code::Yanked), 5, false);
+    check("yanked toolchain, locked while active", cat.use_toolchain("0.2.0", Use::Locked(Status::Active)), None, 0, true);
+    check("revoked toolchain", cat.use_toolchain("0.3.0", Use::Locked(Status::Active)), Some(Code::Revoked), 4, false);
+    check("unknown toolchain", cat.use_toolchain("9.9.9", Use::Fresh), Some(Code::ToolchainMissing), 3, false);
 }
 
 #[test]
@@ -365,8 +365,8 @@ fn current_refuses_a_missing_catalog() {
 fn an_old_catalog_is_used_and_said_to_be_old() {
     const DAY: i64 = 24 * 60 * 60;
     let mut c = first_catalog();
-    c.sdks[0].status = rack_schema::Status::Revoked;
-    let revoked = c.sdks[0].id.clone();
+    c.toolchains[0].status = rack_schema::Status::Revoked;
+    let revoked = c.toolchains[0].id.clone();
     for (after, days) in [(0, None), (90 * DAY, None), (90 * DAY + 1, Some(90)), (365 * DAY, Some(365)), (20 * 365 * DAY, Some(7300))] {
         let now = ISSUED.add(after);
         let s = new_store();
@@ -377,7 +377,7 @@ fn an_old_catalog_is_used_and_said_to_be_old() {
         if let (Some(w), Some(days)) = (&warning, days) {
             assert!(w.contains(&format!("catalog 1 is {days} days old")) && w.contains(&rack_schema::format_time(ISSUED)), "{w}");
         }
-        assert_eq!(cat.use_sdk(&revoked, Use::Fresh).unwrap_err().code, Code::Revoked);
+        assert_eq!(cat.use_toolchain(&revoked, Use::Fresh).unwrap_err().code, Code::Revoked);
         // An older catalog than the one trusted is refused at any age.
         accept(&s, &c.next().envelope(), now);
         refused("a rollback", &s, &c.envelope(), now, Code::Integrity, 4, Some(Reason::Rollback));

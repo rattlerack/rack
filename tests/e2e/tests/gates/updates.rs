@@ -1,37 +1,37 @@
-//! rack's own life on a fresh host, over HTTPS with a synthetic SDK: it sets itself up, a command
+//! rack's own life on a fresh host, over HTTPS with a synthetic toolchain: it sets itself up, a command
 //! starts the background check, a later one in a terminal tells the newer release, rack replaces
 //! itself by it, and it removes itself.
 
 use std::time::{Duration, Instant};
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Outcome, ReleaseLine, SyntheticSdk, digest, stand_in};
+use rack_registrytest::{Catalog, Outcome, ReleaseLine, SyntheticToolchain, digest, stand_in};
 
 pub fn rack_updates_itself_over_https() -> Outcome {
     let rack = rack_under_test()?;
     let origin = public_origin()?;
-    let (version, sdk) = (rack_version(), SyntheticSdk::new(&shipped_sdk()));
+    let (version, toolchain) = (rack_version(), SyntheticToolchain::new(&shipped_toolchain()));
     let issued = a_minute_ago();
-    let record = publish_sdk(&origin, &sdk.manifest, &sdk.archive(), issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record], cans: vec![] });
+    let record = publish_toolchain(&origin, &toolchain.manifest, &toolchain.archive(), issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![record], cans: vec![] });
     let line = ReleaseLine::new();
     line.publish(&origin, "999.0.0", stand_in("999.0.0"));
     let site = Site::new("e2e-updates", &origin);
     let a = site.place("a");
     let state = a.home.join("cache/rattlerack/self-update.json");
 
-    // This registry lists a synthetic SDK under the version rack ships with: setup refuses it, and takes it named.
+    // This registry lists a synthetic toolchain under the version rack ships with: setup refuses it, and takes it named.
     let refused = a.rack(&rack, 4, &["setup"]);
     assert!(refused["code"] == "INTEGRITY" && text(&refused["message"]).contains("than the one this rack ships with"), "{refused}");
-    let done = a.rack(&rack, 0, &["setup", "--sdk", &shipped_sdk()]);
+    let done = a.rack(&rack, 0, &["setup", "--toolchain", &shipped_toolchain()]);
     let installed = a.home.join("data/rattlerack/bin/rack");
-    assert!(done["program"] == installed.to_str().unwrap() && done["sdk"] == shipped_sdk().as_str(), "setup: {done}");
+    assert!(done["program"] == installed.to_str().unwrap() && done["toolchain"] == shipped_toolchain().as_str(), "setup: {done}");
     assert_eq!(file_sha256(&installed), file_sha256(&rack), "setup installed another executable");
     let shell = std::process::Command::new("/bin/sh").args(["-c", ". \"$HOME/.profile\"; command -v rack"]).env_clear().env("HOME", &a.home).env("PATH", "/usr/bin:/bin").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&shell.stdout).trim(), installed.to_str().unwrap());
 
     // The daily check: the command returns with it marked started, and the check ends on its own.
-    let list = ["sdk", "list"];
+    let list = ["toolchain", "list"];
     assert_eq!(a.command(&installed, &a.home, &list).output().unwrap().status.code(), Some(0));
     assert!(!state.exists(), "a check started though it is turned off");
     let command = |program: &std::path::Path, args: &[&str]| {
@@ -49,7 +49,7 @@ pub fn rack_updates_itself_over_https() -> Outcome {
     }
 
     // In a terminal, the next command tells it.
-    let typed = format!("{} sdk list", installed.display());
+    let typed = format!("{} toolchain list", installed.display());
     let told = command(std::path::Path::new("/usr/bin/script"), &["-qec", &typed, "/dev/null"]).output().unwrap();
     let told = String::from_utf8_lossy(&told.stdout).into_owned();
     assert!(told.contains(&format!("rack 999.0.0 is available (this is {version}): run `rack self update` to update")), "{told}");

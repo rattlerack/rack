@@ -1,2 +1,2 @@
-error: sdk use needs ID
-hint: usage: rack sdk use ID
+error: toolchain use needs ID
+hint: usage: rack toolchain use ID

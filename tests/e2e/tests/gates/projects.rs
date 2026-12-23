@@ -1,4 +1,4 @@
-//! The T03 to T06 gates on the real SDK, through the CLI: projects made from the templates,
+//! The T03 to T06 gates on the real toolchain, through the CLI: projects made from the templates,
 //! resolved and locked through Bazel against the signed fixture catalog, built, tested, verified
 //! and run frozen from their lock, online and offline, and from a fresh path. Each rack command
 //! runs as the only process of a delegated scope of its own, as the sandbox requires.
@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Library, Origin, Outcome, REGISTRY_ID, SyntheticSdk, digest, fixtures, publish, record};
-use rack_schema::{Lock, SdkRecord, Status};
+use rack_registrytest::{Catalog, Library, Origin, Outcome, REGISTRY_ID, SyntheticToolchain, digest, fixtures, publish, record};
+use rack_schema::{Lock, ToolchainRecord, Status};
 use serde_json::Value;
 
 const DIAMOND_PROGRAM: &str = "//! Exits with the level of the base that the graph selected.
@@ -36,29 +36,29 @@ struct Gate {
     /// Its work folder.
     work: PathBuf,
     catalog: Catalog,
-    sdk: SdkRecord,
+    toolchain: ToolchainRecord,
 }
 
 pub fn t03_to_t06_projects() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    // An SDK the catalog lists and no place installs.
-    let other = SyntheticSdk::new("0.9.0");
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    // A toolchain the catalog lists and no place installs.
+    let other = SyntheticToolchain::new("0.9.0");
     let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let mut libraries = fixtures(&manifest.id, "0.9.0");
     libraries.extend(many_libraries(&manifest.id));
     let cans = publish(Some(&origin), &libraries, issued).unwrap();
-    let catalog = Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk.clone(), other], cans };
+    let catalog = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone(), other], cans };
     deploy(&origin, &catalog);
     let site = Site::new("e2e-projects", &origin);
     let a = site.place("a");
-    a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let work = a.work();
-    let mut gate = Gate { rack, origin, site, a, work, catalog, sdk };
+    let mut gate = Gate { rack, origin, site, a, work, catalog, toolchain };
     t03(&gate);
     the_manifest(&gate);
     let lock = t04(&gate);
@@ -88,9 +88,9 @@ fn read(p: &Path) -> Vec<u8> {
 fn t03(g: &Gate) {
     let demo = g.work.join("demo");
     let made = g.cli(&g.work, 0, &["init", "demo", "--kind", "bin"]);
-    assert!(made["path"] == demo.to_str().unwrap() && made["name"] == "demo" && made["sdk"] == g.sdk.id.as_str(), "init bin: {made}");
+    assert!(made["path"] == demo.to_str().unwrap() && made["name"] == "demo" && made["toolchain"] == g.toolchain.id.as_str(), "init bin: {made}");
     g.cli(&g.work, 0, &["init", "example", "--kind", "lib"]);
-    // The same name, kind and SDK give the same files anywhere.
+    // The same name, kind and toolchain give the same files anywhere.
     let elsewhere = g.a.home.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
     g.cli(&elsewhere, 0, &["init", "demo", "--kind", "bin"]);
@@ -100,7 +100,7 @@ fn t03(g: &Gate) {
         (2, "INVALID_ARGUMENT", &["init", "rattle", "--kind", "lib"]),
         (2, "INVALID_ARGUMENT", &["init", "demo", "--kind", "bin"]),
         (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "tool"]),
-        (3, "SDK_MISSING", &["init", "other", "--kind", "bin", "--sdk", "0.9.0"]),
+        (3, "TOOLCHAIN_MISSING", &["init", "other", "--kind", "bin", "--toolchain", "0.9.0"]),
     ] {
         g.refused(&g.work, exit, code, args);
     }
@@ -108,9 +108,9 @@ fn t03(g: &Gate) {
     let manifest_file = demo.join("rack.toml");
     let good = read(&manifest_file);
     for bad in [
-        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\nregistry = \"https://elsewhere.test\"\n",
-        "schema = 1\nname = \"demo\"\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n",
-        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n\n[dependencies]\nhex_ = \"1.0.0\"\n",
+        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain = \"0.1.0\"\nregistry = \"https://elsewhere.test\"\n",
+        "schema = 1\nname = \"demo\"\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain = \"0.1.0\"\n",
+        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain = \"0.1.0\"\n\n[dependencies]\nhex_ = \"1.0.0\"\n",
     ] {
         fs::write(&manifest_file, bad).unwrap();
         g.refused(&demo, 2, "INVALID_MANIFEST", &["lock"]);
@@ -139,8 +139,8 @@ fn t03(g: &Gate) {
 }
 
 /// The forty libraries of section 11's synthetic catalog that depend on nothing, one release each.
-fn many_libraries(sdk: &str) -> Vec<Library> {
-    let many: Vec<Library> = scale_libraries(sdk).into_iter().filter(|l| l.deps.is_empty() && l.version == "1.0.4").skip(1).take(40).collect();
+fn many_libraries(toolchain: &str) -> Vec<Library> {
+    let many: Vec<Library> = scale_libraries(toolchain).into_iter().filter(|l| l.deps.is_empty() && l.version == "1.0.4").skip(1).take(40).collect();
     assert_eq!(many.len(), 40);
     many
 }
@@ -153,7 +153,7 @@ fn the_manifest(g: &Gate) {
     let fresh = g.work.join("fresh");
     let manifest_file = fresh.join("rack.toml");
     let mut mine = String::from_utf8(read(&manifest_file)).unwrap().replace("[dependencies]\n", "[dependencies] # many\n");
-    for l in many_libraries(&g.sdk.id) {
+    for l in many_libraries(&g.toolchain.id) {
         mine.push_str(&format!("  {} = '{}'\n", l.name, l.version));
     }
     fs::write(&manifest_file, &mine).unwrap();
@@ -187,7 +187,7 @@ fn t04(g: &Gate) -> Vec<u8> {
     assert!(added["lockStale"] == true && added["minimum"] == "1.0.0", "add: {added}");
     g.cli(&app, 0, &["add", "right@1.0.0"]);
     for (exit, code, requested) in
-        [(5, "RESOLUTION", "base@1.3.0"), (5, "YANKED", "yanked@1.0.0"), (4, "REVOKED", "revoked@1.0.0"), (5, "RESOLUTION", "other_sdk@1.0.0")]
+        [(5, "RESOLUTION", "base@1.3.0"), (5, "YANKED", "yanked@1.0.0"), (4, "REVOKED", "revoked@1.0.0"), (5, "RESOLUTION", "other_toolchain@1.0.0")]
     {
         g.refused(&app, exit, code, &["add", requested]);
     }
@@ -196,7 +196,7 @@ fn t04(g: &Gate) -> Vec<u8> {
     assert_eq!(cans(&locked), ["base@1.1.0", "left@1.0.0", "right@1.0.0"]);
     let lock_file = app.join("rack.lock");
     let lock = read(&lock_file);
-    check_lock(&lock, &g.sdk, &g.catalog);
+    check_lock(&lock, &g.toolchain, &g.catalog);
     let deps = g.cli(&app, 0, &["deps"]);
     let labels: Vec<(&str, &str)> = deps["cans"].as_array().unwrap().iter().map(|p| (text(&p["name"]), text(&p["label"]))).collect();
     assert_eq!(labels, [("base", "transitive"), ("left", "direct"), ("right", "direct")]);
@@ -254,8 +254,8 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     let app = g.work.join("app");
     let fetched = g.cli(&app, 0, &["fetch"]);
     assert!(fetched["prepared"] == true && cans(&fetched).len() == 3, "fetch: {fetched}");
-    let link = fs::read_link(app.join(".rack/sdk")).unwrap();
-    assert!(link.starts_with(&g.a.home), ".rack/sdk points at {}", link.display());
+    let link = fs::read_link(app.join(".rack/toolchain")).unwrap();
+    assert!(link.starts_with(&g.a.home), ".rack/toolchain points at {}", link.display());
     let built = g.cli(&app, 0, &["build"]);
     let program = app.join(".rack/out/app");
     assert!(built["artifactPath"] == program.to_str().unwrap() && built["proofsChecked"] == true && built["target"] == "//:app", "build: {built}");
@@ -270,17 +270,17 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     g.cli(&app, 0, &["--offline", "build"]);
     assert_eq!(file_sha256(&program), program_sha256, "the offline build made another program");
     assert_eq!(g.cli(&app, 0, &["--offline", "test"])["passed"], true);
-    // Prune keeps the SDK's archive and drops the cans', which the offline build then misses; a
+    // Prune keeps the toolchain's archive and drops the cans', which the offline build then misses; a
     // fetch brings them back.
     let pruned = g.cli(&app, 0, &["cache", "prune"]);
-    assert!(pruned["removedBytes"].as_i64().unwrap() > 0 && pruned["retainedBytes"] == g.sdk.archive.size_bytes, "prune: {pruned}");
+    assert!(pruned["removedBytes"].as_i64().unwrap() > 0 && pruned["retainedBytes"] == g.toolchain.archive.size_bytes, "prune: {pruned}");
     g.refused(&app, 3, "CACHE_MISS", &["--offline", "build"]);
     g.origin.server.resume().unwrap();
     g.cli(&app, 0, &["fetch"]);
 
     // A fresh path: a new home, deeper, with only the project's committed files.
     let b = g.site.place("b/deeper/still");
-    b.rack(&g.rack, 0, &["sdk", "install", &g.sdk.id]);
+    b.rack(&g.rack, 0, &["toolchain", "install", &g.toolchain.id]);
     let copy = b.work().join("app");
     for f in ["rack.toml", "rack.lock", "MODULE.bazel", "BUILD.bazel", "src/main.rt", "proofs/Lib.antt", "specs/Lib.antt"] {
         let to = copy.join(f);
@@ -329,17 +329,17 @@ fn t06(g: &Gate, lock: &[u8]) {
 
 /// Checks rack.lock against section 7.5: exactly its fields, in canonical form, pinned to the
 /// signed records, with nothing of the machine.
-fn check_lock(data: &[u8], sdk: &SdkRecord, catalog: &Catalog) {
+fn check_lock(data: &[u8], toolchain: &ToolchainRecord, catalog: &Catalog) {
     let l = Lock::parse(data).unwrap_or_else(|e| panic!("rack.lock: {e}"));
     assert_eq!(rack_schema::canonical(&l.value()).unwrap(), data, "rack.lock is not in canonical form");
     assert!(
         l.registry_id == REGISTRY_ID
             && l.catalog_sequence == 1
             && l.catalog_payload_sha256 == digest(&catalog.payload())
-            && l.sdk_id == sdk.id
-            && l.sdk_archive_sha256 == sdk.archive.sha256
-            && l.bazel_version == sdk.bazel_version,
-        "rack.lock's catalog or SDK fields: {l:?}"
+            && l.toolchain_id == toolchain.id
+            && l.toolchain_archive_sha256 == toolchain.archive.sha256
+            && l.bazel_version == toolchain.bazel_version,
+        "rack.lock's catalog or toolchain fields: {l:?}"
     );
     for p in &l.cans {
         let signed = catalog.cans.iter().find(|r| r.name == p.name && r.version == p.version);

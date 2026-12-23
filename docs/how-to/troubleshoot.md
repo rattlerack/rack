@@ -8,7 +8,7 @@ Every failure names its error code, says what is wrong and, where it can, what t
 the code is `error.code` and the details are in `error.details`. Find the code below. The full list of
 codes and exit statuses is in [the command reference](../reference/cli.md#exit-statuses-and-error-codes).
 
-Start with `rack doctor`: it checks the host, rack itself, its catalog and the default SDK, and names
+Start with `rack doctor`: it checks the host, rack itself, its catalog and the default toolchain, and names
 each check that fails.
 
 ## UNSUPPORTED_HOST (exit 3)
@@ -25,17 +25,17 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
   namespaces. On Ubuntu, AppArmor can restrict them (`sysctl kernel.apparmor_restrict_unprivileged_userns`);
   bubblewrap needs them allowed. Allowing them is your host's security decision, not rack's.
 - **os, cpu, memory, disk**: rack supports Ubuntu 24.04 on x86-64 with AVX2, with 12 GiB of memory
-  for complete checked builds and 10 GiB of disk for rack: free, or already holding its SDKs and cache.
+  for complete checked builds and 10 GiB of disk for rack: free, or already holding its toolchains and cache.
   `doctor` reports what this host has. Its memory check fails below 11 GiB, since a machine with 12 GiB
   reports somewhat less.
 
 - **setup**: another `rack` comes before the installed one on `PATH`, or the installed one is gone. Remove
   the other, or run `rack setup` again.
 
-## SDK_MISSING (exit 3)
+## TOOLCHAIN_MISSING (exit 3)
 
-The project's SDK is not installed, or no default SDK is set for `rack init`. Install it with
-`rack sdk install ID` (the id is in `rack.toml`), or choose a default with `rack sdk default ID`.
+The project's toolchain is not installed, or no default toolchain is set for `rack init`. Install it with
+`rack toolchain install ID` (the id is in `rack.toml`), or choose a default with `rack toolchain default ID`.
 
 ## CACHE_MISS (exit 3)
 
@@ -43,7 +43,7 @@ An input is not in the cache, or the cache is full.
 
 - **offline**: an offline build needs every locked input cached. Go online and run `rack fetch`.
 - **"would pass its cap" or "bytes free"**: the cache holds 12 GiB of archives at most, and rack does
-  not fill the disk. Run `rack cache prune`, which removes archives that no installed SDK and no
+  not fill the disk. Run `rack cache prune`, which removes archives that no installed toolchain and no
   running operation needs, or free disk space. Pruned archives are fetched again when needed.
 
 ## NETWORK (exit 4)
@@ -57,16 +57,16 @@ Check the connection and try again; nothing partial was kept.
 
 What rack fetched or found cached is not what the registry published: a catalog that is not the
 registry's, one that rolls back or rewrites an earlier one, an archive with another
-SHA-256, an archive with a link or a path outside its folder, or an installed SDK whose files changed.
+SHA-256, an archive with a link or a path outside its folder, or an installed toolchain whose files changed.
 rack used none of it. Do not work around it: if it persists, report it to the registry's maintainers
-with the command's `--json` output. A damaged installed SDK is fixed by removing and installing it
+with the command's `--json` output. A damaged installed toolchain is fixed by removing and installing it
 again.
 
-**"another SDK ID than the one this rack ships with"**, from `rack setup`: each rack is built for one archive of
-its SDK, by its SHA-256, and the registry's catalog lists another archive under the same version. A
-published SDK never changes, so either the catalog or your rack is not genuine. rack itself is
-set up, and no SDK was fetched. [Install rack](install-rack.md) again. If the message stays, report it to the registry's
-maintainers, and wait for their answer before you install that SDK.
+**"another toolchain ID than the one this rack ships with"**, from `rack setup`: each rack is built for one archive of
+its toolchain, by its SHA-256, and the registry's catalog lists another archive under the same version. A
+published toolchain never changes, so either the catalog or your rack is not genuine. rack itself is
+set up, and no toolchain was fetched. [Install rack](install-rack.md) again. If the message stays, report it to the registry's
+maintainers, and wait for their answer before you install that toolchain.
 
 ## "catalog N is D days old"
 
@@ -82,13 +82,13 @@ The build passed. The disk is short, so rack kept fewer results, and proves thos
 
 ## REVOKED (exit 4), YANKED (exit 5)
 
-A revoked release or SDK is never used, whatever lock names it; `rack info NAME --version V` shows the
+A revoked release or toolchain is never used, whatever lock names it; `rack info NAME --version V` shows the
 reason. Move to another version: `rack update NAME@MINIMUM`. A yanked release is not selected by a new
 lock; a lock made while it was active still builds, with a warning.
 
 ## STALE_LOCK (exit 5)
 
-`rack.toml` (but for the project's own `version`), the generated Bazel files or the SDK no longer match `rack.lock`. Run `rack lock`, and
+`rack.toml` (but for the project's own `version`), the generated Bazel files or the toolchain no longer match `rack.lock`. Run `rack lock`, and
 review and commit the new lock. If you edited `MODULE.bazel` or `BUILD.bazel` by hand, `rack lock`
 refuses: undo the edit, or run `rack lock --regenerate`, which replaces only those two files and keeps
 your versions in `.rack/reports/`.
@@ -96,9 +96,9 @@ your versions in `.rack/reports/`.
 ## RESOLUTION (exit 5)
 
 The graph cannot be resolved: a can or version does not exist, a minimum version is yanked or
-not checked with your SDK, two cans need different major versions of a third, or the graph has a
+not checked with your toolchain, two cans need different major versions of a third, or the graph has a
 cycle or passes 256 cans. The message names the can. Change the minimum (`rack update`), or
-choose a version `rack info NAME` lists as active for your SDK.
+choose a version `rack info NAME` lists as active for your toolchain.
 
 ## BUILD_FAILED, PROOF_FAILED, TEST_FAILED (exit 6)
 
@@ -162,13 +162,13 @@ fails too.
 ## IO, LOCKED (exit 7)
 
 A file could not be read or written (check permissions and free space), or another rack command
-holds the project's or the SDK store's lock. Wait for it to finish; locks are released when their
+holds the project's or the toolchain store's lock. Wait for it to finish; locks are released when their
 command ends, even if it was killed.
 
 ## POLICY (exit 8)
 
 `rack can prepare` refused the library: the message names the rule. `name` means that the name is taken,
-by Rattle, the SDK, rack or another author, and the message says by which: give the library another.
+by Rattle, the toolchain, rack or another author, and the message says by which: give the library another.
 `uncommitted` means that a file of the can is not what the git commit has, or that the repository has no
 commit: commit the files it names, or restore them. See
 [Publish a rattle can](publish-a-can.md).

@@ -1,5 +1,5 @@
 //! rack doctor (specification section 8.2, F19): each host prerequisite of section 1.3, the
-//! trust state and the selected SDK.
+//! trust state and the selected toolchain.
 
 use rack_failure::Code;
 use rack_transport::Cancel;
@@ -36,7 +36,7 @@ pub struct HostInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     pub host: HostInfo,
-    pub sdk: Option<String>,
+    pub toolchain: Option<String>,
     pub checks: Vec<Check>,
 }
 
@@ -57,13 +57,13 @@ fn gib(n: u64) -> String {
 }
 
 impl Manager {
-    /// Checks each host prerequisite of section 1.3, the trust state and the selected SDK
+    /// Checks each host prerequisite of section 1.3, the trust state and the selected toolchain
     /// (section 8.2). It installs nothing and changes nothing but a sandbox's own cgroup, which
-    /// it removes. Before any SDK is installed, the SDK check is not applicable, which is not a
+    /// it removes. Before any toolchain is installed, the toolchain check is not applicable, which is not a
     /// failure.
     pub fn doctor(&self, cancel: &Cancel) -> Report {
         let h = &self.host;
-        let mut r = Report { host: HostInfo { os: h.os.clone(), arch: h.arch.clone() }, sdk: None, checks: Vec::new() };
+        let mut r = Report { host: HostInfo { os: h.os.clone(), arch: h.arch.clone() }, toolchain: None, checks: Vec::new() };
         let add = |r: &mut Report, name: &str, status: &str, message: String| r.checks.push(Check { name: name.into(), status: status.into(), message });
 
         // The operating system.
@@ -88,7 +88,7 @@ impl Manager {
             Ok(total) if total < MIN_MEMORY_BYTES => add(&mut r, "memory", FAIL, format!("this host has {} of memory; a checked build needs {HOST_MEMORY_GIB} GiB", gib(total))),
             Ok(total) => add(&mut r, "memory", PASS, gib(total)),
         }
-        // Disk. What rack needs is counted with what it already holds: an installed SDK and the
+        // Disk. What rack needs is counted with what it already holds: an installed toolchain and the
         // cache are part of the room asked for, not added to it.
         let data = &self.dirs.data;
         match ((h.free_bytes)(data), self.dirs.held_bytes()) {
@@ -158,25 +158,25 @@ impl Manager {
                 ),
             },
         }
-        // The selected SDK, and its tools.
-        match self.default_sdk() {
-            Err(e) => add(&mut r, "sdk", FAIL, e.to_string()),
+        // The selected toolchain, and its tools.
+        match self.default_toolchain() {
+            Err(e) => add(&mut r, "toolchain", FAIL, e.to_string()),
             Ok(None) => match self.has_records() {
-                Ok(true) => add(&mut r, "sdk", NOT_APPLICABLE, "no default SDK is selected: run `rack sdk default ID`".into()),
-                Ok(false) => add(&mut r, "sdk", NOT_APPLICABLE, "no SDK is installed".into()),
-                Err(e) => add(&mut r, "sdk", FAIL, e.to_string()),
+                Ok(true) => add(&mut r, "toolchain", NOT_APPLICABLE, "no default toolchain is selected: run `rack toolchain default ID`".into()),
+                Ok(false) => add(&mut r, "toolchain", NOT_APPLICABLE, "no toolchain is installed".into()),
+                Err(e) => add(&mut r, "toolchain", FAIL, e.to_string()),
             },
             Ok(Some(def)) => {
-                r.sdk = Some(def.clone());
-                match self.use_sdk(&def) {
-                    Err(e) => add(&mut r, "sdk", FAIL, e.to_string()),
+                r.toolchain = Some(def.clone());
+                match self.use_toolchain(&def) {
+                    Err(e) => add(&mut r, "toolchain", FAIL, e.to_string()),
                     Ok(inst) => {
                         let checked = smoke(cancel, &inst.dir, &inst.manifest);
                         let bazel = inst.manifest.bazel_version.clone();
                         let _ = inst.release();
                         match checked {
-                            Err(e) => add(&mut r, "sdk", FAIL, e.to_string()),
-                            Ok(()) => add(&mut r, "sdk", PASS, format!("SDK {def} verified; Bazel {bazel}, the compiler and AnTT run")),
+                            Err(e) => add(&mut r, "toolchain", FAIL, e.to_string()),
+                            Ok(()) => add(&mut r, "toolchain", PASS, format!("toolchain {def} verified; Bazel {bazel}, the compiler and AnTT run")),
                         }
                     }
                 }

@@ -49,7 +49,7 @@ pub fn read_manifest_file(dir: &Path) -> Result<(Manifest, Vec<u8>)> {
     Ok((m, data))
 }
 
-/// The rack.toml `data` edited to declare `m`, which differs from it in the SDK and the
+/// The rack.toml `data` edited to declare `m`, which differs from it in the toolchain and the
 /// dependencies alone; the rest of its text stays as its author wrote it.
 pub fn edit_manifest(data: &[u8], m: &Manifest) -> Result<Vec<u8>> {
     m.edit(data).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{MANIFEST_FILE} would be invalid")).with("file", MANIFEST_FILE))

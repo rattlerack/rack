@@ -31,8 +31,8 @@ fn write_project(dir: &Path, tree: &Tree, mode: u32, mtime: Time) {
 #[test]
 fn test_prepare_is_deterministic() {
     let home = Home::new("prepare");
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: "a".repeat(40), pushed: true };
     let mut results = Vec::new();
     let mut versions = Vec::new();
@@ -40,7 +40,7 @@ fn test_prepare_is_deterministic() {
         let dir = home.path().join("place").join(format!("{}", (b'a' + i as u8) as char)).join("hexbite");
         write_project(&dir, &tree, mode, mtime);
         let read = read_project(&dir).unwrap();
-        let res = prepare(&read, &sdk.manifest, Some(&source), &home.path().join(format!("out-{i}"))).unwrap();
+        let res = prepare(&read, &toolchain.manifest, Some(&source), &home.path().join(format!("out-{i}"))).unwrap();
         let (file, text) = res.version.clone().unwrap();
         assert_eq!(std::fs::read_to_string(file).unwrap(), text);
         versions.push(text);
@@ -56,15 +56,15 @@ fn test_prepare_is_deterministic() {
     let v = entry.version("1.0.0").unwrap();
     assert_eq!((&v.sha256, &v.repository, &v.folder, &v.commit), (&results[0].sha256, &source.repository, &source.folder, &source.commit));
     // Outside a GitHub repository there is nothing for the index to name.
-    let res = prepare(&tree, &sdk.manifest, None, &home.path().join("out-none")).unwrap();
+    let res = prepare(&tree, &toolchain.manifest, None, &home.path().join("out-none")).unwrap();
     assert!(res.version.is_none() && res.sha256 == results[0].sha256 && !home.path().join("out-none").join(VERSION_FILE).exists());
 }
 
 // The archive is the canonical one of section 8.4.
 #[test]
 fn test_pack_is_canonical() {
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]).set("src/codec/table.rt", b"// table\n");
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]).set("src/codec/table.rt", b"// table\n");
     let archive = pack("hexbite", "1.0.0", &tree).unwrap();
     let gz = flate2::read::GzDecoder::new(archive.as_slice());
     let header = gz.header().expect("a gzip header").clone();
@@ -105,9 +105,9 @@ fn test_pack_is_canonical() {
 // and reads back whole.
 #[test]
 fn test_pack_long_paths() {
-    let sdk = new_sdk("0.1.0");
+    let toolchain = new_toolchain("0.1.0");
     let long = format!("src/{}/{}.rt", "d".repeat(90), "f".repeat(100));
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]).set(&long, b"// long\n");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]).set(&long, b"// long\n");
     let archive = pack("hexbite", "1.0.0", &tree).unwrap();
     let mut tr = tar::Archive::new(flate2::read::GzDecoder::new(archive.as_slice()));
     let names: Vec<String> = tr.entries().unwrap().map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned()).collect();
@@ -117,15 +117,15 @@ fn test_pack_long_paths() {
 
 #[test]
 fn test_check_can_accepts_a_library() {
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[("buzztail", "1.0.0")])
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[("buzztail", "1.0.0")])
         .set("src/lib.rt", b"// extern is a word in a comment, \"extern\" in a string\n/* extern /* nested */ extern */\nlet s = r#\"extern\"#;\nlet c = 'e'; fn f<'a>() {}\n")
         .set(NOTICE_FILE, b"Notice\n")
         .set("lemmas/More.antt", b"-- lemmas\n");
     // The author's own layout and comments are theirs to keep.
     let manifest = [b"# Hex, both ways.\n", tree.get(rack_project::MANIFEST_FILE).unwrap(), b"\n# The end.\n"].concat();
     let tree = tree.set(rack_project::MANIFEST_FILE, &manifest);
-    let can = check_can(&tree, &sdk.manifest).unwrap();
+    let can = check_can(&tree, &toolchain.manifest).unwrap();
     assert!(can.manifest.name == "hexbite" && can.metadata.license == "Apache-2.0", "{can:?}");
 }
 
@@ -133,8 +133,8 @@ fn test_check_can_accepts_a_library() {
 // them apart: by its folder's name, by its rack.toml, and so by its digest.
 #[test]
 fn test_a_version_is_in_the_archive() {
-    let sdk = new_sdk("0.1.0");
-    let [a, b] = ["1.0.0", "1.0.1"].map(|v| lib_tree(&sdk.manifest, "hexbite", v, &[]));
+    let toolchain = new_toolchain("0.1.0");
+    let [a, b] = ["1.0.0", "1.0.1"].map(|v| lib_tree(&toolchain.manifest, "hexbite", v, &[]));
     assert_eq!(a.get(rack_project::MODULE_FILE), b.get(rack_project::MODULE_FILE));
     assert_ne!(a.get(rack_project::MANIFEST_FILE), b.get(rack_project::MANIFEST_FILE));
     assert_ne!(pack("hexbite", "1.0.0", &a).unwrap(), pack("hexbite", "1.0.1", &b).unwrap());
@@ -144,8 +144,8 @@ fn test_a_version_is_in_the_archive() {
 // T07: name, licence, arbitrary BUILD or hook, FFI or unproved rule, and the file rules).
 #[test]
 fn test_check_can_refuses() {
-    let sdk = new_sdk("0.1.0");
-    let good = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let good = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let build = good.get(rack_project::BUILD_FILE).unwrap().to_vec();
     let edited = |old: &str, new: &str| {
         let s = String::from_utf8(build.clone()).unwrap();
@@ -192,7 +192,7 @@ fn test_check_can_refuses() {
         ("a file no can has", good.set("notes.txt", b"mine\n"), RULE_FILES),
     ];
     for (name, tree, rule) in cases {
-        let res = check_can(&tree, &sdk.manifest);
+        let res = check_can(&tree, &toolchain.manifest);
         assert_eq!(res.as_ref().err().map(rule_of), Some(rule.to_string()), "{name}: {:?}", res.as_ref().err().map(|e| e.to_string()));
         want_rule(res.map(|_| ()), rule);
     }
@@ -202,20 +202,20 @@ fn test_check_can_refuses() {
         ("homepage", manifest(&|m| m.homepage = None)),
         ("license", manifest(&|m| m.license = None)),
     ] {
-        let err = check_can(&tree, &sdk.manifest).unwrap_err();
+        let err = check_can(&tree, &toolchain.manifest).unwrap_err();
         assert_eq!(rule_of(&err), RULE_MANIFEST, "{err}");
         assert!(err.to_string().contains(&format!("{field}: is required to publish")), "{err}");
     }
-    // Another SDK.
-    want_rule(check_can(&good, &new_sdk("0.2.0").manifest).map(|_| ()), RULE_SDK);
+    // Another toolchain.
+    want_rule(check_can(&good, &new_toolchain("0.2.0").manifest).map(|_| ()), RULE_TOOLCHAIN);
 }
 
 // A project folder's links, executables and devices are refused as it is read, before anything
 // is packed.
 #[test]
 fn test_read_project_refuses_links_and_executables() {
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let cases: [(&str, &dyn Fn(&Path)); 3] = [
         ("link", &|dir| std::os::unix::fs::symlink("lib.rt", dir.join("src/other.rt")).unwrap()),
         ("executable", &|dir| std::fs::set_permissions(dir.join("src/lib.rt"), std::fs::Permissions::from_mode(0o755)).unwrap()),
@@ -267,14 +267,14 @@ fn committed_can(home: &Home, at: &str, tree: &Tree) -> std::path::PathBuf {
 #[test]
 fn test_files_beside_the_can_are_left_out_and_named() {
     let home = Home::new("beside");
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let dir = home.path().join("hexbite");
     write_project(&dir, &tree, 0o644, T0);
     write_beside(&dir);
     let read = read_project(&dir).unwrap();
     assert_eq!(read, tree, "the can is not its own files alone");
-    check_can(&read, &sdk.manifest).unwrap();
+    check_can(&read, &toolchain.manifest).unwrap();
     assert_eq!(left_out(&dir).unwrap(), [".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
 }
 
@@ -282,8 +282,8 @@ fn test_files_beside_the_can_are_left_out_and_named() {
 // left out.
 #[test]
 fn test_read_project_refuses_a_root_name_in_another_case() {
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     for (path, name) in [("Readme.md", "Readme.md"), ("Specs/Lib.antt", "Specs"), ("license", "license")] {
         let home = Home::new("miscased");
         let dir = home.path().join("hexbite");
@@ -298,8 +298,8 @@ fn test_read_project_refuses_a_root_name_in_another_case() {
 // or this clone's settings hide is found and named, and what lies beside the can is not looked at.
 #[test]
 fn test_can_files_must_be_the_commits() {
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]).set("src/codec.rt", b"// codec\n");
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]).set("src/codec.rt", b"// codec\n");
     let changed = |dir: &Path| write_file(&dir.join("src/codec.rt"), b"// other\n");
     type Case<'a> = (&'a str, &'a dyn Fn(&Path), &'a [(&'a str, FileState)]);
     let cases: [Case; 12] = [
@@ -394,8 +394,8 @@ fn test_can_files_must_be_the_commits() {
 #[test]
 fn test_a_repository_that_cannot_be_compared_is_refused() {
     let home = Home::new("no-commit");
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let dir = home.path().join("hexbite");
     for f in &tree.files {
         write_file(&dir.join(&f.path), &f.data);
@@ -424,8 +424,8 @@ fn test_a_repository_that_cannot_be_compared_is_refused() {
 #[test]
 fn test_a_can_in_a_subfolder_is_left_out_of_the_outer_can() {
     let home = Home::new("nested");
-    let sdk = new_sdk("0.1.0");
-    let (outer, inner) = (lib_tree(&sdk.manifest, "script", "1.0.0", &[]), lib_tree(&sdk.manifest, "lexer", "1.0.0", &[]));
+    let toolchain = new_toolchain("0.1.0");
+    let (outer, inner) = (lib_tree(&toolchain.manifest, "script", "1.0.0", &[]), lib_tree(&toolchain.manifest, "lexer", "1.0.0", &[]));
     let dir = home.path().join("js");
     write_project(&dir, &outer, 0o644, T0);
     write_project(&dir.join("lexer"), &inner, 0o644, T0);
@@ -439,8 +439,8 @@ fn test_a_can_in_a_subfolder_is_left_out_of_the_outer_can() {
 #[test]
 fn test_a_notice_outside_the_can_is_named() {
     let home = Home::new("notice");
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let dir = committed_can(&home, "crates/wire", &tree);
     let root = std::fs::canonicalize(home.path().join("repo")).unwrap();
     assert_eq!(notice_outside(&dir, &tree).unwrap(), None, "no NOTICE anywhere");
@@ -457,8 +457,8 @@ fn test_a_notice_outside_the_can_is_named() {
 #[test]
 fn test_source_of_a_project() {
     let home = Home::new("source-of");
-    let sdk = new_sdk("0.1.0");
-    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let top = home.path().join("repo");
     let dir = top.join("cans/hexbite");
     for f in &tree.files {

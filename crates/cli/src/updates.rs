@@ -7,13 +7,13 @@ use std::process::{Command, Stdio};
 use rack_failure::{Code, Error, Result};
 use rack_release::{Installation, Setting, Version};
 use rack_schema::Time;
-use rack_sdk::Dirs;
+use rack_toolchain::Dirs;
 use rack_terminal::{Choice, Paint};
 
 use crate::json::J;
 use crate::line::{Global, Line};
 use crate::speak::{Answer, Session, Styles};
-use crate::{Context, Getenv, ShippedSdk, VERSION};
+use crate::{Context, Getenv, ShippedToolchain, VERSION};
 
 pub use rack_release::Source as ReleaseSource;
 
@@ -98,33 +98,33 @@ fn paths(files: &[PathBuf]) -> Vec<String> {
 }
 
 pub(crate) fn setup_command(s: &Session) -> Result<Answer> {
-    let sdk = match s.line.one("sdk") {
-        None => SetupSdk::Shipped(s.ctx.sdk),
-        Some("none") => SetupSdk::None,
+    let toolchain = match s.line.one("toolchain") {
+        None => SetupToolchain::Shipped(s.ctx.toolchain),
+        Some("none") => SetupToolchain::None,
         Some(id) => {
-            rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--sdk {id:?} is neither an SDK id nor none")))?;
-            SetupSdk::Named(id.into())
+            rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {id:?} is neither a toolchain id nor none")))?;
+            SetupToolchain::Named(id.into())
         }
     };
-    set_up(s, &sdk, !s.line.on("no-modify-path"))
+    set_up(s, &toolchain, !s.line.on("no-modify-path"))
 }
 
-/// The SDK rack setup installs.
-enum SetupSdk<'a> {
+/// The toolchain rack setup installs.
+enum SetupToolchain<'a> {
     /// The one this rack ships with, from its archive alone.
-    Shipped(ShippedSdk<'a>),
-    /// The one --sdk names, from the archive the catalog lists.
+    Shipped(ShippedToolchain<'a>),
+    /// The one --toolchain names, from the archive the catalog lists.
     Named(String),
     None,
 }
 
-fn set_up(s: &Session, sdk: &SetupSdk, modify_path: bool) -> Result<Answer> {
+fn set_up(s: &Session, toolchain: &SetupToolchain, modify_path: bool) -> Result<Answer> {
     let ctx = s.ctx;
     let rack = installation(ctx)?;
-    let id = match sdk {
-        SetupSdk::Shipped(s) => Some(s.id),
-        SetupSdk::Named(id) => Some(id.as_str()),
-        SetupSdk::None => None,
+    let id = match toolchain {
+        SetupToolchain::Shipped(s) => Some(s.id),
+        SetupToolchain::Named(id) => Some(id.as_str()),
+        SetupToolchain::None => None,
     };
     // A rack that can reach no registry says so before it changes anything.
     let manager = id.map(|id| s.manager().map(|m| (m, id))).transpose()?;
@@ -142,19 +142,19 @@ fn set_up(s: &Session, sdk: &SetupSdk, modify_path: bool) -> Result<Answer> {
     }
     if let Some((m, id)) = &manager {
         let store = m.store()?;
-        match (sdk, store.lookup(id)) {
-            (SetupSdk::Shipped(sdk), installed) if installed != Some(sdk.sha256) => {
-                m.install_shipped(ctx.cancel, id, sdk.sha256)?;
+        match (toolchain, store.lookup(id)) {
+            (SetupToolchain::Shipped(toolchain), installed) if installed != Some(toolchain.sha256) => {
+                m.install_shipped(ctx.cancel, id, toolchain.sha256)?;
             }
-            (SetupSdk::Named(_), None) => {
+            (SetupToolchain::Named(_), None) => {
                 m.install(ctx.cancel, id)?;
             }
             _ => {}
         }
-        if m.default_sdk()?.is_none() {
+        if m.default_toolchain()?.is_none() {
             m.set_default(ctx.cancel, id)?;
         }
-        more.push(format!("SDK {id} is installed, and new projects use SDK {}", m.default_sdk()?.unwrap_or_default()));
+        more.push(format!("toolchain {id} is installed, and new projects use toolchain {}", m.default_toolchain()?.unwrap_or_default()));
     }
     if !done.path_edits.is_empty() {
         let line = |f: &str| rack.source_line(&rack.dirs.data.join(f));
@@ -165,7 +165,7 @@ fn set_up(s: &Session, sdk: &SetupSdk, modify_path: bool) -> Result<Answer> {
         ("program", J::str(&program)),
         ("manager", J::opt(&done.package.map(|p| p.manager))),
         ("pathEdits", J::strs(&paths(&done.path_edits))),
-        ("sdk", J::opt(&id.map(str::to_string))),
+        ("toolchain", J::opt(&id.map(str::to_string))),
     ]);
     Ok(more.into_iter().fold(Answer::did(result, did).made(vec![program]), Answer::more))
 }
@@ -214,7 +214,7 @@ fn self_uninstall(s: &Session) -> Result<Answer> {
     if !s.line.on("yes") {
         let d = &rack.dirs;
         let package = rack.package()?;
-        let holds = if package.is_some() { "its SDKs, cache and settings" } else { "rack, its SDKs, cache and settings" };
+        let holds = if package.is_some() { "its toolchains, cache and settings" } else { "rack, its toolchains, cache and settings" };
         let left = package.map_or_else(String::new, |p| format!("; the rack {} installed stays until `{}`", p.manager, p.uninstall));
         let all = format!("{}, {} and {} with everything in them ({holds}), and the lines rack setup added to your shell's startup files{left}", d.data.display(), d.cache.display(), d.config.display());
         if s.asks() {

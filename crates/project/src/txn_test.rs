@@ -5,10 +5,10 @@ use std::fs;
 use std::time::Duration;
 
 use rack_failure::Code;
-use rack_schema::{Lock, LockedCan, LockedMember, Manifest, SdkManifest};
+use rack_schema::{Lock, LockedCan, LockedMember, Manifest, ToolchainManifest};
 
 use super::*;
-use crate::generate_test::{demo, test_sdk};
+use crate::generate_test::{demo, test_toolchain};
 use crate::race_test::temp_dir;
 
 fn read(path: &std::path::Path) -> String {
@@ -111,7 +111,7 @@ fn check_fresh_verdicts() {
     let dir = temp_dir("fresh");
     let p = Project::open(&dir, SECOND).unwrap();
     let m = demo();
-    let module = generate_module(&m, &test_sdk()).unwrap();
+    let module = generate_module(&m, &test_toolchain()).unwrap();
     let build = generate_build(&m).unwrap();
     let manifest_sha = manifest_sha256(&m).unwrap();
     let alone = Workspace::alone(m.clone(), vec![]).unwrap();
@@ -120,8 +120,8 @@ fn check_fresh_verdicts() {
         registry_id: String::new(),
         catalog_sequence: 0,
         catalog_payload_sha256: String::new(),
-        sdk_id: "0.1.0".into(),
-        sdk_archive_sha256: String::new(),
+        toolchain_id: "0.1.0".into(),
+        toolchain_archive_sha256: String::new(),
         bazel_version: String::new(),
         cans: vec![],
         upstream_inputs_sha256: String::new(),
@@ -131,10 +131,10 @@ fn check_fresh_verdicts() {
         fs::write(dir.join(BUILD_FILE), b).unwrap();
     };
     write(&module, &build);
-    p.check_fresh(&alone, Some(&lock()), &test_sdk()).expect("fresh");
+    p.check_fresh(&alone, Some(&lock()), &test_toolchain()).expect("fresh");
     let mut older = demo();
     older.dependencies.remove("hexbite");
-    let old_module = generate_module(&older, &test_sdk()).unwrap();
+    let old_module = generate_module(&older, &test_toolchain()).unwrap();
     let mut edited = module.clone();
     edited.extend_from_slice(b"# mine\n");
     type Prepare = fn(Lock) -> Option<Lock>;
@@ -142,7 +142,7 @@ fn check_fresh_verdicts() {
         ("another project's", |mut l| { l.members[0].name = "other".into(); Some(l) }, Some(module.clone()), "this project alone"),
         ("no lock", |_| None, Some(module.clone()), "no rack.lock"),
         ("manifest changed", |mut l| { l.members[0].manifest_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "rack.toml changed"),
-        ("sdk changed", |mut l| { l.sdk_id = "0.2.0".into(); Some(l) }, Some(module.clone()), "written for SDK 0.2.0"),
+        ("toolchain changed", |mut l| { l.toolchain_id = "0.2.0".into(); Some(l) }, Some(module.clone()), "written for toolchain 0.2.0"),
         ("hand edit", Some, Some(edited), "lock --regenerate"),
         ("outdated", Some, Some(old_module), "not what rack.toml generates"),
         ("missing", Some, None, "not what rack.toml generates"),
@@ -154,7 +154,7 @@ fn check_fresh_verdicts() {
             Some(data) => write(data, &build),
         }
         let l = prepare(lock());
-        let err = p.check_fresh(&alone, l.as_ref(), &test_sdk()).expect_err(name);
+        let err = p.check_fresh(&alone, l.as_ref(), &test_toolchain()).expect_err(name);
         assert!(err.code == Code::StaleLock && err.to_string().contains(mention), "{name}: {err}");
     }
     p.close().unwrap();
@@ -162,14 +162,14 @@ fn check_fresh_verdicts() {
 }
 
 // The project's own version is no part of what a lock rests on: a project that changes nothing else
-// has its lock fresh and its generated files as they are. A changed need, SDK, name or kind makes
+// has its lock fresh and its generated files as they are. A changed need, toolchain, name or kind makes
 // the lock stale, and the error says so.
 #[test]
 fn a_version_alone_leaves_the_lock_fresh() {
     let dir = temp_dir("version");
     let p = Project::open(&dir, SECOND).unwrap();
     let m = demo();
-    let (module, build) = (generate_module(&m, &test_sdk()).unwrap(), generate_build(&m).unwrap());
+    let (module, build) = (generate_module(&m, &test_toolchain()).unwrap(), generate_build(&m).unwrap());
     fs::write(dir.join(MODULE_FILE), &module).unwrap();
     fs::write(dir.join(BUILD_FILE), &build).unwrap();
     let lock = Lock {
@@ -177,8 +177,8 @@ fn a_version_alone_leaves_the_lock_fresh() {
         registry_id: String::new(),
         catalog_sequence: 0,
         catalog_payload_sha256: String::new(),
-        sdk_id: m.sdk.clone(),
-        sdk_archive_sha256: String::new(),
+        toolchain_id: m.toolchain.clone(),
+        toolchain_archive_sha256: String::new(),
         bazel_version: String::new(),
         cans: vec![],
         upstream_inputs_sha256: String::new(),
@@ -186,14 +186,14 @@ fn a_version_alone_leaves_the_lock_fresh() {
     let check = |change: fn(&mut Manifest)| {
         let mut m = demo();
         change(&mut m);
-        let sdk = SdkManifest { id: m.sdk.clone(), ..test_sdk() };
-        p.check_fresh(&Workspace::alone(m, vec![]).unwrap(), Some(&lock), &sdk)
+        let toolchain = ToolchainManifest { id: m.toolchain.clone(), ..test_toolchain() };
+        p.check_fresh(&Workspace::alone(m, vec![]).unwrap(), Some(&lock), &toolchain)
     };
     check(|m| m.version = "0.2.7".into()).expect("a changed version");
     type Change = fn(&mut Manifest);
     let stale: [(&str, Change, &str); 4] = [
         ("need", |m| *m.dependencies.get_mut("tincan").unwrap() = "1.0.1".into(), "rack.toml changed"),
-        ("sdk", |m| m.sdk = "0.2.0".into(), "rack.toml changed"),
+        ("toolchain", |m| m.toolchain = "0.2.0".into(), "rack.toml changed"),
         ("kind", |m| m.kind = "lib".into(), "rack.toml changed"),
         ("name", |m| m.name = "other".into(), "by the name rack.toml gives it"),
     ];
@@ -232,8 +232,8 @@ fn lock_round_trip() {
         registry_id: "7d4f9a2e-3c1b-4e8a-9f60-1b2c3d4e5f60".into(),
         catalog_sequence: 3,
         catalog_payload_sha256: sha256(b"p"),
-        sdk_id: "0.1.0".into(),
-        sdk_archive_sha256: sha256(b"s"),
+        toolchain_id: "0.1.0".into(),
+        toolchain_archive_sha256: sha256(b"s"),
         bazel_version: "9.3.1".into(),
         cans: vec![LockedCan { name: "a".into(), version: "1.0.0".into(), archive_sha256: sha256(b"a"), dependencies: BTreeMap::new() }],
         upstream_inputs_sha256: sha256(b"u"),

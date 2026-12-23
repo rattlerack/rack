@@ -16,11 +16,11 @@ fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
-fn sample_sdk() -> SdkRecord {
-    SdkRecord {
+fn sample_toolchain() -> ToolchainRecord {
+    ToolchainRecord {
         id: "0.1.0".into(),
-        sdk_module_version: "0.1.0".into(),
-        target: SDK_TARGET.into(),
+        toolchain_module_version: "0.1.0".into(),
+        target: TOOLCHAIN_TARGET.into(),
         source_repo: "https://github.com/rattlerack/rattle".into(),
         source_commit: COMMIT_A.into(),
         patch_set_sha256: DIGEST_A.into(),
@@ -28,7 +28,7 @@ fn sample_sdk() -> SdkRecord {
         bazel_version: "9.3.1".into(),
         compiler_sha256: DIGEST_B.into(),
         archive: Archive {
-            url: format!("https://registry.rattlerack.test/releases/rattlerack-sdk/release/0.1.0/sdk-{DIGEST_A}.tar.gz"),
+            url: format!("https://registry.rattlerack.test/releases/rattle-toolchain/release/0.1.0/toolchain-{DIGEST_A}.tar.gz"),
             sha256: DIGEST_A.into(),
             size_bytes: 833398491,
         },
@@ -57,9 +57,9 @@ fn sample_can(name: &str, version: &str) -> CanRecord {
         source_commit: COMMIT_A.into(),
         source_path: format!("cans/{name}"),
         reviewed: true,
-        supported_sdks: vec!["0.1.0".into()],
-        proof_report_sha256_by_sdk: map(&[("0.1.0", DIGEST_B)]),
-        proof_report_url_by_sdk: map(&[("0.1.0", "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json")]),
+        supported_toolchains: vec!["0.1.0".into()],
+        proof_report_sha256_by_toolchain: map(&[("0.1.0", DIGEST_B)]),
+        proof_report_url_by_toolchain: map(&[("0.1.0", "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json")]),
         state: Status::Active,
         reason: None,
         published_at: ISSUED,
@@ -71,7 +71,7 @@ fn sample_payload() -> Payload {
         registry_id: REGISTRY.into(),
         sequence: 1,
         issued_at: ISSUED,
-        sdks: vec![sample_sdk()],
+        toolchains: vec![sample_toolchain()],
         cans: vec![sample_can("hexbite", "1.0.0")],
         owners: map(&[("hexbite", "octo-cat")]),
         previous_payload_sha256: None,
@@ -90,7 +90,7 @@ fn edit(doc: &[u8], f: impl FnOnce(&mut Value)) -> Vec<u8> {
     canon(&v)
 }
 
-/// The value at a dotted path of member names and array indexes, such as `sdks.0.archive`.
+/// The value at a dotted path of member names and array indexes, such as `toolchains.0.archive`.
 fn at<'a>(mut v: &'a mut Value, path: &str) -> &'a mut Value {
     for step in path.split('.') {
         v = match v {
@@ -143,23 +143,23 @@ fn payload_rejects() {
         ("time with offset", Box::new(|v| set(v, "issuedAt", Value::str("2026-12-19T00:00:00+00:00"))), "issuedAt"),
         ("previous at sequence 1", Box::new(|v| set(v, "previousPayloadSha256", Value::str(DIGEST_A))), "previousPayloadSha256"),
         ("no previous after 1", Box::new(|v| set(v, "sequence", Value::int(2))), "previousPayloadSha256"),
-        ("sdk module version", Box::new(|v| set(at(v, "sdks.0"), "sdkModuleVersion", Value::str("0.2.0"))), "sdks[0].sdkModuleVersion"),
-        ("sdk target", Box::new(|v| set(at(v, "sdks.0"), "target", Value::str("linux-arm64"))), "sdks[0].target"),
-        ("sdk short commit", Box::new(|v| set(at(v, "sdks.0"), "sourceCommit", Value::str("3237c149"))), "sdks[0].sourceCommit"),
+        ("toolchain module version", Box::new(|v| set(at(v, "toolchains.0"), "toolchainModuleVersion", Value::str("0.2.0"))), "toolchains[0].toolchainModuleVersion"),
+        ("toolchain target", Box::new(|v| set(at(v, "toolchains.0"), "target", Value::str("linux-arm64"))), "toolchains[0].target"),
+        ("toolchain short commit", Box::new(|v| set(at(v, "toolchains.0"), "sourceCommit", Value::str("3237c149"))), "toolchains[0].sourceCommit"),
         (
-            "sdk archive too large",
-            Box::new(|v| set(at(v, "sdks.0.archive"), "sizeBytes", Value::int(MAX_SDK_ARCHIVE_BYTES + 1))),
-            "sdks[0].archive.sizeBytes",
+            "toolchain archive too large",
+            Box::new(|v| set(at(v, "toolchains.0.archive"), "sizeBytes", Value::int(MAX_TOOLCHAIN_ARCHIVE_BYTES + 1))),
+            "toolchains[0].archive.sizeBytes",
         ),
         (
-            "sdk archive not release",
-            Box::new(|v| set(at(v, "sdks.0.archive"), "url", Value::str("https://example.org/sdk.tar.gz"))),
-            "sdks[0].archive.url",
+            "toolchain archive not release",
+            Box::new(|v| set(at(v, "toolchains.0.archive"), "url", Value::str("https://example.org/toolchain.tar.gz"))),
+            "toolchains[0].archive.url",
         ),
-        ("sdk http repo", Box::new(|v| set(at(v, "sdks.0"), "sourceRepo", Value::str("http://github.com/x/y"))), "sdks[0].sourceRepo"),
-        ("sdk status", Box::new(|v| set(at(v, "sdks.0"), "status", Value::str("deleted"))), "sdks[0].status"),
-        ("sdk notes too long", Box::new(|v| set(at(v, "sdks.0"), "notes", Value::str("n".repeat(MAX_SDK_NOTES_BYTES + 1)))), "sdks[0].notes"),
-        ("sdk unknown field", Box::new(|v| set(at(v, "sdks.0"), "extra", Value::int(1))), "sdks[0].extra"),
+        ("toolchain http repo", Box::new(|v| set(at(v, "toolchains.0"), "sourceRepo", Value::str("http://github.com/x/y"))), "toolchains[0].sourceRepo"),
+        ("toolchain status", Box::new(|v| set(at(v, "toolchains.0"), "status", Value::str("deleted"))), "toolchains[0].status"),
+        ("toolchain notes too long", Box::new(|v| set(at(v, "toolchains.0"), "notes", Value::str("n".repeat(MAX_TOOLCHAIN_NOTES_BYTES + 1)))), "toolchains[0].notes"),
+        ("toolchain unknown field", Box::new(|v| set(at(v, "toolchains.0"), "extra", Value::int(1))), "toolchains[0].extra"),
         ("can license", Box::new(|v| set(at(v, "cans.0"), "license", Value::str("GPL-3.0-only"))), "cans[0].license"),
         ("can description empty", Box::new(|v| set(at(v, "cans.0"), "description", Value::str(""))), "cans[0].description"),
         (
@@ -168,11 +168,11 @@ fn payload_rejects() {
             "cans[0].archive.sizeBytes",
         ),
         ("can source path escapes", Box::new(|v| set(at(v, "cans.0"), "sourcePath", Value::str("../etc"))), "cans[0].sourcePath"),
-        ("can no sdks", Box::new(|v| set(at(v, "cans.0"), "supportedSdks", Value::arr(vec![]))), "cans[0].supportedSdks"),
+        ("can no toolchains", Box::new(|v| set(at(v, "cans.0"), "supportedToolchains", Value::arr(vec![]))), "cans[0].supportedToolchains"),
         (
             "can report map mismatch",
-            Box::new(|v| set(at(v, "cans.0"), "proofReportSha256BySdk", string_map(&map(&[("0.2.0", DIGEST_B)])))),
-            "cans[0].proofReportSha256BySdk.0.2.0",
+            Box::new(|v| set(at(v, "cans.0"), "proofReportSha256ByToolchain", string_map(&map(&[("0.2.0", DIGEST_B)])))),
+            "cans[0].proofReportSha256ByToolchain.0.2.0",
         ),
         ("yanked without reason", Box::new(|v| set(at(v, "cans.0"), "state", Value::str("yanked"))), "cans[0].reason"),
         ("active with reason", Box::new(|v| set(at(v, "cans.0"), "reason", Value::str("why"))), "cans[0].reason"),
@@ -189,12 +189,12 @@ fn payload_rejects() {
             "owners.other",
         ),
         (
-            "repeated sdk",
+            "repeated toolchain",
             Box::new(|v| {
-                let Value::Array(a) = at(v, "sdks") else { panic!() };
+                let Value::Array(a) = at(v, "toolchains") else { panic!() };
                 a.push(a[0].clone());
             }),
-            "sdks[1]",
+            "toolchains[1]",
         ),
         (
             "repeated release",
@@ -246,8 +246,8 @@ fn sample_lock() -> Lock {
         registry_id: REGISTRY.into(),
         catalog_sequence: 7,
         catalog_payload_sha256: DIGEST_B.into(),
-        sdk_id: "0.1.0".into(),
-        sdk_archive_sha256: DIGEST_A.into(),
+        toolchain_id: "0.1.0".into(),
+        toolchain_archive_sha256: DIGEST_A.into(),
         bazel_version: "9.3.1".into(),
         cans: vec![
             LockedCan { name: "buzztail".into(), version: "1.0.0".into(), archive_sha256: DIGEST_A.into(), dependencies: BTreeMap::new() },
@@ -278,16 +278,17 @@ fn lock_valid_and_rejects() {
     ] {
         want_field_error(what, Lock::parse(&canon(&Lock { members, ..sample_lock() }.value())), path);
     }
+    want_field_error("a toolchain under another name", Lock::parse(&edit(&doc, |v| set(v, "sdkId", Value::str("0.1.0")))), "sdkId");
     want_field_error("unknown can field", Lock::parse(&edit(&doc, |v| set(at(v, "cans.0"), "path", Value::str("/home/x")))), "cans[0].path");
 }
 
 #[test]
 fn config_and_trust_state() {
-    for c in [Config::default(), Config { default_sdk: Some("0.1.0".into()) }] {
+    for c in [Config::default(), Config { default_toolchain: Some("0.1.0".into()) }] {
         let doc = canon(&c.value());
         assert_eq!(canon(&Config::parse(&doc).unwrap().value()), doc, "config round trip");
     }
-    assert!(Config::parse(br#"{"schema":1,"defaultSdk":"latest"}"#).is_err(), "config with a non-version default parsed");
+    assert!(Config::parse(br#"{"schema":1,"defaultToolchain":"latest"}"#).is_err(), "config with a non-version default parsed");
     let ts = TrustState {
         registry_id: REGISTRY.into(),
         sequence: 3,
@@ -303,7 +304,7 @@ fn parse_release_url_cases() {
     for good in [
         "https://releases.example.org/rack/release/1.0.0/rack-1.0.0.tar.gz".to_string(),
         format!("https://releases.example.org/hexbite/nightly/0.1.12/{DIGEST_A}.tar.gz"),
-        "https://example.org/lab/one/rattlerack-sdk/release/0.1.0/sdk_1.json".to_string(),
+        "https://example.org/lab/one/rattle-toolchain/release/0.1.0/toolchain_1.json".to_string(),
     ] {
         parse_release_url(&good).unwrap_or_else(|e| panic!("{good}: {e}"));
     }

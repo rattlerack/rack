@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_progress::Progress;
-use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticSdk, fixtures, record, root};
+use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, fixtures, record, root};
 use rack_schema::{Status, Time};
-use rack_sdk::{Dirs, Host, Manager};
+use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
 use rack_workflow::{Env, LockOptions};
 
@@ -19,17 +19,17 @@ use crate::terminal::Cmd;
 /// The registry, served by the process that holds it: the same bytes for the same time of issue.
 pub struct Registry {
     pub origin: Origin,
-    /// The installed SDK's digest, which rack setup looks for.
-    pub sdk: String,
+    /// The installed toolchain's digest, which rack setup looks for.
+    pub toolchain: String,
 }
 
 impl Registry {
-    /// `pace` is how long each piece of the second SDK takes to come.
+    /// `pace` is how long each piece of the second toolchain takes to come.
     pub fn new(issued: Time, pace: Option<Duration>) -> Registry {
         let origin = Origin::new();
-        let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], cans: vec![] };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![] };
         for id in ["0.1.0", "0.2.0"] {
-            let mut syn = SyntheticSdk::new(id);
+            let mut syn = SyntheticToolchain::new(id);
             if id == "0.2.0" {
                 syn.entries.insert("rattle/library/pad".into(), Entry::file(noise(1 << 20)));
             }
@@ -39,13 +39,13 @@ impl Registry {
             if let (Some(pace), "0.2.0") = (pace, id) {
                 origin.pace(&r.archive.url, pace);
             }
-            cat.sdks.push(r);
+            cat.toolchains.push(r);
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
         let envelope = cat.envelope();
         origin.put(&format!("{ORIGIN}/catalog/latest.json"), envelope.clone());
         origin.put(&format!("{ORIGIN}/catalog/snapshots/1.json"), envelope);
-        Registry { origin, sdk: cat.sdks[0].archive.sha256.clone() }
+        Registry { origin, toolchain: cat.toolchains[0].archive.sha256.clone() }
     }
 }
 
@@ -82,7 +82,7 @@ pub fn host(at: &Path) -> Host {
     h
 }
 
-/// The SDK manager of the user whose world is at `at`.
+/// The toolchain manager of the user whose world is at `at`.
 pub fn manager(at: &Path, registry: &Registry, progress: &Progress) -> Result<Manager> {
     let home = at.join("home");
     let (catalog_policy, archive_policy) = registry.origin.policies();
@@ -99,7 +99,7 @@ pub fn manager(at: &Path, registry: &Registry, progress: &Progress) -> Result<Ma
     })
 }
 
-/// A world of a journey's own, removed when dropped: SDK 0.1.0 is installed and the default; `app`
+/// A world of a journey's own, removed when dropped: toolchain 0.1.0 is installed and the default; `app`
 /// is a locked program, `frames` a library that was never locked, and `site` a workspace of the
 /// library `wire` and the programs `policy` and `probe`.
 pub struct World {
@@ -120,8 +120,8 @@ impl World {
         let cancel = Cancel::new();
         m.install(&cancel, "0.1.0").unwrap();
         m.set_default(&cancel, "0.1.0").unwrap();
-        let sdk = m.use_sdk("0.1.0").unwrap();
-        let make = |parent: &Path, name: &str, kind: &str| rack_project::init(parent, name, kind, &sdk.manifest).unwrap().path;
+        let toolchain = m.use_toolchain("0.1.0").unwrap();
+        let make = |parent: &Path, name: &str, kind: &str| rack_project::init(parent, name, kind, &toolchain.manifest).unwrap().path;
         make(at, "app", "bin");
         make(at, "frames", "lib");
         let site = at.join("site");
@@ -130,7 +130,7 @@ impl World {
         for (name, kind) in [("wire", "lib"), ("policy", "bin"), ("probe", "bin")] {
             make(&site, name, kind);
         }
-        sdk.release().unwrap();
+        toolchain.release().unwrap();
         let w = World { rack, home, issued };
         for project in ["app", "site"] {
             w.lock(&m, &cancel, project);

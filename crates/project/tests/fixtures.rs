@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use rack_failure::Code;
 use rack_project::*;
-use rack_registrytest::{Home, SyntheticSdk};
-use rack_schema::{Lock, LockedCan, LockedMember, Manifest, SdkManifest};
+use rack_registrytest::{Home, SyntheticToolchain};
+use rack_schema::{Lock, LockedCan, LockedMember, Manifest, ToolchainManifest};
 
 fn testdata(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(rel)
@@ -22,14 +22,14 @@ fn read(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The SDK the recorded files are for: the synthetic SDK 0.1.0, whose sdk.json the init fixture
+/// The toolchain the recorded files are for: the synthetic toolchain 0.1.0, whose toolchain.json the init fixture
 /// holds, byte for byte.
-fn sdk() -> SdkManifest {
-    let syn = SyntheticSdk::new("0.1.0");
+fn toolchain() -> ToolchainManifest {
+    let syn = SyntheticToolchain::new("0.1.0");
     assert_eq!(
         rack_schema::canonical(&syn.manifest.value()).unwrap(),
-        read(&testdata("init/sdk.json")),
-        "the synthetic SDK is not the one the recorded init projects were made with"
+        read(&testdata("init/toolchain.json")),
+        "the synthetic toolchain is not the one the recorded init projects were made with"
     );
     syn.manifest
 }
@@ -49,7 +49,7 @@ const GENERATED: [&str; 6] = [
 // BUILD.bazel, seals included, byte for byte as recorded.
 #[test]
 fn generated_files_are_the_recorded_ones() {
-    let sdk = sdk();
+    let toolchain = toolchain();
     for rel in GENERATED {
         let dir = testdata(rel);
         let m = read_manifest(&dir).unwrap_or_else(|e| panic!("{rel}: {e}"));
@@ -57,7 +57,7 @@ fn generated_files_are_the_recorded_ones() {
         let module = read(&dir.join(MODULE_FILE));
         let build = read(&dir.join(BUILD_FILE));
         assert!(sealed(&module) && sealed(&build), "{rel}: the recorded files carry seals that hold");
-        assert_eq!(String::from_utf8(generate_module(&m, &sdk).unwrap()).unwrap(), String::from_utf8(module).unwrap(), "{rel}: MODULE.bazel");
+        assert_eq!(String::from_utf8(generate_module(&m, &toolchain).unwrap()).unwrap(), String::from_utf8(module).unwrap(), "{rel}: MODULE.bazel");
         assert_eq!(String::from_utf8(generate_build(&m).unwrap()).unwrap(), String::from_utf8(build).unwrap(), "{rel}: BUILD.bazel");
     }
 }
@@ -84,10 +84,10 @@ fn tree(root: &Path) -> BTreeMap<String, (bool, Vec<u8>)> {
 // rack init makes the recorded project, file for file and byte for byte.
 #[test]
 fn init_makes_the_recorded_projects() {
-    let sdk = sdk();
+    let toolchain = toolchain();
     let home = Home::new("init");
     for (name, kind) in [("demo", "bin"), ("example", "lib")] {
-        let res = init(home.path(), name, kind, &sdk).unwrap();
+        let res = init(home.path(), name, kind, &toolchain).unwrap();
         let (got, want) = (tree(&res.path), tree(&testdata("init").join(name)));
         assert_eq!(got.keys().collect::<Vec<_>>(), want.keys().collect::<Vec<_>>(), "{name}: files");
         for (path, (exe, bytes)) in &want {
@@ -126,8 +126,8 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
         registry_id: "0421c466-9ad0-4401-82a0-9cf238ef46a1".into(),
         catalog_sequence: 7,
         catalog_payload_sha256: "099d5aea0aa1153d1a8b118058ed80dd72d311445999d1ae8e2e73ed0c70ab2a".into(),
-        sdk_id: m.sdk.clone(),
-        sdk_archive_sha256: "981dfc4af0df23123a536cbbc97ac45014ebfa268527c9e7c1af36830112edc9".into(),
+        toolchain_id: m.toolchain.clone(),
+        toolchain_archive_sha256: "981dfc4af0df23123a536cbbc97ac45014ebfa268527c9e7c1af36830112edc9".into(),
         bazel_version: "9.3.1".into(),
         cans,
         upstream_inputs_sha256: sha256(b"upstream inputs"),
@@ -138,7 +138,7 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
 // rack; a hand edit of a generated file, or a lock of other files, is not.
 #[test]
 fn accepts_as_fresh_a_recorded_project() {
-    let sdk = sdk();
+    let toolchain = toolchain();
     let home = Home::new("fresh");
     for rel in ["../examples/demo", "init/demo", "init/example"] {
         let from = testdata(rel);
@@ -152,18 +152,18 @@ fn accepts_as_fresh_a_recorded_project() {
         let p = Project::open(&dir, Duration::from_secs(5)).unwrap();
         let (l, raw) = read_lock(&dir).unwrap().expect("the lock just written");
         assert_eq!(raw, data);
-        p.check_fresh(&alone, Some(&l), &sdk).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        p.check_fresh(&alone, Some(&l), &toolchain).unwrap_or_else(|e| panic!("{rel}: {e}"));
 
         let module = dir.join(MODULE_FILE);
         let mut edited = read(&module);
         edited.extend_from_slice(b"# mine\n");
         fs::write(&module, &edited).unwrap();
-        let err = p.check_fresh(&alone, Some(&l), &sdk).unwrap_err();
+        let err = p.check_fresh(&alone, Some(&l), &toolchain).unwrap_err();
         assert!(err.code == Code::StaleLock && err.to_string().contains("edited by hand"), "{rel}: a hand edit: {err}");
         fs::copy(from.join(MODULE_FILE), &module).unwrap();
         let mut other = l.clone();
         other.members[0].generated_build_sha256 = sha256(b"another BUILD.bazel");
-        let err = p.check_fresh(&alone, Some(&other), &sdk).unwrap_err();
+        let err = p.check_fresh(&alone, Some(&other), &toolchain).unwrap_err();
         assert!(err.code == Code::StaleLock && err.to_string().contains("records other generated files"), "{rel}: a lock of other files: {err}");
         p.close().unwrap();
     }

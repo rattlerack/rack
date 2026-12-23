@@ -13,7 +13,7 @@ pub struct MemberInfo {
     pub name: String,
     pub is_program: bool,
     pub version: String,
-    pub sdk: String,
+    pub toolchain: String,
     pub inside: Option<String>,
     /// Its direct dependencies' minimum versions, members and cans alike.
     pub dependencies: BTreeMap<String, String>,
@@ -27,7 +27,7 @@ pub enum Refusal {
     NameTwice { name: String, first: String, second: String },
     /// The folder lies in the sources of the member in `outer`.
     InsideSources { folder: String, outer: String },
-    SdkDiffers { first: String, second: String },
+    ToolchainDiffers { first: String, second: String },
     OnProgram { member: String, dependency: String },
     /// A member asks for a later version of another than its folder has, or another major one.
     NotGiven { member: String, dependency: String },
@@ -80,8 +80,8 @@ pub fn decide_workspace(ms: &[MemberInfo]) -> Result<Vec<String>, Refusal> {
             return Err(Refusal::InsideSources { folder: m.folder.clone(), outer: outer.clone() });
         }
     }
-    if let Some(o) = ms.iter().find(|o| o.sdk != ms[0].sdk) {
-        return Err(Refusal::SdkDiffers { first: ms[0].name.clone(), second: o.name.clone() });
+    if let Some(o) = ms.iter().find(|o| o.toolchain != ms[0].toolchain) {
+        return Err(Refusal::ToolchainDiffers { first: ms[0].name.clone(), second: o.name.clone() });
     }
     for m in ms {
         for (name, asked) in &m.dependencies {

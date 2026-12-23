@@ -1,5 +1,5 @@
 //! A project's resolution, builds and tests in the sandbox (specification sections 8.2, 8.3 and
-//! S05), and the consumer commands built on them: add, remove, sdk use, lock, fetch, and the
+//! S05), and the consumer commands built on them: add, remove, toolchain use, lock, fetch, and the
 //! frozen build, test, verify, run and deps; rack can prepare; and the check rack registry
 //! build runs. Bazel resolves, builds and checks proofs; rack decides what Bazel may read and
 //! validates what it chose.
@@ -15,8 +15,8 @@ mod proofs;
 mod quick;
 mod staged;
 
-pub use archive::{check_can_archive, generation_sdk};
-pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_sdk};
+pub use archive::{check_can_archive, generation_toolchain};
+pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_toolchain};
 pub use pick::Pick;
 pub use frozen::{BuildResult, Built, CheckResult, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, cache_prune, check, deps, fetch, run, test, verify};
 pub use can::{CanList, can_list, can_prepare, registry_check};

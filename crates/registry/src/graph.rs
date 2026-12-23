@@ -163,7 +163,7 @@ fn is_can(module: &str) -> bool {
     can_of_module(module).is_some()
 }
 
-/// Says whether a module other than a can's may be in the graph: one of the SDK's
+/// Says whether a module other than a can's may be in the graph: one of the toolchain's
 /// bundled upstream modules, at its bundled version.
 pub type Upstream<'a> = &'a dyn Fn(&str, &str) -> bool;
 
@@ -207,7 +207,7 @@ pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) 
         };
         let Some(name) = can_of_module(name) else {
             if !upstream(name, version) {
-                return Err(bad(format!("{k} is neither a can nor a module the SDK bundles")));
+                return Err(bad(format!("{k} is neither a can nor a module the toolchain bundles")));
             }
             continue;
         };
@@ -308,13 +308,13 @@ fn module_word(s: &str) -> bool {
     !b.is_empty() && b.len() <= 128 && (b[0].is_ascii_alphanumeric() || b[0] == b'_') && b[1..].iter().all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(c))
 }
 
-/// Allows the SDK's own module, from the generated local_path_override (Bazel's key
-/// rattle@_), and every module at a version that the SDK's bundled registry at `registry_dir`
+/// Allows the toolchain's own module, from the generated local_path_override (Bazel's key
+/// rattle@_), and every module at a version that the toolchain's bundled registry at `registry_dir`
 /// holds; nothing else.
-pub fn bundled_upstream(registry_dir: &Path, sdk_module: &str) -> impl Fn(&str, &str) -> bool + use<> {
-    let (registry_dir, sdk_module): (PathBuf, String) = (registry_dir.to_path_buf(), sdk_module.to_string());
+pub fn bundled_upstream(registry_dir: &Path, toolchain_module: &str) -> impl Fn(&str, &str) -> bool + use<> {
+    let (registry_dir, toolchain_module): (PathBuf, String) = (registry_dir.to_path_buf(), toolchain_module.to_string());
     move |name: &str, version: &str| {
-        if name == sdk_module {
+        if name == toolchain_module {
             return version == "_";
         }
         if is_can(name) || !module_word(name) || !module_word(version) || version.contains("..") {

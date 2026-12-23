@@ -1,6 +1,6 @@
 [package]
-name = "rack-sdk"
-description = "rack's SDK store: installing, selecting, verifying and removing RattleRack SDKs, and the host's doctor"
+name = "rack-toolchain"
+description = "rack's toolchain store: installing, selecting, verifying and removing Rattle toolchains, and the host's doctor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -14,7 +14,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::{GATHERED, Gather, HOME_PATH, INPUT_PATH, InitConfig, MAX_EXPORTED, SANDBOX_HOSTNAME, SCRATCH_PATH, SDK_PATH, STARTED_BYTE, WORKSPACE_PATH, valid_link};
+use crate::sandbox::{GATHERED, Gather, HOME_PATH, INPUT_PATH, InitConfig, MAX_EXPORTED, SANDBOX_HOSTNAME, SCRATCH_PATH, TOOLCHAIN_PATH, STARTED_BYTE, WORKSPACE_PATH, valid_link};
 
 /// The init's own status when it, and not the command, fails.
 pub(crate) const FAILED: i32 = 125;
@@ -266,7 +266,7 @@ fn gather_folders<W: Write>(tw: &mut tar::Builder<W>, dir: &Path, rel: &str, suf
 }
 
 /// Exports the folder `dir` of an exported folder, at `rel` in it, to `to`: its files and those it
-/// links to in the scratch as files, and its links into the SDK and the workspace in `links`. A
+/// links to in the scratch as files, and its links into the toolchain and the workspace in `links`. A
 /// loop of links ends at the bound on the export's entries.
 fn export_folder<W: Write>(tw: &mut tar::Builder<W>, to: &str, dir: &Path, rel: &str, links: &mut BTreeMap<String, String>, count: &mut usize) -> io::Result<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
@@ -279,7 +279,7 @@ fn export_folder<W: Write>(tw: &mut tar::Builder<W>, to: &str, dir: &Path, rel: 
         let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
         let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
         let resolved = fs::canonicalize(e.path())?;
-        if [SDK_PATH, WORKSPACE_PATH].iter().any(|root| resolved.starts_with(root)) {
+        if [TOOLCHAIN_PATH, WORKSPACE_PATH].iter().any(|root| resolved.starts_with(root)) {
             links.insert(at, resolved.to_string_lossy().into_owned());
             continue;
         }

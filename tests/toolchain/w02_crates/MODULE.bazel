@@ -1,7 +1,7 @@
 # Copyright 2026 RattleRack contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""A library and a program that an installed SDK builds, proof-checks and tests (T01)."""
+"""A library and a program that an installed toolchain builds, proof-checks and tests (T01)."""
 
 module(name = "w02_crates")
 

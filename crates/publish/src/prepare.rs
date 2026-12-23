@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{EntryVersion, SdkManifest, Status};
+use rack_schema::{EntryVersion, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
 use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, check_can, in_can, miscased, policy_error};
@@ -142,11 +142,11 @@ pub struct Prepared {
 }
 
 /// Makes what a library's author submits (sections 8.2 and 8.4, F13) from its can tree, checked
-/// with the SDK it selects: the canonical archive, to look into and compare, and the version's
+/// with the toolchain it selects: the canonical archive, to look into and compare, and the version's
 /// table for the index, which names the source and the archive's digest. `out` must not exist or
 /// be empty.
-pub fn prepare(t: &Tree, sdk: &SdkManifest, source: Option<&Source>, out: &Path) -> Result<Prepared> {
-    let can = check_can(t, sdk)?;
+pub fn prepare(t: &Tree, toolchain: &ToolchainManifest, source: Option<&Source>, out: &Path) -> Result<Prepared> {
+    let can = check_can(t, toolchain)?;
     let m = &can.manifest;
     let archive = pack(&m.name, &m.version, t)?;
     let sha256 = rack_project::sha256(&archive);

@@ -6,7 +6,7 @@ const DEMO: &str = r#"schema = 1
 name = "demo"
 kind = "bin"
 version = "0.1.0"
-sdk = "0.1.0"
+toolchain = "0.1.0"
 
 [dependencies]
 tincan = "1.0.0"
@@ -29,7 +29,7 @@ fn canon(m: &Manifest) -> String {
 #[test]
 fn reads_every_field() {
     let m = parse(DEMO).unwrap();
-    assert_eq!((m.name.as_str(), m.kind.as_str(), m.version.as_str(), m.sdk.as_str()), ("demo", "bin", "0.1.0", "0.1.0"));
+    assert_eq!((m.name.as_str(), m.kind.as_str(), m.version.as_str(), m.toolchain.as_str()), ("demo", "bin", "0.1.0", "0.1.0"));
     assert_eq!(m.dependencies, BTreeMap::from([("tincan".to_string(), "1.0.0".to_string())]));
     assert_eq!((&m.description, &m.homepage, &m.license), (&None, &None, &None));
     let m = parse(&demo("\n[dep", "description = \"Hex\"\nhomepage = \"https://example.test/x\"\nlicense = \"MIT\"\n\n[dep")).unwrap();
@@ -41,19 +41,19 @@ fn reads_every_field() {
 // What the lock hashes is the content alone, without the version.
 #[test]
 fn canonical_form_is_of_the_content() {
-    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0"}"#;
+    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"toolchain":"0.1.0"}"#;
     for text in [
         demo("tincan", "hexbite = \"1.1.0\"\ntincan"),
         demo("tincan", "hexbite = \"1.1.0\"\ntincan").replacen("version = \"0.1.0\"", "version = \"0.2.7\"", 1),
         demo("tincan = \"1.0.0\"\n", "# frames\r\n  tincan='1.0.0' # pinned\r\n\"hexbite\"   = \"1.1.0\""),
-        "# mine\ndependencies = { tincan = \"1.0.0\", hexbite = \"1.1.0\" }\nsdk = \"0.1.0\"\nversion = \"0.1.0\"\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n".to_string(),
-        "dependencies.tincan = \"1.0.0\"\ndependencies.hexbite = \"1.1.0\"\nsdk = \"0.1.0\"\nversion = \"0.1.0\"\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n".to_string(),
+        "# mine\ndependencies = { tincan = \"1.0.0\", hexbite = \"1.1.0\" }\ntoolchain = \"0.1.0\"\nversion = \"0.1.0\"\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n".to_string(),
+        "dependencies.tincan = \"1.0.0\"\ndependencies.hexbite = \"1.1.0\"\ntoolchain = \"0.1.0\"\nversion = \"0.1.0\"\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n".to_string(),
     ] {
         assert_eq!(canon(&parse(&text).unwrap()), want, "{text}");
     }
     let bare = parse(&demo("\n[dependencies]\ntincan = \"1.0.0\"\n", "")).unwrap();
     assert_eq!(bare, parse(&demo("tincan = \"1.0.0\"\n", "")).unwrap());
-    assert_eq!(canon(&bare), r#"{"dependencies":{},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0"}"#);
+    assert_eq!(canon(&bare), r#"{"dependencies":{},"kind":"bin","name":"demo","schema":1,"toolchain":"0.1.0"}"#);
     let described = parse(&demo("\n[dep", "description = \"Hex\"\n\n[dep")).unwrap();
     assert!(canon(&described).starts_with(r#"{"dependencies":{"tincan":"1.0.0"},"description":"Hex","kind":"bin""#), "{}", canon(&described));
 }
@@ -63,8 +63,10 @@ fn canonical_form_is_of_the_content() {
 fn refusals_name_the_field_and_its_line() {
     for (what, text, want) in [
         ("unknown field", demo("kind", "registry = \"x\"\nkind"), "line 3: registry: is not a known field"),
+        ("a toolchain under another name", demo("toolchain = \"0.1.0\"", "sdk = \"0.1.0\""), "line 5: sdk: is not a known field"),
+        ("a second name for the toolchain", demo("toolchain = \"0.1.0\"", "sdk = \"0.1.0\"\ntoolchain = \"0.1.0\""), "line 5: sdk: is not a known field"),
         ("unknown table", format!("{DEMO}\n[tool]\nx = 1\n"), "line 10: tool: is not a known field"),
-        ("missing field", demo("sdk = \"0.1.0\"\n", ""), "sdk: is required"),
+        ("missing field", demo("toolchain = \"0.1.0\"\n", ""), "toolchain: is required"),
         ("missing schema", demo("schema = 1\n", ""), "schema: is required"),
         ("schema 2", demo("schema = 1", "schema = 2"), "line 1: schema: must be 1, not 2"),
         ("float schema", demo("schema = 1", "schema = 1.0"), "line 1: schema: must be an integer, not float"),
@@ -82,7 +84,7 @@ fn refusals_name_the_field_and_its_line() {
         ("name of a dependency", demo("\"demo\"", "\"tincan\""), "line 2: name: \"tincan\" is also the name of a dependency"),
         ("bad kind", demo("\"bin\"", "\"app\""), "line 3: kind: \"app\" is not one of bin, lib"),
         ("prerelease version", demo("version = \"0.1.0\"", "version = \"1.0.0-rc1\""), "line 4: version: \"1.0.0-rc1\" is not"),
-        ("leading zero", demo("sdk = \"0.1.0\"", "sdk = \"00.1.0\""), "line 5: sdk: \"00.1.0\" is not"),
+        ("leading zero", demo("toolchain = \"0.1.0\"", "toolchain = \"00.1.0\""), "line 5: toolchain: \"00.1.0\" is not"),
         ("dependency that is no name", demo("tincan", "hex_"), "line 8: dependencies.hex_: \"hex_\" is not a can's name"),
         ("dependency version", demo("\"1.0.0\"", "\"1.0\""), "line 8: dependencies.tincan: \"1.0\" is not"),
         ("empty description", demo("\n[dep", "description = \"\"\n[dep"), "line 6: description: has 0 characters"),
@@ -111,7 +113,7 @@ fn publishing_needs_the_description_homepage_and_license() {
 #[test]
 fn a_new_manifest_reads_back() {
     let mut m = Manifest::new("example", "lib", "0.1.0", "0.1.0");
-    assert_eq!(m.text(), "schema = 1\nname = \"example\"\nkind = \"lib\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n\n[dependencies]\n");
+    assert_eq!(m.text(), "schema = 1\nname = \"example\"\nkind = \"lib\"\nversion = \"0.1.0\"\ntoolchain = \"0.1.0\"\n\n[dependencies]\n");
     m.description = Some("Quotes \" and ' and \\ and é".into());
     m.homepage = Some("https://example.test/example".into());
     m.license = Some("Apache-2.0".into());
@@ -143,9 +145,9 @@ fn remove(name: &'static str) -> impl FnOnce(&mut Manifest) {
 // An edit changes its own entry and leaves every other byte, whatever the author's layout.
 #[test]
 fn edits_leave_the_authors_layout() {
-    let mine = "# My project.\nname='demo'   # its name\nschema = 1\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk   =   '0.1.0' # the one I tested\n\n[dependencies] # few\n  # frames\n  tincan = \"1.0.0\" # pinned\n\n  # last\n  zlib = \"2.0.0\"\n# the end";
+    let mine = "# My project.\nname='demo'   # its name\nschema = 1\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain   =   '0.1.0' # the one I tested\n\n[dependencies] # few\n  # frames\n  tincan = \"1.0.0\" # pinned\n\n  # last\n  zlib = \"2.0.0\"\n# the end";
     assert_eq!(edited(mine, |_| {}), mine);
-    assert_eq!(edited(mine, |m| m.sdk = "0.2.0".into()), mine.replace("'0.1.0'", "\"0.2.0\""));
+    assert_eq!(edited(mine, |m| m.toolchain = "0.2.0".into()), mine.replace("'0.1.0'", "\"0.2.0\""));
     assert_eq!(edited(mine, add("tincan", "1.1.0")), mine.replace("\"1.0.0\"", "\"1.1.0\""));
     assert_eq!(edited(mine, add("unpack", "1.0.0")), mine.replace("# pinned\n", "# pinned\n  unpack = \"1.0.0\"\n"));
     assert_eq!(edited(mine, add("hexbite", "1.0.0")), mine.replace("# few\n", "# few\n  hexbite = \"1.0.0\"\n"));
@@ -157,7 +159,7 @@ fn edits_leave_the_authors_layout() {
     assert_eq!(edited(&windows, remove("tincan")), windows.replace("  tincan = \"1.0.0\" # pinned\r\n", ""));
 }
 
-const HEAD: &str = "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n";
+const HEAD: &str = "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain = \"0.1.0\"\n";
 
 #[test]
 fn edits_reach_every_way_of_writing_dependencies() {

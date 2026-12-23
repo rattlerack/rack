@@ -6,35 +6,35 @@ use std::sync::Mutex;
 
 use rack_failure::{Code, Error, Result};
 use rack_publish::{Index, Listed, State, Step};
-use rack_schema::names::SdkNames;
-use rack_schema::{LedgerEvent, Review, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
-use rack_sdk::{Installed, Manager};
+use rack_schema::names::ToolchainNames;
+use rack_schema::{LedgerEvent, Review, ReviewPolicy, ToolchainManifest, ToolchainRecord, Status, Time};
+use rack_toolchain::{Installed, Manager};
 
 use crate::json::J;
 use crate::project::workflow_env;
 use crate::Context;
 use crate::speak::{Answer, Session};
 
-/// Installed SDKs' sdk.json and the names each takes, each verified and held against removal until released.
-struct SdkSource<'a> {
+/// Installed toolchains' toolchain.json and the names each takes, each verified and held against removal until released.
+struct ToolchainSource<'a> {
     m: &'a Manager,
     held: Mutex<Vec<Installed>>,
 }
 
-impl SdkSource<'_> {
-    fn get(&self, id: &str) -> Result<(SdkManifest, SdkNames)> {
-        let mut held = self.held.lock().expect("the held SDKs");
+impl ToolchainSource<'_> {
+    fn get(&self, id: &str) -> Result<(ToolchainManifest, ToolchainNames)> {
+        let mut held = self.held.lock().expect("the held toolchains");
         if let Some(h) = held.iter().find(|h| h.id == id) {
             return Ok((h.manifest.clone(), h.names()?));
         }
-        let installed = self.m.use_sdk(id)?;
+        let installed = self.m.use_toolchain(id)?;
         let found = (installed.manifest.clone(), installed.names()?);
         held.push(installed);
         Ok(found)
     }
 
     fn release(self) {
-        for h in self.held.into_inner().expect("the held SDKs") {
+        for h in self.held.into_inner().expect("the held toolchains") {
             let _ = h.release();
         }
     }
@@ -105,8 +105,8 @@ fn event_of(e: &LedgerEvent) -> Answer {
 
 fn status_for(sub: &str) -> Status {
     match sub {
-        "yank-sdk" => Status::Yanked,
-        "revoke-sdk" => Status::Revoked,
+        "yank-toolchain" => Status::Yanked,
+        "revoke-toolchain" => Status::Revoked,
         _ => Status::Active,
     }
 }
@@ -139,7 +139,7 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
     rack_publish::check_review_policy(&s.config, || Ok(session.manager()?.root.clone()))?;
     let reason = opt("reason");
     let event = match sub {
-        "yank-sdk" | "unyank-sdk" | "revoke-sdk" => rack_publish::set_sdk(&mut s, &opt("id"), status_for(sub), &reason, now)?,
+        "yank-toolchain" | "unyank-toolchain" | "revoke-toolchain" => rack_publish::set_toolchain(&mut s, &opt("id"), status_for(sub), &reason, now)?,
         "plan" => return plan(&s, &index_at(&opt("index"))?),
         "update" => {
             let events = rack_publish::follow(&mut s, &index_at(&opt("index"))?, now)?;
@@ -168,9 +168,9 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
         }
         _ => {
             let m = session.manager()?;
-            let sdks = SdkSource { m, held: Mutex::new(vec![]) };
-            let result = maintainer(session.ctx, sub, &mut s, m, &sdks, opts, now);
-            sdks.release();
+            let toolchains = ToolchainSource { m, held: Mutex::new(vec![]) };
+            let result = maintainer(session.ctx, sub, &mut s, m, &toolchains, opts, now);
+            toolchains.release();
             match result? {
                 Done::Event(e) => *e,
                 Done::Answer(a) => return Ok(*a),
@@ -185,9 +185,9 @@ enum Done {
     Answer(Box<Answer>),
 }
 
-fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSource, opts: &BTreeMap<String, String>, now: Time) -> Result<Done> {
+fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: &ToolchainSource, opts: &BTreeMap<String, String>, now: Time) -> Result<Done> {
     let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
-    let get = |id: &str| sdks.get(id);
+    let get = |id: &str| toolchains.get(id);
     let (name, version, source) = (opt("name"), opt("version"), PathBuf::from(opt("source")));
     let listed = |index| Listed { index, name: &name, version: &version, clone: &source };
     let uploads = rack_publish::Uploads { policy: m.archive_policy.clone(), scratch: std::env::temp_dir(), cancel: ctx.cancel };
@@ -199,7 +199,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
                 ("name".into(), J::str(&c.record.name)),
                 ("version".into(), J::str(&c.record.version)),
                 ("change".into(), J::str(c.kind())),
-                ("sdk".into(), J::str(&c.sdk.id)),
+                ("toolchain".into(), J::str(&c.toolchain.id)),
                 ("sourceCommit".into(), J::str(&c.record.source_commit)),
                 ("archiveSha256".into(), J::str(&c.record.archive.sha256)),
             ]);
@@ -208,25 +208,25 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
         }
         "build" => {
             let index = index_at(&opt("index"))?;
-            let c = rack_publish::review(s, listed(&index), &opt("sdk"), &get, now)?;
-            sdks.get(&c.sdk.id)?;
-            let held = sdks.held.lock().expect("the held SDKs");
-            let inst = held.iter().find(|h| h.id == c.sdk.id).expect("the SDK just held");
+            let c = rack_publish::review(s, listed(&index), &opt("toolchain"), &get, now)?;
+            toolchains.get(&c.toolchain.id)?;
+            let held = toolchains.held.lock().expect("the held toolchains");
+            let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
             let env = workflow_env(ctx, m);
             let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, req);
             let out = PathBuf::from(opt("out"));
             let rec = rack_publish::build(s, &c, &check, &m.cache(), ctx.cancel, &m.archive_policy, &out, now)?;
-            let report = rec.proof_report_sha256_by_sdk.get(&c.sdk.id).cloned().unwrap_or_default();
+            let report = rec.proof_report_sha256_by_toolchain.get(&c.toolchain.id).cloned().unwrap_or_default();
             let res = J::sorted(vec![
                 ("name".into(), J::str(&rec.name)),
                 ("version".into(), J::str(&rec.version)),
-                ("sdk".into(), J::str(&c.sdk.id)),
+                ("toolchain".into(), J::str(&c.toolchain.id)),
                 ("change".into(), J::str(c.kind())),
                 ("archiveSha256".into(), J::str(&rec.archive.sha256)),
                 ("proofReportSha256".into(), J::str(&report)),
                 ("out".into(), J::str(opt("out"))),
             ]);
-            let did = format!("checked {}@{} with SDK {}, every proof and test passing", rec.name, rec.version, c.sdk.id);
+            let did = format!("checked {}@{} with toolchain {}, every proof and test passing", rec.name, rec.version, c.toolchain.id);
             let next = format!("publish its archive, its proof report and, where there are any, its proof results as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, opt("out"));
             Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![opt("out")]).more(next))))
         }
@@ -238,8 +238,8 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
         }
         _ => {
             let data = std::fs::read(opt("record")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("record"))))?;
-            let record = SdkRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid SDK record", opt("record"))))?;
-            Ok(Done::Event(Box::new(rack_publish::add_sdk(s, record, &uploads, now)?)))
+            let record = ToolchainRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid toolchain record", opt("record"))))?;
+            Ok(Done::Event(Box::new(rack_publish::add_toolchain(s, record, &uploads, now)?)))
         }
     }
 }

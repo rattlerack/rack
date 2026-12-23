@@ -1,46 +1,46 @@
-//! An SDK's own documents: its sdk.json and its install record.
+//! A toolchain's own documents: its toolchain.json and its install record.
 
-use crate::documents::{SdkRecord, SDK_TARGET, MAX_SDK_ARCHIVE_BYTES, parse_document};
+use crate::documents::{ToolchainRecord, TOOLCHAIN_TARGET, MAX_TOOLCHAIN_ARCHIVE_BYTES, parse_document};
 use crate::encode::{m, strings};
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Value};
 use crate::time::{Time, format_time};
 use crate::Error;
 
-/// Limits on an SDK's own documents.
-pub const MAX_SDK_MANIFEST_BYTES: usize = 64 << 10;
+/// Limits on a toolchain's own documents.
+pub const MAX_TOOLCHAIN_MANIFEST_BYTES: usize = 64 << 10;
 pub const MAX_INSTALL_BYTES: usize = 64 << 10;
-pub const MAX_SDK_BUILD_FLAGS: usize = 32;
-pub const SDK_ARCHIVE_TOP_PREFIX: &str = "rattlerack-sdk-";
-pub const SDK_MANIFEST_NAME: &str = "sdk.json";
-pub const SDK_INVENTORY_NAME: &str = "files.sha256";
+pub const MAX_TOOLCHAIN_BUILD_FLAGS: usize = 32;
+pub const TOOLCHAIN_ARCHIVE_TOP_PREFIX: &str = "rattle-toolchain-";
+pub const TOOLCHAIN_MANIFEST_NAME: &str = "toolchain.json";
+pub const TOOLCHAIN_INVENTORY_NAME: &str = "files.sha256";
 const INSTALL_STATUS_INSTALLED: &str = "installed";
 
-/// The paths, relative to the SDK's root, of the executables rack runs.
+/// The paths, relative to the toolchain's root, of the executables rack runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SdkTools {
+pub struct ToolchainTools {
     pub bazel: String,
     pub rattle: String,
     pub antt: String,
 }
 
-/// The SDK's Bazel adapter: the module that projects depend on, the index registry and archive
+/// The toolchain's Bazel adapter: the module that projects depend on, the index registry and archive
 /// folder it serves offline, and the flags every build with it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SdkBazel {
+pub struct ToolchainBazel {
     pub module: String,
     pub registry: String,
     pub distdir: String,
     pub build_flags: Vec<String>,
 }
 
-/// An installed SDK's sdk.json (section 7.2): the identity fields of its catalog record, all
+/// An installed toolchain's toolchain.json (section 7.2): the identity fields of its catalog record, all
 /// but those that cannot be inside the archive (the archive's own descriptor) and those the
-/// catalog may change (status, createdAt and notes), with the SDK's tools and Bazel adapter.
+/// catalog may change (status, createdAt and notes), with the toolchain's tools and Bazel adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SdkManifest {
+pub struct ToolchainManifest {
     pub id: String,
-    pub sdk_module_version: String,
+    pub toolchain_module_version: String,
     pub target: String,
     pub source_repo: String,
     pub source_commit: String,
@@ -49,8 +49,8 @@ pub struct SdkManifest {
     pub bazel_version: String,
     pub compiler_sha256: String,
     pub proof_report_sha256: String,
-    pub tools: SdkTools,
-    pub bazel: SdkBazel,
+    pub tools: ToolchainTools,
+    pub bazel: ToolchainBazel,
     pub proof_report: String,
     pub sbom: String,
 }
@@ -64,18 +64,18 @@ fn check_build_flag(s: &str, path: &str) -> Result<(), Error> {
     if ok { Ok(()) } else { Err(field_error(path, format!("{s:?} is not a Bazel option of the form --NAME[=VALUE]"))) }
 }
 
-impl SdkManifest {
-    /// Reads and validates sdk.json.
-    pub fn parse(data: &[u8]) -> Result<SdkManifest, Error> {
-        let v = parse_document(data, MAX_SDK_MANIFEST_BYTES)?;
+impl ToolchainManifest {
+    /// Reads and validates toolchain.json.
+    pub fn parse(data: &[u8]) -> Result<ToolchainManifest, Error> {
+        let v = parse_document(data, MAX_TOOLCHAIN_MANIFEST_BYTES)?;
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
         let id = o.string("id", &check_version)?;
-        let sdk_module_version = o.string("sdkModuleVersion", &check_version)?;
-        if sdk_module_version != id {
-            return Err(field_error("sdkModuleVersion", format!("is {sdk_module_version:?}, not the id {id:?}")));
+        let toolchain_module_version = o.string("toolchainModuleVersion", &check_version)?;
+        if toolchain_module_version != id {
+            return Err(field_error("toolchainModuleVersion", format!("is {toolchain_module_version:?}, not the id {id:?}")));
         }
-        let target = o.string("target", &one_of(&[SDK_TARGET]))?;
+        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET]))?;
         let source_repo = o.string("sourceRepo", &check_https_url)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
         let patch_set_sha256 = o.string("patchSetSha256", &check_digest)?;
@@ -84,7 +84,7 @@ impl SdkManifest {
         let compiler_sha256 = o.string("compilerSha256", &check_digest)?;
         let proof_report_sha256 = o.string("proofReportSha256", &check_digest)?;
         let mut to = o.object("tools")?;
-        let tools = SdkTools {
+        let tools = ToolchainTools {
             bazel: to.string("bazel", &check_relative_path)?,
             rattle: to.string("rattle", &check_relative_path)?,
             antt: to.string("antt", &check_relative_path)?,
@@ -94,7 +94,7 @@ impl SdkManifest {
         let module = bo.string("module", &one_of(&["rattle"]))?;
         let registry = bo.string("registry", &check_relative_path)?;
         let distdir = bo.string("distdir", &check_relative_path)?;
-        let (flags, flags_path) = bo.array("buildFlags", MAX_SDK_BUILD_FLAGS)?;
+        let (flags, flags_path) = bo.array("buildFlags", MAX_TOOLCHAIN_BUILD_FLAGS)?;
         let mut build_flags = Vec::new();
         for (i, v) in flags.iter().enumerate() {
             build_flags.push(as_string(v, &index(&flags_path, i), &check_build_flag)?);
@@ -103,9 +103,9 @@ impl SdkManifest {
         let proof_report = o.string("proofReport", &check_relative_path)?;
         let sbom = o.string("sbom", &check_relative_path)?;
         o.done()?;
-        Ok(SdkManifest {
+        Ok(ToolchainManifest {
             id,
-            sdk_module_version,
+            toolchain_module_version,
             target,
             source_repo,
             source_commit,
@@ -115,18 +115,18 @@ impl SdkManifest {
             compiler_sha256,
             proof_report_sha256,
             tools,
-            bazel: SdkBazel { module, registry, distdir, build_flags },
+            bazel: ToolchainBazel { module, registry, distdir, build_flags },
             proof_report,
             sbom,
         })
     }
 
-    /// Checks that the manifest names the same SDK as a catalog record, field by field, and
+    /// Checks that the manifest names the same toolchain as a catalog record, field by field, and
     /// names the first field that differs.
-    pub fn match_record(&self, r: &SdkRecord) -> Result<(), Error> {
+    pub fn match_record(&self, r: &ToolchainRecord) -> Result<(), Error> {
         for (name, manifest, record) in [
             ("id", &self.id, &r.id),
-            ("sdkModuleVersion", &self.sdk_module_version, &r.sdk_module_version),
+            ("toolchainModuleVersion", &self.toolchain_module_version, &r.toolchain_module_version),
             ("target", &self.target, &r.target),
             ("sourceRepo", &self.source_repo, &r.source_repo),
             ("sourceCommit", &self.source_commit, &r.source_commit),
@@ -137,7 +137,7 @@ impl SdkManifest {
             ("proofReportSha256", &self.proof_report_sha256, &r.proof_report_sha256),
         ] {
             if manifest != record {
-                return Err(field_error(name, format!("is {manifest:?}, but the catalog's record of SDK {} says {record:?}", r.id)));
+                return Err(field_error(name, format!("is {manifest:?}, but the catalog's record of toolchain {} says {record:?}", r.id)));
             }
         }
         Ok(())
@@ -148,7 +148,7 @@ impl SdkManifest {
         Value::obj(vec![
             m("schema", Value::int(1)),
             m("id", Value::str(&self.id)),
-            m("sdkModuleVersion", Value::str(&self.sdk_module_version)),
+            m("toolchainModuleVersion", Value::str(&self.toolchain_module_version)),
             m("target", Value::str(&self.target)),
             m("sourceRepo", Value::str(&self.source_repo)),
             m("sourceCommit", Value::str(&self.source_commit)),
@@ -180,7 +180,7 @@ impl SdkManifest {
     }
 }
 
-/// How an installed SDK came to be (section 7.6): the signed catalog that named it and the
+/// How an installed toolchain came to be (section 7.6): the signed catalog that named it and the
 /// archive it was unpacked from. Only a complete, verified installation has a record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Install {
@@ -200,9 +200,9 @@ impl Install {
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
         let id = o.string("id", &check_version)?;
-        let target = o.string("target", &one_of(&[SDK_TARGET]))?;
+        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET]))?;
         let archive_sha256 = o.string("archiveSha256", &check_digest)?;
-        let archive_size_bytes = o.integer("archiveSizeBytes", 1, MAX_SDK_ARCHIVE_BYTES)?;
+        let archive_size_bytes = o.integer("archiveSizeBytes", 1, MAX_TOOLCHAIN_ARCHIVE_BYTES)?;
         let catalog_sequence = o.integer("catalogSequence", 1, MAX_SAFE_INTEGER)?;
         let catalog_payload_sha256 = o.string("catalogPayloadSha256", &check_digest)?;
         let installed_at = o.time("installedAt")?;

@@ -327,7 +327,7 @@ mod tests {
     fn shown(steps: &[&'static str], events: &[(u64, Event)], keys: &[Key], at: u64, columns: usize, style: Style) -> Vec<String> {
         let start = Instant::now();
         let mut s = State::new("rack build".into(), steps, false, start);
-        s.hear(&Event::About(vec!["wire".into(), "SDK 0.1.0".into()]), start);
+        s.hear(&Event::About(vec!["wire".into(), "toolchain 0.1.0".into()]), start);
         for (t, e) in events {
             s.hear(e, start + Duration::from_secs(*t));
         }
@@ -339,7 +339,7 @@ mod tests {
         let count = |done, total| Some(Count { done, total, unit: Unit::Actions });
         vec![
             (0, Event::Began { step: "inputs" }),
-            (2, Event::Done { step: "inputs", result: "lock, SDK and 2 cans checked".into() }),
+            (2, Event::Done { step: "inputs", result: "lock, toolchain and 2 cans checked".into() }),
             (2, Event::Began { step: "build" }),
             (54, Event::Working { step: "build", count: count(128, 209), what: "Checking the theorem of @wire//:wire".into() }),
         ]
@@ -352,8 +352,8 @@ mod tests {
         assert_eq!(
             shown(STEPS, &build(), &[], 72, 111, PLAIN),
             [
-                &format!("rack build · wire · SDK 0.1.0{}1 min 12 s", " ".repeat(71)),
-                " ✓ inputs      lock, SDK and 2 cans checked",
+                &format!("rack build · wire · toolchain 0.1.0{}1 min 12 s", " ".repeat(65)),
+                " ✓ inputs      lock, toolchain and 2 cans checked",
                 "›◐ build       ━━━━━━━━━━━━━━━━━━━━━━────────────── 128 of 209   Checking the theorem of @wire//:wire · 18 s",
                 " · result      ",
                 " Ctrl-C cancel · ↑ ↓ step",
@@ -372,10 +372,10 @@ mod tests {
     fn a_download_says_how_fast_it_comes_and_how_long_it_takes_in_ascii_too() {
         let events = [
             (0, Event::Began { step: "download" }),
-            (37, Event::Working { step: "download", count: Some(Count { done: 518_000_000, total: 903_000_000, unit: Unit::Bytes }), what: "SDK 0.1.0".into() }),
+            (37, Event::Working { step: "download", count: Some(Count { done: 518_000_000, total: 903_000_000, unit: Unit::Bytes }), what: "toolchain 0.1.0".into() }),
         ];
         let rows = shown(&["catalog", "download"], &events, &[], 37, 90, Style::default());
-        assert_eq!(rows[2], ">* download    ################------------ 518 of 903 MB, 14 MB/s, 28 s left   SDK 0.1.0");
+        assert_eq!(rows[2], ">* download    ############---------- 518 of 903 MB, 14 MB/s, 28 s left   toolchain 0.1.0");
         assert_eq!(rows[1], " . catalog     ");
     }
 
@@ -395,7 +395,7 @@ mod tests {
         let mut events = build();
         events.push((55, Event::Output("warning: unused variable `x`".into())));
         let rows = shown(STEPS, &events, &[Key::Up, Key::Char('l')], 72, 80, PLAIN);
-        assert_eq!(rows[1..3], ["›✓ inputs      lock, SDK and 2 cans checked", "               took 2 s"]);
+        assert_eq!(rows[1..3], ["›✓ inputs      lock, toolchain and 2 cans checked", "               took 2 s"]);
         assert_eq!(rows[5..], ["   warning: unused variable `x`", " Ctrl-C cancel · l hide log · ↓ step"]);
     }
 

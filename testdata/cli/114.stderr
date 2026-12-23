@@ -1,1 +1,1 @@
-error: --sdk "latest" is neither an SDK id nor none: "latest" is not a canonical MAJOR.MINOR.PATCH version
+error: --toolchain "latest" is neither a toolchain id nor none: "latest" is not a canonical MAJOR.MINOR.PATCH version

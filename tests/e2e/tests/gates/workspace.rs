@@ -1,4 +1,4 @@
-//! A workspace on the real SDK, through the CLI: three members that use each other from source,
+//! A workspace on the real toolchain, through the CLI: three members that use each other from source,
 //! one of them not published and one with a can from the registry, locked, built, tested, checked,
 //! verified and run, together and one at a time; an error in one that another uses; and what
 //! publishing a member waits for.
@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Library, Outcome, SyntheticSdk, digest, fixtures, publish, record};
+use rack_registrytest::{Catalog, Library, Outcome, SyntheticToolchain, digest, fixtures, publish, record};
 use rack_schema::{Lock, Status};
 use serde_json::Value;
 
@@ -30,21 +30,21 @@ fn named(source: &str) -> String {
 }
 
 pub fn a_workspace_builds_from_one_lock() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    // An SDK that one of the cans supports, so the catalog lists it, and no place installs.
-    let other = SyntheticSdk::new("0.9.0");
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    // A toolchain that one of the cans supports, so the catalog lists it, and no place installs.
+    let other = SyntheticToolchain::new("0.9.0");
     let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let libraries = fixtures(&manifest.id, "0.9.0");
-    let first = Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk, other], cans: publish(Some(&origin), &libraries, issued).unwrap() };
+    let first = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap() };
     deploy(&origin, &first);
     let site = Site::new("e2e-workspace", &origin);
     let a = site.place("a");
-    a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let top = a.work().join("ws");
     let cli = |dir: &Path, want: i32, args: &[&str]| a.cli(&rack, dir, want, args);
 
@@ -127,7 +127,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     assert!(e["details"]["rule"] == "unpublished" && e["details"]["members"] == "ws_floor" && text(&e["message"]).contains("ws_mid depends on ws_floor 0.1.0"), "{e}");
     let mut libraries = libraries;
     libraries.push(Library::new("ws_floor", "0.1.0", &[], good.clone(), &[&manifest.id]));
-    let second = Catalog { sequence: 2, issued: a_minute_ago(), previous: Some(digest(&first.payload())), sdks: first.sdks.clone(), cans: publish(Some(&origin), &libraries, issued).unwrap() };
+    let second = Catalog { sequence: 2, issued: a_minute_ago(), previous: Some(digest(&first.payload())), toolchains: first.toolchains.clone(), cans: publish(Some(&origin), &libraries, issued).unwrap() };
     deploy(&origin, &second);
     edit(&source, "{\n    7\n}", "{\n    8\n}");
     cli(&mid, 0, &prepare);

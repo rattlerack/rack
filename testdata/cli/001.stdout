@@ -3,8 +3,8 @@ Usage: rack COMMAND [ARGUMENTS] [FLAGS]
 
 Start:
   init    make a new project in the folder NAME
-  setup   install rack and its SDK for this user, first on PATH
-  doctor  check this host, rack itself, the trust state and the default SDK
+  setup   install rack and its toolchain for this user, first on PATH
+  doctor  check this host, rack itself, the trust state and the default toolchain
 
 Work on a project:
   check   check the code quickly while you edit it
@@ -28,12 +28,12 @@ Publish a library:
   can prepare  check, build and test this library and write its archive and its table
                for the index
 
-SDKs:
-  sdk list     list installed SDKs and, online, the catalog's
-  sdk install  install an SDK from the signed catalog
-  sdk default  make an installed SDK the default for new projects
-  sdk remove   remove an installed SDK, unless it is the default or in use
-  sdk use      select an installed SDK for the project here
+Toolchains:
+  toolchain list     list installed toolchains and, online, the catalog's
+  toolchain install  install a toolchain from the signed catalog
+  toolchain default  make an installed toolchain the default for new projects
+  toolchain remove   remove an installed toolchain, unless it is the default or in use
+  toolchain use      select an installed toolchain for the project here
 
 rack itself:
   self check      look for a newer rack
@@ -61,9 +61,9 @@ Flags, before or after the command:
 `rack COMMAND --help` says all about one command, and `rack --json COMMAND --help` says it
 to a program.
 
-Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache prerequisite,
-4 network, authenticity or revocation, 5 resolution, 6 build, test or proof, 7 I/O or
-concurrent operation, 8 policy, 9 internal, 130 cancelled.
+Exit status: 0 success, 2 invalid invocation, 3 missing toolchain, host or cache
+prerequisite, 4 network, authenticity or revocation, 5 resolution, 6 build, test or proof,
+7 I/O or concurrent operation, 8 policy, 9 internal, 130 cancelled.
 
 Rattle is experimental research software; a proof rack reports is checked by that
 research toolchain, not a production-safety guarantee.

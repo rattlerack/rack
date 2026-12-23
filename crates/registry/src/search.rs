@@ -18,7 +18,7 @@ pub struct Hit {
     pub name: String,
     pub description: String,
     pub latest: String,
-    pub supported_sdks: Vec<String>,
+    pub supported_toolchains: Vec<String>,
 }
 
 /// rack search's result.
@@ -73,15 +73,15 @@ pub fn search(p: &Payload, query: &str) -> Result<SearchResult> {
             res.truncated = true;
             break;
         }
-        res.cans.push(Hit { name: r.name.clone(), description: r.description.clone(), latest: r.version.clone(), supported_sdks: r.supported_sdks.clone() });
+        res.cans.push(Hit { name: r.name.clone(), description: r.description.clone(), latest: r.version.clone(), supported_toolchains: r.supported_toolchains.clone() });
     }
     Ok(res)
 }
 
-/// One SDK's proof report of a release.
+/// One toolchain's proof report of a release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofReport {
-    pub sdk: String,
+    pub toolchain: String,
     pub sha256: String,
     pub url: String,
 }
@@ -118,7 +118,7 @@ pub struct InfoResult {
     pub homepage: String,
     pub license: String,
     pub dependencies: BTreeMap<String, String>,
-    pub supported_sdks: Vec<String>,
+    pub supported_toolchains: Vec<String>,
     pub proof_reports: Vec<ProofReport>,
     pub archive: InfoArchive,
     pub source_repo: String,
@@ -176,14 +176,14 @@ pub fn info(p: &Payload, name: &str, version: Option<&str>) -> Result<InfoResult
         homepage: chosen.homepage.clone(),
         license: chosen.license.clone(),
         dependencies: chosen.dependencies.clone(),
-        supported_sdks: chosen.supported_sdks.clone(),
+        supported_toolchains: chosen.supported_toolchains.clone(),
         proof_reports: chosen
-            .supported_sdks
+            .supported_toolchains
             .iter()
-            .map(|sdk| ProofReport {
-                sdk: sdk.clone(),
-                sha256: chosen.proof_report_sha256_by_sdk.get(sdk).cloned().unwrap_or_default(),
-                url: chosen.proof_report_url_by_sdk.get(sdk).cloned().unwrap_or_default(),
+            .map(|toolchain| ProofReport {
+                toolchain: toolchain.clone(),
+                sha256: chosen.proof_report_sha256_by_toolchain.get(toolchain).cloned().unwrap_or_default(),
+                url: chosen.proof_report_url_by_toolchain.get(toolchain).cloned().unwrap_or_default(),
             })
             .collect(),
         archive: InfoArchive { url: chosen.archive.url.clone(), sha256: chosen.archive.sha256.clone(), size_bytes: chosen.archive.size_bytes },

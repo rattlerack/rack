@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
-use rack_schema::{Manifest, CanRecord, SdkBazel, SdkManifest, SdkTools};
+use rack_schema::{Manifest, CanRecord, ToolchainBazel, ToolchainManifest, ToolchainTools};
 
 /// The files a can may hold at its root (section 8.4).
 const CAN_TOP_FILES: [&str; 6] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
@@ -33,12 +33,12 @@ fn extension(p: &str) -> &str {
     base.rfind('.').map_or("", |i| &base[i..])
 }
 
-/// What generation reads of an SDK: its id, which is also its module's version, and its module,
+/// What generation reads of a toolchain: its id, which is also its module's version, and its module,
 /// which the schema fixes as rattle.
-pub fn generation_sdk(id: &str) -> SdkManifest {
-    SdkManifest {
+pub fn generation_toolchain(id: &str) -> ToolchainManifest {
+    ToolchainManifest {
         id: id.into(),
-        sdk_module_version: id.into(),
+        toolchain_module_version: id.into(),
         target: String::new(),
         source_repo: String::new(),
         source_commit: String::new(),
@@ -47,8 +47,8 @@ pub fn generation_sdk(id: &str) -> SdkManifest {
         bazel_version: String::new(),
         compiler_sha256: String::new(),
         proof_report_sha256: String::new(),
-        tools: SdkTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
-        bazel: SdkBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
+        tools: ToolchainTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
+        bazel: ToolchainBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
         proof_report: String::new(),
         sbom: String::new(),
     }
@@ -62,7 +62,7 @@ pub(crate) fn go_map(m: &std::collections::BTreeMap<String, String>) -> String {
 /// Checks a cached can archive against its signed record before Bazel reads it (sections
 /// 8.3 and 8.4): it unpacks safely under the root folder NAME-VERSION; it holds only what a
 /// can may; its rack.toml names the record's can, version and dependencies, as a
-/// library for an SDK the record supports; and its MODULE.bazel and BUILD.bazel are exactly what
+/// library for a toolchain the record supports; and its MODULE.bazel and BUILD.bazel are exactly what
 /// rack generates from that rack.toml. It fails with INTEGRITY. `archive` is the open file
 /// [`rack_transport::Cas::open`] checked against the record's digest, so the bytes checked here
 /// are the bytes it checked.
@@ -89,10 +89,10 @@ pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> R
         if m.dependencies != r.dependencies {
             return Err(bad(format!("declares dependencies {}, but its signed record says {}", go_map(&m.dependencies), go_map(&r.dependencies))));
         }
-        if !r.supported_sdks.contains(&m.sdk) {
-            return Err(bad(format!("was prepared for SDK {}, which its record does not list", m.sdk)));
+        if !r.supported_toolchains.contains(&m.toolchain) {
+            return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));
         }
-        let want_module = rack_project::generate_module(&m, &generation_sdk(&m.sdk))?;
+        let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
         let want_build = rack_project::generate_build(&m)?;
         for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
             if read(name)? != want {

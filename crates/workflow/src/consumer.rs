@@ -1,4 +1,4 @@
-//! The consumer commands that edit and lock a project: add, remove, sdk use, lock and update.
+//! The consumer commands that edit and lock a project: add, remove, toolchain use, lock and update.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -8,9 +8,9 @@ use rack_bazel::{Confine, Limits};
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, Generated, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, Project, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{Lock, LockedCan, LockedMember, Manifest, CanRecord, SdkRecord};
+use rack_schema::{Lock, LockedCan, LockedMember, Manifest, CanRecord, ToolchainRecord};
 use rack_progress::Progress;
-use rack_sdk::{Installed, Manager};
+use rack_toolchain::{Installed, Manager};
 use rack_transport::{Cancel, Held};
 use rack_trust::{Catalog, Use};
 
@@ -18,7 +18,7 @@ use crate::archive::check_can_archive;
 use crate::pick::Open;
 use crate::staged::{Staged, resolve, same_graph};
 
-/// What the consumer commands run with: the user's SDK store and trust state, the sandbox, and
+/// What the consumer commands run with: the user's toolchain store and trust state, the sandbox, and
 /// Bazel's sizing.
 pub struct Env<'a> {
     pub manager: &'a Manager,
@@ -49,8 +49,8 @@ impl Env<'_> {
             state: p.state(""),
             workspace: w.clone(),
             targets,
-            sdk_dir: inst.dir.clone(),
-            sdk: inst.manifest.clone(),
+            toolchain_dir: inst.dir.clone(),
+            toolchain: inst.manifest.clone(),
             releases,
             cas_dir: None,
             jobs: self.jobs,
@@ -92,7 +92,7 @@ pub struct RemoveResult {
     pub lock_stale: bool,
 }
 
-/// rack sdk use's result.
+/// rack toolchain use's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UseResult {
     pub id: String,
@@ -121,19 +121,19 @@ pub(crate) fn go_list(items: &[String]) -> String {
     format!("[{}]", items.join(" "))
 }
 
-/// Checks that the release name@minimum exists, is active and was checked with the SDK (rack add
+/// Checks that the release name@minimum exists, is active and was checked with the toolchain (rack add
 /// and rack update).
-fn check_release(cat: &Catalog, name: &str, minimum: &str, sdk_id: &str) -> Result<()> {
+fn check_release(cat: &Catalog, name: &str, minimum: &str, toolchain_id: &str) -> Result<()> {
     cat.use_can(name, minimum, Use::Fresh)?;
     let Some(r) = record_of(cat, name, minimum) else {
         return Err(Error::new(Code::Internal, format!("the catalog lists {name}@{minimum} twice over")));
     };
-    if r.supported_sdks.iter().any(|id| id == sdk_id) {
+    if r.supported_toolchains.iter().any(|id| id == toolchain_id) {
         return Ok(());
     }
-    Err(Error::new(Code::Resolution, format!("{name}@{minimum} was not checked with SDK {sdk_id} (it supports {})", go_list(&r.supported_sdks)))
+    Err(Error::new(Code::Resolution, format!("{name}@{minimum} was not checked with toolchain {toolchain_id} (it supports {})", go_list(&r.supported_toolchains)))
         .with("can", format!("{name}@{minimum}"))
-        .with("sdk", sdk_id))
+        .with("toolchain", toolchain_id))
 }
 
 /// Whether the lock no longer matches the members' manifests.
@@ -147,7 +147,7 @@ fn lock_stale(p: &Project, w: &Workspace) -> Result<bool> {
             return Ok(true);
         }
     }
-    Ok(l.members.len() != w.members.len() || l.sdk_id != w.sdk())
+    Ok(l.members.len() != w.members.len() || l.toolchain_id != w.toolchain())
 }
 
 /// The members with those that `change` returns true for changed, decided on anew, and the files
@@ -192,7 +192,7 @@ fn parse_requirements(all: &[String]) -> Result<Vec<(String, String)>> {
 }
 
 /// Makes each name@minimum a direct dependency (rack add), all of them or none: the release must
-/// exist, be active and have been checked with the project's SDK, or `name` be another member of
+/// exist, be active and have been checked with the project's toolchain, or `name` be another member of
 /// the workspace, whose version gives it. The same minimum again changes nothing; another
 /// replaces it.
 pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
@@ -211,7 +211,7 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
                 if catalog.is_none() {
                     catalog = Some(e.manager.catalog(e.cancel, false)?);
                 }
-                check_release(catalog.as_ref().expect("the catalog just read"), name, minimum, &m.sdk)?;
+                check_release(catalog.as_ref().expect("the catalog just read"), name, minimum, &m.toolchain)?;
             }
             m.dependencies.insert(name.clone(), minimum.clone());
             changed = true;
@@ -237,20 +237,20 @@ pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
     Ok(RemoveResult { cans, lock_stale: stale })
 }
 
-/// Sets the project's SDK, or that of every member of its workspace, which share one (rack sdk
+/// Sets the project's toolchain, or that of every member of its workspace, which share one (rack toolchain
 /// use): it must be installed and active in the latest catalog. Nothing else changes.
-pub fn use_sdk(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
-    rack_schema::check_version_string(id).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("{} is not an SDK id", rack_publish::go_quote(id))))?;
+pub fn use_toolchain(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
+    rack_schema::check_version_string(id).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("{} is not a toolchain id", rack_publish::go_quote(id))))?;
     let cat = e.manager.catalog(e.cancel, false)?;
-    cat.use_sdk(id, Use::Fresh)?;
+    cat.use_toolchain(id, Use::Fresh)?;
     let step = e.progress.begin("check");
-    e.manager.use_sdk(id)?.release()?;
-    step.done(format!("SDK {id} is whole"));
+    e.manager.use_toolchain(id)?.release()?;
+    step.done(format!("toolchain {id} is whole"));
     let stale = edit_manifests(e, dir, true, &mut |_, m| {
-        if m.sdk == id {
+        if m.toolchain == id {
             return Ok(false);
         }
-        m.sdk = id.into();
+        m.toolchain = id.into();
         Ok(true)
     })?;
     Ok(UseResult { id: id.into(), lock_stale: stale })
@@ -269,7 +269,7 @@ pub struct LockOptions {
 /// rack lock's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockResult {
-    pub sdk: String,
+    pub toolchain: String,
     pub catalog_sequence: i64,
     pub cans: Vec<CanRef>,
     pub lock_sha256: String,
@@ -303,7 +303,7 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
                         return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {name}@{minimum}`")));
                     }
                     if o.w.by_name(name).is_none() {
-                        check_release(&cat, name, minimum, &m.sdk)?;
+                        check_release(&cat, name, minimum, &m.toolchain)?;
                     }
                     changed |= m.dependencies.insert(name.clone(), minimum.clone()).as_ref() != Some(minimum);
                 }
@@ -312,30 +312,30 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
             &|m| m.folder == here,
         )?;
     }
-    let (sdk_record, inst) = lockable_sdk(e, &cat, w.sdk())?;
-    let result = lock_with(e, &o.p, &w, &cat, &sdk_record, &inst, opts, files);
+    let (toolchain_record, inst) = lockable_toolchain(e, &cat, w.toolchain())?;
+    let result = lock_with(e, &o.p, &w, &cat, &toolchain_record, &inst, opts, files);
     inst.release()?;
     result
 }
 
-/// The SDK a new lock is made with: active in the catalog, and installed from its archive.
-pub(crate) fn lockable_sdk(e: &Env, cat: &Catalog, id: &str) -> Result<(SdkRecord, Installed)> {
-    cat.use_sdk(id, Use::Fresh)?;
-    let record = sdk_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no SDK {id}")))?;
-    let inst = e.manager.use_sdk(id)?;
+/// The toolchain a new lock is made with: active in the catalog, and installed from its archive.
+pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str) -> Result<(ToolchainRecord, Installed)> {
+    cat.use_toolchain(id, Use::Fresh)?;
+    let record = toolchain_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no toolchain {id}")))?;
+    let inst = e.manager.use_toolchain(id)?;
     if inst.record.archive_sha256 != record.archive.sha256 {
         let why = Error::new(
             Code::Integrity,
-            format!("installed SDK {id} came from archive {}, but the catalog's is {}: reinstall it", inst.record.archive_sha256, record.archive.sha256),
+            format!("installed toolchain {id} came from archive {}, but the catalog's is {}: reinstall it", inst.record.archive_sha256, record.archive.sha256),
         );
         inst.release()?;
-        return Err(why.with("sdk", id));
+        return Err(why.with("toolchain", id));
     }
     Ok((record, inst))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, sdk_record: &SdkRecord, inst: &Installed, opts: &LockOptions, mut files: BTreeMap<String, Vec<u8>>) -> Result<LockResult> {
+fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, opts: &LockOptions, mut files: BTreeMap<String, Vec<u8>>) -> Result<LockResult> {
     let names = inst.names()?;
     for m in &w.members {
         if let Some(why) = names.clash(&m.manifest.name, false) {
@@ -368,7 +368,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, sdk_record: &Sd
         files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
     }
     let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
-    let (l, held) = resolve_lock(e, p, st, cat, sdk_record, inst, &generated)?;
+    let (l, held) = resolve_lock(e, p, st, cat, toolchain_record, inst, &generated)?;
     held.release();
     let step = e.progress.begin("write");
     let data = rack_project::encode_lock(&l)?;
@@ -376,16 +376,16 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, sdk_record: &Sd
     files.insert(LOCK_FILE.into(), data);
     p.commit(&files)?;
     step.done(LOCK_FILE);
-    Ok(LockResult { sdk: l.sdk_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
+    Ok(LockResult { toolchain: l.toolchain_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
 }
 
 /// Resolves what `st` stages from the latest catalog, fetches and checks the archives selected,
 /// resolves again from the frozen inputs, as every later build does, and returns the lock with the
 /// archives held. `generated` are the members' generated files.
-pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, sdk_record: &SdkRecord, inst: &Installed, generated: &[Generated]) -> Result<(Lock, Held)> {
-    let (roots, sdk) = (st.roots(), st.workspace.sdk().to_string());
+pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, generated: &[Generated]) -> Result<(Lock, Held)> {
+    let (roots, toolchain) = (st.roots(), st.workspace.toolchain().to_string());
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
-    st.releases = rack_registry::discover(catalogs, &sdk, &roots, Mode::ForNewLock)?.exposed(cat);
+    st.releases = rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForNewLock)?.exposed(cat);
     let s = (e.sandbox)()?;
     let step = e.progress.begin("resolve");
     e.progress.working_on("having Bazel choose each can's version");
@@ -393,7 +393,7 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
     step.done(count_of(first.graph.len(), "can"));
     let held = fetch_and_check(e, p, cat, &first.graph, false)?;
     let locked = (|| {
-        st.releases = frozen_releases(&rack_registry::discover(catalogs, &sdk, &roots, Mode::ForFrozenLock)?);
+        st.releases = frozen_releases(&rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForFrozenLock)?);
         st.cas_dir = Some(held.dir.clone());
         let step = e.progress.begin("check the graph");
         e.progress.working_on("having Bazel choose again, from what the lock pins");
@@ -416,11 +416,11 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
             registry_id: cat.parsed.registry_id.clone(),
             catalog_sequence: cat.parsed.sequence,
             catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
-            sdk_id: sdk.clone(),
-            sdk_archive_sha256: sdk_record.archive.sha256.clone(),
+            toolchain_id: toolchain.clone(),
+            toolchain_archive_sha256: toolchain_record.archive.sha256.clone(),
             bazel_version: inst.manifest.bazel_version.clone(),
             cans: first.graph.clone(),
-            upstream_inputs_sha256: rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest)?,
+            upstream_inputs_sha256: rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest)?,
         })
     })();
     match locked {
@@ -432,8 +432,8 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
     }
 }
 
-pub(crate) fn sdk_record_of<'a>(cat: &'a Catalog, id: &str) -> Option<&'a SdkRecord> {
-    cat.parsed.sdks.iter().find(|r| r.id == id)
+pub(crate) fn toolchain_record_of<'a>(cat: &'a Catalog, id: &str) -> Option<&'a ToolchainRecord> {
+    cat.parsed.toolchains.iter().find(|r| r.id == id)
 }
 
 pub(crate) fn record_of<'a>(cat: &'a Catalog, name: &str, version: &str) -> Option<&'a CanRecord> {

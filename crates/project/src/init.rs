@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Manifest, SdkManifest};
+use rack_schema::{Manifest, ToolchainManifest};
 
 use crate::generate::{BUILD_FILE, MODULE_FILE, generate_build, generate_module};
 use crate::manifest::MANIFEST_FILE;
@@ -24,12 +24,12 @@ pub const INITIAL_VERSION: &str = "0.1.0";
 pub struct InitResult {
     pub path: PathBuf,
     pub name: String,
-    pub sdk: String,
+    pub toolchain: String,
 }
 
 /// The project templates rack init copies (sections 8.2 and 10): templates/bin and
 /// templates/lib of the repository, by path under templates/. A file's text may name the
-/// project as {{name}} and its SDK as {{sdk}}; a file named gitignore becomes the project's
+/// project as {{name}} and its toolchain as {{toolchain}}; a file named gitignore becomes the project's
 /// .gitignore.
 pub const TEMPLATES: &[(&str, &[u8])] = &[
     ("bin/README.md", include_bytes!("../../../templates/bin/README.md")),
@@ -49,8 +49,8 @@ fn exists(dest: &Path) -> Error {
     Error::new(Code::InvalidArgument, format!("{} already exists: rack init makes a new folder and overwrites nothing", dest.display())).with("path", dest.display().to_string())
 }
 
-/// A kind's template files, by slash-separated path, with {{name}} and {{sdk}} filled in.
-fn template_files(kind: &str, name: &str, sdk_id: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+/// A kind's template files, by slash-separated path, with {{name}} and {{toolchain}} filled in.
+fn template_files(kind: &str, name: &str, toolchain_id: &str) -> Result<BTreeMap<String, Vec<u8>>> {
     let prefix = format!("{kind}/");
     let mut files = BTreeMap::new();
     for (path, data) in TEMPLATES {
@@ -61,7 +61,7 @@ fn template_files(kind: &str, name: &str, sdk_id: &str) -> Result<BTreeMap<Strin
             _ => rel.to_string(),
         };
         let text = std::str::from_utf8(data).map_err(|e| Error::wrap(Code::Internal, e, format!("template {path} is not UTF-8")))?;
-        files.insert(rel, text.replace("{{name}}", name).replace("{{sdk}}", sdk_id).into_bytes());
+        files.insert(rel, text.replace("{{name}}", name).replace("{{toolchain}}", toolchain_id).into_bytes());
     }
     if files.is_empty() {
         return Err(Error::new(Code::Internal, format!("this rack has no {kind} template")));
@@ -97,22 +97,22 @@ fn sync_tree(root: &Path) -> Result<()> {
 }
 
 /// What every new project's manifest says, of a valid name and kind.
-pub(crate) fn new_manifest(name: &str, kind: &str, sdk: &SdkManifest) -> Result<Manifest> {
+pub(crate) fn new_manifest(name: &str, kind: &str, toolchain: &ToolchainManifest) -> Result<Manifest> {
     if kind != "bin" && kind != "lib" {
         return Err(Error::new(Code::InvalidArgument, format!("--kind is {kind:?}: it must be bin or lib")).with("kind", kind));
     }
-    let m = Manifest::new(name, kind, INITIAL_VERSION, &sdk.id);
+    let m = Manifest::new(name, kind, INITIAL_VERSION, &toolchain.id);
     m.check().map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a valid project name")).with("name", name))?;
     Ok(m)
 }
 
 /// Makes the project `name` of kind bin or lib in a new folder of that name under `parent`, for
-/// the installed SDK whose sdk.json is `sdk` (section 8.2): its rack.toml, the kind's
+/// the installed toolchain whose toolchain.json is `toolchain` (section 8.2): its rack.toml, the kind's
 /// template, the generated MODULE.bazel and BUILD.bazel, a .gitignore and a README. It makes no
 /// lock. The project is assembled in a temporary folder and renamed into place only when
 /// complete, and never over anything that exists.
-pub fn init(parent: &Path, name: &str, kind: &str, sdk: &SdkManifest) -> Result<InitResult> {
-    let mut m = new_manifest(name, kind, sdk)?;
+pub fn init(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest) -> Result<InitResult> {
+    let mut m = new_manifest(name, kind, toolchain)?;
     if kind == "lib" {
         // What publishing needs: its author replaces the description and the homepage, and the
         // licence is that of the template's LICENSE.
@@ -120,7 +120,7 @@ pub fn init(parent: &Path, name: &str, kind: &str, sdk: &SdkManifest) -> Result<
         m.homepage = Some(format!("https://example.test/{name}"));
         m.license = Some("Apache-2.0".to_string());
     }
-    let module = generate_module(&m, sdk)?;
+    let module = generate_module(&m, toolchain)?;
     let build = generate_build(&m)?;
     let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
     let dest = parent.join(name);
@@ -132,7 +132,7 @@ pub fn init(parent: &Path, name: &str, kind: &str, sdk: &SdkManifest) -> Result<
     let temp = make_temp_dir(&parent, &format!("{TEMP_PREFIX}{name}-")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
     let made = (|| {
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
-        let mut files = template_files(kind, name, &sdk.id)?;
+        let mut files = template_files(kind, name, &toolchain.id)?;
         files.insert(MANIFEST_FILE.to_string(), m.text().into_bytes());
         files.insert(MODULE_FILE.to_string(), module);
         files.insert(BUILD_FILE.to_string(), build);
@@ -150,5 +150,5 @@ pub fn init(parent: &Path, name: &str, kind: &str, sdk: &SdkManifest) -> Result<
         return Err(e);
     }
     sync_dir(&parent)?;
-    Ok(InitResult { path: dest, name: name.to_string(), sdk: sdk.id.clone() })
+    Ok(InitResult { path: dest, name: name.to_string(), toolchain: toolchain.id.clone() })
 }

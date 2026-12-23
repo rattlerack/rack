@@ -69,9 +69,9 @@ theorem firstReason_eq_none {l : List (Option Reason)} (h : firstReason l = none
       | head => rfl
       | tail _ hy => exact ih h y hy
 
-theorem sdkBreak_eq_none {o : SdkRec} {news : List SdkRec} (h : sdkBreak o news = none) :
+theorem toolchainBreak_eq_none {o : ToolchainRec} {news : List ToolchainRec} (h : toolchainBreak o news = none) :
     ∃ n ∈ news, n.id = o.id ∧ n.immutable = o.immutable ∧ (o.status = .revoked → n.status = .revoked) := by
-  unfold sdkBreak at h
+  unfold toolchainBreak at h
   cases hf : news.find? (fun n => n.id == o.id) with
   | none => simp [hf] at h
   | some n =>
@@ -127,7 +127,7 @@ theorem canBreak_eq_none {o : CanRec} {news : List CanRec} (h : canBreak o news 
       simpa using List.all_eq_true.mp hrep r hr
 
 theorem preservationBreak_eq_none {t s : Snapshot} (h : preservationBreak t s = none) :
-    (∀ o ∈ t.sdks, sdkBreak o s.sdks = none) ∧ (∀ o ∈ t.cans, canBreak o s.cans = none) := by
+    (∀ o ∈ t.toolchains, toolchainBreak o s.toolchains = none) ∧ (∀ o ∈ t.cans, canBreak o s.cans = none) := by
   have all := firstReason_eq_none h
   constructor
   · intro o ho
@@ -189,16 +189,16 @@ def Chained (f : Decision) : Prop :=
   ∀ t c now, f (some t) c now = .accept → c.snapshot.sequence = t.sequence + 1 →
     c.snapshot.previousHash = some t.payloadHash
 
-/-- An accepted catalog ahead of the trusted one keeps every trusted SDK record
+/-- An accepted catalog ahead of the trusted one keeps every trusted toolchain record
 with its immutable fields, and a revoked one revoked. -/
 @[lungo_spec "lungo.property"]
-def PreservesSdks (f : Decision) : Prop :=
+def PreservesToolchains (f : Decision) : Prop :=
   ∀ t c now, f (some t) c now = .accept → t.sequence < c.snapshot.sequence →
-    ∀ o ∈ t.sdks, ∃ n ∈ c.snapshot.sdks,
+    ∀ o ∈ t.toolchains, ∃ n ∈ c.snapshot.toolchains,
       n.id = o.id ∧ n.immutable = o.immutable ∧ (o.status = .revoked → n.status = .revoked)
 
 /-- An accepted catalog ahead of the trusted one keeps every trusted release with
-its immutable fields, a revoked one revoked, and every supported SDK and proof
+its immutable fields, a revoked one revoked, and every supported toolchain and proof
 report it had. -/
 @[lungo_spec "lungo.property"]
 def PreservesCans (f : Decision) : Prop :=
@@ -297,10 +297,10 @@ theorem accept_ahead_preserves {t : Snapshot} {c : Candidate} {now : Nat}
   · omega
   · exact hb
 
-@[lungo_claim "lungo.law" subject decide spec PreservesSdks]
-theorem decide_preserves_sdks : PreservesSdks decide := by
+@[lungo_claim "lungo.law" subject decide spec PreservesToolchains]
+theorem decide_preserves_toolchains : PreservesToolchains decide := by
   intro t c now h hlt o ho
-  exact sdkBreak_eq_none ((preservationBreak_eq_none (accept_ahead_preserves h hlt)).1 o ho)
+  exact toolchainBreak_eq_none ((preservationBreak_eq_none (accept_ahead_preserves h hlt)).1 o ho)
 
 @[lungo_claim "lungo.law" subject decide spec PreservesCans]
 theorem decide_preserves_cans : PreservesCans decide := by

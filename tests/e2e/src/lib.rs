@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `RACK_E2E_RACK` | the rack executable under test, built with the fixture registry's trust root and release line |
 //! | `RACK_SUPPORTED_HOST` | `1` on a supported host (section 1.3), as the only process of a delegated cgroup scope |
-//! | `RACK_E2E_ARCHIVE` | the SDK archive the gates install |
+//! | `RACK_E2E_ARCHIVE` | the toolchain archive the gates install |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |
 //! | `RACK_MEASURES_OUT` | a folder for the raw times of section 11's measurements |
 
@@ -21,7 +21,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use rack_registrytest::{Catalog, Home, Library, ORIGIN, Origin, REGISTRY_HOST};
-use rack_schema::{SdkManifest, SdkRecord, Status, Time};
+use rack_schema::{ToolchainManifest, ToolchainRecord, Status, Time};
 use serde_json::Value;
 
 /// The repository's root.
@@ -41,14 +41,14 @@ pub fn on_supported_host() -> bool {
     std::env::var("RACK_SUPPORTED_HOST").as_deref() == Ok("1")
 }
 
-/// The rack executable and the real SDK's archive, on a supported host; elsewhere, why the gate
+/// The rack executable and the real toolchain's archive, on a supported host; elsewhere, why the gate
 /// is skipped. On a supported host both must be given.
-pub fn real_sdk() -> Result<(PathBuf, Vec<u8>), String> {
+pub fn real_toolchain() -> Result<(PathBuf, Vec<u8>), String> {
     if !on_supported_host() {
         return Err("needs a supported host: run with RACK_SUPPORTED_HOST=1 in a delegated scope (systemd-run --user --scope -p Delegate=yes)".into());
     }
     let rack = rack_under_test().unwrap_or_else(|why| panic!("{why}"));
-    let archive = std::env::var_os("RACK_E2E_ARCHIVE").expect("RACK_E2E_ARCHIVE must name the SDK archive");
+    let archive = std::env::var_os("RACK_E2E_ARCHIVE").expect("RACK_E2E_ARCHIVE must name the toolchain archive");
     Ok((rack, fs::read(&archive).unwrap_or_else(|e| panic!("{}: {e}", archive.display()))))
 }
 
@@ -79,9 +79,9 @@ pub fn rack_version() -> String {
     recorded("version.txt")
 }
 
-/// The id of the SDK the checkout's rack ships with.
-pub fn shipped_sdk() -> String {
-    rack_cli::SDK.id.into()
+/// The id of the toolchain the checkout's rack ships with.
+pub fn shipped_toolchain() -> String {
+    rack_cli::TOOLCHAIN.id.into()
 }
 
 fn recorded(name: &str) -> String {
@@ -100,20 +100,20 @@ pub fn deploy_envelope(origin: &Origin, sequence: i64, envelope: Vec<u8>) {
     origin.put(&format!("{ORIGIN}/catalog/snapshots/{sequence}.json"), envelope);
 }
 
-/// An SDK archive's sdk.json.
-pub fn manifest_of(archive: &[u8]) -> SdkManifest {
+/// A toolchain archive's toolchain.json.
+pub fn manifest_of(archive: &[u8]) -> ToolchainManifest {
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-    for entry in tar.entries().expect("the SDK archive is a tar.gz") {
-        let mut entry = entry.expect("the SDK archive has no sdk.json");
+    for entry in tar.entries().expect("the toolchain archive is a tar.gz") {
+        let mut entry = entry.expect("the toolchain archive has no toolchain.json");
         let path = entry.path().expect("a member's path").into_owned();
         let parts: Vec<_> = path.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        if parts.len() == 2 && parts[0].starts_with(rack_schema::SDK_ARCHIVE_TOP_PREFIX) && parts[1] == rack_schema::SDK_MANIFEST_NAME {
+        if parts.len() == 2 && parts[0].starts_with(rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX) && parts[1] == rack_schema::TOOLCHAIN_MANIFEST_NAME {
             let mut data = Vec::new();
-            entry.read_to_end(&mut data).expect("sdk.json");
-            return SdkManifest::parse(&data).expect("a valid sdk.json");
+            entry.read_to_end(&mut data).expect("toolchain.json");
+            return ToolchainManifest::parse(&data).expect("a valid toolchain.json");
         }
     }
-    panic!("the SDK archive has no sdk.json");
+    panic!("the toolchain archive has no toolchain.json");
 }
 
 /// A minute ago, when the fixture catalogs were issued.
@@ -121,8 +121,8 @@ pub fn a_minute_ago() -> Time {
     Time::now().add(-60)
 }
 
-/// Puts an SDK's archive on the origin and returns its active catalog record.
-pub fn publish_sdk(origin: &Origin, manifest: &SdkManifest, archive: &[u8], issued: Time) -> SdkRecord {
+/// Puts a toolchain's archive on the origin and returns its active catalog record.
+pub fn publish_toolchain(origin: &Origin, manifest: &ToolchainManifest, archive: &[u8], issued: Time) -> ToolchainRecord {
     let record = rack_registrytest::record(manifest, archive, Status::Active, issued);
     origin.put(&record.archive.url, archive.to_vec());
     record
@@ -369,7 +369,7 @@ pub fn percentile95(times: &[Duration]) -> Duration {
 /// Section 11's synthetic catalog: 100 cans of five releases each, scale_000 to
 /// scale_099 at 1.0.0 to 1.0.4. Every release of scale_N, for N from 1 to 49, needs
 /// scale_N-1 at 1.0.4, so that the graph of scale_049 is 50 cans.
-pub fn scale_libraries(sdk: &str) -> Vec<Library> {
+pub fn scale_libraries(toolchain: &str) -> Vec<Library> {
     let mut libraries = Vec::new();
     for n in 0..100 {
         for patch in 0..5 {
@@ -384,7 +384,7 @@ pub fn scale_libraries(sdk: &str) -> Vec<Library> {
                 version: format!("1.0.{patch}"),
                 deps,
                 source: format!("//! A library of section 11's synthetic catalog.\n\n/// Its level.\n#[total]\npub fn level() -> u8 {{\n    {body}\n}}\n"),
-                sdks: vec![sdk.into()],
+                toolchains: vec![toolchain.into()],
                 state: Status::Active,
                 reason: String::new(),
             });
@@ -424,8 +424,8 @@ mod tests {
     }
 
     #[test]
-    fn an_sdk_archives_manifest_is_read_from_its_top_folder() {
-        let sdk = rack_registrytest::SyntheticSdk::new("0.1.0");
-        assert_eq!(manifest_of(&sdk.archive()), sdk.manifest);
+    fn a_toolchain_archives_manifest_is_read_from_its_top_folder() {
+        let toolchain = rack_registrytest::SyntheticToolchain::new("0.1.0");
+        assert_eq!(manifest_of(&toolchain.archive()), toolchain.manifest);
     }
 }

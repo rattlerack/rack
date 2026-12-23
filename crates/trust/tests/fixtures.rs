@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{self as schema, Envelope, Payload, SdkRecord, Time, Value};
+use rack_schema::{self as schema, Envelope, Payload, ToolchainRecord, Time, Value};
 use rack_trust::*;
 
 fn testdata(path: &str) -> PathBuf {
@@ -42,11 +42,11 @@ fn root() -> Root {
 /// Each signed catalog, with the SHA-256 of its envelope and of its payload as testdata/README.md
 /// says they were made.
 const SIGNED: &[(&str, &str, &str)] = &[
-    ("1", "5c4b5e3a25dad364689b774d138ab88305cd82d547a2e3c31d2b30ff6bfc4196", "3b790161ee535c8ba6f43904e061ab743f55b1e2ee0f9dc116834e46526a28c5"),
-    ("2", "97cd96a24c3e17b57fd708fb98134f0d5565e68ca5b233c77066c23870a408bc", "9145053643b0694a3accc0d842a8c99a15f2d20216211576a19cacaaba7916cd"),
-    ("3", "99ca761536ffac1990de36204ad55e658427460998ed650ab30c194b0af95a3a", "44a957801b1bb88872b09bec10b91179d8d76c397a30d9bf9cedd362c708680b"),
-    ("1-equivocating", "0a742ef2b128d274a357d1959bee3dcbc408aa34a64e12019b9b5d72195d1202", "0c6da7fb3a7a3641550d4e41a6790772414d5453ad857b852be9e15822a8ef89"),
-    ("1-other-registry", "719ce5001da871e6f234f85fe418c075ab5110b3e04072753db9f77c24da810b", "fbdd8efcf3b3c90811619bead4858a7eb80046cd5e104105b1dad8ad8501cc54"),
+    ("1", "4a3168b0ca508dc47d43f250b46840e4a70a64d65db4934befe9bfceebb18bf2", "40ce395bdb808224e224e9fde672115c6a5421ebf8535447d782478ddee7e75d"),
+    ("2", "d2e63fdfd483cd81a64542f4d3a3e8b2e25e0fcdae66d66708f5aa40baa58e27", "6600ccc5e83f739aa1d68f2d9ac5b1d975d5df3554ffdc0d882b95ddeb5a725c"),
+    ("3", "ae7be1effbcf6fac9b7a1314886e8a56e0e1efcc12c8182c03efa08bc7f5d929", "c86bc12b980cc887abc799a1656bab9eacd8332d788f77930ca7de790fa190f8"),
+    ("1-equivocating", "58fd0683d5c35f83b930a03c7b75fd3f6daa08371274411b3370a7d79e6f49bf", "f6e7e089bdd4fed977a7cc2dc340954535d0ca127313d7d7e5344d6b8b2be1fa"),
+    ("1-other-registry", "b900dc9fbaef371e0212b67f40f944c43fb3a7dbec5d43dd99a63957cffff940", "cd2abc6e9e79233adea6edbf41281269f9ca03c518bc6071ed26d8a7fd378a91"),
 ];
 
 fn signed(name: &str) -> Vec<u8> {
@@ -124,7 +124,7 @@ fn signed_catalogs_get_their_verdicts() {
         cat.use_can("hexbite", "1.0.0", Use::Locked(Status::Active)).unwrap(),
         Some("hexbite@1.0.0 is yanked: decodes «Ab» wrongly → use 1.0.1".to_string())
     );
-    assert_eq!(cat.use_sdk("0.1.0", Use::Fresh).unwrap(), None);
+    assert_eq!(cat.use_toolchain("0.1.0", Use::Fresh).unwrap(), None);
 
     // Skipping ahead from 1 to 3 keeps every record of 1, so it is accepted.
     let s = store("skip", root());
@@ -194,11 +194,11 @@ fn rewritten_rehearsal_snapshot_is_refused_for_its_signature() {
 
 // --- Documents --------------------------------------------------------------------------
 
-// The release builds' SDK records: each parses, and its canonical form is the one rack writes.
+// The release builds' toolchain records: each parses, and its canonical form is the one rack writes.
 #[test]
-fn sdk_records_parse_and_write_back() {
-    for path in ["documents/sdk-0.1.0-record.json", "release/sdk-0.1.0-record.json"] {
+fn toolchain_records_parse_and_write_back() {
+    for path in ["documents/toolchain-0.1.0-record.json", "release/toolchain-0.1.0-record.json"] {
         let record = read(path);
-        assert_eq!(canon(&SdkRecord::parse(&record).unwrap().value()), strip_newline(&record), "{path}");
+        assert_eq!(canon(&ToolchainRecord::parse(&record).unwrap().value()), strip_newline(&record), "{path}");
     }
 }

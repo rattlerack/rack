@@ -1,4 +1,4 @@
-//! What a failed proof and a failed test tell their reader, on the real SDK: a project with a
+//! What a failed proof and a failed test tell their reader, on the real toolchain: a project with a
 //! false contract and one with a bug that a single assertion covers.
 
 use std::fs;
@@ -11,16 +11,16 @@ use serde_json::Value;
 const CONTRACT: &str = "ensures { result ≡ specs.clamped value low high }";
 
 pub fn a_failure_says_what_failed_and_where() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], cans: vec![] });
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![] });
     let site = Site::new("e2e-failures", &origin);
     let a = site.place("a");
-    a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let work = a.work();
 
     for (kind, root, commands) in [("bin", "src/main.rt", &[("check", "check.log"), ("run", "build.log")][..]), ("lib", "src/lib.rt", &[("check", "check.log"), ("build", "build.log"), ("test", "test-build.log"), ("verify", "verify.log")])] {

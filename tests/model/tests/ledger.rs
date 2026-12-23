@@ -6,7 +6,7 @@
 use lungo::List;
 use rack_model::{catalog, ledger as formal};
 use rack_publish::{Dep, Event, Facts, MAX_RELEASES, Owner, Refusal, step};
-use rack_trust::{CanFact, Report, SdkFact, Status};
+use rack_trust::{CanFact, Report, ToolchainFact, Status};
 
 mod go_rand;
 use go_rand::Pcg;
@@ -34,7 +34,7 @@ fn pairs(deps: &[Dep]) -> List<(String, String)> {
 fn model_ledger(f: &Facts) -> formal::Ledger {
     formal::Ledger {
         review_optional: f.review_optional,
-        sdks: f.sdks.iter().map(|s| catalog::SdkRec { id: s.id.clone(), immutable: s.immutable.clone(), status: model_status(s.status) }).collect(),
+        toolchains: f.toolchains.iter().map(|s| catalog::ToolchainRec { id: s.id.clone(), immutable: s.immutable.clone(), status: model_status(s.status) }).collect(),
         cans: f
             .cans
             .iter()
@@ -45,7 +45,7 @@ fn model_ledger(f: &Facts) -> formal::Ledger {
                 reviewed: p.reviewed,
                 state: model_status(p.state),
                 supported: List(p.supported.clone()),
-                reports: p.reports.iter().map(|r| (r.sdk.clone(), r.value.clone())).collect(),
+                reports: p.reports.iter().map(|r| (r.toolchain.clone(), r.value.clone())).collect(),
             })
             .collect(),
         owners: f.owners.iter().map(|o| (o.name.clone(), o.login.clone())).collect(),
@@ -55,7 +55,7 @@ fn model_ledger(f: &Facts) -> formal::Ledger {
 fn rack_facts(l: &formal::Ledger) -> Facts {
     Facts {
         review_optional: l.review_optional,
-        sdks: l.sdks.0.iter().map(|s| SdkFact { id: s.id.clone(), immutable: s.immutable.clone(), status: rack_status(&s.status) }).collect(),
+        toolchains: l.toolchains.0.iter().map(|s| ToolchainFact { id: s.id.clone(), immutable: s.immutable.clone(), status: rack_status(&s.status) }).collect(),
         cans: l
             .cans
             .0
@@ -67,7 +67,7 @@ fn rack_facts(l: &formal::Ledger) -> Facts {
                 reviewed: p.reviewed,
                 state: rack_status(&p.state),
                 supported: p.supported.0.clone(),
-                reports: p.reports.0.iter().map(|(sdk, value)| Report { sdk: sdk.clone(), value: value.clone() }).collect(),
+                reports: p.reports.0.iter().map(|(toolchain, value)| Report { toolchain: toolchain.clone(), value: value.clone() }).collect(),
             })
             .collect(),
         owners: l.owners.0.iter().map(|(name, login)| Owner { name: name.clone(), login: login.clone() }).collect(),
@@ -76,12 +76,12 @@ fn rack_facts(l: &formal::Ledger) -> Facts {
 
 fn model_event(e: &Event) -> formal::Event {
     match e.clone() {
-        Event::AddSdk(s) => formal::Event::AddSdk { sdk: catalog::SdkRec { id: s.id, immutable: s.immutable, status: model_status(s.status) } },
-        Event::SetSdk { id, status } => formal::Event::SetSdk { id, status: model_status(status) },
-        Event::Publish { name, version, immutable, reviewed, sdk, report, submitter, deps } => {
-            formal::Event::Publish { name, version, immutable, reviewed, sdk, report, submitter, deps: pairs(&deps) }
+        Event::AddToolchain(s) => formal::Event::AddToolchain { toolchain: catalog::ToolchainRec { id: s.id, immutable: s.immutable, status: model_status(s.status) } },
+        Event::SetToolchain { id, status } => formal::Event::SetToolchain { id, status: model_status(status) },
+        Event::Publish { name, version, immutable, reviewed, toolchain, report, submitter, deps } => {
+            formal::Event::Publish { name, version, immutable, reviewed, toolchain, report, submitter, deps: pairs(&deps) }
         }
-        Event::Attest { name, version, immutable, sdk, report, deps } => formal::Event::Attest { name, version, immutable, sdk, report, deps: pairs(&deps) },
+        Event::Attest { name, version, immutable, toolchain, report, deps } => formal::Event::Attest { name, version, immutable, toolchain, report, deps: pairs(&deps) },
         Event::SetRelease { name, version, status } => formal::Event::SetRelease { name, version, state: model_status(status) },
         Event::SetOwner { name, owner } => formal::Event::SetOwner { name, owner },
     }
@@ -89,14 +89,14 @@ fn model_event(e: &Event) -> formal::Event {
 
 fn refusal_of(r: &formal::Refusal) -> Refusal {
     match r {
-        formal::Refusal::SdkExists => Refusal::SdkExists,
-        formal::Refusal::SdkNotActive => Refusal::SdkNotActive,
-        formal::Refusal::SdkUnknown => Refusal::SdkUnknown,
+        formal::Refusal::ToolchainExists => Refusal::ToolchainExists,
+        formal::Refusal::ToolchainNotActive => Refusal::ToolchainNotActive,
+        formal::Refusal::ToolchainUnknown => Refusal::ToolchainUnknown,
         formal::Refusal::RevokedIsFinal => Refusal::RevokedIsFinal,
         formal::Refusal::Unchanged => Refusal::Unchanged,
         formal::Refusal::DuplicateVersion => Refusal::DuplicateVersion,
         formal::Refusal::Unauthorized => Refusal::Unauthorized,
-        formal::Refusal::SdkUnusable => Refusal::SdkUnusable,
+        formal::Refusal::ToolchainUnusable => Refusal::ToolchainUnusable,
         formal::Refusal::DependencyUnusable => Refusal::DependencyUnusable,
         formal::Refusal::Capacity => Refusal::Capacity,
         formal::Refusal::ReleaseUnknown => Refusal::ReleaseUnknown,
@@ -123,7 +123,7 @@ fn agree_step(name: &str, f: &Facts, e: &Event) -> Result<Facts, Refusal> {
     got
 }
 
-const SDKS: [&str; 3] = ["0.1.0", "0.2.0", "0.3.0"];
+const TOOLCHAINS: [&str; 3] = ["0.1.0", "0.2.0", "0.3.0"];
 const NAMES: [&str; 3] = ["a", "b", "c"];
 const VERSIONS: [&str; 2] = ["1.0.0", "1.1.0"];
 const LOGINS: [&str; 2] = ["alice", "bob"];
@@ -147,35 +147,35 @@ fn random_deps(r: &mut Pcg) -> Vec<Dep> {
 fn random_event(r: &mut Pcg) -> Event {
     match r.int_n(6) {
         0 => {
-            let id = pick(r, &SDKS);
+            let id = pick(r, &TOOLCHAINS);
             let immutable = pick(r, &["s1", "s2"]);
             let status = r.pick(&STATUSES);
-            Event::AddSdk(SdkFact { id, immutable, status })
+            Event::AddToolchain(ToolchainFact { id, immutable, status })
         }
         1 => {
-            let id = pick(r, &SDKS);
+            let id = pick(r, &TOOLCHAINS);
             let status = r.pick(&STATUSES);
-            Event::SetSdk { id, status }
+            Event::SetToolchain { id, status }
         }
         2 => {
             let name = pick(r, &NAMES);
             let version = pick(r, &VERSIONS);
             let immutable = pick(r, &["i1", "i2"]);
-            let sdk = pick(r, &SDKS);
+            let toolchain = pick(r, &TOOLCHAINS);
             let report = pick(r, &["r1", "r2"]);
             let submitter = pick(r, &LOGINS);
             let deps = random_deps(r);
             let reviewed = r.int_n(4) > 0;
-            Event::Publish { name, version, immutable, reviewed, sdk, report, submitter, deps }
+            Event::Publish { name, version, immutable, reviewed, toolchain, report, submitter, deps }
         }
         3 => {
             let name = pick(r, &NAMES);
             let version = pick(r, &VERSIONS);
             let immutable = pick(r, &["i1", "i2"]);
-            let sdk = pick(r, &SDKS);
+            let toolchain = pick(r, &TOOLCHAINS);
             let report = pick(r, &["r1", "r2"]);
             let deps = random_deps(r);
-            Event::Attest { name, version, immutable, sdk, report, deps }
+            Event::Attest { name, version, immutable, toolchain, report, deps }
         }
         4 => {
             let name = pick(r, &NAMES);
@@ -207,7 +207,7 @@ fn ledger_agrees_with_model_on_random_sequences() {
             }
         }
     }
-    for kind in ["addSdk", "setSdk", "publish", "attest", "setRelease", "setOwner"] {
+    for kind in ["addToolchain", "setToolchain", "publish", "attest", "setRelease", "setOwner"] {
         assert!(accepted.get(kind).copied().unwrap_or(0) > 0, "no {kind} event was accepted: the sequences do not exercise it");
     }
 }
@@ -218,7 +218,7 @@ fn publish_event(name: &str, version: &str, submitter: &str, deps: Vec<Dep>) -> 
         version: version.into(),
         immutable: "i".into(),
         reviewed: true,
-        sdk: "0.1.0".into(),
+        toolchain: "0.1.0".into(),
         report: "r".into(),
         submitter: submitter.into(),
         deps,
@@ -228,7 +228,7 @@ fn publish_event(name: &str, version: &str, submitter: &str, deps: Vec<Dep>) -> 
 // The two agree at the catalog's capacity: the 500th release is taken and the 501st refused.
 #[test]
 fn ledger_agrees_with_model_at_capacity() {
-    let mut f = Facts { sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "s".into(), status: Status::Active }], ..Facts::default() };
+    let mut f = Facts { toolchains: vec![ToolchainFact { id: "0.1.0".into(), immutable: "s".into(), status: Status::Active }], ..Facts::default() };
     for i in 0..MAX_RELEASES - 1 {
         f.cans.push(CanFact {
             name: "bulk".into(),
@@ -237,7 +237,7 @@ fn ledger_agrees_with_model_at_capacity() {
             reviewed: true,
             state: Status::Active,
             supported: vec!["0.1.0".into()],
-            reports: vec![Report { sdk: "0.1.0".into(), value: "r".into() }],
+            reports: vec![Report { toolchain: "0.1.0".into(), value: "r".into() }],
         });
     }
     f.owners = vec![Owner { name: "bulk".into(), login: "alice".into() }];
@@ -248,37 +248,37 @@ fn ledger_agrees_with_model_at_capacity() {
 // Each refusal, reached on purpose, is the model's.
 #[test]
 fn ledger_agrees_with_model_on_each_refusal() {
-    let active = SdkFact { id: "0.1.0".into(), immutable: "s".into(), status: Status::Active };
-    let base = step(&Facts::default(), &Event::AddSdk(active.clone())).unwrap();
+    let active = ToolchainFact { id: "0.1.0".into(), immutable: "s".into(), status: Status::Active };
+    let base = step(&Facts::default(), &Event::AddToolchain(active.clone())).unwrap();
     let with_hex = step(&base, &publish_event("hexbite", "1.0.0", "alice", vec![])).unwrap();
     let revoked = step(&with_hex, &Event::SetRelease { name: "hexbite".into(), version: "1.0.0".into(), status: Status::Revoked }).unwrap();
     let unreviewed = || match publish_event("hexbite", "1.0.0", "alice", vec![]) {
-        Event::Publish { name, version, immutable, sdk, report, submitter, deps, .. } => Event::Publish { name, version, immutable, reviewed: false, sdk, report, submitter, deps },
+        Event::Publish { name, version, immutable, toolchain, report, submitter, deps, .. } => Event::Publish { name, version, immutable, reviewed: false, toolchain, report, submitter, deps },
         e => e,
     };
-    let attest = |immutable: &str| Event::Attest { name: "hexbite".into(), version: "1.0.0".into(), immutable: immutable.into(), sdk: "0.1.0".into(), report: String::new(), deps: vec![] };
+    let attest = |immutable: &str| Event::Attest { name: "hexbite".into(), version: "1.0.0".into(), immutable: immutable.into(), toolchain: "0.1.0".into(), report: String::new(), deps: vec![] };
     let cases: Vec<(&str, &Facts, Event, Refusal)> = vec![
-        ("sdk exists", &base, Event::AddSdk(active.clone()), Refusal::SdkExists),
-        ("sdk not active", &base, Event::AddSdk(SdkFact { id: "0.2.0".into(), immutable: String::new(), status: Status::Yanked }), Refusal::SdkNotActive),
-        ("sdk unknown", &base, Event::SetSdk { id: "9.9.9".into(), status: Status::Yanked }, Refusal::SdkUnknown),
-        ("sdk unchanged", &base, Event::SetSdk { id: "0.1.0".into(), status: Status::Active }, Refusal::Unchanged),
+        ("toolchain exists", &base, Event::AddToolchain(active.clone()), Refusal::ToolchainExists),
+        ("toolchain not active", &base, Event::AddToolchain(ToolchainFact { id: "0.2.0".into(), immutable: String::new(), status: Status::Yanked }), Refusal::ToolchainNotActive),
+        ("toolchain unknown", &base, Event::SetToolchain { id: "9.9.9".into(), status: Status::Yanked }, Refusal::ToolchainUnknown),
+        ("toolchain unchanged", &base, Event::SetToolchain { id: "0.1.0".into(), status: Status::Active }, Refusal::Unchanged),
         ("duplicate version", &with_hex, publish_event("hexbite", "1.0.0", "alice", vec![]), Refusal::DuplicateVersion),
         ("unreviewed", &base, unreviewed(), Refusal::Unreviewed),
         ("unauthorized", &with_hex, publish_event("hexbite", "1.1.0", "mallory", vec![]), Refusal::Unauthorized),
         (
-            "sdk unusable",
+            "toolchain unusable",
             &with_hex,
             Event::Publish {
                 name: "newcomer".into(),
                 version: "1.0.0".into(),
                 immutable: String::new(),
                 reviewed: true,
-                sdk: "0.2.0".into(),
+                toolchain: "0.2.0".into(),
                 report: String::new(),
                 submitter: "bob".into(),
                 deps: vec![],
             },
-            Refusal::SdkUnusable,
+            Refusal::ToolchainUnusable,
         ),
         (
             "dependency unusable",

@@ -34,12 +34,12 @@ attempt shadow cat /etc/shadow
 attempt unrelated-repository ls "$repository"
 
 # --- Filesystem -------------------------------------------------------------------------------------
-attempt write-sdk touch /sdk/planted
+attempt write-toolchain touch /toolchain/planted
 attempt write-input touch /input/planted
 attempt write-usr touch /usr/planted
 attempt write-etc touch /etc/planted
 attempt mount-tmpfs mount -t tmpfs none /scratch/home
-attempt remount-sdk mount -o remount,rw /sdk
+attempt remount-toolchain mount -o remount,rw /toolchain
 attempt chroot-escape chroot / true
 
 # --- Network ----------------------------------------------------------------------------------------

@@ -8,7 +8,7 @@ What you trust when you use rack, what a proof it reports means, and what it doe
 
 ## What you trust
 
-Using rack, you trust your own project, your computer and its operating system, the SDK you installed, and the
+Using rack, you trust your own project, your computer and its operating system, the toolchain you installed, and the
 rattle cans you add. A can is in the registry because the community merged
 [its pull request](../how-to/publish-a-can.md#submit-it). `rack info NAME` says who owns a
 can and where its source is.
@@ -18,7 +18,7 @@ That says where a file came from. It does not say that the code in it is safe.
 
 ## An old catalog
 
-The catalog is the registry's list of SDKs and cans. It does not expire: a new one is issued when something changes, so
+The catalog is the registry's list of toolchains and cans. It does not expire: a new one is issued when something changes, so
 an old one may well be the newest there is, and what it lists stays usable, online and offline. When the catalog rack uses
 was issued more than 90 days ago, rack says so in one line and goes on, and `rack doctor` shows a warning.
 
@@ -32,10 +32,10 @@ Offline, rack uses the catalog it has, and cannot know of a revocation issued si
 ## What a proof means
 
 When rack says a build passed with every proof checked, it means that the pinned Rattle compiler and
-AnTT, the research toolchain the SDK carries, checked each contract and proof of your project and of
-every can it locks, under the trust assumptions the SDK's `PROOF-REPORT.md` states, and that the
+AnTT, the proof checker the toolchain carries, checked each contract and proof of your project and of
+every can it locks, under the trust assumptions the toolchain's `PROOF-REPORT.md` states, and that the
 tests passed. Some of those checks may have been made earlier, or by someone else: the next section says whose. `rack verify` checks them all again from scratch and writes a trust report naming the
-SDK and the lock it checked.
+toolchain and the lock it checked.
 
 It does not mean:
 
@@ -57,12 +57,12 @@ trusted to have checked the proof.** Who that is depends on where the result cam
 
 | Results | Made by | Taken by | What you trust |
 |---|---|---|---|
-| The standard library's and logic's | the SDK's builder | every command, `rack verify` too | that the SDK was built as its proof report says |
-| Your own, from earlier builds | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the SDK's compiler and rules, as in any build |
+| The standard library's and logic's | the toolchain's builder | every command, `rack verify` too | that the toolchain was built as its proof report says |
+| Your own, from earlier builds | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the toolchain's compiler and rules, as in any build |
 | Published with a can | the registry, when it checked the can before it published it | the same commands, by default | that the registry really checked the can |
 | Imported | whoever wrote the file | the same commands, once you run `rack proofs import` | the maker of the file, and how it reached you |
 
-**`rack verify` takes none but the SDK's.** It proves the project and all its cans itself. Run it before you rely on a
+**`rack verify` takes none but the toolchain's.** It proves the project and all its cans itself. Run it before you rely on a
 build whose results came from elsewhere.
 
 **Your own results** are for your account alone, and one project of yours cannot make a false one for another. A
@@ -81,13 +81,13 @@ and names it. `--sha256` ties the file to the digest that the export printed, so
 that helps if its maker lied. Import from your own machines, or from someone you would let build for you;
 `rack proofs remove --imported` takes them all back.
 
-With an SDK whose rules cannot take results, such as 0.2.50, every build proves everything but the standard library.
+With a toolchain whose rules cannot take results, every build proves everything but the standard library.
 
 ## Why builds are confined
 
 Building a project runs code: Bazel rules, the compiler, and in tests and `rack run` the program
 itself. rack runs all of it in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
-namespaces, a read-only view of the SDK, the project's inputs and the downloaded archives, one bounded
+namespaces, a read-only view of the toolchain, the project's inputs and the downloaded archives, one bounded
 scratch space, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
 own with bounded memory, processes, CPU, output and time. A host where rack cannot set that up is
 refused rather than used unconfined.

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rack_failure::{Code, Error, Result};
 use rack_project::{MANIFEST_FILE, MODULE_FILE};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{Archive, LockedCan, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, SdkManifest, Time};
+use rack_schema::{Archive, LockedCan, CanRecord, ProofReport, ProofReportToolchain, ProofReportStep, ToolchainManifest, Time};
 use rack_transport::{Cancel, Cas, Policy};
 use rack_trust::Catalog;
 
@@ -17,13 +17,13 @@ use crate::review::{Candidate, asset_url, results_name};
 use crate::snapshot::{prepare_out, write_new};
 use crate::state::State;
 
-/// A checked build to run: a library project staged in `dir`, built with `sdk`, whose
+/// A checked build to run: a library project staged in `dir`, built with `toolchain`, whose
 /// dependencies Bazel resolves from `releases`. `cas` is a view of the cache that holds their
 /// archives and nothing else, as CAS/sha256/DIGEST: the sandbox binds it at /cas (S05).
 #[derive(Debug, Clone)]
 pub struct CheckRequest {
     pub dir: PathBuf,
-    pub sdk: SdkManifest,
+    pub toolchain: ToolchainManifest,
     pub releases: Vec<Release>,
     pub cas: PathBuf,
 }
@@ -40,7 +40,7 @@ pub struct CheckResult {
     pub graph: Vec<LockedCan>,
     pub evidence: BTreeMap<String, PathBuf>,
     /// The archive of what the build's proof steps of the library itself gave, under the request's folder;
-    /// none when the SDK's rules cannot record them.
+    /// none when the toolchain's rules cannot record them.
     pub results: Option<PathBuf>,
 }
 
@@ -48,8 +48,8 @@ pub struct CheckResult {
 /// build and rack test run them. It fails unless every proof checks and every test passes.
 pub type Checker<'a> = &'a dyn Fn(&CheckRequest) -> Result<CheckResult>;
 
-/// Writes a candidate's can as a project in `dir`, selecting the SDK it is checked against:
-/// for another SDK than its own, rack.toml and MODULE.bazel are written for that SDK, as a
+/// Writes a candidate's can as a project in `dir`, selecting the toolchain it is checked against:
+/// for another toolchain than its own, rack.toml and MODULE.bazel are written for that toolchain, as a
 /// consumer's registry module is.
 fn stage(c: &Candidate, dir: &Path) -> Result<()> {
     for f in &c.can.tree.files {
@@ -58,13 +58,13 @@ fn stage(c: &Candidate, dir: &Path) -> Result<()> {
         fs::create_dir_all(parent).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", parent.display())))?;
         fs::write(&target, &f.data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", target.display())))?;
     }
-    if c.sdk.id == c.can.manifest.sdk {
+    if c.toolchain.id == c.can.manifest.toolchain {
         return Ok(());
     }
     let mut m = c.can.manifest.clone();
-    m.sdk = c.sdk.id.clone();
+    m.toolchain = c.toolchain.id.clone();
     let manifest = rack_project::edit_manifest(c.can.tree.get(MANIFEST_FILE).unwrap_or_default(), &m)?;
-    let module = rack_project::generate_module(&m, &c.sdk)?;
+    let module = rack_project::generate_module(&m, &c.toolchain)?;
     for (name, data) in [(MANIFEST_FILE, manifest), (MODULE_FILE, module)] {
         fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {name}")))?;
     }
@@ -74,7 +74,7 @@ fn stage(c: &Candidate, dir: &Path) -> Result<()> {
 /// Runs the checked build of a reviewed candidate (sections 8.5, F14 and S06) and writes its
 /// output to `out`, which must not exist or be empty: the archive, the proof report and the
 /// release record that names them, and the build's evidence. The dependencies are the ledger's
-/// releases that the candidate's minimum versions reach, each active and checked with the SDK;
+/// releases that the candidate's minimum versions reach, each active and checked with the toolchain;
 /// their archives are fetched from their release URLs into `cas`, checked by digest and held, and
 /// the check sees only them. Nothing an author wrote is taken as evidence: the report records
 /// what the build found.
@@ -83,7 +83,7 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
     prepare_out(out)?;
     let payload = s.ledger.payload(&s.config.registry_id, 1, now, None);
     let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload };
-    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.sdk.id, &rack_registry::Roots::Project(c.can.manifest.dependencies.clone()), Mode::ForNewLock).map_err(|e| {
+    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.toolchain.id, &rack_registry::Roots::Project(c.can.manifest.dependencies.clone()), Mode::ForNewLock).map_err(|e| {
         Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", c.record.name, c.record.version)).with("rule", RULE_DEPENDENCY)
     })?;
     let releases = found.exposed(&cat);
@@ -104,7 +104,7 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
 fn keep_results(s: &State, c: &Candidate, path: &Path, out: &Path) -> Result<Archive> {
     let data = fs::read(path).map_err(|e| Error::wrap(Code::Io, e, "cannot read the build's proof results"))?;
     let sha256 = rack_project::sha256(&data);
-    let name = results_name(&c.record.name, &c.record.version, &c.sdk.id, &sha256);
+    let name = results_name(&c.record.name, &c.record.version, &c.toolchain.id, &sha256);
     write_new(&out.join(&name), &data)?;
     Ok(Archive { url: asset_url(&s.config.release_registry, &c.record.name, &c.record.version, &name), sha256, size_bytes: data.len() as i64 })
 }
@@ -122,8 +122,8 @@ fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view
 fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, work: &Path, out: &Path, now: Time) -> Result<Vec<u8>> {
     let dir = work.join(&c.record.name);
     stage(c, &dir)?;
-    let res = check(&CheckRequest { dir, sdk: c.sdk.clone(), releases: releases.to_vec(), cas: view.to_path_buf() })?;
-    let sdk_record = s.ledger.sdk(&c.sdk.id).ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", c.sdk.id)))?;
+    let res = check(&CheckRequest { dir, toolchain: c.toolchain.clone(), releases: releases.to_vec(), cas: view.to_path_buf() })?;
+    let toolchain_record = s.ledger.toolchain(&c.toolchain.id).ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", c.toolchain.id)))?;
     let results = res.results.as_deref().map(|path| keep_results(s, c, path, out)).transpose()?;
     let report = ProofReport {
         name: c.record.name.clone(),
@@ -132,11 +132,11 @@ fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], 
         source_repo: c.record.source_repo.clone(),
         source_commit: c.record.source_commit.clone(),
         source_path: c.record.source_path.clone(),
-        sdk: ProofReportSdk {
-            id: c.sdk.id.clone(),
-            archive_sha256: sdk_record.archive.sha256.clone(),
-            compiler_sha256: c.sdk.compiler_sha256.clone(),
-            proof_report_sha256: c.sdk.proof_report_sha256.clone(),
+        toolchain: ProofReportToolchain {
+            id: c.toolchain.id.clone(),
+            archive_sha256: toolchain_record.archive.sha256.clone(),
+            compiler_sha256: c.toolchain.compiler_sha256.clone(),
+            proof_report_sha256: c.toolchain.proof_report_sha256.clone(),
         },
         graph: res.graph,
         build: res.build,

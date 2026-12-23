@@ -6,19 +6,19 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::names::SdkNames;
-use rack_schema::{CanRecord, Change, LedgerEvent, ProofReport, Review, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::names::ToolchainNames;
+use rack_schema::{CanRecord, Change, LedgerEvent, ProofReport, Review, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_transport::{Cancel, Cas, Policy};
 
 use crate::archive::archive_name;
-use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_NAME, RULE_REPORT, RULE_REVIEW, RULE_SDK, RULE_STATUS, RULE_UPLOAD};
+use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_NAME, RULE_REPORT, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS, RULE_UPLOAD};
 use crate::index::Index;
-use crate::review::{Candidate, Listed, SdkSource, asset_url, check_review, report_name, results_name, review};
+use crate::review::{Candidate, Listed, ToolchainSource, asset_url, check_review, report_name, results_name, review};
 use crate::state::{State, create_file};
 use crate::tree::read_regular;
 
-/// The most bytes of an SDK archive's sdk.json or files.sha256.
-const MAX_SDK_MEMBER: u64 = 64 << 20;
+/// The most bytes of a toolchain archive's toolchain.json or files.sha256.
+const MAX_TOOLCHAIN_MEMBER: u64 = 64 << 20;
 
 /// The files of a checked build's output folder (rack registry build): the proposed release
 /// record, the entry of the index it was built from, the archive and proof report under their
@@ -46,24 +46,24 @@ pub fn read_built(dir: &Path) -> Result<Built> {
     let data = fs::read(dir.join(RELEASE_FILE))
         .map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} holds no {RELEASE_FILE}: give the output folder of rack registry build", dir.display())))?;
     let r = CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Policy, e, format!("{RELEASE_FILE} is invalid")).with("rule", RULE_REVIEW))?;
-    if r.supported_sdks.len() != 1 {
-        return Err(policy_error(RULE_SDK, RELEASE_FILE, format!("a checked build is checked against one SDK, but {RELEASE_FILE} names {}", r.supported_sdks.len())));
+    if r.supported_toolchains.len() != 1 {
+        return Err(policy_error(RULE_TOOLCHAIN, RELEASE_FILE, format!("a checked build is checked against one toolchain, but {RELEASE_FILE} names {}", r.supported_toolchains.len())));
     }
-    let sdk = r.supported_sdks[0].clone();
+    let toolchain = r.supported_toolchains[0].clone();
     let archive = read_asset(dir, &archive_name(&r.name, &r.version, &r.archive.sha256), MAX_ARCHIVE_BYTES as u64)?;
-    let report_sha = r.proof_report_sha256_by_sdk.get(&sdk).cloned().unwrap_or_default();
-    let report = read_asset(dir, &report_name(&r.name, &r.version, &sdk, &report_sha), rack_schema::MAX_PROOF_REPORT_BYTES as u64)?;
+    let report_sha = r.proof_report_sha256_by_toolchain.get(&toolchain).cloned().unwrap_or_default();
+    let report = read_asset(dir, &report_name(&r.name, &r.version, &toolchain, &report_sha), rack_schema::MAX_PROOF_REPORT_BYTES as u64)?;
     if rack_project::sha256(&archive) != r.archive.sha256 || archive.len() as i64 != r.archive.size_bytes {
         return Err(policy_error(RULE_MUTATION, &archive_name(&r.name, &r.version, &r.archive.sha256), format!("the archive is not the one {RELEASE_FILE} describes")));
     }
     if rack_project::sha256(&report) != report_sha {
-        return Err(policy_error(RULE_REPORT, &report_name(&r.name, &r.version, &sdk, &report_sha), format!("the proof report is not the one {RELEASE_FILE} names")));
+        return Err(policy_error(RULE_REPORT, &report_name(&r.name, &r.version, &toolchain, &report_sha), format!("the proof report is not the one {RELEASE_FILE} names")));
     }
     let parsed = ProofReport::parse(&report).map_err(|e| Error::wrap(Code::Policy, e, "the proof report is invalid").with("rule", RULE_REPORT))?;
     let results = match &parsed.results {
         None => None,
         Some(a) => {
-            let name = results_name(&r.name, &r.version, &sdk, &a.sha256);
+            let name = results_name(&r.name, &r.version, &toolchain, &a.sha256);
             let data = read_asset(dir, &name, rack_schema::MAX_PROOF_RESULTS_BYTES as u64)?;
             if rack_project::sha256(&data) != a.sha256 || data.len() as i64 != a.size_bytes {
                 return Err(policy_error(RULE_REPORT, &name, "the proof results are not the ones the proof report names"));
@@ -85,8 +85,8 @@ fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
 }
 
 /// Checks that a proof report is the evidence of exactly this release, built from its reviewed
-/// source with the ledger's SDK.
-fn check_report(r: &ProofReport, rec: &CanRecord, sdk: &SdkRecord, sdk_manifest: &SdkManifest) -> Result<()> {
+/// source with the ledger's toolchain.
+fn check_report(r: &ProofReport, rec: &CanRecord, toolchain: &ToolchainRecord, toolchain_manifest: &ToolchainManifest) -> Result<()> {
     for (field, have, want) in [
         ("name", &r.name, &rec.name),
         ("version", &r.version, &rec.version),
@@ -94,10 +94,10 @@ fn check_report(r: &ProofReport, rec: &CanRecord, sdk: &SdkRecord, sdk_manifest:
         ("sourceRepo", &r.source_repo, &rec.source_repo),
         ("sourceCommit", &r.source_commit, &rec.source_commit),
         ("sourcePath", &r.source_path, &rec.source_path),
-        ("sdk.id", &r.sdk.id, &sdk.id),
-        ("sdk.archiveSha256", &r.sdk.archive_sha256, &sdk.archive.sha256),
-        ("sdk.compilerSha256", &r.sdk.compiler_sha256, &sdk_manifest.compiler_sha256),
-        ("sdk.proofReportSha256", &r.sdk.proof_report_sha256, &sdk_manifest.proof_report_sha256),
+        ("toolchain.id", &r.toolchain.id, &toolchain.id),
+        ("toolchain.archiveSha256", &r.toolchain.archive_sha256, &toolchain.archive.sha256),
+        ("toolchain.compilerSha256", &r.toolchain.compiler_sha256, &toolchain_manifest.compiler_sha256),
+        ("toolchain.proofReportSha256", &r.toolchain.proof_report_sha256, &toolchain_manifest.proof_report_sha256),
     ] {
         if have != want {
             return Err(policy_error(RULE_REPORT, "", format!("the proof report's {field} is {}, but the release's is {}", go_quote(have), go_quote(want))).with("field", field));
@@ -109,7 +109,7 @@ fn check_report(r: &ProofReport, rec: &CanRecord, sdk: &SdkRecord, sdk_manifest:
 /// Fetches release assets from their public URLs.
 pub struct Uploads<'a> {
     pub policy: Policy,
-    /// A folder for verifying large assets, such as an SDK archive; what is made in it is
+    /// A folder for verifying large assets, such as a toolchain archive; what is made in it is
     /// removed afterwards.
     pub scratch: PathBuf,
     pub cancel: &'a Cancel,
@@ -135,24 +135,24 @@ impl Uploads<'_> {
 /// Catalogues a checked build (section 8.5, F14) of a version that the index lists: it reviews
 /// the version again from its repository's `clone`, checks that the entry is byte for byte the one
 /// the build was made from, and that the build's record, archive and proof report are exactly what
-/// that review and the ledger's SDK give, fetches the archive, the report and the proof results
+/// that review and the ledger's toolchain give, fetches the archive, the report and the proof results
 /// that the report names from their public release URLs and compares them byte for byte, and
-/// appends the publication, or the SDK's attestation of a published version, to the ledger with
+/// appends the publication, or the toolchain's attestation of a published version, to the ledger with
 /// the record of who reviewed it.
 #[allow(clippy::too_many_arguments)]
-pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, reviewed: &Review, sdks: SdkSource, u: &Uploads, now: Time) -> Result<LedgerEvent> {
+pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, reviewed: &Review, toolchains: ToolchainSource, u: &Uploads, now: Time) -> Result<LedgerEvent> {
     let b = read_built(build_dir)?;
     let rec = &b.record;
-    let c = review(s, Listed { index, name: &rec.name, version: &rec.version, clone }, &rec.supported_sdks[0], sdks, now)?;
+    let c = review(s, Listed { index, name: &rec.name, version: &rec.version, clone }, &rec.supported_toolchains[0], toolchains, now)?;
     check_review(&c, reviewed)?;
-    let sdk = &c.sdk;
+    let toolchain = &c.toolchain;
     if c.entry != b.entry {
         return Err(policy_error(RULE_MUTATION, ENTRY_FILE, format!("the index's entry of {} is not the one this build was made from: build it again", rec.name)));
     }
     let want = release_of(&c.change(
         reviewed,
-        rec.proof_report_sha256_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or(""),
-        rec.proof_report_url_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or(""),
+        rec.proof_report_sha256_by_toolchain.get(&toolchain.id).map(String::as_str).unwrap_or(""),
+        rec.proof_report_url_by_toolchain.get(&toolchain.id).map(String::as_str).unwrap_or(""),
     ));
     let mut have = rec.clone();
     have.published_at = want.published_at;
@@ -163,15 +163,15 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
     if b.archive != c.archive {
         return Err(policy_error(RULE_MUTATION, "", "the built archive is not the one rebuilt from the reviewed source"));
     }
-    let report_url = asset_url(&s.config.release_registry, &rec.name, &rec.version, &report_name(&rec.name, &rec.version, &sdk.id, &rack_project::sha256(&b.report)));
-    let have_url = rec.proof_report_url_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or("");
+    let report_url = asset_url(&s.config.release_registry, &rec.name, &rec.version, &report_name(&rec.name, &rec.version, &toolchain.id, &rack_project::sha256(&b.report)));
+    let have_url = rec.proof_report_url_by_toolchain.get(&toolchain.id).map(String::as_str).unwrap_or("");
     if have_url != report_url {
         return Err(policy_error(RULE_REPORT, RELEASE_FILE, format!("the proof report's URL is {have_url}, not {report_url}")));
     }
-    let ledger_sdk = s.ledger.sdk(&sdk.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", sdk.id)))?;
-    check_report(&b.parsed, rec, &ledger_sdk, sdk)?;
+    let ledger_toolchain = s.ledger.toolchain(&toolchain.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", toolchain.id)))?;
+    check_report(&b.parsed, rec, &ledger_toolchain, toolchain)?;
     if let Some(a) = &b.parsed.results {
-        let want = asset_url(&s.config.release_registry, &rec.name, &rec.version, &results_name(&rec.name, &rec.version, &sdk.id, &a.sha256));
+        let want = asset_url(&s.config.release_registry, &rec.name, &rec.version, &results_name(&rec.name, &rec.version, &toolchain.id, &a.sha256));
         if a.url != want {
             return Err(policy_error(RULE_REPORT, "", format!("the proof results' URL is {}, not {want}", a.url)));
         }
@@ -181,7 +181,7 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
     if let (Some(a), Some(data)) = (&b.parsed.results, &b.results) {
         u.fetch(&a.url, data)?;
     }
-    let digest = rec.proof_report_sha256_by_sdk.get(&sdk.id).cloned().unwrap_or_default();
+    let digest = rec.proof_report_sha256_by_toolchain.get(&toolchain.id).cloned().unwrap_or_default();
     s.append(c.change(reviewed, &digest, &report_url), now)
 }
 
@@ -197,46 +197,46 @@ fn records_equal(a: &CanRecord, b: &CanRecord) -> bool {
     matches!((rack_schema::canonical(&a.value()), rack_schema::canonical(&b.value())), (Ok(x), Ok(y)) if x == y)
 }
 
-/// Adds an SDK release to the ledger (section 7.2): its record, which must be active, whose
+/// Adds a toolchain release to the ledger (section 7.2): its record, which must be active, whose
 /// archive is fetched from its public release URL and checked against the record's digest and
-/// size. An SDK whose Rattle library has a crate named like a published can is refused: the can
+/// size. A toolchain whose Rattle library has a crate named like a published can is refused: the can
 /// keeps its name, and could not be built with it.
-pub fn add_sdk(s: &mut State, record: SdkRecord, u: &Uploads, now: Time) -> Result<LedgerEvent> {
+pub fn add_toolchain(s: &mut State, record: ToolchainRecord, u: &Uploads, now: Time) -> Result<LedgerEvent> {
     if record.status != Status::Active {
-        return Err(policy_error(RULE_STATUS, "", format!("a new SDK record must be active, not {}", record.status)));
+        return Err(policy_error(RULE_STATUS, "", format!("a new toolchain record must be active, not {}", record.status)));
     }
     // Refusals that need no download come first.
-    let change = Change::AddSdk(record.clone());
+    let change = Change::AddToolchain(record.clone());
     s.ledger.apply(&change)?;
     if u.scratch.as_os_str().is_empty() {
-        return Err(Error::new(Code::Internal, "verifying an SDK upload needs a scratch folder"));
+        return Err(Error::new(Code::Internal, "verifying a toolchain upload needs a scratch folder"));
     }
-    let scratch = make_temp_dir(&u.scratch, "sdk-upload-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", u.scratch.display())))?;
+    let scratch = make_temp_dir(&u.scratch, "toolchain-upload-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", u.scratch.display())))?;
     let cas = Cas::new(&scratch);
     let fetched = cas.fetch(u.cancel, &u.policy, &record.archive.url, &record.archive.sha256, record.archive.size_bytes as u64);
-    let names = if fetched.is_ok() { sdk_names(&cas, &record) } else { Ok(SdkNames::default()) };
+    let names = if fetched.is_ok() { toolchain_names(&cas, &record) } else { Ok(ToolchainNames::default()) };
     let _ = rack_project::remove_tree(&scratch);
     fetched.map_err(|e| {
-        Error::wrap(Code::Policy, e, format!("the SDK archive uploaded at {} is not the one its record describes", record.archive.url))
+        Error::wrap(Code::Policy, e, format!("the toolchain archive uploaded at {} is not the one its record describes", record.archive.url))
             .with("rule", RULE_UPLOAD)
             .with("url", record.archive.url.clone())
     })?;
     if let Some(name) = names?.crates.iter().find(|name| s.ledger.owner(name).is_some()) {
-        return Err(policy_error(RULE_NAME, "", format!("SDK {}'s Rattle library has a crate {name}, which is a published can: a can keeps its name, so the crate needs another", record.id)));
+        return Err(policy_error(RULE_NAME, "", format!("toolchain {}'s Rattle library has a crate {name}, which is a published can: a can keeps its name, so the crate needs another", record.id)));
     }
     s.append(change, now)
 }
 
-/// The names a fetched SDK archive takes, from its files.sha256.
-fn sdk_names(cas: &Cas, record: &SdkRecord) -> Result<SdkNames> {
+/// The names a fetched toolchain archive takes, from its files.sha256.
+fn toolchain_names(cas: &Cas, record: &ToolchainRecord) -> Result<ToolchainNames> {
     let archive = || cas.open(&record.archive.sha256, record.archive.size_bytes as u64);
-    let top = format!("{}{}", rack_schema::SDK_ARCHIVE_TOP_PREFIX, record.id);
+    let top = format!("{}{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, record.id);
     let member = |name: &str| {
-        rack_transport::read_member(archive()?, &format!("{top}/{name}"), MAX_SDK_MEMBER)?
-            .ok_or_else(|| policy_error(RULE_UPLOAD, "", format!("the SDK archive at {} has no {top}/{name}", record.archive.url)))
+        rack_transport::read_member(archive()?, &format!("{top}/{name}"), MAX_TOOLCHAIN_MEMBER)?
+            .ok_or_else(|| policy_error(RULE_UPLOAD, "", format!("the toolchain archive at {} has no {top}/{name}", record.archive.url)))
     };
-    let manifest = SdkManifest::parse(&member(rack_schema::SDK_MANIFEST_NAME)?).map_err(|e| Error::wrap(Code::Policy, e, "the SDK's sdk.json is invalid").with("rule", RULE_UPLOAD))?;
-    Ok(SdkNames::read(&member(rack_schema::SDK_INVENTORY_NAME)?, &manifest.bazel))
+    let manifest = ToolchainManifest::parse(&member(rack_schema::TOOLCHAIN_MANIFEST_NAME)?).map_err(|e| Error::wrap(Code::Policy, e, "the toolchain's toolchain.json is invalid").with("rule", RULE_UPLOAD))?;
+    Ok(ToolchainNames::read(&member(rack_schema::TOOLCHAIN_INVENTORY_NAME)?, &manifest.bazel))
 }
 
 /// A new folder in `parent`, private to this user whatever the umask, named with rack's temporary
@@ -266,10 +266,10 @@ pub fn set_release(s: &mut State, name: &str, version: &str, status: Status, rea
     s.append(Change::SetRelease { name: name.into(), version: version.into(), status, reason: reason.into() }, now)
 }
 
-/// Yanks, restores or revokes an SDK; the reason becomes its notes.
-pub fn set_sdk(s: &mut State, id: &str, status: Status, reason: &str, now: Time) -> Result<LedgerEvent> {
+/// Yanks, restores or revokes a toolchain; the reason becomes its notes.
+pub fn set_toolchain(s: &mut State, id: &str, status: Status, reason: &str, now: Time) -> Result<LedgerEvent> {
     check_reason(reason)?;
-    s.append(Change::SetSdk { id: id.into(), status, reason: reason.into() }, now)
+    s.append(Change::SetToolchain { id: id.into(), status, reason: reason.into() }, now)
 }
 
 /// Gives a can another owner, after the maintainer's separate review of the transfer.
@@ -286,13 +286,13 @@ pub fn set_owner(s: &mut State, name: &str, owner: &str, reason: &str, now: Time
 pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Result<CanRecord> {
     let parsed = ProofReport::parse(report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?;
     let rec = &c.record;
-    let ledger_sdk = s.ledger.sdk(&c.sdk.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", c.sdk.id)))?;
-    check_report(&parsed, rec, &ledger_sdk, &c.sdk)?;
+    let ledger_toolchain = s.ledger.toolchain(&c.toolchain.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", c.toolchain.id)))?;
+    check_report(&parsed, rec, &ledger_toolchain, &c.toolchain)?;
     let digest = rack_project::sha256(report);
-    let name = report_name(&rec.name, &rec.version, &c.sdk.id, &digest);
+    let name = report_name(&rec.name, &rec.version, &c.toolchain.id, &digest);
     let mut release = rec.clone();
-    release.proof_report_sha256_by_sdk = [(c.sdk.id.clone(), digest.clone())].into();
-    release.proof_report_url_by_sdk = [(c.sdk.id.clone(), asset_url(&s.config.release_registry, &rec.name, &rec.version, &name))].into();
+    release.proof_report_sha256_by_toolchain = [(c.toolchain.id.clone(), digest.clone())].into();
+    release.proof_report_url_by_toolchain = [(c.toolchain.id.clone(), asset_url(&s.config.release_registry, &rec.name, &rec.version, &name))].into();
     let data = rack_schema::canonical(&release.value()).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot encode {RELEASE_FILE}")))?;
     CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
     for (file, bytes) in [(archive_name(&rec.name, &rec.version, &rec.archive.sha256), c.archive.as_slice()), (name, report), (ENTRY_FILE.to_string(), c.entry.as_slice()), (RELEASE_FILE.to_string(), data.as_slice())] {

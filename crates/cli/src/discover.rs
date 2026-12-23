@@ -21,9 +21,9 @@ pub(crate) fn cans(p: &Payload) -> Vec<Choice> {
     newest.into_iter().map(|(name, r)| Choice { value: name.into(), what: format!("{}, {}", r.description, r.version) }).collect()
 }
 
-/// The active releases of a can that were checked with an SDK, the newest first.
-pub(crate) fn versions(p: &Payload, name: &str, sdk: &str) -> Vec<Choice> {
-    let mut all: Vec<_> = p.cans.iter().filter(|r| r.name == name && r.state == Status::Active && r.supported_sdks.iter().any(|s| s == sdk)).collect();
+/// The active releases of a can that were checked with a toolchain, the newest first.
+pub(crate) fn versions(p: &Payload, name: &str, toolchain: &str) -> Vec<Choice> {
+    let mut all: Vec<_> = p.cans.iter().filter(|r| r.name == name && r.state == Status::Active && r.supported_toolchains.iter().any(|s| s == toolchain)).collect();
     all.sort_by(|a, b| compare_versions(&b.version, &a.version));
     let what = |i: usize| if i == 0 { "the newest".to_string() } else { String::new() };
     all.iter().enumerate().map(|(i, r)| Choice { value: r.version.clone(), what: what(i) }).collect()
@@ -58,7 +58,7 @@ fn search_json(res: &SearchResult) -> J {
     let cans = J::Arr(
         res.cans
             .iter()
-            .map(|p| J::obj([("name", J::str(&p.name)), ("description", J::str(&p.description)), ("latest", J::str(&p.latest)), ("supportedSdks", J::strs(&p.supported_sdks))]))
+            .map(|p| J::obj([("name", J::str(&p.name)), ("description", J::str(&p.description)), ("latest", J::str(&p.latest)), ("supportedToolchains", J::strs(&p.supported_toolchains))]))
             .collect(),
     );
     J::obj([("catalogSequence", J::Int(res.catalog_sequence)), ("cans", cans), ("truncated", J::Bool(res.truncated))])
@@ -70,7 +70,7 @@ fn search_text(res: &SearchResult, style: Style) -> String {
         b.push_str("no can matches\n");
     }
     for p in &res.cans {
-        b.push_str(&format!("{} {}  {}  (SDK {})\n", style.paint(Paint::Name, &p.name), p.latest, p.description, p.supported_sdks.join(", ")));
+        b.push_str(&format!("{} {}  {}  (toolchain {})\n", style.paint(Paint::Name, &p.name), p.latest, p.description, p.supported_toolchains.join(", ")));
     }
     if res.truncated {
         b.push_str(&format!("more than {} cans match: narrow the query\n", rack_registry::MAX_SEARCH_RESULTS));
@@ -89,8 +89,8 @@ fn info_json(r: &InfoResult) -> J {
         ("homepage", J::str(&r.homepage)),
         ("license", J::str(&r.license)),
         ("dependencies", J::map(&r.dependencies)),
-        ("supportedSdks", J::strs(&r.supported_sdks)),
-        ("proofReports", J::Arr(r.proof_reports.iter().map(|p| J::obj([("sdk", J::str(&p.sdk)), ("sha256", J::str(&p.sha256)), ("url", J::str(&p.url))])).collect())),
+        ("supportedToolchains", J::strs(&r.supported_toolchains)),
+        ("proofReports", J::Arr(r.proof_reports.iter().map(|p| J::obj([("toolchain", J::str(&p.toolchain)), ("sha256", J::str(&p.sha256)), ("url", J::str(&p.url))])).collect())),
         ("archive", J::obj([("url", J::str(&r.archive.url)), ("sha256", J::str(&r.archive.sha256)), ("sizeBytes", J::Int(r.archive.size_bytes))])),
         ("sourceRepo", J::str(&r.source_repo)),
         ("sourceCommit", J::str(&r.source_commit)),
@@ -125,7 +125,7 @@ fn info_text(r: &InfoResult, style: Style, verbose: bool) -> String {
     }
     b.push_str(&format!("  review:       {}\n", if r.reviewed { "by someone other than its author and the maintainer" } else { rack_registry::NOT_REVIEWED }));
     for p in &r.proof_reports {
-        b.push_str(&format!("  checked with: SDK {}\n", p.sdk));
+        b.push_str(&format!("  checked with: toolchain {}\n", p.toolchain));
         if verbose {
             b.push_str(&format!("                proof report {}\n                sha256 {}\n", p.url, p.sha256));
         }

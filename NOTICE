@@ -67,7 +67,7 @@ The rack executable
 
 The rack executable (crates/cli) is rack's libraries (rack-failure,
 rack-progress, rack-terminal, rack-schema, rack-project, rack-trust, rack-transport, rack-registry,
-rack-bazel, rack-sdk, rack-licenses, rack-publish, rack-workflow, rack-release
+rack-bazel, rack-toolchain, rack-licenses, rack-publish, rack-workflow, rack-release
 and rack-cli)
 with the crates below, all linked into it statically. The released executable is
 a static one, for x86_64-unknown-linux-musl: it also holds, from the Rust

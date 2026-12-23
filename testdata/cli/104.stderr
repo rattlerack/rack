@@ -1,2 +1,2 @@
-error: registry add-sdk needs --repo
-hint: usage: rack registry add-sdk --repo DIR --record FILE
+error: registry add-toolchain needs --repo
+hint: usage: rack registry add-toolchain --repo DIR --record FILE

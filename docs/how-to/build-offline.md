@@ -5,13 +5,13 @@ order: 4
 ---
 
 This guide is for building a project from its lock with no network, and for reproducing a build on
-another machine or in another folder. It assumes [rack and its SDK](install-rack.md).
+another machine or in another folder. It assumes [rack and its toolchain](install-rack.md).
 
 ## Keep what a build needs under version control
 
 Commit `rack.toml`, `rack.lock`, `MODULE.bazel`, `BUILD.bazel` and the project's `src/`, `specs/`,
 `proofs/` and `lemmas/`. Leave `.rack/` out: the project's `.gitignore` already does. The lock pins the
-catalog, the SDK and every can of the graph by SHA-256, so the same files build the same
+catalog, the toolchain and every can of the graph by SHA-256, so the same files build the same
 graph anywhere.
 
 Change the graph only on purpose: `rack add`, `rack remove` and `rack update` change the manifest, and
@@ -26,7 +26,7 @@ While online, in the project:
 rack fetch
 ```
 
-rack refreshes the catalog, checks the lock against it and the SDK, and caches every locked
+rack refreshes the catalog, checks the lock against it and the toolchain, and caches every locked
 archive, checked. Nothing else is needed to build offline later, for as long as you like, unless
 `rack cache prune` removes the archives: run `rack fetch` again if it has.
 
@@ -42,11 +42,11 @@ rack --offline run
 Each refuses to use the network and fails with `CACHE_MISS` (exit 3) if an input is missing. Offline, rack
 cannot learn of a yank or a revocation issued since the catalog it has, and says so; it still
 refuses anything that catalog revokes. Once the catalog was issued more than 90 days ago, rack also says
-[how old it is](../explanation/trust-and-proofs.md#an-old-catalog); go online now and then to refresh it. `rack lock`, `rack fetch` and `rack sdk install` refuse `--offline`.
+[how old it is](../explanation/trust-and-proofs.md#an-old-catalog); go online now and then to refresh it. `rack lock`, `rack fetch` and `rack toolchain install` refuse `--offline`.
 
 ## Reproduce a build on another host
 
-On the other host, install rack and the same SDK (the lock names its id), then from a clone of the
+On the other host, install rack and the same toolchain (the lock names its id), then from a clone of the
 project:
 
 ```sh

@@ -1,11 +1,11 @@
-Usage: rack sdk COMMAND
+Usage: rack toolchain COMMAND
 
-Install, choose and remove SDKs.
+Install, choose and remove toolchains.
 
-  sdk list     list installed SDKs and, online, the catalog's
-  sdk install  install an SDK from the signed catalog
-  sdk default  make an installed SDK the default for new projects
-  sdk remove   remove an installed SDK, unless it is the default or in use
-  sdk use      select an installed SDK for the project here
+  toolchain list     list installed toolchains and, online, the catalog's
+  toolchain install  install a toolchain from the signed catalog
+  toolchain default  make an installed toolchain the default for new projects
+  toolchain remove   remove an installed toolchain, unless it is the default or in use
+  toolchain use      select an installed toolchain for the project here
 
-`rack sdk COMMAND --help` says all about one.
+`rack toolchain COMMAND --help` says all about one.

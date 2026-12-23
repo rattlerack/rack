@@ -37,7 +37,7 @@ pub struct Reuse {
     pub adds: bool,
 }
 
-/// The model's reuse; `able` says that the SDK's rules can take results.
+/// The model's reuse; `able` says that the toolchain's rules can take results.
 pub fn reuse(able: bool, p: Purpose) -> Reuse {
     Reuse { takes: able && !p.proves_all(), adds: able && !p.proves_all() && !p.runs_project() }
 }
@@ -103,7 +103,7 @@ pub struct ImportFacts {
     pub asked: bool,
     /// It has an index, and exactly the records that this lists.
     pub whole: bool,
-    /// An installed SDK came from the archive that the index names.
+    /// An installed toolchain came from the archive that the index names.
     pub installed: bool,
     pub records: Vec<RecordFacts>,
 }
@@ -114,7 +114,7 @@ pub enum ImportVerdict {
     Accept,
     OtherFile,
     Malformed,
-    OtherSdk,
+    OtherToolchain,
     BadRecord { index: usize, why: Fault },
 }
 
@@ -137,7 +137,7 @@ pub fn decide_import(f: &ImportFacts) -> ImportVerdict {
     } else if !f.whole {
         ImportVerdict::Malformed
     } else if !f.installed {
-        ImportVerdict::OtherSdk
+        ImportVerdict::OtherToolchain
     } else {
         match f.records.iter().enumerate().find_map(|(index, r)| fault_of(r).map(|why| (index, why))) {
             Some((index, why)) => ImportVerdict::BadRecord { index, why },

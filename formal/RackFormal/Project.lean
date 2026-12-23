@@ -48,8 +48,8 @@ structure LockFacts where
   lockPresent : Bool
   /-- The lock's members are the workspace's, by folder and name. -/
   membersMatch : Bool
-  /-- The lock's SDK is the one the manifests select. -/
-  sdkMatches : Bool
+  /-- The lock's toolchain is the one the manifests select. -/
+  toolchainMatches : Bool
   members : List MemberFacts
   deriving DecidableEq, Repr
 
@@ -60,7 +60,7 @@ inductive LockVerdict where
   | missing
   | membersChanged
   | manifestChanged (folder : String)
-  | sdkChanged
+  | toolchainChanged
   | generatedModified (folder : String)
   | generatedOutdated (folder : String)
   | generatedMismatch (folder : String)
@@ -90,7 +90,7 @@ def decideFresh (f : LockFacts) : LockVerdict :=
   else
     match f.members.find? (fun m => !m.manifestMatches) with
     | some m => .manifestChanged m.folder
-    | none => if !f.sdkMatches then .sdkChanged else decideFiles f.members
+    | none => if !f.toolchainMatches then .toolchainChanged else decideFiles f.members
 
 /-- What rack lock does with the generated files. -/
 inductive GeneratedVerdict where

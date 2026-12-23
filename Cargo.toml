@@ -12,7 +12,7 @@ members = [
     "crates/registrytest",
     "crates/registry",
     "crates/bazel",
-    "crates/sdk",
+    "crates/toolchain",
     "crates/licenses",
     "crates/publish",
     "crates/workflow",
@@ -24,7 +24,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.107.4391"
+version = "0.108.4416"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -42,7 +42,7 @@ rack-transport = { path = "crates/transport" }
 rack-registrytest = { path = "crates/registrytest" }
 rack-registry = { path = "crates/registry" }
 rack-bazel = { path = "crates/bazel" }
-rack-sdk = { path = "crates/sdk" }
+rack-toolchain = { path = "crates/toolchain" }
 rack-licenses = { path = "crates/licenses" }
 rack-publish = { path = "crates/publish" }
 rack-workflow = { path = "crates/workflow" }

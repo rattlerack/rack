@@ -2,8 +2,8 @@
 //! record that Rattle's rules write: a tar of what one proof step gave, named by its key, the
 //! digest of the compiler, the step's arguments and all that it read, with the key again inside.
 //!
-//! The store has a folder for each SDK, by its archive's digest, since the key leaves out the rules
-//! that an SDK brings. In it, `own` holds what was proved here, `imported` what the user took from a
+//! The store has a folder for each toolchain, by its archive's digest, since the key leaves out the rules
+//! that a toolchain brings. In it, `own` holds what was proved here, `imported` what the user took from a
 //! file, and `published` what the registry publishes with the cans a project locks. Beside each record a seal, written last, says what was put there; rack checks every
 //! record against its seal before a run may read any, so the run only looks a key up.
 //!
@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime};
 use rack_failure::{Code, Error, Result};
 use rack_project::{Fault, Harm, ImportFacts, ImportVerdict, Lock, Purpose, RecordAction, RecordFacts, TEMP_PREFIX, decide_import, decide_record, reuse};
 use rack_bazel::KeptResults;
-use rack_schema::{CanRecord, ProofReport, SdkManifest};
+use rack_schema::{CanRecord, ProofReport, ToolchainManifest};
 use rack_progress::{Progress, Unit};
 use rack_transport::{Cancel, PruneResult};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::consumer::Env;
 use crate::kept::{Stamp, boot, hash, io_err};
 
-/// How many bytes of results rack keeps at most, of all SDKs together.
+/// How many bytes of results rack keeps at most, of all toolchains together.
 pub const CAP: u64 = 10 << 30;
 
 /// The member of a record that holds its key.
@@ -37,9 +37,9 @@ const INDEX: &str = "index.json";
 const MAX_INDEX_BYTES: u64 = 16 << 20;
 const RECORD: &str = "tar";
 const SEAL: &str = "json";
-/// In an SDK's folder: the user was told that it cannot take results.
+/// In a toolchain's folder: the user was told that it cannot take results.
 const TOLD: &str = "told";
-/// In an SDK's folder: of each release whose published results were taken, by its proof report's
+/// In a toolchain's folder: of each release whose published results were taken, by its proof report's
 /// digest, the keys that they have.
 const RELEASES: &str = "releases";
 
@@ -175,8 +175,8 @@ impl Store {
         if shared { rack_project::acquire_shared_telling(path, wait) } else { rack_project::acquire_telling(path, wait) }
     }
 
-    fn folder(&self, sdk: &str, origin: Origin) -> PathBuf {
-        self.dir.join(sdk).join(origin.folder())
+    fn folder(&self, toolchain: &str, origin: Origin) -> PathBuf {
+        self.dir.join(toolchain).join(origin.folder())
     }
 
     fn prepare(&self) -> Result<()> {
@@ -205,10 +205,10 @@ impl Store {
         self.dir.join("fetch.lock")
     }
 
-    /// Whether the user was not told yet that an SDK cannot take results; it is noted that now they are.
-    pub(crate) fn first_told(&self, sdk: &str) -> Result<bool> {
+    /// Whether the user was not told yet that a toolchain cannot take results; it is noted that now they are.
+    pub(crate) fn first_told(&self, toolchain: &str) -> Result<bool> {
         let change = self.change()?;
-        let folder = self.dir.join(sdk);
+        let folder = self.dir.join(toolchain);
         rack_project::ensure_private_dir(&folder)?;
         let first = match File::options().write(true).create_new(true).open(folder.join(TOLD)) {
             Ok(_) => true,
@@ -219,11 +219,11 @@ impl Store {
         Ok(first)
     }
 
-    /// Checks every record of an SDK (its archive's digest) and gives them to a run. A harmed one is
+    /// Checks every record of a toolchain (its archive's digest) and gives them to a run. A harmed one is
     /// removed, and `say` told; one with a fault is an error, and nothing runs.
-    pub fn give(&self, sdk: &str, progress: &Progress) -> Result<Using> {
+    pub fn give(&self, toolchain: &str, progress: &Progress) -> Result<Using> {
         let change = self.change()?;
-        let folders: Vec<PathBuf> = Origin::ALL.iter().map(|o| self.folder(sdk, *o)).collect();
+        let folders: Vec<PathBuf> = Origin::ALL.iter().map(|o| self.folder(toolchain, *o)).collect();
         let (mut done, mut total) = (0, 0);
         for folder in &folders {
             rack_project::ensure_private_dir(folder)?;
@@ -321,11 +321,11 @@ impl Store {
         self.seal(stem, sha256, Stamp::of(&meta), "")
     }
 
-    /// Notes that a run took these results of an SDK, so that they are the last to give way.
-    pub fn took(&self, sdk: &str, keys: &[(Origin, String)]) -> Result<()> {
+    /// Notes that a run took these results of a toolchain, so that they are the last to give way.
+    pub fn took(&self, toolchain: &str, keys: &[(Origin, String)]) -> Result<()> {
         let change = self.change()?;
         for (origin, key) in keys {
-            let stem = self.folder(sdk, *origin).join(key);
+            let stem = self.folder(toolchain, *origin).join(key);
             if seal_at(&stem).exists() {
                 touch(&stem, SystemTime::now())?;
             }
@@ -333,13 +333,13 @@ impl Store {
         change.release()
     }
 
-    /// Adds records, each a file named KEY.tar that a run wrote, to an SDK's own. When there is no
+    /// Adds records, each a file named KEY.tar that a run wrote, to a toolchain's own. When there is no
     /// room for all, those least recently used go first, but none while another run uses the store;
     /// what still finds no room is left out, and `say` told: that costs the next build a proof and
     /// fails none. It returns how many were added.
-    pub fn add(&self, sdk: &str, made: &[PathBuf], room: &dyn Fn() -> Result<Room>, progress: &Progress) -> Result<usize> {
+    pub fn add(&self, toolchain: &str, made: &[PathBuf], room: &dyn Fn() -> Result<Room>, progress: &Progress) -> Result<usize> {
         let change = self.change()?;
-        let folder = self.folder(sdk, Origin::Own);
+        let folder = self.folder(toolchain, Origin::Own);
         rack_project::ensure_private_dir(&folder)?;
         let mut new = Vec::new();
         for from in made {
@@ -435,8 +435,8 @@ impl Store {
         Ok((bytes > most).then(|| Error::new(Code::Io, format!("{what} take at least {bytes} bytes, and there is room for {most}: free disk space, or run `rack cache prune`"))))
     }
 
-    /// The archives' digests of the SDKs that have results.
-    fn sdks(&self) -> Result<Vec<PathBuf>> {
+    /// The archives' digests of the toolchains that have results.
+    fn toolchains(&self) -> Result<Vec<PathBuf>> {
         let entries = match fs::read_dir(&self.dir) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
             entries => entries.map_err(io_err("cannot read", &self.dir))?,
@@ -452,12 +452,12 @@ impl Store {
         Ok(out)
     }
 
-    /// Every finished record of every SDK.
+    /// Every finished record of every toolchain.
     fn stored(&self) -> Result<Vec<Stored>> {
         let mut out = Vec::new();
-        for sdk in self.sdks()? {
+        for toolchain in self.toolchains()? {
             for origin in Origin::ALL {
-                for stem in stems(&sdk.join(origin.folder()))? {
+                for stem in stems(&toolchain.join(origin.folder()))? {
                     if let (Ok(record), Ok(seal)) = (fs::metadata(record_at(&stem)), fs::metadata(seal_at(&stem))) {
                         let used = seal.modified().map_err(io_err("cannot read", &seal_at(&stem)))?;
                         out.push(Stored { stem, size: record.len(), used });
@@ -468,13 +468,13 @@ impl Store {
         Ok(out)
     }
 
-    /// Removes the results of every SDK but those with these archives, and what an ended change
+    /// Removes the results of every toolchain but those with these archives, and what an ended change
     /// left (rack cache prune). While a run uses the store, all of it stays.
     pub fn prune(&self, installed: &BTreeSet<String>) -> Result<PruneResult> {
-        self.clear(Duration::ZERO, |sdk, _| !installed.contains(sdk))
+        self.clear(Duration::ZERO, |toolchain, _| !installed.contains(toolchain))
     }
 
-    /// Removes the results of every SDK, or only those imported (rack proofs remove). It fails while
+    /// Removes the results of every toolchain, or only those imported (rack proofs remove). It fails while
     /// a run uses the store.
     pub fn remove(&self, imported_only: bool) -> Result<PruneResult> {
         let result = self.clear(self.lock_wait, |_, origin| !imported_only || origin == Origin::Imported)?;
@@ -496,26 +496,26 @@ impl Store {
             Err(e) => return Err(e),
         };
         for r in self.stored()? {
-            let (origin, sdk) = (r.stem.parent().unwrap_or(&self.dir), r.stem.ancestors().nth(2).map(name_of).unwrap_or_default());
+            let (origin, toolchain) = (r.stem.parent().unwrap_or(&self.dir), r.stem.ancestors().nth(2).map(name_of).unwrap_or_default());
             let origin = Origin::ALL.into_iter().find(|o| origin.ends_with(o.folder())).unwrap_or(Origin::Own);
-            if alone.is_some() && goes(&sdk, origin) {
+            if alone.is_some() && goes(&toolchain, origin) {
                 result.removed_bytes += r.size;
             } else {
                 result.retained_bytes += r.size;
             }
         }
         if alone.is_some() {
-            for sdk in self.sdks()? {
+            for toolchain in self.toolchains()? {
                 for origin in Origin::ALL {
-                    let folder = sdk.join(origin.folder());
-                    if goes(&name_of(&sdk), origin) {
+                    let folder = toolchain.join(origin.folder());
+                    if goes(&name_of(&toolchain), origin) {
                         rack_project::remove_tree(&folder).map_err(io_err("cannot remove", &folder))?;
                     } else {
                         sweep(&folder)?;
                     }
                 }
-                if Origin::ALL.iter().all(|o| goes(&name_of(&sdk), *o)) {
-                    rack_project::remove_tree(&sdk).map_err(io_err("cannot remove", &sdk))?;
+                if Origin::ALL.iter().all(|o| goes(&name_of(&toolchain), *o)) {
+                    rack_project::remove_tree(&toolchain).map_err(io_err("cannot remove", &toolchain))?;
                 }
             }
             sweep(&self.dir)?;
@@ -533,12 +533,12 @@ impl Store {
         Ok(result)
     }
 
-    /// Writes the results with these keys, of an SDK, to the new file `out` (rack proofs export).
-    pub fn export(&self, sdk: &str, keys: &BTreeSet<String>, out: &Path, progress: &Progress) -> Result<Moved> {
+    /// Writes the results with these keys, of a toolchain, to the new file `out` (rack proofs export).
+    pub fn export(&self, toolchain: &str, keys: &BTreeSet<String>, out: &Path, progress: &Progress) -> Result<Moved> {
         if keys.is_empty() {
             return Err(Error::new(Code::CacheMiss, "the last build left no proof result to export, as one that fails before its proofs does: run `rack build`, then export again"));
         }
-        let using = self.give(sdk, progress)?;
+        let using = self.give(toolchain, progress)?;
         let mut found = Vec::new();
         for key in keys {
             let stem = using.folders.iter().map(|f| f.join(key)).find(|stem| record_at(stem).exists());
@@ -549,11 +549,11 @@ impl Store {
             let seal: Seal = serde_json::from_slice(&seal).map_err(|e| Error::wrap(Code::Integrity, e, format!("the seal of {key} does not parse")))?;
             found.push((stem, Listed { key: key.clone(), sha256: seal.sha256, size: seal.stamp.size() }));
         }
-        let sha256 = write_records(sdk, &found.iter().map(|(stem, l)| (record_at(stem), l.clone())).collect::<Vec<_>>(), out)?;
-        Ok(Moved { sha256, sdk_archive_sha256: sdk.into(), records: found.len(), bytes: found.iter().map(|(_, l)| l.size).sum() })
+        let sha256 = write_records(toolchain, &found.iter().map(|(stem, l)| (record_at(stem), l.clone())).collect::<Vec<_>>(), out)?;
+        Ok(Moved { sha256, toolchain_archive_sha256: toolchain.into(), records: found.len(), bytes: found.iter().map(|(_, l)| l.size).sum() })
     }
 
-    /// Takes the results in `file`, all or none (rack proofs import). `installed` says which SDKs
+    /// Takes the results in `file`, all or none (rack proofs import). `installed` says which toolchains
     /// this user has, by their archives' digests, and `asked` the digest the file must have.
     pub fn import(&self, file: &Path, asked: Option<&str>, installed: &BTreeSet<String>, room: &dyn Fn() -> Result<Room>) -> Result<Moved> {
         match self.receive(file, asked, installed, room, Origin::Imported)? {
@@ -569,7 +569,7 @@ impl Store {
         let sha256 = rack_transport::sha256_of(&mut source).map_err(io_err("cannot read", file))?;
         let again = |source: &mut File| io::Seek::seek(source, io::SeekFrom::Start(0)).map(|_| ()).map_err(io_err("cannot read", file));
         let mut facts = ImportFacts { asked: asked.is_none_or(|d| d == sha256), whole: false, installed: false, records: vec![] };
-        let mut index = Index { schema: 1, sdk_archive_sha256: String::new(), records: vec![] };
+        let mut index = Index { schema: 1, toolchain_archive_sha256: String::new(), records: vec![] };
         let mut why = String::new();
         if facts.asked {
             again(&mut source)?;
@@ -578,7 +578,7 @@ impl Store {
                 Err(e) if e.code == Code::Integrity => why = e.to_string(),
                 Err(e) => return Err(e),
             }
-            facts.installed = installed.contains(&index.sdk_archive_sha256);
+            facts.installed = installed.contains(&index.toolchain_archive_sha256);
         }
         let mut change = None;
         let mut staging = None;
@@ -616,9 +616,9 @@ impl Store {
             ImportVerdict::Accept => {}
             ImportVerdict::OtherFile => return Err(refused(format!("its SHA-256 is {sha256}, not {}", asked.unwrap_or_default())).with("sha256", sha256)),
             ImportVerdict::Malformed => return Err(refused(format!("it is no file that `rack proofs export` wrote: {why}"))),
-            ImportVerdict::OtherSdk => {
+            ImportVerdict::OtherToolchain => {
                 let have = if installed.is_empty() { "none is installed".to_string() } else { format!("those installed came from {}", installed.iter().cloned().collect::<Vec<_>>().join(", ")) };
-                return Err(refused(format!("its results are for the SDK whose archive is {}, and {have}", index.sdk_archive_sha256)).with("sdkArchiveSha256", index.sdk_archive_sha256));
+                return Err(refused(format!("its results are for the toolchain whose archive is {}, and {have}", index.toolchain_archive_sha256)).with("toolchainArchiveSha256", index.toolchain_archive_sha256));
             }
             ImportVerdict::BadRecord { index: at, why } => {
                 let key = &index.records[at].key;
@@ -626,7 +626,7 @@ impl Store {
             }
         }
         let ((dir, room), change) = (staging.expect("an accepted file was read"), change.expect("and the store held"));
-        let folder = self.folder(&index.sdk_archive_sha256, origin);
+        let folder = self.folder(&index.toolchain_archive_sha256, origin);
         rack_project::ensure_private_dir(&folder)?;
         let new: Vec<&Listed> = index.records.iter().filter(|r| !seal_at(&folder.join(&r.key)).exists()).collect();
         let sizes: Vec<u64> = new.iter().map(|r| r.size).collect();
@@ -642,28 +642,28 @@ impl Store {
         }
         drop(dir);
         change.release()?;
-        let moved = Moved { sha256, sdk_archive_sha256: index.sdk_archive_sha256, records: index.records.len(), bytes: index.records.iter().map(|r| r.size).sum() };
+        let moved = Moved { sha256, toolchain_archive_sha256: index.toolchain_archive_sha256, records: index.records.len(), bytes: index.records.iter().map(|r| r.size).sum() };
         Ok(Received::All(moved, index.records.into_iter().map(|r| r.key).collect()))
     }
 
     /// Takes the results in `file`, whose digest is `asked`, which the proof report with the digest
     /// `report` names. It returns why they were not kept, when there is no room.
-    fn take_published(&self, sdk: &str, report: &str, file: &Path, asked: &str, room: &dyn Fn() -> Result<Room>) -> Result<Option<Error>> {
-        match self.receive(file, Some(asked), &[sdk.to_string()].into(), room, Origin::Published)? {
-            Received::All(_, keys) => self.note_release(sdk, report, keys).map(|()| None),
+    fn take_published(&self, toolchain: &str, report: &str, file: &Path, asked: &str, room: &dyn Fn() -> Result<Room>) -> Result<Option<Error>> {
+        match self.receive(file, Some(asked), &[toolchain.to_string()].into(), room, Origin::Published)? {
+            Received::All(_, keys) => self.note_release(toolchain, report, keys).map(|()| None),
             Received::NoRoom(why) => Ok(Some(why)),
         }
     }
 
-    fn release_at(&self, sdk: &str, digest: &str) -> PathBuf {
-        self.dir.join(sdk).join(RELEASES).join(digest).with_extension(SEAL)
+    fn release_at(&self, toolchain: &str, digest: &str) -> PathBuf {
+        self.dir.join(toolchain).join(RELEASES).join(digest).with_extension(SEAL)
     }
 
     /// Notes which records came with a release, by its proof report's digest: none, when it names none.
-    fn note_release(&self, sdk: &str, digest: &str, keys: BTreeSet<String>) -> Result<()> {
+    fn note_release(&self, toolchain: &str, digest: &str, keys: BTreeSet<String>) -> Result<()> {
         let change = self.change()?;
-        let at = self.release_at(sdk, digest);
-        for dir in [&self.dir.join(sdk), &self.dir.join(sdk).join(RELEASES)] {
+        let at = self.release_at(toolchain, digest);
+        for dir in [&self.dir.join(toolchain), &self.dir.join(toolchain).join(RELEASES)] {
             rack_project::ensure_private_dir(dir)?;
         }
         let data = serde_json::to_vec(&keys).map_err(|e| Error::wrap(Code::Internal, e, "cannot note a release's proof results"))?;
@@ -672,16 +672,16 @@ impl Store {
     }
 
     /// Whether all the records that were noted are here still.
-    fn has_release(&self, sdk: &str, digest: &str) -> bool {
-        let noted = fs::read(self.release_at(sdk, digest)).ok().and_then(|d| serde_json::from_slice::<BTreeSet<String>>(&d).ok());
-        noted.is_some_and(|keys| keys.iter().all(|k| seal_at(&self.folder(sdk, Origin::Published).join(k)).exists()))
+    fn has_release(&self, toolchain: &str, digest: &str) -> bool {
+        let noted = fs::read(self.release_at(toolchain, digest)).ok().and_then(|d| serde_json::from_slice::<BTreeSet<String>>(&d).ok());
+        noted.is_some_and(|keys| keys.iter().all(|k| seal_at(&self.folder(toolchain, Origin::Published).join(k)).exists()))
     }
 }
 
-/// Writes records of an SDK, in the order given, to the new file `out`, and returns its digest. The
+/// Writes records of a toolchain, in the order given, to the new file `out`, and returns its digest. The
 /// same records give the same bytes.
-fn write_records(sdk: &str, records: &[(PathBuf, Listed)], out: &Path) -> Result<String> {
-    let index = Index { schema: 1, sdk_archive_sha256: sdk.into(), records: records.iter().map(|(_, l)| l.clone()).collect() };
+fn write_records(toolchain: &str, records: &[(PathBuf, Listed)], out: &Path) -> Result<String> {
+    let index = Index { schema: 1, toolchain_archive_sha256: toolchain.into(), records: records.iter().map(|(_, l)| l.clone()).collect() };
     let index = serde_json::to_vec(&index).map_err(|e| Error::wrap(Code::Internal, e, "cannot write an index"))?;
     // Made only if nothing is there, and written in place: a file system for sticks and cards may have
     // no links. A file that a stopped rack leaves unfinished is one that no import takes.
@@ -733,7 +733,7 @@ impl Drop for Staging {
 pub struct Moved {
     /// The file's own digest.
     pub sha256: String,
-    pub sdk_archive_sha256: String,
+    pub toolchain_archive_sha256: String,
     pub records: usize,
     pub bytes: u64,
 }
@@ -758,7 +758,7 @@ impl Listed {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Index {
     schema: u32,
-    sdk_archive_sha256: String,
+    toolchain_archive_sha256: String,
     records: Vec<Listed>,
 }
 
@@ -771,8 +771,8 @@ impl Index {
         if index.schema != 1 {
             return Err(bad(format!("its {INDEX} has schema {}, not 1", index.schema)));
         }
-        if !rack_transport::is_digest(&index.sdk_archive_sha256) {
-            return Err(bad(format!("its {INDEX} names no SDK archive's digest in sdkArchiveSha256")));
+        if !rack_transport::is_digest(&index.toolchain_archive_sha256) {
+            return Err(bad(format!("its {INDEX} names no toolchain archive's digest in toolchainArchiveSha256")));
         }
         let mut seen = BTreeSet::new();
         for r in &index.records {
@@ -843,12 +843,12 @@ fn sweep(folder: &Path) -> Result<()> {
 /// The report that a build leaves of the proof results it used and made.
 pub const REPORT: &str = "proof-results.json";
 
-/// What that report says: the SDK, by its archive's digest, and of each proof step its result.
+/// What that report says: the toolchain, by its archive's digest, and of each proof step its result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Report {
     pub schema: u32,
-    pub sdk_archive_sha256: String,
+    pub toolchain_archive_sha256: String,
     pub steps: Vec<Step>,
 }
 
@@ -879,33 +879,33 @@ impl Report {
     }
 }
 
-/// Whether an SDK's rules can take kept results: then its build flags have the option, turned off.
-pub(crate) fn takes_results(sdk: &SdkManifest) -> bool {
-    sdk.bazel.build_flags.iter().any(|f| f == "--define=reuse=off")
+/// Whether a toolchain's rules can take kept results: then its build flags have the option, turned off.
+pub(crate) fn takes_results(toolchain: &ToolchainManifest) -> bool {
+    toolchain.bazel.build_flags.iter().any(|f| f == "--define=reuse=off")
 }
 
 /// A run that is given the user's kept proof results. While it lasts, none of them goes.
 pub struct Reusing<'a> {
     e: &'a Env<'a>,
-    sdk: String,
+    toolchain: String,
     adds: bool,
     using: Using,
 }
 
 impl<'a> Reusing<'a> {
-    /// Gives a run with an SDK, whose archive has this digest, the results it may take, each checked;
-    /// or none, where the run or the SDK takes none. Of an SDK that cannot, the user is told once.
-    pub fn start(e: &'a Env<'a>, sdk: &SdkManifest, archive_sha256: &str, purpose: Purpose) -> Result<Option<Reusing<'a>>> {
-        let (able, store) = (takes_results(sdk), store(e));
+    /// Gives a run with a toolchain, whose archive has this digest, the results it may take, each checked;
+    /// or none, where the run or the toolchain takes none. Of a toolchain that cannot, the user is told once.
+    pub fn start(e: &'a Env<'a>, toolchain: &ToolchainManifest, archive_sha256: &str, purpose: Purpose) -> Result<Option<Reusing<'a>>> {
+        let (able, store) = (takes_results(toolchain), store(e));
         let r = reuse(able, purpose);
         if !able && reuse(true, purpose).takes && store.first_told(archive_sha256)? {
-            e.progress.note(format!("SDK {} cannot take proof results from earlier builds, so each build proves everything again; a later SDK can", sdk.id));
+            e.progress.note(format!("toolchain {} cannot take proof results from earlier builds, so each build proves everything again; a later toolchain can", toolchain.id));
         }
         if !r.takes {
             return Ok(None);
         }
         let using = store.give(archive_sha256, &e.progress)?;
-        Ok(Some(Reusing { e, sdk: archive_sha256.into(), adds: r.adds, using }))
+        Ok(Some(Reusing { e, toolchain: archive_sha256.into(), adds: r.adds, using }))
     }
 
     /// How many results the run may take.
@@ -930,16 +930,16 @@ impl<'a> Reusing<'a> {
         drop(self.using);
         let store = store(self.e);
         let took: Vec<(Origin, String)> = steps.iter().filter_map(|s| Some((s.taken?, s.key.clone()))).collect();
-        store.took(&self.sdk, &took)?;
-        store.add(&self.sdk, &made, &|| room(self.e), &self.e.progress)?;
-        Ok(Some(Report { schema: 1, sdk_archive_sha256: self.sdk, steps }))
+        store.took(&self.toolchain, &took)?;
+        store.add(&self.toolchain, &made, &|| room(self.e), &self.e.progress)?;
+        Ok(Some(Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps }))
     }
 }
 
 /// What a release's checked build is given: an empty folder in `state`, so that every step runs, and
-/// each step's record taken out; or nothing, when the SDK's rules make none.
-pub(crate) fn recording(sdk: &SdkManifest, state: &Path) -> Result<Option<KeptResults>> {
-    if !takes_results(sdk) {
+/// each step's record taken out; or nothing, when the toolchain's rules make none.
+pub(crate) fn recording(toolchain: &ToolchainManifest, state: &Path) -> Result<Option<KeptResults>> {
+    if !takes_results(toolchain) {
         return Ok(None);
     }
     let none = crate::archive::temp_dir(state, "no-results-")?;
@@ -949,7 +949,7 @@ pub(crate) fn recording(sdk: &SdkManifest, state: &Path) -> Result<Option<KeptRe
 /// Packs what the proof steps of a release's own crate gave in its checked build, whose export folder
 /// is `export_dir`, into the new file `out`, for the registry to publish: not those of the cans
 /// below it, which have their own. It returns whether there is anything to publish.
-pub(crate) fn pack_release(sdk_archive_sha256: &str, export_dir: &Path, out: &Path, progress: &Progress) -> Result<bool> {
+pub(crate) fn pack_release(toolchain_archive_sha256: &str, export_dir: &Path, out: &Path, progress: &Progress) -> Result<bool> {
     let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED))?;
     if let Some(s) = steps.iter().find(|s| s.taken.is_some()) {
         return Err(Error::new(Code::Internal, format!("the checked build took the result of {} and did not prove it", s.step)));
@@ -968,7 +968,7 @@ pub(crate) fn pack_release(sdk_archive_sha256: &str, export_dir: &Path, out: &Pa
     if records.is_empty() {
         return Err(Error::new(Code::Internal, "the checked build left no proof result of the library"));
     }
-    write_records(sdk_archive_sha256, &records.into_values().collect::<Vec<_>>(), out)?;
+    write_records(toolchain_archive_sha256, &records.into_values().collect::<Vec<_>>(), out)?;
     let size = fs::metadata(out).map_err(io_err("cannot read", out))?.len();
     if size > rack_schema::MAX_PROOF_RESULTS_BYTES as u64 {
         progress.warning(format!("the proof results take {size} bytes, more than the {} that a release may have: none are published, and each user's first build proves this can", rack_schema::MAX_PROOF_RESULTS_BYTES));
@@ -977,20 +977,20 @@ pub(crate) fn pack_release(sdk_archive_sha256: &str, export_dir: &Path, out: &Pa
     Ok(true)
 }
 
-/// Fetches the proof results that the registry publishes with these cans for an SDK, those not here
+/// Fetches the proof results that the registry publishes with these cans for a toolchain, those not here
 /// yet: the signed record names a release's proof report by its digest, and the report its results.
 /// What does not match is an error that names the can. Where results cannot be reached, or there is
 /// no room for them, `rack` says so, and the can is proved here. A host that does not answer is
 /// asked no more: each question can take as long as a fetch may.
-pub(crate) fn fetch_published<'c>(e: &Env, sdk: &SdkManifest, sdk_archive_sha256: &str, cans: impl Iterator<Item = &'c CanRecord>) -> Result<()> {
-    if !takes_results(sdk) {
+pub(crate) fn fetch_published<'c>(e: &Env, toolchain: &ToolchainManifest, toolchain_archive_sha256: &str, cans: impl Iterator<Item = &'c CanRecord>) -> Result<()> {
+    if !takes_results(toolchain) {
         return Ok(());
     }
     let store = store(e);
     let mut wanted = Vec::new();
     for can in cans {
-        if let (Some(digest), Some(url)) = (can.proof_report_sha256_by_sdk.get(&sdk.id), can.proof_report_url_by_sdk.get(&sdk.id))
-            && !store.has_release(sdk_archive_sha256, digest)
+        if let (Some(digest), Some(url)) = (can.proof_report_sha256_by_toolchain.get(&toolchain.id), can.proof_report_url_by_toolchain.get(&toolchain.id))
+            && !store.has_release(toolchain_archive_sha256, digest)
         {
             wanted.push((rack_registry::key(&can.name, &can.version), can, digest, url));
         }
@@ -1000,7 +1000,7 @@ pub(crate) fn fetch_published<'c>(e: &Env, sdk: &SdkManifest, sdk_archive_sha256
             let cans: Vec<&str> = cans.iter().map(|(key, ..)| key.as_str()).collect();
             e.progress.note(format!("the published proof results of {} {why}, and the proofs are checked here: {err}", cans.join(", ")));
         };
-        match fetch_release(e, &store, sdk_archive_sha256, can, digest, url) {
+        match fetch_release(e, &store, toolchain_archive_sha256, can, digest, url) {
             Ok(None) => {}
             Ok(Some(why)) => left_out(&wanted[i..=i], "are not kept", &why),
             // The disk filled on the way.
@@ -1026,7 +1026,7 @@ fn refused(err: &Error) -> bool {
 }
 
 /// Fetches one release's results. It returns why they were not kept, when there is no room.
-fn fetch_release(e: &Env, store: &Store, sdk: &str, can: &CanRecord, digest: &str, url: &str) -> Result<Option<Error>> {
+fn fetch_release(e: &Env, store: &Store, toolchain: &str, can: &CanRecord, digest: &str, url: &str) -> Result<Option<Error>> {
     let policy = &e.manager.archive_policy;
     let report = rack_transport::fetch_bytes(e.cancel, policy, url, rack_schema::MAX_PROOF_REPORT_BYTES as u64)?;
     let got = rack_project::sha256(&report);
@@ -1034,11 +1034,11 @@ fn fetch_release(e: &Env, store: &Store, sdk: &str, can: &CanRecord, digest: &st
         return Err(Error::new(Code::Integrity, format!("the proof report at {url} has the SHA-256 {got}, not the {digest} that the signed catalog gives")));
     }
     let report = ProofReport::parse(&report).map_err(|err| Error::wrap(Code::Integrity, err, format!("the proof report at {url} is invalid")))?;
-    if (&report.name, &report.version, report.sdk.archive_sha256.as_str()) != (&can.name, &can.version, sdk) {
-        return Err(Error::new(Code::Integrity, format!("the proof report at {url} is of {}@{} with another SDK or of another release", report.name, report.version)));
+    if (&report.name, &report.version, report.toolchain.archive_sha256.as_str()) != (&can.name, &can.version, toolchain) {
+        return Err(Error::new(Code::Integrity, format!("the proof report at {url} is of {}@{} with another toolchain or of another release", report.name, report.version)));
     }
     let Some(results) = report.results else {
-        store.note_release(sdk, digest, BTreeSet::new())?;
+        store.note_release(toolchain, digest, BTreeSet::new())?;
         return Ok(None);
     };
     store.prepare()?;
@@ -1052,7 +1052,7 @@ fn fetch_release(e: &Env, store: &Store, sdk: &str, can: &CanRecord, digest: &st
     let scratch = Staging(crate::archive::temp_dir(&store.fetching(), "fetch-")?);
     let cas = rack_transport::Cas::new(&scratch.0).telling(&e.progress, format!("the proof results of {}", rack_registry::key(&can.name, &can.version)));
     let file = cas.fetch(e.cancel, policy, &results.url, &results.sha256, results.size_bytes as u64)?;
-    store.take_published(sdk, digest, &file, &results.sha256, &|| room(e))
+    store.take_published(toolchain, digest, &file, &results.sha256, &|| room(e))
 }
 
 /// Reads what a build's proof steps left: OUTPUT.record beside each step's OUTPUT, with either the
@@ -1132,7 +1132,7 @@ fn store(e: &Env) -> Store {
 fn room(e: &Env) -> Result<Room> {
     let dir = e.manager.dirs.proofs();
     let cannot = |err: io::Error| Error::wrap(Code::Io, err, "cannot measure the room for proof results");
-    Ok(Room { cap: CAP, need: rack_sdk::MIN_FREE_BYTES, free: (e.manager.host.free_bytes)(&dir).map_err(cannot)?, held: e.manager.dirs.held_bytes().map_err(cannot)? })
+    Ok(Room { cap: CAP, need: rack_toolchain::MIN_FREE_BYTES, free: (e.manager.host.free_bytes)(&dir).map_err(cannot)?, held: e.manager.dirs.held_bytes().map_err(cannot)? })
 }
 
 /// Writes the proof results that the last build of the project or workspace used and made to the
@@ -1143,12 +1143,12 @@ pub fn proofs_export(e: &Env, dir: &Path, out: &Path) -> Result<Moved> {
         let path = o.p.dir.join(rack_project::REPORTS_DIR).join(REPORT);
         let data = match fs::read(&path) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::new(Code::CacheMiss, format!("there is no {}: run `rack build` first, with an SDK whose rules reuse proof results", path.display())));
+                return Err(Error::new(Code::CacheMiss, format!("there is no {}: run `rack build` first, with a toolchain whose rules reuse proof results", path.display())));
             }
             data => data.map_err(io_err("cannot read", &path))?,
         };
         let report: Report = serde_json::from_slice(&data).map_err(|err| Error::wrap(Code::Integrity, err, format!("{} does not parse", path.display())))?;
-        store(e).export(&report.sdk_archive_sha256, &report.steps.into_iter().map(|s| s.key).collect(), out, &e.progress)
+        store(e).export(&report.toolchain_archive_sha256, &report.steps.into_iter().map(|s| s.key).collect(), out, &e.progress)
     })();
     o.p.close()?;
     exported
@@ -1165,7 +1165,7 @@ pub fn proofs_remove(e: &Env, imported_only: bool) -> Result<PruneResult> {
     store(e).remove(imported_only)
 }
 
-/// Forgets the results of SDKs that are not installed, for rack cache prune.
+/// Forgets the results of toolchains that are not installed, for rack cache prune.
 pub(crate) fn prune(e: &Env, installed: &BTreeSet<String>) -> Result<PruneResult> {
     store(e).prune(installed)
 }

@@ -23,7 +23,7 @@ fn a_new_project_is_asked_for_what_it_needs() {
     s.types(DOWN).sees("› lib  a library, which can be published as a can").types("\r");
     let e = s.end();
     let path = w.at("wire").to_string_lossy().into_owned();
-    assert_eq!(e.screen, ["the same, asking nothing: rack init wire --kind lib", "✓ made the library wire for SDK 0.1.0", &format!("  → {path}")]);
+    assert_eq!(e.screen, ["the same, asking nothing: rack init wire --kind lib", "✓ made the library wire for toolchain 0.1.0", &format!("  → {path}")]);
     assert!(e.code == 0 && e.stdout == format!("{path}\n") && e.given_back);
     assert!(std::fs::read_to_string(w.at("wire/rack.toml")).unwrap().contains("kind = \"lib\""));
 }
@@ -82,50 +82,50 @@ fn an_edited_file_is_replaced_only_when_the_user_says_so() {
 }
 
 #[test]
-fn a_workspaces_program_and_an_sdk_are_chosen() {
+fn a_workspaces_program_and_a_toolchain_are_chosen() {
     let w = world("choose");
     let mut s = ask(&w, "site", &["run", "--", "once", "there"]);
     s.sees("Choose a program to run:").sees("› policy").types(DOWN).sees("› probe").types("\r");
     let e = s.end();
     assert!(e.code == 0 && e.stdout == "hello there\n", "{e:?}");
 
-    // The one SDK there is to use is asked about too: a setting is never changed unasked.
-    let mut s = ask(&w, "app", &["sdk", "use"]);
-    s.sees("Choose the project's SDK:").sees("› 0.1.0  the default SDK").types("\r");
+    // The one toolchain there is to use is asked about too: a setting is never changed unasked.
+    let mut s = ask(&w, "app", &["toolchain", "use"]);
+    s.sees("Choose the project's toolchain:").sees("› 0.1.0  the default toolchain").types("\r");
     assert_eq!(s.end().code, 0);
-    let e = w.rack("", &["sdk", "default"]).run();
-    assert!(e.code == 2 && e.screen[0] == "error: no SDK but the default is installed: run `rack sdk install` for another", "{e:?}");
-    assert_eq!(w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
-    let mut s = ask(&w, "", &["sdk", "default"]);
-    s.sees("Choose the default SDK:").sees("› 0.2.0").types("\x1b");
+    let e = w.rack("", &["toolchain", "default"]).run();
+    assert!(e.code == 2 && e.screen[0] == "error: no toolchain but the default is installed: run `rack toolchain install` for another", "{e:?}");
+    assert_eq!(w.rack("", &["toolchain", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
+    let mut s = ask(&w, "", &["toolchain", "default"]);
+    s.sees("Choose the default toolchain:").sees("› 0.2.0").types("\x1b");
     assert_eq!(s.end().code, 130);
 
     // So is the one that can be removed.
-    let mut s = ask(&w, "", &["sdk", "remove"]);
-    s.sees("Choose an SDK to remove:").sees("› 0.2.0").types("\r");
-    assert_eq!(s.end().screen[1], "✓ removed SDK 0.2.0");
+    let mut s = ask(&w, "", &["toolchain", "remove"]);
+    s.sees("Choose a toolchain to remove:").sees("› 0.2.0").types("\r");
+    assert_eq!(s.end().screen[1], "✓ removed toolchain 0.2.0");
 }
 
 #[test]
 fn rack_and_all_it_keeps_go_only_when_the_user_says_so() {
     let w = world("uninstall");
-    let sdk = w.at("home/.local/share/rattlerack/sdks/0.1.0");
+    let toolchain = w.at("home/.local/share/rattlerack/toolchains/0.1.0");
     let mut s = ask(&w, "", &["self", "uninstall"]);
     s.sees("this removes ").sees("› keep").types("\r");
-    assert!(s.end().code == 130 && sdk.exists());
+    assert!(s.end().code == 130 && toolchain.exists());
     let mut s = ask(&w, "", &["self", "uninstall"]);
     s.sees("› keep").types(DOWN).types("\r");
-    assert!(s.end().code == 0 && !sdk.exists());
+    assert!(s.end().code == 0 && !toolchain.exists());
 }
 
 /// Every command line that can ask, and what gives the answer instead.
 const ASKS: [(&str, &[&str], &str); 16] = [
     ("", &["init"], "NAME"),
     ("", &["init", "new"], "--kind"),
-    ("", &["sdk", "install"], "ID"),
-    ("app", &["sdk", "use"], "ID"),
-    ("", &["sdk", "remove"], "ID"),
-    ("", &["sdk", "default"], "ID"),
+    ("", &["toolchain", "install"], "ID"),
+    ("app", &["toolchain", "use"], "ID"),
+    ("", &["toolchain", "remove"], "ID"),
+    ("", &["toolchain", "default"], "ID"),
     ("app", &["add"], "NAME@MINIMUM"),
     ("app", &["add", "base"], "NAME@MINIMUM"),
     ("app", &["remove"], "NAME"),
@@ -147,10 +147,10 @@ fn nobody_is_asked_where_nobody_can_answer() {
     std::fs::write(&build, std::fs::read_to_string(&build).unwrap() + "# mine\n").unwrap();
     let (app, site) = (w.files("app"), w.files("site"));
     for (dir, args, gives) in ASKS {
-        // The ones before ask for an SDK that is not installed yet, and for the only one that is. From
+        // The ones before ask for a toolchain that is not installed yet, and for the only one that is. From
         // here on there are two, of which one is not the default.
-        if args == ["sdk", "remove"] {
-            assert_eq!(w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
+        if args == ["toolchain", "remove"] {
+            assert_eq!(w.rack("", &["toolchain", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
         }
         let places = [
             ("a pipe", w.rack(dir, args).terminals(false, false, false)),
@@ -219,13 +219,13 @@ fn a_member_that_is_refused_is_not_made() {
     let w = world("member");
     let before = w.files("site");
     std::fs::create_dir(w.at("site/more")).unwrap();
-    for (args, why) in [(&["init", "wire", "--kind", "lib"][..], "wire"), (&["init", "other", "--kind", "lib", "--sdk", "9.9.9"], "SDK 9.9.9")] {
+    for (args, why) in [(&["init", "wire", "--kind", "lib"][..], "wire"), (&["init", "other", "--kind", "lib", "--toolchain", "9.9.9"], "toolchain 9.9.9")] {
         let e = w.rack("site/more", args).terminals(false, false, false).run();
         assert!(e.code != 0 && e.stderr.contains(why), "{args:?}: {e:?}");
         assert!(w.files("site") == before, "{args:?} made or changed something");
     }
     let e = w.rack("site/more", &["init", "other", "--kind", "lib"]).terminals(false, false, false).run();
-    assert!(e.code == 0 && e.stderr.contains("made the library other for SDK 0.1.0, a member of the workspace"), "{e:?}");
+    assert!(e.code == 0 && e.stderr.contains("made the library other for toolchain 0.1.0, a member of the workspace"), "{e:?}");
     assert!(std::fs::read_to_string(w.at("site/rack-workspace.toml")).unwrap().contains("\"more/other\""));
 }
 

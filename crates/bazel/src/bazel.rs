@@ -9,26 +9,26 @@ use std::sync::{Arc, Mutex};
 
 use rack_progress::{Progress, Unit};
 use rack_failure::{Code, Error, Result};
-use rack_schema::SdkManifest;
+use rack_schema::ToolchainManifest;
 use rack_schema::names::{can_of_module, module_name};
 use rack_transport::Cancel;
 use serde::Deserialize;
 
 use crate::report;
-use crate::sandbox::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, SDK_PATH, Confine, Sink, Spec, Tree};
+use crate::sandbox::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree};
 
-/// A Bazel workspace that an installed SDK builds in a sandbox.
+/// A Bazel workspace that an installed toolchain builds in a sandbox.
 #[derive(Debug, Clone)]
 pub struct Workspace {
-    /// The installed SDK's folder on the host.
-    pub sdk: PathBuf,
-    /// Its sdk.json.
-    pub manifest: SdkManifest,
+    /// The installed toolchain's folder on the host.
+    pub toolchain: PathBuf,
+    /// Its toolchain.json.
+    pub manifest: ToolchainManifest,
     /// The project folder, copied into the sandbox's workspace.
     pub input: PathBuf,
     /// The content-addressed archive cache, bound at /cas.
     pub cas: Option<PathBuf>,
-    /// Index registries, by folder inside the sandbox, that Bazel reads before the SDK's own.
+    /// Index registries, by folder inside the sandbox, that Bazel reads before the toolchain's own.
     pub registries: Vec<String>,
     /// Bounds Bazel's parallel actions and the CPUs it plans for.
     pub jobs: i32,
@@ -39,7 +39,7 @@ pub struct Workspace {
     pub links: BTreeMap<String, String>,
     /// Where a build reports how far it is.
     pub progress: Progress,
-    /// The proof results that a build may take, or none: then every step runs but the SDK's own.
+    /// The proof results that a build may take, or none: then every step runs but the toolchain's own.
     pub results: Option<KeptResults>,
 }
 
@@ -102,8 +102,8 @@ fn clean_absolute(p: &str) -> bool {
 
 impl Workspace {
     fn validate(&self, targets: &[String]) -> Result<()> {
-        if self.sdk.as_os_str().is_empty() || self.input.as_os_str().is_empty() {
-            return Err(Error::new(Code::Internal, "a workspace needs an SDK, its manifest and an input folder"));
+        if self.toolchain.as_os_str().is_empty() || self.input.as_os_str().is_empty() {
+            return Err(Error::new(Code::Internal, "a workspace needs a toolchain, its manifest and an input folder"));
         }
         if self.jobs <= 0 || self.memory_mb <= 0 {
             return Err(Error::new(Code::Internal, "a workspace needs positive jobs and memory"));
@@ -124,13 +124,13 @@ impl Workspace {
         Ok(())
     }
 
-    fn sdk_path(&self, rel: &str) -> String {
-        format!("{SDK_PATH}/{rel}")
+    fn toolchain_path(&self, rel: &str) -> String {
+        format!("{TOOLCHAIN_PATH}/{rel}")
     }
 
     fn startup(&self) -> Vec<String> {
         [
-            self.sdk_path(&self.manifest.tools.bazel),
+            self.toolchain_path(&self.manifest.tools.bazel),
             "--batch".into(),
             format!("--output_user_root={BAZEL_ROOT}"),
             "--nosystem_rc".into(),
@@ -146,8 +146,8 @@ impl Workspace {
     fn resolution(&self) -> Vec<String> {
         let mut argv: Vec<String> = self.registries.iter().map(|r| format!("--registry=file://{r}")).collect();
         argv.extend([
-            format!("--registry=file://{}", self.sdk_path(&self.manifest.bazel.registry)),
-            format!("--distdir={}", self.sdk_path(&self.manifest.bazel.distdir)),
+            format!("--registry=file://{}", self.toolchain_path(&self.manifest.bazel.registry)),
+            format!("--distdir={}", self.toolchain_path(&self.manifest.bazel.distdir)),
             format!("--repository_cache={REPOSITORY_CACHE}"),
             "--lockfile_mode=update".into(),
             "--remote_cache=".into(),
@@ -157,9 +157,9 @@ impl Workspace {
         argv
     }
 
-    /// The Bazel command line for a command on targets: the SDK's Bazel, in batch mode, reading
+    /// The Bazel command line for a command on targets: the toolchain's Bazel, in batch mode, reading
     /// no rc file, with its output under the scratch tmpfs, the registries and archives served
-    /// from files, no remote cache, execution or event service, and the SDK's adapter flags,
+    /// from files, no remote cache, execution or event service, and the toolchain's adapter flags,
     /// which keep proofs checked.
     pub fn argv(&self, command: &str, targets: &[String]) -> Vec<String> {
         let jobs = self.jobs.to_string();
@@ -192,7 +192,7 @@ impl Workspace {
         ]);
         argv.extend(self.manifest.bazel.build_flags.iter().cloned());
         if let Some(r) = &self.results {
-            // After the SDK's flags, which turn it off: the last one counts.
+            // After the toolchain's flags, which turn it off: the last one counts.
             argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| KeptResults::inside(name)).collect::<Vec<_>>().join(":")));
         }
         argv.push("--".into());
@@ -214,7 +214,7 @@ impl Workspace {
     }
 
     fn spec(&self, command: Vec<String>) -> Spec {
-        Spec { sdk: Some(self.sdk.clone()), input: Some(self.input.clone()), cas: self.cas.clone(), command, limits: self.limits, links: self.links.clone(), ..Spec::default() }
+        Spec { toolchain: Some(self.toolchain.clone()), input: Some(self.input.clone()), cas: self.cas.clone(), command, limits: self.limits, links: self.links.clone(), ..Spec::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -701,14 +701,14 @@ mod tests {
         }
     }
 
-    /// The option comes after the SDK's own flags, which turn it off, and only where results are given.
+    /// The option comes after the toolchain's own flags, which turn it off, and only where results are given.
     #[test]
     fn a_build_takes_results_only_where_it_is_given_them() {
-        let sdk = include_bytes!("../../../testdata/init/sdk.json");
-        let mut manifest = SdkManifest::parse(sdk).unwrap();
+        let toolchain = include_bytes!("../../../testdata/init/toolchain.json");
+        let mut manifest = ToolchainManifest::parse(toolchain).unwrap();
         manifest.bazel.build_flags.push("--define=reuse=off".into());
         let mut w = Workspace {
-            sdk: "/x".into(),
+            toolchain: "/x".into(),
             manifest,
             input: "/y".into(),
             cas: None,

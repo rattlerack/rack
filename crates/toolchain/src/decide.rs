@@ -1,29 +1,29 @@
-//! The SDK store's decisions. They follow the Lean model in formal/RackFormal/SdkStore.lean
+//! The toolchain store's decisions. They follow the Lean model in formal/RackFormal/ToolchainStore.lean
 //! definition by definition, in the same order of checks: [`decide_install`], [`decide_remove`]
 //! and [`decide_default`] are its decideInstall, decideRemove and decideDefault, and
 //! [`install`], [`remove`] and [`set_default`] its install, remove and setDefault, whose laws
-//! formal/RackFormal/SdkStoreLaws.lean proves: every step keeps the default an installed SDK, no
+//! formal/RackFormal/ToolchainStoreLaws.lean proves: every step keeps the default an installed toolchain, no
 //! step gives an installed id another archive, and a refused or failed step changes nothing.
 //! tests/model checks the two against each other. A defect is fixed in the model first.
 
-/// One installed SDK: its id and its archive's digest.
+/// One installed toolchain: its id and its archive's digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstalledSdk {
+pub struct InstalledToolchain {
     pub id: String,
     pub digest: String,
 }
 
-/// The model's Store: the installed SDKs with the digest of the archive each came from, the
-/// default SDK, and the SDKs an operation uses.
+/// The model's Store: the installed toolchains with the digest of the archive each came from, the
+/// default toolchain, and the toolchains an operation uses.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Store {
-    pub installed: Vec<InstalledSdk>,
+    pub installed: Vec<InstalledToolchain>,
     pub default: Option<String>,
     pub in_use: Vec<String>,
 }
 
 impl Store {
-    /// The digest of the archive an installed SDK came from, if it is installed: the model's
+    /// The digest of the archive an installed toolchain came from, if it is installed: the model's
     /// lookup, the first match.
     pub fn lookup(&self, id: &str) -> Option<&str> {
         self.installed.iter().find(|i| i.id == id).map(|i| i.digest.as_str())
@@ -33,7 +33,7 @@ impl Store {
 /// What an install of an id from an archive does, in the model's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallVerdict {
-    /// Fetch, verify and install the SDK.
+    /// Fetch, verify and install the toolchain.
     Proceed,
     /// The same archive is installed: check it again, change nothing.
     Revalidate,
@@ -41,7 +41,7 @@ pub enum InstallVerdict {
     Mismatch,
 }
 
-/// The model's decideInstall. The catalog's use policy has already allowed the SDK.
+/// The model's decideInstall. The catalog's use policy has already allowed the toolchain.
 pub fn decide_install(s: &Store, id: &str, digest: &str) -> InstallVerdict {
     match s.lookup(id) {
         None => InstallVerdict::Proceed,
@@ -58,7 +58,7 @@ pub fn install(s: &Store, id: &str, digest: &str, usable: bool, completed: bool)
         return s.clone();
     }
     if decide_install(s, id, digest) == InstallVerdict::Proceed && completed {
-        let mut installed = vec![InstalledSdk { id: id.into(), digest: digest.into() }];
+        let mut installed = vec![InstalledToolchain { id: id.into(), digest: digest.into() }];
         installed.extend(s.installed.iter().cloned());
         return Store { installed, default: s.default.clone(), in_use: s.in_use.clone() };
     }
@@ -70,9 +70,9 @@ pub fn install(s: &Store, id: &str, digest: &str, usable: bool, completed: bool)
 pub enum RemoveVerdict {
     /// The id is not installed: nothing to do.
     Absent,
-    /// The default SDK is never removed.
+    /// The default toolchain is never removed.
     RefuseDefault,
-    /// An SDK a running operation holds is never removed.
+    /// A toolchain a running operation holds is never removed.
     RefuseInUse,
     /// Remove it.
     Proceed,
@@ -102,7 +102,7 @@ pub fn remove(s: &Store, id: &str) -> Store {
 /// What making an id the default does, in the model's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefaultVerdict {
-    /// Only an installed SDK can be the default.
+    /// Only an installed toolchain can be the default.
     NotInstalled,
     /// The catalog does not allow new use of it.
     RefuseCatalog,
@@ -110,7 +110,7 @@ pub enum DefaultVerdict {
     Proceed,
 }
 
-/// The model's decideDefault; `usable` is the catalog's use policy for new use of the SDK.
+/// The model's decideDefault; `usable` is the catalog's use policy for new use of the toolchain.
 pub fn decide_default(s: &Store, id: &str, usable: bool) -> DefaultVerdict {
     if s.lookup(id).is_none() {
         DefaultVerdict::NotInstalled

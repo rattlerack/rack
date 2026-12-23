@@ -6,6 +6,6 @@ module(name = "can.hexbite")
 bazel_dep(name = "rattle", version = "0.1.0")
 local_path_override(
     module_name = "rattle",
-    path = ".rack/sdk/rattle",
+    path = ".rack/toolchain/rattle",
 )
-# rack-generated sha256:e8bea0428f50c29ae5e232cc130869dfadd5e630db32126337a71b151cacaf00
+# rack-generated sha256:ef4b751383ce4c3451383ea6ab47ed731785d343b8b06772a7738073cd0eee43

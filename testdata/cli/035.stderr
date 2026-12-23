@@ -1,2 +1,2 @@
-error: sdk install takes one argument, got 2
-hint: usage: rack sdk install ID
+error: toolchain install takes one argument, got 2
+hint: usage: rack toolchain install ID

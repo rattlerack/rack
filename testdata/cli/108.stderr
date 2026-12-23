@@ -1,2 +1,2 @@
-error: registry revoke-sdk needs --repo
-hint: usage: rack registry revoke-sdk --repo DIR --id ID --reason TEXT
+error: registry revoke-toolchain needs --repo
+hint: usage: rack registry revoke-toolchain --repo DIR --id ID --reason TEXT

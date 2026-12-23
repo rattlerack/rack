@@ -1,11 +1,11 @@
-//! rack's SDK store decisions (`rack_sdk`) against the Lean model they follow
-//! (`formal/RackFormal/SdkStore.lean`), run through the Rust package lungo generates from it:
+//! rack's toolchain store decisions (`rack_toolchain`) against the Lean model they follow
+//! (`formal/RackFormal/ToolchainStore.lean`), run through the Rust package lungo generates from it:
 //! random sequences of installs, removals and default changes from random stores, drawn from
 //! a random source of fixed seed.
 
 use lungo::List;
-use rack_model::sdk_store as formal;
-use rack_sdk::{DefaultVerdict, InstallVerdict, InstalledSdk, RemoveVerdict, Store};
+use rack_model::toolchain_store as formal;
+use rack_toolchain::{DefaultVerdict, InstallVerdict, InstalledToolchain, RemoveVerdict, Store};
 
 mod go_rand;
 use go_rand::Pcg;
@@ -20,7 +20,7 @@ fn model_store(s: &Store) -> formal::Store {
 
 fn rack_store(m: &formal::Store) -> Store {
     Store {
-        installed: m.installed.0.iter().map(|i| InstalledSdk { id: i.id.clone(), digest: i.digest.clone() }).collect(),
+        installed: m.installed.0.iter().map(|i| InstalledToolchain { id: i.id.clone(), digest: i.digest.clone() }).collect(),
         default: m.default.clone(),
         in_use: m.in_use.0.clone(),
     }
@@ -63,7 +63,7 @@ fn random_store(r: &mut Pcg) -> Store {
     let mut s = Store::default();
     for id in STORE_IDS {
         if r.int_n(2) == 0 {
-            s.installed.push(InstalledSdk { id: id.into(), digest: pick(r, &STORE_DIGESTS) });
+            s.installed.push(InstalledToolchain { id: id.into(), digest: pick(r, &STORE_DIGESTS) });
         }
         if r.int_n(3) == 0 {
             s.in_use.push(id.into());
@@ -94,22 +94,22 @@ fn store_model_agrees() {
             let next = match kind {
                 0 => {
                     let v = formal::decide_install(m.clone(), id.clone(), digest.clone());
-                    assert_eq!(rack_sdk::decide_install(&s, &id, &digest), install_verdict_of(&v), "{at}: install {id} {digest}");
-                    let next = rack_sdk::install(&s, &id, &digest, usable, completed);
+                    assert_eq!(rack_toolchain::decide_install(&s, &id, &digest), install_verdict_of(&v), "{at}: install {id} {digest}");
+                    let next = rack_toolchain::install(&s, &id, &digest, usable, completed);
                     assert_eq!(model_store(&next), formal::install(m, id.clone(), digest.clone(), usable, completed), "{at}: install {id} {digest} {usable} {completed}");
                     next
                 }
                 1 => {
                     let v = formal::decide_remove(m.clone(), id.clone());
-                    assert_eq!(rack_sdk::decide_remove(&s, &id), remove_verdict_of(&v), "{at}: remove {id}");
-                    let next = rack_sdk::remove(&s, &id);
+                    assert_eq!(rack_toolchain::decide_remove(&s, &id), remove_verdict_of(&v), "{at}: remove {id}");
+                    let next = rack_toolchain::remove(&s, &id);
                     assert_eq!(model_store(&next), formal::remove(m, id.clone()), "{at}: remove {id}");
                     next
                 }
                 _ => {
                     let v = formal::decide_default(m.clone(), id.clone(), usable);
-                    assert_eq!(rack_sdk::decide_default(&s, &id, usable), default_verdict_of(&v), "{at}: default {id} {usable}");
-                    let next = rack_sdk::set_default(&s, &id, usable);
+                    assert_eq!(rack_toolchain::decide_default(&s, &id, usable), default_verdict_of(&v), "{at}: default {id} {usable}");
+                    let next = rack_toolchain::set_default(&s, &id, usable);
                     assert_eq!(model_store(&next), formal::set_default(m, id.clone(), usable), "{at}: default {id} {usable}");
                     next
                 }

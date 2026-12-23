@@ -1,4 +1,4 @@
-//! The T07 path on the real SDK, through the CLI (F13, F14), and the maintainer's registry it and
+//! The T07 path on the real toolchain, through the CLI (F13, F14), and the maintainer's registry it and
 //! the seeds' gate publish to.
 
 use std::fs;
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rack_e2e::*;
 use rack_publish::{Built, CANS_DIR, EVIDENCE_DIR, PAYLOAD_FILE, SNAPSHOTS_DIR, STATE_DIR, read_built};
 use rack_registrytest::{Catalog, ORIGIN, Origin, Outcome, REGISTRY_ID, RELEASES, key};
-use rack_schema::{ProofReportStep, Review, SdkRecord, Status};
+use rack_schema::{ProofReportStep, Review, ToolchainRecord, Status};
 
 /// The login of the fixture cans' owner, and its id.
 const OWNER: &str = "test-author";
@@ -31,7 +31,7 @@ pub struct Listed {
     pub clone: PathBuf,
 }
 
-/// A maintainer's registry, started with one SDK, and the index it follows.
+/// A maintainer's registry, started with one toolchain, and the index it follows.
 pub struct Registry {
     pub repo: PathBuf,
     index: PathBuf,
@@ -41,8 +41,8 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// Starts the registry with `sdk`, by the maintainer's commands at `place`.
-    pub fn start(rack: &Path, site: &Site, place: &Place, sdk: &SdkRecord) -> Registry {
+    /// Starts the registry with `toolchain`, by the maintainer's commands at `place`.
+    pub fn start(rack: &Path, site: &Site, place: &Place, toolchain: &ToolchainRecord) -> Registry {
         let root = site.path().to_path_buf();
         let repo = root.join("registry");
         let index = root.join("index");
@@ -50,9 +50,9 @@ impl Registry {
         let r = Registry { repo, index, rack: rack.into(), root, listed: 0 };
         let public = rack_schema::base64::encode(&key().verifying_key().to_bytes());
         r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--public-key", &public, "--review", "required"]);
-        let record = r.root.join("sdk.json");
-        fs::write(&record, rack_schema::canonical(&sdk.value()).unwrap()).unwrap();
-        r.run(place, "add-sdk", &["--record", record.to_str().unwrap()]);
+        let record = r.root.join("toolchain.json");
+        fs::write(&record, rack_schema::canonical(&toolchain.value()).unwrap()).unwrap();
+        r.run(place, "add-toolchain", &["--record", record.to_str().unwrap()]);
         r
     }
 
@@ -80,28 +80,28 @@ impl Registry {
     }
 
     /// The arguments of the checked build of a version into `out`.
-    pub fn build_args<'a>(&'a self, v: &'a Listed, sdk: &'a str, out: &'a Path) -> [&'a str; 16] {
+    pub fn build_args<'a>(&'a self, v: &'a Listed, toolchain: &'a str, out: &'a Path) -> [&'a str; 16] {
         let (repo, index, clone, out) = (self.repo.to_str().unwrap(), self.index.to_str().unwrap(), v.clone.to_str().unwrap(), out.to_str().unwrap());
-        ["registry", "build", "--repo", repo, "--index", index, "--name", &v.name, "--version", &v.version, "--source", clone, "--sdk", sdk, "--out", out]
+        ["registry", "build", "--repo", repo, "--index", index, "--name", &v.name, "--version", &v.version, "--source", clone, "--toolchain", toolchain, "--out", out]
     }
 
     /// Builds a version in the sandbox with every proof checked and its tests run; its archive
     /// must be the one its author prepared.
-    pub fn build(&self, place: &Place, v: &Listed, sdk: &str, out: &Path, archive_sha256: &str) -> Built {
-        let built = place.cli(&self.rack, &self.root, 0, &self.build_args(v, sdk, out));
+    pub fn build(&self, place: &Place, v: &Listed, toolchain: &str, out: &Path, archive_sha256: &str) -> Built {
+        let built = place.cli(&self.rack, &self.root, 0, &self.build_args(v, toolchain, out));
         assert!(built["archiveSha256"] == archive_sha256 && built["change"] == "publish", "registry build: {built}, want the prepared archive {archive_sha256}");
         let b = read_built(out).unwrap();
         let r = &b.parsed;
-        assert!(r.build.exit_code == 0 && r.test.exit_code == 0 && !r.tests.is_empty() && r.sdk.id == sdk, "the proof report: {r:?}");
+        assert!(r.build.exit_code == 0 && r.test.exit_code == 0 && !r.tests.is_empty() && r.toolchain.id == toolchain, "the proof report: {r:?}");
         assert!(r.tests.values().all(|status| status == "PASSED"), "the report's tests: {:?}", r.tests);
         b
     }
 
     /// Uploads a checked build's assets to the origin and catalogues them, with a review by test
     /// identities.
-    pub fn publish(&self, place: &Place, origin: &Origin, v: &Listed, sdk: &str, out: &Path, b: &Built) {
+    pub fn publish(&self, place: &Place, origin: &Origin, v: &Listed, toolchain: &str, out: &Path, b: &Built) {
         origin.put(&b.record.archive.url, b.archive.clone());
-        origin.put(&b.record.proof_report_url_by_sdk[sdk], b.report.clone());
+        origin.put(&b.record.proof_report_url_by_toolchain[toolchain], b.report.clone());
         if let (Some(a), Some(data)) = (&b.parsed.results, &b.results) {
             origin.put(&a.url, data.clone());
         }
@@ -147,20 +147,20 @@ impl Registry {
 }
 
 /// An author's library, locked, is prepared twice into the same archive bytes after its checked
-/// build and tests; the maintainer's registry, started with the SDK, reviews the version the index
+/// build and tests; the maintainer's registry, started with the toolchain, reviews the version the index
 /// lists, rebuilds its archive from its repository at that commit, runs the checked build and tests in
 /// the sandbox, and catalogues the uploaded result, which the next snapshot lists as active.
 pub fn t07_publication() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk.clone()], cans: vec![] });
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone()], cans: vec![] });
     let site = Site::new("e2e-publication", &origin);
     let a = site.place("a");
-    a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let work = a.work();
 
     // The author: the same locked library prepared twice gives the same bytes.
@@ -182,7 +182,7 @@ pub fn t07_publication() -> Outcome {
     assert_eq!(inside["code"], "INVALID_ARGUMENT", "an output inside the project: {inside}");
 
     // The maintainer: the version listed in the index and reviewed, then its checked build.
-    let mut registry = Registry::start(&rack, &site, &a, &sdk);
+    let mut registry = Registry::start(&rack, &site, &a, &toolchain);
     let listed = registry.list(&a, &lib, "0.1.0", &fs::read_to_string(text(&first["versionPath"])).unwrap());
     let out = site.path().join("build");
     let b = registry.build(&a, &listed, &manifest.id, &out, prepared);
@@ -202,7 +202,7 @@ pub fn t07_publication() -> Outcome {
     let cans: Vec<_> = payload.cans.iter().map(|p| (p.name.as_str(), p.state, p.archive.sha256.as_str())).collect();
     assert_eq!(cans, [("demo_can", Status::Active, b.record.archive.sha256.as_str())], "snapshot 1's cans");
 
-    // With an SDK whose rules record proof results, the release has them, and a user who never built
+    // With a toolchain whose rules record proof results, the release has them, and a user who never built
     // the can takes them and proves none of it; rack verify proves it all.
     let able = manifest.bazel.build_flags.iter().any(|f| f == "--define=reuse=off");
     assert_eq!(b.results.is_some(), able, "the release's proof results");
@@ -210,8 +210,8 @@ pub fn t07_publication() -> Outcome {
         return Ok(());
     }
     let user = site.place("user");
-    user.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    user.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    user.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    user.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     user.cli(&rack, &user.work(), 0, &["init", "takes_it", "--kind", "lib"]);
     let project = user.work().join("takes_it");
     user.cli(&rack, &project, 0, &["add", "demo_can@0.1.0"]);

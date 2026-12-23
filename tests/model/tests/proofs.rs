@@ -24,7 +24,7 @@ fn record(bits: u32) -> RecordFacts {
     RecordFacts { sealed: bits & 1 != 0, intact: bits & 2 != 0, named: bits & 4 != 0, plain: bits & 8 != 0 }
 }
 
-/// Every purpose, with an SDK that can take results and one that cannot.
+/// Every purpose, with a toolchain that can take results and one that cannot.
 #[test]
 fn reuse_model_agrees() {
     let purposes = [
@@ -71,7 +71,7 @@ fn import_model_agrees() {
                 formal::ImportVerdict::Accept => ImportVerdict::Accept,
                 formal::ImportVerdict::OtherFile => ImportVerdict::OtherFile,
                 formal::ImportVerdict::Malformed => ImportVerdict::Malformed,
-                formal::ImportVerdict::OtherSdk => ImportVerdict::OtherSdk,
+                formal::ImportVerdict::OtherToolchain => ImportVerdict::OtherToolchain,
                 formal::ImportVerdict::BadRecord { index, why } => ImportVerdict::BadRecord { index: u64::try_from(&index).unwrap() as usize, why: fault_of(&why) },
             };
             assert_eq!(rack_project::decide_import(&f), want, "{f:?}");

@@ -1,2 +1,2 @@
-error: --offline is not allowed with sdk use
-hint: usage: rack sdk use ID
+error: --offline is not allowed with toolchain use
+hint: usage: rack toolchain use ID

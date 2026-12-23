@@ -1,4 +1,4 @@
-//! The fixtures: a synthetic SDK (its sdk.json and catalog record), real library trees generated
+//! The fixtures: a synthetic toolchain (its toolchain.json and catalog record), real library trees generated
 //! with rack's own generators, and registry repositories in git with their catalog state.
 
 use std::collections::BTreeMap;
@@ -8,8 +8,8 @@ use std::process::Command;
 use ed25519_dalek::SigningKey;
 use rack_failure::{Code, Error, Result};
 use rack_registrytest::{Home, Library};
-use rack_schema::names::SdkNames;
-use rack_schema::{Change, Entry, EntryVersion, Manifest, RegistryConfig, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::names::ToolchainNames;
+use rack_schema::{Change, Entry, EntryVersion, Manifest, RegistryConfig, ReviewPolicy, ToolchainManifest, ToolchainRecord, Status, Time};
 
 use crate::*;
 use rack_schema::ROOT_FOLDER;
@@ -17,29 +17,29 @@ use rack_schema::ROOT_FOLDER;
 /// 2026-12-19T12:00:00Z.
 pub(crate) const T0: Time = Time::from_unix(1_797_681_600);
 
-pub(crate) struct FixtureSdk {
-    pub manifest: SdkManifest,
-    pub record: SdkRecord,
-    pub names: SdkNames,
+pub(crate) struct FixtureToolchain {
+    pub manifest: ToolchainManifest,
+    pub record: ToolchainRecord,
+    pub names: ToolchainNames,
 }
 
-pub(crate) fn new_sdk(id: &str) -> FixtureSdk {
-    let s = rack_registrytest::SyntheticSdk::new(id);
+pub(crate) fn new_toolchain(id: &str) -> FixtureToolchain {
+    let s = rack_registrytest::SyntheticToolchain::new(id);
     let archive = s.archive();
     let record = rack_registrytest::record(&s.manifest, &archive, Status::Active, T0);
     let names = s.names();
-    FixtureSdk { manifest: s.manifest, record, names }
+    FixtureToolchain { manifest: s.manifest, record, names }
 }
 
-/// A valid library can for the SDK, the fixture registry's library with its name, version
+/// A valid library can for the toolchain, the fixture registry's library with its name, version
 /// and dependencies.
-pub(crate) fn lib_tree(sdk: &SdkManifest, name: &str, version: &str, deps: &[(&str, &str)]) -> Tree {
+pub(crate) fn lib_tree(toolchain: &ToolchainManifest, name: &str, version: &str, deps: &[(&str, &str)]) -> Tree {
     let lib = Library {
         name: name.into(),
         version: version.into(),
         deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
         source: format!("//! {name}\n\n#[total]\npub fn id(value: u8) -> u8 {{ value }}\n"),
-        sdks: vec![sdk.id.clone()],
+        toolchains: vec![toolchain.id.clone()],
         state: Status::Active,
         reason: String::new(),
     };
@@ -74,7 +74,7 @@ pub(crate) struct TestRegistry {
     pub repo: PathBuf,
     pub key: SigningKey,
     pub state: State,
-    pub sdk: FixtureSdk,
+    pub toolchain: FixtureToolchain,
 }
 
 /// A version of a can that the index lists, and the clone of the can's repository.
@@ -85,9 +85,9 @@ pub(crate) struct Submitted {
     pub clone: PathBuf,
 }
 
-/// Makes a registry's catalog state, with the SDK in its ledger, in a folder of its own, and an
+/// Makes a registry's catalog state, with the toolchain in its ledger, in a folder of its own, and an
 /// index with no can.
-pub(crate) fn new_registry(sdk: FixtureSdk, review: ReviewPolicy) -> TestRegistry {
+pub(crate) fn new_registry(toolchain: FixtureToolchain, review: ReviewPolicy) -> TestRegistry {
     let home = Home::new("publish");
     let repo = home.path().join("registry");
     std::fs::create_dir_all(home.path().join("index").join(CANS_DIR)).unwrap();
@@ -101,18 +101,18 @@ pub(crate) fn new_registry(sdk: FixtureSdk, review: ReviewPolicy) -> TestRegistr
     };
     init_state(&repo, &cfg).unwrap();
     let mut state = State::open(&repo).unwrap();
-    state.append(Change::AddSdk(sdk.record.clone()), T0).unwrap();
-    TestRegistry { home, repo, key, state, sdk }
+    state.append(Change::AddToolchain(toolchain.record.clone()), T0).unwrap();
+    TestRegistry { home, repo, key, state, toolchain }
 }
 
 impl TestRegistry {
-    /// The installed SDKs: the fixture's alone.
-    pub fn sdks(&self) -> impl Fn(&str) -> Result<(SdkManifest, SdkNames)> + '_ {
+    /// The installed toolchains: the fixture's alone.
+    pub fn toolchains(&self) -> impl Fn(&str) -> Result<(ToolchainManifest, ToolchainNames)> + '_ {
         move |id: &str| {
-            if id == self.sdk.manifest.id {
-                Ok((self.sdk.manifest.clone(), self.sdk.names.clone()))
+            if id == self.toolchain.manifest.id {
+                Ok((self.toolchain.manifest.clone(), self.toolchain.names.clone()))
             } else {
-                Err(Error::new(Code::SdkMissing, format!("SDK {id} is not installed")))
+                Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed")))
             }
         }
     }

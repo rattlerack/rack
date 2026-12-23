@@ -17,7 +17,7 @@ use crate::Error;
 const DEPENDENCIES: &str = "dependencies";
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 9] = ["schema", "name", "kind", "version", "sdk", "description", "homepage", "license", DEPENDENCIES];
+const FIELDS: [&str; 9] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", DEPENDENCIES];
 
 /// A project's rack.toml. The description, homepage and licence are what publishing needs: a
 /// project that is not published may leave them out.
@@ -26,7 +26,7 @@ pub struct Manifest {
     pub name: String,
     pub kind: String,
     pub version: String,
-    pub sdk: String,
+    pub toolchain: String,
     pub description: Option<String>,
     pub homepage: Option<String>,
     pub license: Option<String>,
@@ -35,12 +35,12 @@ pub struct Manifest {
 
 impl Manifest {
     /// A manifest with no dependency and nothing of what publishing needs.
-    pub fn new(name: &str, kind: &str, version: &str, sdk: &str) -> Manifest {
+    pub fn new(name: &str, kind: &str, version: &str, toolchain: &str) -> Manifest {
         Manifest {
             name: name.into(),
             kind: kind.into(),
             version: version.into(),
-            sdk: sdk.into(),
+            toolchain: toolchain.into(),
             description: None,
             homepage: None,
             license: None,
@@ -61,7 +61,7 @@ impl Manifest {
         check_project_name(&self.name, "name")?;
         one_of(&["bin", "lib"])(&self.kind, "kind")?;
         check_version(&self.version, "version")?;
-        check_version(&self.sdk, "sdk")?;
+        check_version(&self.toolchain, "toolchain")?;
         if let Some(s) = &self.description {
             bounded_text(1, MAX_DESCRIPTION)(s, "description")?;
         }
@@ -91,7 +91,7 @@ impl Manifest {
             m("schema", Value::int(1)),
             m("name", Value::str(&self.name)),
             m("kind", Value::str(&self.kind)),
-            m("sdk", Value::str(&self.sdk)),
+            m("toolchain", Value::str(&self.toolchain)),
             m(DEPENDENCIES, string_map(&self.dependencies)),
         ];
         for (name, value) in [("description", &self.description), ("homepage", &self.homepage), ("license", &self.license)] {
@@ -119,7 +119,7 @@ impl Manifest {
             ("name", Some(&self.name)),
             ("kind", Some(&self.kind)),
             ("version", Some(&self.version)),
-            ("sdk", Some(&self.sdk)),
+            ("toolchain", Some(&self.toolchain)),
             ("description", self.description.as_ref()),
             ("homepage", self.homepage.as_ref()),
             ("license", self.license.as_ref()),
@@ -137,15 +137,15 @@ impl Manifest {
     }
 
     /// Edits the rack.toml `data` so that it declares this manifest, which may differ from it in
-    /// its SDK and its dependencies. Only the text of what differs changes.
+    /// its toolchain and its dependencies. Only the text of what differs changes.
     pub fn edit(&self, data: &[u8]) -> Result<Vec<u8>, Error> {
         self.check()?;
         let old = Manifest::parse(data)?;
         let mut text = File::read(data)?.text.to_string();
-        if old.sdk != self.sdk {
+        if old.toolchain != self.toolchain {
             let file = File::read(text.as_bytes())?;
-            let at = file.item("sdk").and_then(Item::span).expect("a parsed value has its place");
-            text.replace_range(at, &quoted(&self.sdk));
+            let at = file.item("toolchain").and_then(Item::span).expect("a parsed value has its place");
+            text.replace_range(at, &quoted(&self.toolchain));
         }
         for name in old.dependencies.keys().filter(|name| !self.dependencies.contains_key(*name)) {
             text = File::read(text.as_bytes())?.without_dependency(name);
@@ -154,7 +154,7 @@ impl Manifest {
             text = File::read(text.as_bytes())?.with_dependency(name, version);
         }
         if Manifest::parse(text.as_bytes())? != *self {
-            return Err(field_error("", "the edit would change more than the SDK and the dependencies"));
+            return Err(field_error("", "the edit would change more than the toolchain and the dependencies"));
         }
         Ok(text.into_bytes())
     }
@@ -259,7 +259,7 @@ impl<'a> File<'a> {
             name: required("name")?,
             kind: required("kind")?,
             version: required("version")?,
-            sdk: required("sdk")?,
+            toolchain: required("toolchain")?,
             description: optional("description")?,
             homepage: optional("homepage")?,
             license: optional("license")?,

@@ -8,8 +8,8 @@ use std::process::Command;
 
 use rack_publish::*;
 use rack_registrytest::Origin;
-use rack_schema::names::SdkNames;
-use rack_schema::{Change, EntryVersion, LockedCan, ProofReportStep, ROOT_FOLDER, RegistryConfig, Review, ReviewPolicy, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
+use rack_schema::names::ToolchainNames;
+use rack_schema::{Change, EntryVersion, LockedCan, ProofReportStep, ROOT_FOLDER, RegistryConfig, Review, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Status, Time};
 use rack_transport::{Cancel, Cas};
 
 /// The registry's id and origin.
@@ -31,17 +31,17 @@ pub fn testdata() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata"))
 }
 
-/// The SDK the registry offers, as its record says.
-pub fn sdk_record() -> SdkRecord {
-    SdkRecord::parse(&std::fs::read(testdata().join("release/sdk-0.1.0-record.json")).unwrap()).unwrap()
+/// The toolchain the registry offers, as its record says.
+pub fn toolchain_record() -> ToolchainRecord {
+    ToolchainRecord::parse(&std::fs::read(testdata().join("release/toolchain-0.1.0-record.json")).unwrap()).unwrap()
 }
 
-/// The sdk.json of that SDK, as review reads it: the record's identity, and its Bazel module.
-pub fn sdk_manifest() -> SdkManifest {
-    let r = sdk_record();
-    SdkManifest {
+/// The toolchain.json of that toolchain, as review reads it: the record's identity, and its Bazel module.
+pub fn toolchain_manifest() -> ToolchainManifest {
+    let r = toolchain_record();
+    ToolchainManifest {
         id: r.id,
-        sdk_module_version: r.sdk_module_version,
+        toolchain_module_version: r.toolchain_module_version,
         target: r.target,
         source_repo: r.source_repo,
         source_commit: r.source_commit,
@@ -50,8 +50,8 @@ pub fn sdk_manifest() -> SdkManifest {
         bazel_version: r.bazel_version,
         compiler_sha256: r.compiler_sha256,
         proof_report_sha256: r.proof_report_sha256,
-        tools: SdkTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
-        bazel: SdkBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
+        tools: ToolchainTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
+        bazel: ToolchainBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
         proof_report: "PROOF-REPORT.md".into(),
         sbom: String::new(),
     }
@@ -116,7 +116,7 @@ fn check(req: &CheckRequest) -> rack_failure::Result<CheckResult> {
     })
 }
 
-/// Makes the registry `dir`/repo and publishes the seeds in it: the SDK's record added, then each
+/// Makes the registry `dir`/repo and publishes the seeds in it: the toolchain's record added, then each
 /// seed committed in a repository of its own, listed in the index `dir`/index, reviewed, built,
 /// uploaded to the origin and published. It returns each published release's release.json.
 pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -126,15 +126,15 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
     init_state(&repo, &RegistryConfig { registry_id: REGISTRY_ID.into(), origin: ORIGIN.into(), public_key: key.verifying_key().to_bytes(), release_registry: rack_registrytest::RELEASES.into(), review: ReviewPolicy::Required }).unwrap();
     let mut s = State::open(&repo).unwrap();
-    s.append(Change::AddSdk(sdk_record()), at(1)).unwrap();
+    s.append(Change::AddToolchain(toolchain_record()), at(1)).unwrap();
     git(&repo, 1, &["add", "-A"]);
-    git(&repo, 1, &["commit", "-q", "-m", "Start the registry, with SDK 0.1.0"]);
+    git(&repo, 1, &["commit", "-q", "-m", "Start the registry, with toolchain 0.1.0"]);
 
     let origin = Origin::new();
     let cancel = Cancel::new();
     let policy = origin.policies().1;
-    let manifest = sdk_manifest();
-    let sdks = |id: &str| if id == manifest.id { Ok((manifest.clone(), SdkNames::default())) } else { Err(rack_failure::Error::new(rack_failure::Code::SdkMissing, id.to_string())) };
+    let manifest = toolchain_manifest();
+    let toolchains = |id: &str| if id == manifest.id { Ok((manifest.clone(), ToolchainNames::default())) } else { Err(rack_failure::Error::new(rack_failure::Code::ToolchainMissing, id.to_string())) };
     let cas = Cas::new(dir.join("cas"));
     let mut releases = BTreeMap::new();
     let mut step = 2;
@@ -167,14 +167,14 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             reviewer: Some("reviewer".into()),
         };
 
-        let c = review(&s, Listed { index: &index, name, version: "1.0.0", clone: &clone }, "", &sdks, at(step + 1)).unwrap();
+        let c = review(&s, Listed { index: &index, name, version: "1.0.0", clone: &clone }, "", &toolchains, at(step + 1)).unwrap();
         let out = dir.join(format!("build-{name}"));
         let rec = build(&s, &c, &check, &cas, &cancel, &policy, &out, at(step + 1)).unwrap();
         let built = read_built(&out).unwrap();
         origin.put(&rec.archive.url, built.archive.clone());
-        origin.put(&rec.proof_report_url_by_sdk[&rec.supported_sdks[0]], built.report.clone());
+        origin.put(&rec.proof_report_url_by_toolchain[&rec.supported_toolchains[0]], built.report.clone());
         let uploads = Uploads { policy: policy.clone(), scratch: dir.to_path_buf(), cancel: &cancel };
-        publish(&mut s, &index, &clone, &out, &reviewed, &sdks, &uploads, at(step + 2)).unwrap();
+        publish(&mut s, &index, &clone, &out, &reviewed, &toolchains, &uploads, at(step + 2)).unwrap();
         git(&repo, step + 2, &["add", "-A"]);
         git(&repo, step + 2, &["commit", "-q", "-m", &format!("Publish {name} 1.0.0")]);
         releases.insert(name.to_string(), std::fs::read(out.join(RELEASE_FILE)).unwrap());

@@ -7,7 +7,7 @@ claims about `apply`: every accepted event keeps the ledger well formed and
 breaks nothing a client checks of a newer catalog (no record dropped or
 changed, no revoked record restored, no support withdrawn), no version is
 published twice, only a can's owner publishes it, a publication needs an
-active SDK and usable dependencies, a registry that asks for a second person's
+active toolchain and usable dependencies, a registry that asks for a second person's
 review of each release holds none without one, and the ledger never passes its capacity.
 -/
 import Lungo
@@ -69,7 +69,7 @@ theorem firstReason_of_all_none : ∀ {l : List (Option Reason)}, (∀ x ∈ l, 
     exact firstReason_of_all_none (fun y hy => h y (List.mem_cons_of_mem _ hy))
 
 theorem preservationBreak_of {t s : Snapshot}
-    (hs : ∀ o ∈ t.sdks, sdkBreak o s.sdks = none) (hp : ∀ o ∈ t.cans, canBreak o s.cans = none) :
+    (hs : ∀ o ∈ t.toolchains, toolchainBreak o s.toolchains = none) (hp : ∀ o ∈ t.cans, canBreak o s.cans = none) :
     preservationBreak t s = none := by
   unfold preservationBreak
   apply firstReason_of_all_none
@@ -82,10 +82,10 @@ theorem preservationBreak_of {t s : Snapshot}
     obtain ⟨o, ho, e⟩ := List.mem_map.mp h
     rw [← e]; exact hp o ho
 
-theorem sdkBreak_of {o n : SdkRec} {news : List SdkRec}
+theorem toolchainBreak_of {o n : ToolchainRec} {news : List ToolchainRec}
     (hf : news.find? (fun x => x.id == o.id) = some n) (hi : n.immutable = o.immutable)
-    (hr : o.status = .revoked → n.status = .revoked) : sdkBreak o news = none := by
-  unfold sdkBreak
+    (hr : o.status = .revoked → n.status = .revoked) : toolchainBreak o news = none := by
+  unfold toolchainBreak
   rw [hf]
   simp only [hi, ne_eq, not_true_eq_false, ite_false]
   by_cases h : o.status = .revoked
@@ -109,19 +109,19 @@ theorem canBreak_of {o n : CanRec} {news : List CanRec}
 /-! ## Lemmas about the ledger -/
 
 /-- The parts of a ledger a client's check of a newer catalog reads. -/
-def snap (l : Ledger) : Snapshot := ⟨0, "", none, l.sdks, l.cans⟩
+def snap (l : Ledger) : Snapshot := ⟨0, "", none, l.toolchains, l.cans⟩
 
 /-- A release's identity. -/
 def key (p : CanRec) : String × String := (p.name, p.version)
 
-/-- A ledger is well formed when its SDK ids and release identities are
+/-- A ledger is well formed when its toolchain ids and release identities are
 distinct, it is within its capacity, and every can with a release has an
 owner. -/
 def WellFormed (l : Ledger) : Prop :=
-  (l.sdks.map (·.id)).Nodup ∧ (l.cans.map key).Nodup ∧ l.cans.length ≤ maxReleases ∧
+  (l.toolchains.map (·.id)).Nodup ∧ (l.cans.map key).Nodup ∧ l.cans.length ≤ maxReleases ∧
     ∀ p ∈ l.cans, (ownerOf l p.name).isSome
 
-theorem sdk_find_self {l : List SdkRec} (hn : (l.map (·.id)).Nodup) {o : SdkRec} (ho : o ∈ l) :
+theorem toolchain_find_self {l : List ToolchainRec} (hn : (l.map (·.id)).Nodup) {o : ToolchainRec} (ho : o ∈ l) :
     l.find? (fun x => x.id == o.id) = some o :=
   find?_self (·.id) _ (fun n => by simp) hn ho
 
@@ -129,14 +129,14 @@ theorem can_find_self {l : List CanRec} (hn : (l.map key).Nodup) {o : CanRec} (h
     l.find? (fun x => x.name == o.name && x.version == o.version) = some o :=
   find?_self key _ (fun n => by simp [key]) hn ho
 
-theorem sdks_kept (l : List SdkRec) (hn : (l.map (·.id)).Nodup) : ∀ o ∈ l, sdkBreak o l = none :=
-  fun _ ho => sdkBreak_of (sdk_find_self hn ho) rfl id
+theorem toolchains_kept (l : List ToolchainRec) (hn : (l.map (·.id)).Nodup) : ∀ o ∈ l, toolchainBreak o l = none :=
+  fun _ ho => toolchainBreak_of (toolchain_find_self hn ho) rfl id
 
 theorem cans_kept (l : List CanRec) (hn : (l.map key).Nodup) : ∀ o ∈ l, canBreak o l = none :=
   fun _ ho => canBreak_of (can_find_self hn ho) rfl id (fun _ h => h) (fun _ h => h)
 
-theorem findSdk_self {l : Ledger} (hn : (l.sdks.map (·.id)).Nodup) {o : SdkRec} (ho : o ∈ l.sdks) :
-    findSdk l o.id = some o := sdk_find_self hn ho
+theorem findToolchain_self {l : Ledger} (hn : (l.toolchains.map (·.id)).Nodup) {o : ToolchainRec} (ho : o ∈ l.toolchains) :
+    findToolchain l o.id = some o := toolchain_find_self hn ho
 
 theorem findRelease_self {l : Ledger} (hn : (l.cans.map key).Nodup) {o : CanRec} (ho : o ∈ l.cans) :
     findRelease l o.name o.version = some o := can_find_self hn ho
@@ -145,7 +145,7 @@ theorem find?_append_some {α : Type} {p : α → Bool} {l₁ : List α} {o : α
     (h : l₁.find? p = some o) : (l₁ ++ l₂).find? p = some o := by
   rw [List.find?_append, h]; rfl
 
-theorem not_mem_sdk_ids {l : Ledger} {id : String} (h : findSdk l id = none) : id ∉ l.sdks.map (·.id) :=
+theorem not_mem_toolchain_ids {l : Ledger} {id : String} (h : findToolchain l id = none) : id ∉ l.toolchains.map (·.id) :=
   not_mem_keys_of_find?_none (·.id) _ (fun n => by simp) h
 
 theorem not_mem_keys {l : Ledger} {name version : String} (h : findRelease l name version = none) :
@@ -180,7 +180,7 @@ abbrev Step := Ledger → Event → Outcome
 
 /-- An accepted event keeps a well-formed ledger well formed, and a catalog of
 the ledger after it is a valid successor of one before it: it drops and changes
-no record, restores no revoked record, and withdraws no supported SDK or proof
+no record, restores no revoked record, and withdraws no supported toolchain or proof
 report (`Rack.Catalog.preservationBreak`). -/
 @[lungo_spec "lungo.state"]
 def AppendOnly (f : Step) : Prop :=
@@ -189,28 +189,28 @@ def AppendOnly (f : Step) : Prop :=
 /-- A version that is catalogued is never published again. -/
 @[lungo_spec "lungo.state"]
 def NoOverwrite (f : Step) : Prop :=
-  ∀ l name version immutable reviewed sdk report submitter deps, (findRelease l name version).isSome →
-    f l (.publish name version immutable reviewed sdk report submitter deps) = .refused .duplicateVersion
+  ∀ l name version immutable reviewed toolchain report submitter deps, (findRelease l name version).isSome →
+    f l (.publish name version immutable reviewed toolchain report submitter deps) = .refused .duplicateVersion
 
 /-- Only a can's owner publishes it, and the first publisher of a can
 becomes its owner. -/
 @[lungo_spec "lungo.state"]
 def OwnerPublishes (f : Step) : Prop :=
-  ∀ l name version immutable reviewed sdk report submitter deps l',
-    f l (.publish name version immutable reviewed sdk report submitter deps) = .ok l' →
+  ∀ l name version immutable reviewed toolchain report submitter deps l',
+    f l (.publish name version immutable reviewed toolchain report submitter deps) = .ok l' →
       (ownerOf l name = none ∨ ownerOf l name = some submitter) ∧ ownerOf l' name = some submitter
 
-/-- A release is catalogued, or gains an SDK, only against an active SDK, and
+/-- A release is catalogued, or gains a toolchain, only against an active toolchain, and
 only when each dependency's minimum version is an active release checked
-against that SDK. -/
+against that toolchain. -/
 @[lungo_spec "lungo.state"]
 def NeedsUsableInputs (f : Step) : Prop :=
-  (∀ l name version immutable reviewed sdk report submitter deps l',
-    f l (.publish name version immutable reviewed sdk report submitter deps) = .ok l' →
-      sdkUsable l sdk = true ∧ deps.all (depUsable l sdk) = true) ∧
-  (∀ l name version immutable sdk report deps l',
-    f l (.attest name version immutable sdk report deps) = .ok l' →
-      sdkUsable l sdk = true ∧ deps.all (depUsable l sdk) = true)
+  (∀ l name version immutable reviewed toolchain report submitter deps l',
+    f l (.publish name version immutable reviewed toolchain report submitter deps) = .ok l' →
+      toolchainUsable l toolchain = true ∧ deps.all (depUsable l toolchain) = true) ∧
+  (∀ l name version immutable toolchain report deps l',
+    f l (.attest name version immutable toolchain report deps) = .ok l' →
+      toolchainUsable l toolchain = true ∧ deps.all (depUsable l toolchain) = true)
 
 /-- No event changes whether the registry asks for a second person's review, and
 one that asks for it, whose releases all have it, takes no release without. -/
@@ -221,7 +221,7 @@ def ReviewHeld (f : Step) : Prop :=
 
 theorem ok_inj {a b : Ledger} (h : Outcome.ok a = Outcome.ok b) : a = b := by cases h; rfl
 
-theorem addSdk_ok {l l' : Ledger} {s : SdkRec} (hw : WellFormed l) (h : apply l (.addSdk s) = .ok l') :
+theorem addToolchain_ok {l l' : Ledger} {s : ToolchainRec} (hw : WellFormed l) (h : apply l (.addToolchain s) = .ok l') :
     WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
   obtain ⟨hn, hk, hc, ho⟩ := hw
   simp only [apply] at h
@@ -231,16 +231,16 @@ theorem addSdk_ok {l l' : Ledger} {s : SdkRec} (hw : WellFormed l) (h : apply l 
   · cases h
   next hnone _ =>
   have e := ok_inj h; subst e
-  have hfind : findSdk l s.id = none := by simpa using hnone
+  have hfind : findToolchain l s.id = none := by simpa using hnone
   refine ⟨⟨?_, hk, hc, ho⟩, ?_⟩
-  · rw [List.map_append]; exact nodup_append_single hn (not_mem_sdk_ids hfind)
+  · rw [List.map_append]; exact nodup_append_single hn (not_mem_toolchain_ids hfind)
   · apply preservationBreak_of
     · intro o hm
-      exact sdkBreak_of (find?_append_some _ (sdk_find_self hn hm)) rfl id
+      exact toolchainBreak_of (find?_append_some _ (toolchain_find_self hn hm)) rfl id
     · exact cans_kept _ hk
 
-theorem setSdk_ok {l l' : Ledger} {id : String} {st : Status} (hw : WellFormed l)
-    (h : apply l (.setSdk id st) = .ok l') : WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
+theorem setToolchain_ok {l l' : Ledger} {id : String} {st : Status} (hw : WellFormed l)
+    (h : apply l (.setToolchain id st) = .ok l') : WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
   obtain ⟨hn, hk, hc, ho⟩ := hw
   simp only [apply] at h
   split at h
@@ -250,31 +250,31 @@ theorem setSdk_ok {l l' : Ledger} {id : String} {st : Status} (hw : WellFormed l
   · cases h
   next ht =>
   have e := ok_inj h; subst e
-  let f := fun x : SdkRec => if x.id == id then { x with status := st } else x
+  let f := fun x : ToolchainRec => if x.id == id then { x with status := st } else x
   have hid : ∀ x, (f x).id = x.id := by intro x; simp only [f]; split <;> rfl
   have himm : ∀ x, (f x).immutable = x.immutable := by intro x; simp only [f]; split <;> rfl
-  have hids : (l.sdks.map f).map (·.id) = l.sdks.map (·.id) := by
+  have hids : (l.toolchains.map f).map (·.id) = l.toolchains.map (·.id) := by
     rw [List.map_map]; congr 1; funext x; exact hid x
   refine ⟨⟨?_, hk, hc, ho⟩, ?_⟩
-  · show ((l.sdks.map f).map (·.id)).Nodup
+  · show ((l.toolchains.map f).map (·.id)).Nodup
     rw [hids]; exact hn
   · apply preservationBreak_of
     · intro o hm
-      have hfind : (l.sdks.map f).find? (fun x => x.id == o.id) = some (f o) := by
-        rw [find?_map_keep _ f (fun x => by simp [hid x]), sdk_find_self hn hm]; rfl
-      refine sdkBreak_of hfind (himm o) ?_
+      have hfind : (l.toolchains.map f).find? (fun x => x.id == o.id) = some (f o) := by
+        rw [find?_map_keep _ f (fun x => by simp [hid x]), toolchain_find_self hn hm]; rfl
+      refine toolchainBreak_of hfind (himm o) ?_
       intro hrev
       by_cases hio : o.id = id
-      · have : findSdk l id = some o := hio ▸ findSdk_self hn hm
+      · have : findToolchain l id = some o := hio ▸ findToolchain_self hn hm
         rw [this] at hs
         cases hs
         simp [transition, hrev] at ht
       · simp only [f]; simp [hio, hrev]
     · exact cans_kept _ hk
 
-theorem publish_ok {l l' : Ledger} {name version immutable : String} {reviewed : Bool} {sdk report submitter : String}
+theorem publish_ok {l l' : Ledger} {name version immutable : String} {reviewed : Bool} {toolchain report submitter : String}
     {deps : List (String × String)} (hw : WellFormed l)
-    (h : apply l (.publish name version immutable reviewed sdk report submitter deps) = .ok l') :
+    (h : apply l (.publish name version immutable reviewed toolchain report submitter deps) = .ok l') :
     WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
   obtain ⟨hn, hk, hc, ho⟩ := hw
   simp only [apply] at h
@@ -295,15 +295,15 @@ theorem publish_ok {l l' : Ledger} {name version immutable : String} {reviewed :
   have e := ok_inj h; subst e
   have hnone : findRelease l name version = none := by simpa using hdup
   refine ⟨⟨hn, ?_, ?_, ?_⟩, ?_⟩
-  · show ((l.cans ++ [newRelease name version immutable reviewed sdk report]).map key).Nodup
+  · show ((l.cans ++ [newRelease name version immutable reviewed toolchain report]).map key).Nodup
     rw [List.map_append]
     exact nodup_append_single hk (not_mem_keys hnone)
-  · show (l.cans ++ [newRelease name version immutable reviewed sdk report]).length ≤ maxReleases
+  · show (l.cans ++ [newRelease name version immutable reviewed toolchain report]).length ≤ maxReleases
     simp only [List.length_append, List.length_singleton]; omega
   · intro p hp
     show ((((if (ownerOf l name).isSome then l.owners else l.owners ++ [(name, submitter)])).find?
       (fun o => o.1 == p.name)).map (·.2)).isSome
-    have hnew : p ∈ l.cans ∨ p = newRelease name version immutable reviewed sdk report := by
+    have hnew : p ∈ l.cans ∨ p = newRelease name version immutable reviewed toolchain report := by
       cases List.mem_append.mp hp with
       | inl h => exact Or.inl h
       | inr h => exact Or.inr (List.mem_singleton.mp h)
@@ -322,12 +322,12 @@ theorem publish_ok {l l' : Ledger} {name version immutable : String} {reviewed :
           unfold ownerOf at hown; cases hf : l.owners.find? (fun o => o.1 == name) <;> simp_all
         simp [newRelease, List.find?_append, hn0]
   · apply preservationBreak_of
-    · exact sdks_kept _ hn
+    · exact toolchains_kept _ hn
     · intro o hm
       exact canBreak_of (find?_append_some _ (can_find_self hk hm)) rfl id (fun _ h => h) (fun _ h => h)
 
 /-- A change to the releases that keeps each one's identity, immutable digest
-and owner's can, takes no SDK or proof report away, and leaves a revoked
+and owner's can, takes no toolchain or proof report away, and leaves a revoked
 release revoked, keeps the ledger well formed and append-only. -/
 theorem map_cans_ok {l : Ledger} (f : CanRec → CanRec) (hw : WellFormed l)
     (hkey : ∀ x, key (f x) = key x) (himm : ∀ x, (f x).immutable = x.immutable)
@@ -350,7 +350,7 @@ theorem map_cans_ok {l : Ledger} (f : CanRec → CanRec) (hw : WellFormed l)
     show (ownerOf l (f q).name).isSome
     rw [hname]; exact ho q hq
   · apply preservationBreak_of
-    · exact sdks_kept _ hn
+    · exact toolchains_kept _ hn
     · intro o hm
       have hp : ∀ x, ((fun x : CanRec => x.name == o.name && x.version == o.version) (f x)) =
           (fun x : CanRec => x.name == o.name && x.version == o.version) x := by
@@ -362,8 +362,8 @@ theorem map_cans_ok {l : Ledger} (f : CanRec → CanRec) (hw : WellFormed l)
         rw [find?_map_keep _ f hp, can_find_self hk hm]; rfl
       exact canBreak_of hfind (himm o) (hrev o hm) (hsup o) (hrep o)
 
-theorem attest_ok {l l' : Ledger} {name version immutable sdk report : String} {deps : List (String × String)}
-    (hw : WellFormed l) (h : apply l (.attest name version immutable sdk report deps) = .ok l') :
+theorem attest_ok {l l' : Ledger} {name version immutable toolchain report : String} {deps : List (String × String)}
+    (hw : WellFormed l) (h : apply l (.attest name version immutable toolchain report deps) = .ok l') :
     WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
   simp only [apply] at h
   split at h
@@ -443,27 +443,27 @@ theorem setOwner_ok {l l' : Ledger} {name owner : String} (hw : WellFormed l)
     show (((l.owners.map g).find? (fun o => o.1 == p.name)).map (·.2)).isSome
     rw [Option.isSome_map, ownerOf_isSome_map g hg]
     exact ho p hp
-  · exact preservationBreak_of (sdks_kept _ hn) (cans_kept _ hk)
+  · exact preservationBreak_of (toolchains_kept _ hn) (cans_kept _ hk)
 
 @[lungo_claim "lungo.law" subject apply spec AppendOnly]
 theorem apply_append_only : AppendOnly apply := by
   intro l e l' hw h
   cases e with
-  | addSdk s => exact addSdk_ok hw h
-  | setSdk id st => exact setSdk_ok hw h
-  | publish name version immutable reviewed sdk report submitter deps => exact publish_ok hw h
-  | attest name version immutable sdk report deps => exact attest_ok hw h
+  | addToolchain s => exact addToolchain_ok hw h
+  | setToolchain id st => exact setToolchain_ok hw h
+  | publish name version immutable reviewed toolchain report submitter deps => exact publish_ok hw h
+  | attest name version immutable toolchain report deps => exact attest_ok hw h
   | setRelease name version st => exact setRelease_ok hw h
   | setOwner name owner => exact setOwner_ok hw h
 
 @[lungo_claim "lungo.law" subject apply spec NoOverwrite]
 theorem apply_no_overwrite : NoOverwrite apply := by
-  intro l name version immutable reviewed sdk report submitter deps h
+  intro l name version immutable reviewed toolchain report submitter deps h
   simp [apply, h]
 
 @[lungo_claim "lungo.law" subject apply spec OwnerPublishes]
 theorem apply_owner_publishes : OwnerPublishes apply := by
-  intro l name version immutable reviewed sdk report submitter deps l' h
+  intro l name version immutable reviewed toolchain report submitter deps l' h
   simp only [apply] at h
   split at h
   · cases h
@@ -508,15 +508,15 @@ theorem map_reviewed {l : List CanRec} (f : CanRec → CanRec) (hf : ∀ x, (f x
 theorem apply_review_held : ReviewHeld apply := by
   intro l e l' h
   cases e with
-  | addSdk s =>
+  | addToolchain s =>
     simp only [apply] at h
     repeat' split at h
     all_goals first | cases h; done | (have e := ok_inj h; subst e; exact ⟨rfl, fun _ hr => hr⟩)
-  | setSdk id st =>
+  | setToolchain id st =>
     simp only [apply] at h
     repeat' split at h
     all_goals first | cases h; done | (have e := ok_inj h; subst e; exact ⟨rfl, fun _ hr => hr⟩)
-  | publish name version immutable reviewed sdk report submitter deps =>
+  | publish name version immutable reviewed toolchain report submitter deps =>
     simp only [apply] at h
     split at h
     · cases h
@@ -532,7 +532,7 @@ theorem apply_review_held : ReviewHeld apply := by
          cases List.mem_append.mp hm with
          | inl hm => exact hr r hm
          | inr hm => rw [List.mem_singleton.mp hm]; simpa [hreq, newRelease] using hrev)
-  | attest name version immutable sdk report deps =>
+  | attest name version immutable toolchain report deps =>
     simp only [apply] at h
     repeat' split at h
     all_goals first
@@ -554,7 +554,7 @@ theorem apply_review_held : ReviewHeld apply := by
 @[lungo_claim "lungo.law" subject apply spec NeedsUsableInputs]
 theorem apply_needs_usable_inputs : NeedsUsableInputs apply := by
   constructor
-  · intro l name version immutable reviewed sdk report submitter deps l' h
+  · intro l name version immutable reviewed toolchain report submitter deps l' h
     simp only [apply] at h
     split at h
     · cases h
@@ -569,7 +569,7 @@ theorem apply_needs_usable_inputs : NeedsUsableInputs apply := by
     · cases h
     next hd =>
     exact ⟨by simpa using hs, by simpa using hd⟩
-  · intro l name version immutable sdk report deps l' h
+  · intro l name version immutable toolchain report deps l' h
     simp only [apply] at h
     split at h
     · cases h

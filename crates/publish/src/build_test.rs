@@ -14,7 +14,7 @@ use crate::*;
 // versions reach with their archives fetched and verified, and writes an output that
 // publication accepts. The check sees a view of the cache with those archives alone (S05),
 // never the cache itself. The checker stands for the sandboxed Bazel run, which the end-to-end
-// tests run with the real SDK.
+// tests run with the real toolchain.
 #[test]
 fn test_build_runs_the_check_on_the_ledgers_graph() {
     let mut f = Fixture::new();
@@ -34,7 +34,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     let log_file = log_dir.join("events.json");
     write_file(&log_file, br#"{"id":{}}"#);
     let hex_sha = hex.archive.sha256.clone();
-    // Whether the SDK's rules record proof results, and what they gave.
+    // Whether the toolchain's rules record proof results, and what they gave.
     let results = RefCell::new(true);
     let results_file = log_dir.join("results.tar.gz");
     write_file(&results_file, b"proof results");
@@ -71,13 +71,13 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     assert_eq!(code_of(&err), Code::Integrity, "a dependency archive with other bytes: {err}");
     assert!(seen.borrow().is_none(), "the check ran with an unverified dependency");
 
-    let hex_archive = pack("hexbite", "1.0.0", &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[])).unwrap();
+    let hex_archive = pack("hexbite", "1.0.0", &lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[])).unwrap();
     f.server.put(&hex.archive.url, hex_archive);
     let out = f.temp("build");
     let now = f.tick();
     let rec = build(&f.state, &c, &check, &cas, &f.cancel, &policy, &out, now).unwrap();
     let req = seen.borrow().clone().unwrap();
-    assert!(req.releases.len() == 1 && req.releases[0].record.name == "hexbite" && req.sdk.id == "0.1.0" && req.cas != cas.dir, "the check got {req:?}");
+    assert!(req.releases.len() == 1 && req.releases[0].record.name == "hexbite" && req.toolchain.id == "0.1.0" && req.cas != cas.dir, "the check got {req:?}");
     assert!(!req.dir.exists(), "the staged project was left behind");
     assert!(!req.cas.exists(), "the check's view of the cache was left behind");
     assert!(out.join(EVIDENCE_DIR).join("build/events.json").exists(), "the evidence was not kept");
@@ -89,7 +89,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     let named = b.parsed.results.clone().expect("the report names no proof results");
     assert_eq!((named.sha256.clone(), named.size_bytes), (rack_project::sha256(b"proof results"), 13));
     let name = named.url.rsplit('/').next().unwrap();
-    assert!(name == format!("results-tincan-1.0.0-sdk-0.1.0-{}.tar.gz", named.sha256) && std::fs::read(out.join(name)).unwrap() == b"proof results", "{}", named.url);
+    assert!(name == format!("results-tincan-1.0.0-toolchain-0.1.0-{}.tar.gz", named.sha256) && std::fs::read(out.join(name)).unwrap() == b"proof results", "{}", named.url);
     let missing = f.publish_build(&rel, &out).unwrap_err();
     assert!(code_of(&missing) == Code::Policy && missing.to_string().contains(&named.url), "publishing with no uploaded results: {missing}");
     f.server.put(&named.url, b"other results".to_vec());
@@ -102,7 +102,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     std::fs::write(&kept, b"proof results").unwrap();
     f.publish_build(&rel, &out).expect("publishing the build");
 
-    // An SDK whose rules record none: the report says nothing of them.
+    // A toolchain whose rules record none: the report says nothing of them.
     results.replace(false);
     let out = f.temp("build-none");
     let now = f.tick();

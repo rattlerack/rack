@@ -10,25 +10,25 @@ Ed25519 seed, `seed` below, is every byte 0x01.
 ## documents/
 
 Documents that `crates/trust/tests/fixtures.rs` and other tests read and write back, each canonical
-JSON or, with its newline, a file of it. `sdk-0.1.0-record.json` is an SDK's catalog record.
+JSON or, with its newline, a file of it. `toolchain-0.1.0-record.json` is a toolchain's catalog record.
 `altered-snapshot.json` is a signed catalog whose payload was altered after it was signed: its signature
 does not hold, and it is kept as that refusal's case.
 
 ## graphs/
 
-Module graphs of the fixture projects, as the SDK's Bazel 9.3.1 writes them, each can's module as
+Module graphs of the fixture projects, as the toolchain's Bazel 9.3.1 writes them, each can's module as
 `can.NAME`: diamond asks for left and right, cycle for cycle_a, and major for left and major.
 
 ## release/
 
-The SDK record of a release candidate, and the trust root of the registry it was made for,
+The toolchain record of a release candidate, and the trust root of the registry it was made for,
 `trust-root.json`.
 
 ## signed/
 
 Five catalogs of registry `3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42`: `N.payload.json` is a payload in
 RFC 8785 canonical form, and `N.json` its signed envelope. `1`, `2` and `3` are a chain: 1 lists the
-SDK alone, 2 adds hexbite 1.0.0, and 3 yanks it with a reason that is not ASCII. `1-equivocating` is
+toolchain alone, 2 adds hexbite 1.0.0, and 3 yanks it with a reason that is not ASCII. `1-equivocating` is
 another sequence 1; `1-other-registry` is 1 for registry `00000000-0000-4000-8000-000000000000`.
 The test holds each to its SHA-256. An envelope is what this writes:
 
@@ -39,14 +39,14 @@ rack registry sign --payload 2.payload.json --key seed --previous 1.json --out 2
 
 ## init/
 
-`demo/` and `example/` are the projects `rack init` makes with SDK 0.1.0:
+`demo/` and `example/` are the projects `rack init` makes with toolchain 0.1.0:
 
 ```sh
-rack init demo --kind bin --sdk 0.1.0
-rack init example --kind lib --sdk 0.1.0
+rack init demo --kind bin --toolchain 0.1.0
+rack init example --kind lib --toolchain 0.1.0
 ```
 
-`sdk.json` is the manifest of the SDK they were made with, the synthetic SDK 0.1.0 of
+`toolchain.json` is the manifest of the toolchain they were made with, the synthetic toolchain 0.1.0 of
 `crates/registrytest`. No lock is kept here: `crates/project/tests/fixtures.rs` builds one from the
 projects' own digests, and checks that rack accepts the project as fresh.
 
@@ -66,7 +66,7 @@ empty folder. `crates/cli`'s tests require the same three for each line, byte fo
 ## publish/
 
 A registry of the seed cans: `ledger/` holds its five events, `snapshot-N/` the payload
-of its snapshot N, and `N.json` that snapshot's signed envelope. The ledger adds SDK 0.1.0
+of its snapshot N, and `N.json` that snapshot's signed envelope. The ledger adds toolchain 0.1.0
 (`release/`) and publishes the three seeds of `registry/seeds/`, each from a repository of its own that an index lists, at fixed commits and
 times; snapshot 1 is taken; hexbite 1.0.0 is yanked; and snapshot 2 is taken. With `$S` a scratch folder:
 

@@ -368,9 +368,9 @@ mod tests {
 
     #[test]
     fn flags_stand_anywhere_and_take_values_either_way() {
-        for args in [&["init", "x", "--kind", "bin", "--sdk=0.1.0"][..], &["--color", "never", "init", "--kind=bin", "--sdk", "0.1.0", "x", "-q"]] {
+        for args in [&["init", "x", "--kind", "bin", "--toolchain=0.1.0"][..], &["--color", "never", "init", "--kind=bin", "--toolchain", "0.1.0", "x", "-q"]] {
             let l = line(args).unwrap();
-            assert_eq!((l.one("name"), l.one("kind"), l.one("sdk")), (Some("x"), Some("bin"), Some("0.1.0")), "{args:?}");
+            assert_eq!((l.one("name"), l.one("kind"), l.one("toolchain")), (Some("x"), Some("bin"), Some("0.1.0")), "{args:?}");
         }
         let p = parse(&["--json".into(), "lock".into(), "--bogus".into(), "--offline".into()]);
         assert!(p.global.asked.json && p.global.offline && p.asks.is_err(), "the flags after one that is refused still count");

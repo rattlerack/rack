@@ -1,5 +1,5 @@
-//! One user's SDK store (specification section 7.6): installed SDKs under data/sdks, their
-//! install records under data/installs, and the default SDK in config.json, changed under one
+//! One user's toolchain store (specification section 7.6): installed toolchains under data/toolchains, their
+//! install records under data/installs, and the default toolchain in config.json, changed under one
 //! transaction lock.
 
 use std::fs;
@@ -12,12 +12,12 @@ use std::time::Duration;
 use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 use rack_project::{Lock, TEMP_PREFIX};
-use rack_schema::names::SdkNames;
-use rack_schema::{Config, Install, SdkManifest, SdkRecord, Time};
+use rack_schema::names::ToolchainNames;
+use rack_schema::{Config, Install, ToolchainManifest, ToolchainRecord, Time};
 use rack_transport::{Cancel, Cas, Policy};
 use rack_trust::{Catalog, Root, Use};
 
-use crate::decide::{DefaultVerdict, InstallVerdict, InstalledSdk, RemoveVerdict, Store, decide_default, decide_install, decide_remove};
+use crate::decide::{DefaultVerdict, InstallVerdict, InstalledToolchain, RemoveVerdict, Store, decide_default, decide_install, decide_remove};
 use crate::host::{Dirs, Host};
 use crate::inventory::{Inventory, check_extracted, check_manifest, integrity, parse_inventory, verify_tree};
 use crate::smoke::smoke;
@@ -25,12 +25,12 @@ use crate::smoke::smoke;
 /// How long an operation waits by default for another's lock.
 pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(30 * 60);
 
-/// One user's SDK store.
+/// One user's toolchain store.
 pub struct Manager {
     pub dirs: Dirs,
     /// The registry trust root this rack embeds.
     pub root: Root,
-    /// The policies for fetching the catalog and the SDK archives.
+    /// The policies for fetching the catalog and the toolchain archives.
     pub catalog_policy: Policy,
     pub archive_policy: Policy,
     pub host: Host,
@@ -44,7 +44,7 @@ pub struct Manager {
     pub told_old: AtomicBool,
 }
 
-/// rack sdk install's result.
+/// rack toolchain install's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallResult {
     pub id: String,
@@ -52,22 +52,22 @@ pub struct InstallResult {
     pub installed: bool,
 }
 
-/// rack sdk default's result.
+/// rack toolchain default's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefaultResult {
     pub id: String,
 }
 
-/// rack sdk remove's result.
+/// rack toolchain remove's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoveResult {
     pub id: String,
     pub removed: bool,
 }
 
-/// One SDK of rack sdk list.
+/// One toolchain of rack toolchain list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedSdk {
+pub struct ListedToolchain {
     pub id: String,
     pub target: String,
     pub status: String,
@@ -75,59 +75,59 @@ pub struct ListedSdk {
     pub sha256: String,
 }
 
-/// One SDK the catalog lists.
+/// One toolchain the catalog lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AvailableSdk {
+pub struct AvailableToolchain {
     pub id: String,
     pub status: String,
 }
 
-/// rack sdk list's result.
+/// rack toolchain list's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListResult {
-    pub installed: Vec<ListedSdk>,
-    /// The catalog's SDKs, online only.
-    pub available: Option<Vec<AvailableSdk>>,
+    pub installed: Vec<ListedToolchain>,
+    /// The catalog's toolchains, online only.
+    pub available: Option<Vec<AvailableToolchain>>,
     pub catalog_sequence: i64,
 }
 
-/// An installed SDK that an operation uses: its folder and sdk.json, verified, held against
+/// An installed toolchain that an operation uses: its folder and toolchain.json, verified, held against
 /// removal until released or dropped.
 #[derive(Debug)]
 pub struct Installed {
     pub id: String,
     pub dir: PathBuf,
-    pub manifest: SdkManifest,
+    pub manifest: ToolchainManifest,
     pub record: Install,
     progress: Progress,
     lock: Lock,
 }
 
 impl Installed {
-    /// The names the SDK takes, which no can or project may have.
-    pub fn names(&self) -> Result<SdkNames> {
-        let inventory = fs::read(self.dir.join(rack_schema::SDK_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the SDK has no readable files.sha256"))?;
-        Ok(SdkNames::read(&inventory, &self.manifest.bazel))
+    /// The names the toolchain takes, which no can or project may have.
+    pub fn names(&self) -> Result<ToolchainNames> {
+        let inventory = fs::read(self.dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain has no readable files.sha256"))?;
+        Ok(ToolchainNames::read(&inventory, &self.manifest.bazel))
     }
 
     /// Its files.sha256.
     pub fn inventory(&self) -> Result<Inventory> {
-        read_sdk(&self.dir).map(|(_, inv)| inv).map_err(|e| broken(&self.id, e))
+        read_toolchain(&self.dir).map(|(_, inv)| inv).map_err(|e| broken(&self.id, e))
     }
 
-    /// Checks every file of the SDK, as [`Manager::use_sdk`] does.
+    /// Checks every file of the toolchain, as [`Manager::use_toolchain`] does.
     pub fn verify(&self) -> Result<()> {
         verify_tree(&self.inventory()?, &self.dir, &self.progress).map_err(|e| broken(&self.id, e))
     }
 
-    /// Lets the SDK be removed again.
+    /// Lets the toolchain be removed again.
     pub fn release(self) -> Result<()> {
         self.lock.release()
     }
 }
 
 fn broken(id: &str, err: Error) -> Error {
-    Error::wrap(Code::Integrity, err, format!("installed SDK {id} is damaged: run `rack sdk remove {id}` and install it again")).with("sdk", id)
+    Error::wrap(Code::Integrity, err, format!("installed toolchain {id} is damaged: run `rack toolchain remove {id}` and install it again")).with("toolchain", id)
 }
 
 fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -140,15 +140,15 @@ fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Reads an SDK folder's sdk.json and files.sha256.
-fn read_sdk(dir: &Path) -> Result<(SdkManifest, Inventory)> {
-    let data = fs::read(dir.join(rack_schema::SDK_MANIFEST_NAME)).map_err(|e| integrity(format!("the SDK has no readable sdk.json: {e}")))?;
-    let manifest = SdkManifest::parse(&data).map_err(|e| Error::wrap(Code::Integrity, e, "the SDK's sdk.json is invalid"))?;
-    let data = fs::read(dir.join(rack_schema::SDK_INVENTORY_NAME)).map_err(|e| integrity(format!("the SDK has no readable files.sha256: {e}")))?;
+/// Reads a toolchain folder's toolchain.json and files.sha256.
+fn read_toolchain(dir: &Path) -> Result<(ToolchainManifest, Inventory)> {
+    let data = fs::read(dir.join(rack_schema::TOOLCHAIN_MANIFEST_NAME)).map_err(|e| integrity(format!("the toolchain has no readable toolchain.json: {e}")))?;
+    let manifest = ToolchainManifest::parse(&data).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain's toolchain.json is invalid"))?;
+    let data = fs::read(dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|e| integrity(format!("the toolchain has no readable files.sha256: {e}")))?;
     Ok((manifest, parse_inventory(&data)?))
 }
 
-/// Makes an SDK tree read-only: no process of this user writes into an installed SDK, and a
+/// Makes a toolchain tree read-only: no process of this user writes into an installed toolchain, and a
 /// sandbox sees it read-only anyway.
 fn make_read_only(root: &Path) -> Result<()> {
     fn walk(dir: &Path, dirs: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -174,7 +174,7 @@ fn make_read_only(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Removes a read-only SDK tree, if it exists.
+/// Removes a read-only toolchain tree, if it exists.
 fn remove_tree(root: &Path) -> Result<()> {
     rack_project::remove_tree(root).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", root.display())))
 }
@@ -250,17 +250,17 @@ impl Manager {
     }
 
     fn lock_store(&self, cancel: &Cancel) -> Result<Lock> {
-        for dir in [self.dirs.data.clone(), self.dirs.locks(), self.dirs.sdks(), self.dirs.installs()] {
+        for dir in [self.dirs.data.clone(), self.dirs.locks(), self.dirs.toolchains(), self.dirs.installs()] {
             rack_project::ensure_private_dir(&dir)?;
         }
         let l = rack_project::acquire_telling(&self.dirs.store_lock(), self.telling(&|| cancel.is_cancelled()))?;
         // What an interrupted install or removal left is never installed state.
-        rack_project::clean_temp(&self.dirs.sdks())?;
+        rack_project::clean_temp(&self.dirs.toolchains())?;
         rack_project::clean_temp(&self.dirs.installs())?;
         Ok(l)
     }
 
-    /// Reads an SDK's install record; `None` when it has none.
+    /// Reads a toolchain's install record; `None` when it has none.
     fn read_record(&self, id: &str) -> Result<Option<Install>> {
         let path = self.dirs.record(id);
         let data = match fs::read(&path) {
@@ -268,9 +268,9 @@ impl Manager {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot read {}", path.display()))),
         };
-        let r = Install::parse(&data).map_err(|e| Error::wrap(Code::Io, e, format!("{} is damaged: run `rack sdk remove {id}` and install it again", path.display())))?;
+        let r = Install::parse(&data).map_err(|e| Error::wrap(Code::Io, e, format!("{} is damaged: run `rack toolchain remove {id}` and install it again", path.display())))?;
         if r.id != id {
-            return Err(Error::new(Code::Io, format!("{} records SDK {}", path.display(), r.id)));
+            return Err(Error::new(Code::Io, format!("{} records toolchain {}", path.display(), r.id)));
         }
         Ok(Some(r))
     }
@@ -296,7 +296,7 @@ impl Manager {
                 continue;
             }
             if rack_schema::check_version_string(id).is_err() {
-                return Err(Error::new(Code::Io, format!("{} holds {name}, which names no SDK version", dir.display())));
+                return Err(Error::new(Code::Io, format!("{} holds {name}, which names no toolchain version", dir.display())));
             }
             if let Some(r) = self.read_record(id)? {
                 out.push(r);
@@ -306,8 +306,8 @@ impl Manager {
         Ok(out)
     }
 
-    /// The default SDK from config.json; `None` when none is set.
-    pub fn default_sdk(&self) -> Result<Option<String>> {
+    /// The default toolchain from config.json; `None` when none is set.
+    pub fn default_toolchain(&self) -> Result<Option<String>> {
         let path = self.dirs.config_file();
         let data = match fs::read(&path) {
             Ok(d) => d,
@@ -315,10 +315,10 @@ impl Manager {
             Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot read {}", path.display()))),
         };
         let c = Config::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is invalid", path.display())))?;
-        Ok(c.default_sdk)
+        Ok(c.default_toolchain)
     }
 
-    /// The model's view of the SDK store: its install records, its default, and the SDKs an
+    /// The model's view of the toolchain store: its install records, its default, and the toolchains an
     /// operation holds.
     pub fn store(&self) -> Result<Store> {
         let mut s = Store::default();
@@ -326,49 +326,49 @@ impl Manager {
             if self.in_use(&r.id) {
                 s.in_use.push(r.id.clone());
             }
-            s.installed.push(InstalledSdk { id: r.id, digest: r.archive_sha256 });
+            s.installed.push(InstalledToolchain { id: r.id, digest: r.archive_sha256 });
         }
-        s.default = self.default_sdk()?;
+        s.default = self.default_toolchain()?;
         Ok(s)
     }
 
-    /// Whether an operation holds the SDK: its use lock cannot be taken exclusively at once.
+    /// Whether an operation holds the toolchain: its use lock cannot be taken exclusively at once.
     fn in_use(&self, id: &str) -> bool {
         rack_project::acquire(&self.dirs.use_lock(id), Some(Duration::ZERO)).is_err()
     }
 
-    /// Installs SDK `id` from the latest catalog (section 8.2): it must be listed and active, for
+    /// Installs toolchain `id` from the latest catalog (section 8.2): it must be listed and active, for
     /// this host's target; its archive is fetched into the cache and checked against the
-    /// catalog's digest, extracted safely beside the store, checked against its sdk.json and
+    /// catalog's digest, extracted safely beside the store, checked against its toolchain.json and
     /// files.sha256 and smoke-checked, and only then renamed into place and recorded. A failure
-    /// at any step leaves the store as it was. An SDK already installed from the same archive is
+    /// at any step leaves the store as it was. A toolchain already installed from the same archive is
     /// checked again; one installed from another archive is refused.
     pub fn install(&self, cancel: &Cancel, id: &str) -> Result<InstallResult> {
         self.install_from(cancel, id, None)
     }
 
-    /// Installs the SDK a rack ships with, as [`Manager::install`] does, from the one archive that rack
+    /// Installs the toolchain a rack ships with, as [`Manager::install`] does, from the one archive that rack
     /// was built for: a catalog that lists another archive for `id` is refused before anything is fetched.
     pub fn install_shipped(&self, cancel: &Cancel, id: &str, sha256: &str) -> Result<InstallResult> {
         self.install_from(cancel, id, Some(sha256))
     }
 
     fn install_from(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<InstallResult> {
-        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not an SDK id")))?;
+        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))?;
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
         let cat = self.catalog(cancel, false)?;
-        cat.use_sdk(id, Use::Fresh)?;
-        let record = cat.parsed.sdks.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed SDK").clone();
+        cat.use_toolchain(id, Use::Fresh)?;
+        let record = cat.parsed.toolchains.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed toolchain").clone();
         if let Some(shipped) = shipped.filter(|s| *s != record.archive.sha256) {
             let listed = &record.archive.sha256;
             return Err(Error::new(
                 Code::Integrity,
                 format!(
-                    "the registry's catalog lists another SDK {id} than the one this rack ships with: archive {listed}, not {shipped}. A published SDK never changes, so either the catalog or this rack is not genuine, and rack fetched no SDK. Install rack again; if that changes nothing, report this to the registry's maintainers"
+                    "the registry's catalog lists another toolchain {id} than the one this rack ships with: archive {listed}, not {shipped}. A published toolchain never changes, so either the catalog or this rack is not genuine, and rack fetched no toolchain. Install rack again; if that changes nothing, report this to the registry's maintainers"
                 ),
             )
-            .with("sdk", id)
+            .with("toolchain", id)
             .with("shipped", shipped)
             .with("catalog", listed));
         }
@@ -377,13 +377,13 @@ impl Manager {
             InstallVerdict::Revalidate => {
                 let step = self.progress.begin("install");
                 self.verify_installed(id)?;
-                step.done(format!("SDK {id} was installed from this archive, and is whole"));
+                step.done(format!("toolchain {id} was installed from this archive, and is whole"));
                 return Ok(InstallResult { id: id.into(), sha256: record.archive.sha256, installed: true });
             }
             InstallVerdict::Mismatch => {
                 let installed = s.lookup(id).unwrap_or_default().to_string();
-                return Err(Error::new(Code::Integrity, format!("SDK {id} is installed from archive {installed}, but the catalog lists archive {} for it", record.archive.sha256))
-                    .with("sdk", id)
+                return Err(Error::new(Code::Integrity, format!("toolchain {id} is installed from archive {installed}, but the catalog lists archive {} for it", record.archive.sha256))
+                    .with("toolchain", id)
                     .with("installed", installed)
                     .with("catalog", &record.archive.sha256));
             }
@@ -391,16 +391,16 @@ impl Manager {
         }
         // A folder with no record is what an install interrupted between its last two steps
         // left: it was never installed state.
-        remove_tree(&self.dirs.sdk(id))?;
+        remove_tree(&self.dirs.toolchain(id))?;
 
         let size = record.archive.size_bytes as u64;
         let step = self.progress.begin("download");
-        self.cache().telling(&self.progress, format!("SDK {id}")).fetch(cancel, &self.archive_policy, &record.archive.url, &record.archive.sha256, size)?;
+        self.cache().telling(&self.progress, format!("toolchain {id}")).fetch(cancel, &self.archive_policy, &record.archive.url, &record.archive.sha256, size)?;
         let f = self.cache().open(&record.archive.sha256, size)?;
         step.done("");
         let step = self.progress.begin("unpack");
-        let stage = self.dirs.sdks().join(format!("{TEMP_PREFIX}{id}"));
-        let files = rack_transport::extract(self.progress.reading(f, size, format!("SDK {id}")), &stage, rack_transport::SDK_LIMITS, &format!("{}{id}", rack_schema::SDK_ARCHIVE_TOP_PREFIX))?;
+        let stage = self.dirs.toolchains().join(format!("{TEMP_PREFIX}{id}"));
+        let files = rack_transport::extract(self.progress.reading(f, size, format!("toolchain {id}")), &stage, rack_transport::TOOLCHAIN_LIMITS, &format!("{}{id}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX))?;
         let checked = self.check_stage(&stage, &record, &files);
         if checked.is_ok() {
             step.done(format!("{} files, each as the archive lists it", files.len()));
@@ -413,13 +413,13 @@ impl Manager {
             placing = Some(self.progress.begin("install"));
             make_read_only(&stage)
         }).and_then(|()| {
-            fs::rename(&stage, self.dirs.sdk(id)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot install SDK {id}")))
+            fs::rename(&stage, self.dirs.toolchain(id)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot install toolchain {id}")))
         });
         if let Err(e) = placed {
             let _ = remove_tree(&stage);
             return Err(e);
         }
-        rack_project::sync_dir(&self.dirs.sdks())?;
+        rack_project::sync_dir(&self.dirs.toolchains())?;
         let rec = Install {
             id: id.into(),
             target: record.target.clone(),
@@ -432,133 +432,133 @@ impl Manager {
         let data = rack_schema::canonical(&rec.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the install record"))?;
         rack_project::write_file_atomic(&self.dirs.record(id), &data, 0o600)?;
         if let Some(step) = placing {
-            step.done(self.dirs.sdk(id).display().to_string());
+            step.done(self.dirs.toolchain(id).display().to_string());
         }
         Ok(InstallResult { id: id.into(), sha256: record.archive.sha256, installed: true })
     }
 
-    /// Checks an extracted SDK before it is installed: its sdk.json names the catalog's SDK, its
+    /// Checks an extracted toolchain before it is installed: its toolchain.json names the catalog's toolchain, its
     /// files are exactly files.sha256's.
-    fn check_stage(&self, stage: &Path, record: &SdkRecord, files: &[rack_transport::File]) -> Result<SdkManifest> {
-        let (manifest, inv) = read_sdk(stage)?;
-        manifest.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the SDK archive's sdk.json does not name the catalog's SDK {}", record.id)))?;
+    fn check_stage(&self, stage: &Path, record: &ToolchainRecord, files: &[rack_transport::File]) -> Result<ToolchainManifest> {
+        let (manifest, inv) = read_toolchain(stage)?;
+        manifest.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the toolchain archive's toolchain.json does not name the catalog's toolchain {}", record.id)))?;
         check_extracted(&inv, files)?;
         check_manifest(&manifest, &inv)?;
         Ok(manifest)
     }
 
-    /// Checks an installed SDK in full: its record, its sdk.json against the record's id and
+    /// Checks an installed toolchain in full: its record, its toolchain.json against the record's id and
     /// target, and every file against files.sha256.
-    fn verify_installed(&self, id: &str) -> Result<SdkManifest> {
+    fn verify_installed(&self, id: &str) -> Result<ToolchainManifest> {
         let (manifest, inv) = self.read_installed(id)?;
-        verify_tree(&inv, &self.dirs.sdk(id), &self.progress).map_err(|e| broken(id, e))?;
+        verify_tree(&inv, &self.dirs.toolchain(id), &self.progress).map_err(|e| broken(id, e))?;
         Ok(manifest)
     }
 
-    /// Reads an installed SDK's manifest and inventory and checks them against each other and its
+    /// Reads an installed toolchain's manifest and inventory and checks them against each other and its
     /// record, but no other file.
-    fn read_installed(&self, id: &str) -> Result<(SdkManifest, Inventory)> {
+    fn read_installed(&self, id: &str) -> Result<(ToolchainManifest, Inventory)> {
         let Some(rec) = self.read_record(id)? else {
-            return Err(Error::new(Code::SdkMissing, format!("SDK {id} is not installed: run `rack sdk install {id}`")).with("sdk", id));
+            return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed: run `rack toolchain install {id}`")).with("toolchain", id));
         };
-        let dir = self.dirs.sdk(id);
-        let (manifest, inv) = read_sdk(&dir).map_err(|e| broken(id, e))?;
+        let dir = self.dirs.toolchain(id);
+        let (manifest, inv) = read_toolchain(&dir).map_err(|e| broken(id, e))?;
         if manifest.id != id || manifest.target != rec.target {
-            return Err(broken(id, integrity(format!("its sdk.json names SDK {} for {}", manifest.id, manifest.target))));
+            return Err(broken(id, integrity(format!("its toolchain.json names toolchain {} for {}", manifest.id, manifest.target))));
         }
         check_manifest(&manifest, &inv).map_err(|e| broken(id, e))?;
         Ok((manifest, inv))
     }
 
-    /// Verifies an installed SDK in full and holds it for an operation: while held, it cannot
+    /// Verifies an installed toolchain in full and holds it for an operation: while held, it cannot
     /// be removed.
-    pub fn use_sdk(&self, id: &str) -> Result<Installed> {
+    pub fn use_toolchain(&self, id: &str) -> Result<Installed> {
         self.hold(id, |id| self.verify_installed(id))
     }
 
-    /// Holds an installed SDK as [`Manager::use_sdk`] does, without checking its files: only rack
+    /// Holds an installed toolchain as [`Manager::use_toolchain`] does, without checking its files: only rack
     /// check takes one so, and checks each file that it reads (S04).
-    pub fn hold_sdk(&self, id: &str) -> Result<Installed> {
+    pub fn hold_toolchain(&self, id: &str) -> Result<Installed> {
         self.hold(id, |id| self.read_installed(id).map(|(manifest, _)| manifest))
     }
 
-    fn hold(&self, id: &str, check: impl FnOnce(&str) -> Result<SdkManifest>) -> Result<Installed> {
+    fn hold(&self, id: &str, check: impl FnOnce(&str) -> Result<ToolchainManifest>) -> Result<Installed> {
         rack_project::ensure_private_dir(&self.dirs.locks())?;
         let lock = rack_project::acquire_shared(&self.dirs.use_lock(id), Some(self.wait()))?;
         let manifest = check(id)?;
-        let record = self.read_record(id)?.ok_or_else(|| Error::new(Code::SdkMissing, format!("SDK {id} is not installed: run `rack sdk install {id}`")).with("sdk", id))?;
-        Ok(Installed { id: id.into(), dir: self.dirs.sdk(id), manifest, record, progress: self.progress.clone(), lock })
+        let record = self.read_record(id)?.ok_or_else(|| Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed: run `rack toolchain install {id}`")).with("toolchain", id))?;
+        Ok(Installed { id: id.into(), dir: self.dirs.toolchain(id), manifest, record, progress: self.progress.clone(), lock })
     }
 
-    /// Makes an installed SDK the default for new projects, when the latest catalog allows its
+    /// Makes an installed toolchain the default for new projects, when the latest catalog allows its
     /// new use (active, neither yanked nor revoked). It changes no project's pin.
     pub fn set_default(&self, cancel: &Cancel, id: &str) -> Result<DefaultResult> {
-        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not an SDK id")))?;
+        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))?;
         let _lock = self.lock_store(cancel)?;
         let s = self.store()?;
         if s.lookup(id).is_none() {
-            return Err(Error::new(Code::SdkMissing, format!("SDK {id} is not installed: run `rack sdk install {id}` first")).with("sdk", id));
+            return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed: run `rack toolchain install {id}` first")).with("toolchain", id));
         }
         let cat = self.catalog(cancel, false)?;
-        let use_result = cat.use_sdk(id, Use::Fresh);
+        let use_result = cat.use_toolchain(id, Use::Fresh);
         match decide_default(&s, id, use_result.is_ok()) {
-            DefaultVerdict::NotInstalled => return Err(Error::new(Code::SdkMissing, format!("SDK {id} is not installed")).with("sdk", id)),
-            DefaultVerdict::RefuseCatalog => return Err(use_result.expect_err("the catalog refused the SDK")),
+            DefaultVerdict::NotInstalled => return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed")).with("toolchain", id)),
+            DefaultVerdict::RefuseCatalog => return Err(use_result.expect_err("the catalog refused the toolchain")),
             DefaultVerdict::Proceed => {}
         }
         let step = self.progress.begin("check");
         self.verify_installed(id)?;
-        step.done(format!("SDK {id} is whole"));
+        step.done(format!("toolchain {id} is whole"));
         rack_project::ensure_private_dir(&self.dirs.config)?;
-        let data = rack_schema::canonical(&Config { default_sdk: Some(id.into()) }.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the configuration"))?;
+        let data = rack_schema::canonical(&Config { default_toolchain: Some(id.into()) }.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the configuration"))?;
         rack_project::write_file_atomic(&self.dirs.config_file(), &data, 0o600)?;
         Ok(DefaultResult { id: id.into() })
     }
 
-    /// Removes an installed SDK that is not the default and that no operation uses. Removing an
-    /// SDK that is not installed does nothing. It never touches a project.
+    /// Removes an installed toolchain that is not the default and that no operation uses. Removing an
+    /// toolchain that is not installed does nothing. It never touches a project.
     pub fn remove(&self, cancel: &Cancel, id: &str) -> Result<RemoveResult> {
-        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not an SDK id")))?;
+        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))?;
         let _lock = self.lock_store(cancel)?;
         let s = self.store()?;
         match decide_remove(&s, id) {
             RemoveVerdict::Absent => {
                 // A folder with no record was never installed state.
-                remove_tree(&self.dirs.sdk(id))?;
+                remove_tree(&self.dirs.toolchain(id))?;
                 return Ok(RemoveResult { id: id.into(), removed: false });
             }
-            RemoveVerdict::RefuseDefault => return Err(Error::new(Code::InvalidArgument, format!("SDK {id} is the default: make another SDK the default first")).with("sdk", id)),
-            RemoveVerdict::RefuseInUse => return Err(Error::new(Code::Locked, format!("SDK {id} is in use by another rack operation")).with("sdk", id)),
+            RemoveVerdict::RefuseDefault => return Err(Error::new(Code::InvalidArgument, format!("toolchain {id} is the default: make another toolchain the default first")).with("toolchain", id)),
+            RemoveVerdict::RefuseInUse => return Err(Error::new(Code::Locked, format!("toolchain {id} is in use by another rack operation")).with("toolchain", id)),
             RemoveVerdict::Proceed => {}
         }
-        // Hold the SDK's use lock while removing it, so that no operation starts using it
+        // Hold the toolchain's use lock while removing it, so that no operation starts using it
         // meanwhile.
         let _using = rack_project::acquire(&self.dirs.use_lock(id), Some(Duration::ZERO))
-            .map_err(|_| Error::new(Code::Locked, format!("SDK {id} is in use by another rack operation")).with("sdk", id))?;
-        // The record goes first: from then on the SDK is not installed, and a removal
+            .map_err(|_| Error::new(Code::Locked, format!("toolchain {id} is in use by another rack operation")).with("toolchain", id))?;
+        // The record goes first: from then on the toolchain is not installed, and a removal
         // interrupted later leaves only a folder that is cleaned up.
         fs::remove_file(self.dirs.record(id)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", self.dirs.record(id).display())))?;
         rack_project::sync_dir(&self.dirs.installs())?;
-        let trash = self.dirs.sdks().join(format!("{TEMP_PREFIX}removed-{id}"));
-        match fs::rename(self.dirs.sdk(id), &trash) {
+        let trash = self.dirs.toolchains().join(format!("{TEMP_PREFIX}removed-{id}"));
+        match fs::rename(self.dirs.toolchain(id), &trash) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot remove SDK {id}"))),
+            Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot remove toolchain {id}"))),
         }
         remove_tree(&trash)?;
         Ok(RemoveResult { id: id.into(), removed: true })
     }
 
-    /// Lists the installed SDKs, by version, with their status in the catalog, which SDK is the
-    /// default, and their archives' digests; online, it lists the catalog's SDKs too.
+    /// Lists the installed toolchains, by version, with their status in the catalog, which toolchain is the
+    /// default, and their archives' digests; online, it lists the catalog's toolchains too.
     pub fn list(&self, cancel: &Cancel, offline: bool) -> Result<ListResult> {
         let cat = self.catalog(cancel, offline)?;
         let records = self.records()?;
-        let def = self.default_sdk()?;
-        let status = |id: &str| cat.parsed.sdks.iter().rev().find(|r| r.id == id).map(|r| r.status.as_str().to_string());
+        let def = self.default_toolchain()?;
+        let status = |id: &str| cat.parsed.toolchains.iter().rev().find(|r| r.id == id).map(|r| r.status.as_str().to_string());
         let installed = records
             .iter()
-            .map(|r| ListedSdk {
+            .map(|r| ListedToolchain {
                 id: r.id.clone(),
                 target: r.target.clone(),
                 status: status(&r.id).unwrap_or_else(|| "unlisted".into()),
@@ -567,14 +567,14 @@ impl Manager {
             })
             .collect();
         let available = (!offline).then(|| {
-            let mut a: Vec<AvailableSdk> = cat.parsed.sdks.iter().map(|r| AvailableSdk { id: r.id.clone(), status: r.status.as_str().to_string() }).collect();
+            let mut a: Vec<AvailableToolchain> = cat.parsed.toolchains.iter().map(|r| AvailableToolchain { id: r.id.clone(), status: r.status.as_str().to_string() }).collect();
             a.sort_by(|x, y| version_cmp(&x.id, &y.id));
             a
         });
         Ok(ListResult { installed, available, catalog_sequence: cat.parsed.sequence })
     }
 
-    /// The digests of the archives the installed SDKs came from, which rack cache prune keeps.
+    /// The digests of the archives the installed toolchains came from, which rack cache prune keeps.
     pub fn installed_archives(&self) -> Result<Vec<String>> {
         Ok(self.records()?.into_iter().map(|r| r.archive_sha256).collect())
     }
@@ -584,11 +584,11 @@ impl Manager {
     }
 }
 
-/// The digest of an installed SDK's bundled upstream inputs, the lock's upstreamInputsSha256
+/// The digest of an installed toolchain's bundled upstream inputs, the lock's upstreamInputsSha256
 /// (section 7.5): the SHA-256 of the lines of its files.sha256 that list its Bazel registry and
 /// its archive folder, in byte order.
-pub fn upstream_inputs_sha256(dir: &Path, manifest: &SdkManifest) -> Result<String> {
-    let data = fs::read(dir.join(rack_schema::SDK_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the SDK has no readable files.sha256"))?;
+pub fn upstream_inputs_sha256(dir: &Path, manifest: &ToolchainManifest) -> Result<String> {
+    let data = fs::read(dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain has no readable files.sha256"))?;
     let inv = parse_inventory(&data)?;
     let mut lines: Vec<String> = Vec::new();
     for (path, digest) in &inv {
@@ -599,7 +599,7 @@ pub fn upstream_inputs_sha256(dir: &Path, manifest: &SdkManifest) -> Result<Stri
         }
     }
     if lines.is_empty() {
-        return Err(integrity("the SDK's files.sha256 lists no upstream input"));
+        return Err(integrity("the toolchain's files.sha256 lists no upstream input"));
     }
     lines.sort();
     Ok(rack_project::sha256(lines.concat().as_bytes()))

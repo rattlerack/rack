@@ -4,7 +4,7 @@
 //! each other; a defect is fixed in the model first.
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Lock, SdkManifest};
+use rack_schema::{Lock, ToolchainManifest};
 
 use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, generate_build, generate_module};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, manifest_sha256, sha256};
@@ -24,12 +24,12 @@ pub struct MemberFacts {
 }
 
 /// What decides whether a lock is fresh: whether it exists, whether it was written for these
-/// members and their SDK, and the facts of each. A project in no workspace is its one member.
+/// members and their toolchain, and the facts of each. A project in no workspace is its one member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LockFacts {
     pub lock_present: bool,
     pub members_match: bool,
-    pub sdk_matches: bool,
+    pub toolchain_matches: bool,
     pub members: Vec<MemberFacts>,
 }
 
@@ -41,14 +41,14 @@ pub enum LockVerdict {
     Missing,
     MembersChanged,
     ManifestChanged(String),
-    SdkChanged,
+    ToolchainChanged,
     GeneratedModified(String),
     GeneratedOutdated(String),
     GeneratedMismatch(String),
 }
 
 /// The model's decideFresh: a lock is fresh only if it exists, was written for these members,
-/// their manifests and their SDK, and each generated file is what its manifest generates, with
+/// their manifests and their toolchain, and each generated file is what its manifest generates, with
 /// the digests the lock records. A hand edit is told apart from a file that is only out of date.
 pub fn decide_fresh(f: &LockFacts) -> LockVerdict {
     let first = |is: fn(&MemberFacts) -> bool| f.members.iter().find(|m| is(m)).map(|m| m.folder.clone());
@@ -58,8 +58,8 @@ pub fn decide_fresh(f: &LockFacts) -> LockVerdict {
         LockVerdict::MembersChanged
     } else if let Some(folder) = first(|m| !m.manifest_matches) {
         LockVerdict::ManifestChanged(folder)
-    } else if !f.sdk_matches {
-        LockVerdict::SdkChanged
+    } else if !f.toolchain_matches {
+        LockVerdict::ToolchainChanged
     } else if let Some(folder) = first(|m| m.module == GeneratedState::Modified || m.build == GeneratedState::Modified) {
         LockVerdict::GeneratedModified(folder)
     } else if let Some(folder) = first(|m| m.module != GeneratedState::Current || m.build != GeneratedState::Current) {
@@ -130,13 +130,13 @@ pub fn modified_files(all: &[Generated]) -> Vec<(String, &[u8])> {
 impl Project {
     /// Reads each member's generated files and generates their expected bytes, in the members'
     /// order.
-    pub fn read_generated(&self, w: &Workspace, sdk: &SdkManifest) -> Result<Vec<Generated>> {
+    pub fn read_generated(&self, w: &Workspace, toolchain: &ToolchainManifest) -> Result<Vec<Generated>> {
         w.members
             .iter()
             .map(|m| {
                 Ok(Generated {
                     folder: m.folder.clone(),
-                    want_module: generate_module(&m.manifest, sdk)?,
+                    want_module: generate_module(&m.manifest, toolchain)?,
                     want_build: generate_build(&m.manifest)?,
                     module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
                     build: self.read_file(&member_path(&m.folder, BUILD_FILE))?,
@@ -146,15 +146,15 @@ impl Project {
     }
 
     /// Decides whether a frozen operation may use the lock `l` (`None` when there is none) for
-    /// these members with the SDK whose sdk.json is `sdk`, and fails with STALE_LOCK, saying what
+    /// these members with the toolchain whose toolchain.json is `toolchain`, and fails with STALE_LOCK, saying what
     /// to do, when it may not. rack never re-locks silently (F09).
-    pub fn check_fresh(&self, w: &Workspace, l: Option<&Lock>, sdk: &SdkManifest) -> Result<()> {
-        let generated = self.read_generated(w, sdk)?;
-        let mut f = LockFacts { lock_present: l.is_some(), members_match: false, sdk_matches: false, members: vec![] };
+    pub fn check_fresh(&self, w: &Workspace, l: Option<&Lock>, toolchain: &ToolchainManifest) -> Result<()> {
+        let generated = self.read_generated(w, toolchain)?;
+        let mut f = LockFacts { lock_present: l.is_some(), members_match: false, toolchain_matches: false, members: vec![] };
         if let Some(l) = l {
             let same = |m: &crate::Member| l.members.iter().any(|k| k.folder == m.folder && k.name == m.manifest.name);
             f.members_match = l.members.len() == w.members.len() && w.members.iter().all(same);
-            f.sdk_matches = l.sdk_id == w.sdk();
+            f.toolchain_matches = l.toolchain_id == w.toolchain();
         }
         for (m, g) in w.members.iter().zip(&generated) {
             let (module, build) = g.states();
@@ -178,11 +178,11 @@ impl Project {
                 format!("{LOCK_FILE} was not written for this project alone, by the name {MANIFEST_FILE} gives it: run `rack lock`")
             })),
             LockVerdict::ManifestChanged(folder) => Err(stale(format!("{} changed since {LOCK_FILE} was written: run `rack lock`", file(&folder, MANIFEST_FILE)))),
-            LockVerdict::SdkChanged => Err(stale(format!(
-                "{LOCK_FILE} was written for SDK {}, but {} selects SDK {}: run `rack lock`",
-                l.map(|l| l.sdk_id.as_str()).unwrap_or_default(),
+            LockVerdict::ToolchainChanged => Err(stale(format!(
+                "{LOCK_FILE} was written for toolchain {}, but {} selects toolchain {}: run `rack lock`",
+                l.map(|l| l.toolchain_id.as_str()).unwrap_or_default(),
                 file(&w.members[0].folder, MANIFEST_FILE),
-                w.sdk()
+                w.toolchain()
             ))),
             LockVerdict::GeneratedModified(_) => {
                 let names: Vec<String> = modified_files(&generated).into_iter().map(|(name, _)| name).collect();

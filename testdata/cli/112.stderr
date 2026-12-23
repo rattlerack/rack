@@ -1,2 +1,2 @@
 error: setup takes no argument, got 1
-hint: usage: rack setup [--sdk ID|none] [--no-modify-path]
+hint: usage: rack setup [--toolchain ID|none] [--no-modify-path]

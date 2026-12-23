@@ -35,7 +35,7 @@ pub enum Event {
     Done { step: &'static str, result: String },
     /// A step ended with the failure the command reports.
     Failed { step: &'static str },
-    /// What the command is about, once it is known: the members it builds and their SDK.
+    /// What the command is about, once it is known: the members it builds and their toolchain.
     About(Vec<String>),
     /// The command waits for something outside it, such as another rack.
     Waiting { what: String },
@@ -281,13 +281,13 @@ mod tests {
     fn reading_counts_the_bytes_read() {
         let events = heard(|p| {
             let _step = p.begin("download");
-            let mut r = p.reading(&b"abcdef"[..], 6, "SDK 0.1.0");
+            let mut r = p.reading(&b"abcdef"[..], 6, "toolchain 0.1.0");
             let mut buf = [0; 4];
             assert_eq!(r.read(&mut buf).unwrap(), 4);
             assert_eq!(r.read(&mut buf).unwrap(), 2);
             assert_eq!(r.read(&mut buf).unwrap(), 0);
         });
-        let count = |done| Event::Working { step: "download", count: Some(Count { done, total: 6, unit: Unit::Bytes }), what: "SDK 0.1.0".into() };
+        let count = |done| Event::Working { step: "download", count: Some(Count { done, total: 6, unit: Unit::Bytes }), what: "toolchain 0.1.0".into() };
         assert_eq!(events[1..3], [count(4), count(6)]);
         assert_eq!(events[3], Event::Failed { step: "download" }, "the end of the bytes reports nothing more");
     }

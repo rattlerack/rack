@@ -1,2 +1,2 @@
 error: unknown flag "--force"
-hint: usage: rack sdk install ID
+hint: usage: rack toolchain install ID

@@ -22,7 +22,7 @@ fn made(home: &Home) -> PathBuf {
 
 fn put(home: &Home, key: &str) -> Part {
     let p = part(home, key);
-    p.put(&made(home), &BTreeMap::from([("lib/link".to_string(), "/sdk/lib/x".to_string())])).unwrap();
+    p.put(&made(home), &BTreeMap::from([("lib/link".to_string(), "/toolchain/lib/x".to_string())])).unwrap();
     p
 }
 
@@ -47,7 +47,7 @@ fn a_part_is_used_as_it_was_put() {
     let p = put(&home, "k");
     assert_eq!(decide_part(p.look()), PartAction::Use);
     assert_eq!(fs::read_to_string(p.files().join("lib/std")).unwrap(), "contracts");
-    assert_eq!(p.links().unwrap(), BTreeMap::from([("lib/link".to_string(), "/sdk/lib/x".to_string())]));
+    assert_eq!(p.links().unwrap(), BTreeMap::from([("lib/link".to_string(), "/toolchain/lib/x".to_string())]));
     assert_eq!(decide_part(part(&home, "other").look()), PartAction::Remake(Reason::Outdated));
 }
 
@@ -66,7 +66,7 @@ fn a_damaged_part_is_never_used() {
         }),
         ("a link in place of a file", |p| {
             fs::remove_file(p.files().join("tool")).unwrap();
-            std::os::unix::fs::symlink("/sdk/tool", p.files().join("tool")).unwrap();
+            std::os::unix::fs::symlink("/toolchain/tool", p.files().join("tool")).unwrap();
         }),
         ("all files gone", |p| fs::remove_dir_all(p.files()).unwrap()),
     ];

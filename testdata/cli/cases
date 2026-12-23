@@ -3,7 +3,7 @@
 --json --help
 init --help
 doctor --help
-sdk --help
+toolchain --help
 add --help
 remove --help
 update --help
@@ -30,16 +30,16 @@ registry update --help
 --json --version doctor
 frobnicate
 --json frobnicate
-sdk
-sdk install
-sdk install 0.1.0 0.2.0
-sdk upgrade 0.1.0
-sdk install --force 0.1.0
+toolchain
+toolchain install
+toolchain install 0.1.0 0.2.0
+toolchain upgrade 0.1.0
+toolchain install --force 0.1.0
 doctor now
---offline sdk install 0.1.0
-sdk remove 0.1.0 --offline
---json --offline sdk default 0.1.0
---json sdk
+--offline toolchain install 0.1.0
+toolchain remove 0.1.0 --offline
+--json --offline toolchain default 0.1.0
+--json toolchain
 add
 add a@1.0.0 b@1.0.0 --force
 remove
@@ -60,8 +60,8 @@ cache
 cache clean
 --offline cache prune
 cache prune extra
-sdk use
---offline sdk use 0.1.0
+toolchain use
+--offline toolchain use 0.1.0
 can
 can publish --out x
 can prepare
@@ -101,17 +101,17 @@ registry build --repo r --index i --name hexbite --version 1.0.0 --source c --ou
 --json registry publish --repo r
 registry snapshot --repo r --sequence 1
 registry change --repo r --index i
-registry add-sdk --record x
+registry add-toolchain --record x
 registry validate --index i
 registry yank --repo r --name hexbite --version 1.0.0 --reason x
-registry yank-sdk --repo r --id 0.1.0
-registry revoke-sdk --id 0.1.0 --reason x
-registry unyank-sdk --repo r --reason x
+registry yank-toolchain --repo r --id 0.1.0
+registry revoke-toolchain --id 0.1.0 --reason x
+registry unyank-toolchain --repo r --reason x
 setup --help
 self --help
 setup now
-setup --sdk
-setup --sdk latest
+setup --toolchain
+setup --toolchain latest
 --offline setup
 --json setup --force
 self
@@ -129,7 +129,7 @@ run --all
 lock --member a
 test one
 --json init --help
---json sdk --help
+--json toolchain --help
 -q -v build
 -q --progress plain build
 --json --progress live build

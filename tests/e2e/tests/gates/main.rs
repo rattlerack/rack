@@ -6,7 +6,7 @@
 //!
 //! - `embeds_the_fixture_root` runs anywhere, with `RACK_E2E_RACK`;
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
-//! - the others build with the real SDK on a supported host, and are skipped elsewhere.
+//! - the others build with the real toolchain on a supported host, and are skipped elsewhere.
 
 mod consumer;
 mod failures;
@@ -32,7 +32,7 @@ fn main() {
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
-        ("t01_sdk_at_two_places", t01::t01_sdk_at_two_places),
+        ("t01_toolchain_at_two_places", t01::t01_toolchain_at_two_places),
         ("t03_to_t06_projects", projects::t03_to_t06_projects),
         ("a_workspace_builds_from_one_lock", workspace::a_workspace_builds_from_one_lock),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),

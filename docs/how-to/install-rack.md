@@ -1,10 +1,10 @@
 ---
-title: Install rack and the Rattle SDK
+title: Install rack and the Rattle toolchain
 description: What rack, the package manager for the Rattle language, needs of your computer, and what it installs.
 order: 1
 ---
 
-rack is the package manager and build tool for the Rattle language. It installs the Rattle SDK for you.
+rack is the package manager and build tool for the Rattle language. It installs the Rattle toolchain for you.
 
 ## What you need
 
@@ -22,8 +22,9 @@ rack is the package manager and build tool for the Rattle language. It installs 
 
 ## What is installed
 
-rack is one program. The Rattle SDK is the compiler, the AnTT proof checker, the standard library
-and Bazel, all prebuilt, so nothing is compiled on your computer. The SDK is a download of about 0.9 GB and takes about
+rack is one program. The Rattle toolchain is the Rattle compiler, the AnTT proof checker, the standard library with
+its proof results, and Bazel with its rules and modules, with their licences and a proof report. It is
+all prebuilt, so nothing is compiled on your computer. The toolchain is a download of about 0.9 GB and takes about
 4.4 GiB of disk. rack checks everything it downloads before it uses it.
 
 Both go in your home folder, for you alone. [Files](../reference/cli.md#files) says where.
@@ -31,10 +32,10 @@ Both go in your home folder, for you alone. [Files](../reference/cli.md#files) s
 ## Update and remove
 
 rack looks for a newer release about once a day and tells you of it. It installs one only when you say so: with
-`sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. Your SDKs and projects
+`sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. Your toolchains and projects
 stay as they are.
 
-To remove rack, run `rack self uninstall`, which removes its SDKs, cache and settings from your home folder. If apt installed rack, run
+To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run
 `sudo apt remove rack` after it. Your projects stay.
 
 The [command reference](../reference/cli.md#commands) has the other commands, under `self`.

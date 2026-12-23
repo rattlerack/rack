@@ -1,9 +1,9 @@
-//! Section 11's measurements N03, N04 and N05 with the real SDK, each held to its budget:
+//! Section 11's measurements N03, N04 and N05 with the real toolchain, each held to its budget:
 //!
 //! - N03: rack --version and --help start in at most 250 ms, and a search of a warm cached catalog
 //!   of 100 cans and 500 releases takes at most 500 ms, online (the catalog refreshed from the
 //!   local origin) and offline;
-//! - N04: installing the SDK from an archive already verified in the local cache, with its smoke
+//! - N04: installing the toolchain from an archive already verified in the local cache, with its smoke
 //!   check, takes at most 5 minutes;
 //! - N05: locking a program whose graph is 50 cans, with their metadata and archives prepared,
 //!   takes at most 60 seconds, and gives the same lock every time.
@@ -42,14 +42,14 @@ impl Measures {
 }
 
 pub fn measures() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
     let cans_500 = publish(Some(&origin), &scale_libraries(&manifest.id), issued).unwrap();
     assert_eq!(cans_500.len(), 500, "the catalog's releases");
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], cans: cans_500 });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: cans_500 });
     let site = Site::new("e2e-measures", &origin);
     let a = site.place("a");
     let mut m = Measures::default();
@@ -74,18 +74,18 @@ pub fn measures() -> Outcome {
     // N04.
     let install = || {
         let started = Instant::now();
-        let r = a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
+        let r = a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
         let took = started.elapsed();
-        assert_eq!(r["installed"], true, "sdk install: {r}");
+        assert_eq!(r["installed"], true, "toolchain install: {r}");
         took
     };
     let first = install();
-    m.record("N04 first sdk install, with the download", &[first]);
-    m.take("N04 sdk install from the verified local cache", Duration::from_secs(5 * 60), || {
-        a.rack(&rack, 0, &["sdk", "remove", &manifest.id]);
+    m.record("N04 first toolchain install, with the download", &[first]);
+    m.take("N04 toolchain install from the verified local cache", Duration::from_secs(5 * 60), || {
+        a.rack(&rack, 0, &["toolchain", "remove", &manifest.id]);
         install()
     });
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
 
     // N05.
     let work = a.work();

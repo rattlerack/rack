@@ -1,4 +1,4 @@
-//! The T01 gate on the real SDK.
+//! The T01 gate on the real toolchain.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,7 +8,7 @@ use rack_bazel::{BUILD_LIMITS, Limits, Sandbox, Workspace, build, test};
 use rack_e2e::*;
 use rack_failure::Code;
 use rack_registrytest::{Catalog, Outcome, REGISTRY_HOST, root};
-use rack_sdk::{Dirs, Host, Manager};
+use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::{Cancel, archive_policy, catalog_policy};
 
 fn limits() -> Limits {
@@ -19,18 +19,18 @@ fn targets(t: &[&str]) -> Vec<String> {
     t.iter().map(|s| s.to_string()).collect()
 }
 
-/// The library and program of tests/sdk, copied to a folder of their own.
+/// The library and program of tests/toolchain, copied to a folder of their own.
 fn crates(site: &Site, name: &str) -> PathBuf {
     let to = site.path().join(name);
-    copy_into(&[repository().join("tests/sdk/w02_crates")], &to);
+    copy_into(&[repository().join("tests/toolchain/w02_crates")], &to);
     to.join("w02_crates")
 }
 
-/// The CLI installs the verified SDK at two places, with no bootstrap, Rust, Cargo or network
+/// The CLI installs the verified toolchain at two places, with no bootstrap, Rust, Cargo or network
 /// but the local origin; from each, a library and a program are built and proof-checked, the
 /// library's tests run, and a false proof fails as a proof failure.
-pub fn t01_sdk_at_two_places() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+pub fn t01_toolchain_at_two_places() -> Outcome {
+    let (rack, archive) = real_toolchain()?;
     for tool in ["cargo", "rustc", "rustup"] {
         for dir in ["/usr/bin", "/bin"] {
             assert!(!Path::new(dir).join(tool).exists(), "{tool} is in {dir}: T01's rack runs without Rust or Cargo");
@@ -40,21 +40,21 @@ pub fn t01_sdk_at_two_places() -> Outcome {
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let record = publish_sdk(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record.clone()], cans: vec![] });
+    let record = publish_toolchain(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![record.clone()], cans: vec![] });
 
     let site = Site::new("e2e-t01", &origin);
     let places = [site.place("first"), site.place("second/deeper/elsewhere")];
     for (i, p) in places.iter().enumerate() {
         let started = Instant::now();
         println!("place {}: {}", i + 1, p.home.display());
-        let installed = p.rack(&rack, 0, &["sdk", "install", &manifest.id]);
+        let installed = p.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
         assert!(installed["installed"] == true && installed["sha256"] == record.archive.sha256.as_str(), "install: {installed}");
-        p.rack(&rack, 0, &["sdk", "default", &manifest.id]);
-        let list = p.rack(&rack, 0, &["--offline", "sdk", "list"]);
+        p.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
+        let list = p.rack(&rack, 0, &["--offline", "toolchain", "list"]);
         let first = &list["installed"][0];
         assert!(first["id"] == manifest.id.as_str() && first["default"] == true && first["status"] == "active", "list: {list}");
-        assert_eq!(p.rack(&rack, 2, &["sdk", "remove", &manifest.id])["code"], "INVALID_ARGUMENT", "the default SDK was removed");
+        assert_eq!(p.rack(&rack, 2, &["toolchain", "remove", &manifest.id])["code"], "INVALID_ARGUMENT", "the default toolchain was removed");
 
         let manager = Manager {
             dirs: Dirs::from_env(|k| p.getenv(k)).unwrap(),
@@ -63,15 +63,15 @@ pub fn t01_sdk_at_two_places() -> Outcome {
             catalog_policy: catalog_policy(&[REGISTRY_HOST]),
             archive_policy: archive_policy(&[REGISTRY_HOST]),
             now: None,
-            lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
+            lock_wait: rack_toolchain::DEFAULT_LOCK_WAIT,
             told_old: Default::default(),
             progress: Default::default(),
         };
-        let sdk = manager.use_sdk(&manifest.id).unwrap_or_else(|e| panic!("use: {e}"));
-        assert!(sdk.dir.starts_with(&p.home), "the SDK is at {}, not under {}", sdk.dir.display(), p.home.display());
+        let toolchain = manager.use_toolchain(&manifest.id).unwrap_or_else(|e| panic!("use: {e}"));
+        assert!(toolchain.dir.starts_with(&p.home), "the toolchain is at {}, not under {}", toolchain.dir.display(), p.home.display());
         let mut w = Workspace {
-            sdk: sdk.dir.clone(),
-            manifest: sdk.manifest.clone(),
+            toolchain: toolchain.dir.clone(),
+            manifest: toolchain.manifest.clone(),
             input: crates(&site, &format!("crates-{i}")),
             cas: None,
             registries: vec![],
@@ -95,7 +95,7 @@ pub fn t01_sdk_at_two_places() -> Outcome {
             let (_, ended) = test(&Cancel::new(), &sandbox, &w, &targets(&["//bounds:bounds_test"]), &out("false-proof"));
             assert_eq!(ended.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "a false proof from place {}: {ended:?}", i + 1);
         }
-        sdk.release().unwrap();
+        toolchain.release().unwrap();
         println!("place {}: installed, built, checked, ran and tested in {:.0?}", i + 1, started.elapsed());
     }
 

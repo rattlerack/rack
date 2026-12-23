@@ -5,7 +5,7 @@ order: 2
 ---
 
 This guide is for writing Rattle with rack once you have made a project: checking an edit, reading what failed,
-finding a bug, building, measuring and releasing. It assumes [rack and its SDK](install-rack.md). Run every command in the project's folder.
+finding a bug, building, measuring and releasing. It assumes [rack and its toolchain](install-rack.md). Run every command in the project's folder.
 
 In short: edit and `rack check` until nothing is open, `rack test` when the code does something new, and
 `rack build` or `rack verify` before you rely on it.
@@ -17,7 +17,7 @@ rack check
 ```
 
 `rack check` finds errors in the code, its contracts and its proofs, its tests' included, and does again only what
-your edit changed, so it answers in seconds. The first check with an SDK prepares it, and so does the first with a
+your edit changed, so it answers in seconds. The first check with a toolchain prepares it, and so does the first with a
 new `rack.lock`: those take a minute or so.
 
 Say that a library `ranges`, made by `rack init ranges --kind lib`, gets this function in `src/lib.rt`:
@@ -98,7 +98,7 @@ time .rack/out/NAME
 ## Take proof results to another machine
 
 A build keeps what it proved, and your other projects on this machine take it by themselves. To take it to
-another machine that has the same SDK installed:
+another machine that has the same toolchain installed:
 
 ```sh
 rack proofs export --out results.tar.gz          # in the project, after rack build; prints the SHA-256

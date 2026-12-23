@@ -25,8 +25,8 @@ pub struct Limits {
     pub file_bytes: u64,
 }
 
-/// The limits of an SDK archive: section 11 (N02) allows 8 GiB installed.
-pub const SDK_LIMITS: Limits = Limits { files: 200_000, bytes: 8 << 30, file_bytes: 2 << 30 };
+/// The limits of a toolchain archive: section 11 (N02) allows 8 GiB installed.
+pub const TOOLCHAIN_LIMITS: Limits = Limits { files: 200_000, bytes: 8 << 30, file_bytes: 2 << 30 };
 
 /// The limits of a source can archive.
 pub const CAN_LIMITS: Limits = Limits { files: 10_000, bytes: 256 << 20, file_bytes: 64 << 20 };

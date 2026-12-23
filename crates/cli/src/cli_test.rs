@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rack_failure::{Code, Error};
-use rack_registrytest::{Catalog, Home, ORIGIN, Origin, SyntheticSdk, record, root};
+use rack_registrytest::{Catalog, Home, ORIGIN, Origin, SyntheticToolchain, record, root};
 use rack_schema::{ReviewPolicy, Status, Time};
-use rack_sdk::{Dirs, Host, Manager};
+use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
 
 use crate::*;
@@ -47,8 +47,8 @@ fn refused_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
 #[derive(Default)]
 struct Rack {
     releases: Option<ReleaseSource>,
-    /// The SDK it ships with, by id and archive digest; `None` for the one this build names.
-    sdk: Option<(String, String)>,
+    /// The toolchain it ships with, by id and archive digest; `None` for the one this build names.
+    toolchain: Option<(String, String)>,
     env: std::collections::BTreeMap<&'static str, OsString>,
     /// Whether stderr is a terminal, and no other stream.
     terminal: bool,
@@ -80,7 +80,7 @@ fn invoke_as(rack: &Rack, environment: Environment, cwd: &Path, args: &[&str]) -
         cwd: Ok(cwd.to_path_buf()),
         program: Ok(rack.program.clone()),
         releases: rack.releases.clone(),
-        sdk: rack.sdk.as_ref().map_or(SDK, |(id, sha256)| ShippedSdk { id, sha256 }),
+        toolchain: rack.toolchain.as_ref().map_or(TOOLCHAIN, |(id, sha256)| ShippedToolchain { id, sha256 }),
         attached: Attached { stderr: rack.terminal, ..Attached::default() },
         background: &background,
     };
@@ -120,7 +120,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
+        "init", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -144,18 +144,18 @@ fn test_invalid_invocation_exits_two() {
         &["--bogus"],
         &["--version", "--help"],
         &["frobnicate"],
-        &["sdk"],
-        &["sdk", "install"],
-        &["sdk", "install", "0.1.0", "0.2.0"],
-        &["sdk", "upgrade", "0.1.0"],
+        &["toolchain"],
+        &["toolchain", "install"],
+        &["toolchain", "install", "0.1.0", "0.2.0"],
+        &["toolchain", "upgrade", "0.1.0"],
         &["doctor", "now"],
-        &["--offline", "sdk", "install", "0.1.0"],
-        &["sdk", "remove", "0.1.0", "--offline"],
+        &["--offline", "toolchain", "install", "0.1.0"],
+        &["toolchain", "remove", "0.1.0", "--offline"],
     ] {
         let ran = invoke(args);
         assert!(ran.code == 2 && ran.stdout.is_empty() && ran.stderr.starts_with("error: ") && ran.stderr.contains("\nhint: "), "{args:?}: {} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
     }
-    let ran = invoke(&["--json", "--offline", "sdk", "default", "0.1.0"]);
+    let ran = invoke(&["--json", "--offline", "toolchain", "default", "0.1.0"]);
     assert!(ran.code == 2 && ran.answer().starts_with("{\"type\":\"result\",\"ok\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\""), "{:?}", ran.stdout);
 }
 
@@ -164,9 +164,9 @@ fn test_help_lists_commands() {
     for (args, want) in [
         ("--help", "can prepare "),
         ("--help", "--no-input"),
-        ("registry --help", "registry add-sdk"),
-        ("registry build --help", "rack registry build --repo DIR --index INDEX --name NAME --version V --source CLONE --sdk ID --out DIR"),
-        ("sdk --help", "sdk remove   remove"),
+        ("registry --help", "registry add-toolchain"),
+        ("registry build --help", "rack registry build --repo DIR --index INDEX --name NAME --version V --source CLONE --toolchain ID --out DIR"),
+        ("toolchain --help", "toolchain remove   remove"),
         ("doctor --help", "delegated"),
         ("lock --help", "--regenerate"),
         ("cache --help", "prune"),
@@ -203,11 +203,11 @@ fn test_no_trust_root_fails_closed() {
         cwd: Ok(home.path().to_path_buf()),
         program: Err("not run".into()),
         releases: None,
-        sdk: SDK,
+        toolchain: TOOLCHAIN,
         attached: Attached::default(),
         background: &|_| Ok(()),
     };
-    let code = run(&ctx, &["--json".into(), "sdk".into(), "install".into(), "0.1.0".into()]);
+    let code = run(&ctx, &["--json".into(), "toolchain".into(), "install".into(), "0.1.0".into()]);
     let out = String::from_utf8(stdout.lock().unwrap().clone()).unwrap();
     assert!(code == 4 && out.contains("\"code\":\"SIGNATURE\"") && out.contains("trust root"), "{code} {out}");
 }
@@ -245,16 +245,16 @@ impl Fixture {
         Fixture { origin: Origin::new(), home: Home::new(name), review: rack_schema::ReviewPolicy::Required }
     }
 
-    /// Serves a catalog of the synthetic SDKs given, with their states.
-    fn serve(&self, sdks: &[(&str, Status)]) -> Catalog {
+    /// Serves a catalog of the synthetic toolchains given, with their states.
+    fn serve(&self, toolchains: &[(&str, Status)]) -> Catalog {
         let issued = Time::now().add(-60);
-        let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], cans: vec![] };
-        for (id, status) in sdks {
-            let syn = SyntheticSdk::new(id);
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![] };
+        for (id, status) in toolchains {
+            let syn = SyntheticToolchain::new(id);
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, *status, issued);
             self.origin.put(&r.archive.url, archive);
-            cat.sdks.push(r);
+            cat.toolchains.push(r);
         }
         self.origin.put(&format!("{ORIGIN}/catalog/latest.json"), cat.envelope());
         cat
@@ -293,20 +293,20 @@ impl Fixture {
 }
 
 #[test]
-fn test_sdk_commands_json_and_exit_statuses() {
-    let f = Fixture::new("cli-sdk");
+fn test_toolchain_commands_json_and_exit_statuses() {
+    let f = Fixture::new("cli-toolchain");
     f.serve(&[("0.1.0", Status::Active), ("0.2.0", Status::Yanked), ("0.3.0", Status::Revoked)]);
-    let out = f.cli(0, &["sdk", "install", "0.1.0"]);
+    let out = f.cli(0, &["toolchain", "install", "0.1.0"]);
     assert!(out.starts_with("{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.1.0\",\"sha256\":\"") && out.ends_with("\",\"installed\":true}}"), "install: {out}");
-    assert!(f.cli(5, &["sdk", "install", "0.2.0"]).contains("\"code\":\"YANKED\""));
-    assert!(f.cli(4, &["sdk", "install", "0.3.0"]).contains("\"code\":\"REVOKED\""));
-    assert!(f.cli(3, &["sdk", "install", "9.9.9"]).contains("\"code\":\"SDK_MISSING\""));
-    assert_eq!(f.cli(0, &["sdk", "default", "0.1.0"]), "{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.1.0\"}}");
-    let out = f.cli(2, &["sdk", "remove", "0.1.0"]);
-    assert!(out.contains("\"code\":\"INVALID_ARGUMENT\"") && out.contains("\"sdk\":\"0.1.0\""), "remove default: {out}");
-    let out = f.cli(0, &["--offline", "sdk", "list"]);
+    assert!(f.cli(5, &["toolchain", "install", "0.2.0"]).contains("\"code\":\"YANKED\""));
+    assert!(f.cli(4, &["toolchain", "install", "0.3.0"]).contains("\"code\":\"REVOKED\""));
+    assert!(f.cli(3, &["toolchain", "install", "9.9.9"]).contains("\"code\":\"TOOLCHAIN_MISSING\""));
+    assert_eq!(f.cli(0, &["toolchain", "default", "0.1.0"]), "{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.1.0\"}}");
+    let out = f.cli(2, &["toolchain", "remove", "0.1.0"]);
+    assert!(out.contains("\"code\":\"INVALID_ARGUMENT\"") && out.contains("\"toolchain\":\"0.1.0\""), "remove default: {out}");
+    let out = f.cli(0, &["--offline", "toolchain", "list"]);
     assert!(out.contains("\"default\":true") && !out.contains("available"), "offline list: {out}");
-    assert_eq!(f.cli(0, &["sdk", "remove", "0.4.0"]), "{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.4.0\",\"removed\":false}}");
+    assert_eq!(f.cli(0, &["toolchain", "remove", "0.4.0"]), "{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.4.0\",\"removed\":false}}");
     // The doctor's host checks fail here (no delegated cgroup), so it exits with 3 and names
     // each failed check.
     let out = f.cli(3, &["doctor"]);
@@ -320,17 +320,17 @@ fn test_init_command() {
     f.serve(&[("0.1.0", Status::Active), ("0.2.0", Status::Active)]);
     let cwd = f.home.path().join("work");
     std::fs::create_dir_all(&cwd).unwrap();
-    assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"SDK_MISSING\""), "no SDK");
-    f.cli(0, &["sdk", "install", "0.1.0"]);
-    f.cli(0, &["sdk", "install", "0.2.0"]);
-    assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"SDK_MISSING\""), "no default SDK");
-    f.cli(0, &["sdk", "default", "0.1.0"]);
+    assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"TOOLCHAIN_MISSING\""), "no toolchain");
+    f.cli(0, &["toolchain", "install", "0.1.0"]);
+    f.cli(0, &["toolchain", "install", "0.2.0"]);
+    assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"TOOLCHAIN_MISSING\""), "no default toolchain");
+    f.cli(0, &["toolchain", "default", "0.1.0"]);
     let out = f.cli_in(&cwd, 0, &["init", "demo", "--kind", "bin"]);
-    assert_eq!(out, format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"name\":\"demo\",\"sdk\":\"0.1.0\"}}}}", cwd.join("demo").display()));
-    let out = f.cli_in(&cwd, 0, &["init", "example", "--kind=lib", "--sdk", "0.2.0"]);
-    assert!(out.contains("\"sdk\":\"0.2.0\""), "init --sdk: {out}");
+    assert_eq!(out, format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"name\":\"demo\",\"toolchain\":\"0.1.0\"}}}}", cwd.join("demo").display()));
+    let out = f.cli_in(&cwd, 0, &["init", "example", "--kind=lib", "--toolchain", "0.2.0"]);
+    assert!(out.contains("\"toolchain\":\"0.2.0\""), "init --toolchain: {out}");
     let data = std::fs::read_to_string(cwd.join("example/rack.toml")).unwrap();
-    assert!(data.contains("kind = \"lib\"\n") && data.contains("sdk = \"0.2.0\"\n"), "rack.toml {data}");
+    assert!(data.contains("kind = \"lib\"\n") && data.contains("toolchain = \"0.2.0\"\n"), "rack.toml {data}");
     for (code, err, args) in [
         (2, "INVALID_ARGUMENT", &["init", "demo", "--kind", "bin"][..]),
         (2, "INVALID_ARGUMENT", &["init", "Demo", "--kind", "bin"]),
@@ -344,14 +344,14 @@ fn test_init_command() {
         (2, "INVALID_ARGUMENT", &["init", "a", "b", "--kind", "bin"]),
         (2, "INVALID_ARGUMENT", &["--offline", "init", "other", "--kind", "bin"]),
         (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "bin", "--", "x"]),
-        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "bin", "--sdk", "latest"]),
-        (3, "SDK_MISSING", &["init", "other", "--kind", "bin", "--sdk", "9.9.9"]),
+        (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "bin", "--toolchain", "latest"]),
+        (3, "TOOLCHAIN_MISSING", &["init", "other", "--kind", "bin", "--toolchain", "9.9.9"]),
     ] {
         let out = f.cli_in(&cwd, code, args);
         assert!(out.contains(&format!("\"code\":\"{err}\"")), "{args:?}: {out}");
     }
-    // A name the installed SDK takes, or rack does, is refused with whose it is.
-    for (name, why) in [("zlib", "is a Bazel module bundled in SDK 0.1.0"), ("json", "is a crate of the Rattle library in SDK 0.1.0"), ("arena", "is a crate of Rattle's library"), ("catalog", "rack and its registries")] {
+    // A name the installed toolchain takes, or rack does, is refused with whose it is.
+    for (name, why) in [("zlib", "is a Bazel module bundled in toolchain 0.1.0"), ("json", "is a crate of the Rattle library in toolchain 0.1.0"), ("arena", "is a crate of Rattle's library"), ("catalog", "rack and its registries")] {
         let out = f.cli_in(&cwd, 2, &["init", name, "--kind", "lib"]);
         assert!(out.contains(why) && !cwd.join(name).exists(), "{name}: {out}");
     }
@@ -388,8 +388,8 @@ fn test_project_commands_reject_invalid_invocations() {
         &["proofs", "remove"],
         &["proofs", "remove", "--imported", "--all"],
         &["--offline", "proofs", "remove", "--all"],
-        &["sdk", "use"],
-        &["--offline", "sdk", "use", "0.1.0"],
+        &["toolchain", "use"],
+        &["--offline", "toolchain", "use", "0.1.0"],
         &["can"],
         &["can", "publish", "--out", "x"],
         &["can", "prepare"],
@@ -440,7 +440,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 // The maintainer's commands take a registry from nothing to a published, yanked can, in the
-// order a real registry starts: the SDK is added and published in snapshot 1, installed from that
+// order a real registry starts: the toolchain is added and published in snapshot 1, installed from that
 // signed catalog, a library is reviewed, published and catalogued in snapshot 2, and yanked in
 // snapshot 3; a consumer then finds it with search and info, online and offline.
 #[test]
@@ -496,16 +496,16 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     let repo_s = repo.to_string_lossy().into_owned();
     f.cli(0, &["registry", "init", "--repo", &repo_s, "--registry-id", rack_registrytest::REGISTRY_ID, "--origin", ORIGIN, "--release-registry", rack_registrytest::RELEASES, "--public-key", &public, "--review", review.as_str()]);
 
-    // The SDK release, uploaded and added.
-    let syn = SyntheticSdk::new("0.1.0");
+    // The toolchain release, uploaded and added.
+    let syn = SyntheticToolchain::new("0.1.0");
     let archive = syn.archive();
     let rec = record(&syn.manifest, &archive, Status::Active, Time::now().add(-3600));
-    let record_file = f.home.path().join("sdk.json");
+    let record_file = f.home.path().join("toolchain.json");
     std::fs::write(&record_file, rack_schema::canonical(&rec.value()).unwrap()).unwrap();
     let record_s = record_file.to_string_lossy().into_owned();
-    assert!(f.cli(8, &["registry", "add-sdk", "--repo", &repo_s, "--record", &record_s]).contains("\"rule\":\"upload\""), "an SDK that is not uploaded");
+    assert!(f.cli(8, &["registry", "add-toolchain", "--repo", &repo_s, "--record", &record_s]).contains("\"rule\":\"upload\""), "a toolchain that is not uploaded");
     f.origin.put(&rec.archive.url, archive);
-    f.cli(0, &["registry", "add-sdk", "--repo", &repo_s, "--record", &record_s]);
+    f.cli(0, &["registry", "add-toolchain", "--repo", &repo_s, "--record", &record_s]);
 
     // deploy signs the next snapshot and serves it as the origin's latest.
     let snapshots = repo.join(rack_publish::STATE_DIR).join(rack_publish::SNAPSHOTS_DIR);
@@ -526,7 +526,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         f.origin.put(&format!("{ORIGIN}/catalog/latest.json"), std::fs::read(&signed).unwrap());
     };
     deploy();
-    f.cli(0, &["sdk", "install", "0.1.0"]);
+    f.cli(0, &["toolchain", "install", "0.1.0"]);
 
     // A library, in a repository of its own, that its owner lists in the index.
     let lib = rack_registrytest::Library {
@@ -534,7 +534,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         version: "1.0.0".into(),
         deps: Default::default(),
         source: "#[total]\npub fn id(value: u8) -> u8 { value }\n".into(),
-        sdks: vec!["0.1.0".into()],
+        toolchains: vec!["0.1.0".into()],
         state: Status::Active,
         reason: String::new(),
     };
@@ -562,23 +562,23 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     assert!(registry(&f, 0, "plan", &[]).contains("\"step\":\"publish\""), "plan");
     assert!(registry(&f, 0, "validate", &version).contains("\"change\":\"publish\""), "validate");
 
-    // rack registry build reviews the version again, for the SDK it names, then runs the check
+    // rack registry build reviews the version again, for the toolchain it names, then runs the check
     // in the sandbox, which this test's host refuses: the output folder is left with nothing in it.
     let b = f.home.path().join("b").to_string_lossy().into_owned();
-    assert!(registry(&f, 8, "build", &[&version[..], &["--sdk", "0.9.0", "--out", &b]].concat()).contains("\"rule\":\"sdk\""));
+    assert!(registry(&f, 8, "build", &[&version[..], &["--toolchain", "0.9.0", "--out", &b]].concat()).contains("\"rule\":\"toolchain\""));
     let refused = f.home.path().join("refused");
     let refused_s = refused.to_string_lossy().into_owned();
-    assert!(registry(&f, 3, "build", &[&version[..], &["--sdk", "0.1.0", "--out", &refused_s]].concat()).contains("\"code\":\"UNSUPPORTED_HOST\""));
+    assert!(registry(&f, 3, "build", &[&version[..], &["--toolchain", "0.1.0", "--out", &refused_s]].concat()).contains("\"code\":\"UNSUPPORTED_HOST\""));
     assert_eq!(std::fs::read_dir(&refused).unwrap().count(), 0, "a build that never ran left files behind");
     registry(&f, 2, "build", &[&version[..], &["--out", &refused_s]].concat());
 
     // The checked build's output, as rack registry build writes it, uploaded.
     let m = f.manager(&Progress::default()).unwrap();
     let state = rack_publish::State::open(&repo).unwrap();
-    let inst = m.use_sdk("0.1.0").unwrap();
+    let inst = m.use_toolchain("0.1.0").unwrap();
     let manifest = inst.manifest.clone();
-    let sdks = move |id: &str| if id == manifest.id { Ok((manifest.clone(), Default::default())) } else { Err(Error::new(Code::SdkMissing, id.to_string())) };
-    let c = rack_publish::review(&state, rack_publish::Listed { index: &rack_publish::Index::read(&index).unwrap(), name: "hexbite", version: "1.0.0", clone: &clone }, "", &sdks, Time::now()).unwrap();
+    let toolchains = move |id: &str| if id == manifest.id { Ok((manifest.clone(), Default::default())) } else { Err(Error::new(Code::ToolchainMissing, id.to_string())) };
+    let c = rack_publish::review(&state, rack_publish::Listed { index: &rack_publish::Index::read(&index).unwrap(), name: "hexbite", version: "1.0.0", clone: &clone }, "", &toolchains, Time::now()).unwrap();
     let report = rack_schema::ProofReport {
         name: "hexbite".into(),
         version: "1.0.0".into(),
@@ -586,7 +586,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         source_repo: c.record.source_repo.clone(),
         source_commit: c.record.source_commit.clone(),
         source_path: c.record.source_path.clone(),
-        sdk: rack_schema::ProofReportSdk {
+        toolchain: rack_schema::ProofReportToolchain {
             id: "0.1.0".into(),
             archive_sha256: rec.archive.sha256.clone(),
             compiler_sha256: syn.manifest.compiler_sha256.clone(),
@@ -606,7 +606,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     let built = rack_publish::write_built(&state, &c, &report, &build).unwrap();
     inst.release().unwrap();
     f.origin.put(&built.archive.url, c.archive.clone());
-    f.origin.put(&built.proof_report_url_by_sdk["0.1.0"], report);
+    f.origin.put(&built.proof_report_url_by_toolchain["0.1.0"], report);
     let given = rack_schema::Review {
         name: "hexbite".into(),
         version: "1.0.0".into(),
@@ -677,7 +677,7 @@ fn test_a_command_starts_the_daily_check_only_where_it_may() {
     let f = Fixture::new("cli-check");
     f.serve(&[("0.1.0", Status::Active)]);
     let state = f.home.path().join("home/.cache/rattlerack/self-update.json");
-    let list = ["sdk", "list"];
+    let list = ["toolchain", "list"];
     for (why, variable, value) in [("CI", "CI", "true"), ("GitHub's CI", "GITHUB_ACTIONS", "true"), ("turned off", "RACK_SELF_UPDATE_CHECK", "off")] {
         let mut rack = released(&f);
         rack.env.insert(variable, value.into());
@@ -687,7 +687,7 @@ fn test_a_command_starts_the_daily_check_only_where_it_may() {
     let source = Rack { releases: None, ..released(&f) };
     assert_eq!(run_as(&f, &source, &list).code, 0);
     let rack = released(&f);
-    for args in [&["--offline", "sdk", "list"][..], &["run"], &["self", "check", "--bogus"], &["--version"], &["sdk", "--help"]] {
+    for args in [&["--offline", "toolchain", "list"][..], &["run"], &["self", "check", "--bogus"], &["--version"], &["toolchain", "--help"]] {
         run_as(&f, &rack, args);
     }
     assert!(source.started.get() == 0 && rack.started.get() == 0 && !state.exists(), "a check started where none may");
@@ -715,7 +715,7 @@ fn test_a_later_command_tells_a_newer_release_once() {
     rack_registrytest::ReleaseLine::new().publish(&f.origin, "999.0.0", rack_registrytest::stand_in("999.0.0"));
     let mut rack = released(&f);
     let note = format!("hint: rack 999.0.0 is available (this is {VERSION}): run `rack self update` to update\n");
-    let list = ["sdk", "list"];
+    let list = ["toolchain", "list"];
     rack.terminal = true;
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "nothing was found yet");
     let checked = run_as(&f, &rack, &["self", "check", "--background"]);
@@ -729,8 +729,8 @@ fn test_a_later_command_tells_a_newer_release_once() {
     rack.env.insert("CI", "true".into());
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "told in CI");
     rack.env.remove("CI");
-    assert_eq!(run_as(&f, &rack, &["--json", "sdk", "list"]).stderr, "", "told a program");
-    assert!(!run_as(&f, &rack, &["-q", "sdk", "list"]).stderr.contains("available"), "told one who asked for errors only");
+    assert_eq!(run_as(&f, &rack, &["--json", "toolchain", "list"]).stderr, "", "told a program");
+    assert!(!run_as(&f, &rack, &["-q", "toolchain", "list"]).stderr.contains("available"), "told one who asked for errors only");
     let told = run_as(&f, &rack, &list);
     assert!(told.stderr.ends_with(&note), "{:?}", told.stderr);
     assert!(!told.stdout.contains("999"), "{:?}", told.stdout);
@@ -738,42 +738,42 @@ fn test_a_later_command_tells_a_newer_release_once() {
 }
 
 // rack setup installs the one archive this rack was built for: a catalog that lists its version with another
-// digest is refused, with nothing fetched or installed. An SDK the user names goes by the catalog.
+// digest is refused, with nothing fetched or installed. A toolchain the user names goes by the catalog.
 #[test]
-fn test_setup_refuses_a_catalog_with_another_archive_for_the_shipped_sdk() {
-    let f = Fixture::new("cli-setup-sdk");
+fn test_setup_refuses_a_catalog_with_another_archive_for_the_shipped_toolchain() {
+    let f = Fixture::new("cli-setup-toolchain");
     let served = f.serve(&[("0.1.0", Status::Active)]);
-    let listed = &served.sdks[0].archive.sha256;
+    let listed = &served.toolchains[0].archive.sha256;
     let shipped = "5".repeat(64);
     std::fs::create_dir_all(f.home.path().join("home")).unwrap();
-    let rack = Rack { sdk: Some(("0.1.0".into(), shipped.clone())), ..released(&f) };
+    let rack = Rack { toolchain: Some(("0.1.0".into(), shipped.clone())), ..released(&f) };
     let ran = |code: i32, args: &[&str]| -> serde_json::Value {
         let r = run_as(&f, &rack, &[&["--json"], args].concat());
         assert_eq!(r.code, code, "{args:?}: {} {}", r.stdout, r.stderr);
         serde_json::from_str(r.answer()).unwrap()
     };
-    let installed = || !ran(0, &["sdk", "list"])["result"]["installed"].as_array().unwrap().is_empty();
+    let installed = || !ran(0, &["toolchain", "list"])["result"]["installed"].as_array().unwrap().is_empty();
 
     let error = &ran(4, &["setup"])["error"];
     assert_eq!(error["code"], "INTEGRITY");
-    assert_eq!(error["details"], serde_json::json!({ "sdk": "0.1.0", "shipped": shipped, "catalog": listed }));
+    assert_eq!(error["details"], serde_json::json!({ "toolchain": "0.1.0", "shipped": shipped, "catalog": listed }));
     let message = error["message"].as_str().unwrap();
-    assert!(message.contains("another SDK 0.1.0 than the one this rack ships with") && message.contains("report this to the registry's maintainers"), "{message}");
-    assert!(!installed(), "a refused SDK was installed");
+    assert!(message.contains("another toolchain 0.1.0 than the one this rack ships with") && message.contains("report this to the registry's maintainers"), "{message}");
+    assert!(!installed(), "a refused toolchain was installed");
 
-    assert_eq!(ran(0, &["setup", "--sdk", "0.1.0"])["result"]["sdk"], "0.1.0");
+    assert_eq!(ran(0, &["setup", "--toolchain", "0.1.0"])["result"]["toolchain"], "0.1.0");
     assert!(installed());
-    assert_eq!(ran(4, &["setup"])["error"]["code"], "INTEGRITY", "an installed SDK of another archive passed for the shipped one");
+    assert_eq!(ran(4, &["setup"])["error"]["code"], "INTEGRITY", "an installed toolchain of another archive passed for the shipped one");
 }
 
-mod sdk_name {
-    include!("sdk_name.rs");
+mod toolchain_name {
+    include!("toolchain_name.rs");
 
-    // The build takes the SDK's version and digest from the published archive's name, and from no other form.
+    // The build takes the toolchain's version and digest from the published archive's name, and from no other form.
     #[test]
-    fn test_only_a_published_sdks_file_name_names_an_sdk() {
+    fn test_only_a_published_toolchains_file_name_names_a_toolchain() {
         let digest = "0123456789abcdef".repeat(4);
-        let name = |id: &str, digest: &str| format!("sdk-{id}-linux-x86_64-avx2-{digest}.tar.gz");
+        let name = |id: &str, digest: &str| format!("toolchain-{id}-linux-x86_64-avx2-{digest}.tar.gz");
         assert_eq!(parse(&name("0.12.345", &digest)), Some(("0.12.345", digest.as_str())));
         for bad in [
             "0.1.0".to_string(),
@@ -796,7 +796,7 @@ mod sdk_name {
 fn test_setup_update_and_uninstall_commands() {
     let f = Fixture::new("cli-setup");
     let served = f.serve(&[("0.1.0", Status::Active)]);
-    let rack = Rack { sdk: Some(("0.1.0".into(), served.sdks[0].archive.sha256.clone())), ..released(&f) };
+    let rack = Rack { toolchain: Some(("0.1.0".into(), served.toolchains[0].archive.sha256.clone())), ..released(&f) };
     let home = f.home.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let installed = home.join(".local/share/rattlerack/bin/rack");
@@ -806,11 +806,11 @@ fn test_setup_update_and_uninstall_commands() {
         serde_json::from_str(r.answer()).unwrap()
     };
     let done = ran(&rack, 0, &["setup"]);
-    assert_eq!(done["result"], serde_json::json!({ "version": VERSION, "program": installed, "manager": null, "pathEdits": done["result"]["pathEdits"], "sdk": "0.1.0" }));
+    assert_eq!(done["result"], serde_json::json!({ "version": VERSION, "program": installed, "manager": null, "pathEdits": done["result"]["pathEdits"], "toolchain": "0.1.0" }));
     assert_eq!(done["result"]["pathEdits"][0], home.join(".profile").to_str().unwrap());
     assert_eq!(std::fs::read_to_string(&installed).unwrap(), "this rack");
-    assert!(f.cli(0, &["sdk", "list"]).contains("\"default\":true"), "the SDK rack ships with is not the default");
-    assert_eq!(ran(&rack, 0, &["setup", "--sdk", "none"])["result"]["sdk"], serde_json::Value::Null);
+    assert!(f.cli(0, &["toolchain", "list"]).contains("\"default\":true"), "the toolchain rack ships with is not the default");
+    assert_eq!(ran(&rack, 0, &["setup", "--toolchain", "none"])["result"]["toolchain"], serde_json::Value::Null);
 
     rack_registrytest::ReleaseLine::new().publish(&f.origin, "999.0.0", rack_registrytest::stand_in("999.0.0"));
     assert_eq!(ran(&rack, 0, &["self", "check"])["result"], serde_json::json!({ "version": VERSION, "newest": "999.0.0", "update": "rack self update" }));
@@ -837,7 +837,7 @@ fn test_setup_update_and_uninstall_commands() {
     // Of a rack that apt installed, only apt removes the rest: the question, the answer and its last line say how.
     let marker = serde_json::json!({ "format": 1, "manager": "apt", "program": rack.program, "update": "sudo apt install --only-upgrade rack", "uninstall": "sudo apt remove rack" });
     std::fs::write(rack.program.with_file_name(rack_release::MARKER), marker.to_string()).unwrap();
-    ran(&rack, 0, &["setup", "--sdk", "none"]);
+    ran(&rack, 0, &["setup", "--toolchain", "none"]);
     let asked = ran(&rack, 2, &["self", "uninstall"]);
     assert!(asked["error"]["message"].as_str().unwrap().contains("the rack apt installed stays until `sudo apt remove rack`"), "{asked}");
     let r = run_as(&f, &rack, &["self", "uninstall", "--yes"]);
@@ -846,13 +846,13 @@ fn test_setup_update_and_uninstall_commands() {
     assert_eq!(ran(&rack, 0, &["self", "uninstall", "--yes"])["result"], serde_json::json!({ "removed": [], "uninstall": "sudo apt remove rack" }));
 }
 
-// can list shows a new library's can and what it leaves out, with no lock, SDK or catalog, and
+// can list shows a new library's can and what it leaves out, with no lock, toolchain or catalog, and
 // writes nothing.
 #[test]
 fn test_can_list() {
     let home = Home::new("cli-can-list");
-    let sdk = rack_workflow::generation_sdk("0.1.0");
-    let dir = rack_project::init(home.path(), "example", "lib", &sdk).unwrap().path;
+    let toolchain = rack_workflow::generation_toolchain("0.1.0");
+    let dir = rack_project::init(home.path(), "example", "lib", &toolchain).unwrap().path;
     std::fs::create_dir(dir.join("tools")).unwrap();
     std::fs::write(dir.join("tools/check.sh"), "#!/bin/sh\n").unwrap();
     let ran = invoke_in(&no_env, &dir, &["can", "list"]);
@@ -891,10 +891,10 @@ fn test_an_old_catalog_warns_and_succeeds() {
         Ok(m)
     };
     for args in [
-        &["--json", "sdk", "install", "0.1.0"][..],
-        &["--json", "sdk", "default", "0.1.0"],
-        &["sdk", "list"],
-        &["--offline", "sdk", "list"],
+        &["--json", "toolchain", "install", "0.1.0"][..],
+        &["--json", "toolchain", "default", "0.1.0"],
+        &["toolchain", "list"],
+        &["--offline", "toolchain", "list"],
         &["search"],
         &["--json", "--offline", "search"],
     ] {

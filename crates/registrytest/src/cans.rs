@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rack_schema::{Archive, Manifest, CanRecord, SdkBazel, SdkManifest, SdkTools, Status, Time};
+use rack_schema::{Archive, Manifest, CanRecord, ToolchainBazel, ToolchainManifest, ToolchainTools, Status, Time};
 
 use crate::{Entry, Origin, RELEASES, digest, pack};
 
@@ -15,9 +15,9 @@ pub struct Library {
     pub deps: BTreeMap<String, String>,
     /// src/lib.rt.
     pub source: String,
-    /// The SDKs its record says it was checked with; the first is the one its rack.toml
+    /// The toolchains its record says it was checked with; the first is the one its rack.toml
     /// selects.
-    pub sdks: Vec<String>,
+    pub toolchains: Vec<String>,
     /// Its record's state and reason.
     pub state: Status,
     pub reason: String,
@@ -33,11 +33,11 @@ pub const PROOF: &str = "pub from Rattle.core.specs.Lemmas.Auto use auto as defa
 /// repository's own LICENSE.
 const APACHE_2: &[u8] = include_bytes!("../../../LICENSE");
 
-/// The SDK manifest generation reads for an SDK id: its module version is its id.
-fn generation_sdk(id: &str) -> SdkManifest {
-    SdkManifest {
+/// The toolchain manifest generation reads for a toolchain id: its module version is its id.
+fn generation_toolchain(id: &str) -> ToolchainManifest {
+    ToolchainManifest {
         id: id.into(),
-        sdk_module_version: id.into(),
+        toolchain_module_version: id.into(),
         target: String::new(),
         source_repo: String::new(),
         source_commit: String::new(),
@@ -46,22 +46,22 @@ fn generation_sdk(id: &str) -> SdkManifest {
         bazel_version: String::new(),
         compiler_sha256: String::new(),
         proof_report_sha256: String::new(),
-        tools: SdkTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
-        bazel: SdkBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
+        tools: ToolchainTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
+        bazel: ToolchainBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
         proof_report: String::new(),
         sbom: String::new(),
     }
 }
 
 impl Library {
-    /// A library on these SDKs, with this src/lib.rt.
-    pub fn new(name: &str, version: &str, deps: &[(&str, &str)], source: String, sdks: &[&str]) -> Library {
+    /// A library on these toolchains, with this src/lib.rt.
+    pub fn new(name: &str, version: &str, deps: &[(&str, &str)], source: String, toolchains: &[&str]) -> Library {
         Library {
             name: name.into(),
             version: version.into(),
             deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
             source,
-            sdks: sdks.iter().map(|s| s.to_string()).collect(),
+            toolchains: toolchains.iter().map(|s| s.to_string()).collect(),
             state: Status::Active,
             reason: String::new(),
         }
@@ -76,12 +76,12 @@ impl Library {
     /// The library's can files, as rack can prepare lays them out: its manifest, the
     /// generated MODULE.bazel and BUILD.bazel, its source, proofs and licence.
     pub fn files(&self) -> rack_failure::Result<BTreeMap<String, Entry>> {
-        let mut m = Manifest::new(&self.name, "lib", &self.version, &self.sdks[0]);
+        let mut m = Manifest::new(&self.name, "lib", &self.version, &self.toolchains[0]);
         m.description = Some("A fixture library".into());
         m.homepage = Some(format!("https://example.test/{}", self.name));
         m.license = Some("Apache-2.0".into());
         m.dependencies = self.deps.clone();
-        let module = rack_project::generate_module(&m, &generation_sdk(&self.sdks[0]))?;
+        let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
         let build = rack_project::generate_build(&m)?;
         Ok([
             (rack_project::MANIFEST_FILE, Entry::file(m.text())),
@@ -104,9 +104,9 @@ impl Library {
     /// The library's catalog record for its archive.
     pub fn record(&self, archive: &[u8], published: Time) -> CanRecord {
         let d = digest(archive);
-        let reports = self.sdks.iter().map(|id| (id.clone(), digest(format!("proof report of {}@{} with SDK {id}", self.name, self.version).as_bytes()))).collect();
+        let reports = self.toolchains.iter().map(|id| (id.clone(), digest(format!("proof report of {}@{} with toolchain {id}", self.name, self.version).as_bytes()))).collect();
         let urls = self
-            .sdks
+            .toolchains
             .iter()
             .map(|id| (id.clone(), format!("{RELEASES}/{}/release/{}/report-{id}.json", self.name, self.version)))
             .collect();
@@ -124,9 +124,9 @@ impl Library {
             source_commit: digest(format!("{}{}", self.name, self.version).as_bytes())[..40].to_string(),
             source_path: ".".into(),
             reviewed: true,
-            supported_sdks: self.sdks.clone(),
-            proof_report_sha256_by_sdk: reports,
-            proof_report_url_by_sdk: urls,
+            supported_toolchains: self.toolchains.clone(),
+            proof_report_sha256_by_toolchain: reports,
+            proof_report_url_by_toolchain: urls,
             state: self.state,
             reason: (!active).then(|| self.reason.clone()),
             published_at: published,
@@ -149,7 +149,7 @@ fn caller_source(f: &str, dep: &str) -> String {
     format!("//! A fixture library that calls {dep}.\n\n/// {dep}'s level.\n#[total]\npub fn {f}() -> u8 {{\n    {dep}::level()\n}}\n")
 }
 
-/// The fixture libraries of section 14, for SDK `sdk`, with `other` an SDK that the catalog also
+/// The fixture libraries of section 14, for toolchain `toolchain`, with `other` a toolchain that the catalog also
 /// lists:
 ///
 /// - base 1.0.0, 1.1.0, 1.2.0 and 2.0.0, whose level() is 10, 11, 12 and 20; left and
@@ -159,10 +159,10 @@ fn caller_source(f: &str, dep: &str) -> String {
 /// - cycle_a and cycle_b, which ask for each other;
 /// - yanked 1.0.0 (yanked) and 1.1.0, and on_yanked, which asks for the yanked one;
 /// - revoked 1.0.0 (revoked);
-/// - other_sdk, checked only with `other`;
+/// - other_toolchain, checked only with `other`;
 /// - on_missing, which asks for phantom, which no catalog lists.
-pub fn fixtures(sdk: &str, other: &str) -> Vec<Library> {
-    let on = [sdk];
+pub fn fixtures(toolchain: &str, other: &str) -> Vec<Library> {
+    let on = [toolchain];
     vec![
         Library::new("base", "1.0.0", &[], level_source(10), &on),
         Library::new("base", "1.1.0", &[], level_source(11), &on),
@@ -177,7 +177,7 @@ pub fn fixtures(sdk: &str, other: &str) -> Vec<Library> {
         Library::new("yanked", "1.1.0", &[], level_source(4), &on),
         Library::new("on_yanked", "1.0.0", &[("yanked", "1.0.0")], caller_source("on_yanked", "yanked"), &on),
         Library::new("revoked", "1.0.0", &[], level_source(5), &on).with_state(Status::Revoked, "a defect"),
-        Library::new("other_sdk", "1.0.0", &[], level_source(6), &[other]),
+        Library::new("other_toolchain", "1.0.0", &[], level_source(6), &[other]),
         Library::new("on_missing", "1.0.0", &[("phantom", "1.0.0")], caller_source("on_missing", "phantom"), &on),
     ]
 }

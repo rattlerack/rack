@@ -11,13 +11,13 @@ order: 0
 > **Warning: experimental research software.** Rattle is an experimental research language and
 > toolchain. Its upstream is a research preview that is not maintained and does not accept
 > contributions, and its maintainers caution against production use and against running untrusted
-> code. RattleRack distributes that research SDK as it is: it repairs no upstream proof holes and gives
+> code. RattleRack distributes that research toolchain as it is: it repairs no upstream proof holes and gives
 > no production guarantee. Rattle has not been externally audited. A proof rack reports was checked
 > by that research toolchain, under the trust assumptions its proof report states, and means nothing
 > more; [Trust and proofs](explanation/trust-and-proofs.md) says what it does mean.
 
-RattleRack is a developer toolchain for the Rattle language: `rack`, a package manager and build tool; a prebuilt,
-pinned Rattle SDK; a package registry of verified Rattle libraries; and reproducible Bazel builds that check every proof.
+RattleRack is a set of developer tools for the Rattle language: `rack`, a package manager and build tool; a prebuilt,
+pinned Rattle toolchain; a package registry of verified Rattle libraries; and reproducible Bazel builds that check every proof.
 It runs on Linux x86-64 with AVX2, such as Ubuntu 24.04
 ([supported platform](reference/release.md#supported-platform)).
 
@@ -27,7 +27,7 @@ again on your machine.
 
 ## Start here
 
-- [Install rack and the Rattle SDK](how-to/install-rack.md)
+- [Install rack and the Rattle toolchain](how-to/install-rack.md)
 - [Your first Rattle program with rack](tutorials/first-program.md): make a program, build, test, prove and run it, and
   build it again offline
 

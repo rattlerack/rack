@@ -3,16 +3,16 @@
 use std::fs;
 
 use rack_failure::Code;
-use rack_schema::{Manifest, SdkBazel, SdkManifest, SdkTools};
+use rack_schema::{Manifest, ToolchainBazel, ToolchainManifest, ToolchainTools};
 
 use super::*;
 use crate::race_test::temp_dir;
 
-/// The SDK the tests generate for: only its id, module version and Bazel module matter.
-pub(crate) fn test_sdk() -> SdkManifest {
-    SdkManifest {
+/// The toolchain the tests generate for: only its id, module version and Bazel module matter.
+pub(crate) fn test_toolchain() -> ToolchainManifest {
+    ToolchainManifest {
         id: "0.1.0".into(),
-        sdk_module_version: "0.1.0".into(),
+        toolchain_module_version: "0.1.0".into(),
         target: String::new(),
         source_repo: String::new(),
         source_commit: String::new(),
@@ -21,15 +21,15 @@ pub(crate) fn test_sdk() -> SdkManifest {
         bazel_version: String::new(),
         compiler_sha256: String::new(),
         proof_report_sha256: String::new(),
-        tools: SdkTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
-        bazel: SdkBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
+        tools: ToolchainTools { bazel: String::new(), rattle: String::new(), antt: String::new() },
+        bazel: ToolchainBazel { module: "rattle".into(), registry: String::new(), distdir: String::new(), build_flags: vec![] },
         proof_report: String::new(),
         sbom: String::new(),
     }
 }
 
-pub(crate) fn manifest(name: &str, kind: &str, version: &str, sdk: &str, deps: &[(&str, &str)]) -> Manifest {
-    let mut m = Manifest::new(name, kind, version, sdk);
+pub(crate) fn manifest(name: &str, kind: &str, version: &str, toolchain: &str, deps: &[(&str, &str)]) -> Manifest {
+    let mut m = Manifest::new(name, kind, version, toolchain);
     m.dependencies = deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
     m
 }
@@ -49,7 +49,7 @@ pub(crate) fn without_seal(data: &[u8]) -> String {
 // The generated files of section 8.3, byte for byte.
 #[test]
 fn generated_files_are_exactly_section_8_3() {
-    let module = generate_module(&demo(), &test_sdk()).unwrap();
+    let module = generate_module(&demo(), &test_toolchain()).unwrap();
     let want_module = HEADER.to_string()
         + r#"
 module(name = "can.demo")
@@ -57,7 +57,7 @@ module(name = "can.demo")
 bazel_dep(name = "rattle", version = "0.1.0")
 local_path_override(
     module_name = "rattle",
-    path = ".rack/sdk/rattle",
+    path = ".rack/toolchain/rattle",
 )
 
 bazel_dep(name = "can.hexbite", version = "1.1.0", repo_name = "hexbite")
@@ -90,16 +90,16 @@ rattle_test(
     let lib = manifest("example", "lib", "1.0.0", "0.1.0", &[]);
     let got = without_seal(&generate_build(&lib).unwrap());
     assert!(got.contains("rattle_library(\n    name = \"example\",\n    deps = [\n        \"@rattle//library/std\",\n    ],\n)\n") && !got.contains("o3"), "library BUILD.bazel:\n{got}");
-    let got = without_seal(&generate_module(&lib, &test_sdk()).unwrap());
+    let got = without_seal(&generate_module(&lib, &test_toolchain()).unwrap());
     assert_eq!(got.matches("bazel_dep(").count(), 1, "a library with no dependencies depends on rattle only:\n{got}");
 }
 
 // Generation depends on the manifest's content only.
 #[test]
 fn generation_is_deterministic() {
-    let first = generate_module(&demo(), &test_sdk()).unwrap();
+    let first = generate_module(&demo(), &test_toolchain()).unwrap();
     for i in 0..50 {
-        assert_eq!(generate_module(&demo(), &test_sdk()).unwrap(), first, "generation {i} differs");
+        assert_eq!(generate_module(&demo(), &test_toolchain()).unwrap(), first, "generation {i} differs");
     }
 }
 
@@ -114,19 +114,19 @@ fn generation_refuses_what_the_schema_refuses() {
         manifest("demo", "bin", "0.1.0", "0.1.0", &[("x", "1.0.0\"\n)")]),
     ] {
         assert_eq!(generate_build(&m).unwrap_err().code, Code::InvalidManifest, "{m:?}: BUILD");
-        assert_eq!(generate_module(&m, &test_sdk()).unwrap_err().code, Code::InvalidManifest, "{m:?}: MODULE");
+        assert_eq!(generate_module(&m, &test_toolchain()).unwrap_err().code, Code::InvalidManifest, "{m:?}: MODULE");
     }
     let mut m = demo();
-    m.sdk = "0.2.0".into();
-    assert!(generate_module(&m, &test_sdk()).is_err(), "MODULE.bazel generated for another SDK than the manifest selects");
+    m.toolchain = "0.2.0".into();
+    assert!(generate_module(&m, &test_toolchain()).is_err(), "MODULE.bazel generated for another toolchain than the manifest selects");
 }
 
 #[test]
 fn classify_generated_states() {
-    let now = generate_module(&demo(), &test_sdk()).unwrap();
+    let now = generate_module(&demo(), &test_toolchain()).unwrap();
     let mut older = demo();
     older.dependencies.remove("hexbite");
-    let before = generate_module(&older, &test_sdk()).unwrap();
+    let before = generate_module(&older, &test_toolchain()).unwrap();
     let edited = String::from_utf8(now.clone()).unwrap().replacen(r#"version = "1.1.0""#, r#"version = "1.2.0""#, 1);
     let mut after_seal = now.clone();
     after_seal.extend_from_slice(b"# more\n");
@@ -149,12 +149,12 @@ fn classify_generated_states() {
 // does the project's own version, and every other field does.
 #[test]
 fn manifest_hash_is_of_the_content() {
-    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0"}"#;
+    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"toolchain":"0.1.0"}"#;
     let dir = temp_dir("manifest");
     for text in [
         demo().text(),
         demo().text().replacen("version = \"0.1.0\"", "version = \"0.2.7\"", 1),
-        "# mine\nsdk = '0.1.0'\nversion = \"0.1.0\" # mine\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n[dependencies]\ntincan = \"1.0.0\"\n\nhexbite = \"1.1.0\"\n".to_string(),
+        "# mine\ntoolchain = '0.1.0'\nversion = \"0.1.0\" # mine\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n[dependencies]\ntincan = \"1.0.0\"\n\nhexbite = \"1.1.0\"\n".to_string(),
     ] {
         fs::write(dir.join(MANIFEST_FILE), text).unwrap();
         assert_eq!(manifest_sha256(&read_manifest(&dir).unwrap()).unwrap(), sha256(want.as_bytes()));
@@ -163,7 +163,7 @@ fn manifest_hash_is_of_the_content() {
     let changes: [(&str, Change); 8] = [
         ("name", |m| m.name = "other".into()),
         ("kind", |m| m.kind = "lib".into()),
-        ("sdk", |m| m.sdk = "0.2.0".into()),
+        ("toolchain", |m| m.toolchain = "0.2.0".into()),
         ("a need", |m| *m.dependencies.get_mut("tincan").unwrap() = "1.0.1".into()),
         ("no need", |m| m.dependencies.clear()),
         ("description", |m| m.description = Some("Frames".into())),
@@ -185,7 +185,7 @@ fn read_manifest_rejects() {
         ("unknown field", with("kind", "registry = \"x\"\nkind"), "line 3: registry: "),
         ("duplicate key", with("kind", "name = \"demo\"\nkind"), "line 3: duplicate key name"),
         ("invalid dependency", with("\"1.1.0\"", "\"^1.0\""), "line 8: dependencies.hexbite: "),
-        ("missing field", with("sdk = \"0.1.0\"\n", ""), "sdk: is required"),
+        ("missing field", with("toolchain = \"0.1.0\"\n", ""), "toolchain: is required"),
         ("too large", " ".repeat(rack_schema::MAX_MANIFEST_BYTES + 1), "more than 65536"),
     ];
     for (name, body, mention) in cases {

@@ -8,7 +8,7 @@ use std::path::Path;
 use rack_failure::Code;
 
 use super::*;
-use crate::generate_test::{manifest, test_sdk};
+use crate::generate_test::{manifest, test_toolchain};
 use crate::race_test::temp_dir;
 
 /// Every entry under `root`, by slash path (folders with a trailing slash), with its mode and,
@@ -44,8 +44,8 @@ fn init_makes_bin_and_lib_projects() {
     ];
     for (name, kind, want_files) in cases {
         let parent = temp_dir("init");
-        let res = init(&parent, name, kind, &test_sdk()).unwrap();
-        assert_eq!(res, InitResult { path: parent.join(name), name: name.into(), sdk: "0.1.0".into() }, "{kind}");
+        let res = init(&parent, name, kind, &test_toolchain()).unwrap();
+        assert_eq!(res, InitResult { path: parent.join(name), name: name.into(), toolchain: "0.1.0".into() }, "{kind}");
         let files: Vec<String> = tree(&res.path).into_keys().filter(|p| !p.ends_with('/')).collect();
         assert_eq!(files, want_files, "{kind}: files");
         let mut want = manifest(name, kind, "0.1.0", "0.1.0", &[]);
@@ -55,7 +55,7 @@ fn init_makes_bin_and_lib_projects() {
             want.license = Some("Apache-2.0".into());
         }
         assert_eq!(read_manifest(&res.path).unwrap(), want, "{kind}: rack.toml");
-        for (file, data) in [(MODULE_FILE, generate_module(&want, &test_sdk()).unwrap()), (BUILD_FILE, generate_build(&want).unwrap())] {
+        for (file, data) in [(MODULE_FILE, generate_module(&want, &test_toolchain()).unwrap()), (BUILD_FILE, generate_build(&want).unwrap())] {
             let on_disk = fs::read(res.path.join(file)).unwrap();
             assert_eq!(classify_generated(Some(&on_disk), &data), GeneratedState::Current, "{kind}: {file} is not the generated file");
         }
@@ -69,13 +69,13 @@ fn init_makes_bin_and_lib_projects() {
     }
 }
 
-// The same name, kind and SDK give the same project, byte for byte and mode for mode, wherever
+// The same name, kind and toolchain give the same project, byte for byte and mode for mode, wherever
 // it is made.
 #[test]
 fn init_is_deterministic() {
     let (pa, pb) = (temp_dir("det-a"), temp_dir("det-b"));
-    let a = init(&pa, "demo", "bin", &test_sdk()).unwrap();
-    let b = init(&pb, "demo", "bin", &test_sdk()).unwrap();
+    let a = init(&pa, "demo", "bin", &test_toolchain()).unwrap();
+    let b = init(&pb, "demo", "bin", &test_toolchain()).unwrap();
     assert_eq!(tree(&a.path), tree(&b.path));
     remove_tree(&pa).unwrap();
     remove_tree(&pb).unwrap();
@@ -93,7 +93,7 @@ fn init_overwrites_nothing() {
         let parent = temp_dir("overwrite");
         prepare(&parent.join("demo"));
         let before = tree(&parent);
-        let err = init(&parent, "demo", "bin", &test_sdk()).expect_err(name);
+        let err = init(&parent, "demo", "bin", &test_toolchain()).expect_err(name);
         assert!(err.code == Code::InvalidArgument && err.to_string().contains("already exists"), "{name}: {err}");
         assert_eq!(tree(&parent), before, "{name}: the parent changed");
         remove_tree(&parent).unwrap();
@@ -132,13 +132,13 @@ fn init_rejects_invalid_input() {
     ];
     for (name, kind) in cases {
         let parent = temp_dir("invalid");
-        let err = init(&parent, name, kind, &test_sdk()).expect_err(name);
+        let err = init(&parent, name, kind, &test_toolchain()).expect_err(name);
         assert_eq!(err.code, Code::InvalidArgument, "{name:?} --kind {kind:?}: {err}");
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 0, "{name:?} --kind {kind:?} left entries");
         remove_tree(&parent).unwrap();
     }
     let parent = temp_dir("long");
-    init(&parent, &"a".repeat(48), "bin", &test_sdk()).expect("a 48-character name");
+    init(&parent, &"a".repeat(48), "bin", &test_toolchain()).expect("a 48-character name");
     remove_tree(&parent).unwrap();
 }
 

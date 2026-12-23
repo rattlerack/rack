@@ -1,6 +1,6 @@
 //! rack's tests of the check of Bazel's graph.
 //!
-//! The graphs in testdata/graphs are what the SDK's Bazel 9.3.1
+//! The graphs in testdata/graphs are what the toolchain's Bazel 9.3.1
 //! wrote for the fixture projects: diamond asks for left and right, cycle for cycle_a,
 //! and major for left and major.
 
@@ -11,14 +11,14 @@ use rack_failure::Code;
 use rack_registrytest::Home;
 
 use super::*;
-use crate::registry_test::{SDK_ID, deps, latest};
+use crate::registry_test::{TOOLCHAIN_ID, deps, latest};
 
 fn read_graph(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/graphs").join(name);
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// Allows every module that is not a can: the graphs' upstream modules are the real SDK's.
+/// Allows every module that is not a can: the graphs' upstream modules are the real toolchain's.
 fn any_upstream(_: &str, _: &str) -> bool {
     true
 }
@@ -36,7 +36,7 @@ fn both(c: &rack_trust::Catalog) -> Catalogs<'_> {
 #[test]
 fn check_graph_locks_the_diamond() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &Roots::Project(diamond()), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(diamond()), Mode::ForNewLock).unwrap();
     let g = parse_graph(read_graph("diamond-graph.json").as_bytes()).unwrap();
     let locked = check_graph(&g, &d, &Roots::Project(diamond()), &any_upstream).unwrap();
     let mut got = Vec::new();
@@ -53,7 +53,7 @@ fn check_graph_locks_the_diamond() {
 fn check_graph_rejects_a_cycle() {
     let direct = deps(&[("cycle_a", "1.0.0")]);
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &Roots::Project(direct.clone()), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(direct.clone()), Mode::ForNewLock).unwrap();
     let g = parse_graph(read_graph("cycle-graph.json").as_bytes()).unwrap();
     let err = check_graph(&g, &d, &Roots::Project(direct.clone()), &any_upstream).unwrap_err();
     assert!(
@@ -69,7 +69,7 @@ fn check_graph_rejects_a_cycle() {
 fn bazel_accepts_two_majors_so_discovery_refuses() {
     assert!(read_graph("major-graph.json").contains(r#""key": "can.base@2.0.0""#), "the recorded graph is not Bazel's selection of 2.0.0");
     let c = latest();
-    let err = discover(both(&c), SDK_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("major", "1.0.0")])), Mode::ForNewLock).unwrap_err();
+    let err = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("major", "1.0.0")])), Mode::ForNewLock).unwrap_err();
     assert_eq!(err.code, Code::Resolution, "{err}");
 }
 
@@ -77,7 +77,7 @@ fn bazel_accepts_two_majors_so_discovery_refuses() {
 #[test]
 fn check_graph_detects_violations() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &Roots::Project(diamond()), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(diamond()), Mode::ForNewLock).unwrap();
     let original = read_graph("diamond-graph.json");
     let not_zlib_999 = |n: &str, v: &str| !(n == "zlib" && v == "9.9.9");
     let cases: [(&str, &str, &str, Upstream, &str); 3] = [
@@ -160,7 +160,7 @@ fn graph_of(modules: &[(&str, &[&str])]) -> Graph {
 fn check_graph_locks_the_cans_of_a_workspace() {
     let c = latest();
     let roots = members(&[("app", "1.0.0", &[("left", "1.0.0"), ("lib", "1.0.0")]), ("lib", "1.2.0", &[("right", "1.0.0")])]);
-    let d = discover(both(&c), SDK_ID, &roots, Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &roots, Mode::ForNewLock).unwrap();
     assert!(d.requests.iter().all(|r| r.name != "lib") && d.requests.iter().any(|r| r.name == "right" && r.by == "crates/lib/rack.toml"), "{:?}", d.requests);
     let good: [(&str, &[&str]); 6] = [
         (ROOT_KEY, &["can.app@_", "can.lib@_", "rattle@_"]),
@@ -189,14 +189,14 @@ fn check_graph_locks_the_cans_of_a_workspace() {
 
     // base is a member: left and right get it, as long as its version gives what they ask.
     let base = |version: &'static str, asks: &'static [(&'static str, &'static str)]| members(&[("app", "1.0.0", &[("right", "1.0.0")]), ("base", version, asks)]);
-    let d = discover(both(&c), SDK_ID, &base("1.4.0", &[]), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &base("1.4.0", &[]), Mode::ForNewLock).unwrap();
     assert_eq!(d.releases.keys().collect::<Vec<_>>(), ["right@1.0.0"]);
-    let e = discover(both(&c), SDK_ID, &base("1.0.0", &[]), Mode::ForNewLock).unwrap_err().to_string();
+    let e = discover(both(&c), TOOLCHAIN_ID, &base("1.0.0", &[]), Mode::ForNewLock).unwrap_err().to_string();
     assert!(e.contains("right@1.0.0 asks for base@1.1.0, and crates/base/rack.toml is 1.0.0"), "{e}");
 
     // A cycle through a can, which no member's manifest shows alone.
     let roots = base("1.4.0", &[("right", "1.0.0")]);
-    let d = discover(both(&c), SDK_ID, &roots, Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &roots, Mode::ForNewLock).unwrap();
     let g = graph_of(&[(ROOT_KEY, &["can.app@_", "can.base@_"]), ("can.app@_", &["can.right@1.0.0"]), ("can.right@1.0.0", &["can.base@_"]), ("can.base@_", &["can.right@1.0.0"])]);
     let e = check_graph(&g, &d, &roots, &any_upstream).unwrap_err().to_string();
     assert!(e.contains("in a cycle: app → right@1.0.0 → base → right@1.0.0"), "{e}");

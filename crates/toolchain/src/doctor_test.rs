@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error};
-use rack_registrytest::SyntheticSdk;
+use rack_registrytest::SyntheticToolchain;
 use rack_schema::Status;
 use rack_transport::Cancel;
 
@@ -97,8 +97,8 @@ fn doctor_memory_is_what_a_checked_build_needs() {
     }
 }
 
-// The disk check asks for what an SDK and a checked build need (section 1.3: 10 GiB free), not
-// more: an install takes 4.4 GiB with its cached archive, and replacing an SDK holds two at
+// The disk check asks for what a toolchain and a checked build need (section 1.3: 10 GiB free), not
+// more: an install takes 4.4 GiB with its cached archive, and replacing a toolchain holds two at
 // once.
 #[test]
 fn doctor_disk_is_what_an_install_needs() {
@@ -115,7 +115,7 @@ fn doctor_disk_is_what_an_install_needs() {
     }
 }
 
-// The 10 GiB counts what rack already holds: once an SDK is installed, with its archive in the
+// The 10 GiB counts what rack already holds: once a toolchain is installed, with its archive in the
 // cache, doctor asks only for the rest, so a host that passed before an install passes after
 // it.
 #[test]
@@ -126,8 +126,8 @@ fn doctor_disk_counts_what_rack_holds() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, vec![0u8; size]).unwrap();
     };
-    write(f.m.dirs.sdk("0.1.0").join("bin/rattle"), 3000);
-    write(f.m.dirs.sdk("0.1.0").join("rattle/lib.rt"), 1000);
+    write(f.m.dirs.toolchain("0.1.0").join("bin/rattle"), 3000);
+    write(f.m.dirs.toolchain("0.1.0").join("rattle/lib.rt"), 1000);
     write(f.m.dirs.cas().join("sha256/ab/archive"), 500);
     let held = 4500u64;
     for (free, pass) in [(MIN_FREE_BYTES - held, true), (MIN_FREE_BYTES - held - 1, false), (MIN_FREE_BYTES, true)] {
@@ -153,7 +153,7 @@ fn doctor_disk_says_what_kept_results_take() {
     };
     let none = disk(&mut f, MIN_FREE_BYTES - 1);
     assert!(none.status == FAIL && !none.message.contains("proof results"), "{none:?}");
-    let kept = f.m.dirs.proofs().join("sdk/own/key.tar");
+    let kept = f.m.dirs.proofs().join("toolchain/own/key.tar");
     fs::create_dir_all(kept.parent().unwrap()).unwrap();
     fs::File::create(&kept).unwrap().set_len(3 << 30).unwrap();
     let short = disk(&mut f, MIN_FREE_BYTES - 1);
@@ -168,17 +168,17 @@ fn names_root(message: &str, root: &rack_trust::Root) -> bool {
     message.contains(&format!("registry {} at {}, key {}, can review {};", root.registry_id, root.origin, rack_registrytest::digest(&root.public_key), root.review.as_str()))
 }
 
-// Before any SDK is installed or any catalog fetched, those checks are not applicable, which is
-// no failure; an installed default SDK is verified and smoke-checked, and a damaged one fails.
+// Before any toolchain is installed or any catalog fetched, those checks are not applicable, which is
+// no failure; an installed default toolchain is verified and smoke-checked, and a damaged one fails.
 #[test]
-fn doctor_sdk_and_trust_state() {
-    let mut f = Fixture::new("doctor-sdk");
+fn doctor_toolchain_and_trust_state() {
+    let mut f = Fixture::new("doctor-toolchain");
     let c = Cancel::new();
     let doctor_root = f.home.path().join("doctor");
     f.m.host = doctor_host(&doctor_root, &ALL_PROGRAMS, "no sandbox here");
     let r = f.m.doctor(&c);
-    let sdk = check_of(&r, "sdk");
-    assert!(sdk.status == NOT_APPLICABLE && sdk.message.contains("no SDK is installed"), "sdk before install: {sdk:?}");
+    let toolchain = check_of(&r, "toolchain");
+    assert!(toolchain.status == NOT_APPLICABLE && toolchain.message.contains("no toolchain is installed"), "toolchain before install: {toolchain:?}");
     let trust = check_of(&r, "trust-state");
     assert!(trust.status == NOT_APPLICABLE && names_root(&trust.message, &f.m.root), "trust-state before any catalog: {trust:?}");
     f.m.root.review = rack_schema::ReviewPolicy::Optional;
@@ -186,15 +186,15 @@ fn doctor_sdk_and_trust_state() {
     let trust = check_of(&r, "trust-state");
     assert!(names_root(&trust.message, &f.m.root) && trust.message.contains("can review optional"), "a registry whose review is optional: {trust:?}");
     f.m.root.review = rack_schema::ReviewPolicy::Required;
-    assert_eq!(r.sdk, None);
+    assert_eq!(r.toolchain, None);
 
     f.m.host = fake_host(&f.home.path().join("host-a"), "avx avx2");
-    f.publish(&SyntheticSdk::new("0.1.0"), Status::Active);
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
     f.m.install(&c, "0.1.0").unwrap();
     f.m.host = doctor_host(&doctor_root, &ALL_PROGRAMS, "no sandbox here");
     let r = f.m.doctor(&c);
-    let sdk = check_of(&r, "sdk");
-    assert!(sdk.status == NOT_APPLICABLE && sdk.message.contains("no default"), "sdk with no default: {sdk:?}");
+    let toolchain = check_of(&r, "toolchain");
+    assert!(toolchain.status == NOT_APPLICABLE && toolchain.message.contains("no default"), "toolchain with no default: {toolchain:?}");
     let trust = check_of(&r, "trust-state");
     assert!(trust.status == PASS && names_root(&trust.message, &f.m.root), "trust-state: {trust:?}");
     // An old catalog is a warning, with its age, and no failure.
@@ -209,11 +209,11 @@ fn doctor_sdk_and_trust_state() {
     f.m.set_default(&c, "0.1.0").unwrap();
     f.m.host = doctor_host(&doctor_root, &ALL_PROGRAMS, "no sandbox here");
     let r = f.m.doctor(&c);
-    assert!(check_of(&r, "sdk").status == PASS && r.sdk.as_deref() == Some("0.1.0"), "sdk: {:?} {:?}", check_of(&r, "sdk"), r.sdk);
-    let rattle = f.m.dirs.sdk("0.1.0").join("bin/rattle");
+    assert!(check_of(&r, "toolchain").status == PASS && r.toolchain.as_deref() == Some("0.1.0"), "toolchain: {:?} {:?}", check_of(&r, "toolchain"), r.toolchain);
+    let rattle = f.m.dirs.toolchain("0.1.0").join("bin/rattle");
     fs::set_permissions(&rattle, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(&rattle, "#!/bin/sh\nexit 1\n").unwrap();
     let r = f.m.doctor(&c);
-    let sdk = check_of(&r, "sdk");
-    assert!(sdk.status == FAIL && sdk.message.contains("bin/rattle"), "damaged sdk: {sdk:?}");
+    let toolchain = check_of(&r, "toolchain");
+    assert!(toolchain.status == FAIL && toolchain.message.contains("bin/rattle"), "damaged toolchain: {toolchain:?}");
 }

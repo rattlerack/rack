@@ -17,7 +17,7 @@ lungo-build.workspace = true
 
 [dev-dependencies]
 rack-trust.workspace = true
-rack-sdk.workspace = true
+rack-toolchain.workspace = true
 rack-project.workspace = true
 rack-registry.workspace = true
 rack-publish.workspace = true

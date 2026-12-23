@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, code_of};
 use rack_registrytest::Origin;
-use rack_schema::{Envelope, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, Review, ReviewPolicy, Status, Time};
+use rack_schema::{Envelope, CanRecord, ProofReport, ProofReportToolchain, ProofReportStep, Review, ReviewPolicy, Status, Time};
 use rack_transport::Cancel;
 use rack_trust::{Store, Use};
 
@@ -13,7 +13,7 @@ use crate::*;
 
 /// A proof report of a candidate's checked build. The maintainer's real reports come from rack
 /// registry build; these tests are of what publication does with one.
-pub(crate) fn report_for(c: &Candidate, sdk: &FixtureSdk, edit: Option<&dyn Fn(&mut ProofReport)>) -> Vec<u8> {
+pub(crate) fn report_for(c: &Candidate, toolchain: &FixtureToolchain, edit: Option<&dyn Fn(&mut ProofReport)>) -> Vec<u8> {
     let mut r = ProofReport {
         name: c.record.name.clone(),
         version: c.record.version.clone(),
@@ -21,11 +21,11 @@ pub(crate) fn report_for(c: &Candidate, sdk: &FixtureSdk, edit: Option<&dyn Fn(&
         source_repo: c.record.source_repo.clone(),
         source_commit: c.record.source_commit.clone(),
         source_path: c.record.source_path.clone(),
-        sdk: ProofReportSdk {
-            id: sdk.manifest.id.clone(),
-            archive_sha256: sdk.record.archive.sha256.clone(),
-            compiler_sha256: sdk.manifest.compiler_sha256.clone(),
-            proof_report_sha256: sdk.manifest.proof_report_sha256.clone(),
+        toolchain: ProofReportToolchain {
+            id: toolchain.manifest.id.clone(),
+            archive_sha256: toolchain.record.archive.sha256.clone(),
+            compiler_sha256: toolchain.manifest.compiler_sha256.clone(),
+            proof_report_sha256: toolchain.manifest.proof_report_sha256.clone(),
         },
         graph: vec![],
         build: ProofReportStep { targets: vec![format!("//:{}", c.record.name)], exit_code: 0, events_sha256: rack_project::sha256(b"build events") },
@@ -70,7 +70,7 @@ impl Fixture {
     }
 
     pub fn with(review: ReviewPolicy) -> Fixture {
-        Fixture { reg: new_registry(new_sdk("0.1.0"), review), server: Origin::new(), cancel: Cancel::new(), now: T0.add(3600), reviewer: Some("reviewer".into()) }
+        Fixture { reg: new_registry(new_toolchain("0.1.0"), review), server: Origin::new(), cancel: Cancel::new(), now: T0.add(3600), reviewer: Some("reviewer".into()) }
     }
 
     pub fn tick(&mut self) -> Time {
@@ -81,17 +81,17 @@ impl Fixture {
 
     pub fn review(&mut self, s: &Submitted, target: &str) -> rack_failure::Result<Candidate> {
         let now = self.tick();
-        let sdks = self.reg.sdks();
+        let toolchains = self.reg.toolchains();
         let index = self.reg.index();
-        review(&self.reg.state, Listed { index: &index, name: &s.name, version: &s.version, clone: &s.clone }, target, &sdks, now)
+        review(&self.reg.state, Listed { index: &index, name: &s.name, version: &s.version, clone: &s.clone }, target, &toolchains, now)
     }
 
     /// Reviews a version and writes a checked build's output for it with a report, which
     /// `edit` may change, returning the output folder.
     pub fn build(&mut self, rel: &Submitted, edit: Option<&dyn Fn(&mut ProofReport)>) -> (PathBuf, CanRecord, Vec<u8>) {
-        let id = self.sdk.manifest.id.clone();
+        let id = self.toolchain.manifest.id.clone();
         let c = self.review(rel, &id).unwrap();
-        let report = report_for(&c, &self.sdk, edit);
+        let report = report_for(&c, &self.toolchain, edit);
         let out = self.temp("build");
         std::fs::create_dir_all(&out).unwrap();
         let rec = write_built(&self.state, &c, &report, &out).unwrap();
@@ -102,7 +102,7 @@ impl Fixture {
     /// the release registry would.
     pub fn upload(&self, rec: &CanRecord, archive: &[u8], report: &[u8]) {
         self.server.put(&rec.archive.url, archive.to_vec());
-        self.server.put(&rec.proof_report_url_by_sdk[&rec.supported_sdks[0]], report.to_vec());
+        self.server.put(&rec.proof_report_url_by_toolchain[&rec.supported_toolchains[0]], report.to_vec());
     }
 
     pub fn archive_of(&self, out: &Path, rec: &CanRecord) -> Vec<u8> {
@@ -125,9 +125,9 @@ impl Fixture {
         let now = self.tick();
         let uploads = Uploads { policy: self.server.policies().1, scratch: self.reg.home.path().to_path_buf(), cancel: &self.cancel };
         let reg = &mut self.reg;
-        let (sdk, names) = (reg.sdk.manifest.clone(), reg.sdk.names.clone());
-        let sdks = move |id: &str| if id == sdk.id { Ok((sdk.clone(), names.clone())) } else { Err(rack_failure::Error::new(Code::SdkMissing, format!("SDK {id} is not installed"))) };
-        publish(&mut reg.state, &index, &s.clone, out, &reviewed, &sdks, &uploads, now)
+        let (toolchain, names) = (reg.toolchain.manifest.clone(), reg.toolchain.names.clone());
+        let toolchains = move |id: &str| if id == toolchain.id { Ok((toolchain.clone(), names.clone())) } else { Err(rack_failure::Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed"))) };
+        publish(&mut reg.state, &index, &s.clone, out, &reviewed, &toolchains, &uploads, now)
     }
 
     /// Takes a version from review through a checked build and upload to the ledger.
@@ -159,7 +159,7 @@ impl Fixture {
     }
 
     pub fn submit_tree(&self, name: &str, version: &str, deps: &[(&str, &str)], submitter: &str) -> Submitted {
-        self.submit(&lib_tree(&self.sdk.manifest, name, version, deps), submitter, None)
+        self.submit(&lib_tree(&self.toolchain.manifest, name, version, deps), submitter, None)
     }
 }
 
@@ -191,7 +191,7 @@ fn test_candidate_to_active() {
 #[test]
 fn test_a_can_in_a_folder_of_its_repository_publishes() {
     let mut f = Fixture::new();
-    let tree = lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]);
+    let tree = lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]);
     let s = f.submit_in(&tree, "alice", "crates/hexbite", Some(&|project: &Path| {
         // The repository's root has files of a can's names too, which are not this can's.
         write_file(&project.join("../../LICENSE"), b"another licence\n");
@@ -210,8 +210,8 @@ fn test_a_can_in_a_folder_of_its_repository_publishes() {
 #[test]
 fn test_a_source_that_is_not_the_repositorys_is_refused() {
     let mut f = Fixture::new();
-    let id = f.sdk.manifest.id.clone();
-    let tree = lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]);
+    let id = f.toolchain.manifest.id.clone();
+    let tree = lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]);
     let s = f.submit(&tree, "alice", None);
     let commit = git(&s.clone, &["rev-parse", "HEAD"]);
 
@@ -263,7 +263,7 @@ fn test_a_build_of_another_entry_is_refused() {
 #[test]
 fn test_a_withdrawn_version_and_anothers_review_are_refused() {
     let mut f = Fixture::new();
-    let id = f.sdk.manifest.id.clone();
+    let id = f.toolchain.manifest.id.clone();
     let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
     let (out, rec, report) = f.build(&s, None);
     f.upload(&rec, &f.archive_of(&out, &rec), &report);
@@ -378,20 +378,20 @@ fn test_publication_refusals_at_review() {
         ),
         (
             "a reserved name",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("rack.toml", |b| replace(b, "\"hexbite\"", "\"core\"")))),
+            |f| f.submit(&lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("rack.toml", |b| replace(b, "\"hexbite\"", "\"core\"")))),
             RULE_NAME,
         ),
-        ("a module's name the SDK bundles", |f| f.submit_tree("zlib", "1.0.0", &[], "alice"), RULE_NAME),
+        ("a module's name the toolchain bundles", |f| f.submit_tree("zlib", "1.0.0", &[], "alice"), RULE_NAME),
         (
             "license mismatch",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("LICENSE", |b| replace(b, "Apache License", "Other License")))),
+            |f| f.submit(&lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("LICENSE", |b| replace(b, "Apache License", "Other License")))),
             RULE_LICENSE,
         ),
         (
             "arbitrary BUILD",
             |f| {
                 f.submit(
-                    &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]),
+                    &lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]),
                     "alice",
                     Some(&edited("BUILD.bazel", |mut b| {
                         b.extend_from_slice(b"genrule(name = \"hook\", cmd = \"curl\")\n");
@@ -403,14 +403,14 @@ fn test_publication_refusals_at_review() {
         ),
         (
             "hook file",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&|dir: &Path| write_file(&dir.join("specs/hooks.bzl"), b"def hook(): pass\n"))),
+            |f| f.submit(&lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&|dir: &Path| write_file(&dir.join("specs/hooks.bzl"), b"def hook(): pass\n"))),
             RULE_FILES,
         ),
         (
             "FFI",
             |f| {
                 f.submit(
-                    &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]),
+                    &lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]),
                     "alice",
                     Some(&edited("src/lib.rt", |mut b| {
                         b.extend_from_slice(b"extern \"C\" { fn write(); }\n");
@@ -422,14 +422,14 @@ fn test_publication_refusals_at_review() {
         ),
         (
             "unproved rule",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("BUILD.bazel", |b| replace(b, "    ],\n)", "    ],\n    proved = False,\n)")))),
+            |f| f.submit(&lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("BUILD.bazel", |b| replace(b, "    ],\n)", "    ],\n    proved = False,\n)")))),
             RULE_GENERATED,
         ),
         (
             "source mutated after prepare",
             |f| {
                 f.submit(
-                    &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]),
+                    &lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]),
                     "alice",
                     Some(&edited("src/lib.rt", |mut b| {
                         b.extend_from_slice(b"pub fn more() {}\n");
@@ -465,7 +465,7 @@ fn test_publication_refusals_at_review() {
                 f.publish(&rel);
                 f.reopen();
                 // The same version again, with other source.
-                let tree = lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]).set("src/lib.rt", b"pub fn other() {}\n");
+                let tree = lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]).set("src/lib.rt", b"pub fn other() {}\n");
                 f.submit(&tree, "alice", Some(&|_: &Path| {}))
             },
             RULE_DUPLICATE,
@@ -475,7 +475,7 @@ fn test_publication_refusals_at_review() {
         let mut f = Fixture::new();
         let rel = make(&mut f);
         let before = f.state.events.len();
-        let id = f.sdk.manifest.id.clone();
+        let id = f.toolchain.manifest.id.clone();
         let res = f.review(&rel, &id);
         assert_eq!(res.as_ref().err().map(rule_of), Some(rule.to_string()), "{name}: {:?}", res.as_ref().err().map(|e| e.to_string()));
         want_rule(res.map(|_| ()), rule);
@@ -488,20 +488,20 @@ fn test_publication_refusals_at_review() {
 fn test_publication_refuses_a_mismatched_proof_report() {
     let mut f = Fixture::new();
     let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
-    let id = f.sdk.manifest.id.clone();
+    let id = f.toolchain.manifest.id.clone();
     let c = f.review(&rel, &id).unwrap();
     // rack itself never writes such a report.
     let out = f.temp("forged");
     std::fs::create_dir_all(&out).unwrap();
-    let bad = report_for(&c, &f.sdk, Some(&|r: &mut ProofReport| r.archive_sha256 = rack_project::sha256(b"x")));
+    let bad = report_for(&c, &f.toolchain, Some(&|r: &mut ProofReport| r.archive_sha256 = rack_project::sha256(b"x")));
     want_rule(write_built(&f.state, &c, &bad, &out), RULE_REPORT);
     // One swapped into a build's output after the build is refused at publication.
     let (out, mut rec, _) = f.build(&rel, None);
-    let forged = report_for(&c, &f.sdk, Some(&|r: &mut ProofReport| r.source_commit = "0".repeat(40)));
+    let forged = report_for(&c, &f.toolchain, Some(&|r: &mut ProofReport| r.source_commit = "0".repeat(40)));
     let name = report_name(&rec.name, &rec.version, &id, &rack_project::sha256(&forged));
     write_file(&out.join(&name), &forged);
-    rec.proof_report_sha256_by_sdk.insert(id.clone(), rack_project::sha256(&forged));
-    rec.proof_report_url_by_sdk.insert(id.clone(), asset_url(rack_registrytest::RELEASES, &rec.name, &rec.version, &name));
+    rec.proof_report_sha256_by_toolchain.insert(id.clone(), rack_project::sha256(&forged));
+    rec.proof_report_url_by_toolchain.insert(id.clone(), asset_url(rack_registrytest::RELEASES, &rec.name, &rec.version, &name));
     std::fs::write(out.join(RELEASE_FILE), rack_schema::canonical(&rec.value()).unwrap()).unwrap();
     f.upload(&rec, &f.archive_of(&out, &rec), &forged);
     want_rule(f.publish_build(&rel, &out), RULE_REPORT);
@@ -540,21 +540,21 @@ fn test_publication_refuses_an_edited_release_record() {
 fn test_publication_refuses_a_dependency_that_is_not_published() {
     let mut f = Fixture::new();
     let rel = f.submit_tree("tincan", "1.0.0", &[("hexbite", "1.0.0")], "alice");
-    let id = f.sdk.manifest.id.clone();
+    let id = f.toolchain.manifest.id.clone();
     want_rule(f.review(&rel, &id), RULE_DEPENDENCY);
 }
 
 #[test]
-fn test_publication_refuses_a_yanked_sdk() {
+fn test_publication_refuses_a_yanked_toolchain() {
     let mut f = Fixture::new();
     let now = f.tick();
-    set_sdk(&mut f.reg.state, "0.1.0", Status::Yanked, "superseded", now).unwrap();
+    set_toolchain(&mut f.reg.state, "0.1.0", Status::Yanked, "superseded", now).unwrap();
     let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
-    let id = f.sdk.manifest.id.clone();
-    want_rule(f.review(&rel, &id), RULE_SDK);
+    let id = f.toolchain.manifest.id.clone();
+    want_rule(f.review(&rel, &id), RULE_TOOLCHAIN);
 }
 
-// A dependent can publishes once its dependency is active against the same SDK, and an
+// A dependent can publishes once its dependency is active against the same toolchain, and an
 // owner publishes further versions.
 #[test]
 fn test_dependent_and_later_versions() {
@@ -609,17 +609,17 @@ fn test_status_changes_in_snapshots() {
         assert_eq!(refusal_of(&err), Some(Refusal::RevokedIsFinal), "a revoked release became {status}: {err}");
     }
 
-    // SDKs: yank stops installs, revoke blocks use.
+    // toolchains: yank stops installs, revoke blocks use.
     let now = f.tick();
-    set_sdk(&mut f.reg.state, "0.1.0", Status::Yanked, "superseded by 0.2.0", now).unwrap();
+    set_toolchain(&mut f.reg.state, "0.1.0", Status::Yanked, "superseded by 0.2.0", now).unwrap();
     let env = f.snapshot();
     let cat = client.accept(&env, f.now).unwrap();
-    assert_eq!(cat.use_sdk("0.1.0", Use::Fresh).map_err(|e| e.code).err(), Some(Code::Yanked), "a yanked SDK is installed anew");
+    assert_eq!(cat.use_toolchain("0.1.0", Use::Fresh).map_err(|e| e.code).err(), Some(Code::Yanked), "a yanked toolchain is installed anew");
     let now = f.tick();
-    set_sdk(&mut f.reg.state, "0.1.0", Status::Revoked, "compromised", now).unwrap();
+    set_toolchain(&mut f.reg.state, "0.1.0", Status::Revoked, "compromised", now).unwrap();
     let env = f.snapshot();
     let cat = client.accept(&env, f.now).unwrap();
-    assert_eq!(cat.use_sdk("0.1.0", Use::Locked(rack_trust::Status::Active)).map_err(|e| e.code).err(), Some(Code::Revoked), "a revoked SDK is used");
+    assert_eq!(cat.use_toolchain("0.1.0", Use::Locked(rack_trust::Status::Active)).map_err(|e| e.code).err(), Some(Code::Revoked), "a revoked toolchain is used");
     assert_eq!(f.state.snapshots.len(), 5);
 }
 
@@ -680,7 +680,7 @@ fn test_sign_refuses() {
     };
     let good = payload_of(&|_| {});
     sign(&good, &f.key, Some(&first), ReviewPolicy::Required, issued).expect("a good payload");
-    let other = rack_registrytest::Catalog { sequence: 1, issued: T0, previous: None, sdks: vec![], cans: vec![] }.envelope();
+    let other = rack_registrytest::Catalog { sequence: 1, issued: T0, previous: None, toolchains: vec![], cans: vec![] }.envelope();
     let cases: Vec<(&str, Vec<u8>, Option<&[u8]>, Code)> = vec![
         (
             "a dropped release",
@@ -733,8 +733,8 @@ fn write_mode(p: &Path, data: &[u8], mode: u32) {
 // Publication that would pass the catalog's 500 releases is refused.
 #[test]
 fn test_release_capacity() {
-    let sdk = new_sdk("0.1.0");
-    let mut l = Ledger::default().apply(&rack_schema::Change::AddSdk(sdk.record.clone())).unwrap();
+    let toolchain = new_toolchain("0.1.0");
+    let mut l = Ledger::default().apply(&rack_schema::Change::AddToolchain(toolchain.record.clone())).unwrap();
     let publish = |l: &Ledger, i: usize| {
         let r = CanRecord {
             name: "bulk".into(),
@@ -749,9 +749,9 @@ fn test_release_capacity() {
             source_commit: "a".repeat(40),
             source_path: ".".into(),
             reviewed: true,
-            supported_sdks: vec!["0.1.0".into()],
-            proof_report_sha256_by_sdk: [("0.1.0".to_string(), rack_project::sha256(b"r"))].into(),
-            proof_report_url_by_sdk: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/a/release/1.0.0/r.json".to_string())].into(),
+            supported_toolchains: vec!["0.1.0".into()],
+            proof_report_sha256_by_toolchain: [("0.1.0".to_string(), rack_project::sha256(b"r"))].into(),
+            proof_report_url_by_toolchain: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/a/release/1.0.0/r.json".to_string())].into(),
             state: Status::Active,
             reason: None,
             published_at: T0,
@@ -783,7 +783,7 @@ fn temporary_folders_are_private() {
     assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
 }
 
-// A later SDK that bundles a module called what a can is changes nothing for the can; one whose
+// A later toolchain that bundles a module called what a can is changes nothing for the can; one whose
 // Rattle library has a crate of that name is not added, since the can could not be built with it.
 #[test]
 fn test_a_published_can_keeps_its_name() {
@@ -791,24 +791,24 @@ fn test_a_published_can_keeps_its_name() {
     let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
     f.publish(&rel);
     f.reopen();
-    f.reg.sdk.names.modules.insert("hexbite".into());
+    f.reg.toolchain.names.modules.insert("hexbite".into());
     let rel = f.submit_tree("hexbite", "1.1.0", &[], "alice");
     f.publish(&rel);
     f.reopen();
 
     let mut add = |id: &str, crate_name: &str| {
-        let mut sdk = rack_registrytest::SyntheticSdk::new(id);
-        sdk.entries.insert(format!("rattle/library/{crate_name}/src/lib.rt"), rack_registrytest::Entry::file(""));
-        let archive = sdk.archive();
+        let mut toolchain = rack_registrytest::SyntheticToolchain::new(id);
+        toolchain.entries.insert(format!("rattle/library/{crate_name}/src/lib.rt"), rack_registrytest::Entry::file(""));
+        let archive = toolchain.archive();
         let now = f.tick();
-        let record = rack_registrytest::record(&sdk.manifest, &archive, Status::Active, now);
+        let record = rack_registrytest::record(&toolchain.manifest, &archive, Status::Active, now);
         f.server.put(&record.archive.url, archive);
         let uploads = Uploads { policy: f.server.policies().1, scratch: f.reg.home.path().to_path_buf(), cancel: &f.cancel };
-        add_sdk(&mut f.reg.state, record, &uploads, now)
+        add_toolchain(&mut f.reg.state, record, &uploads, now)
     };
     let err = add("0.2.0", "hexbite").unwrap_err();
     assert!(rule_of(&err) == RULE_NAME && err.to_string().contains("a crate hexbite, which is a published can"), "{err}");
-    add("0.2.0", "json").expect("an SDK whose crates no can is named like");
+    add("0.2.0", "json").expect("a toolchain whose crates no can is named like");
 }
 
 // A path that is a bare file name is a file of the current folder, as in `--out 1.json`.

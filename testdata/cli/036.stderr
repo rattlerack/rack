@@ -1,2 +1,2 @@
-error: unknown command "sdk upgrade"
-hint: sdk has list, install, default, remove, use
+error: unknown command "toolchain upgrade"
+hint: toolchain has list, install, default, remove, use

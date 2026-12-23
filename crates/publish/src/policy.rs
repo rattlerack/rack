@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
-use rack_schema::{AuthorMetadata, Manifest, SdkManifest};
+use rack_schema::{AuthorMetadata, Manifest, ToolchainManifest};
 
 use crate::tree::{File, Tree};
 
@@ -34,7 +34,7 @@ pub const RULE_MUTATION: &str = "source-mutation";
 pub const RULE_REPORT: &str = "proof-report";
 pub const RULE_UPLOAD: &str = "upload";
 pub const RULE_DUPLICATE: &str = "duplicate-version";
-pub const RULE_SDK: &str = "sdk";
+pub const RULE_TOOLCHAIN: &str = "toolchain";
 pub const RULE_DEPENDENCY: &str = "dependency";
 pub const RULE_CAPACITY: &str = "capacity";
 pub const RULE_STATUS: &str = "status";
@@ -241,17 +241,17 @@ pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
     })
 }
 
-/// Checks a can tree against the publication policy of section 8.4, for the SDK it is built
+/// Checks a can tree against the publication policy of section 8.4, for the toolchain it is built
 /// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
 /// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
 /// dependency, unproved module or axiom), and its source, which may declare no foreign code.
-pub fn check_can(t: &Tree, sdk: &SdkManifest) -> Result<Can> {
+pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
     if m.kind != "lib" {
         return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("{} is a {}: only a library is published", m.name, m.kind)));
     }
-    if sdk.id != m.sdk {
-        return Err(policy_error(RULE_SDK, MANIFEST_FILE, format!("rack.toml selects SDK {}, but the can is checked with SDK {}", m.sdk, sdk.id)));
+    if toolchain.id != m.toolchain {
+        return Err(policy_error(RULE_TOOLCHAIN, MANIFEST_FILE, format!("rack.toml selects toolchain {}, but the can is checked with toolchain {}", m.toolchain, toolchain.id)));
     }
 
     let meta = m.author_metadata().map_err(|e| Error::wrap(Code::Policy, e, "rack.toml lacks what publishing needs").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
@@ -261,7 +261,7 @@ pub fn check_can(t: &Tree, sdk: &SdkManifest) -> Result<Can> {
         return Err(policy_error(RULE_LICENSE, LICENSE_FILE, format!("LICENSE is not the text of {}, the licence rack.toml declares", meta.license)).with("license", meta.license.clone()));
     }
 
-    let module = rack_project::generate_module(&m, sdk)?;
+    let module = rack_project::generate_module(&m, toolchain)?;
     let build = rack_project::generate_build(&m)?;
     for (name, want) in [(MODULE_FILE, &module), (BUILD_FILE, &build)] {
         if t.get(name) != Some(want.as_slice()) {

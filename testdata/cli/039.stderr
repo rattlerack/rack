@@ -1,2 +1,2 @@
-error: --offline is not allowed with sdk install
-hint: usage: rack sdk install ID
+error: --offline is not allowed with toolchain install
+hint: usage: rack toolchain install ID

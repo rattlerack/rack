@@ -24,9 +24,9 @@ pub const HOST_MEMORY_GIB: u64 = 12;
 /// since firmware and kernel keep some, so 11 GiB passes.
 pub const MIN_MEMORY_BYTES: u64 = 11 << 30;
 /// The disk section 1.3 asks for, counting what rack already holds: free space and its installed
-/// SDKs and cache together. An SDK takes 4.4 GiB installed with its archive in the cache, and a
+/// toolchains and cache together. A toolchain takes 4.4 GiB installed with its archive in the cache, and a
 /// checked build adds next to nothing on disk, as its outputs stay in the sandbox's memory;
-/// what quick checks prepare of an SDK takes 1.1 GiB. Replacing an SDK holds two at once, which
+/// what quick checks prepare of a toolchain takes 1.1 GiB. Replacing a toolchain holds two at once, which
 /// 10 GiB leaves room for.
 pub const HOST_FREE_GIB: u64 = 10;
 /// [`HOST_FREE_GIB`] in bytes: free and held by rack together.
@@ -101,10 +101,10 @@ impl Host {
         Ok((id, version))
     }
 
-    /// Checks the SDK's target: Linux on x86-64 with AVX2.
+    /// Checks the toolchain's target: Linux on x86-64 with AVX2.
     pub fn check_cpu(&self) -> Result<()> {
         if self.os != "linux" || self.arch != "amd64" {
-            return Err(Error::new(Code::UnsupportedHost, format!("this host is {}/{}; the SDK's target is linux-x86_64-avx2", self.os, self.arch)).with("check", "cpu"));
+            return Err(Error::new(Code::UnsupportedHost, format!("this host is {}/{}; the toolchain's target is linux-x86_64-avx2", self.os, self.arch)).with("check", "cpu"));
         }
         let data = fs::read_to_string(self.file("proc/cpuinfo")).map_err(|e| Error::wrap(Code::UnsupportedHost, e, "cannot read /proc/cpuinfo").with("check", "cpu"))?;
         for line in data.split('\n') {
@@ -116,7 +116,7 @@ impl Host {
                     break;
                 }
         }
-        Err(Error::new(Code::UnsupportedHost, "this CPU lacks AVX2; the SDK's target is linux-x86_64-avx2").with("check", "cpu"))
+        Err(Error::new(Code::UnsupportedHost, "this CPU lacks AVX2; the toolchain's target is linux-x86_64-avx2").with("check", "cpu"))
     }
 
     pub(crate) fn mem_total(&self) -> io::Result<u64> {
@@ -195,7 +195,7 @@ pub(crate) fn run_bounded(cmd: &mut Command, cancel: &Cancel, limit: Duration) -
 /// rack's state folders (section 7.6), each the rattlerack folder under its XDG base.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
-    /// Holds the installed rack, the installed SDKs and their records.
+    /// Holds the installed rack, the installed toolchains and their records.
     pub data: PathBuf,
     /// Holds the archive cache, the accepted catalogs, the trust state and what the checks for a
     /// newer rack found.
@@ -244,12 +244,12 @@ impl Dirs {
         Ok(Dirs { data: base("XDG_DATA_HOME", ".local/share")?, cache: base("XDG_CACHE_HOME", ".cache")?, config: base("XDG_CONFIG_HOME", ".config")? })
     }
 
-    pub fn sdks(&self) -> PathBuf {
-        self.data.join("sdks")
+    pub fn toolchains(&self) -> PathBuf {
+        self.data.join("toolchains")
     }
 
-    pub fn sdk(&self, id: &str) -> PathBuf {
-        self.sdks().join(id)
+    pub fn toolchain(&self, id: &str) -> PathBuf {
+        self.toolchains().join(id)
     }
 
     pub fn installs(&self) -> PathBuf {
@@ -269,7 +269,7 @@ impl Dirs {
     }
 
     pub fn use_lock(&self, id: &str) -> PathBuf {
-        self.locks().join(format!("sdk-{id}.lock"))
+        self.locks().join(format!("toolchain-{id}.lock"))
     }
 
     /// The folder of the installed rack, which `rack setup` puts on PATH.
@@ -296,7 +296,7 @@ impl Dirs {
         self.cache.join("self-update.log")
     }
 
-    /// What quick checks read of each SDK, made from it (section 7.6).
+    /// What quick checks read of each toolchain, made from it (section 7.6).
     pub fn prepared(&self) -> PathBuf {
         self.cache.join("prepared")
     }
@@ -314,12 +314,12 @@ impl Dirs {
         self.config.join("config.json")
     }
 
-    /// What rack holds on disk: the bytes of every file of its installed SDKs, of its cache and of
+    /// What rack holds on disk: the bytes of every file of its installed toolchains, of its cache and of
     /// what quick checks prepared. The proof results kept for reuse are left out: they are the first
     /// to go when room is short, and [`Dirs::proof_bytes`] counts them.
     /// A folder that does not exist holds none.
     pub fn held_bytes(&self) -> io::Result<u64> {
-        [self.sdks(), self.cas(), self.prepared()].iter().map(|root| bytes_under(root)).sum()
+        [self.toolchains(), self.cas(), self.prepared()].iter().map(|root| bytes_under(root)).sum()
     }
 
     /// The bytes of the proof results kept for reuse.

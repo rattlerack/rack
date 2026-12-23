@@ -11,7 +11,7 @@ use crate::{crash, BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_mo
 
 /// rack init of a library below the workspace at `top`, in `parent`.
 fn init_below(top: &Path, parent: &str, name: &str) -> Result<()> {
-    init_member(top, &top.join(parent), name, "lib", &crate::generate_test::test_sdk(), crate::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false }).map(drop)
+    init_member(top, &top.join(parent), name, "lib", &crate::generate_test::test_toolchain(), crate::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false }).map(drop)
 }
 
 /// Every file and folder below `dir`, with each file's content.
@@ -180,10 +180,10 @@ fn what_is_no_workspace_is_refused_by_name() {
         remove_tree(&top).unwrap();
     }
 
-    let top = workspace("sdk", &[("a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[])]);
+    let top = workspace("toolchain", &[("a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[])]);
     fs::write(top.join("b").join(MANIFEST_FILE), Manifest::new("b", "lib", "1.0.0", "0.2.0").text()).unwrap();
     let e = read(&top).unwrap_err().to_string();
-    assert!(e.contains("a (a) selects SDK 0.1.0, and b (b) SDK 0.2.0"), "{e}");
+    assert!(e.contains("a (a) selects toolchain 0.1.0, and b (b) toolchain 0.2.0"), "{e}");
     fs::remove_file(top.join("b").join(MANIFEST_FILE)).unwrap();
     assert!(read(&top).unwrap_err().to_string().contains("lists b, which has no rack.toml"));
     remove_tree(&top.join("b")).unwrap();
@@ -214,9 +214,9 @@ fn a_transaction_writes_the_files_of_every_member() {
 fn the_root_module_reads_each_member_from_its_folder() {
     let top = workspace("module", &[("crates/z", "a", "lib", "1.0.0", &[]), ("crates/a", "b", "lib", "1.0.0", &["a"])]);
     let w = read(&top).unwrap();
-    let text = String::from_utf8(generate_root_module(&w, &crate::generate_test::test_sdk(), ".rack/sdk", &|m| format!("members/{}", m.manifest.name))).unwrap();
+    let text = String::from_utf8(generate_root_module(&w, &crate::generate_test::test_toolchain(), ".rack/toolchain", &|m| format!("members/{}", m.manifest.name))).unwrap();
     let want = "\nbazel_dep(name = \"can.a\", version = \"1.0.0\", repo_name = \"a\")\nlocal_path_override(module_name = \"can.a\", path = \"members/a\")\n\nbazel_dep(name = \"can.b\", version = \"1.0.0\", repo_name = \"b\")\nlocal_path_override(module_name = \"can.b\", path = \"members/b\")\n";
-    assert!(text.ends_with(want) && text.contains("path = \".rack/sdk/rattle\""), "{text}");
+    assert!(text.ends_with(want) && text.contains("path = \".rack/toolchain/rattle\""), "{text}");
     remove_tree(&top).unwrap();
 }
 

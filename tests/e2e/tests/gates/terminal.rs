@@ -1,5 +1,5 @@
 //! What a person at a terminal and a program see of real builds: rack's long commands with the real
-//! SDK, Bazel and sandbox. How rack speaks in every place is tests/journeys's, on a scripted sandbox.
+//! Toolchain, Bazel and sandbox. How rack speaks in every place is tests/journeys's, on a scripted sandbox.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -15,24 +15,24 @@ use crate::failures::in_order;
 const LONG: Duration = Duration::from_secs(15 * 60);
 
 pub fn a_real_build_is_seen_told_and_cancelled() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], cans: vec![] });
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![] });
     let site = Site::new("e2e-terminal", &origin);
     let mut a = site.place("a");
     a.set("TERM", "xterm-256color");
     let shown = |dir: &Path, args: &[&str]| Session::start(a.scoped(&rack, dir, args), [true, false, true], "", (100, 30));
 
-    // The one SDK of the catalog is asked about, and its download, unpacking and tools are shown.
-    let mut s = shown(&a.home, &["sdk", "install"]);
+    // The one toolchain of the catalog is asked about, and its download, unpacking and tools are shown.
+    let mut s = shown(&a.home, &["toolchain", "install"]);
     s.sees(&format!("› {}", manifest.id)).types("\r");
     s.sees_within(LONG, "›◐ download").sees_within(LONG, " MB/s · ").sees_within(LONG, "›◐ unpack").sees_within(LONG, "›◐ try tools");
     let e = s.end_within(LONG);
-    assert!(e.code == 0 && e.given_back && e.screen.iter().any(|l| l.starts_with(&format!("✓ installed SDK {}", manifest.id))), "{e:?}");
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    assert!(e.code == 0 && e.given_back && e.screen.iter().any(|l| l.starts_with(&format!("✓ installed toolchain {}", manifest.id))), "{e:?}");
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let work = a.work();
     a.cli(&rack, &work, 0, &["init", "seen", "--kind", "bin"]);
     let project = work.join("seen");

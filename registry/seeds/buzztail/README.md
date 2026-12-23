@@ -17,6 +17,6 @@ of 0xffffffff. The checksum of no bytes is 0, and that of the ASCII text `123456
   polynomial in when that bit was set, eight steps a byte.
 - `lemmas/Bounds.antt`: the model's checksum of a list of bytes is below 2^32.
 
-Every proof was checked by the Rattle research toolchain of SDK 0.1.0, under the trust assumptions
-of that SDK's proof report. A CRC detects accidental changes only: it authenticates nothing. This is
+Every proof was checked by the Rattle toolchain 0.1.0, under the trust assumptions
+of that toolchain's proof report. A CRC detects accidental changes only: it authenticates nothing. This is
 not a production-safety guarantee.

@@ -11,13 +11,13 @@ use rack_progress::Progress;
 use rack_failure::{Code, Error, Failure, Place, Result};
 use rack_project::{BUILD_FILE, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
-use rack_schema::{LockedCan, SdkManifest};
+use rack_schema::{LockedCan, ToolchainManifest};
 use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
 
 /// A project, or members of a workspace, to resolve, build or test in the sandbox: the workspace
-/// with its folder, which of its members are asked for, the installed SDK, the registry of can releases Bazel may read, and the folder that holds their
+/// with its folder, which of its members are asked for, the installed toolchain, the registry of can releases Bazel may read, and the folder that holds their
 /// archives.
 #[derive(Debug, Clone)]
 pub struct Staged {
@@ -28,9 +28,9 @@ pub struct Staged {
     pub workspace: Workspace,
     /// The members to build or test, by name.
     pub targets: Vec<String>,
-    /// The installed SDK's folder, and its sdk.json.
-    pub sdk_dir: PathBuf,
-    pub sdk: SdkManifest,
+    /// The installed toolchain's folder, and its toolchain.json.
+    pub toolchain_dir: PathBuf,
+    pub toolchain: ToolchainManifest,
     /// The registry's releases. Resolution checks Bazel's graph against them; the caller has
     /// already applied its policy to them.
     pub releases: Vec<Release>,
@@ -140,7 +140,7 @@ impl Staged {
 
     fn stage_into(&self, dir: &Path) -> Result<()> {
         if self.workspace.listed {
-            let module = rack_project::generate_root_module(&self.workspace, &self.sdk, rack_project::SDK_LINK, &|m| self.staged_folder(&m.manifest.name));
+            let module = rack_project::generate_root_module(&self.workspace, &self.toolchain, rack_project::TOOLCHAIN_LINK, &|m| self.staged_folder(&m.manifest.name));
             for (name, data) in [(MODULE_FILE, module), (BUILD_FILE, vec![])] {
                 fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the workspace"))?;
             }
@@ -164,7 +164,7 @@ impl Staged {
             }
         }
         fs::create_dir_all(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
-        rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.sdk, rack_bazel::CAS_PATH)
+        rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, rack_bazel::CAS_PATH)
     }
 
     /// Copies a member's source folders, those it has, into `to`.
@@ -202,26 +202,26 @@ impl Staged {
     /// The Bazel workspace of a staged folder.
     pub(crate) fn bazel_workspace(&self, input: &Path) -> rack_bazel::Workspace {
         rack_bazel::Workspace {
-            sdk: self.sdk_dir.clone(),
-            manifest: self.sdk.clone(),
+            toolchain: self.toolchain_dir.clone(),
+            manifest: self.toolchain.clone(),
             input: input.to_path_buf(),
             cas: self.cas_dir.clone(),
             registries: vec![registry_in()],
             jobs: self.jobs,
             memory_mb: self.memory_mb,
             limits: self.limits,
-            links: [(rack_project::SDK_LINK.to_string(), rack_bazel::SDK_PATH.to_string())].into(),
+            links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
             progress: self.progress.clone(),
             results: self.results.clone(),
         }
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        if self.sdk_dir.as_os_str().is_empty() || self.top.as_os_str().is_empty() || self.targets.is_empty() {
-            return Err(Error::new(Code::Internal, "a staged project needs its folder, its targets and an SDK"));
+        if self.toolchain_dir.as_os_str().is_empty() || self.top.as_os_str().is_empty() || self.targets.is_empty() {
+            return Err(Error::new(Code::Internal, "a staged project needs its folder, its targets and a toolchain"));
         }
-        if self.sdk.id != self.workspace.sdk() {
-            return Err(Error::new(Code::Internal, format!("the project selects SDK {}, not {}", self.workspace.sdk(), self.sdk.id)));
+        if self.toolchain.id != self.workspace.toolchain() {
+            return Err(Error::new(Code::Internal, format!("the project selects toolchain {}, not {}", self.workspace.toolchain(), self.toolchain.id)));
         }
         Ok(())
     }
@@ -236,7 +236,7 @@ impl Staged {
         let (_, data) = rack_bazel::mod_graph(cancel, s, &w);
         let data = data?;
         let g = rack_registry::parse_graph(&data)?;
-        let upstream = rack_registry::bundled_upstream(&self.sdk_dir.join(&self.sdk.bazel.registry), &self.sdk.bazel.module);
+        let upstream = rack_registry::bundled_upstream(&self.toolchain_dir.join(&self.toolchain.bazel.registry), &self.toolchain.bazel.module);
         let locked = rack_registry::check_graph(&g, &d, &roots, &upstream)?;
         Ok(Resolution { graph: locked, graph_json: data })
     }

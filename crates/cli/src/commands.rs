@@ -39,7 +39,7 @@ pub struct Flag {
 /// One command.
 #[derive(Debug, Clone, Copy)]
 pub struct Command {
-    /// `build`, or `sdk install`.
+    /// `build`, or `toolchain install`.
     pub name: &'static str,
     pub params: &'static [Param],
     pub flags: &'static [Flag],
@@ -79,7 +79,7 @@ const fn switch(name: &'static str, what: &'static str) -> Flag {
     Flag { name, value: None, needed: false, what }
 }
 
-const SDK_ID: Param = needed("id", "ID", "the SDK's id, such as 0.1.0");
+const TOOLCHAIN_ID: Param = needed("id", "ID", "the toolchain's id, such as 0.1.0");
 const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Several, what: "a can and its least version, such as example@1.0.0; several are changed together or not at all" };
 const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's member of this name");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
@@ -89,9 +89,9 @@ const VERSION: Flag = flag("version", "V", true, "its version");
 const INDEX: Flag = flag("index", "INDEX", true, "a checkout of the index of cans");
 const SOURCE: Flag = flag("source", "CLONE", true, "a clone of the repository that the index names for the version");
 const REASON: Flag = flag("reason", "TEXT", true, "why, for the ledger");
-const SDK: Flag = flag("id", "ID", true, "the SDK");
+const TOOLCHAIN: Flag = flag("id", "ID", true, "the toolchain");
 
-const STATUS_OF_AN_SDK: &[Flag] = &[REPO, SDK, REASON];
+const STATUS_OF_A_TOOLCHAIN: &[Flag] = &[REPO, TOOLCHAIN, REASON];
 const AN_EVENT: &str = "{event, change, path}";
 const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever removed or replaced.";
 
@@ -101,7 +101,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Work on a project", &["check", "test", "build", "run", "verify"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Publish a library", &["can list", "can prepare"]),
-    ("SDKs", &["sdk list", "sdk install", "sdk default", "sdk remove", "sdk use"]),
+    ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
     ("rack itself", &["self check", "self update", "self uninstall", "cache prune", "proofs export", "proofs import", "proofs remove"]),
 ];
 
@@ -109,7 +109,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
         params: &[needed("name", "NAME", "the project's name, and its new folder's: a-z, then up to 47 of a-z, 0-9 and _, the last not _")],
-        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library"), flag("sdk", "ID", false, "the installed SDK to use; by default, the workspace's, or else the default SDK")],
+        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library"), flag("toolchain", "ID", false, "the installed toolchain to use; by default, the workspace's, or else the default toolchain")],
         what: "make a new project in the folder NAME",
         more: "Makes rack.toml, the kind's template (src/main.rt for bin, src/lib.rt with LICENSE for
 lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a .gitignore and a
@@ -117,37 +117,37 @@ README. It overwrites nothing and makes no lock. Below a rack-workspace.toml, th
 is added to the workspace's members; where they would be no workspace with it, nothing is
 made.
 
-A name that is Rattle's, its library's, a Bazel module's in the SDK or rack's own is
+A name that is Rattle's, its library's, a Bazel module's in the toolchain or rack's own is
 refused, so that a library can be published as a can under the name it has.",
-        result: "{path, name, sdk}",
+        result: "{path, name, toolchain}",
         ..PLAIN
     },
     Command {
         name: "setup",
-        flags: &[flag("sdk", "ID|none", false, "another SDK to install, or none"), switch("no-modify-path", "leave the startup files alone")],
+        flags: &[flag("toolchain", "ID|none", false, "another toolchain to install, or none"), switch("no-modify-path", "leave the startup files alone")],
         steps: &["program", "catalog", "download", "unpack", "try tools", "install"],
-        what: "install rack and its SDK for this user, first on PATH",
-        more: "Installs the rack you run for this user, and the SDK it ships with: rack goes to
+        what: "install rack and its toolchain for this user, first on PATH",
+        more: "Installs the rack you run for this user, and the toolchain it ships with: rack goes to
 ~/.local/share/rattlerack/bin, which your shell's startup files then put first on PATH,
-and the SDK becomes the default when there is none. Run again, it repairs what is
+and the toolchain becomes the default when there is none. Run again, it repairs what is
 missing. It needs no root.
 
 A rack that a package manager installed is linked to, not copied: its manager updates
 and removes it.",
-        result: "{version, program, manager, pathEdits, sdk}",
+        result: "{version, program, manager, pathEdits, toolchain}",
         ..PLAIN
     },
     Command {
         name: "doctor",
         confines: true,
         offline: true,
-        what: "check this host, rack itself, the trust state and the default SDK",
-        more: "Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of memory, 10 GiB
-of disk free or held by rack, bash, coreutils, GCC, bubblewrap, delegated cgroups v2 and
-a working sandbox), the trust state, the default SDK, and rack itself: its release line,
-the newest release the last check found, and its setup. It fails when any check fails.
-It installs nothing.",
-        result: "{host: {os, arch}, sdk, checks: [{name, status, message}]}",
+        what: "check this host, rack itself, the trust state and the default toolchain",
+        more: "Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of memory, 10 GiB of
+disk free or held by rack, bash, coreutils, GCC, bubblewrap, delegated cgroups v2 and a
+working sandbox), the trust state, the default toolchain, and rack itself: its release
+line, the newest release the last check found, and its setup. It fails when any check
+fails. It installs nothing.",
+        result: "{host: {os, arch}, toolchain, checks: [{name, status, message}]}",
         ..PLAIN
     },
     Command {
@@ -160,7 +160,7 @@ It installs nothing.",
         what: "check the code quickly while you edit it",
         more: "Checks the types, contracts and every open goal of the project and its tests. It builds
 nothing and runs no test, and its pass is not a build's.",
-        result: "{target, only, sdk, openGoals, proofsChecked}; in a workspace, members: [{name, target}]",
+        result: "{target, only, toolchain, openGoals, proofsChecked}; in a workspace, members: [{name, target}]",
         ..PLAIN
     },
     Command {
@@ -170,8 +170,8 @@ nothing and runs no test, and its pass is not a build's.",
         offline: true,
         steps: &["inputs", "proof results", "build and tests"],
         what: "run the tests from the lock",
-        more: "Every proof is checked, or its result taken as rack build takes it. In a member's folder of a
-workspace it is for that member, and at the workspace's top for all of them.",
+        more: "Every proof is checked, or its result taken as rack build takes it. In a member's folder
+of a workspace it is for that member, and at the workspace's top for all of them.",
         result: "{target, passed, tests}; in a workspace, members: [{name, target, tests}]",
         ..PLAIN
     },
@@ -187,7 +187,7 @@ all that it reads are the same: the result of an earlier build of yours, one you
 imported, or the one the registry publishes with a can. rack says how many it took. A
 program is written to .rack/out/NAME, and a library to .rack/out/NAME.EXT. rack never
 locks again on its own: a stale lock fails with status 5.",
-        result: "{target, artifactPath, sdk, proofsChecked, proofResults: {proved, taken, imported, published}}; in a workspace, members: [{name, target, artifactPath}]",
+        result: "{target, artifactPath, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}}; in a workspace, members: [{name, target, artifactPath}]",
         ..PLAIN
     },
     Command {
@@ -212,7 +212,7 @@ rack exits with its status, or 128 plus the signal that ended it.",
         what: "check every proof again from scratch",
         more: "Checks every proof of the graph, taking no result that was kept, imported or published,
 and writes .rack/reports/trust-report.md: what was checked, and what that trusts.",
-        result: "{sdk, lockSha256, proofsChecked, trustReportPath}; in a workspace, members: [{name}]",
+        result: "{toolchain, lockSha256, proofsChecked, trustReportPath}; in a workspace, members: [{name}]",
         ..PLAIN
     },
     Command {
@@ -224,7 +224,7 @@ and writes .rack/reports/trust-report.md: what was checked, and what that trusts
 can, for short) is a Rattle library published in rack's registry: its source,
 specifications and proofs in one archive that never changes, every proof checked before
 it is published. A build takes the results of that check; rack verify checks all again.",
-        result: "{catalogSequence, cans: [{name, description, latest, supportedSdks}], truncated}",
+        result: "{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}",
         ..PLAIN
     },
     Command {
@@ -234,18 +234,18 @@ it is published. A build takes the results of that check; rack verify checks all
         offline: true,
         what: "show a can's release",
         more: "Shows its owner and publisher, licence, dependencies, whether anyone but its author and
-the registry's maintainer reviewed it, the SDKs it was checked against, and its status,
-with every version of the can. -v adds the digests and addresses.",
-        result: "{catalogSequence, name, version, owner, publisher, description, homepage, license, dependencies, supportedSdks, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
+the registry's maintainer reviewed it, the toolchains it was checked against, and its
+status, with every version of the can. -v adds the digests and addresses.",
+        result: "{catalogSequence, name, version, owner, publisher, description, homepage, license, dependencies, supportedToolchains, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
         ..PLAIN
     },
     Command {
         name: "add",
         params: &[CANS],
         what: "add cans to rack.toml as direct dependencies",
-        more: "Each release must be active and checked with the project's SDK. Another member of the
-workspace is added by its name alone, in the version it has. Nothing is resolved: the lock
-is then stale.",
+        more: "Each release must be active and checked with the project's toolchain. Another member of
+the workspace is added by its name alone, in the version it has. Nothing is resolved: the
+lock is then stale.",
         result: "{name, minimum, lockStale} for one can, {cans: [{name, minimum}], lockStale} for several",
         ..PLAIN
     },
@@ -274,21 +274,21 @@ is then stale.",
         what: "resolve the graph and write rack.lock",
         more: "Has Bazel choose each can's version from the signed catalog, and writes rack.lock and the
 generated MODULE.bazel and BUILD.bazel, together or not at all.",
-        result: "{sdk, catalogSequence, cans: [{name, version, sha256}], lockSha256}",
+        result: "{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}",
         ..PLAIN
     },
     Command {
         name: "deps",
         offline: true,
         what: "show the locked graph, each can direct or transitive",
-        result: "{sdk, cans: [{name, version, sha256, label, dependencies}]}; in a workspace, members: [{name, version, folder, dependencies}]",
+        result: "{toolchain, cans: [{name, version, sha256, label, dependencies}]}; in a workspace, members: [{name, version, folder, dependencies}]",
         ..PLAIN
     },
     Command {
         name: "fetch",
         steps: &["inputs", "write", "proof results"],
         what: "cache and check every locked input for offline use",
-        result: "{sdk, cans: [{name, version, sha256}], prepared}",
+        result: "{toolchain, cans: [{name, version, sha256}], prepared}",
         ..PLAIN
     },
     Command {
@@ -324,37 +324,37 @@ The lock made for that is written to DIR too, as rack.lock.",
         ..PLAIN
     },
     Command {
-        name: "sdk list",
+        name: "toolchain list",
         offline: true,
-        what: "list installed SDKs and, online, the catalog's",
-        more: "* marks the default SDK. -v adds each SDK's target and digest.",
+        what: "list installed toolchains and, online, the catalog's",
+        more: "* marks the default toolchain. -v adds each toolchain's target and digest.",
         result: "{installed: [{id, target, status, default, sha256}], available: [{id, status}], catalogSequence}",
         ..PLAIN
     },
     Command {
-        name: "sdk install",
-        params: &[SDK_ID],
+        name: "toolchain install",
+        params: &[TOOLCHAIN_ID],
         steps: &["catalog", "download", "unpack", "try tools", "install"],
-        what: "install an SDK from the signed catalog",
-        more: "Fetches and verifies the SDK's archive, checks it and installs it. An SDK installed from
-the same archive is checked again.",
+        what: "install a toolchain from the signed catalog",
+        more: "Fetches and verifies the toolchain's archive, checks it and installs it. A toolchain
+installed from the same archive is checked again.",
         result: "{id, sha256, installed}",
         ..PLAIN
     },
     Command {
-        name: "sdk default",
-        params: &[SDK_ID],
+        name: "toolchain default",
+        params: &[TOOLCHAIN_ID],
         steps: &["catalog", "check"],
-        what: "make an installed SDK the default for new projects",
+        what: "make an installed toolchain the default for new projects",
         result: "{id}",
         ..PLAIN
     },
-    Command { name: "sdk remove", params: &[SDK_ID], what: "remove an installed SDK, unless it is the default or in use", result: "{id, removed}", ..PLAIN },
+    Command { name: "toolchain remove", params: &[TOOLCHAIN_ID], what: "remove an installed toolchain, unless it is the default or in use", result: "{id, removed}", ..PLAIN },
     Command {
-        name: "sdk use",
-        params: &[SDK_ID],
+        name: "toolchain use",
+        params: &[TOOLCHAIN_ID],
         steps: &["catalog", "check"],
-        what: "select an installed SDK for the project here",
+        what: "select an installed toolchain for the project here",
         more: "Changes rack.toml, or that of every member of the workspace; the lock is then stale.",
         result: "{id, lockStale}",
         ..PLAIN
@@ -382,19 +382,20 @@ and the archive's digest verify against the roots rack was built with.",
         name: "self uninstall",
         flags: &[switch("yes", "remove without asking")],
         what: "remove rack and everything it keeps",
-        more: "Removes rack, its SDKs, cache and settings, and the lines rack setup added to your
-shell's startup files. Projects stay. So does a rack that a package manager installed: rack
-says the command that removes it.",
+        more: "Removes rack, its toolchains, cache and settings, and the lines rack setup added to your
+shell's startup files. Projects stay. So does a rack that a package manager installed:
+rack says the command that removes it.",
         result: "{removed, uninstall}",
         ..PLAIN
     },
     Command {
         name: "cache prune",
         what: "remove cached archives nothing needs",
-        more: "Removes the cached can and SDK archives that no running operation holds and no installed
-SDK came from; what quick checks prepared of each SDK that none is using, which the next
-check prepares again; and the kept proof results of SDKs that are not installed. The
-catalog and trust state stay. A later offline build may need rack fetch again.",
+        more: "Removes the cached can and toolchain archives that no running operation holds and no
+installed toolchain came from; what quick checks prepared of each toolchain that none is
+using, which the next check prepares again; and the kept proof results of toolchains that
+are not installed. The catalog and trust state stay. A later offline build may need rack
+fetch again.",
         result: "{removedBytes, retainedBytes}",
         ..PLAIN
     },
@@ -405,7 +406,7 @@ catalog and trust state stay. A later offline build may need rack fetch again.",
         more: "Writes the results that the last build of the project here used and made. rack keeps the
 result of each proof step that a build proves, and a later build of any project of yours
 takes it where the compiler, the step's arguments and all that it reads are the same.",
-        result: "{sha256, sdkArchiveSha256, records, bytes}",
+        result: "{sha256, toolchainArchiveSha256, records, bytes}",
         ..PLAIN
     },
     Command {
@@ -413,10 +414,11 @@ takes it where the compiler, the step's arguments and all that it reads are the 
         params: &[needed("file", "FILE", "a file that rack proofs export wrote")],
         flags: &[flag("sha256", "DIGEST", false, "refuse FILE unless this is its SHA-256")],
         what: "take the proof results in a file, all or none",
-        more: "They must be for an installed SDK. A file or a record whose digest or key does not match is
-refused, and named. Import only what you or someone you trust made: rack checks that a
-result is the one that was exported, and cannot tell whether it is true. rack verify can.",
-        result: "{sha256, sdkArchiveSha256, records, bytes}",
+        more: "They must be for an installed toolchain. A file or a record whose digest or key does not
+match is refused, and named. Import only what you or someone you trust made: rack checks
+that a result is the one that was exported, and cannot tell whether it is true. rack
+verify can.",
+        result: "{sha256, toolchainArchiveSha256, records, bytes}",
         ..PLAIN
     },
     Command {
@@ -456,18 +458,18 @@ root says so.",
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE],
         what: "review a version against the publication policy and ledger",
         more: "Runs nothing of the can's.",
-        result: "{name, version, change, sdk, sourceCommit, archiveSha256}",
+        result: "{name, version, change, toolchain, sourceCommit, archiveSha256}",
         ..PLAIN
     },
     Command {
         name: "registry build",
         confines: true,
-        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("sdk", "ID", true, "the installed SDK to check it with"), flag("out", "DIR", true, "where the build output goes")],
+        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes")],
         steps: &["build", "tests"],
         what: "review a version again, build it with every proof checked and test it",
-        more: "Writes its archive, proof report, proof results where the SDK's rules can record them,
-release record and build evidence to DIR for upload.",
-        result: "{name, version, sdk, change, archiveSha256, proofReportSha256, out}",
+        more: "Writes its archive, proof report, proof results where the toolchain's rules can record
+them, release record and build evidence to DIR for upload.",
+        result: "{name, version, toolchain, change, archiveSha256, proofReportSha256, out}",
         ..PLAIN
     },
     Command {
@@ -488,9 +490,9 @@ byte for byte. The index's entry must be the one the build was made from.",
         ..PLAIN
     },
     Command {
-        name: "registry add-sdk",
-        flags: &[REPO, flag("record", "FILE", true, "the SDK's record")],
-        what: "add an SDK release",
+        name: "registry add-toolchain",
+        flags: &[REPO, flag("record", "FILE", true, "the toolchain's record")],
+        what: "add a toolchain release",
         more: "Fetches its uploaded archive first, and checks it.",
         result: AN_EVENT,
         ..PLAIN
@@ -514,14 +516,14 @@ byte for byte. The index's entry must be the one the build was made from.",
         result: "{path, sha256}",
         ..PLAIN
     },
-    Command { name: "registry yank-sdk", flags: STATUS_OF_AN_SDK, what: "stop new use of an SDK", more: LEDGER, result: AN_EVENT, ..PLAIN },
-    Command { name: "registry unyank-sdk", flags: STATUS_OF_AN_SDK, what: "restore a yanked SDK", more: LEDGER, result: AN_EVENT, ..PLAIN },
-    Command { name: "registry revoke-sdk", flags: STATUS_OF_AN_SDK, what: "block every use of an SDK, for good", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry yank-toolchain", flags: STATUS_OF_A_TOOLCHAIN, what: "stop new use of a toolchain", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry unyank-toolchain", flags: STATUS_OF_A_TOOLCHAIN, what: "restore a yanked toolchain", more: LEDGER, result: AN_EVENT, ..PLAIN },
+    Command { name: "registry revoke-toolchain", flags: STATUS_OF_A_TOOLCHAIN, what: "block every use of a toolchain, for good", more: LEDGER, result: AN_EVENT, ..PLAIN },
 ];
 
 /// The commands with a second word, by their first.
 const GROUPS: &[(&str, &str)] = &[
-    ("sdk", "install, choose and remove SDKs"),
+    ("toolchain", "install, choose and remove toolchains"),
     ("can", "prepare a library to be published as a can"),
     ("self", "keep rack itself current, or remove it"),
     ("cache", "tidy what rack keeps"),
@@ -555,7 +557,7 @@ impl Command {
         self.flags.iter().find(|f| f.name == name)
     }
 
-    /// `rack init NAME --kind bin|lib [--sdk ID]`
+    /// `rack init NAME --kind bin|lib [--toolchain ID]`
     pub fn usage(&self) -> String {
         let mut words = vec![format!("rack {}", self.name)];
         words.extend(self.params.iter().map(|p| match p.many {
@@ -663,7 +665,7 @@ fn table(rows: &[(String, &str)]) -> String {
 #[derive(Debug, Clone, Copy)]
 pub enum Topic {
     Rack,
-    /// The commands of a group, such as `sdk`.
+    /// The commands of a group, such as `toolchain`.
     Group(&'static str),
     Command(&'static Command),
 }
@@ -699,9 +701,9 @@ impl Topic {
 `rack COMMAND --help` says all about one command, and `rack --json COMMAND --help` says it
 to a program.
 
-Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache prerequisite,
-4 network, authenticity or revocation, 5 resolution, 6 build, test or proof, 7 I/O or
-concurrent operation, 8 policy, 9 internal, 130 cancelled.
+Exit status: 0 success, 2 invalid invocation, 3 missing toolchain, host or cache
+prerequisite, 4 network, authenticity or revocation, 5 resolution, 6 build, test or proof,
+7 I/O or concurrent operation, 8 policy, 9 internal, 130 cancelled.
 
 Rattle is experimental research software; a proof rack reports is checked by that
 research toolchain, not a production-safety guarantee.

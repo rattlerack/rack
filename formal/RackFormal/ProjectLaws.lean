@@ -121,22 +121,22 @@ theorem wanted_largest {rs : List Request} {n : String} {v : Version} (h : wante
 abbrev FreshDecision := LockFacts → LockVerdict
 
 /-- A lock is fresh exactly when it exists, was written for these members and
-their SDK, and of every member the manifest is the one it was written for,
+their toolchain, and of every member the manifest is the one it was written for,
 each generated file is what the manifest generates, and the lock records those
 files' digests: a frozen operation never uses a stale lock, and never refuses
 a fresh one. -/
 @[lungo_spec "lungo.state"]
 def FreshExactlyWhenEverythingMatches (f : FreshDecision) : Prop :=
   ∀ facts, f facts = .fresh ↔
-    (facts.lockPresent = true ∧ facts.membersMatch = true ∧ facts.sdkMatches = true ∧
+    (facts.lockPresent = true ∧ facts.membersMatch = true ∧ facts.toolchainMatches = true ∧
       ∀ m ∈ facts.members, m.manifestMatches = true ∧ m.module = .current ∧ m.build = .current ∧ m.generatedInLock = true)
 
 /-- A hand-edited generated file is reported as such, before any other
 difference of any member's generated files, whenever the lock is otherwise for
-these manifests and this SDK. -/
+these manifests and this toolchain. -/
 @[lungo_spec "lungo.state"]
 def HandEditIsReported (f : FreshDecision) : Prop :=
-  ∀ facts, facts.lockPresent = true → facts.membersMatch = true → facts.sdkMatches = true →
+  ∀ facts, facts.lockPresent = true → facts.membersMatch = true → facts.toolchainMatches = true →
     (∀ m ∈ facts.members, m.manifestMatches = true) → (∃ m ∈ facts.members, m.module = .modified ∨ m.build = .modified) →
       ∃ folder, f facts = .generatedModified folder
 

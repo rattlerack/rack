@@ -21,9 +21,9 @@ fn release(name: &str, version: &str, description: &str, state: Status) -> CanRe
         source_commit: "b".repeat(40),
         source_path: ".".into(),
         reviewed: true,
-        supported_sdks: vec!["0.1.0".into()],
-        proof_report_sha256_by_sdk: BTreeMap::from([("0.1.0".into(), "c".repeat(64))]),
-        proof_report_url_by_sdk: BTreeMap::from([("0.1.0".into(), format!("https://registry.rattlerack.test/releases/{name}/release/{version}/report.json"))]),
+        supported_toolchains: vec!["0.1.0".into()],
+        proof_report_sha256_by_toolchain: BTreeMap::from([("0.1.0".into(), "c".repeat(64))]),
+        proof_report_url_by_toolchain: BTreeMap::from([("0.1.0".into(), format!("https://registry.rattlerack.test/releases/{name}/release/{version}/report.json"))]),
         state,
         reason: (state != Status::Active).then(|| "a reason".into()),
         published_at: rack_schema::parse_time("2026-12-19T00:00:00Z").unwrap(),
@@ -36,7 +36,7 @@ fn payload(releases: Vec<CanRecord>) -> Payload {
         registry_id: String::new(),
         sequence: 7,
         issued_at: Time::from_unix(0),
-        sdks: vec![],
+        toolchains: vec![],
         cans: releases,
         owners,
         previous_payload_sha256: None,
@@ -83,7 +83,7 @@ fn info_shows_a_release() {
     let res = info(&p, "hexbite", None).unwrap();
     assert!(res.version == "1.0.10" && res.state == "active" && res.owner == "owner-of-hexbite" && res.publisher == "alice", "default release: {res:?}");
     assert!(res.versions.len() == 3 && res.versions[0].version == "1.1.0" && res.versions[0].state == "yanked", "versions: {:?}", res.versions);
-    assert!(res.proof_reports.len() == 1 && res.proof_reports[0].sdk == "0.1.0" && !res.proof_scope.is_empty(), "proof reports: {:?}", res.proof_reports);
+    assert!(res.proof_reports.len() == 1 && res.proof_reports[0].toolchain == "0.1.0" && !res.proof_scope.is_empty(), "proof reports: {:?}", res.proof_reports);
     let yanked = info(&p, "hexbite", Some("1.1.0")).unwrap();
     assert!(yanked.state == "yanked" && yanked.reason.is_some(), "an exact historical record: {yanked:?}");
     for (name, version, code) in [

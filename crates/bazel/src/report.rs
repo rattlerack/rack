@@ -75,7 +75,7 @@ pub(crate) fn plain(text: &str) -> String {
 
 /// The sandbox's folders, and what stands for each in a message: a file of the workspace or of
 /// Bazel's tree of it is named from the project's folder.
-const FOLDERS: [(&str, &str); 6] = [("/scratch/workspace", ""), ("/scratch", "SANDBOX/"), ("/sdk", "SDK/"), ("/cas", "CACHE/"), ("/input", ""), ("/rack", "SANDBOX/")];
+const FOLDERS: [(&str, &str); 6] = [("/scratch/workspace", ""), ("/scratch", "SANDBOX/"), ("/toolchain", "TOOLCHAIN/"), ("/cas", "CACHE/"), ("/input", ""), ("/rack", "SANDBOX/")];
 
 fn without_sandbox_paths(text: &str) -> String {
     let path_char = |c: char| c.is_alphanumeric() || "_-.+~/".contains(c);
@@ -395,8 +395,8 @@ mod tests {
             ("(see /scratch/bazel/c92f/execroot/_main/bazel-out/k8/test.log)", "(see bazel-out/k8/test.log)"),
             ("in /scratch/workspace: x", "in .: x"),
             ("file:///scratch/bazel/c92f/a", "SANDBOX/bazel/c92f/a"),
-            ("no /sdk/bin/bazel or /cas/sha256/ab", "no SDK/bin/bazel or CACHE/sha256/ab"),
-            ("src/sdk/a.rt //sdk/b:c /sdkx 1/2", "src/sdk/a.rt //sdk/b:c /sdkx 1/2"),
+            ("no /toolchain/bin/bazel or /cas/sha256/ab", "no TOOLCHAIN/bin/bazel or CACHE/sha256/ab"),
+            ("src/toolchain/a.rt //toolchain/b:c /toolchainx 1/2", "src/toolchain/a.rt //toolchain/b:c /toolchainx 1/2"),
             ("\u{1b}[31mred\u{1b}[0m\u{7}", "red"),
         ] {
             assert_eq!(plain(text), want);

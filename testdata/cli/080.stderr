@@ -1,2 +1,2 @@
 error: --kind is given twice
-hint: usage: rack init NAME --kind bin|lib [--sdk ID]
+hint: usage: rack init NAME --kind bin|lib [--toolchain ID]

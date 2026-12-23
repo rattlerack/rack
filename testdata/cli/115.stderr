@@ -1,2 +1,2 @@
 error: --offline is not allowed with setup
-hint: usage: rack setup [--sdk ID|none] [--no-modify-path]
+hint: usage: rack setup [--toolchain ID|none] [--no-modify-path]

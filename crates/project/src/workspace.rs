@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{MAX_MANIFEST_BYTES, Manifest, SdkManifest, WorkspaceFile};
+use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ToolchainManifest, WorkspaceFile};
 
 use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
@@ -135,15 +135,15 @@ fn listing(top: &Path, parent: &Path, m: &Manifest) -> Result<Vec<u8>> {
 /// Makes the project `name` in a new folder in `parent`, as [`init`] does, as a member of the
 /// workspace at `top`. The members are decided on with it first, and the list written with it: what
 /// is refused leaves the workspace as it was, with nothing made.
-pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, sdk: &SdkManifest, wait: Wait) -> Result<InitResult> {
+pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest, wait: Wait) -> Result<InitResult> {
     let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
-    let m = new_manifest(name, kind, sdk)?;
+    let m = new_manifest(name, kind, toolchain)?;
     listing(top, &parent, &m)?;
     let p = Project::open_telling(top, wait)?;
     let result = (|| {
         // Again, now that no other operation changes the workspace.
         let listed = listing(top, &parent, &m)?;
-        let made = init(&parent, name, kind, sdk)?;
+        let made = init(&parent, name, kind, toolchain)?;
         p.commit(&[(WORKSPACE_FILE.to_string(), listed)].into()).map_err(|e| {
             let code = e.code;
             Error::wrap(code, e, format!("made {}, and could not list it: add its folder to {WORKSPACE_FILE}", made.path.display()))
@@ -214,9 +214,9 @@ impl Workspace {
         Workspace::new(false, vec![Member { folder: ".".into(), manifest, text }])
     }
 
-    /// The SDK, which every member selects.
-    pub fn sdk(&self) -> &str {
-        &self.members[0].manifest.sdk
+    /// The toolchain, which every member selects.
+    pub fn toolchain(&self) -> &str {
+        &self.members[0].manifest.toolchain
     }
 
     pub fn infos(&self) -> Vec<MemberInfo> {
@@ -258,7 +258,7 @@ fn infos(members: &[Member]) -> Vec<MemberInfo> {
             name: m.manifest.name.clone(),
             is_program: m.manifest.kind == "bin",
             version: m.manifest.version.clone(),
-            sdk: m.manifest.sdk.clone(),
+            toolchain: m.manifest.toolchain.clone(),
             inside: inside(&folders, &m.folder),
             dependencies: m.manifest.dependencies.clone(),
         })
@@ -272,10 +272,10 @@ fn refusal(members: &[Member], why: Refusal) -> Error {
         Refusal::FolderTwice { folder } => (format!("{WORKSPACE_FILE} lists {folder} twice"), vec![folder]),
         Refusal::NameTwice { name, first, second } => (format!("{first} and {second} are both named {name}: a workspace has one member of a name"), vec![first, second]),
         Refusal::InsideSources { folder, outer } => (format!("{folder} lies in the sources of {outer}, which would build it as a part of itself: move it"), vec![folder, outer]),
-        Refusal::SdkDiffers { first, second } => {
+        Refusal::ToolchainDiffers { first, second } => {
             let (a, b) = (named(&first), named(&second));
             (
-                format!("{first} ({}) selects SDK {}, and {second} ({}) SDK {}: the members of a workspace share one", a.folder, a.manifest.sdk, b.folder, b.manifest.sdk),
+                format!("{first} ({}) selects toolchain {}, and {second} ({}) toolchain {}: the members of a workspace share one", a.folder, a.manifest.toolchain, b.folder, b.manifest.toolchain),
                 vec![first, second],
             )
         }

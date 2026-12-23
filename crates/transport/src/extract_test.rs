@@ -140,17 +140,17 @@ fn digest_of(b: &[u8]) -> String {
 fn extract_writes_files_and_modes() {
     let data = tar_gz(
         &[
-            Entry { mode: 0o755, ..dir("sdk-0.1.0/") },
-            Entry { mode: 0o755, ..dir("sdk-0.1.0/bin/") },
-            Entry { mode: 0o755, ..reg("sdk-0.1.0/bin/rattle", "#!binary") },
-            Entry { mode: 0o600, ..reg("sdk-0.1.0/README.md", "read me") },
-            reg("sdk-0.1.0/deep/nested/file.txt", "x"),
+            Entry { mode: 0o755, ..dir("toolchain-0.1.0/") },
+            Entry { mode: 0o755, ..dir("toolchain-0.1.0/bin/") },
+            Entry { mode: 0o755, ..reg("toolchain-0.1.0/bin/rattle", "#!binary") },
+            Entry { mode: 0o600, ..reg("toolchain-0.1.0/README.md", "read me") },
+            reg("toolchain-0.1.0/deep/nested/file.txt", "x"),
         ],
         &[],
     );
     let s = Scratch::new("modes");
-    let dest = s.path().join("sdk");
-    let files = extract(&data[..], &dest, CAN_LIMITS, "sdk-0.1.0").unwrap();
+    let dest = s.path().join("toolchain");
+    let files = extract(&data[..], &dest, CAN_LIMITS, "toolchain-0.1.0").unwrap();
     assert_eq!(files.len(), 3, "{files:?}");
     for f in &files {
         let got = fs::read(dest.join(&f.path)).unwrap();
@@ -163,18 +163,18 @@ fn extract_writes_files_and_modes() {
     }
 }
 
-// GNU tar, which packs the SDK, pads an archive with zero blocks to a whole record (10 KiB by
+// GNU tar, which packs the toolchain, pads an archive with zero blocks to a whole record (10 KiB by
 // default): that padding is part of the tar stream's end.
 #[test]
 fn extract_accepts_record_padding() {
-    let entries = [dir("sdk-0.1.0/"), reg("sdk-0.1.0/a", "x")];
+    let entries = [dir("toolchain-0.1.0/"), reg("toolchain-0.1.0/a", "x")];
     let s = Scratch::new("padding");
     let data = tar_gz(&entries, &[0u8; 9 * 512]);
-    extract(&data[..], &s.path().join("sdk"), CAN_LIMITS, "sdk-0.1.0").expect("zero record padding refused");
+    extract(&data[..], &s.path().join("toolchain"), CAN_LIMITS, "toolchain-0.1.0").expect("zero record padding refused");
     let mut padding = vec![0u8; 9 * 512];
     *padding.last_mut().unwrap() = 1;
     let data = tar_gz(&entries, &padding);
-    let err = extract(&data[..], &s.path().join("sdk2"), CAN_LIMITS, "sdk-0.1.0").expect_err("a nonzero byte after the tar stream");
+    let err = extract(&data[..], &s.path().join("toolchain2"), CAN_LIMITS, "toolchain-0.1.0").expect_err("a nonzero byte after the tar stream");
     assert_eq!(err.code, Code::Integrity, "{err}");
 }
 

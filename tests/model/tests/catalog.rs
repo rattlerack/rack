@@ -9,7 +9,7 @@ use rack_model::{__meta, catalog as formal};
 
 mod go_rand;
 use go_rand::Pcg;
-use rack_trust::{self as trust, Candidate, CanFact, Reason, Report, SdkFact, Snapshot, Status, Use, UseVerdict, Verdict};
+use rack_trust::{self as trust, Candidate, CanFact, Reason, Report, ToolchainFact, Snapshot, Status, Use, UseVerdict, Verdict};
 
 // --- rack's facts as the model's values -------------------------------------------------
 
@@ -30,7 +30,7 @@ fn model_snapshot(s: &Snapshot) -> formal::Snapshot {
         sequence: nat(s.sequence),
         payload_hash: s.payload_hash.clone(),
         previous_hash: s.previous_hash.clone(),
-        sdks: s.sdks.iter().map(|r| formal::SdkRec { id: r.id.clone(), immutable: r.immutable.clone(), status: model_status(r.status) }).collect(),
+        toolchains: s.toolchains.iter().map(|r| formal::ToolchainRec { id: r.id.clone(), immutable: r.immutable.clone(), status: model_status(r.status) }).collect(),
         cans: s
             .cans
             .iter()
@@ -41,7 +41,7 @@ fn model_snapshot(s: &Snapshot) -> formal::Snapshot {
                 reviewed: r.reviewed,
                 state: model_status(r.state),
                 supported: List(r.supported.clone()),
-                reports: r.reports.iter().map(|rep| (rep.sdk.clone(), rep.value.clone())).collect(),
+                reports: r.reports.iter().map(|rep| (rep.toolchain.clone(), rep.value.clone())).collect(),
             })
             .collect(),
     }
@@ -69,9 +69,9 @@ fn reason_of(r: &formal::Reason) -> Reason {
         formal::Reason::Rollback => Reason::Rollback,
         formal::Reason::Equivocation => Reason::Equivocation,
         formal::Reason::BrokenChain => Reason::BrokenChain,
-        formal::Reason::SdkRemoved => Reason::SdkRemoved,
-        formal::Reason::SdkMutated => Reason::SdkMutated,
-        formal::Reason::SdkUnrevoked => Reason::SdkUnrevoked,
+        formal::Reason::ToolchainRemoved => Reason::ToolchainRemoved,
+        formal::Reason::ToolchainMutated => Reason::ToolchainMutated,
+        formal::Reason::ToolchainUnrevoked => Reason::ToolchainUnrevoked,
         formal::Reason::CanRemoved => Reason::CanRemoved,
         formal::Reason::CanMutated => Reason::CanMutated,
         formal::Reason::CanUnrevoked => Reason::CanUnrevoked,
@@ -107,7 +107,7 @@ fn base() -> Snapshot {
         sequence: 1,
         payload_hash: "p1".into(),
         previous_hash: None,
-        sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "sdk".into(), status: Status::Active }],
+        toolchains: vec![ToolchainFact { id: "0.1.0".into(), immutable: "toolchain".into(), status: Status::Active }],
         cans: vec![CanFact {
             name: "hexbite".into(),
             version: "1.0.0".into(),
@@ -115,7 +115,7 @@ fn base() -> Snapshot {
             reviewed: true,
             state: Status::Active,
             supported: vec!["0.1.0".into()],
-            reports: vec![Report { sdk: "0.1.0".into(), value: "r".into() }],
+            reports: vec![Report { toolchain: "0.1.0".into(), value: "r".into() }],
         }],
     }
 }
@@ -141,7 +141,7 @@ fn model_agrees_on_t02_cases() {
     let ahead = next(&first);
     let mut unreviewed = first.clone();
     unreviewed.cans[0].reviewed = false;
-    let revoked_sdk = Snapshot { sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "sdk".into(), status: Status::Revoked }], ..first.clone() };
+    let revoked_toolchain = Snapshot { toolchains: vec![ToolchainFact { id: "0.1.0".into(), immutable: "toolchain".into(), status: Status::Revoked }], ..first.clone() };
     let revoked_release = {
         let mut s = first.clone();
         s.cans[0].state = Status::Revoked;
@@ -176,13 +176,13 @@ fn model_agrees_on_t02_cases() {
         ),
         ("missing chain", trusted, modified(&|c| c.snapshot.previous_hash = None), NOW, Verdict::Reject(Reason::BrokenChain)),
         ("wrong chain", trusted, modified(&|c| c.snapshot.previous_hash = Some("p0".into())), NOW, Verdict::Reject(Reason::BrokenChain)),
-        ("sdk removed", trusted, modified(&|c| c.snapshot.sdks = vec![]), NOW, Verdict::Reject(Reason::SdkRemoved)),
+        ("toolchain removed", trusted, modified(&|c| c.snapshot.toolchains = vec![]), NOW, Verdict::Reject(Reason::ToolchainRemoved)),
         (
-            "sdk mutated",
+            "toolchain mutated",
             trusted,
-            modified(&|c| c.snapshot.sdks = vec![SdkFact { id: "0.1.0".into(), immutable: "x".into(), status: Status::Active }]),
+            modified(&|c| c.snapshot.toolchains = vec![ToolchainFact { id: "0.1.0".into(), immutable: "x".into(), status: Status::Active }]),
             NOW,
-            Verdict::Reject(Reason::SdkMutated),
+            Verdict::Reject(Reason::ToolchainMutated),
         ),
         ("release removed", trusted, modified(&|c| c.snapshot.cans = vec![]), NOW, Verdict::Reject(Reason::CanRemoved)),
         ("release mutated", trusted, modified(&|c| c.snapshot.cans[0].immutable = "x".into()), NOW, Verdict::Reject(Reason::CanMutated)),
@@ -190,11 +190,11 @@ fn model_agrees_on_t02_cases() {
         (
             "report changed",
             trusted,
-            modified(&|c| c.snapshot.cans[0].reports = vec![Report { sdk: "0.1.0".into(), value: "other".into() }]),
+            modified(&|c| c.snapshot.cans[0].reports = vec![Report { toolchain: "0.1.0".into(), value: "other".into() }]),
             NOW,
             Verdict::Reject(Reason::SupportWithdrawn),
         ),
-        ("revoked sdk returned", Some(&revoked_sdk), good(next(&first)), NOW, Verdict::Reject(Reason::SdkUnrevoked)),
+        ("revoked toolchain returned", Some(&revoked_toolchain), good(next(&first)), NOW, Verdict::Reject(Reason::ToolchainUnrevoked)),
         ("revoked release returned", Some(&revoked_release), good(next(&first)), NOW, Verdict::Reject(Reason::CanUnrevoked)),
         (
             "skip ahead, records kept",
@@ -206,9 +206,9 @@ fn model_agrees_on_t02_cases() {
         (
             "skip ahead, record mutated",
             trusted,
-            good(Snapshot { sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "x".into(), status: Status::Active }], ..next(&next(&first)) }),
+            good(Snapshot { toolchains: vec![ToolchainFact { id: "0.1.0".into(), immutable: "x".into(), status: Status::Active }], ..next(&next(&first)) }),
             NOW,
-            Verdict::Reject(Reason::SdkMutated),
+            Verdict::Reject(Reason::ToolchainMutated),
         ),
     ];
     for (name, prior, c, at, want) in cases {
@@ -267,12 +267,12 @@ impl Gen {
         let sequence = 1 + self.0.int_n(4) as i64;
         let payload_hash = self.pick(&["a", "b", "c"]);
         let previous_hash = if self.0.int_n(4) > 0 { Some(self.pick(&["a", "b", "c"])) } else { None };
-        let mut s = Snapshot { sequence, payload_hash, previous_hash, sdks: vec![], cans: vec![] };
+        let mut s = Snapshot { sequence, payload_hash, previous_hash, toolchains: vec![], cans: vec![] };
         for _ in 0..self.0.int_n(3) {
             let id = self.pick(&["0.1.0", "0.2.0"]);
             let immutable = self.pick(&["x", "y"]);
             let status = self.status();
-            s.sdks.push(SdkFact { id, immutable, status });
+            s.toolchains.push(ToolchainFact { id, immutable, status });
         }
         for _ in 0..self.0.int_n(3) {
             let name = self.pick(&["a", "b"]);
@@ -284,9 +284,9 @@ impl Gen {
                 p.supported.push(self.pick(&["0.1.0", "0.2.0"]));
             }
             for _ in 0..self.0.int_n(3) {
-                let sdk = self.pick(&["0.1.0", "0.2.0"]);
+                let toolchain = self.pick(&["0.1.0", "0.2.0"]);
                 let value = self.pick(&["r", "s"]);
-                p.reports.push(Report { sdk, value });
+                p.reports.push(Report { toolchain, value });
             }
             s.cans.push(p);
         }
@@ -301,8 +301,8 @@ impl Gen {
         if self.0.int_n(2) == 0 {
             s.previous_hash = Some(prior.payload_hash.clone());
         }
-        if self.0.int_n(3) == 0 && !s.sdks.is_empty() {
-            s.sdks[0].status = self.status();
+        if self.0.int_n(3) == 0 && !s.toolchains.is_empty() {
+            s.toolchains[0].status = self.status();
         }
         if self.0.int_n(3) == 0 && !s.cans.is_empty() {
             s.cans[0].state = self.status();
@@ -398,11 +398,11 @@ fn model_claims_are_proved() {
     for c in a.claims {
         assert_eq!(c.status, ClaimStatus::Proved, "claim {} is not proved", c.name);
     }
-    for (prefix, want) in [("Rack.Catalog.", 13), ("Rack.Ledger.", 5), ("Rack.Project.", 7), ("Rack.Workspace.", 5), ("Rack.SdkStore.", 9), ("Rack.SelfUpdate.", 7), ("Rack.Check.", 4)] {
+    for (prefix, want) in [("Rack.Catalog.", 13), ("Rack.Ledger.", 5), ("Rack.Project.", 7), ("Rack.Workspace.", 5), ("Rack.ToolchainStore.", 9), ("Rack.SelfUpdate.", 7), ("Rack.Check.", 4), ("Rack.Index.", 4), ("Rack.Proofs.", 11), ("Rack.Terminal.", 15)] {
         let got = a.claims.iter().filter(|c| c.name.starts_with(prefix)).count();
         assert_eq!(got, want, "claims under {prefix}, want the model's {want} laws");
     }
-    assert_eq!(a.claims.len(), 50, "claims, want the model's 50 laws");
+    assert_eq!(a.claims.len(), 80, "claims, want the model's 80 laws");
     for export in [
         "Rack.Catalog.decide",
         "Rack.Catalog.step",
@@ -414,9 +414,9 @@ fn model_claims_are_proved() {
         "Rack.Project.wanted",
         "Rack.Workspace.decide",
         "Rack.Workspace.unpublished",
-        "Rack.SdkStore.install",
-        "Rack.SdkStore.remove",
-        "Rack.SdkStore.setDefault",
+        "Rack.ToolchainStore.install",
+        "Rack.ToolchainStore.remove",
+        "Rack.ToolchainStore.setDefault",
         "Rack.SelfUpdate.start",
         "Rack.SelfUpdate.tell",
         "Rack.SelfUpdate.decideUpdate",

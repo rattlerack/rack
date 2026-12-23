@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use rack_failure::{Code, Error, Missing, Result};
 use rack_progress::{Event, Listener, Progress, Unit};
-use rack_sdk::Manager;
+use rack_toolchain::Manager;
 use rack_terminal::{Asker, Choice, Conflict, Form, Lines, Live, Outcome, Paint, Phase, Place, RECORD_EVERY, Settled, Stream, Style, Warnings, Ways, can_ask, outcome, settle, time_text, worth_telling};
 use rack_trust::Catalog;
 
@@ -331,7 +331,7 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// The SDK manager the command runs with, reporting to this session.
+    /// The toolchain manager the command runs with, reporting to this session.
     pub fn manager(&self) -> Result<&Manager> {
         if self.manager.get().is_none() {
             let _ = self.manager.set((self.ctx.environment)(self.ctx.getenv, &self.progress)?);
@@ -543,13 +543,13 @@ mod tests {
         };
         let progress = Progress::to(Held(Arc::new(v)));
         let step = progress.begin("inputs");
-        progress.warning("SDK 0.1.0 is yanked");
+        progress.warning("toolchain 0.1.0 is yanked");
         step.done("");
         progress.hand_over();
         progress.warning("the program was ended: it ran past its time limit");
         assert_eq!(
             String::from_utf8(out.lock().unwrap().clone()).unwrap(),
-            "warning: the live view cannot be drawn, so progress is told as lines: no such terminal\n[1/1] inputs  started\nwarning: SDK 0.1.0 is yanked\n[1/1] inputs  done\nwarning: the program was ended: it ran past its time limit\n"
+            "warning: the live view cannot be drawn, so progress is told as lines: no such terminal\n[1/1] inputs  started\nwarning: toolchain 0.1.0 is yanked\n[1/1] inputs  done\nwarning: the program was ended: it ran past its time limit\n"
         );
     }
 }

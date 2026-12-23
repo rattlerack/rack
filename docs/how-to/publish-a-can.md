@@ -8,13 +8,13 @@ This guide is for a library's author: naming a library, getting it ready for the
 Published there, it is a **rattle can** (a **can**, for short): its source, specifications and proofs, in one
 archive that never changes, which anyone adds to a project with `rack add NAME`.
 
-You need rack with its SDK, on the host it supports, Ubuntu 24.04:
-[Install rack and the Rattle SDK](install-rack.md). `rack search` and `rack can list` work elsewhere too;
+You need rack with its toolchain, on the host it supports, Ubuntu 24.04:
+[Install rack and the Rattle toolchain](install-rack.md). `rack search` and `rack can list` work elsewhere too;
 `rack lock` and `rack can prepare` do not.
 
 A library can be published when:
 
-- its name is free: not [already taken](../reference/cli.md#names-already-taken) by Rattle, the SDK or rack, and
+- its name is free: not [already taken](../reference/cli.md#names-already-taken) by Rattle, the toolchain or rack, and
   nobody else owns it;
 - it uses one of the licences Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause,
   ISC or Zlib, and its `LICENSE` file is that licence's text;
@@ -22,7 +22,7 @@ A library can be published when:
   foreign dependency, unproved module or axiom, and no `extern` in its source;
 - its can holds only [the files a can may have](#know-what-the-can-holds), every
   one regular, not executable, not hidden and text;
-- every dependency's minimum version is published and checked with the SDK
+- every dependency's minimum version is published and checked with the toolchain
   the library selects.
 
 ## Name it
@@ -37,7 +37,7 @@ as a tin-can telephone does. It need not say what the can does, since the descri
 - Look for it first with `rack search`, and avoid one that a reader could take for another can's.
 
 A can keeps its name for good. To see whether a name is taken, make a project with it: `rack init NAME --kind lib`
-refuses one that Rattle, the SDK or rack has, and says whose it is.
+refuses one that Rattle, the toolchain or rack has, and says whose it is.
 
 ## Describe it
 

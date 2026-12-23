@@ -1,7 +1,7 @@
 # rack
 
 RattleRack is a developer distribution for the Rattle language: `rack`, a toolchain,
-project CLI written in Rust; a prebuilt, pinned Rattle SDK; a curated registry
+project CLI written in Rust; a prebuilt, pinned Rattle toolchain; a curated registry
 of signed rattle cans; and a reproducible, proof-enabled Bazel build workflow.
 
 A **rattle can** (a **can**, for short) is a Rattle library published in rack's registry: its source,
@@ -12,7 +12,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 > research language and toolchain. Its upstream is a research preview that is
 > not maintained and does not accept contributions, and its maintainers caution
 > against production use and against running untrusted code. RattleRack
-> distributes that research SDK as it is: it does not make Rattle
+> distributes that research toolchain as it is: it does not make Rattle
 > production-safe, repairs no upstream proof holes, and gives no production
 > guarantee.
 
@@ -25,7 +25,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 [docs/](docs/README.md) is the documentation for those who use rack, which [rattlerack.com](https://rattlerack.com/docs) shows.
 
 - Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
-- How-to guides: [install rack and the Rattle SDK](docs/how-to/install-rack.md),
+- How-to guides: [install rack and the Rattle toolchain](docs/how-to/install-rack.md),
   [developing Rattle projects with rack](docs/how-to/everyday-work.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [publish a rattle can](docs/how-to/publish-a-can.md),
@@ -47,13 +47,13 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
 | `crates/bazel` | The confined bubblewrap sandbox in a delegated cgroup, its init and probe, and Bazel's build, test and module graph run in it |
-| `crates/sdk` | The SDK store: install, use, default, remove and list, and rack doctor |
+| `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
 | `crates/publish` | A can's archive, the index of cans, the publication policy and the registry's catalog |
-| `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
+| `crates/workflow` | add, remove, toolchain use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/cli` | The `rack` command: every command, its help, flags, questions and `--json` records, and its exit statuses |
-| `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |
+| `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic toolchain |
 | `templates/` | The project templates rack init copies |
 | `docs/` | The documentation: a file is a page of rattlerack.com, with its title, description and place in the list at its top |
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
@@ -61,14 +61,14 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/journeys` | rack played on a terminal the tests read, on a scripted registry and sandbox |
-| `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real SDK on a supported host |
+| `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real toolchain on a supported host |
 | `tests/fuzz` | The fuzz targets, a Cargo workspace of their own |
 | `tests/generated-seals-test.sh` | The seal of every committed file that rack generated |
-| `tests/sdk`, `tests/sandbox` | The crates and the malicious build step that the sandbox's tests and the end-to-end gates build |
+| `tests/toolchain`, `tests/sandbox` | The crates and the malicious build step that the sandbox's tests and the end-to-end gates build |
 | `testdata/` | Documents, signed catalogs and project files, with the bytes and outcomes rack's tests expect of them; its README describes them |
 
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step`, `usable` and `old`,
-`crates/publish` its `Rack.Ledger.apply`, `crates/sdk` its `Rack.SdkStore`
+`crates/publish` its `Rack.Ledger.apply`, `crates/toolchain` its `Rack.ToolchainStore`
 decisions, `crates/project` its `Rack.Project.decideFresh` and
 `decideGenerated` and `Rack.Check.decide`, `crates/release` its `Rack.SelfUpdate` decisions, and `crates/registry` its `Rack.Project.wanted`, definition
 by definition. A defect in them is fixed in the
@@ -84,10 +84,10 @@ qrust build
 
 on the Rust release `rust-toolchain.toml` names. `rack --version` prints the version
 that `version.txt` holds, which every commit raises: a released rack has the version of the commit it was
-built from. `crates/cli/sdk.txt` names the SDK it ships with, by the file name of the published
-archive, which holds the SDK's version and SHA-256. A build reads that line and fetches nothing, so it needs no
-network for it; `rack setup` installs that archive and no other. The line changes when a new SDK has been published,
-to that SDK's file name: neither part of it is ever made up.
+built from. `crates/cli/toolchain.txt` names the toolchain it ships with, by the file name of the published
+archive, which holds the toolchain's version and SHA-256. A build reads that line and fetches nothing, so it needs no
+network for it; `rack setup` installs that archive and no other. The line changes when a new toolchain has been published,
+to that toolchain's file name: neither part of it is ever made up.
 
 The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its
@@ -96,7 +96,7 @@ raw 32 bytes) and `RACK_REGISTRY_REVIEW` (whether it asks for a second person's 
 each can, `required` or `optional`) at build time; a build without them refuses to reach a registry. A release also
 carries its release line, from the variables `crates/release/src/line.rs` describes; a build
 without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none: it never looks for a
-newer rack, and fetches no SDK or can, which come from the line's release registry. A release's
+newer rack, and fetches no toolchain or can, which come from the line's release registry. A release's
 is static, linked with musl.
 
 `qrust test` runs everywhere. The tests that need more are skipped where it is missing, and say
@@ -111,13 +111,13 @@ with `lake resolve-deps` in `formal/`.
 The sandbox's tests that need a supported host (Ubuntu 24.04 with bubblewrap, rack
 started as the only process of a delegated cgroup scope) run when
 `RACK_SUPPORTED_HOST=1` says the host is one, and those that build with Bazel need
-`RACK_TEST_SDK`, an unpacked SDK folder, too.
+`RACK_TEST_TOOLCHAIN`, an unpacked toolchain folder, too.
 
 The end-to-end gates run a `rack` that `RACK_E2E_RACK` names, built with the fixture registry's trust
 root and release line (`crates/registrytest`). `consumer_over_https` and `rack_updates_itself_over_https` also
 need the fixture origin's names mapped to the
 loopback, whose port 443 the user may bind; the others also need a supported host, `RACK_E2E_ARCHIVE`, the
-SDK archive, and `XDG_RUNTIME_DIR`, for the delegated scope each rack command runs in. `measures` holds
+toolchain archive, and `XDG_RUNTIME_DIR`, for the delegated scope each rack command runs in. `measures` holds
 the size and speed of rack to their budgets.
 
 ## License

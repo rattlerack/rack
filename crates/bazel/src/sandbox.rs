@@ -66,9 +66,9 @@ impl Limits {
     }
 }
 
-// Paths inside the sandbox. They are fixed, so that builds are reproducible wherever the SDK
+// Paths inside the sandbox. They are fixed, so that builds are reproducible wherever the toolchain
 // and the project lie on the host (S05).
-pub const SDK_PATH: &str = "/sdk";
+pub const TOOLCHAIN_PATH: &str = "/toolchain";
 pub const INPUT_PATH: &str = "/input";
 pub const CAS_PATH: &str = "/cas";
 pub const GIVEN_PATH: &str = "/given";
@@ -188,9 +188,9 @@ pub type Sink = Arc<Mutex<dyn Write + Send>>;
 /// One sandboxed command.
 #[derive(Clone, Default)]
 pub struct Spec {
-    /// Host folders bound read-only at /sdk, /input and /cas; each may be absent. Input is copied
+    /// Host folders bound read-only at /toolchain, /input and /cas; each may be absent. Input is copied
     /// into /scratch/workspace, where the command starts and may write.
-    pub sdk: Option<PathBuf>,
+    pub toolchain: Option<PathBuf>,
     pub input: Option<PathBuf>,
     pub cas: Option<PathBuf>,
     /// More host folders, by name, each bound read-only at /given/NAME.
@@ -220,7 +220,7 @@ pub struct Spec {
     pub stderr: Option<Sink>,
     pub limits: Limits,
     /// Links the init makes in the workspace after staging the input, by path relative to it, to
-    /// absolute paths inside the sandbox, such as the project's .rack/sdk to /sdk.
+    /// absolute paths inside the sandbox, such as the project's .rack/toolchain to /toolchain.
     pub links: BTreeMap<String, String>,
     /// Asks the init to say when the command has started, which [`RunResult::started`] reports;
     /// it cannot be set with `export_dir`.
@@ -228,7 +228,7 @@ pub struct Spec {
 }
 
 /// A folder under /scratch, exported whole. The export holds a file's bytes, whether the folder
-/// has the file or a link to it elsewhere in the scratch; a link into /sdk or the workspace is
+/// has the file or a link to it elsewhere in the scratch; a link into /toolchain or the workspace is
 /// what [`read_links`] gives, since the host has those files itself. Any other link is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tree {
@@ -419,7 +419,7 @@ impl Sandbox {
             push(&s.iter().map(|x| OsStr::new(*x)).collect::<Vec<_>>());
         }
         let given = spec.given.iter().map(|(name, host)| (Some(host), format!("{GIVEN_PATH}/{name}")));
-        for (host, inside) in [(&spec.sdk, SDK_PATH), (&spec.input, INPUT_PATH), (&spec.cas, CAS_PATH)].map(|(h, i)| (h.as_ref(), i.to_string())).into_iter().chain(given) {
+        for (host, inside) in [(&spec.toolchain, TOOLCHAIN_PATH), (&spec.input, INPUT_PATH), (&spec.cas, CAS_PATH)].map(|(h, i)| (h.as_ref(), i.to_string())).into_iter().chain(given) {
             let Some(host) = host else { continue };
             if !host.is_absolute() || !fs::metadata(host).is_ok_and(|m| m.is_dir()) {
                 return Err(Error::new(Code::Internal, format!("sandbox input {} is not an absolute folder", host.display())));
@@ -707,14 +707,14 @@ impl Sandbox {
 }
 
 /// The links of an exported [`Tree`], by path in it: where each leads inside the sandbox, a clean
-/// path under /sdk or the workspace.
+/// path under /toolchain or the workspace.
 pub fn read_links(export_dir: &Path, tree: &str) -> Result<BTreeMap<String, String>> {
     let file = export_dir.join("links").join(format!("{tree}.json"));
     let bad = |why: String| Error::new(Code::Integrity, format!("the links the sandbox exported for {tree} are unusable: {why}"));
     let data = fs::read(&file).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", file.display())))?;
     let links: BTreeMap<String, String> = serde_json::from_slice(&data).map_err(|e| bad(e.to_string()))?;
     for (at, to) in &links {
-        let known = [SDK_PATH, WORKSPACE_PATH].iter().any(|root| to.starts_with(&format!("{root}/")));
+        let known = [TOOLCHAIN_PATH, WORKSPACE_PATH].iter().any(|root| to.starts_with(&format!("{root}/")));
         if !known || !valid_link(at, to) {
             return Err(bad(format!("{at:?} to {to:?}")));
         }

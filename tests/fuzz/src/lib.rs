@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticSdk, pack, record, root};
+use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticToolchain, pack, record, root};
 use rack_schema::{Envelope, Manifest, Mode, Status, Time, canonical, canonical_bytes, parse, parse_https_url, parse_release_url};
 use rack_transport::{Limits, extract};
 use rack_trust::Store;
@@ -117,9 +117,9 @@ pub fn envelope(data: &[u8]) {
 }
 
 fn envelope_seeds() -> Vec<Vec<u8>> {
-    let sdk = SyntheticSdk::new("0.1.0");
-    let sdks = vec![record(&sdk.manifest, &sdk.archive(), Status::Active, ISSUED)];
-    let valid = Catalog { sequence: 1, issued: ISSUED, previous: None, sdks, cans: vec![] }.envelope();
+    let toolchain = SyntheticToolchain::new("0.1.0");
+    let toolchains = vec![record(&toolchain.manifest, &toolchain.archive(), Status::Active, ISSUED)];
+    let valid = Catalog { sequence: 1, issued: ISSUED, previous: None, toolchains, cans: vec![] }.envelope();
     let unsigned = format!(r#"{{"schema":1,"keyId":"{}","payload":"e30=","signature":""}}"#, root().key_id());
     vec![valid, unsigned.into_bytes(), b"{}".to_vec()]
 }
@@ -167,7 +167,7 @@ pub fn manifest(data: &[u8]) {
 }
 
 fn manifest_seeds() -> Vec<Vec<u8>> {
-    let head = "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n";
+    let head = "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain = \"0.1.0\"\n";
     [
         format!("{head}\n[dependencies]\ntincan = \"1.0.0\"\n"),
         format!("{head}description = 'Hex' # mine\nhomepage = \"https://example.test/x\"\nlicense = \"MIT\"\n"),

@@ -12,7 +12,7 @@ fn world(name: &str) -> World {
 #[track_caller]
 fn tells_lines(e: &Ended) {
     let told = format!("{}\n{}", e.screen.join("\n"), e.stderr);
-    for line in ["[1/4] inputs  started", "[1/4] inputs  done: rack.lock, SDK 0.1.0 and 0 cans checked", "[2/4] proof results  done: none: SDK 0.1.0 takes none", "[3/4] build  started", "[3/4] build  done: every proof checked", "[4/4] result  done"] {
+    for line in ["[1/4] inputs  started", "[1/4] inputs  done: rack.lock, toolchain 0.1.0 and 0 cans checked", "[2/4] proof results  done: none: toolchain 0.1.0 takes none", "[3/4] build  started", "[3/4] build  done: every proof checked", "[4/4] result  done"] {
         assert!(told.contains(line), "no {line:?} in\n{told}");
     }
     assert!(!e.drawn.contains("\x1b[?25l") && !told.contains("Ctrl-C cancel"), "a view was drawn:\n{told}");
@@ -38,11 +38,11 @@ fn a_terminal_shows_a_live_view_and_the_path_once() {
     let w = world("terminal");
     let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
     let mut s = build(&w).terminals(true, true, true).size(100, 30).slow(20).start();
-    s.sees("rack build · app · SDK 0.1.0").sees("of 100   Taking the theorem of @rattle//library/core:core");
+    s.sees("rack build · app · toolchain 0.1.0").sees("of 100   Taking the theorem of @rattle//library/core:core");
     let screen = s.screen();
     assert_eq!(screen[0], TOLD_ONCE);
-    assert!(screen[2].starts_with(" ✓ inputs          rack.lock, SDK 0.1.0 and 0 cans checked"), "{screen:?}");
-    assert!(screen[3].starts_with(" ✓ proof results   none: SDK 0.1.0 takes none"), "{screen:?}");
+    assert!(screen[2].starts_with(" ✓ inputs          rack.lock, toolchain 0.1.0 and 0 cans checked"), "{screen:?}");
+    assert!(screen[3].starts_with(" ✓ proof results   none: toolchain 0.1.0 takes none"), "{screen:?}");
     assert!(screen[4].starts_with("›◐ build           ━"), "{screen:?}");
     assert_eq!(screen[5], " · result");
     assert!(screen[6].starts_with(" Ctrl-C cancel"), "{screen:?}");
@@ -194,12 +194,12 @@ fn verbose_tells_each_action_and_digests() {
 #[test]
 fn a_download_says_how_far_it_is() {
     let w = world("download");
-    let mut s = w.rack("", &["sdk", "install", "0.2.0"]).env("RACK_WORLD_PACE_MS", Some("120")).start();
-    s.sees("›◐ download").sees(" MB/s · ").sees(" left   SDK 0.2.0");
+    let mut s = w.rack("", &["toolchain", "install", "0.2.0"]).env("RACK_WORLD_PACE_MS", Some("120")).start();
+    s.sees("›◐ download").sees(" MB/s · ").sees(" left   toolchain 0.2.0");
     let e = s.end();
-    assert!(e.code == 0 && e.screen[0].starts_with("✓ installed SDK 0.2.0 · "), "{:?}", e.screen);
-    let e = w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run();
-    assert!(e.stderr.contains("[5/5] install  done: SDK 0.2.0 was installed from this archive, and is whole"), "{}", e.stderr);
+    assert!(e.code == 0 && e.screen[0].starts_with("✓ installed toolchain 0.2.0 · "), "{:?}", e.screen);
+    let e = w.rack("", &["toolchain", "install", "0.2.0"]).terminals(false, false, false).run();
+    assert!(e.stderr.contains("[5/5] install  done: toolchain 0.2.0 was installed from this archive, and is whole"), "{}", e.stderr);
 }
 
 #[test]
@@ -257,9 +257,9 @@ fn each_long_command_reports_the_steps_it_declares() {
         ("app", &["verify"]),
         ("frames", &["lock"]),
         ("app", &["fetch"]),
-        ("", &["sdk", "install", "0.2.0"]),
-        ("", &["sdk", "default", "0.2.0"]),
-        ("app", &["sdk", "use", "0.2.0"]),
+        ("", &["toolchain", "install", "0.2.0"]),
+        ("", &["toolchain", "default", "0.2.0"]),
+        ("app", &["toolchain", "use", "0.2.0"]),
     ] {
         let (declared, done) = steps(&w, dir, args);
         assert!(!declared.is_empty() && declared == done, "{args:?} declares {declared:?} and reports {done:?}");
@@ -280,7 +280,7 @@ fn each_long_command_reports_the_steps_it_declares() {
 fn setting_up_and_preparing_a_can_report_their_steps() {
     let w = world("steps-more");
     let out = w.at("prepared").to_string_lossy().into_owned();
-    let (declared, done) = steps(&w, "", &["setup", "--sdk", "0.2.0"]);
+    let (declared, done) = steps(&w, "", &["setup", "--toolchain", "0.2.0"]);
     assert_eq!(declared, done);
     assert_eq!(steps(&w, "frames", &["lock"]).1.len(), 5);
     // Only a member of a workspace is resolved for its can alone.
@@ -310,7 +310,7 @@ fn a_members_lock_is_kept_beside_its_archive() {
 #[test]
 fn a_command_that_is_over_at_once_gives_its_answer_alone() {
     let w = world("brief");
-    for args in [&["search"][..], &["info", "base"], &["sdk", "list"], &["add", "base@1.0.0"], &["remove", "base"], &["deps"]] {
+    for args in [&["search"][..], &["info", "base"], &["toolchain", "list"], &["add", "base@1.0.0"], &["remove", "base"], &["deps"]] {
         if args != ["deps"] {
             assert!(steps(&w, "app", args).0.is_empty(), "{args:?}");
         }

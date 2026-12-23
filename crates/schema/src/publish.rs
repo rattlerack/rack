@@ -159,7 +159,7 @@ impl ReviewPolicy {
 }
 
 /// The registry's identity in its catalog state: its id, the origin that serves its catalog,
-/// the public key its catalogs are signed with, the release registry that publishes its SDKs and
+/// the public key its catalogs are signed with, the release registry that publishes its toolchains and
 /// cans, and whether it asks for a second person's review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryConfig {
@@ -209,8 +209,8 @@ impl RegistryConfig {
 
 // --- Proof report -----------------------------------------------------------------------
 
-/// The evidence of one release's checked build against one SDK (sections 7.3 and S06): what
-/// was built, from which reviewed source, with which SDK and dependency graph, and what the
+/// The evidence of one release's checked build against one toolchain (sections 7.3 and S06): what
+/// was built, from which reviewed source, with which toolchain and dependency graph, and what the
 /// build and its tests found. rack writes it; nothing an author submits is in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofReport {
@@ -220,7 +220,7 @@ pub struct ProofReport {
     pub source_repo: String,
     pub source_commit: String,
     pub source_path: String,
-    pub sdk: ProofReportSdk,
+    pub toolchain: ProofReportToolchain,
     pub graph: Vec<LockedCan>,
     pub build: ProofReportStep,
     pub test: ProofReportStep,
@@ -228,13 +228,13 @@ pub struct ProofReport {
     pub assumptions: String,
     pub checked_at: Time,
     /// The published archive of what each proof step of the release gave, for a build to take; none when
-    /// the SDK's rules could not record them.
+    /// the toolchain's rules could not record them.
     pub results: Option<Archive>,
 }
 
-/// The SDK a release was checked with.
+/// The toolchain a release was checked with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProofReportSdk {
+pub struct ProofReportToolchain {
     pub id: String,
     pub archive_sha256: String,
     pub compiler_sha256: String,
@@ -251,7 +251,7 @@ pub struct ProofReportStep {
 }
 
 /// The trust statement every proof report carries.
-pub const PROOF_TRUST_STATEMENT: &str = "Every proof of this release and its dependencies was checked by the Rattle research toolchain of the SDK named here, under the trust assumptions of that SDK's proof trust report. This is not a production-safety guarantee, and Rattle has not been externally audited.";
+pub const PROOF_TRUST_STATEMENT: &str = "Every proof of this release and its dependencies was checked by the Rattle toolchain named here, under the trust assumptions of that toolchain's proof trust report. This is not a production-safety guarantee, and Rattle has not been externally audited.";
 
 impl ProofReportStep {
     fn read(v: &Value, path: &str) -> Result<ProofReportStep, Error> {
@@ -292,8 +292,8 @@ impl ProofReport {
         let source_repo = o.string("sourceRepo", &check_repo)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
         let source_path = o.string("sourcePath", &check_source_folder)?;
-        let mut so = o.object("sdk")?;
-        let sdk = ProofReportSdk {
+        let mut so = o.object("toolchain")?;
+        let toolchain = ProofReportToolchain {
             id: so.string("id", &check_version)?,
             archive_sha256: so.string("archiveSha256", &check_digest)?,
             compiler_sha256: so.string("compilerSha256", &check_digest)?,
@@ -319,7 +319,7 @@ impl ProofReport {
             None
         };
         o.done()?;
-        Ok(ProofReport { name, version, archive_sha256, source_repo, source_commit, source_path, sdk, graph, build, test, tests, assumptions, checked_at, results })
+        Ok(ProofReport { name, version, archive_sha256, source_repo, source_commit, source_path, toolchain, graph, build, test, tests, assumptions, checked_at, results })
     }
 
     /// The report as a JSON value.
@@ -333,12 +333,12 @@ impl ProofReport {
             m("sourceCommit", Value::str(&self.source_commit)),
             m("sourcePath", Value::str(&self.source_path)),
             m(
-                "sdk",
+                "toolchain",
                 Value::obj(vec![
-                    m("id", Value::str(&self.sdk.id)),
-                    m("archiveSha256", Value::str(&self.sdk.archive_sha256)),
-                    m("compilerSha256", Value::str(&self.sdk.compiler_sha256)),
-                    m("proofReportSha256", Value::str(&self.sdk.proof_report_sha256)),
+                    m("id", Value::str(&self.toolchain.id)),
+                    m("archiveSha256", Value::str(&self.toolchain.archive_sha256)),
+                    m("compilerSha256", Value::str(&self.toolchain.compiler_sha256)),
+                    m("proofReportSha256", Value::str(&self.toolchain.proof_report_sha256)),
                 ]),
             ),
             m("graph", Value::arr(self.graph.iter().map(LockedCan::value).collect())),
@@ -357,7 +357,7 @@ impl ProofReport {
 
 // --- Checks for other cans ----------------------------------------------------------
 
-/// Validates a canonical MAJOR.MINOR.PATCH version, such as an SDK id given on the command
+/// Validates a canonical MAJOR.MINOR.PATCH version, such as a toolchain id given on the command
 /// line.
 pub fn check_version_string(s: &str) -> Result<(), Error> {
     check_version(s, "")
@@ -384,9 +384,9 @@ pub fn check_reason(s: &str) -> Result<(), Error> {
     bounded_text(1, crate::documents::MAX_REASON_CHARACTERS)(s, "reason")
 }
 
-/// Validates an SDK record's notes.
+/// Validates a toolchain record's notes.
 pub fn check_notes(s: &str) -> Result<(), Error> {
-    bounded_bytes(crate::documents::MAX_SDK_NOTES_BYTES)(s, "notes")
+    bounded_bytes(crate::documents::MAX_TOOLCHAIN_NOTES_BYTES)(s, "notes")
 }
 
 /// Validates the URL of a file a release registry publishes.

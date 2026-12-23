@@ -154,7 +154,7 @@ fn write_file_atomic_replaces_with_the_mode_asked() {
 fn clean_temp_removes_only_temporaries() {
     let dir = temp_dir("clean");
     fs::write(dir.join(format!("{TEMP_PREFIX}partial")), "x").unwrap();
-    fs::create_dir(dir.join(format!("{TEMP_PREFIX}sdk-1"))).unwrap();
+    fs::create_dir(dir.join(format!("{TEMP_PREFIX}toolchain-1"))).unwrap();
     fs::write(dir.join("kept"), "y").unwrap();
     clean_temp(&dir).unwrap();
     let names: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();

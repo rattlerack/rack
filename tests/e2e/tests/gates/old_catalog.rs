@@ -1,4 +1,4 @@
-//! A registry that nobody has signed for a year (S03), on the real SDK: its catalog is accepted, and
+//! A registry that nobody has signed for a year (S03), on the real toolchain: its catalog is accepted, and
 //! a program is locked, built, tested, verified and run on it, online and offline. Each command says
 //! once how old the catalog is, and doctor shows it as a warning.
 
@@ -9,16 +9,16 @@ use rack_schema::Time;
 const OLD: &str = "warning: catalog 1 is 365 days old";
 
 pub fn a_year_old_catalog_stops_nothing() -> Outcome {
-    let (rack, archive) = real_sdk()?;
+    let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = Time::now().add(-365 * 24 * 60 * 60 - 60);
-    let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], cans: vec![] });
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![] });
     let site = Site::new("e2e-old-catalog", &origin);
     let a = site.place("a");
-    a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
-    a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let work = a.work();
     a.cli(&rack, &work, 0, &["init", "demo", "--kind", "bin"]);
     let demo = work.join("demo");

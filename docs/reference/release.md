@@ -1,6 +1,6 @@
 ---
 title: Platform, contents and limits
-description: The platform rack supports, what is installed with the Rattle SDK, and the limits rack holds to.
+description: The platform rack supports, what is installed with the Rattle toolchain, and the limits rack holds to.
 order: 2
 ---
 
@@ -16,7 +16,7 @@ One platform: Linux on x86-64 with AVX2. The reference host is Ubuntu 24.04 with
 - Bash, GNU coreutils and GCC;
 - 12 GiB of memory for complete checked builds. `rack doctor` passes a host that reports at least 11 GiB,
   since a machine's firmware and kernel keep some of its memory for themselves;
-- 10 GiB of disk for rack: free space and what its installed SDKs and cache already take, together.
+- 10 GiB of disk for rack: free space and what its installed toolchains and cache already take, together.
 
 There is no macOS, Windows or Arm build, and no option to build without the sandbox. On any other
 host `rack doctor` says what is missing, and the commands that confine refuse to run.
@@ -26,21 +26,21 @@ host `rack doctor` says what is missing, and the commands that confine refuse to
 | | What it is | Size |
 |---|---|---|
 | rack | One static program, with the licences of what it uses | at most 20 MiB |
-| The SDK | The Rattle compiler, AnTT, Bazel and its rules, the standard library with its proof results, the Bazel modules a build needs, every upstream licence and notice, and the SDK's proof report | a download of about 0.9 GB, about 3.8 GB installed |
+| The toolchain | The Rattle compiler, AnTT, Bazel and its rules, the standard library with its proof results, the Bazel modules a build needs, every upstream licence and notice, and the toolchain's proof report | a download of about 0.9 GB, about 3.8 GB installed |
 
-The SDK is built from upstream Rattle's initial commit. Its version is RattleRack's own number, not a version of the Rattle
-language. Each rack installs the one SDK it was released with, and several SDKs can be installed side by side.
+The toolchain is built from upstream Rattle's initial commit. Its version is RattleRack's own number, not a version of the Rattle
+language. Each rack installs the one toolchain it was released with, and several toolchains can be installed side by side.
 
-rack keeps the SDK's archive in its cache, so the two take about 4.4 GiB together.
+rack keeps the toolchain's archive in its cache, so the two take about 4.4 GiB together.
 
 ## Limits
 
 | | Limit |
 |---|---|
-| SDK archive | 1.5 GiB packed, 8 GiB installed |
+| Toolchain archive | 1.5 GiB packed, 8 GiB installed |
 | Can archive | 16 MiB |
 | Project | 64 KiB manifest, 4 MiB lock, 256 resolved cans |
-| Cache | 12 GiB of cached archives by default; installed SDKs and project outputs are separate. rack refuses new data before passing the cap or the free disk, and says how to clean up (`rack cache prune`) |
+| Cache | 12 GiB of cached archives by default; installed toolchains and project outputs are separate. rack refuses new data before passing the cap or the free disk, and says how to clean up (`rack cache prune`) |
 | Sandbox | 24 GiB of memory, 12 cores, 256 processes and threads, 10 GiB of output and scratch; 30 minutes a build, 60 seconds a run |
 | Catalog | 500 releases. It does not expire, and rack says so when it was issued more than 90 days ago |
 

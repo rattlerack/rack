@@ -271,7 +271,7 @@ impl Confine for Scripted {
             for r in &spec.results {
                 write(format!("results/{r}"), PROGRAM.into());
             }
-            // What a quick check reads: its script, and no link into the SDK.
+            // What a quick check reads: its script, and no link into the toolchain.
             for t in &spec.trees {
                 let script = t.path.rsplit('/').next().unwrap().strip_suffix(".runfiles").unwrap();
                 write(format!("trees/{}/_main/{script}", t.path), TRIAL.into());

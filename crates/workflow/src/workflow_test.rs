@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rack_failure::{Code, Error, code_of};
-use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticSdk, fixtures, record, root};
+use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, fixtures, record, root};
 use rack_schema::{LockedCan, Manifest, CanRecord, Status, Time};
-use rack_sdk::{Dirs, Host, Manager};
+use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
 
 use crate::*;
@@ -38,8 +38,8 @@ fn no_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
     Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
 }
 
-/// A registry serving the fixture libraries and the synthetic SDKs 0.1.0 and 0.9.0, and a user
-/// whose store has SDK 0.1.0 installed.
+/// A registry serving the fixture libraries and the synthetic toolchains 0.1.0 and 0.9.0, and a user
+/// whose store has toolchain 0.1.0 installed.
 pub(crate) struct Fixture {
     pub origin: Origin,
     home: Home,
@@ -63,13 +63,13 @@ impl Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
         let progress = Arc::new(Mutex::new(Vec::new()));
-        let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], cans: vec![] };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![] };
         for id in ["0.1.0", "0.9.0"] {
-            let syn = SyntheticSdk::new(id);
+            let syn = SyntheticToolchain::new(id);
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
             origin.put(&r.archive.url, archive);
-            cat.sdks.push(r);
+            cat.toolchains.push(r);
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.9.0"), issued).unwrap();
         let envelope = cat.envelope();
@@ -121,7 +121,7 @@ impl Fixture {
     fn project(&self, name: &str, kind: &str) -> PathBuf {
         let parent = self.temp("projects");
         std::fs::create_dir_all(&parent).unwrap();
-        rack_project::init(&parent, name, kind, &generation_sdk("0.1.0")).unwrap().path
+        rack_project::init(&parent, name, kind, &generation_toolchain("0.1.0")).unwrap().path
     }
 }
 
@@ -133,7 +133,7 @@ pub(crate) fn want_code<T: std::fmt::Debug>(what: &str, res: rack_failure::Resul
     }
 }
 
-// T04: add validates the exact release against the signed catalog and the project's SDK, and
+// T04: add validates the exact release against the signed catalog and the project's toolchain, and
 // edits only rack.toml; remove is idempotent.
 #[test]
 fn test_add_and_remove() {
@@ -151,7 +151,7 @@ fn test_add_and_remove() {
         ("yanked@1.0.0", Code::Yanked, "superseded"),
         ("revoked@1.0.0", Code::Revoked, "a defect"),
         ("base@1.3.0", Code::Resolution, "no release base@1.3.0"),
-        ("other_sdk@1.0.0", Code::Resolution, "not checked with SDK 0.1.0"),
+        ("other_toolchain@1.0.0", Code::Resolution, "not checked with toolchain 0.1.0"),
         ("left", Code::InvalidArgument, "NAME@MINIMUM"),
         ("Left@1.0.0", Code::InvalidArgument, "NAME@MINIMUM"),
         ("left@1.0", Code::InvalidArgument, "NAME@MINIMUM"),
@@ -167,7 +167,7 @@ fn test_add_and_remove() {
     want_code("remove no-name", remove(&e, &dir, &["no-name".into()]), Code::InvalidArgument, "");
 }
 
-// add, remove and sdk use change their own entry of rack.toml and leave the rest of it, the
+// add, remove and toolchain use change their own entry of rack.toml and leave the rest of it, the
 // author's layout and comments, as it was; so does an edit that changes nothing.
 #[test]
 fn test_edits_keep_the_authors_manifest() {
@@ -177,7 +177,7 @@ fn test_edits_keep_the_authors_manifest() {
     let dir = f.project("app", "bin");
     let manifest = dir.join(rack_project::MANIFEST_FILE);
     let read = || std::fs::read_to_string(&manifest).unwrap();
-    let mine = "# My program.\nname = 'app'\nschema = 1\nkind = \"bin\" # it runs\nversion = \"0.1.0\"\nsdk    = \"0.1.0\" # tested\n\n[dependencies]\n# levels\n  base = \"1.0.0\" # enough\n";
+    let mine = "# My program.\nname = 'app'\nschema = 1\nkind = \"bin\" # it runs\nversion = \"0.1.0\"\ntoolchain    = \"0.1.0\" # tested\n\n[dependencies]\n# levels\n  base = \"1.0.0\" # enough\n";
     std::fs::write(&manifest, mine).unwrap();
     add(&e, &dir, &["base@1.0.0".into()]).unwrap();
     assert_eq!(read(), mine);
@@ -185,8 +185,8 @@ fn test_edits_keep_the_authors_manifest() {
     assert_eq!(read(), format!("{mine}  left = \"1.0.0\"\n"));
     add(&e, &dir, &["base@1.2.0".into()]).unwrap();
     remove(&e, &dir, &["left".into()]).unwrap();
-    use_sdk(&e, &dir, "0.9.0").unwrap();
-    assert_eq!(read(), mine.replace("\"1.0.0\"", "\"1.2.0\"").replace("sdk    = \"0.1.0\"", "sdk    = \"0.9.0\""));
+    use_toolchain(&e, &dir, "0.9.0").unwrap();
+    assert_eq!(read(), mine.replace("\"1.0.0\"", "\"1.2.0\"").replace("toolchain    = \"0.1.0\"", "toolchain    = \"0.9.0\""));
 }
 
 // add and the like refuse an invalid manifest, naming the field.
@@ -203,15 +203,15 @@ fn test_commands_refuse_an_invalid_manifest() {
 }
 
 #[test]
-fn test_use_sdk() {
+fn test_use_toolchain() {
     let f = Fixture::new();
     let e = f.env();
     let dir = f.project("app", "bin");
-    let r = use_sdk(&e, &dir, "0.1.0").unwrap();
-    assert!(r.id == "0.1.0" && r.lock_stale, "the same SDK: {r:?}");
-    want_code("not installed", use_sdk(&e, &dir, "0.9.0"), Code::SdkMissing, "rack sdk install 0.9.0");
-    want_code("not in the catalog", use_sdk(&e, &dir, "7.0.0"), Code::SdkMissing, "");
-    want_code("not an id", use_sdk(&e, &dir, "latest"), Code::InvalidArgument, "");
+    let r = use_toolchain(&e, &dir, "0.1.0").unwrap();
+    assert!(r.id == "0.1.0" && r.lock_stale, "the same toolchain: {r:?}");
+    want_code("not installed", use_toolchain(&e, &dir, "0.9.0"), Code::ToolchainMissing, "rack toolchain install 0.9.0");
+    want_code("not in the catalog", use_toolchain(&e, &dir, "7.0.0"), Code::ToolchainMissing, "");
+    want_code("not an id", use_toolchain(&e, &dir, "latest"), Code::InvalidArgument, "");
 }
 
 // The frozen commands never re-lock: without a fresh lock they fail with STALE_LOCK, and deps
@@ -227,12 +227,12 @@ fn test_no_lock_means_stale_lock() {
     assert!(!dir.join(rack_project::LOCK_FILE).exists(), "a frozen command made a lock");
 }
 
-// A project named like a crate of its SDK's Rattle library could not be built.
+// A project named like a crate of its toolchain's Rattle library could not be built.
 #[test]
 fn test_lock_refuses_a_crates_name() {
     let f = Fixture::new();
     let dir = f.project("json", "bin");
-    want_code("lock", lock(&f.env(), &dir, &LockOptions::default()), Code::InvalidManifest, "rack.toml: name: \"json\" is a crate of the Rattle library in SDK 0.1.0");
+    want_code("lock", lock(&f.env(), &dir, &LockOptions::default()), Code::InvalidManifest, "rack.toml: name: \"json\" is a crate of the Rattle library in toolchain 0.1.0");
 }
 
 // F07: rack lock refuses hand-edited generated files without --regenerate, and a failed lock
@@ -305,10 +305,10 @@ fn lock_by_hand(f: &Fixture, dir: &Path) {
     let m = rack_project::read_manifest(dir).unwrap();
     assert!(m.dependencies.is_empty(), "lock_by_hand locks a project with no dependency");
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
-    let inst = f.manager.use_sdk(&m.sdk).unwrap();
+    let inst = f.manager.use_toolchain(&m.toolchain).unwrap();
     let p = rack_project::Project::open(dir, Duration::from_secs(2)).unwrap();
     let w = rack_project::Workspace::alone(m.clone(), vec![]).unwrap();
-    let g = p.read_generated(&w, &generation_sdk(&m.sdk)).unwrap().remove(0);
+    let g = p.read_generated(&w, &generation_toolchain(&m.toolchain)).unwrap().remove(0);
     let l = rack_schema::Lock {
         members: vec![rack_schema::LockedMember {
             folder: ".".into(),
@@ -320,11 +320,11 @@ fn lock_by_hand(f: &Fixture, dir: &Path) {
         registry_id: cat.parsed.registry_id.clone(),
         catalog_sequence: cat.parsed.sequence,
         catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
-        sdk_id: m.sdk.clone(),
-        sdk_archive_sha256: crate::consumer::sdk_record_of(&cat, &m.sdk).unwrap().archive.sha256.clone(),
+        toolchain_id: m.toolchain.clone(),
+        toolchain_archive_sha256: crate::consumer::toolchain_record_of(&cat, &m.toolchain).unwrap().archive.sha256.clone(),
         bazel_version: inst.manifest.bazel_version.clone(),
         cans: vec![],
-        upstream_inputs_sha256: rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
+        upstream_inputs_sha256: rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
     };
     p.commit(&[(rack_project::LOCK_FILE.to_string(), rack_project::encode_lock(&l).unwrap())].into()).unwrap();
     p.close().unwrap();
@@ -382,7 +382,7 @@ fn test_can_prepare_checks_before_the_build() {
 
     let zlib = f.project("zlib", "lib");
     lock_by_hand(&f, &zlib);
-    want_code("a name the SDK has for a module", can_prepare(&e, &zlib, &out), Code::Policy, "zlib is a Bazel module bundled in SDK 0.1.0");
+    want_code("a name the toolchain has for a module", can_prepare(&e, &zlib, &out), Code::Policy, "zlib is a Bazel module bundled in toolchain 0.1.0");
 
     let bin = f.project("app", "bin");
     lock_by_hand(&f, &bin);
@@ -395,10 +395,10 @@ fn test_can_prepare_checks_before_the_build() {
 #[test]
 fn test_a_new_library_is_a_can_at_its_root() {
     let home = Home::new("can-list");
-    let sdk = generation_sdk("0.1.0");
-    let dir = rack_project::init(home.path(), "example", "lib", &sdk).unwrap().path;
+    let toolchain = generation_toolchain("0.1.0");
+    let dir = rack_project::init(home.path(), "example", "lib", &toolchain).unwrap().path;
     let new = can_list(&dir).unwrap();
-    rack_publish::check_can(&new.tree, &sdk).unwrap();
+    rack_publish::check_can(&new.tree, &toolchain).unwrap();
     for p in ["conformance/run.sh", "examples/demo/rack.toml", "tools/bazel.sh"] {
         let p = dir.join(p);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -436,7 +436,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
                 assert!(lines[0].starts_with("warning: catalog 1 is 365 days old") && lines[0].contains("revoked or yanked since"), "{what}: {lines:?}");
             }
         };
-        said("sdk install, and reading the catalog twice more");
+        said("toolchain install, and reading the catalog twice more");
         for offline in [false, true] {
             // Each of these is a rack run of its own.
             let run = |what: &str, go: &dyn Fn() -> rack_failure::Result<()>| {
@@ -462,29 +462,29 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
         fetch(&e, &bin).unwrap();
         said("fetch");
         fresh();
-        use_sdk(&e, &bin, "0.1.0").unwrap();
-        said("sdk use");
+        use_toolchain(&e, &bin, "0.1.0").unwrap();
+        said("toolchain use");
         fresh();
         add(&e, &bin, &["left@1.0.0".into()]).unwrap();
         said("add");
         for offline in [false, true] {
             fresh();
             f.manager.list(&f.cancel, offline).unwrap();
-            said("sdk list");
+            said("toolchain list");
         }
     }
 }
 
-// S04: every command that gives a verdict or packs a can refuses an SDK with any file changed. The
+// S04: every command that gives a verdict or packs a can refuses a toolchain with any file changed. The
 // quick check alone goes on past one that it does not read, here to the sandbox this host lacks.
 #[test]
-fn test_only_the_quick_check_goes_on_past_a_changed_sdk_file() {
+fn test_only_the_quick_check_goes_on_past_a_changed_toolchain_file() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     let e = f.env();
     let dir = f.project("demo_can", "lib");
     lock_by_hand(&f, &dir);
-    let license = f.manager.dirs.sdk("0.1.0").join("LICENSE");
+    let license = f.manager.dirs.toolchain("0.1.0").join("LICENSE");
     std::fs::set_permissions(&license, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(&license, "changed\n").unwrap();
     want_code("build", build(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
@@ -542,7 +542,7 @@ fn test_check_can_archive() {
         ("another dependency", with("rack.toml", &other_manifest(&|m| { m.dependencies.insert("base".into(), "1.1.0".into()); })), "left-1.0.0", "declares dependencies"),
         ("another version, whose module file is the same", with("rack.toml", &other_manifest(&|m| m.version = "1.0.1".into())), "left-1.0.0", "calls itself left@1.0.1"),
         ("a program", with("rack.toml", &other_manifest(&|m| m.kind = "bin".into())), "left-1.0.0", "not a library"),
-        ("an unlisted SDK", with("rack.toml", &other_manifest(&|m| m.sdk = "0.9.0".into())), "left-1.0.0", "SDK 0.9.0"),
+        ("an unlisted toolchain", with("rack.toml", &other_manifest(&|m| m.toolchain = "0.9.0".into())), "left-1.0.0", "toolchain 0.9.0"),
     ];
     for (name, entries, top, mention) in cases {
         let err = check_can_archive(open(&entries, top).as_slice(), &r, &scratch).err().unwrap_or_else(|| panic!("{name}: accepted"));
@@ -558,14 +558,14 @@ const DIAMOND_APP: &str = "//! Exits with the level of the base that the graph s
 #[test]
 fn test_stage_copies_the_managed_files_and_the_registry() {
     let home = Home::new("stage");
-    let sdk = generation_sdk("0.1.0");
+    let toolchain = generation_toolchain("0.1.0");
     let records = rack_registrytest::publish(None, &fixtures("0.1.0", "0.9.0"), Time::now()).unwrap();
     let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-    let dir = rack_project::init(home.path(), "app", "bin", &sdk).unwrap().path;
+    let dir = rack_project::init(home.path(), "app", "bin", &toolchain).unwrap().path;
     let mut m = rack_project::read_manifest(&dir).unwrap();
     m.dependencies = deps.clone();
     std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
-    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &sdk).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &toolchain).unwrap()).unwrap();
     std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m).unwrap()).unwrap();
     std::fs::write(dir.join("src/main.rt"), DIAMOND_APP).unwrap();
     std::fs::create_dir_all(dir.join(".rack/out")).unwrap();
@@ -578,8 +578,8 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         state: dir.join(".rack"),
         workspace: rack_project::Workspace::alone(m, vec![]).unwrap(),
         targets: vec!["app".into()],
-        sdk_dir: "/sdk".into(),
-        sdk,
+        toolchain_dir: "/toolchain".into(),
+        toolchain,
         releases,
         cas_dir: None,
         jobs: 1,
