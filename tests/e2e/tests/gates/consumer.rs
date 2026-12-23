@@ -15,7 +15,7 @@ pub fn embeds_the_fixture_root() -> Outcome {
     assert_eq!((version.code, version.stdout), (0, format!("rack {}\n", rack_version())));
     let doctor = run(&["doctor"]);
     let trust = doctor.stdout.lines().find(|l| l.starts_with("trust-state")).unwrap_or_else(|| panic!("the doctor names no trust state: {doctor:?}"));
-    let root = format!("registry {REGISTRY_ID} at {ORIGIN}, key {};", digest(&key().verifying_key().to_bytes()));
+    let root = format!("registry {REGISTRY_ID} at {ORIGIN}, key {}, can review required;", digest(&key().verifying_key().to_bytes()));
     assert!(trust.contains(&root), "{trust:?} does not name {root:?}");
     let line = doctor.stdout.lines().find(|l| l.starts_with("release-line")).unwrap_or_else(|| panic!("the doctor names no release line: {doctor:?}"));
     assert!(line.contains(&format!("the nightly channel of {RELEASES} (staging; 3 release roots, 3 charter roots)")), "{line:?}");

@@ -132,8 +132,9 @@ impl Manager {
             }
         }
         // The trust state, under the trust root this build embeds, which the user compares with
-        // the key fingerprint published with the release (S02).
-        let root = format!("registry {} at {}, key {}", self.root.registry_id, self.root.origin, self.root.key_id());
+        // the key fingerprint published with the release (S02), and whether its registry asks for a
+        // second person's review of each can.
+        let root = format!("registry {} at {}, key {}, can review {}", self.root.registry_id, self.root.origin, self.root.key_id(), self.root.review.as_str());
         match self.trust_store().current() {
             Err(e) if e.code == Code::CacheMiss => add(&mut r, "trust-state", NOT_APPLICABLE, format!("{root}; no catalog has been fetched yet")),
             Err(e) => add(&mut r, "trust-state", FAIL, format!("{root}; {e}")),

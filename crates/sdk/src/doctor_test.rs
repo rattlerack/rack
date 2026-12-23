@@ -143,9 +143,9 @@ fn doctor_disk_counts_what_rack_holds() {
 
 /// Whether a trust-state message names the trust root the build embeds: its registry id, its
 /// origin and its key's fingerprint, which a user compares with the fingerprint published with
-/// the release (S02).
+/// the release (S02), and whether its registry asks for a second person's review.
 fn names_root(message: &str, root: &rack_trust::Root) -> bool {
-    message.contains(&format!("registry {} at {}, key {}", root.registry_id, root.origin, rack_registrytest::digest(&root.public_key)))
+    message.contains(&format!("registry {} at {}, key {}, can review {};", root.registry_id, root.origin, rack_registrytest::digest(&root.public_key), root.review.as_str()))
 }
 
 // Before any SDK is installed or any catalog fetched, those checks are not applicable, which is
@@ -161,6 +161,11 @@ fn doctor_sdk_and_trust_state() {
     assert!(sdk.status == NOT_APPLICABLE && sdk.message.contains("no SDK is installed"), "sdk before install: {sdk:?}");
     let trust = check_of(&r, "trust-state");
     assert!(trust.status == NOT_APPLICABLE && names_root(&trust.message, &f.m.root), "trust-state before any catalog: {trust:?}");
+    f.m.root.review = rack_schema::ReviewPolicy::Optional;
+    let r = f.m.doctor(&c);
+    let trust = check_of(&r, "trust-state");
+    assert!(names_root(&trust.message, &f.m.root) && trust.message.contains("can review optional"), "a registry whose review is optional: {trust:?}");
+    f.m.root.review = rack_schema::ReviewPolicy::Required;
     assert_eq!(r.sdk, None);
 
     f.m.host = fake_host(&f.home.path().join("host-a"), "avx avx2");
