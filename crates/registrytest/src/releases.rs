@@ -118,8 +118,8 @@ impl ReleaseLine {
         origin.put(&format!("{RELEASES}/charter.json"), charter);
     }
 
-    /// The CLI archive of `version`, whose `rack` is `executable`.
-    pub fn archive(version: &str, executable: Vec<u8>) -> Vec<u8> {
+    /// A release's CLI archive, whose `rack` is `executable`.
+    pub fn archive(executable: Vec<u8>) -> Vec<u8> {
         pack("rack", &BTreeMap::from([("rack".to_string(), Entry::exe(executable)), ("LICENSE".to_string(), Entry::file("Apache-2.0\n"))]))
     }
 
@@ -155,7 +155,7 @@ impl ReleaseLine {
     /// manifest naming it as the newest.
     pub fn publish(&self, origin: &Origin, version: &str, executable: Vec<u8>) {
         self.deploy_charter(origin);
-        let archive = ReleaseLine::archive(version, executable);
+        let archive = ReleaseLine::archive(executable);
         let manifest = ReleaseLine::manifest(version, &digest(&archive), archive.len());
         origin.put(&ReleaseLine::archive_url(version), archive);
         let signature = self.sign(&manifest);

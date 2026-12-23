@@ -114,7 +114,7 @@ fn an_update_installs_only_a_newer_release_that_verifies() {
     // A manifest signed by strangers, and an archive that is not the one the manifest describes,
     // by its digest and by its size.
     line.publish(&origin, "9.0.0", stand_in("9.0.0"));
-    let archive = ReleaseLine::archive("9.0.0", stand_in("9.0.0"));
+    let archive = ReleaseLine::archive(stand_in("9.0.0"));
     let good = ReleaseLine::manifest("9.0.0", &digest(&archive), archive.len());
     ReleaseLine::deploy_manifest(&origin, good.clone(), ReleaseLine::stranger().sign(&good));
     refused(Code::Signature, "rack/manifest was refused");

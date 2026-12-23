@@ -55,7 +55,7 @@ pub fn rack_updates_itself_over_https() -> Outcome {
     assert!(told.contains(&format!("rack 999.0.0 is available (this is {version}): run `rack self update` to update")), "{told}");
 
     // An archive other than the signed manifest's is refused, and the release itself installed.
-    let archive = ReleaseLine::archive("999.0.0", stand_in("999.0.0"));
+    let archive = ReleaseLine::archive(stand_in("999.0.0"));
     origin.put(&ReleaseLine::archive_url("999.0.0"), vec![0; archive.len()]);
     let refused = a.rack(&installed, 4, &["self", "update"]);
     assert!(refused["code"] == "INTEGRITY" && text(&refused["message"]).contains("rack 999.0.0 was refused"), "{refused}");
