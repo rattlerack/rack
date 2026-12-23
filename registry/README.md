@@ -6,6 +6,6 @@ tincan depends on the other two. Each README gives its API and what is proved. `
 of each one's archive.
 
 `tests/e2e`'s `seeds_and_the_example` takes these through the whole publication on the real SDK, with a registry and an
-index of cans of its own: each seed is committed in a repository, locked and prepared, listed in the index, reviewed,
-built with every proof checked and its tests run, uploaded, published and served in a signed snapshot. It then refuses a
-can whose proof is false, and runs the example program of `examples/demo` on tincan.
+index of cans of its own: each seed is moved to that SDK with `rack sdk use`, committed in a repository, locked and
+prepared, listed in the index, reviewed, built with every proof checked and its tests run, uploaded, published and served
+in a signed snapshot. It then refuses a can whose proof is false, and runs the example program of `examples/demo` on tincan.

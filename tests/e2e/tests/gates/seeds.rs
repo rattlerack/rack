@@ -36,9 +36,10 @@ pub fn seeds_and_the_example() -> Outcome {
     a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
 
     for (i, name) in SEEDS.into_iter().enumerate() {
-        // The author: a copy of the seed, locked, committed and prepared.
+        // The author: a copy of the seed, with the SDK under test selected, locked, committed and prepared.
         copy_into(&[repository().join("registry/seeds").join(name)], &work.join("seeds"));
         let lib = work.join("seeds").join(name);
+        a.cli(&rack, &lib, 0, &["sdk", "use", &manifest.id]);
         a.cli(&rack, &lib, 0, &["lock"]);
         commit_project(&lib);
         let p = a.cli(&rack, &lib, 0, &["can", "prepare", "--out", work.join(format!("{name}-prepared")).to_str().unwrap()]);
@@ -59,7 +60,7 @@ pub fn seeds_and_the_example() -> Outcome {
     }
 
     false_proof_is_never_published(&rack, &a, &mut registry, &site, &manifest);
-    example_runs(&rack, &a);
+    example_runs(&rack, &a, &manifest.id);
     Ok(())
 }
 
@@ -84,9 +85,9 @@ fn false_proof_is_never_published(rack: &Path, a: &Place, registry: &mut Registr
     assert_eq!(a.rack(rack, 5, &["info", "badproof"])["code"], "RESOLUTION", "a can that was never published has info");
 }
 
-/// The example program: tincan added and locked with its graph, then tested, built, run and
-/// verified with the example's source.
-fn example_runs(rack: &Path, a: &Place) {
+/// The example program: tincan added and locked with its graph, which gives the example's own files once the
+/// example is moved to the SDK under test, then tested, built, run and verified with the example's source.
+fn example_runs(rack: &Path, a: &Place, sdk: &str) {
     let work = a.work();
     a.cli(rack, &work, 0, &["init", "demo", "--kind", "bin"]);
     let demo = work.join("demo");
@@ -94,7 +95,10 @@ fn example_runs(rack: &Path, a: &Place) {
     assert!(found["cans"].as_array().unwrap().iter().any(|p| p["name"] == "tincan"), "search packet: {found}");
     a.cli(rack, &demo, 0, &["add", "tincan@1.0.0"]);
     assert_eq!(cans(&a.cli(rack, &demo, 0, &["lock"])), ["buzztail@1.0.0", "hexbite@1.0.0", "tincan@1.0.0"]);
-    let example = repository().join("examples/demo");
+    copy_into(&[repository().join("examples/demo")], &work.join("example"));
+    let example = work.join("example/demo");
+    a.cli(rack, &example, 0, &["sdk", "use", sdk]);
+    a.cli(rack, &example, 0, &["lock"]);
     for name in [MANIFEST_FILE, MODULE_FILE, BUILD_FILE] {
         assert_eq!(fs::read_to_string(demo.join(name)).unwrap(), fs::read_to_string(example.join(name)).unwrap(), "the demo's {name} is not the example's");
     }
