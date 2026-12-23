@@ -22,7 +22,7 @@ before it publishes one, and rack checks them again when you build with it.
 
 ## Documentation
 
-[docs/](docs/README.md) is the documentation: start there.
+[docs/](docs/README.md) is the documentation for those who use rack, which [rattlerack.com](https://rattlerack.com/docs) shows.
 
 - Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
 - How-to guides: [install rack and the Rattle SDK](docs/how-to/install-rack.md),
@@ -38,10 +38,10 @@ before it publishes one, and rack checks them again when you build with it.
 
 | Path | Contents |
 |---|---|
-| `crates/failure` | The failure codes of specification section 8.1 and their exit statuses |
+| `crates/failure` | rack's failure codes and their exit statuses |
 | `crates/progress` | What a command reports while it works: its steps, how far each is, notes and warnings |
 | `crates/terminal` | How rack speaks to a person: the live view, lines, questions, colours and marks, and what Ctrl-C does |
-| `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document of sections 7 and 8 |
+| `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document that rack and its registry exchange |
 | `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
@@ -49,13 +49,13 @@ before it publishes one, and rack checks them again when you build with it.
 | `crates/bazel` | The confined bubblewrap sandbox in a delegated cgroup, its init and probe, and Bazel's build, test and module graph run in it |
 | `crates/sdk` | The SDK store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
-| `crates/publish` | A can's canonical archive, the index of cans, the publication policy, the registry's ledger and catalog state, review, the checked build, publication and signed catalog snapshots |
+| `crates/publish` | A can's archive, the index of cans, the publication policy and the registry's catalog |
 | `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/cli` | The `rack` command: every command, its help, flags, questions and `--json` records, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |
 | `templates/` | The project templates rack init copies |
-| `docs/` | The documentation |
+| `docs/` | The documentation: a file is a page of rattlerack.com, with its title, description and place in the list at its top |
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
 | `registry/` | The seed cans |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
@@ -118,7 +118,7 @@ root and release line (`crates/registrytest`). `consumer_over_https` and `rack_u
 need the fixture origin's names mapped to the
 loopback, whose port 443 the user may bind; the others also need a supported host, `RACK_E2E_ARCHIVE`, the
 SDK archive, and `XDG_RUNTIME_DIR`, for the delegated scope each rack command runs in. `measures` holds
-section 11's N03, N04 and N05 to their budgets.
+the size and speed of rack to their budgets.
 
 ## License
 
