@@ -2,6 +2,7 @@
 //! configuration. It stages the input into the workspace, runs the command, exports the
 //! declared files, and exits with the command's status.
 
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -13,7 +14,10 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::{HOME_PATH, INPUT_PATH, InitConfig, SANDBOX_HOSTNAME, SCRATCH_PATH, STARTED_BYTE, WORKSPACE_PATH, valid_link};
+use crate::sandbox::{HOME_PATH, INPUT_PATH, InitConfig, MAX_EXPORTED, SANDBOX_HOSTNAME, SCRATCH_PATH, SDK_PATH, STARTED_BYTE, WORKSPACE_PATH, valid_link};
+
+/// The init's own status when it, and not the command, fails.
+pub(crate) const FAILED: i32 = 125;
 
 /// The descriptor on which the init sends exported files.
 const EXPORT_FD: i32 = 3;
@@ -28,11 +32,11 @@ pub fn init(args: &[String]) -> i32 {
 pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
     if args.len() != 1 {
         let _ = writeln!(stderr, "rack sandbox: the init takes one argument");
-        return 125;
+        return FAILED;
     }
     if !in_sandbox() {
         let _ = writeln!(stderr, "rack sandbox: the init runs only inside rack's sandbox");
-        return 125;
+        return FAILED;
     }
     // No other process in the sandbox may read this one's descriptors.
     // SAFETY: prctl with PR_SET_DUMPABLE takes plain integers.
@@ -42,7 +46,7 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
         Ok(c) => c,
         Err(e) => {
             let _ = writeln!(stderr, "rack sandbox: bad configuration: {e}");
-            return 125;
+            return FAILED;
         }
     };
     if cfg.probe {
@@ -50,28 +54,28 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
     }
     if let Err(e) = limit_files(cfg.file_bytes) {
         let _ = writeln!(stderr, "rack sandbox: {e}");
-        return 125;
+        return FAILED;
     }
     for dir in [HOME_PATH, WORKSPACE_PATH] {
         if let Err(e) = fs::DirBuilder::new().recursive(true).mode(0o755).create(dir) {
             let _ = writeln!(stderr, "rack sandbox: {e}");
-            return 125;
+            return FAILED;
         }
     }
     if fs::metadata(INPUT_PATH).is_ok()
         && let Err(e) = stage(Path::new(INPUT_PATH), Path::new(WORKSPACE_PATH)) {
             let _ = writeln!(stderr, "rack sandbox: cannot stage the input: {e}");
-            return 125;
+            return FAILED;
         }
     for (link, target) in &cfg.links {
         if let Err(e) = make_link(link, target) {
             let _ = writeln!(stderr, "rack sandbox: cannot link {link}: {e}");
-            return 125;
+            return FAILED;
         }
     }
     let Some((program, rest)) = cfg.command.split_first() else {
         let _ = writeln!(stderr, "rack sandbox: bad configuration: no command");
-        return 125;
+        return FAILED;
     };
     let mut child = match Command::new(program).args(rest).current_dir(WORKSPACE_PATH).env_clear().envs(&cfg.env).spawn() {
         Ok(c) => c,
@@ -89,18 +93,19 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
     let status = match child.wait() {
         Ok(s) => match s.signal() {
             Some(sig) => 128 + sig,
-            None => s.code().unwrap_or(125),
+            None => s.code().unwrap_or(FAILED),
         },
         Err(e) => {
             let _ = writeln!(stderr, "rack sandbox: cannot wait for {program}: {e}");
-            return 125;
+            return FAILED;
         }
     };
     if cfg.export {
         let results: &[String] = if status == 0 { &cfg.results } else { &[] };
-        if let Err(e) = export(results, &cfg.logs) {
+        let trees: Vec<&str> = cfg.trees.iter().filter(|t| status == 0 || t.always).map(|t| t.path.as_str()).collect();
+        if let Err(e) = export(results, &cfg.logs, &trees) {
             let _ = writeln!(stderr, "rack sandbox: cannot export: {e}");
-            return 125;
+            return FAILED;
         }
     }
     status
@@ -160,30 +165,90 @@ fn stage(from: &Path, to: &Path) -> io::Result<()> {
     walk(from, from, to)
 }
 
-/// Writes the results and the logs that exist as a tar.gz on the export descriptor:
-/// results/PATH and logs/PATH. A result must exist; a log is sent when the command wrote it.
-fn export(results: &[String], logs: &[String]) -> io::Result<()> {
+/// Writes the results, the logs that exist and the folders as a tar.gz on the export descriptor:
+/// results/PATH, logs/PATH, and trees/PATH with links/PATH.json. A result and a folder must exist;
+/// a log is sent when the command wrote it.
+fn export(results: &[String], logs: &[String], trees: &[&str]) -> io::Result<()> {
     // SAFETY: the sandbox gives the init descriptor 3, which nothing else here owns.
     let out = unsafe { File::from_raw_fd(EXPORT_FD) };
-    let gz = flate2::write::GzEncoder::new(out, flate2::Compression::default());
+    // The stream never leaves this host. A folder may hold a gigabyte, which would take longer to
+    // compress than to make.
+    let level = if trees.is_empty() { flate2::Compression::default() } else { flate2::Compression::none() };
+    let gz = flate2::write::GzEncoder::new(out, level);
     let mut tw = tar::Builder::new(gz);
+    if let Err(e) = write_exports(&mut tw, results, logs, trees) {
+        // Dropped, the writers would end the stream as if it were whole. Left as it is, it is cut
+        // short, and the host takes nothing from it.
+        std::mem::forget(tw);
+        return Err(e);
+    }
+    tw.into_inner()?.finish()?.flush()
+}
+
+fn write_exports<W: Write>(tw: &mut tar::Builder<W>, results: &[String], logs: &[String], trees: &[&str]) -> io::Result<()> {
     for (prefix, paths, required) in [("results", results, true), ("logs", logs, false)] {
         for p in paths {
-            match export_file(&mut tw, prefix, p) {
+            match export_file(tw, prefix, p) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound && !required => continue,
                 other => other?,
             }
         }
     }
-    tw.into_inner()?.finish()?.flush()
+    let mut count = 0;
+    for tree in trees {
+        let mut links = BTreeMap::new();
+        export_folder(tw, &format!("trees/{tree}"), &Path::new(SCRATCH_PATH).join(tree), "", &mut links, &mut count)?;
+        let data = serde_json::to_vec(&links)?;
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_size(data.len() as u64);
+        h.set_mode(0o644);
+        h.set_mtime(0);
+        tw.append_data(&mut h, format!("links/{tree}.json"), data.as_slice())?;
+    }
+    Ok(())
+}
+
+/// Exports the folder `dir` of an exported folder, at `rel` in it, to `to`: its files and those it
+/// links to in the scratch as files, and its links into the SDK and the workspace in `links`. A
+/// loop of links ends at the bound on the export's entries.
+fn export_folder<W: Write>(tw: &mut tar::Builder<W>, to: &str, dir: &Path, rel: &str, links: &mut BTreeMap<String, String>, count: &mut usize) -> io::Result<()> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        *count += 1;
+        if *count > MAX_EXPORTED {
+            return Err(io::Error::other(format!("{to} holds more than {MAX_EXPORTED} files")));
+        }
+        let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
+        let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        let resolved = fs::canonicalize(e.path())?;
+        if [SDK_PATH, WORKSPACE_PATH].iter().any(|root| resolved.starts_with(root)) {
+            links.insert(at, resolved.to_string_lossy().into_owned());
+            continue;
+        }
+        if resolved.is_dir() {
+            if !resolved.starts_with(SCRATCH_PATH) {
+                return Err(io::Error::other(format!("{at} leads to {}, outside {SCRATCH_PATH}", resolved.display())));
+            }
+            export_folder(tw, to, &resolved, &at, links, count)?;
+        } else {
+            append_file(tw, &format!("{to}/{at}"), &resolved)?;
+        }
+    }
+    Ok(())
 }
 
 fn export_file<W: Write>(tw: &mut tar::Builder<W>, prefix: &str, p: &str) -> io::Result<()> {
-    let resolved = fs::canonicalize(Path::new(SCRATCH_PATH).join(p))?;
+    append_file(tw, &format!("{prefix}/{p}"), &fs::canonicalize(Path::new(SCRATCH_PATH).join(p))?)
+}
+
+/// Appends the regular file `resolved`, a path with no link in it, which must lie in the scratch.
+fn append_file<W: Write>(tw: &mut tar::Builder<W>, p: &str, resolved: &Path) -> io::Result<()> {
     if !resolved.starts_with(format!("{SCRATCH_PATH}/")) {
         return Err(io::Error::other(format!("{p} resolves to {}, outside {SCRATCH_PATH}", resolved.display())));
     }
-    let f = File::open(&resolved)?;
+    let f = File::open(resolved)?;
     let info = f.metadata()?;
     if !info.is_file() {
         return Err(io::Error::other(format!("{p} is not a regular file")));
@@ -193,7 +258,7 @@ fn export_file<W: Write>(tw: &mut tar::Builder<W>, prefix: &str, p: &str) -> io:
     h.set_size(info.len());
     h.set_mode(if info.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 });
     h.set_mtime(0);
-    tw.append_data(&mut h, format!("{prefix}/{p}"), io::Read::take(f, info.len()))
+    tw.append_data(&mut h, p, io::Read::take(f, info.len()))
 }
 
 /// What the sandbox's probe reports from inside.
@@ -278,7 +343,7 @@ fn probe() -> i32 {
             println!("{s}");
             0
         }
-        Err(_) => 125,
+        Err(_) => FAILED,
     }
 }
 

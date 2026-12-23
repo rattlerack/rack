@@ -142,8 +142,10 @@ pub struct Spec {
     pub results: Vec<String>,
     /// Files, by path under /scratch, exported whenever the command ends by itself.
     pub logs: Vec<String>,
-    /// Receives results under results/ and logs under logs/; it must not exist. `None` when
-    /// nothing is exported.
+    /// Folders exported whole.
+    pub trees: Vec<Tree>,
+    /// Receives results under results/, logs under logs/, and a folder's files under trees/PATH
+    /// with its links in links/PATH.json; it must not exist. `None` when nothing is exported.
     pub export_dir: Option<PathBuf>,
     /// Receive the command's output, bounded by `limits.output_bytes` together.
     pub stdout: Option<Sink>,
@@ -156,6 +158,20 @@ pub struct Spec {
     /// it cannot be set with `export_dir`.
     pub announce: bool,
 }
+
+/// A folder under /scratch, exported whole. The export holds a file's bytes, whether the folder
+/// has the file or a link to it elsewhere in the scratch; a link into /sdk or the workspace is
+/// what [`read_links`] gives, since the host has those files itself. Any other link is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tree {
+    /// Its path under /scratch.
+    pub path: String,
+    /// Whether it is exported when the command fails too.
+    pub always: bool,
+}
+
+/// The most files and folders one export may hold.
+pub(crate) const MAX_EXPORTED: usize = 4096;
 
 /// How a sandboxed command ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -227,6 +243,8 @@ pub(crate) struct InitConfig {
     pub results: Vec<String>,
     #[serde(default)]
     pub logs: Vec<String>,
+    #[serde(default)]
+    pub trees: Vec<Tree>,
     #[serde(rename = "fileBytes", default)]
     pub file_bytes: i64,
     #[serde(default)]
@@ -370,7 +388,7 @@ impl Sandbox {
                 return Err(Error::new(Code::Internal, format!("{rel:?} to {target:?} is not a workspace link")));
             }
         }
-        for p in spec.results.iter().chain(&spec.logs) {
+        for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)) {
             check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
         }
         if let Some(dir) = &spec.export_dir
@@ -382,6 +400,7 @@ impl Sandbox {
             env: env.clone(),
             results: spec.results.clone(),
             logs: spec.logs.clone(),
+            trees: spec.trees.clone(),
             file_bytes: limits.file_bytes,
             export: spec.export_dir.is_some(),
             probe,
@@ -573,12 +592,34 @@ impl Sandbox {
                 f.seek(SeekFrom::Start(0)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
                 let size = f.metadata().map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?.len();
                 if size > 0 {
-                    let limits = rack_transport::Limits { files: 4096, bytes: scratch_limit, file_bytes: scratch_limit };
-                    rack_transport::extract(&mut f, dir, limits, "")?;
+                    let limits = rack_transport::Limits { files: MAX_EXPORTED, bytes: scratch_limit, file_bytes: scratch_limit };
+                    match rack_transport::extract(&mut f, dir, limits, "") {
+                        // The init could not export everything, and said why: nothing is taken.
+                        Err(e) if e.code == Code::Integrity && result.exit_code == crate::init::FAILED => {}
+                        other => {
+                            other?;
+                        }
+                    }
                 }
             }
         Ok(result)
     }
+}
+
+/// The links of an exported [`Tree`], by path in it: where each leads inside the sandbox, a clean
+/// path under /sdk or the workspace.
+pub fn read_links(export_dir: &Path, tree: &str) -> Result<BTreeMap<String, String>> {
+    let file = export_dir.join("links").join(format!("{tree}.json"));
+    let bad = |why: String| Error::new(Code::Integrity, format!("the links the sandbox exported for {tree} are unusable: {why}"));
+    let data = fs::read(&file).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", file.display())))?;
+    let links: BTreeMap<String, String> = serde_json::from_slice(&data).map_err(|e| bad(e.to_string()))?;
+    for (at, to) in &links {
+        let known = [SDK_PATH, WORKSPACE_PATH].iter().any(|root| to.starts_with(&format!("{root}/")));
+        if !known || !valid_link(at, to) {
+            return Err(bad(format!("{at:?} to {to:?}")));
+        }
+    }
+    Ok(links)
 }
 
 /// A temporary file removed when dropped.

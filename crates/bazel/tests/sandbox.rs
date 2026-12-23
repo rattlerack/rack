@@ -25,7 +25,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(init(&args[2..]));
     }
-    let tests: [Test; 15] = [
+    let tests: [Test; 17] = [
         ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
         ("unsupported_host_fails_closed", unsupported_host_fails_closed),
         ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -35,6 +35,8 @@ fn main() {
         ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
         ("limits_hold", limits_hold),
         ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
+        ("export_of_a_folder", export_of_a_folder),
+        ("exported_links_are_checked", exported_links_are_checked),
         ("operation_bounds_swap", operation_bounds_swap),
         ("build_checks_proofs_and_tests_run", build_checks_proofs_and_tests_run),
         ("false_proof_fails_as_proof_failure", false_proof_fails_as_proof_failure),
@@ -355,6 +357,71 @@ fn export_only_results_of_success_and_no_links() -> Outcome {
     assert_eq!(res.exit_code, 3);
     assert!(!dest.join("results").exists(), "a failed command's result was exported");
     assert!(dest.join("logs/build.log").exists(), "a failed command's log was not exported");
+    Ok(())
+}
+
+// A folder is exported whole: its files' bytes, also those it links to elsewhere in the scratch,
+// and its links into the SDK and the workspace, which the host has itself. A folder kept for a
+// failure comes with one, the other does not; a link to anywhere else fails the export.
+fn export_of_a_folder() -> Outcome {
+    let s = supported_host()?;
+    let dir = Scratch::new("tree");
+    let (sdk, project) = (input(&dir, "sdk", &[("lib/std", "std")]), input(&dir, "project", &[("src/lib.rt", "own")]));
+    let tree = |path: &str, always: bool| Tree { path: path.into(), always };
+    let make = "mkdir -p /scratch/made/deep /scratch/t/sub /scratch/kept && printf a > /scratch/t/plain && printf b > /scratch/made/deep/file && ln -s /scratch/made /scratch/t/sub/folder && ln -s /scratch/made/deep/file /scratch/t/one && ln -s /sdk/lib/std /scratch/t/std && ln -s /scratch/workspace/src/lib.rt /scratch/t/own && printf k > /scratch/kept/k";
+    let spec = |script: String, out: &str| Spec {
+        sdk: Some(sdk.clone()),
+        input: Some(project.clone()),
+        command: cmd(&script),
+        trees: vec![tree("t", false), tree("kept", true)],
+        export_dir: Some(dir.path().join(out)),
+        limits: test_limits(),
+        ..Spec::default()
+    };
+    let (res, _, stderr) = run(&s, spec(make.into(), "out"));
+    assert_eq!(res.exit_code, 0, "{stderr}");
+    let out = dir.path().join("out");
+    for (file, want) in [("t/plain", "a"), ("t/one", "b"), ("t/sub/folder/deep/file", "b"), ("kept/k", "k")] {
+        assert_eq!(fs::read_to_string(out.join("trees").join(file)).ok().as_deref(), Some(want), "trees/{file}");
+    }
+    assert!(!out.join("trees/t/std").exists() && !out.join("trees/t/own").exists(), "the SDK's and the project's own files were exported");
+    let links = read_links(&out, "t").unwrap();
+    assert_eq!(links, BTreeMap::from([("own".to_string(), "/scratch/workspace/src/lib.rt".to_string()), ("std".to_string(), "/sdk/lib/std".to_string())]));
+
+    let (res, _, _) = run(&s, spec(format!("{make}; exit 3"), "failed"));
+    assert_eq!(res.exit_code, 3);
+    assert!(dir.path().join("failed/trees/kept/k").exists(), "the folder kept for a failure was not exported");
+    assert!(!dir.path().join("failed/trees/t").exists(), "a failed command's folder was exported");
+
+    for (name, bad) in [("host", "ln -s /etc/passwd /scratch/t/x"), ("dangling", "ln -s /scratch/none /scratch/t/x"), ("loop", "ln -s /scratch/t /scratch/t/x")] {
+        let (res, _, stderr) = run(&s, spec(format!("{make} && {bad}"), name));
+        assert!(res.exit_code == 125 && stderr.contains("cannot export"), "{name}: exit {}, {stderr}", res.exit_code);
+        assert!(!dir.path().join(name).exists(), "{name}: something was exported");
+    }
+    Ok(())
+}
+
+// What the sandbox says of links is checked on the host before a path of it is used.
+fn exported_links_are_checked() -> Outcome {
+    let dir = Scratch::new("links");
+    fs::create_dir_all(dir.path().join("links")).unwrap();
+    for (links, good) in [
+        (r#"{"a/b":"/sdk/lib/std"}"#, true),
+        (r#"{"a":"/scratch/workspace/src/lib.rt"}"#, true),
+        (r#"{"a":"/etc/passwd"}"#, false),
+        (r#"{"a":"/sdk/../etc/passwd"}"#, false),
+        (r#"{"../a":"/sdk/lib"}"#, false),
+        (r#"{"/a":"/sdk/lib"}"#, false),
+        (r#"{"a":"/sdkother/x"}"#, false),
+        ("[]", false),
+    ] {
+        fs::write(dir.path().join("links/t.json"), links).unwrap();
+        let got = read_links(dir.path(), "t");
+        assert_eq!(got.is_ok(), good, "{links}: {got:?}");
+        if let Err(e) = got {
+            assert_eq!(e.code, Code::Integrity, "{links}");
+        }
+    }
     Ok(())
 }
 
