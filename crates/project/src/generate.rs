@@ -129,14 +129,17 @@ fn check_generation_inputs(m: &Manifest) -> Result<()> {
 }
 
 /// The project's MODULE.bazel (section 8.3): the module, the SDK's rattle module from
-/// .rack/sdk/rattle, and each direct dependency at its minimum version, sorted by name.
+/// .rack/sdk/rattle, and each direct dependency at its minimum version, sorted by name. The project's
+/// own version is not in it, so a new version leaves the file as it is: Bazel reads the project from
+/// its folder, by no version, and a published can's module file in the registry is made from its
+/// signed record, which has the version.
 pub fn generate_module(m: &Manifest, sdk: &SdkManifest) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     if sdk.id != m.sdk {
         return Err(Error::new(Code::Internal, format!("rack.toml selects SDK {}, not {}", m.sdk, sdk.id)));
     }
     let mut b = String::from(HEADER);
-    b.push_str(&format!("\nmodule(\n    name = {},\n    version = {},\n)\n", starlark(&module_name(&m.name)), starlark(&m.version)));
+    b.push_str(&format!("\nmodule(name = {})\n", starlark(&module_name(&m.name))));
     b.push_str(&format!("\nbazel_dep(name = {}, version = {})\n", starlark(&sdk.bazel.module), starlark(&sdk.sdk_module_version)));
     b.push_str(&format!(
         "local_path_override(\n    module_name = {},\n    path = {},\n)\n",

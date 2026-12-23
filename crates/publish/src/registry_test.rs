@@ -450,6 +450,15 @@ fn test_publication_refusals_at_review() {
             RULE_MUTATION,
         ),
         (
+            "another version than the index lists",
+            |f| {
+                let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+                f.edit_entry("hexbite", "version = \"1.0.0\"", "version = \"1.0.1\"");
+                Submitted { version: "1.0.1".into(), ..s }
+            },
+            RULE_MANIFEST,
+        ),
+        (
             "duplicate version",
             |f| {
                 let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");

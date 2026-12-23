@@ -5,7 +5,7 @@ use std::fs;
 use std::time::Duration;
 
 use rack_failure::Code;
-use rack_schema::{Lock, LockedCan, LockedMember};
+use rack_schema::{Lock, LockedCan, LockedMember, Manifest, SdkManifest};
 
 use super::*;
 use crate::generate_test::{demo, test_sdk};
@@ -156,6 +156,50 @@ fn check_fresh_verdicts() {
         let l = prepare(lock());
         let err = p.check_fresh(&alone, l.as_ref(), &test_sdk()).expect_err(name);
         assert!(err.code == Code::StaleLock && err.to_string().contains(mention), "{name}: {err}");
+    }
+    p.close().unwrap();
+    remove_tree(&dir).unwrap();
+}
+
+// The project's own version is no part of what a lock rests on: a project that changes nothing else
+// has its lock fresh and its generated files as they are. A changed need, SDK, name or kind makes
+// the lock stale, and the error says so.
+#[test]
+fn a_version_alone_leaves_the_lock_fresh() {
+    let dir = temp_dir("version");
+    let p = Project::open(&dir, SECOND).unwrap();
+    let m = demo();
+    let (module, build) = (generate_module(&m, &test_sdk()).unwrap(), generate_build(&m).unwrap());
+    fs::write(dir.join(MODULE_FILE), &module).unwrap();
+    fs::write(dir.join(BUILD_FILE), &build).unwrap();
+    let lock = Lock {
+        members: vec![LockedMember { folder: ".".into(), name: m.name.clone(), manifest_sha256: manifest_sha256(&m).unwrap(), generated_module_sha256: sha256(&module), generated_build_sha256: sha256(&build) }],
+        registry_id: String::new(),
+        catalog_sequence: 0,
+        catalog_payload_sha256: String::new(),
+        sdk_id: m.sdk.clone(),
+        sdk_archive_sha256: String::new(),
+        bazel_version: String::new(),
+        cans: vec![],
+        upstream_inputs_sha256: String::new(),
+    };
+    let check = |change: fn(&mut Manifest)| {
+        let mut m = demo();
+        change(&mut m);
+        let sdk = SdkManifest { id: m.sdk.clone(), ..test_sdk() };
+        p.check_fresh(&Workspace::alone(m, vec![]).unwrap(), Some(&lock), &sdk)
+    };
+    check(|m| m.version = "0.2.7".into()).expect("a changed version");
+    type Change = fn(&mut Manifest);
+    let stale: [(&str, Change, &str); 4] = [
+        ("need", |m| *m.dependencies.get_mut("tincan").unwrap() = "1.0.1".into(), "rack.toml changed"),
+        ("sdk", |m| m.sdk = "0.2.0".into(), "rack.toml changed"),
+        ("kind", |m| m.kind = "lib".into(), "rack.toml changed"),
+        ("name", |m| m.name = "other".into(), "by the name rack.toml gives it"),
+    ];
+    for (what, change, mention) in stale {
+        let err = check(change).expect_err(what);
+        assert!(err.code == Code::StaleLock && err.to_string().contains(mention), "{what}: {err}");
     }
     p.close().unwrap();
     remove_tree(&dir).unwrap();

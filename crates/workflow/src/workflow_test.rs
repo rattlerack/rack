@@ -540,6 +540,7 @@ fn test_check_can_archive() {
         ("no rack.toml", without("rack.toml"), "left-1.0.0", "has no rack.toml"),
         ("edited rules", with("BUILD.bazel", &build), "left-1.0.0", "BUILD.bazel that is not what rack generates"),
         ("another dependency", with("rack.toml", &other_manifest(&|m| { m.dependencies.insert("base".into(), "1.1.0".into()); })), "left-1.0.0", "declares dependencies"),
+        ("another version, whose module file is the same", with("rack.toml", &other_manifest(&|m| m.version = "1.0.1".into())), "left-1.0.0", "calls itself left@1.0.1"),
         ("a program", with("rack.toml", &other_manifest(&|m| m.kind = "bin".into())), "left-1.0.0", "not a library"),
         ("an unlisted SDK", with("rack.toml", &other_manifest(&|m| m.sdk = "0.9.0".into())), "left-1.0.0", "SDK 0.9.0"),
     ];

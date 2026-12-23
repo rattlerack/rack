@@ -53,9 +53,9 @@ fn test_seeds_are_publishable_cans() {
 #[test]
 fn test_seeds_pack_to_the_recorded_archives() {
     for (name, digest, size) in [
-        ("buzztail", "a7c8f5f7715c8f5026027485fb9918a7132fbfaa0dde20ede8a2e6a2fe9e5bb7", 7194),
-        ("hexbite", "6adfe32c96b89bf179965d22499f8af449ddf64c5ff72410da19f8e37c25333e", 8559),
-        ("tincan", "e582265a4eb8e6a78ebd8a81a6ca86175427aa0e6447b13b78ad79a47588f7a1", 10345),
+        ("buzztail", "1423bf03f0c4e3d5abdac0af515c54cf75ad9e814496c23039b6400926e8f990", 7196),
+        ("hexbite", "77d3fb81eb4129f81e7823781ad2998f90e1611723268c2da8a447fa722607bd", 8557),
+        ("tincan", "83cc6dc9691f1e980a1e3a21b19a64944d1a7eee2ee6ce9f4faf79531a224717", 10341),
     ] {
         let archive = pack(name, "1.0.0", &read_project(&registry().join("seeds").join(name)).unwrap()).unwrap();
         assert_eq!((rack_project::sha256(&archive).as_str(), archive.len()), (digest, size), "{name}");

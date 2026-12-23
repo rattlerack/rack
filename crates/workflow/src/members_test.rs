@@ -115,6 +115,15 @@ fn one_lock_is_for_all_members() {
     std::fs::write(top.join("crates/a/src/more.rt"), "// more\n").unwrap();
     want_code("an edited source", test(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
 
+    // A member's own version is no part of a lock either, while it still meets the others' needs.
+    let floor = top.join("crates/a/rack.toml");
+    let text = std::fs::read_to_string(&floor).unwrap();
+    std::fs::write(&floor, text.replace("version = \"0.1.0\"", "version = \"0.2.7\"")).unwrap();
+    want_code("a member's new version", build(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
+    std::fs::write(&floor, text.replace("version = \"0.1.0\"", "version = \"0.0.9\"")).unwrap();
+    want_code("a version too low", build(&e, &mid, &Pick::Here, false), Code::InvalidManifest, "mid asks for floor 0.1.0, and crates/a is 0.0.9");
+    std::fs::write(&floor, text).unwrap();
+
     // The edit is of the member here, and the other member it names is its version's authority.
     let e_ = |r: &str| add(&e, &mid, &[r.into()]);
     want_code("a version floor has not", e_("floor@0.2.0"), Code::InvalidManifest, "mid asks for floor 0.2.0, and crates/a is 0.1.0");

@@ -20,8 +20,9 @@ pub fn sha256(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The hex SHA-256 of the RFC 8785 canonical form of the manifest's content (section 7.5's
-/// manifestSha256): the spacing, comments and order of its fields in rack.toml do not change it.
+/// The hex SHA-256 of the RFC 8785 canonical form of the manifest's content but its version (section
+/// 7.5's manifestSha256): neither the project's own version nor the spacing, comments and order of
+/// the fields in rack.toml change it.
 pub fn manifest_sha256(m: &Manifest) -> Result<String> {
     let data = rack_schema::canonical(&m.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the manifest"))?;
     Ok(sha256(&data))

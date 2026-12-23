@@ -52,10 +52,7 @@ fn generated_files_are_exactly_section_8_3() {
     let module = generate_module(&demo(), &test_sdk()).unwrap();
     let want_module = HEADER.to_string()
         + r#"
-module(
-    name = "can.demo",
-    version = "0.1.0",
-)
+module(name = "can.demo")
 
 bazel_dep(name = "rattle", version = "0.1.0")
 local_path_override(
@@ -148,22 +145,36 @@ fn classify_generated_states() {
     }
 }
 
-// manifestSha256 is of the manifest's content: its file's layout and comments do not change it,
-// and every field does.
+// manifestSha256 is of what a lock rests on: the file's layout and comments do not change it, nor
+// does the project's own version, and every other field does.
 #[test]
 fn manifest_hash_is_of_the_content() {
-    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0","version":"0.1.0"}"#;
+    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0"}"#;
     let dir = temp_dir("manifest");
     for text in [
         demo().text(),
+        demo().text().replacen("version = \"0.1.0\"", "version = \"0.2.7\"", 1),
         "# mine\nsdk = '0.1.0'\nversion = \"0.1.0\" # mine\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n[dependencies]\ntincan = \"1.0.0\"\n\nhexbite = \"1.1.0\"\n".to_string(),
     ] {
         fs::write(dir.join(MANIFEST_FILE), text).unwrap();
         assert_eq!(manifest_sha256(&read_manifest(&dir).unwrap()).unwrap(), sha256(want.as_bytes()));
     }
-    let mut described = demo();
-    described.description = Some("Frames".into());
-    assert_ne!(manifest_sha256(&described).unwrap(), sha256(want.as_bytes()));
+    type Change = fn(&mut Manifest);
+    let changes: [(&str, Change); 8] = [
+        ("name", |m| m.name = "other".into()),
+        ("kind", |m| m.kind = "lib".into()),
+        ("sdk", |m| m.sdk = "0.2.0".into()),
+        ("a need", |m| *m.dependencies.get_mut("tincan").unwrap() = "1.0.1".into()),
+        ("no need", |m| m.dependencies.clear()),
+        ("description", |m| m.description = Some("Frames".into())),
+        ("homepage", |m| m.homepage = Some("https://example.org/demo".into())),
+        ("license", |m| m.license = Some("MIT".into())),
+    ];
+    for (what, change) in changes {
+        let mut m = demo();
+        change(&mut m);
+        assert_ne!(manifest_sha256(&m).unwrap(), sha256(want.as_bytes()), "{what}");
+    }
     remove_tree(&dir).unwrap();
 }
 

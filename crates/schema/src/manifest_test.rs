@@ -38,12 +38,13 @@ fn reads_every_field() {
     assert!(parse(&demo("\n[dependencies]\ntincan = \"1.0.0\"\n", "")).unwrap().dependencies.is_empty(), "a manifest may name no dependency");
 }
 
-// What the lock hashes is the content alone.
+// What the lock hashes is the content alone, without the version.
 #[test]
 fn canonical_form_is_of_the_content() {
-    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0","version":"0.1.0"}"#;
+    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0"}"#;
     for text in [
         demo("tincan", "hexbite = \"1.1.0\"\ntincan"),
+        demo("tincan", "hexbite = \"1.1.0\"\ntincan").replacen("version = \"0.1.0\"", "version = \"0.2.7\"", 1),
         demo("tincan = \"1.0.0\"\n", "# frames\r\n  tincan='1.0.0' # pinned\r\n\"hexbite\"   = \"1.1.0\""),
         "# mine\ndependencies = { tincan = \"1.0.0\", hexbite = \"1.1.0\" }\nsdk = \"0.1.0\"\nversion = \"0.1.0\"\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n".to_string(),
         "dependencies.tincan = \"1.0.0\"\ndependencies.hexbite = \"1.1.0\"\nsdk = \"0.1.0\"\nversion = \"0.1.0\"\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n".to_string(),
@@ -52,7 +53,7 @@ fn canonical_form_is_of_the_content() {
     }
     let bare = parse(&demo("\n[dependencies]\ntincan = \"1.0.0\"\n", "")).unwrap();
     assert_eq!(bare, parse(&demo("tincan = \"1.0.0\"\n", "")).unwrap());
-    assert_eq!(canon(&bare), r#"{"dependencies":{},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0","version":"0.1.0"}"#);
+    assert_eq!(canon(&bare), r#"{"dependencies":{},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0"}"#);
     let described = parse(&demo("\n[dep", "description = \"Hex\"\n\n[dep")).unwrap();
     assert!(canon(&described).starts_with(r#"{"dependencies":{"tincan":"1.0.0"},"description":"Hex","kind":"bin""#), "{}", canon(&described));
 }

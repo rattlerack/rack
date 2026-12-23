@@ -129,6 +129,17 @@ fn test_check_can_accepts_a_library() {
     assert!(can.manifest.name == "hexbite" && can.metadata.license == "Apache-2.0", "{can:?}");
 }
 
+// Two versions of a can with the same source have the same module file, and the archive still tells
+// them apart: by its folder's name, by its rack.toml, and so by its digest.
+#[test]
+fn test_a_version_is_in_the_archive() {
+    let sdk = new_sdk("0.1.0");
+    let [a, b] = ["1.0.0", "1.0.1"].map(|v| lib_tree(&sdk.manifest, "hexbite", v, &[]));
+    assert_eq!(a.get(rack_project::MODULE_FILE), b.get(rack_project::MODULE_FILE));
+    assert_ne!(a.get(rack_project::MANIFEST_FILE), b.get(rack_project::MANIFEST_FILE));
+    assert_ne!(pack("hexbite", "1.0.0", &a).unwrap(), pack("hexbite", "1.0.1", &b).unwrap());
+}
+
 // Each kind of can the publication policy refuses, with the rule it names (section 8.4,
 // T07: name, licence, arbitrary BUILD or hook, FFI or unproved rule, and the file rules).
 #[test]

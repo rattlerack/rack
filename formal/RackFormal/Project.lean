@@ -31,7 +31,8 @@ inductive GeneratedState where
 structure MemberFacts where
   /-- Its folder, which names it in a verdict. -/
   folder : String
-  /-- The lock's digest of its manifest is the manifest's. -/
+  /-- The lock's digest of its manifest is the manifest's: of all it says but
+  the member's own version, which no lock rests on. -/
   manifestMatches : Bool
   module : GeneratedState
   build : GeneratedState

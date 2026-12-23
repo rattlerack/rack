@@ -82,15 +82,15 @@ impl Manifest {
         Ok(())
     }
 
-    /// The manifest's content as a JSON value, whose RFC 8785 canonical form is what
-    /// manifestSha256 hashes: every field the manifest has, and always its dependencies, which are
-    /// an empty object when it names none.
+    /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
+    /// manifestSha256 hashes: every field the manifest has but its version, and always its
+    /// dependencies, which are an empty object when it names none. Nothing a lock pins depends on
+    /// the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
             m("schema", Value::int(1)),
             m("name", Value::str(&self.name)),
             m("kind", Value::str(&self.kind)),
-            m("version", Value::str(&self.version)),
             m("sdk", Value::str(&self.sdk)),
             m(DEPENDENCIES, string_map(&self.dependencies)),
         ];
