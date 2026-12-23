@@ -1,5 +1,5 @@
 //! A can's source tree: read from a folder without following links, or from a commit of the
-//! registry repository with git.
+//! can's own repository with git.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rack_failure::{Code, Error, Result};
+use rack_schema::{EntryVersion, ROOT_FOLDER};
 
-use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_UNCOMMITTED, policy_error};
+use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, in_can, miscased, policy_error};
 
 /// One file of a can's source tree, by its path relative to the can's root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,6 +217,8 @@ impl Git {
             .env("GIT_TERMINAL_PROMPT", "0")
             // A replacement is this clone's own: another one reads the commit's true objects.
             .env("GIT_NO_REPLACE_OBJECTS", "1")
+            // An object the clone lacks is missing, not fetched.
+            .env("GIT_NO_LAZY_FETCH", "1")
             .env("HOME", "/nonexistent")
             .env("LC_ALL", "C")
             .output();
@@ -230,27 +233,6 @@ impl Git {
             return Err(Error::new(Code::Io, format!("git {} failed in {}: {}", args[0], self.dir.display(), String::from_utf8_lossy(&out.stderr).trim())));
         }
         Ok(out.stdout)
-    }
-
-    /// The repository's root folder, wherever in it `self.dir` is.
-    pub fn toplevel(&self) -> Result<String> {
-        Ok(String::from_utf8_lossy(&self.run(&["rev-parse", "--show-toplevel"])?).trim().to_string())
-    }
-
-    /// The commit that last changed the path, as of HEAD, after checking that the path has no
-    /// uncommitted change: the reviewed, merged commit of a submission.
-    pub fn last_commit(&self, rel: &str) -> Result<String> {
-        let status = self.run(&["status", "--porcelain", "--untracked-files=all", "--", rel])?;
-        let status = String::from_utf8_lossy(&status);
-        if !status.trim().is_empty() {
-            return Err(policy_error(RULE_UNCOMMITTED, rel, format!("{rel} has uncommitted changes: review and build only committed sources")).with("status", status.trim()));
-        }
-        let out = self.run(&["log", "-1", "--format=%H", "HEAD", "--", rel])?;
-        let commit = String::from_utf8_lossy(&out).trim().to_string();
-        if commit.len() != 40 {
-            return Err(Error::new(Code::InvalidArgument, format!("{rel} is not committed in {}", self.dir.display())));
-        }
-        Ok(commit)
     }
 
     /// What a commit has below `prefix`, a folder's path from the repository's root with a slash
@@ -314,11 +296,55 @@ impl Git {
         Ok(Compared::Commit { commit, differences })
     }
 
-    /// Reads the tree at `rel` in a commit, refusing anything but regular, non-executable files.
-    pub fn read_tree(&self, commit: &str, rel: &str) -> Result<Tree> {
+    /// The address of the GitHub repository this one is a clone of, `https://github.com/OWNER/REPO`,
+    /// when its remote `origin` is one.
+    pub fn origin(&self) -> Option<String> {
+        github_repository(String::from_utf8_lossy(&self.run(&["config", "--get", "remote.origin.url"]).ok()?).trim())
+    }
+
+    /// Whether a commit is on one of the branches or tags under these prefixes.
+    pub(crate) fn is_on(&self, commit: &str, refs: &[&str]) -> Result<bool> {
+        let contains = format!("--contains={commit}");
+        let mut args = vec!["for-each-ref", "--count=1", "--format=%(refname)", contains.as_str()];
+        args.extend(refs);
+        Ok(!self.run(&args)?.is_empty())
+    }
+
+    /// The folder this one was opened at, from the repository's root: [`ROOT_FOLDER`] for the root.
+    pub(crate) fn folder(&self) -> Result<String> {
+        let prefix = self.run(&["rev-parse", "--show-prefix"])?;
+        let prefix = String::from_utf8_lossy(&prefix).trim_end_matches(['\n', '/']).to_string();
+        Ok(if prefix.is_empty() { ROOT_FOLDER.to_string() } else { prefix })
+    }
+
+    /// Reads the can that a version of the index names from this clone of its repository: the files
+    /// of a can in its folder at its commit, which must be on a branch or tag. GitHub serves the
+    /// commits of a repository's forks, and of pull requests nobody merged, as the repository's own;
+    /// only a branch or tag says that its owners took one. What else the folder has is not the can's.
+    pub fn read_version(&self, v: &EntryVersion) -> Result<Tree> {
+        let origin = self.origin();
+        if origin.as_ref() != Some(&v.repository) {
+            let what = origin.unwrap_or_else(|| "no GitHub repository".to_string());
+            return Err(policy_error(RULE_SOURCE, "", format!("{} is a clone of {what}, not of {}", self.dir.display(), v.repository)));
+        }
+        let commit = format!("{}^{{commit}}", v.commit);
+        if self.run(&["rev-parse", "--verify", "--quiet", &commit]).is_err() {
+            return Err(policy_error(RULE_SOURCE, "", format!("{} has no commit {}", v.repository, v.commit)));
+        }
+        if !self.is_on(&v.commit, &["refs/heads", "refs/remotes", "refs/tags"])? {
+            return Err(policy_error(RULE_SOURCE, "", format!("commit {} is on no branch or tag of {}: it may be a fork's or a pull request's", v.commit, v.repository)));
+        }
+        let prefix = if v.folder == ROOT_FOLDER { String::new() } else { format!("{}/", v.folder) };
         let mut files = Vec::new();
         let mut total = 0u64;
-        for Entry { path: p, mode, kind, object } in self.entries(commit, &format!("{rel}/"))? {
+        for Entry { path: p, mode, kind, object } in self.entries(&v.commit, &prefix)? {
+            let top = p.split('/').next().unwrap_or_default();
+            if let Some(want) = miscased(top) {
+                return Err(policy_error(RULE_FILES, top, format!("{top} differs only in case from {want}, a can's own")));
+            }
+            if !in_can(&p) {
+                continue;
+            }
             if kind != "blob" {
                 return Err(policy_error(RULE_FILES, &p, format!("{p} is a {kind}, not a file")));
             }
@@ -342,15 +368,19 @@ impl Git {
             files.push(File { path: p, data });
         }
         if files.is_empty() {
-            return Err(Error::new(Code::InvalidArgument, format!("commit {commit} has no files under {rel}")));
+            return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
         }
         Ok(Tree::new(files))
     }
 
-    /// Reads one file of a commit.
-    pub fn read_file(&self, commit: &str, rel: &str) -> Result<Vec<u8>> {
-        self.run(&["show", &format!("{commit}:{}", clean_path(rel))])
-    }
+}
+
+/// `https://github.com/OWNER/REPO` for the address of a GitHub repository in any form git takes.
+pub fn github_repository(url: &str) -> Option<String> {
+    let rest = ["https://github.com/", "ssh://git@github.com/", "git@github.com:"].iter().find_map(|p| url.strip_prefix(p))?;
+    let rest = rest.trim_end_matches('/');
+    let address = format!("https://github.com/{}", rest.strip_suffix(".git").unwrap_or(rest));
+    rack_schema::check_repository_string(&address).ok().map(|()| address)
 }
 
 /// Go's path.Clean for a relative, slash-separated path.

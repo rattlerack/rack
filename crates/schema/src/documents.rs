@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::base64;
 use crate::canonical::canonical;
 use crate::encode::{m, nullable, string_map, strings};
+use crate::entry::check_source_folder;
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
+use crate::publish::check_repo;
 use crate::time::{Time, format_time};
 use crate::Error;
 use crate::workspace::{MAX_MEMBERS, check_folder};
@@ -194,7 +196,11 @@ pub struct CanRecord {
     pub license: String,
     pub dependencies: BTreeMap<String, String>,
     pub archive: Archive,
+    /// The can's own repository, `https://github.com/OWNER/REPO`.
+    pub source_repo: String,
+    /// The reviewed commit of it.
     pub source_commit: String,
+    /// The can's folder at that commit, or `.` for the repository's root.
     pub source_path: String,
     /// Whether someone other than its author and the maintainer reviewed it. The record says so
     /// only when nobody did, as `"reviewed": false`.
@@ -222,8 +228,9 @@ impl CanRecord {
         }
         let (archive, archive_path) = o.field("archive")?;
         let archive = Archive::read(archive, &archive_path, MAX_CAN_ARCHIVE)?;
+        let source_repo = o.string("sourceRepo", &check_repo)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
-        let source_path = o.string("sourcePath", &check_relative_path)?;
+        let source_path = o.string("sourcePath", &check_source_folder)?;
         let reviewed = if o.has("reviewed") {
             let (v, path) = o.field("reviewed")?;
             if *v != Value::Bool(false) {
@@ -278,6 +285,7 @@ impl CanRecord {
             license,
             dependencies,
             archive,
+            source_repo,
             source_commit,
             source_path,
             reviewed,
@@ -301,6 +309,7 @@ impl CanRecord {
             m("license", Value::str(&self.license)),
             m("dependencies", string_map(&self.dependencies)),
             m("archive", self.archive.value()),
+            m("sourceRepo", Value::str(&self.source_repo)),
             m("sourceCommit", Value::str(&self.source_commit)),
             m("sourcePath", Value::str(&self.source_path)),
             m("supportedSdks", strings(&self.supported_sdks)),

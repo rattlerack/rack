@@ -369,13 +369,17 @@ pub(crate) fn cache_prune(s: &Session) -> Result<Answer> {
 }
 
 pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
-    let out = s.typed("out", "The folder for the submission", "outside the project, new or empty")?;
+    let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
     let m = s.manager()?;
     let r = rack_workflow::can_prepare(&workflow_env(s.ctx, m), &s.ctx.cwd()?, Path::new(&out))?;
-    let (archive, manifest) = (r.archive_path.to_string_lossy().into_owned(), r.manifest_path.to_string_lossy().into_owned());
-    let result = J::obj([("archivePath", J::str(&archive)), ("manifestPath", J::str(&manifest)), ("sha256", J::str(&r.sha256))]);
-    let a = Answer::did(result, "prepared the can's submission").made(vec![archive, manifest]);
-    Ok(a.more(format!("submit {} and source/ through the registry's pull request; the archive is not committed", rack_publish::SUBMISSION_FILE)))
+    let archive = r.archive_path.to_string_lossy().into_owned();
+    let version = r.version.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
+    let result = J::obj([("archivePath", J::str(&archive)), ("versionPath", J::opt(&version)), ("sha256", J::str(&r.sha256))]);
+    let a = Answer::did(result, "prepared the can").made([Some(archive), version].into_iter().flatten().collect());
+    Ok(match &r.version {
+        Some((_, table)) => a.text(table.clone()).more("add this table to the can's entry in the index of cans, by a pull request"),
+        None => a.more("it is in no repository on GitHub, so there is nothing for the index of cans to name"),
+    })
 }
 
 pub(crate) fn can_list(s: &Session) -> Result<Answer> {

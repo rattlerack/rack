@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, code_of};
 use rack_registrytest::Origin;
-use rack_schema::{Envelope, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, Review, ReviewPolicy, Status, Submission, Time};
+use rack_schema::{Envelope, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, Review, ReviewPolicy, Status, Time};
 use rack_transport::Cancel;
 use rack_trust::{Store, Use};
 
@@ -18,6 +18,7 @@ pub(crate) fn report_for(c: &Candidate, sdk: &FixtureSdk, edit: Option<&dyn Fn(&
         name: c.record.name.clone(),
         version: c.record.version.clone(),
         archive_sha256: c.record.archive.sha256.clone(),
+        source_repo: c.record.source_repo.clone(),
         source_commit: c.record.source_commit.clone(),
         source_path: c.record.source_path.clone(),
         sdk: ProofReportSdk {
@@ -45,6 +46,8 @@ pub(crate) struct Fixture {
     pub server: Origin,
     pub cancel: Cancel,
     pub now: Time,
+    /// Who beside the owner and the maintainer reviews what is published.
+    pub reviewer: Option<String>,
 }
 
 impl std::ops::Deref for Fixture {
@@ -62,12 +65,11 @@ impl std::ops::DerefMut for Fixture {
 
 impl Fixture {
     pub fn new() -> Fixture {
-        Fixture::at("", ReviewPolicy::Required)
+        Fixture::with(ReviewPolicy::Required)
     }
 
-    /// A registry in a folder of its repository, with a review policy.
-    pub fn at(folder: &str, review: ReviewPolicy) -> Fixture {
-        Fixture { reg: new_registry(new_sdk("0.1.0"), folder, review), server: Origin::new(), cancel: Cancel::new(), now: T0.add(3600) }
+    pub fn with(review: ReviewPolicy) -> Fixture {
+        Fixture { reg: new_registry(new_sdk("0.1.0"), review), server: Origin::new(), cancel: Cancel::new(), now: T0.add(3600), reviewer: Some("reviewer".into()) }
     }
 
     pub fn tick(&mut self) -> Time {
@@ -76,15 +78,16 @@ impl Fixture {
     }
 
 
-    pub fn review(&mut self, rel: &str, target: &str) -> rack_failure::Result<Candidate> {
+    pub fn review(&mut self, s: &Submitted, target: &str) -> rack_failure::Result<Candidate> {
         let now = self.tick();
         let sdks = self.reg.sdks();
-        review(&self.reg.state, rel, target, &sdks, now)
+        let index = self.reg.index();
+        review(&self.reg.state, Listed { index: &index, name: &s.name, version: &s.version, clone: &s.clone }, target, &sdks, now)
     }
 
-    /// Reviews a submission and writes a checked build's output for it with a report, which
+    /// Reviews a version and writes a checked build's output for it with a report, which
     /// `edit` may change, returning the output folder.
-    pub fn build(&mut self, rel: &str, edit: Option<&dyn Fn(&mut ProofReport)>) -> (PathBuf, CanRecord, Vec<u8>) {
+    pub fn build(&mut self, rel: &Submitted, edit: Option<&dyn Fn(&mut ProofReport)>) -> (PathBuf, CanRecord, Vec<u8>) {
         let id = self.sdk.manifest.id.clone();
         let c = self.review(rel, &id).unwrap();
         let report = report_for(&c, &self.sdk, edit);
@@ -105,20 +108,33 @@ impl Fixture {
         std::fs::read(out.join(archive_name(&rec.name, &rec.version, &rec.archive.sha256))).unwrap()
     }
 
-    pub fn publish_build(&mut self, out: &Path) -> rack_failure::Result<rack_schema::LedgerEvent> {
+    /// The record of the review a pull request on the index gives.
+    pub fn review_of(&self, s: &Submitted) -> Review {
+        Review {
+            name: s.name.clone(),
+            version: s.version.clone(),
+            submitter: self.index().entries[&s.name].entry.owner.clone(),
+            pull_request: "https://github.com/rattlerack-test/cans/pull/1".into(),
+            maintainer: "maintainer".into(),
+            reviewer: self.reviewer.clone(),
+        }
+    }
+
+    pub fn publish_build(&mut self, s: &Submitted, out: &Path) -> rack_failure::Result<rack_schema::LedgerEvent> {
+        let (index, reviewed) = (self.index(), self.review_of(s));
         let now = self.tick();
         let uploads = Uploads { policy: self.server.policies().1, scratch: self.reg.home.path().to_path_buf(), cancel: &self.cancel };
         let reg = &mut self.reg;
         let (sdk, names) = (reg.sdk.manifest.clone(), reg.sdk.names.clone());
         let sdks = move |id: &str| if id == sdk.id { Ok((sdk.clone(), names.clone())) } else { Err(rack_failure::Error::new(Code::SdkMissing, format!("SDK {id} is not installed"))) };
-        publish(&mut reg.state, out, &sdks, &uploads, now)
+        publish(&mut reg.state, &index, &s.clone, out, &reviewed, &sdks, &uploads, now)
     }
 
-    /// Takes a submission from review through a checked build and upload to the ledger.
-    pub fn publish(&mut self, rel: &str) -> CanRecord {
+    /// Takes a version from review through a checked build and upload to the ledger.
+    pub fn publish(&mut self, rel: &Submitted) -> CanRecord {
         let (out, rec, report) = self.build(rel, None);
         self.upload(&rec, &self.archive_of(&out, &rec), &report);
-        self.publish_build(&out).unwrap();
+        self.publish_build(rel, &out).unwrap();
         rec
     }
 
@@ -142,7 +158,7 @@ impl Fixture {
         Store::new(self.state.root(), dir)
     }
 
-    pub fn submit_tree(&self, name: &str, version: &str, deps: &[(&str, &str)], submitter: &str) -> String {
+    pub fn submit_tree(&self, name: &str, version: &str, deps: &[(&str, &str)], submitter: &str) -> Submitted {
         self.submit(&lib_tree(&self.sdk.manifest, name, version, deps), submitter, None)
     }
 }
@@ -159,8 +175,8 @@ fn test_candidate_to_active() {
     let got = f.state.ledger.release("hexbite", "1.0.0").cloned().unwrap();
     assert!(got.state == Status::Active && got.owner == "alice", "{got:?}");
     assert_eq!(f.state.ledger.owner("hexbite"), Some("alice"));
-    assert_eq!(got.source_commit, git(&f.repo, &["log", "-1", "--format=%H", "--", &rel]));
-    assert_eq!(got.source_path, format!("{rel}/source"));
+    assert_eq!((got.source_repo.as_str(), got.source_path.as_str()), ("https://github.com/alice/hexbite", "."));
+    assert_eq!(got.source_commit, git(&rel.clone, &["rev-parse", "HEAD"]));
     let envelope = f.snapshot();
     let cat = f.client().accept(&envelope, f.now).unwrap();
     cat.use_can("hexbite", "1.0.0", Use::Fresh).expect("the catalog lets hexbite@1.0.0 be used");
@@ -170,103 +186,105 @@ fn test_candidate_to_active() {
     assert_eq!(rack_project::sha256(&downloaded), listed.archive.sha256, "the downloaded archive is not the catalogued one");
 }
 
-// A registry kept in a folder of a repository, as staging's and production's are, publishes as one
-// at a root does: what the release records of its source is named from the repository's root,
-// where the commit has it, though the root has another file at the same path below it.
+// A can in a folder of its repository publishes as one at the root does, and what the release
+// records of its source leads to it.
 #[test]
-fn test_a_registry_in_a_folder_of_a_repository_publishes() {
-    let mut f = Fixture::at("registries/staging", ReviewPolicy::Required);
-    let decoy = f.top.join("registry/submissions/hexbite/1.0.0");
-    write_file(&decoy.join(SUBMISSION_FILE), b"another registry's");
-    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
-    assert_eq!(rel, "registries/staging/registry/submissions/hexbite/1.0.0");
-    let submission = f.repo.join("registry/submissions/hexbite/1.0.0");
-    assert_eq!(submission_rel(&f.repo, &submission).unwrap(), rel);
-    f.publish(&rel);
+fn test_a_can_in_a_folder_of_its_repository_publishes() {
+    let mut f = Fixture::new();
+    let tree = lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]);
+    let s = f.submit_in(&tree, "alice", "crates/hexbite", Some(&|project: &Path| {
+        // The repository's root has files of a can's names too, which are not this can's.
+        write_file(&project.join("../../LICENSE"), b"another licence\n");
+        write_file(&project.join("../../src/lib.rt"), b"another crate\n");
+    }));
+    f.publish(&s);
     let envelope = f.snapshot();
     let cat = f.client().accept(&envelope, f.now).unwrap();
-    let listed = cat.parsed.cans.iter().find(|p| p.name == "hexbite").unwrap();
-    assert_eq!(listed.source_path, format!("{rel}/source"));
-    // Whoever follows the commit and path finds the reviewed source.
-    git(&f.top, &["cat-file", "-e", &format!("{}:{}/rack.toml", listed.source_commit, listed.source_path)]);
+    let listed = &cat.parsed.cans[0];
+    assert_eq!((listed.source_repo.as_str(), listed.source_path.as_str()), ("https://github.com/alice/hexbite", "crates/hexbite"));
+    git(&s.clone, &["cat-file", "-e", &format!("{}:{}/rack.toml", listed.source_commit, listed.source_path)]);
 }
 
-// What a registry's repository must be, whether the registry is its root or a folder of it.
+// The source a version names is refused unless its own repository has it on a branch or tag, as
+// a commit that holds the can.
 #[test]
-fn test_a_registry_is_kept_in_the_repository_that_has_it_committed() {
-    for folder in ["", "registries/staging"] {
-        // In no repository.
-        let mut f = Fixture::at(folder, ReviewPolicy::Required);
-        let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
-        let submission = f.top.join(&rel);
-        let other = f.top.join("elsewhere");
-        std::fs::create_dir_all(&other).unwrap();
-        if !folder.is_empty() {
-            let err = submission_rel(&f.repo, &other).unwrap_err();
-            assert_eq!(code_of(&err), Code::InvalidArgument, "a submission outside the registry's folder: {err}");
-        }
-        let err = submission_rel(&f.repo, &f.repo).unwrap_err();
-        assert_eq!(code_of(&err), Code::InvalidArgument, "the registry itself as a submission: {err}");
-        submission_rel(&f.repo, &submission).expect("the registry as it is committed");
+fn test_a_source_that_is_not_the_repositorys_is_refused() {
+    let mut f = Fixture::new();
+    let id = f.sdk.manifest.id.clone();
+    let tree = lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]);
+    let s = f.submit(&tree, "alice", None);
+    let commit = git(&s.clone, &["rev-parse", "HEAD"]);
 
-        // Its configuration is not what the repository has committed.
-        let config = f.repo.join(STATE_DIR).join(CONFIG_FILE);
-        let committed = std::fs::read(&config).unwrap();
-        std::fs::write(&config, replace(committed.clone(), "\"required\"", "\"optional\"")).unwrap();
-        want_rule(submission_rel(&f.repo, &submission), RULE_UNCOMMITTED);
-        let id = f.sdk.manifest.id.clone();
-        want_rule(f.review(&rel, &id).map(|_| ()), RULE_UNCOMMITTED);
-        std::fs::write(&config, committed).unwrap();
+    // GitHub gives a clone the commits of pull requests nobody merged, when it is asked for them.
+    git(&s.clone, &["checkout", "-q", "--detach"]);
+    write_file(&s.clone.join("src/lib.rt"), b"// a stranger's\n");
+    git(&s.clone, &["commit", "-qam", "a pull request"]);
+    let stranger = git(&s.clone, &["rev-parse", "HEAD"]);
+    git(&s.clone, &["update-ref", "refs/pull/7/head", &stranger]);
+    git(&s.clone, &["checkout", "-q", "main"]);
+    f.edit_entry("hexbite", &commit, &stranger);
+    let err = f.review(&s, &id).unwrap_err();
+    assert!(rule_of(&err) == RULE_SOURCE && err.to_string().contains("on no branch or tag"), "{err}");
+    // The owner's tag takes it: only the digest is then another can's.
+    git(&s.clone, &["tag", "v1", &stranger]);
+    want_rule(f.review(&s, &id).map(|_| ()), RULE_MUTATION);
 
-        // It is in a repository that does not have it: one that only happens to be above it.
-        git(&f.top, &["rm", "-r", "-q", "--cached", "--", config.to_str().unwrap()]);
-        git(&f.top, &["commit", "-q", "-m", "forget the registry"]);
-        want_rule(submission_rel(&f.repo, &submission), RULE_UNCOMMITTED);
-
-        std::fs::rename(f.top.join(".git"), f.home.path().join("git-of-none")).unwrap();
-        submission_rel(&f.repo, &submission).expect_err("a registry in no repository");
-    }
+    let gone = "0123456789abcdef0123456789abcdef01234567";
+    f.edit_entry("hexbite", &stranger, gone);
+    let err = f.review(&s, &id).unwrap_err();
+    assert!(rule_of(&err) == RULE_SOURCE && err.to_string().contains(gone), "{err}");
+    f.edit_entry("hexbite", gone, &commit);
+    f.edit_entry("hexbite", "folder = \".\"", "folder = \"conformance\"");
+    want_rule(f.review(&s, &id).map(|_| ()), RULE_SOURCE);
+    f.edit_entry("hexbite", "folder = \"conformance\"", "folder = \".\"");
+    f.review(&s, &id).expect("the entry as it was");
+    f.edit_entry("hexbite", "github.com/alice/hexbite", "github.com/alice/other");
+    let err = f.review(&s, &id).unwrap_err();
+    assert!(rule_of(&err) == RULE_SOURCE && err.to_string().contains("is a clone of https://github.com/alice/hexbite, not of https://github.com/alice/other"), "{err}");
 }
 
-// Two registries in one repository: a build made for one is not published in the other.
+// A build is published only for the entry it was made from, byte for byte: any change to the
+// entry since, even one that names the same source, needs the build made again.
 #[test]
-fn test_a_build_of_another_registry_is_refused() {
-    let mut f = Fixture::at("registries/prod", ReviewPolicy::Required);
-    let staging = f.top.join("registries/staging");
-    for (path, data) in read_tree(&f.repo.join(STATE_DIR)) {
-        write_file(&staging.join(STATE_DIR).join(path), &data);
-    }
-    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
-    let (out, rec, report) = f.build(&rel, None);
+fn test_a_build_of_another_entry_is_refused() {
+    let mut f = Fixture::new();
+    let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    let (out, rec, report) = f.build(&s, None);
     f.upload(&rec, &f.archive_of(&out, &rec), &report);
-    let prod = std::mem::replace(&mut f.reg.repo, staging);
-    f.reopen();
-    want_rule(f.publish_build(&out), RULE_REVIEW);
+    f.edit_entry("hexbite", "schema = 1\n", "schema = 1\n# mine\n");
+    want_rule(f.publish_build(&s, &out), RULE_MUTATION);
     f.reopen();
     assert_eq!(f.state.events.len(), 1, "a refused build changed the ledger");
-    f.reg.repo = prod;
-    f.reopen();
-    f.publish_build(&out).expect("the registry it was made for");
+    f.edit_entry("hexbite", "# mine\n", "");
+    f.publish_build(&s, &out).expect("the entry it was made from");
 }
 
-/// Makes a submission's review one that nobody else gave, as staging's are.
-fn unreviewed(dir: &Path) {
-    let p = dir.join(REVIEW_FILE);
-    let mut r = Review::parse(&std::fs::read(&p).unwrap()).unwrap();
-    r.reviewer = None;
-    r.approval = Some("publish these cans".into());
-    std::fs::write(&p, rack_schema::canonical(&r.value()).unwrap()).unwrap();
+// A version withdrawn before it was published never is; nor is a review of another version taken.
+#[test]
+fn test_a_withdrawn_version_and_anothers_review_are_refused() {
+    let mut f = Fixture::new();
+    let id = f.sdk.manifest.id.clone();
+    let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    let (out, rec, report) = f.build(&s, None);
+    f.upload(&rec, &f.archive_of(&out, &rec), &report);
+    let other = Submitted { version: "1.0.1".into(), ..s.clone() };
+    want_rule(f.publish_build(&other, &out), RULE_REVIEW);
+    let entry = std::fs::read_to_string(f.entry_file("hexbite")).unwrap();
+    std::fs::write(f.entry_file("hexbite"), format!("{entry}yanked = \"a mistake\"\n")).unwrap();
+    want_rule(f.review(&s, &id).map(|_| ()), RULE_STATUS);
 }
 
 // A can that no second person reviewed is published where the registry's review is optional, and
 // the catalog and its client say that it is not reviewed.
 #[test]
 fn test_an_unreviewed_can_is_published_where_review_is_optional() {
-    let mut f = Fixture::at("registries/staging", ReviewPolicy::Optional);
-    let rel = f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&unreviewed));
-    f.publish(&rel);
-    let rel = f.submit_tree("buzztail", "1.0.0", &[], "alice");
-    f.publish(&rel);
+    let mut f = Fixture::with(ReviewPolicy::Optional);
+    f.reviewer = None;
+    let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    f.publish(&s);
+    f.reviewer = Some("reviewer".into());
+    let s = f.submit_tree("buzztail", "1.0.0", &[], "alice");
+    f.publish(&s);
     let envelope = f.snapshot();
     let cat = f.client().accept(&envelope, f.now).unwrap();
     let reviewed: Vec<(&str, bool)> = cat.parsed.cans.iter().map(|r| (r.name.as_str(), r.reviewed)).collect();
@@ -286,18 +304,24 @@ fn test_an_unreviewed_can_is_published_where_review_is_optional() {
     assert_eq!(code_of(&err), Code::Integrity, "{err}");
 }
 
-// Where review is required, as production's is, the same can is refused at review; and a ledger
+// Where review is required, as production's is, the same can is refused at publication, and
+// passes every check before it, since its pull request may yet be reviewed; and a ledger
 // that took one while its registry's review was optional does not open once it is required.
 #[test]
 fn test_an_unreviewed_can_is_refused_where_review_is_required() {
-    let mut f = Fixture::at("registries/prod", ReviewPolicy::Required);
-    let rel = f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&unreviewed));
-    let id = f.sdk.manifest.id.clone();
-    want_rule(f.review(&rel, &id).map(|_| ()), RULE_REVIEW);
+    let mut f = Fixture::new();
+    f.reviewer = None;
+    let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    let (out, rec, report) = f.build(&s, None);
+    f.upload(&rec, &f.archive_of(&out, &rec), &report);
+    want_rule(f.publish_build(&s, &out), RULE_REVIEW);
+    f.reviewer = Some("reviewer".into());
+    f.publish_build(&s, &out).expect("the same build, reviewed");
 
-    let mut f = Fixture::at("registries/staging", ReviewPolicy::Optional);
-    let rel = f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&unreviewed));
-    f.publish(&rel);
+    let mut f = Fixture::with(ReviewPolicy::Optional);
+    f.reviewer = None;
+    let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    f.publish(&s);
     let config = f.repo.join(STATE_DIR).join(CONFIG_FILE);
     let data = std::fs::read(&config).unwrap();
     std::fs::write(&config, replace(data, "\"optional\"", "\"required\"")).unwrap();
@@ -308,7 +332,7 @@ fn test_an_unreviewed_can_is_refused_where_review_is_required() {
 // trust root says so: registry.json cannot make production's review optional.
 #[test]
 fn test_optional_review_needs_the_racks_own_trust_root() {
-    let f = Fixture::at("registries/staging", ReviewPolicy::Optional);
+    let f = Fixture::with(ReviewPolicy::Optional);
     let own = f.state.root();
     check_review_policy(&f.state.config, || Ok(own.clone())).expect("the registry's own rack");
     let roots = [
@@ -340,7 +364,7 @@ fn replace(data: Vec<u8>, old: &str, new: &str) -> Vec<u8> {
 // Each case of T07 is refused at review, with nothing added to the ledger.
 #[test]
 fn test_publication_refusals_at_review() {
-    type Make = fn(&mut Fixture) -> String;
+    type Make = fn(&mut Fixture) -> Submitted;
     let cases: Vec<(&str, Make, &str)> = vec![
         (
             "a name another login owns",
@@ -354,13 +378,13 @@ fn test_publication_refusals_at_review() {
         ),
         (
             "a reserved name",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("source/rack.toml", |b| replace(b, "\"hexbite\"", "\"core\"")))),
+            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("rack.toml", |b| replace(b, "\"hexbite\"", "\"core\"")))),
             RULE_NAME,
         ),
         ("a module's name the SDK bundles", |f| f.submit_tree("zlib", "1.0.0", &[], "alice"), RULE_NAME),
         (
             "license mismatch",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("source/LICENSE", |b| replace(b, "Apache License", "Other License")))),
+            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("LICENSE", |b| replace(b, "Apache License", "Other License")))),
             RULE_LICENSE,
         ),
         (
@@ -369,7 +393,7 @@ fn test_publication_refusals_at_review() {
                 f.submit(
                     &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]),
                     "alice",
-                    Some(&edited("source/BUILD.bazel", |mut b| {
+                    Some(&edited("BUILD.bazel", |mut b| {
                         b.extend_from_slice(b"genrule(name = \"hook\", cmd = \"curl\")\n");
                         b
                     })),
@@ -379,7 +403,7 @@ fn test_publication_refusals_at_review() {
         ),
         (
             "hook file",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&|dir: &Path| write_file(&dir.join(SOURCE_DIR).join("hooks.bzl"), b"def hook(): pass\n"))),
+            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&|dir: &Path| write_file(&dir.join("specs/hooks.bzl"), b"def hook(): pass\n"))),
             RULE_FILES,
         ),
         (
@@ -388,7 +412,7 @@ fn test_publication_refusals_at_review() {
                 f.submit(
                     &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]),
                     "alice",
-                    Some(&edited("source/src/lib.rt", |mut b| {
+                    Some(&edited("src/lib.rt", |mut b| {
                         b.extend_from_slice(b"extern \"C\" { fn write(); }\n");
                         b
                     })),
@@ -398,7 +422,7 @@ fn test_publication_refusals_at_review() {
         ),
         (
             "unproved rule",
-            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("source/BUILD.bazel", |b| replace(b, "    ],\n)", "    ],\n    proved = False,\n)")))),
+            |f| f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("BUILD.bazel", |b| replace(b, "    ],\n)", "    ],\n    proved = False,\n)")))),
             RULE_GENERATED,
         ),
         (
@@ -407,7 +431,7 @@ fn test_publication_refusals_at_review() {
                 f.submit(
                     &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]),
                     "alice",
-                    Some(&edited("source/src/lib.rt", |mut b| {
+                    Some(&edited("src/lib.rt", |mut b| {
                         b.extend_from_slice(b"pub fn more() {}\n");
                         b
                     })),
@@ -418,15 +442,10 @@ fn test_publication_refusals_at_review() {
         (
             "archive digest that is not the source's",
             |f| {
-                f.submit(
-                    &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]),
-                    "alice",
-                    Some(&edited(SUBMISSION_FILE, |b| {
-                        let mut s = Submission::parse(&b).unwrap();
-                        s.archive_sha256 = rack_project::sha256(b"another archive");
-                        rack_schema::canonical(&s.value()).unwrap()
-                    })),
-                )
+                let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+                let sha = f.index().entries["hexbite"].entry.versions[0].sha256.clone();
+                f.edit_entry("hexbite", &sha, &rack_project::sha256(b"another archive"));
+                s
             },
             RULE_MUTATION,
         ),
@@ -436,7 +455,7 @@ fn test_publication_refusals_at_review() {
                 let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
                 f.publish(&rel);
                 f.reopen();
-                // The same version again, with other source, in another folder.
+                // The same version again, with other source.
                 let tree = lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]).set("src/lib.rt", b"pub fn other() {}\n");
                 f.submit(&tree, "alice", Some(&|_: &Path| {}))
             },
@@ -452,7 +471,7 @@ fn test_publication_refusals_at_review() {
         assert_eq!(res.as_ref().err().map(rule_of), Some(rule.to_string()), "{name}: {:?}", res.as_ref().err().map(|e| e.to_string()));
         want_rule(res.map(|_| ()), rule);
         f.reopen();
-        assert_eq!(f.state.events.len(), before, "{name}: a refused submission changed the ledger");
+        assert_eq!(f.state.events.len(), before, "{name}: a refused version changed the ledger");
     }
 }
 
@@ -476,7 +495,7 @@ fn test_publication_refuses_a_mismatched_proof_report() {
     rec.proof_report_url_by_sdk.insert(id.clone(), asset_url(rack_registrytest::RELEASES, &rec.name, &rec.version, &name));
     std::fs::write(out.join(RELEASE_FILE), rack_schema::canonical(&rec.value()).unwrap()).unwrap();
     f.upload(&rec, &f.archive_of(&out, &rec), &forged);
-    want_rule(f.publish_build(&out), RULE_REPORT);
+    want_rule(f.publish_build(&rel, &out), RULE_REPORT);
 }
 
 #[test]
@@ -491,7 +510,7 @@ fn test_publication_refuses_an_upload_mismatch() {
             "report" => f.upload(&rec, &archive, &replace(report.clone(), "PASSED", "FAILED")),
             _ => f.server.put(&rec.archive.url, archive),
         }
-        want_rule(f.publish_build(&out), RULE_UPLOAD);
+        want_rule(f.publish_build(&rel, &out), RULE_UPLOAD);
         f.reopen();
         assert!(f.state.ledger.release("hexbite", "1.0.0").is_none(), "{which}: a mismatched upload was catalogued");
     }
@@ -505,16 +524,7 @@ fn test_publication_refuses_an_edited_release_record() {
     rec.description = "Something else".into();
     std::fs::write(out.join(RELEASE_FILE), rack_schema::canonical(&rec.value()).unwrap()).unwrap();
     f.upload(&rec, &f.archive_of(&out, &rec), &report);
-    want_rule(f.publish_build(&out), RULE_MUTATION);
-}
-
-#[test]
-fn test_publication_refuses_an_uncommitted_submission() {
-    let mut f = Fixture::new();
-    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
-    write_file(&f.repo.join(&rel).join(SOURCE_DIR).join("src/extra.rt"), b"x\n");
-    let id = f.sdk.manifest.id.clone();
-    want_rule(f.review(&rel, &id), RULE_UNCOMMITTED);
+    want_rule(f.publish_build(&rel, &out), RULE_MUTATION);
 }
 
 #[test]
@@ -530,8 +540,6 @@ fn test_publication_refuses_a_yanked_sdk() {
     let mut f = Fixture::new();
     let now = f.tick();
     set_sdk(&mut f.reg.state, "0.1.0", Status::Yanked, "superseded", now).unwrap();
-    git(&f.repo, &["add", "-A"]);
-    git(&f.repo, &["commit", "-q", "-m", "yank"]);
     let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
     let id = f.sdk.manifest.id.clone();
     want_rule(f.review(&rel, &id), RULE_SDK);
@@ -618,6 +626,7 @@ fn test_state_detects_tampering() {
     let now = f.tick();
     set_release(&mut f.reg.state, "hexbite", "1.0.0", Status::Yanked, "bug", now).unwrap();
     f.snapshot();
+    git(&f.repo, &["init", "-q", "-b", "main"]);
     git(&f.repo, &["add", "-A"]);
     git(&f.repo, &["commit", "-q", "-m", "state"]);
     let ledger = f.repo.join(STATE_DIR).join(LEDGER_DIR);
@@ -727,8 +736,9 @@ fn test_release_capacity() {
             license: "MIT".into(),
             dependencies: Default::default(),
             archive: rack_schema::Archive { url: "https://registry.rattlerack.test/releases/a/release/1.0.0/a.tar.gz".into(), sha256: rack_project::sha256(i.to_string().as_bytes()), size_bytes: 1 },
+            source_repo: "https://github.com/alice/bulk".into(),
             source_commit: "a".repeat(40),
-            source_path: "registry/submissions/bulk/source".into(),
+            source_path: ".".into(),
             reviewed: true,
             supported_sdks: vec!["0.1.0".into()],
             proof_report_sha256_by_sdk: [("0.1.0".to_string(), rack_project::sha256(b"r"))].into(),
@@ -744,7 +754,6 @@ fn test_release_capacity() {
             pull_request: "https://github.com/o/r/pull/1".into(),
             maintainer: "m".into(),
             reviewer: Some("r".into()),
-            approval: None,
         };
         l.apply(&rack_schema::Change::Publish { release: r, review })
     };
@@ -754,22 +763,6 @@ fn test_release_capacity() {
     let err = publish(&l, MAX_RELEASES).unwrap_err();
     assert_eq!(refusal_of(&err), Some(Refusal::Capacity), "release 501: {err}");
     want_rule(Err::<(), _>(err), RULE_CAPACITY);
-}
-
-fn read_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
-    let mut out = std::collections::BTreeMap::new();
-    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else {
-                out.insert(p.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap());
-            }
-        }
-    }
-    walk(root, root, &mut out);
-    out
 }
 
 // A temporary folder is private to the user whatever the umask: rack refuses to keep state in one

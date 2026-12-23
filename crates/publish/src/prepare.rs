@@ -1,14 +1,13 @@
-//! An author's candidate submission (rack can prepare; sections 8.2 and 8.4, F13).
+//! What an author submits (rack can prepare; sections 8.2 and 8.4, F13).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{SdkManifest, Submission};
+use rack_schema::{EntryVersion, SdkManifest, Status};
 
-use crate::archive::{archive_name, file_hashes, pack};
+use crate::archive::{archive_name, pack};
 use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, check_can, in_can, miscased, policy_error};
-use crate::review::{SOURCE_DIR, SUBMISSION_FILE};
 use crate::snapshot::prepare_out;
 use crate::state::create_file;
 use crate::tree::{Compared, Git, Tree, read_dir};
@@ -109,48 +108,67 @@ pub fn require_committed(c: &Compared) -> Result<()> {
 /// The most files one refusal names.
 const MAX_NAMED: usize = 10;
 
+/// Where a can's source is: what the index needs of it beside the can's version and digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// `https://github.com/OWNER/REPO`.
+    pub repository: String,
+    /// The can's folder in it, or `.` for its root.
+    pub folder: String,
+    pub commit: String,
+    /// Whether a branch or tag that this clone knows the repository to have holds the commit.
+    pub pushed: bool,
+}
+
+/// Where the can of the project at `dir` is, when that is a commit of a GitHub repository.
+pub fn source_of(dir: &Path, c: &Compared) -> Result<Option<Source>> {
+    let Compared::Commit { commit, .. } = c else { return Ok(None) };
+    let git = Git::new(dir);
+    let Some(repository) = git.origin() else { return Ok(None) };
+    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])? }))
+}
+
+/// The version's table for the can's entry in the index, in a prepared can's folder.
+pub const VERSION_FILE: &str = "version.toml";
+
 /// What rack can prepare made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
     pub archive_path: PathBuf,
-    pub manifest_path: PathBuf,
     pub sha256: String,
+    /// The version's table for the can's entry in the index, and its file; none when the project
+    /// is not in a GitHub repository.
+    pub version: Option<(PathBuf, String)>,
 }
 
-/// Makes a library's candidate submission (sections 8.2 and 8.4, F13) from its can tree,
-/// checked with the SDK it selects, whose lock has the digest `lock_sha256`: the canonical
-/// archive, submission.json, and source/, the exact files packed, which the author submits with
-/// submission.json. `out` must not exist or be empty.
-pub fn prepare(t: &Tree, sdk: &SdkManifest, lock_sha256: &str, out: &Path) -> Result<Prepared> {
+/// Makes what a library's author submits (sections 8.2 and 8.4, F13) from its can tree, checked
+/// with the SDK it selects: the canonical archive, to look into and compare, and the version's
+/// table for the index, which names the source and the archive's digest. `out` must not exist or
+/// be empty.
+pub fn prepare(t: &Tree, sdk: &SdkManifest, source: Option<&Source>, out: &Path) -> Result<Prepared> {
     let can = check_can(t, sdk)?;
     let m = &can.manifest;
     let archive = pack(&m.name, &m.version, t)?;
-    let sub = Submission {
-        name: m.name.clone(),
-        version: m.version.clone(),
-        archive_sha256: rack_project::sha256(&archive),
-        size_bytes: archive.len() as i64,
-        sdk_id: sdk.id.clone(),
-        manifest_sha256: rack_project::manifest_sha256(m)?,
-        lock_sha256: lock_sha256.to_string(),
-        author_metadata: can.metadata.clone(),
-        source_file_hashes: file_hashes(t),
-    };
-    let data = rack_schema::canonical(&sub.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode submission.json"))?;
-    Submission::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, "submission.json would be invalid"))?;
+    let sha256 = rack_project::sha256(&archive);
     prepare_out(out)?;
-    let res = Prepared {
-        archive_path: out.join(archive_name(&m.name, &m.version, &sub.archive_sha256)),
-        manifest_path: out.join(SUBMISSION_FILE),
-        sha256: sub.archive_sha256.clone(),
+    let archive_path = out.join(archive_name(&m.name, &m.version, &sha256));
+    create_file(&archive_path, &archive, 0o644)?;
+    let version = match source {
+        None => None,
+        Some(s) => {
+            let v = EntryVersion {
+                version: m.version.clone(),
+                repository: s.repository.clone(),
+                folder: s.folder.clone(),
+                commit: s.commit.clone(),
+                sha256: sha256.clone(),
+                state: Status::Active,
+                reason: None,
+            };
+            let (path, text) = (out.join(VERSION_FILE), v.text());
+            create_file(&path, text.as_bytes(), 0o644)?;
+            Some((path, text))
+        }
     };
-    for f in &t.files {
-        let target = out.join(SOURCE_DIR).join(&f.path);
-        let parent = target.parent().unwrap_or(out);
-        fs::create_dir_all(parent).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", parent.display())))?;
-        create_file(&target, &f.data, 0o644)?;
-    }
-    create_file(&res.archive_path, &archive, 0o644)?;
-    create_file(&res.manifest_path, &data, 0o644)?;
-    Ok(res)
+    Ok(Prepared { archive_path, sha256, version })
 }

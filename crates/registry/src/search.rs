@@ -121,6 +121,7 @@ pub struct InfoResult {
     pub supported_sdks: Vec<String>,
     pub proof_reports: Vec<ProofReport>,
     pub archive: InfoArchive,
+    pub source_repo: String,
     pub source_commit: String,
     pub source_path: String,
     /// Whether someone other than its author and the maintainer reviewed it.
@@ -186,6 +187,7 @@ pub fn info(p: &Payload, name: &str, version: Option<&str>) -> Result<InfoResult
             })
             .collect(),
         archive: InfoArchive { url: chosen.archive.url.clone(), sha256: chosen.archive.sha256.clone(), size_bytes: chosen.archive.size_bytes },
+        source_repo: chosen.source_repo.clone(),
         source_commit: chosen.source_commit.clone(),
         source_path: chosen.source_path.clone(),
         reviewed: chosen.reviewed,

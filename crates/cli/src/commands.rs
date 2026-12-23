@@ -84,10 +84,11 @@ const ALL: Flag = switch("all", "every member of the workspace, each after those
 const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
 const NAME: Flag = flag("name", "NAME", true, "the can");
 const VERSION: Flag = flag("version", "V", true, "its version");
+const INDEX: Flag = flag("index", "INDEX", true, "a checkout of the index of cans");
+const SOURCE: Flag = flag("source", "CLONE", true, "a clone of the repository that the index names for the version");
 const REASON: Flag = flag("reason", "TEXT", true, "why, for the ledger");
 const SDK: Flag = flag("id", "ID", true, "the SDK");
 
-const STATUS_OF_A_CAN: &[Flag] = &[REPO, NAME, VERSION, REASON];
 const STATUS_OF_AN_SDK: &[Flag] = &[REPO, SDK, REASON];
 const AN_EVENT: &str = "{event, change, path}";
 const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever removed or replaced.";
@@ -291,20 +292,21 @@ needs no lock and builds nothing.",
         name: "can prepare",
         flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty")],
         steps: &["inputs", "files", "resolve", "build", "tests", "pack"],
-        what: "check, build and test this library and write its candidate submission",
+        what: "check, build and test this library and write its archive and its table for the index",
         more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
 so that each machine packs the same. The can is checked against the publication policy,
 built with every proof checked and tested; then DIR gets:
 
   NAME-VERSION-SHA256.tar.gz   the canonical source archive
-  submission.json              what the maintainer checks the archive against
-  source/                      the exact files packed
+  version.toml                 the version's table for the index of cans, when the
+                               project is in a repository on GitHub
 
-Submit source/ and submission.json through the registry's pull request; the archive is
-not committed. Nothing is uploaded. A member of a workspace is prepared as if it were
+Add that table to the can's entry in the index by a pull request, once the commit is
+pushed. The archive is not submitted: the registry makes it again from the repository at
+that commit. Nothing is uploaded. A member of a workspace is prepared as if it were
 alone: other members that it uses must be published, and are taken from the registry.
 The lock made for that is written to DIR too, as rack.lock.",
-        result: "{archivePath, manifestPath, sha256}",
+        result: "{archivePath, versionPath, sha256}",
         ..PLAIN
     },
     Command {
@@ -388,7 +390,6 @@ need rack fetch again.",
             flag("registry-id", "UUID", true, "the registry's id"),
             flag("origin", "URL", true, "where its catalog is served"),
             flag("release-registry", "URL", true, "where its archives are published"),
-            flag("source-repo", "URL", true, "the repository of the reviewed sources"),
             flag("public-key", "KEY", true, "its Ed25519 public key, as base64"),
             flag("review", "required|optional", true, "whether each release needs a second person's review"),
         ],
@@ -399,27 +400,62 @@ root says so.",
         ..PLAIN
     },
     Command {
+        name: "registry plan",
+        flags: &[REPO, INDEX],
+        what: "show what the registry lacks of what the index says",
+        more: "Versions to publish, yank, restore or revoke, and owners to change.",
+        result: "{steps: [{step, name, version, owner, state, repository, folder, commit, sha256}]}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry change",
+        flags: &[
+            REPO,
+            flag("before", "INDEX", true, "the index before the pull request"),
+            flag("index", "INDEX", true, "the index as the pull request makes it"),
+            flag("agreed", "IDS", true, "the GitHub ids of who opened it or approved it as it stands"),
+            flag("maintainers", "IDS", true, "the GitHub ids of the maintainers"),
+            flag("entry", "RUN", true, "how the check of this very entry stands: none, going, passed or failed"),
+            flag("build", "RUN", true, "how the build of this very entry stands, the same way"),
+        ],
+        what: "check a pull request on the index, and say what is next for it",
+        more: "IDS are separated by commas. What is next is check-entry, wait, await-approval, build,
+ready or refused.",
+        result: "{name, versions, approved, next}",
+        ..PLAIN
+    },
+    Command {
         name: "registry validate",
-        flags: &[REPO, flag("submission", "DIR", true, "the committed submission")],
-        what: "review a submission against the publication policy and ledger",
+        flags: &[REPO, INDEX, NAME, VERSION, SOURCE],
+        what: "review a version against the publication policy and ledger",
+        more: "Runs nothing of the can's.",
         result: "{name, version, change, sdk, sourceCommit, archiveSha256}",
         ..PLAIN
     },
     Command {
         name: "registry build",
-        flags: &[REPO, flag("submission", "DIR", true, "the committed submission"), flag("sdk", "ID", true, "the installed SDK to check it with"), flag("out", "DIR", true, "where the build output goes")],
+        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("sdk", "ID", true, "the installed SDK to check it with"), flag("out", "DIR", true, "where the build output goes")],
         steps: &["build", "tests"],
-        what: "review a submission again, build it with every proof checked and test it",
+        what: "review a version again, build it with every proof checked and test it",
         more: "Writes its archive, proof report, release record and build evidence to DIR for upload.",
         result: "{name, version, sdk, change, archiveSha256, proofReportSha256, out}",
         ..PLAIN
     },
     Command {
         name: "registry publish",
-        flags: &[REPO, flag("build", "DIR", true, "the build output")],
-        what: "catalogue a checked build",
-        more: "Fetches its uploaded archive and proof report first, and compares them byte for byte.",
+        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the build output"), flag("review", "FILE", true, "the record of its review")],
+        what: "catalogue a checked build with the record of its review",
+        more: "Fetches its uploaded archive and proof report first, and compares them byte for byte. The
+index's entry must be the one the build was made from.",
         result: AN_EVENT,
+        ..PLAIN
+    },
+    Command {
+        name: "registry update",
+        flags: &[REPO, INDEX],
+        what: "record the yanks, revocations and owners that the index asks for",
+        more: LEDGER,
+        result: "{events: [{event, change, path}]}",
         ..PLAIN
     },
     Command {
@@ -449,20 +485,9 @@ root says so.",
         result: "{path, sha256}",
         ..PLAIN
     },
-    Command { name: "registry yank", flags: STATUS_OF_A_CAN, what: "stop new resolution of a release", more: LEDGER, result: AN_EVENT, ..PLAIN },
-    Command { name: "registry unyank", flags: STATUS_OF_A_CAN, what: "restore a yanked release", more: LEDGER, result: AN_EVENT, ..PLAIN },
-    Command { name: "registry revoke", flags: STATUS_OF_A_CAN, what: "block every use of a release, for good", more: LEDGER, result: AN_EVENT, ..PLAIN },
     Command { name: "registry yank-sdk", flags: STATUS_OF_AN_SDK, what: "stop new use of an SDK", more: LEDGER, result: AN_EVENT, ..PLAIN },
     Command { name: "registry unyank-sdk", flags: STATUS_OF_AN_SDK, what: "restore a yanked SDK", more: LEDGER, result: AN_EVENT, ..PLAIN },
     Command { name: "registry revoke-sdk", flags: STATUS_OF_AN_SDK, what: "block every use of an SDK, for good", more: LEDGER, result: AN_EVENT, ..PLAIN },
-    Command {
-        name: "registry owner",
-        flags: &[REPO, NAME, flag("owner", "LOGIN", true, "its new owner"), REASON],
-        what: "give a can another owner, after the transfer's own review",
-        more: LEDGER,
-        result: AN_EVENT,
-        ..PLAIN
-    },
 ];
 
 /// The commands with a second word, by their first.

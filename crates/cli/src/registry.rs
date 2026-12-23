@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rack_failure::{Code, Error, Result};
-use rack_publish::State;
+use rack_publish::{Index, Listed, State, Step};
 use rack_schema::names::SdkNames;
-use rack_schema::{LedgerEvent, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::{LedgerEvent, Review, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
 use rack_sdk::{Installed, Manager};
 
 use crate::json::J;
@@ -55,6 +55,57 @@ pub(crate) fn registry_command(s: &Session, sub: &str) -> Result<Answer> {
     run_registry(s, sub, &opts)
 }
 
+/// GitHub ids, as `--agreed` and `--maintainers` give them.
+fn ids(flag: &str, given: &str) -> Result<Vec<u64>> {
+    let id = |s: &str| s.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(|| Error::new(Code::InvalidArgument, format!("--{flag} must be GitHub ids separated by commas, not {}", rack_publish::go_quote(given))));
+    given.split(',').map(id).collect()
+}
+
+/// How a run about an entry stands, as `--entry` and `--build` give it.
+fn run_of(flag: &str, given: &str) -> Result<rack_publish::Run> {
+    rack_publish::Run::of(given).ok_or_else(|| Error::new(Code::InvalidArgument, format!("--{flag} must be none, going, passed or failed, not {}", rack_publish::go_quote(given))))
+}
+
+fn index_at(dir: &str) -> Result<Index> {
+    Index::read(Path::new(dir))
+}
+
+/// What following the index would do, one object for each step.
+fn plan(s: &State, index: &Index) -> Result<Answer> {
+    let (mut steps, mut lines) = (Vec::new(), Vec::new());
+    for step in s.ledger.plan(index)? {
+        steps.push(match &step {
+            Step::SetOwner { name, owner } => {
+                lines.push(format!("give {name} the owner {owner}"));
+                J::obj([("step", J::str("owner")), ("name", J::str(name)), ("owner", J::str(owner))])
+            }
+            Step::SetState { name, version, state } => {
+                lines.push(format!("make {name}@{version} {state}"));
+                J::obj([("step", J::str("state")), ("name", J::str(name)), ("version", J::str(version)), ("state", J::str(state.as_str()))])
+            }
+            Step::Publish { release, owner } => {
+                let (name, version) = (&release.name, &release.version);
+                let v = index.version(name, version)?.1;
+                lines.push(format!("publish {name}@{version} from {} at {}", v.repository, v.commit));
+                J::obj([
+                    ("step", J::str("publish")),
+                    ("name", J::str(name)),
+                    ("version", J::str(version)),
+                    ("owner", J::str(owner)),
+                    ("repository", J::str(&v.repository)),
+                    ("folder", J::str(&v.folder)),
+                    ("commit", J::str(&v.commit)),
+                    ("sha256", J::str(&v.sha256)),
+                ])
+            }
+        });
+    }
+    if lines.is_empty() {
+        lines.push("nothing to do: the registry has what the index says".to_string());
+    }
+    Ok(Answer::shows(J::sorted(vec![("steps".into(), J::Arr(steps))]), lines.join("\n") + "\n"))
+}
+
 /// The result of a command that adds a ledger event.
 fn event_of(e: &LedgerEvent) -> Answer {
     let path = format!("{}/{}/{:06}.json", rack_publish::STATE_DIR, rack_publish::LEDGER_DIR, e.index);
@@ -65,8 +116,8 @@ fn event_of(e: &LedgerEvent) -> Answer {
 
 fn status_for(sub: &str) -> Status {
     match sub {
-        "yank" => Status::Yanked,
-        "revoke" => Status::Revoked,
+        "yank-sdk" => Status::Yanked,
+        "revoke-sdk" => Status::Revoked,
         _ => Status::Active,
     }
 }
@@ -85,7 +136,7 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
                 .ok_or_else(|| Error::new(Code::InvalidArgument, "--public-key must be the standard base64 of a 32-byte Ed25519 public key"))?;
             let review = ReviewPolicy::of(&opt("review"))
                 .ok_or_else(|| Error::new(Code::InvalidArgument, format!("--review must be required or optional, not {}", rack_publish::go_quote(&opt("review")))))?;
-            let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_registry: opt("release-registry"), review, source_repo: opt("source-repo") };
+            let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_registry: opt("release-registry"), review };
             let repo = PathBuf::from(opt("repo"));
             rack_publish::check_review_policy(&c, || Ok(session.manager()?.root.clone()))?;
             rack_publish::init_state(&repo, &c)?;
@@ -99,9 +150,33 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
     rack_publish::check_review_policy(&s.config, || Ok(session.manager()?.root.clone()))?;
     let reason = opt("reason");
     let event = match sub {
-        "yank" | "unyank" | "revoke" => rack_publish::set_release(&mut s, &opt("name"), &opt("version"), status_for(sub), &reason, now)?,
-        "yank-sdk" | "unyank-sdk" | "revoke-sdk" => rack_publish::set_sdk(&mut s, &opt("id"), status_for(sub.trim_end_matches("-sdk")), &reason, now)?,
-        "owner" => rack_publish::set_owner(&mut s, &opt("name"), &opt("owner"), &reason, now)?,
+        "yank-sdk" | "unyank-sdk" | "revoke-sdk" => rack_publish::set_sdk(&mut s, &opt("id"), status_for(sub), &reason, now)?,
+        "plan" => return plan(&s, &index_at(&opt("index"))?),
+        "update" => {
+            let events = rack_publish::follow(&mut s, &index_at(&opt("index"))?, now)?;
+            let paths: Vec<String> = events.iter().map(|e| format!("{}/{}/{:06}.json", rack_publish::STATE_DIR, rack_publish::LEDGER_DIR, e.index)).collect();
+            let each = events.iter().zip(&paths).map(|(e, path)| J::obj([("event", J::Int(e.index)), ("change", J::str(e.change.kind())), ("path", J::str(path))])).collect();
+            let res = J::sorted(vec![("events".into(), J::Arr(each))]);
+            return Ok(match events.len() {
+                0 => Answer::did(res, "recorded nothing: the registry has every yank, revocation and owner of the index"),
+                n => Answer::did(res, format!("recorded {n} ledger event{}", if n == 1 { "" } else { "s" })).made(paths).more("review and commit them"),
+            });
+        }
+        "change" => {
+            let (agreed, maintainers) = (ids("agreed", &opt("agreed"))?, ids("maintainers", &opt("maintainers"))?);
+            let (entry, build) = (run_of("entry", &opt("entry"))?, run_of("build", &opt("build"))?);
+            let c = rack_publish::check_change(&s.ledger, &index_at(&opt("before"))?, &index_at(&opt("index"))?, &agreed, &maintainers)?;
+            let next = rack_publish::next(rack_publish::Progress { entry, approved: c.approved, publishes: !c.versions.is_empty(), build });
+            let res = J::sorted(vec![
+                ("name".into(), J::str(&c.name)),
+                ("approved".into(), J::Bool(c.approved)),
+                ("next".into(), J::str(next.as_str())),
+                ("versions".into(), J::Arr(c.versions.iter().map(J::str).collect())),
+            ]);
+            let a = Answer::did(res, format!("the change to {} is allowed", c.name));
+            let a = if c.versions.is_empty() { a } else { a.more(format!("to publish: {}", c.versions.join(", "))) };
+            return Ok(a.more(format!("next: {}", next.as_str())));
+        }
         "snapshot" => {
             let seq = opt("sequence").parse::<i64>().ok().filter(|n| *n >= 1).ok_or_else(|| {
                 Error::new(Code::InvalidArgument, format!("--sequence must be a positive integer, not {}", rack_publish::go_quote(&opt("sequence"))))
@@ -139,25 +214,27 @@ enum Done {
 fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSource, opts: &BTreeMap<String, String>, now: Time) -> Result<Done> {
     let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
     let get = |id: &str| sdks.get(id);
+    let (name, version, source) = (opt("name"), opt("version"), PathBuf::from(opt("source")));
+    let listed = |index| Listed { index, name: &name, version: &version, clone: &source };
     let uploads = rack_publish::Uploads { policy: m.archive_policy.clone(), scratch: std::env::temp_dir(), cancel: ctx.cancel };
     match sub {
         "validate" => {
-            let rel = rack_publish::submission_rel(Path::new(&opt("repo")), Path::new(&opt("submission")))?;
-            let c = rack_publish::review(s, &rel, "", &get, now)?;
+            let index = index_at(&opt("index"))?;
+            let c = rack_publish::review(s, listed(&index), "", &get, now)?;
             let res = J::sorted(vec![
                 ("name".into(), J::str(&c.record.name)),
                 ("version".into(), J::str(&c.record.version)),
                 ("change".into(), J::str(c.kind())),
                 ("sdk".into(), J::str(&c.sdk.id)),
-                ("sourceCommit".into(), J::str(&c.commit)),
+                ("sourceCommit".into(), J::str(&c.record.source_commit)),
                 ("archiveSha256".into(), J::str(&c.record.archive.sha256)),
             ]);
-            let did = format!("{}@{} passes review at commit {}", c.record.name, c.record.version, c.commit);
+            let did = format!("{}@{} passes review at commit {}", c.record.name, c.record.version, c.record.source_commit);
             Ok(Done::Answer(Box::new(Answer::did(res, did).more(format!("archive sha256 {}", c.record.archive.sha256)).more("build it with `rack registry build`"))))
         }
         "build" => {
-            let rel = rack_publish::submission_rel(Path::new(&opt("repo")), Path::new(&opt("submission")))?;
-            let c = rack_publish::review(s, &rel, &opt("sdk"), &get, now)?;
+            let index = index_at(&opt("index"))?;
+            let c = rack_publish::review(s, listed(&index), &opt("sdk"), &get, now)?;
             sdks.get(&c.sdk.id)?;
             let held = sdks.held.lock().expect("the held SDKs");
             let inst = held.iter().find(|h| h.id == c.sdk.id).expect("the SDK just held");
@@ -179,7 +256,12 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
             let next = format!("publish its archive and proof report as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, opt("out"));
             Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![opt("out")]).more(next))))
         }
-        "publish" => Ok(Done::Event(Box::new(rack_publish::publish(s, Path::new(&opt("build")), &get, &uploads, now)?))),
+        "publish" => {
+            let data = std::fs::read(opt("review")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("review"))))?;
+            let reviewed = Review::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid review", opt("review"))))?;
+            let index = index_at(&opt("index"))?;
+            Ok(Done::Event(Box::new(rack_publish::publish(s, &index, &source, Path::new(&opt("build")), &reviewed, &get, &uploads, now)?)))
+        }
         _ => {
             let data = std::fs::read(opt("record")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("record"))))?;
             let record = SdkRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid SDK record", opt("record"))))?;

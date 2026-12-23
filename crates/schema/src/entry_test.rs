@@ -1,0 +1,92 @@
+use crate::*;
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn entry() -> String {
+    let sha = "ab".repeat(32);
+    format!(
+        r#"schema = 1
+owner = "alice"
+owner-id = 583231
+
+[[version]]
+version = "1.0.0"
+repository = "https://github.com/alice/hexbite"
+folder = "."
+commit = "{COMMIT}"
+sha256 = "{sha}"
+yanked = "a bug in decode"
+
+[[version]]
+version = "1.0.1"
+repository = "https://github.com/alice/tools"
+folder = "cans/hexbite"
+commit = "{COMMIT}"
+sha256 = "{sha}"
+"#
+    )
+}
+
+fn parse(text: &str) -> Result<Entry, Error> {
+    Entry::parse("hexbite", text.as_bytes())
+}
+
+#[test]
+fn reads_an_entry() {
+    let e = parse(&entry()).unwrap();
+    assert_eq!((e.name.as_str(), e.owner.as_str(), e.owner_id, e.versions.len()), ("hexbite", "alice", 583231, 2));
+    let v = e.version("1.0.0").unwrap();
+    assert_eq!((v.folder.as_str(), v.state, v.reason.as_deref()), (".", Status::Yanked, Some("a bug in decode")));
+    let v = e.version("1.0.1").unwrap();
+    assert_eq!((v.repository.as_str(), v.folder.as_str(), v.commit.as_str()), ("https://github.com/alice/tools", "cans/hexbite", COMMIT));
+    assert_eq!((v.state, &v.reason), (Status::Active, &None));
+    assert!(e.version("9.9.9").is_none());
+}
+
+// The table an author is given to paste reads back as itself, whatever the reason holds.
+#[test]
+fn a_versions_text_reads_back() {
+    let mut e = parse(&entry()).unwrap();
+    e.versions[0].reason = Some("it said \"no\" \\ to é".into());
+    e.versions[1].state = Status::Revoked;
+    e.versions[1].reason = Some("stolen key".into());
+    let text = format!("schema = 1\nowner = \"alice\"\nowner-id = 583231\n\n{}\n{}", e.versions[0].text(), e.versions[1].text());
+    assert_eq!(parse(&text).unwrap(), e, "{text}");
+}
+
+// Every refusal names the field and the line it is on.
+#[test]
+fn refuses_by_field_and_line() {
+    let cases = [
+        ("schema = 1", "schema = 2", "line 1: schema: must be 1, not 2"),
+        ("schema = 1\n", "", "schema: is required"),
+        ("owner = \"alice\"", "owner = \"-alice\"", "line 2: owner:"),
+        ("owner-id = 583231", "owner-id = 0", "line 3: owner-id: must be a GitHub account's id, not 0"),
+        ("owner-id = 583231", "owner-id = \"583231\"", "line 3: owner-id: must be an integer"),
+        ("owner-id = 583231\n", "owner-id = 583231\nmaintainers = []\n", "line 4: maintainers: is not a known field"),
+        ("version = \"1.0.0\"", "version = \"1.0\"", "line 6: version[0].version:"),
+        ("https://github.com/alice/hexbite", "https://gitlab.com/alice/hexbite", "line 7: version[0].repository:"),
+        ("https://github.com/alice/hexbite", "http://github.com/alice/hexbite", "line 7: version[0].repository:"),
+        ("folder = \".\"", "folder = \"../x\"", "line 8: version[0].folder:"),
+        ("folder = \".\"", "folder = \"/x\"", "line 8: version[0].folder:"),
+        (COMMIT, "main", "line 9: version[0].commit:"),
+        (COMMIT, "0123456", "line 9: version[0].commit:"),
+        ("yanked = \"a bug in decode\"", "yanked = \"\"", "line 11: version[0].yanked:"),
+        ("yanked = \"a bug in decode\"", "yanked = true", "line 11: version[0].yanked: must be a string"),
+        ("yanked = \"a bug in decode\"", "yanked = \"x\"\nrevoked = \"y\"", "line 11: version[0].yanked: is given with revoked"),
+        ("folder = \"cans/hexbite\"\n", "", "version[1].folder: is required"),
+        ("folder = \"cans/hexbite\"\n", "folder = \"cans/hexbite\"\nbranch = \"main\"\n", "line 17: version[1].branch: is not a known field"),
+    ];
+    for (old, new, want) in cases {
+        let text = entry();
+        assert!(text.contains(old), "the entry has no {old:?}");
+        let e = parse(&text.replacen(old, new, 1)).expect_err(new).to_string();
+        assert!(e.contains(want), "{new:?}: {e:?} lacks {want:?}");
+    }
+    let top = &entry()[..entry().find("[[version]]").unwrap()];
+    assert!(parse(top).unwrap_err().to_string().contains("version: is required"));
+    assert!(parse(&format!("{top}version = \"1.0.0\"\n")).unwrap_err().to_string().contains("[[version]]"));
+    assert!(parse(&format!("{}owner = \"bob\"\n", top)).is_err(), "a field given twice");
+    assert!(Entry::parse("Hex", entry().as_bytes()).is_err(), "a name that is no can's");
+    assert!(matches!(parse(&format!("{}#{}", entry(), "x".repeat(MAX_ENTRY_BYTES))), Err(Error::TooLarge { .. })));
+}

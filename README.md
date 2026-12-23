@@ -49,7 +49,7 @@ before it publishes one, and rack checks them again when you build with it.
 | `crates/bazel` | The confined bubblewrap sandbox in a delegated cgroup, its init and probe, and Bazel's build, test and module graph run in it |
 | `crates/sdk` | The SDK store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
-| `crates/publish` | A can's canonical archive and submission, the publication policy, the registry's ledger and catalog state, review, the checked build, publication and signed catalog snapshots |
+| `crates/publish` | A can's canonical archive, the index of cans, the publication policy, the registry's ledger and catalog state, review, the checked build, publication and signed catalog snapshots |
 | `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/cli` | The `rack` command: every command, its help, flags, questions and `--json` records, and its exit statuses |
@@ -57,7 +57,7 @@ before it publishes one, and rack checks them again when you build with it.
 | `templates/` | The project templates rack init copies |
 | `docs/` | The documentation |
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
-| `registry/` | The seed cans and their submissions |
+| `registry/` | The seed cans |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/journeys` | rack played on a terminal the tests read, on a scripted registry and sandbox |

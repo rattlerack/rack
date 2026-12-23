@@ -22,9 +22,13 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/Terminal.lean` | How a command speaks and to whom, of section 8.1: `canAsk`, whether a person is there to answer; `form`, whether its progress is a live view, lines, records or nothing, or which flags cannot be followed; `settle`, what is done about a value the command line leaves out; `worthTelling`, when a step's progress is told again; `colour`, whether a stream is coloured; `interrupt`, what Ctrl-C does; and `outcome`, whether the command then succeeded, failed or was cancelled. |
 | `RackFormal/TerminalLaws.lean` | Their laws, proved and registered as lungo claims: only a person at a terminal is asked, never with `--json` or `--no-input`, in CI or in the background; a live view is drawn only where one can be; `--json` gives records or the answer, and nothing else does; only the one way there is, where it may be, is taken unasked; a step is told of no more often than it may be, unless `-v` asks for each thing it works on, and never goes silent for longer; what a program reads is never coloured; the first interrupt cancels and every later one ends rack at once; and only interrupted, unfinished work is reported cancelled. |
 
+| `RackFormal/Index.lean` | The index of cans of sections 8.4 and 8.5: `plan`, what a run does so that the registry has what the index says; `permit`, whether a pull request may change a can's entry; and `next`, what is done next about one. |
+| `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source and stays revoked once it is, only what is new is published and as its owner's, and nobody changes another's entry except a maintainer who withdraws a version; a can is built only once its entry passed and a maintainer approved it as it stands, and is ready to merge only once built. |
+
+
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, `crates/publish`'s
-`step` the ledger's `apply`, `crates/sdk` the store's steps, `crates/project`
+`step` the ledger's `apply` and its `plan`, `permit` and `next` the index's, `crates/sdk` the store's steps, `crates/project`
 `decideFresh`, `decideGenerated`, the check's `decide` and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
 `decideUpdate`, and `crates/terminal` the decisions about showing a command. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
@@ -35,6 +39,7 @@ project and has lungo generate a Rust package from it, refusing a decision that 
 proved claim covers. The tests run `crates/trust` and the model on every T02 case
 and on 20,000 generated cases, `crates/publish` and the model on every refusal, at
 the 500-release capacity and on 2,000 random sequences of 40 ledger events,
+`crates/publish` and the model on 20,000 random pairs of an index and a registry and every combination of a pull request's facts,
 `crates/sdk` and the model on 2,000 random sequences of installs, removals and
 default changes from random stores, `crates/project` and the model on every
 combination of a lock's facts with two members', of the generated files' states and of the facts of a check's parts,

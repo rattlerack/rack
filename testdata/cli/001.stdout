@@ -25,7 +25,8 @@ Its cans:
 
 Publish a library:
   can list     show the files this library's can holds, and what it leaves out
-  can prepare  check, build and test this library and write its candidate submission
+  can prepare  check, build and test this library and write its archive and its table
+               for the index
 
 SDKs:
   sdk list     list installed SDKs and, online, the catalog's

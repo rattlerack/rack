@@ -1,6 +1,6 @@
-//! rack's publication against the recorded one (testdata/publish): the seed cans' submissions,
-//! published at the recorded times and signed with the recorded key, give the recorded ledger,
-//! snapshots, signatures and release records, byte for byte.
+//! rack's publication against the recorded one (testdata/publish): the seed cans, listed in an
+//! index and published at the recorded times and signed with the recorded key, give the recorded
+//! ledger, snapshots, signatures and release records, byte for byte.
 
 use std::path::Path;
 
@@ -46,9 +46,9 @@ fn ledger_is_the_recorded_one(dir: &Path, events: usize) {
     }
 }
 
-// The seed cans' submissions, published, give the recorded ledger; the two snapshots of it and
+// The seed cans, published, give the recorded ledger; the two snapshots of it and
 // their signatures, the second after a yank and chained to the first, are the recorded ones; and
-// each release.json a checked build wrote is the record the catalog lists.
+// each release.json a checked build wrote is the record the catalog lists, but for its review and time.
 #[test]
 fn publishes_the_seeds_as_recorded() {
     let home = Home::new("publish");
@@ -58,8 +58,11 @@ fn publishes_the_seeds_as_recorded() {
     let recorded_catalog = Payload::parse(&std::fs::read(fixture().join("snapshot-1").join(PAYLOAD_FILE)).unwrap()).unwrap();
     assert_eq!(recorded_catalog.cans.len(), SEEDS.len());
     for record in &recorded_catalog.cans {
-        let listed = rack_schema::canonical(&record.value()).unwrap();
-        assert!(releases[&record.name] == listed, "{}'s release.json is not the record the recorded catalog lists", record.name);
+        // Who reviewed a release and when it is published are settled after its build.
+        let mut built = rack_schema::CanRecord::parse(&releases[&record.name]).unwrap();
+        assert!(!built.reviewed && record.reviewed, "{}", record.name);
+        (built.reviewed, built.published_at) = (true, record.published_at);
+        assert!(built == *record, "{}'s release.json is not the record the recorded catalog lists", record.name);
     }
     // A can's name need not say what it does, so a search for the plain word finds it by its description.
     for (word, want) in [("hexadecimal", &["hexbite"][..]), ("crc", &["buzztail", "tincan"]), ("packet", &["tincan"])] {

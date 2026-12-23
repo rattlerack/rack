@@ -9,13 +9,12 @@ use std::process::Command;
 use rack_publish::*;
 use rack_registrytest::Origin;
 use rack_schema::names::SdkNames;
-use rack_schema::{Change, LockedCan, ProofReportStep, RegistryConfig, Review, ReviewPolicy, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
+use rack_schema::{Change, EntryVersion, LockedCan, ProofReportStep, ROOT_FOLDER, RegistryConfig, Review, ReviewPolicy, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
 use rack_transport::{Cancel, Cas};
 
-/// The repository's catalog state's id, origin and source repository.
+/// The registry's id and origin.
 pub const REGISTRY_ID: &str = "3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42";
 pub const ORIGIN: &str = "https://registry.rattlerack.test";
-pub const SOURCE_REPO: &str = "https://github.com/rattlerack-test/registry";
 
 /// The signing key's seed: every byte 0x01, a test key no registry trusts.
 pub const SEED: [u8; 32] = [1; 32];
@@ -116,15 +115,15 @@ fn check(req: &CheckRequest) -> rack_failure::Result<CheckResult> {
     })
 }
 
-/// Makes the registry repository `dir`/repo and publishes the seeds' submissions in it: the
-/// SDK's record added, then each seed submitted with its review, reviewed, built, uploaded to
-/// the origin and published. It returns each published release's release.json.
+/// Makes the registry `dir`/repo and publishes the seeds in it: the SDK's record added, then each
+/// seed committed in a repository of its own, listed in the index `dir`/index, reviewed, built,
+/// uploaded to the origin and published. It returns each published release's release.json.
 pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, 0, &["init", "-q", "-b", "main"]);
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
-    init_state(&repo, &RegistryConfig { registry_id: REGISTRY_ID.into(), origin: ORIGIN.into(), public_key: key.verifying_key().to_bytes(), release_registry: rack_registrytest::RELEASES.into(), review: ReviewPolicy::Required, source_repo: SOURCE_REPO.into() }).unwrap();
+    init_state(&repo, &RegistryConfig { registry_id: REGISTRY_ID.into(), origin: ORIGIN.into(), public_key: key.verifying_key().to_bytes(), release_registry: rack_registrytest::RELEASES.into(), review: ReviewPolicy::Required }).unwrap();
     let mut s = State::open(&repo).unwrap();
     s.append(Change::AddSdk(sdk_record()), at(1)).unwrap();
     git(&repo, 1, &["add", "-A"]);
@@ -138,45 +137,50 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let cas = Cas::new(dir.join("cas"));
     let mut releases = BTreeMap::new();
     let mut step = 2;
-    for (name, submitter) in SEEDS {
-        let rel = format!("registry/submissions/{name}/1.0.0");
-        let from = testdata().join("..").join(&rel);
-        let to = repo.join(&rel);
-        copy_tree(&from.join(SOURCE_DIR), &to.join(SOURCE_DIR));
-        std::fs::copy(from.join(SUBMISSION_FILE), to.join(SUBMISSION_FILE)).unwrap();
-        let review = Review {
+    for (name, owner) in SEEDS {
+        let clone = dir.join("cans").join(name);
+        copy_tree(&testdata().join("../registry/seeds").join(name), &clone);
+        git(&clone, step, &["init", "-q", "-b", "main"]);
+        git(&clone, step, &["add", "-A"]);
+        git(&clone, step, &["commit", "-q", "-m", &format!("{name} 1.0.0")]);
+        let repository = format!("https://github.com/{owner}/{name}");
+        git(&clone, step, &["remote", "add", "origin", &repository]);
+        let archive = pack(name, "1.0.0", &read_project(&clone).unwrap()).unwrap();
+        let v = EntryVersion {
+            version: "1.0.0".into(),
+            repository,
+            folder: ROOT_FOLDER.into(),
+            commit: git(&clone, step, &["rev-parse", "HEAD"]),
+            sha256: rack_project::sha256(&archive),
+            state: Status::Active,
+            reason: None,
+        };
+        std::fs::create_dir_all(dir.join("index").join(CANS_DIR)).unwrap();
+        std::fs::write(dir.join("index").join(CANS_DIR).join(format!("{name}.toml")), format!("schema = 1\nowner = \"{owner}\"\nowner-id = 1\n\n{}", v.text())).unwrap();
+        let index = Index::read(&dir.join("index")).unwrap();
+        let reviewed = Review {
             name: name.into(),
             version: "1.0.0".into(),
-            submitter: submitter.into(),
-            pull_request: format!("https://github.com/rattlerack-test/registry/pull/{step}"),
+            submitter: owner.into(),
+            pull_request: format!("https://github.com/rattlerack-test/cans/pull/{step}"),
             maintainer: "maintainer".into(),
             reviewer: Some("reviewer".into()),
-            approval: None,
         };
-        std::fs::write(to.join(REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
-        git(&repo, step, &["add", "-A"]);
-        git(&repo, step, &["commit", "-q", "-m", &format!("Merge the submission of {name} 1.0.0, with its review")]);
 
-        // Reviewed for the build at the clock of its publication, so that its release.json is the
-        // record the ledger catalogues.
-        let c = review_submission(&s, &rel, &sdks, step + 2);
+        let c = review(&s, Listed { index: &index, name, version: "1.0.0", clone: &clone }, "", &sdks, at(step + 1)).unwrap();
         let out = dir.join(format!("build-{name}"));
         let rec = build(&s, &c, &check, &cas, &cancel, &policy, &out, at(step + 1)).unwrap();
         let built = read_built(&out).unwrap();
         origin.put(&rec.archive.url, built.archive.clone());
         origin.put(&rec.proof_report_url_by_sdk[&rec.supported_sdks[0]], built.report.clone());
         let uploads = Uploads { policy: policy.clone(), scratch: dir.to_path_buf(), cancel: &cancel };
-        publish(&mut s, &out, &sdks, &uploads, at(step + 2)).unwrap();
+        publish(&mut s, &index, &clone, &out, &reviewed, &sdks, &uploads, at(step + 2)).unwrap();
         git(&repo, step + 2, &["add", "-A"]);
         git(&repo, step + 2, &["commit", "-q", "-m", &format!("Publish {name} 1.0.0")]);
         releases.insert(name.to_string(), std::fs::read(out.join(RELEASE_FILE)).unwrap());
         step += 3;
     }
     releases
-}
-
-fn review_submission(s: &State, rel: &str, sdks: &dyn Fn(&str) -> rack_failure::Result<(SdkManifest, SdkNames)>, step: i64) -> Candidate {
-    review(s, rel, "", sdks, at(step)).unwrap()
 }
 
 /// Yanks hexbite 1.0.0 in the registry `dir`/repo, after its first snapshot.

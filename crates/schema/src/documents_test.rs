@@ -53,6 +53,7 @@ fn sample_can(name: &str, version: &str) -> CanRecord {
             sha256: DIGEST_A.into(),
             size_bytes: 4096,
         },
+        source_repo: format!("https://github.com/alice/{name}"),
         source_commit: COMMIT_A.into(),
         source_path: format!("cans/{name}"),
         reviewed: true,
@@ -347,15 +348,14 @@ fn review_needs_an_independent_reviewer() {
     }
 }
 
-// A review that nobody else gave says so with a null reviewer and the approval it rests on; one
-// without the other, or an approval beside a reviewer, is refused.
+// A review that nobody else gave says so with a null reviewer, never by leaving it out.
 #[test]
-fn review_without_a_reviewer_gives_its_approval() {
+fn review_without_a_reviewer_says_so() {
     let review = |members: &str| format!(r#"{{"maintainer":"alice","name":"hexbite","pullRequest":"https://github.com/o/r/pull/1","schema":1,"submitter":"alice","version":"1.0.0"{members}}}"#);
-    let r = Review::parse(review(r#","reviewer":null,"approval":"publish these cans""#).as_bytes()).unwrap();
-    assert_eq!((r.reviewer.as_deref(), r.approval.as_deref()), (None, Some("publish these cans")));
+    let r = Review::parse(review(r#","reviewer":null"#).as_bytes()).unwrap();
+    assert_eq!(r.reviewer, None);
     assert_eq!(Review::parse(&canon(&r.value())).unwrap(), r);
-    for bad in ["", r#","reviewer":null"#, r#","reviewer":null,"approval":"""#, r#","reviewer":null,"approval":null"#, r#","reviewer":"carol","approval":"yes""#] {
+    for bad in ["", r#","reviewer":"""#, r#","reviewer":null,"approval":"yes""#] {
         assert!(Review::parse(review(bad).as_bytes()).is_err(), "accepted {bad}");
     }
 }

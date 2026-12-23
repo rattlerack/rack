@@ -1,2 +1,2 @@
 error: unknown command "registry frobnicate"
-hint: registry has init, validate, build, publish, add-sdk, snapshot, sign, yank, unyank, revoke, yank-sdk, unyank-sdk, revoke-sdk, owner
+hint: registry has init, plan, change, validate, build, publish, update, add-sdk, snapshot, sign, yank-sdk, unyank-sdk, revoke-sdk

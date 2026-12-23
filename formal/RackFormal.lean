@@ -14,3 +14,5 @@ import RackFormal.Workspace
 import RackFormal.WorkspaceLaws
 import RackFormal.Terminal
 import RackFormal.TerminalLaws
+import RackFormal.Index
+import RackFormal.IndexLaws

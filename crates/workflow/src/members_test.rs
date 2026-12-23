@@ -157,7 +157,7 @@ fn a_publication_waits_for_the_members_it_uses() {
     let f = Fixture::new();
     let e = f.env();
     let top = workspace(&f.temp("ws"));
-    let out = f.temp("submission");
+    let out = f.temp("prepared");
     let refused = can_prepare(&e, &top.join("crates/b"), &out).unwrap_err();
     assert_eq!((refused.details["rule"].as_str(), refused.details["members"].as_str()), (rack_publish::RULE_UNPUBLISHED, "floor"));
     want_code::<()>("a member not published", Err(refused), Code::Policy, "mid depends on floor 0.1.0, a member of this workspace that is not published: publish it first");

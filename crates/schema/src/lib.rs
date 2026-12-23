@@ -9,6 +9,7 @@ pub mod base64;
 mod canonical;
 mod documents;
 mod encode;
+mod entry;
 mod fields;
 pub mod gourl;
 mod json;
@@ -23,6 +24,7 @@ mod workspace;
 pub use canonical::{canonical, canonical_bytes, format_number};
 pub use documents::*;
 pub use encode::{m, nullable, string_map};
+pub use entry::*;
 pub use fields::{FieldError, MAX_URL_LENGTH, is_uuid, parse_https_url, parse_release_url};
 pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Value, parse};
 pub use ledger::*;
@@ -81,6 +83,8 @@ impl Error {
 mod canonical_test;
 #[cfg(test)]
 mod documents_test;
+#[cfg(test)]
+mod entry_test;
 #[cfg(test)]
 mod manifest_test;
 #[cfg(test)]

@@ -1,2 +1,2 @@
-error: unknown flag "--id"
-hint: usage: rack registry unyank --repo DIR --name NAME --version V --reason TEXT
+error: unknown command "registry yank"
+hint: registry has init, plan, change, validate, build, publish, update, add-sdk, snapshot, sign, yank-sdk, unyank-sdk, revoke-sdk

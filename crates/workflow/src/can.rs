@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rack_bazel::Confine;
 use rack_failure::{Code, Error, Result};
-use rack_publish::{CheckRequest, CheckResult, Prepared as Submission};
+use rack_publish::{CheckRequest, CheckResult, Prepared};
 use rack_project::{Member, Project, Workspace};
 use rack_registry::{Catalogs, Mode};
 use rack_schema::ProofReportStep;
@@ -156,7 +156,7 @@ struct Candidate {
     held: Option<Held>,
 }
 
-/// Makes a library's candidate submission (rack can prepare; sections 8.2 and 8.4, F13) in
+/// Makes what a library's author submits (rack can prepare; sections 8.2 and 8.4, F13) in
 /// `out`, which must not exist or be empty and must lie outside the project. The project's
 /// frozen inputs are checked as for rack build; its can tree must pass the publication
 /// policy; the library is then built with every proof checked and its tests run, from the lock,
@@ -164,9 +164,8 @@ struct Candidate {
 ///
 /// A member of a workspace is prepared as if it were alone, since its can will be: what it takes
 /// from other members must be published, and is built from what the registry has, never from
-/// their folders. It is resolved from the latest catalog, and that lock goes beside the submission,
-/// which records its digest.
-pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Submission> {
+/// their folders. It is resolved from the latest catalog, and that lock goes beside the archive.
+pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
     if !rack_project::locate(dir)?.listed {
         let pr = prepare(e, dir, &Pick::Here, false)?;
         let c = Candidate { st: frozen_staged(e, &pr), lock_bytes: pr.lock_bytes.clone(), held: None };
@@ -216,9 +215,9 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Submission> {
 }
 
 /// Checks the can of `m`, then resolves it with `candidate`, builds and tests it, and packs it.
-/// `keep_lock` writes the lock beside the submission.
+/// `keep_lock` writes the lock beside the archive.
 #[allow(clippy::too_many_arguments)]
-fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, out: &Path, keep_lock: bool, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Submission> {
+fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, out: &Path, keep_lock: bool, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Prepared> {
     let (name, dir) = (&m.manifest.name, if m.folder == "." { p.dir.clone() } else { p.dir.join(&m.folder) });
     if m.manifest.kind != "lib" {
         return Err(only_libraries(name));
@@ -226,7 +225,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     let abs = std::path::absolute(out).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("cannot resolve --out {}", out.display())))?;
     let abs = PathBuf::from(rack_publish::clean_path(&abs.to_string_lossy()));
     if abs.starts_with(&dir) {
-        return Err(Error::new(Code::InvalidArgument, format!("--out {} is inside the project: the submission is written outside it", out.display())));
+        return Err(Error::new(Code::InvalidArgument, format!("--out {} is inside the project: what it makes is written outside it", out.display())));
     }
     let step = e.progress.begin("files");
     let tree = rack_publish::read_project(&dir)?;
@@ -235,6 +234,10 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     rack_publish::require_committed(&compared)?;
     if compared == rack_publish::Compared::NoRepository {
         e.progress.note("the project is in no git repository: its files are packed as they are here");
+    }
+    let source = rack_publish::source_of(&dir, &compared)?;
+    if let Some(s) = source.as_ref().filter(|s| !s.pushed) {
+        e.progress.note(format!("no branch or tag of {} is known here to have commit {}: push it before you submit the can", s.repository, s.commit));
     }
     let left_out = rack_publish::left_out(&dir)?;
     if !left_out.is_empty() {
@@ -276,7 +279,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
         return Err(Error::new(Code::Io, "the project's files changed during its checked build: run rack can prepare again"));
     }
     let step = e.progress.begin("pack");
-    let made = rack_publish::prepare(&tree, &inst.manifest, &rack_project::sha256(&c.lock_bytes), &abs)?;
+    let made = rack_publish::prepare(&tree, &inst.manifest, source.as_ref(), &abs)?;
     if keep_lock {
         rack_project::write_file_atomic(&abs.join(rack_project::LOCK_FILE), &c.lock_bytes, 0o644)?;
     }

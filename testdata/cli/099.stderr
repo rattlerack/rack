@@ -1,2 +1,2 @@
 error: registry init needs --registry-id
-hint: usage: rack registry init --repo DIR --registry-id UUID --origin URL --release-registry URL --source-repo URL --public-key KEY --review required|optional
+hint: usage: rack registry init --repo DIR --registry-id UUID --origin URL --release-registry URL --public-key KEY --review required|optional

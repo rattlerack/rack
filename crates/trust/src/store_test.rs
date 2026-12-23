@@ -66,6 +66,7 @@ fn release(name: &str, version: &str) -> CanRecord {
         license: "MIT".into(),
         dependencies: BTreeMap::new(),
         archive: Archive { url: format!("https://registry.rattlerack.test/releases/hexbite/release/1.0.0/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 100 },
+        source_repo: format!("https://github.com/alice/{name}"),
         source_commit: COMMIT_A.into(),
         source_path: format!("cans/{name}"),
         reviewed: true,

@@ -92,6 +92,7 @@ fn info_json(r: &InfoResult) -> J {
         ("supportedSdks", J::strs(&r.supported_sdks)),
         ("proofReports", J::Arr(r.proof_reports.iter().map(|p| J::obj([("sdk", J::str(&p.sdk)), ("sha256", J::str(&p.sha256)), ("url", J::str(&p.url))])).collect())),
         ("archive", J::obj([("url", J::str(&r.archive.url)), ("sha256", J::str(&r.archive.sha256)), ("sizeBytes", J::Int(r.archive.size_bytes))])),
+        ("sourceRepo", J::str(&r.source_repo)),
         ("sourceCommit", J::str(&r.source_commit)),
         ("sourcePath", J::str(&r.source_path)),
         ("reviewed", J::Bool(r.reviewed)),
@@ -116,7 +117,11 @@ fn info_text(r: &InfoResult, style: Style, verbose: bool) -> String {
     b.push_str(&format!("  dependencies: {}\n", if deps.is_empty() { "none".to_string() } else { deps.join(", ") }));
     if verbose {
         b.push_str(&format!("  archive:      {}\n                sha256 {}, {} bytes\n", r.archive.url, r.archive.sha256, r.archive.size_bytes));
-        b.push_str(&format!("  source:       {} at {}\n", r.source_path, r.source_commit));
+    }
+    let folder = if r.source_path == rack_schema::ROOT_FOLDER { String::new() } else { format!(", folder {}", r.source_path) };
+    b.push_str(&format!("  source:       {}{folder}\n", r.source_repo));
+    if verbose {
+        b.push_str(&format!("                commit {}\n", r.source_commit));
     }
     b.push_str(&format!("  review:       {}\n", if r.reviewed { "by someone other than its author and the maintainer" } else { rack_registry::NOT_REVIEWED }));
     for p in &r.proof_reports {

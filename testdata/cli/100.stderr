@@ -1,2 +1,2 @@
 error: registry build needs --sdk
-hint: usage: rack registry build --repo DIR --submission DIR --sdk ID --out DIR
+hint: usage: rack registry build --repo DIR --index INDEX --name NAME --version V --source CLONE --sdk ID --out DIR

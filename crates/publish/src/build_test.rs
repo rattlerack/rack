@@ -77,7 +77,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     assert!(!req.cas.exists(), "the check's view of the cache was left behind");
     assert!(out.join(EVIDENCE_DIR).join("build/events.json").exists(), "the evidence was not kept");
     let b = read_built(&out).unwrap();
-    assert!(b.parsed.graph[0].name == "hexbite" && b.parsed.source_commit == c.commit && rec.archive.sha256 == c.record.archive.sha256, "the report: {:?}", b.parsed);
+    assert!(b.parsed.graph[0].name == "hexbite" && b.parsed.source_commit == c.record.source_commit && rec.archive.sha256 == c.record.archive.sha256, "the report: {:?}", b.parsed);
     f.upload(&rec, &b.archive, &b.report);
-    f.publish_build(&out).expect("publishing the build");
+    f.publish_build(&rel, &out).expect("publishing the build");
 }

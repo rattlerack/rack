@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{self as schema, Envelope, Manifest, Payload, SdkRecord, Submission, Time, Value};
+use rack_schema::{self as schema, Envelope, Payload, SdkRecord, Time, Value};
 use rack_trust::*;
 
 fn testdata(path: &str) -> PathBuf {
@@ -193,26 +193,6 @@ fn rewritten_rehearsal_snapshot_is_refused_for_its_signature() {
 }
 
 // --- Documents --------------------------------------------------------------------------
-
-// The seeds' submissions: each is canonical JSON that rack writes back byte for byte, its manifest
-// digest and every source file digest are those of its source, and its author metadata is the
-// source's rack.toml's.
-#[test]
-fn submissions_are_reproduced() {
-    for name in ["buzztail", "hexbite", "tincan"] {
-        let dir = format!("../registry/submissions/{name}/1.0.0");
-        let doc = read(&format!("{dir}/submission.json"));
-        let s = Submission::parse(&doc).unwrap();
-        assert_eq!(canon(&s.value()), doc, "{name}: the submission written back");
-        let m = Manifest::parse(&read(&format!("{dir}/source/rack.toml"))).unwrap();
-        assert_eq!(s.manifest_sha256, sha256_hex(&canon(&m.value())), "{name}: the manifest's digest");
-        assert_eq!((m.name.as_str(), m.version.as_str()), (s.name.as_str(), s.version.as_str()));
-        for (path, digest) in &s.source_file_hashes {
-            assert_eq!(&sha256_hex(&read(&format!("{dir}/source/{path}"))), digest, "{name}: {path}");
-        }
-        assert_eq!(m.author_metadata().unwrap(), s.author_metadata, "{name}: the author metadata");
-    }
-}
 
 // The release builds' SDK records: each parses, and its canonical form is the one rack writes.
 #[test]

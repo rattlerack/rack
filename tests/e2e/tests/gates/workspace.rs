@@ -9,7 +9,7 @@ use std::process::Command;
 
 use rack_e2e::*;
 use rack_registrytest::{Catalog, Library, Outcome, SyntheticSdk, digest, fixtures, publish, record};
-use rack_schema::{Lock, Status, Submission};
+use rack_schema::{Lock, Status};
 use serde_json::Value;
 
 /// Not published: no can of the registry, and nothing in its manifest that publishing needs.
@@ -121,7 +121,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
 
     // mid waits for floor to be published. Then its can is built against floor as the registry has
     // it, whatever the folder holds.
-    let out = a.work().join("submission");
+    let out = a.work().join("prepared");
     let prepare = ["can", "prepare", "--out", out.to_str().unwrap()];
     let e = cli(&mid, 8, &prepare);
     assert!(e["details"]["rule"] == "unpublished" && e["details"]["members"] == "ws_floor" && text(&e["message"]).contains("ws_mid depends on ws_floor 0.1.0"), "{e}");
@@ -131,9 +131,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     deploy(&origin, &second);
     edit(&source, "{\n    7\n}", "{\n    8\n}");
     cli(&mid, 0, &prepare);
-    let submission = Submission::parse(&fs::read(out.join("submission.json")).unwrap()).unwrap();
     let alone = fs::read(out.join("rack.lock")).unwrap();
-    assert_eq!(submission.lock_sha256, digest(&alone));
     assert_eq!(Lock::parse(&alone).unwrap().cans.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["base", "left", "ws_floor"]);
     assert_eq!(fs::read(top.join("rack.lock")).unwrap(), lock, "preparing a member changed the workspace's lock");
     Ok(())

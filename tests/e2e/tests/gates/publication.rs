@@ -5,13 +5,37 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_e2e::*;
-use rack_publish::{Built, EVIDENCE_DIR, PAYLOAD_FILE, REVIEW_FILE, SNAPSHOTS_DIR, SOURCE_DIR, STATE_DIR, SUBMISSION_FILE, read_built};
+use rack_publish::{Built, CANS_DIR, EVIDENCE_DIR, PAYLOAD_FILE, SNAPSHOTS_DIR, STATE_DIR, read_built};
 use rack_registrytest::{Catalog, ORIGIN, Origin, Outcome, REGISTRY_ID, RELEASES, key};
 use rack_schema::{ProofReportStep, Review, SdkRecord, Status};
 
-/// A maintainer's registry repository, started with one SDK.
+/// The login of the fixture cans' owner, and its id.
+const OWNER: &str = "test-author";
+const OWNER_ID: &str = "11";
+const MAINTAINER_ID: &str = "12";
+
+/// Commits a project in a repository of its own, which its owner has on GitHub, but for what rack
+/// keeps there.
+pub fn commit_project(project: &Path) {
+    let name = project.file_name().unwrap().to_str().unwrap();
+    git(project, &["init", "-q", "-b", "main"]);
+    fs::write(project.join(".git/info/exclude"), ".rack/\n").unwrap();
+    git(project, &["remote", "add", "origin", &format!("https://github.com/{OWNER}/{name}")]);
+    git(project, &["add", "-A"]);
+    git(project, &["commit", "-q", "-m", name]);
+}
+
+/// A version the index lists, and the clone of its repository.
+pub struct Listed {
+    pub name: String,
+    pub version: String,
+    pub clone: PathBuf,
+}
+
+/// A maintainer's registry, started with one SDK, and the index it follows.
 pub struct Registry {
     pub repo: PathBuf,
+    index: PathBuf,
     rack: PathBuf,
     root: PathBuf,
     pulls: u32,
@@ -22,12 +46,11 @@ impl Registry {
     pub fn start(rack: &Path, site: &Site, place: &Place, sdk: &SdkRecord) -> Registry {
         let root = site.path().to_path_buf();
         let repo = root.join("registry");
-        fs::create_dir_all(&repo).unwrap();
-        git(&repo, &["init", "-q", "-b", "main"]);
-        let r = Registry { repo, rack: rack.into(), root, pulls: 0 };
+        let index = root.join("index");
+        fs::create_dir_all(index.join(CANS_DIR)).unwrap();
+        let r = Registry { repo, index, rack: rack.into(), root, pulls: 0 };
         let public = rack_schema::base64::encode(&key().verifying_key().to_bytes());
-        let source_repo = "https://github.com/rattlerack-test/registry";
-        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--source-repo", source_repo, "--public-key", &public, "--review", "required"]);
+        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--public-key", &public, "--review", "required"]);
         let record = r.root.join("sdk.json");
         fs::write(&record, rack_schema::canonical(&sdk.value()).unwrap()).unwrap();
         r.run(place, "add-sdk", &["--record", record.to_str().unwrap()]);
@@ -39,37 +62,38 @@ impl Registry {
         place.rack(&self.rack, 0, &[&["registry", command, "--repo", self.repo.to_str().unwrap()], args].concat())
     }
 
-    /// Commits the submission folder `from` with a review by test identities, as the merged pull
-    /// request holds it, and validates it. Returns its path in the registry.
-    pub fn submit(&mut self, place: &Place, name: &str, version: &str, from: &Path) -> PathBuf {
+    /// Lists a new can in the index, by the version's table that rack can prepare wrote for the
+    /// project `clone`, as a pull request of its owner would; and checks and validates it.
+    pub fn list(&mut self, place: &Place, clone: &Path, version: &str, table: &str) -> Listed {
         self.pulls += 1;
-        let submission = self.repo.join("registry/submissions").join(name).join(version);
-        copy_into(&[from.join(SOURCE_DIR), from.join(SUBMISSION_FILE)], &submission);
-        let review = Review {
-            name: name.into(),
-            version: version.into(),
-            submitter: "test-author".into(),
-            pull_request: format!("https://github.com/rattlerack-test/registry/pull/{}", self.pulls),
-            maintainer: "test-maintainer".into(),
-            reviewer: Some("test-reviewer".into()),
-            approval: None,
-        };
-        fs::write(submission.join(REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
-        git(&self.repo, &["add", "-A"]);
-        git(&self.repo, &["commit", "-q", "-m", &format!("submit {name} {version}")]);
-        self.run(place, "validate", &["--submission", submission.to_str().unwrap()]);
-        submission
+        let name = clone.file_name().unwrap().to_str().unwrap();
+        let before = self.root.join(format!("index-{}", self.pulls));
+        copy_into(&[self.index.join(CANS_DIR)], &before);
+        fs::write(self.index.join(CANS_DIR).join(format!("{name}.toml")), format!("schema = 1\nowner = \"{OWNER}\"\nowner-id = {OWNER_ID}\n\n{table}")).unwrap();
+        let listed = Listed { name: name.into(), version: version.into(), clone: clone.into() };
+        let index = self.index.to_str().unwrap();
+        let allowed = self.run(place, "change", &["--before", before.to_str().unwrap(), "--index", index, "--agreed", OWNER_ID, "--maintainers", MAINTAINER_ID, "--entry", "none", "--build", "none"]);
+        assert_eq!(allowed["versions"], serde_json::json!([version]), "change: {allowed}");
+        self.run(place, "validate", &["--index", index, "--name", name, "--version", version, "--source", clone.to_str().unwrap()]);
+        listed
     }
 
-    /// The arguments of the checked build of a submission into `out`.
-    pub fn build_args<'a>(&'a self, submission: &'a Path, sdk: &'a str, out: &'a Path) -> [&'a str; 10] {
-        ["registry", "build", "--repo", self.repo.to_str().unwrap(), "--submission", submission.to_str().unwrap(), "--sdk", sdk, "--out", out.to_str().unwrap()]
+    /// The versions that following the index would publish.
+    pub fn to_publish(&self, place: &Place) -> Vec<String> {
+        let plan = self.run(place, "plan", &["--index", self.index.to_str().unwrap()]);
+        plan["steps"].as_array().unwrap().iter().map(|s| format!("{} {}@{}", text(&s["step"]), text(&s["name"]), text(&s["version"]))).collect()
     }
 
-    /// Builds a submission in the sandbox with every proof checked and its tests run; its archive
+    /// The arguments of the checked build of a version into `out`.
+    pub fn build_args<'a>(&'a self, v: &'a Listed, sdk: &'a str, out: &'a Path) -> [&'a str; 16] {
+        let (repo, index, clone, out) = (self.repo.to_str().unwrap(), self.index.to_str().unwrap(), v.clone.to_str().unwrap(), out.to_str().unwrap());
+        ["registry", "build", "--repo", repo, "--index", index, "--name", &v.name, "--version", &v.version, "--source", clone, "--sdk", sdk, "--out", out]
+    }
+
+    /// Builds a version in the sandbox with every proof checked and its tests run; its archive
     /// must be the one its author prepared.
-    pub fn build(&self, place: &Place, submission: &Path, sdk: &str, out: &Path, archive_sha256: &str) -> Built {
-        let built = place.cli(&self.rack, &self.root, 0, &self.build_args(submission, sdk, out));
+    pub fn build(&self, place: &Place, v: &Listed, sdk: &str, out: &Path, archive_sha256: &str) -> Built {
+        let built = place.cli(&self.rack, &self.root, 0, &self.build_args(v, sdk, out));
         assert!(built["archiveSha256"] == archive_sha256 && built["change"] == "publish", "registry build: {built}, want the prepared archive {archive_sha256}");
         let b = read_built(out).unwrap();
         let r = &b.parsed;
@@ -78,11 +102,24 @@ impl Registry {
         b
     }
 
-    /// Uploads a checked build's assets to the origin and catalogues them.
-    pub fn publish(&self, place: &Place, origin: &Origin, sdk: &str, out: &Path, b: &Built) {
+    /// Uploads a checked build's assets to the origin and catalogues them, with a review by test
+    /// identities.
+    pub fn publish(&self, place: &Place, origin: &Origin, v: &Listed, sdk: &str, out: &Path, b: &Built) {
         origin.put(&b.record.archive.url, b.archive.clone());
         origin.put(&b.record.proof_report_url_by_sdk[sdk], b.report.clone());
-        self.run(place, "publish", &["--build", out.to_str().unwrap()]);
+        let review = Review {
+            name: v.name.clone(),
+            version: v.version.clone(),
+            submitter: OWNER.into(),
+            pull_request: format!("https://github.com/rattlerack-test/cans/pull/{}", self.pulls),
+            maintainer: "test-maintainer".into(),
+            reviewer: Some("test-reviewer".into()),
+        };
+        let file = self.root.join(format!("review-{}.json", self.pulls));
+        fs::write(&file, rack_schema::canonical(&review.value()).unwrap()).unwrap();
+        assert_eq!(self.to_publish(place), [format!("publish {}@{}", v.name, v.version)]);
+        self.run(place, "publish", &["--index", self.index.to_str().unwrap(), "--source", v.clone.to_str().unwrap(), "--build", out.to_str().unwrap(), "--review", file.to_str().unwrap()]);
+        assert!(self.to_publish(place).is_empty(), "a published version is still to publish");
     }
 
     /// Writes snapshot `sequence` and returns its folder.
@@ -92,7 +129,7 @@ impl Registry {
         out
     }
 
-    /// Writes snapshot `sequence`, signs it after the one before it, commits it and serves it.
+    /// Writes snapshot `sequence`, signs it after the one before it and serves it.
     pub fn deploy(&self, place: &Place, origin: &Origin, sequence: i64) {
         let key_file = self.root.join("signing.key");
         if !key_file.exists() {
@@ -109,14 +146,12 @@ impl Registry {
         }
         place.rack(&self.rack, 0, &args);
         deploy_envelope(origin, sequence, fs::read(&envelope).unwrap());
-        git(&self.repo, &["add", "-A"]);
-        git(&self.repo, &["commit", "-q", "-m", &format!("snapshot {sequence}")]);
     }
 }
 
 /// An author's library, locked, is prepared twice into the same archive bytes after its checked
-/// build and tests; the maintainer's registry, started with the SDK, reviews the committed
-/// submission, rebuilds its archive from the reviewed commit, runs the checked build and tests in
+/// build and tests; the maintainer's registry, started with the SDK, reviews the version the index
+/// lists, rebuilds its archive from its repository at that commit, runs the checked build and tests in
 /// the sandbox, and catalogues the uploaded result, which the next snapshot lists as active.
 pub fn t07_publication() -> Outcome {
     let (rack, archive) = real_sdk()?;
@@ -135,24 +170,25 @@ pub fn t07_publication() -> Outcome {
     a.cli(&rack, &work, 0, &["init", "demo_can", "--kind", "lib"]);
     let lib = work.join("demo_can");
     a.cli(&rack, &lib, 0, &["lock"]);
+    commit_project(&lib);
     let prepare = |out: &str| a.cli(&rack, &lib, 0, &["can", "prepare", "--out", work.join(out).to_str().unwrap()]);
-    let (first, second) = (prepare("submission"), prepare("again"));
+    let (first, second) = (prepare("prepared"), prepare("again"));
     let prepared = text(&first["sha256"]);
     for p in [&first, &second] {
         assert!(p["sha256"] == prepared && file_sha256(text(&p["archivePath"])) == prepared, "two prepares of the same library differ: {first} and {second}");
     }
-    assert_eq!(file_sha256(text(&first["manifestPath"])), file_sha256(text(&second["manifestPath"])), "two prepares wrote different submissions");
+    assert_eq!(file_sha256(text(&first["versionPath"])), file_sha256(text(&second["versionPath"])), "two prepares wrote different tables for the index");
     for report in ["build-events.json", "test-events.json"] {
         assert!(lib.join(".rack/reports").join(report).is_file(), "prepare kept no {report}");
     }
     let inside = a.cli(&rack, &lib, 2, &["can", "prepare", "--out", lib.join("out").to_str().unwrap()]);
-    assert_eq!(inside["code"], "INVALID_ARGUMENT", "a submission inside the project: {inside}");
+    assert_eq!(inside["code"], "INVALID_ARGUMENT", "an output inside the project: {inside}");
 
-    // The maintainer: the submission reviewed and committed, then its checked build.
+    // The maintainer: the version listed in the index and reviewed, then its checked build.
     let mut registry = Registry::start(&rack, &site, &a, &sdk);
-    let submission = registry.submit(&a, "demo_can", "0.1.0", Path::new(text(&first["manifestPath"])).parent().unwrap());
+    let listed = registry.list(&a, &lib, "0.1.0", &fs::read_to_string(text(&first["versionPath"])).unwrap());
     let out = site.path().join("build");
-    let b = registry.build(&a, &submission, &manifest.id, &out, prepared);
+    let b = registry.build(&a, &listed, &manifest.id, &out, prepared);
     let r = &b.parsed;
     assert!(r.graph.is_empty() && r.build.targets[0] == "//:demo_can" && r.test.targets[0] == "//:demo_can_test", "the proof report: {r:?}");
     let evidence = |name: &str, step: &ProofReportStep| {
@@ -163,9 +199,9 @@ pub fn t07_publication() -> Outcome {
     evidence("test", &r.test);
 
     // Uploaded and catalogued; the next snapshot lists it as active.
-    registry.publish(&a, &origin, &manifest.id, &out, &b);
+    registry.publish(&a, &origin, &listed, &manifest.id, &out, &b);
     let payload = rack_schema::Payload::parse(&fs::read(registry.snapshot(&a, 1).join(PAYLOAD_FILE)).unwrap()).unwrap();
-    let listed: Vec<_> = payload.cans.iter().map(|p| (p.name.as_str(), p.state, p.archive.sha256.as_str())).collect();
-    assert_eq!(listed, [("demo_can", Status::Active, b.record.archive.sha256.as_str())], "snapshot 1's cans");
+    let cans: Vec<_> = payload.cans.iter().map(|p| (p.name.as_str(), p.state, p.archive.sha256.as_str())).collect();
+    assert_eq!(cans, [("demo_can", Status::Active, b.record.archive.sha256.as_str())], "snapshot 1's cans");
     Ok(())
 }

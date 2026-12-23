@@ -41,6 +41,10 @@ pub const RULE_STATUS: &str = "status";
 pub const RULE_REVIEW: &str = "review";
 pub const RULE_UNCOMMITTED: &str = "uncommitted";
 pub const RULE_UNPUBLISHED: &str = "unpublished";
+/// An index that cannot be followed, or an entry that is not one.
+pub const RULE_INDEX: &str = "index";
+/// A version's commit that its repository does not have on a branch or tag.
+pub const RULE_SOURCE: &str = "source";
 
 /// A publication policy failure (exit status 8), naming the rule it breaks and, when there is
 /// one, the file.
@@ -228,17 +232,21 @@ pub fn check_files(t: &Tree) -> Result<()> {
     Ok(())
 }
 
+/// A can tree's manifest, once its files are ones a can may hold.
+pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
+    check_files(t)?;
+    Manifest::parse(t.get(MANIFEST_FILE).unwrap_or_default()).map_err(|e| {
+        let rule = if matches!(&e, rack_schema::Error::Field(f) if f.path == "name") { RULE_NAME } else { RULE_MANIFEST };
+        Error::wrap(Code::Policy, e, "rack.toml is invalid").with("rule", rule).with("file", MANIFEST_FILE)
+    })
+}
+
 /// Checks a can tree against the publication policy of section 8.4, for the SDK it is built
 /// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
 /// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
 /// dependency, unproved module or axiom), and its source, which may declare no foreign code.
 pub fn check_can(t: &Tree, sdk: &SdkManifest) -> Result<Can> {
-    check_files(t)?;
-    let data = t.get(MANIFEST_FILE).unwrap_or_default();
-    let m = Manifest::parse(data).map_err(|e| {
-        let rule = if matches!(&e, rack_schema::Error::Field(f) if f.path == "name") { RULE_NAME } else { RULE_MANIFEST };
-        Error::wrap(Code::Policy, e, "rack.toml is invalid").with("rule", rule).with("file", MANIFEST_FILE)
-    })?;
+    let m = read_manifest(t)?;
     if m.kind != "lib" {
         return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("{} is a {}: only a library is published", m.name, m.kind)));
     }

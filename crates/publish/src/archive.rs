@@ -282,7 +282,7 @@ pub fn pack(name: &str, version: &str, t: &Tree) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The SHA-256 of each file of a tree, by path: a submission's sourceFileHashes.
+/// The SHA-256 of each file of a tree, by path.
 pub fn file_hashes(t: &Tree) -> std::collections::BTreeMap<String, String> {
     t.files.iter().map(|f| (f.path.clone(), rack_project::sha256(&f.data))).collect()
 }

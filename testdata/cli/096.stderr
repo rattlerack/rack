@@ -1,2 +1,2 @@
 error: --repo is given twice
-hint: usage: rack registry yank --repo DIR --name NAME --version V --reason TEXT
+hint: usage: rack registry update --repo DIR --index INDEX

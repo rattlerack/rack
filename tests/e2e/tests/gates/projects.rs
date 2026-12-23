@@ -10,7 +10,7 @@ use std::process::Command;
 
 use rack_e2e::*;
 use rack_registrytest::{Catalog, Library, Origin, Outcome, REGISTRY_ID, SyntheticSdk, digest, fixtures, publish, record};
-use rack_schema::{Lock, SdkRecord, Status, Submission};
+use rack_schema::{Lock, SdkRecord, Status};
 use serde_json::Value;
 
 const DIAMOND_PROGRAM: &str = "//! Exits with the level of the base that the graph selected.
@@ -145,7 +145,7 @@ fn many_libraries(sdk: &str) -> Vec<Library> {
     many
 }
 
-/// A fresh library from its one manifest to its submission: rack.toml keeps its author's comments
+/// A fresh library from its one manifest to its can: rack.toml keeps its author's comments
 /// and layout through rack's edits, neither makes the lock stale, more dependencies than thirty-two
 /// lock and build, and publishing needs the fields only publishing needs.
 fn the_manifest(g: &Gate) {
@@ -165,11 +165,12 @@ fn the_manifest(g: &Gate) {
     fs::write(&manifest_file, format!("# My library.\n\n{}", mine.replace('\'', "\""))).unwrap();
     g.cli(&fresh, 0, &["deps"]);
     assert_eq!(g.cli(&fresh, 0, &["build"])["proofsChecked"], true);
-    let out = g.work.join("fresh-submission");
-    g.cli(&fresh, 0, &["can", "prepare", "--out", out.to_str().unwrap()]);
-    assert!(read(&out.join("source/rack.toml")) == read(&manifest_file), "the can's rack.toml is not its author's");
-    let s = Submission::parse(&read(&out.join("submission.json"))).unwrap();
-    assert_eq!(s.manifest_sha256, Lock::parse(&read(&fresh.join("rack.lock"))).unwrap().members[0].manifest_sha256);
+    let out = g.work.join("fresh-prepared");
+    let p = g.cli(&fresh, 0, &["can", "prepare", "--out", out.to_str().unwrap()]);
+    let tree = rack_publish::read_project(&fresh).unwrap();
+    assert!(tree.get("rack.toml").unwrap() == read(&manifest_file), "the can's rack.toml is not its author's");
+    assert_eq!(p["sha256"], digest(&rack_publish::pack("fresh", "0.1.0", &tree).unwrap()).as_str(), "the archive is not of those files");
+    assert!(p["versionPath"].is_null(), "a project in no repository has a table for the index: {p}");
 
     edit(&manifest_file, "homepage = ", "# homepage = ");
     g.cli(&fresh, 0, &["lock"]);

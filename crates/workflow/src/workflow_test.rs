@@ -326,7 +326,7 @@ fn lock_by_hand(f: &Fixture, dir: &Path) {
     inst.release().unwrap();
 }
 
-// F13: rack can prepare checks the lock, the project's kind, where the submission goes and
+// F13: rack can prepare checks the lock, the project's kind, where its output goes and
 // the publication policy before the costly checked build, and writes nothing until that build
 // has passed: here the fixture has no sandbox, so a can that passes every check stops at it.
 #[test]
@@ -334,10 +334,10 @@ fn test_can_prepare_checks_before_the_build() {
     let f = Fixture::new();
     let e = f.env();
     let dir = f.project("demo_can", "lib");
-    let out = f.temp("submission");
+    let out = f.temp("prepared");
     want_code("no lock", can_prepare(&e, &dir, &out), Code::StaleLock, "rack lock");
     lock_by_hand(&f, &dir);
-    want_code("--out in the project", can_prepare(&e, &dir, &dir.join("submission")), Code::InvalidArgument, "inside the project");
+    want_code("--out in the project", can_prepare(&e, &dir, &dir.join("prepared")), Code::InvalidArgument, "inside the project");
     want_code("--out the project itself", can_prepare(&e, &dir, &dir), Code::InvalidArgument, "inside the project");
 
     let license = dir.join(rack_publish::LICENSE_FILE);
@@ -422,7 +422,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
         let (lib, bin) = (f.project("demo_lib", "lib"), f.project("app", "bin"));
         lock_by_hand(&f, &lib);
         lock_by_hand(&f, &bin);
-        let out = f.temp("submission");
+        let out = f.temp("prepared");
         let said = |what: &str| {
             let said = String::from_utf8(std::mem::take(&mut *f.progress.lock().unwrap())).unwrap();
             let lines: Vec<&str> = said.lines().filter(|l| l.contains(" days old")).collect();
@@ -485,7 +485,7 @@ fn test_only_the_quick_check_goes_on_past_a_changed_sdk_file() {
     want_code("build", build(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
     want_code("test", test(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
     want_code("verify", verify(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
-    want_code("can prepare", can_prepare(&e, &dir, &f.temp("submission")), Code::Integrity, "damaged");
+    want_code("can prepare", can_prepare(&e, &dir, &f.temp("prepared")), Code::Integrity, "damaged");
     want_code("check", check(&e, &dir, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox in this test");
 }
 

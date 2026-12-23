@@ -20,7 +20,7 @@ rack check     # while you edit: find open goals and errors quickly
 rack test      # run the tests, with every proof checked
 rack verify    # check every proof again from scratch
 rack can list  # show what the can holds, and what it does not
-rack can prepare --out ../submission
+rack can prepare --out ../prepared
 ```
 
 Rattle is experimental research software: a proof is checked by that research toolchain, under the

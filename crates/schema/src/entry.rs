@@ -1,0 +1,164 @@
+//! A can's entry in the index of cans (specification section 8.4): cans/NAME.toml, which says who
+//! owns the can and, for each version, where its source is and what its archive's digest is.
+
+use toml_edit::{Document, Item, Table, Value as Toml};
+
+use crate::Error;
+use crate::documents::{MAX_REASON_CHARACTERS, Status};
+use crate::fields::*;
+use crate::publish::check_repo;
+
+/// The most bytes of an entry.
+pub const MAX_ENTRY_BYTES: usize = 256 << 10;
+
+/// The folder a version gives when its can is its repository's root.
+pub const ROOT_FOLDER: &str = ".";
+
+const FIELDS: [&str; 4] = ["schema", "owner", "owner-id", "version"];
+const VERSION_FIELDS: [&str; 7] = ["version", "repository", "folder", "commit", "sha256", "yanked", "revoked"];
+
+/// What the index says of a can.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The can's name, which is the file's.
+    pub name: String,
+    /// The owner's GitHub login.
+    pub owner: String,
+    /// The owner's numeric GitHub id, which stays theirs when a login is given up and taken by
+    /// someone else.
+    pub owner_id: u64,
+    pub versions: Vec<EntryVersion>,
+}
+
+/// One version of a can: its source, exactly, and whether it is withdrawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryVersion {
+    pub version: String,
+    /// `https://github.com/OWNER/REPO`.
+    pub repository: String,
+    /// The can's folder from the repository's root, or [`ROOT_FOLDER`].
+    pub folder: String,
+    /// The full commit the source is at.
+    pub commit: String,
+    /// The SHA-256 of the can's archive.
+    pub sha256: String,
+    pub state: Status,
+    /// Why it is yanked or revoked.
+    pub reason: Option<String>,
+}
+
+/// A can's folder: a path in its repository, or [`ROOT_FOLDER`].
+pub(crate) fn check_source_folder(s: &str, path: &str) -> Result<(), Error> {
+    if s == ROOT_FOLDER { Ok(()) } else { check_relative_path(s, path) }
+}
+
+/// The fields of one table of the file.
+struct Fields<'a> {
+    text: &'a str,
+    table: &'a Table,
+    path: String,
+}
+
+impl Fields<'_> {
+    /// An error about a field, with its line, or the table's when the field is not there.
+    fn error(&self, name: &str, msg: impl Into<String>) -> Error {
+        let at = self.table.key(name).and_then(|k| k.span()).or_else(|| self.table.span());
+        let line = at.map(|at| 1 + self.text[..at.start].matches('\n').count());
+        Error::Field(FieldError { path: join(&self.path, name), msg: msg.into(), line })
+    }
+
+    fn known(&self, names: &[&str]) -> Result<(), Error> {
+        match self.table.iter().find(|(name, _)| !names.contains(name)) {
+            Some((name, _)) => Err(self.error(name, "is not a known field")),
+            None => Ok(()),
+        }
+    }
+
+    fn optional(&self, name: &str, check: Check) -> Result<Option<String>, Error> {
+        let Some(item) = self.table.get(name) else { return Ok(None) };
+        let s = item.as_str().ok_or_else(|| self.error(name, format!("must be a string, not {}", item.type_name())))?;
+        check(s, name).map_err(|e| match e {
+            Error::Field(f) => self.error(name, f.msg),
+            e => e,
+        })?;
+        Ok(Some(s.to_string()))
+    }
+
+    fn string(&self, name: &str, check: Check) -> Result<String, Error> {
+        self.optional(name, check)?.ok_or_else(|| self.error(name, "is required"))
+    }
+
+    fn integer(&self, name: &str) -> Result<i64, Error> {
+        let item = self.table.get(name).ok_or_else(|| self.error(name, "is required"))?;
+        item.as_integer().ok_or_else(|| self.error(name, format!("must be an integer, not {}", item.type_name())))
+    }
+}
+
+impl Entry {
+    /// Reads and validates the entry of the can `name`. An error names the field and its line.
+    pub fn parse(name: &str, data: &[u8]) -> Result<Entry, Error> {
+        check_project_name(name, "")?;
+        if data.len() > MAX_ENTRY_BYTES {
+            return Err(Error::TooLarge { size: data.len(), limit: MAX_ENTRY_BYTES });
+        }
+        let line_at = |offset: usize| 1 + data[..offset.min(data.len())].iter().filter(|b| **b == b'\n').count();
+        let text = std::str::from_utf8(data).map_err(|e| Error::Toml { line: line_at(e.valid_up_to()), msg: "invalid UTF-8".into() })?;
+        let doc = Document::parse(text).map_err(|e| Error::Toml { line: line_at(e.span().map_or(text.len(), |at| at.start)), msg: e.message().to_string() })?;
+        let top = Fields { text, table: doc.as_table(), path: String::new() };
+        top.known(&FIELDS)?;
+        match top.integer("schema")? {
+            1 => {}
+            n => return Err(top.error("schema", format!("must be 1, not {n}"))),
+        }
+        let owner = top.string("owner", &check_login)?;
+        let owner_id = top.integer("owner-id")?;
+        let owner_id = u64::try_from(owner_id).ok().filter(|n| *n > 0).ok_or_else(|| top.error("owner-id", format!("must be a GitHub account's id, not {owner_id}")))?;
+        let tables = match top.table.get("version") {
+            Some(Item::ArrayOfTables(tables)) => tables,
+            Some(_) => return Err(top.error("version", "must be a [[version]] table for each version")),
+            None => return Err(top.error("version", "is required: a [[version]] table for each version")),
+        };
+        let mut versions = Vec::new();
+        for (i, table) in tables.iter().enumerate() {
+            versions.push(EntryVersion::read(&Fields { text, table, path: index("version", i) })?);
+        }
+        Ok(Entry { name: name.to_string(), owner, owner_id, versions })
+    }
+
+    /// The version of this can, if the entry lists it.
+    pub fn version(&self, version: &str) -> Option<&EntryVersion> {
+        self.versions.iter().find(|v| v.version == version)
+    }
+}
+
+impl EntryVersion {
+    fn read(f: &Fields) -> Result<EntryVersion, Error> {
+        f.known(&VERSION_FIELDS)?;
+        let version = f.string("version", &check_version)?;
+        let repository = f.string("repository", &check_repo)?;
+        let folder = f.string("folder", &check_source_folder)?;
+        let commit = f.string("commit", &check_commit)?;
+        let sha256 = f.string("sha256", &check_digest)?;
+        let reason = bounded_text(1, MAX_REASON_CHARACTERS);
+        let (state, reason) = match (f.optional("yanked", &reason)?, f.optional("revoked", &reason)?) {
+            (None, None) => (Status::Active, None),
+            (Some(why), None) => (Status::Yanked, Some(why)),
+            (None, Some(why)) => (Status::Revoked, Some(why)),
+            (Some(_), Some(_)) => return Err(f.error("yanked", "is given with revoked: a revoked version is not yanked too")),
+        };
+        Ok(EntryVersion { version, repository, folder, commit, sha256, state, reason })
+    }
+
+    /// The `[[version]]` table as an author adds it to the entry.
+    pub fn text(&self) -> String {
+        let mut out = String::from("[[version]]\n");
+        let fields = [("version", &self.version), ("repository", &self.repository), ("folder", &self.folder), ("commit", &self.commit), ("sha256", &self.sha256)];
+        for (name, value) in fields {
+            out.push_str(&format!("{name} = {}\n", Toml::from(value.as_str())));
+        }
+        if let Some(why) = &self.reason {
+            out.push_str(&format!("{} = {}\n", self.state.as_str(), Toml::from(why.as_str())));
+        }
+        out
+    }
+}

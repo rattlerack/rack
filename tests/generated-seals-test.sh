@@ -2,8 +2,8 @@
 # Copyright 2026 RattleRack contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Tests that every generated MODULE.bazel and BUILD.bazel the repository commits (the example, the seed
-# libraries and their submissions' sources) ends with a seal that holds: the SHA-256 of every byte before the
+# Tests that every generated MODULE.bazel and BUILD.bazel the repository commits (the example and the seed
+# libraries) ends with a seal that holds: the SHA-256 of every byte before the
 # seal line, as rack lock writes it (crates/project/src/generate.rs). A generated file edited without rack
 # keeps a stale seal, and rack lock then refuses it as edited by hand.
 #

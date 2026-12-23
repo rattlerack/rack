@@ -1,8 +1,8 @@
-//! The seed cans and their submissions (registry/).
+//! The seed cans (registry/seeds).
 
 use std::path::PathBuf;
 
-use rack_schema::{SdkBazel, SdkManifest, SdkTools, Submission};
+use rack_schema::{SdkBazel, SdkManifest, SdkTools};
 
 use crate::fixture_test::deps;
 use crate::*;
@@ -31,8 +31,6 @@ fn sdk_010() -> SdkManifest {
     }
 }
 
-const SEEDS: [&str; 3] = ["buzztail", "hexbite", "tincan"];
-
 // The seed cans are cans the publication policy accepts for SDK 0.1.0, each packs to
 // the same bytes every time, and tincan depends on hexbite and buzztail 1.0.0 (F16).
 #[test]
@@ -50,30 +48,16 @@ fn test_seeds_are_publishable_cans() {
     }
 }
 
-// Each seed's committed submission is the one rack can prepare makes from the seed: the same
-// files in source/, and a submission.json that names that archive, manifest, metadata and those
-// files for SDK 0.1.0. Only its lock digest is the author's own. Its archive digest and size are
-// those of the archive rack packs, so a change to a byte of it is seen here.
+// The archive of each seed is the one recorded here, so a change to a byte of what rack packs is
+// seen: every digest an index names would no longer be that of its source.
 #[test]
-fn test_seed_submissions_are_the_seeds() {
-    for name in SEEDS {
-        let seed = read_project(&registry().join("seeds").join(name)).unwrap();
-        let dir = registry().join("submissions").join(name).join("1.0.0");
-        let source = read_dir(&dir.join(SOURCE_DIR), &|_| false).unwrap();
-        assert!(file_hashes(&source) == file_hashes(&seed), "{name}: the submission's source/ is not the seed");
-        let sub = Submission::parse(&std::fs::read(dir.join(SUBMISSION_FILE)).unwrap()).unwrap();
-        let can = check_can(&seed, &sdk_010()).unwrap();
-        let archive = pack(name, "1.0.0", &seed).unwrap();
-        assert_eq!(sub.archive_sha256, rack_project::sha256(&archive), "{name}: the archive is not the recorded one");
-        assert_eq!(sub.size_bytes, archive.len() as i64, "{name}");
-        assert!(
-            sub.name == name
-                && sub.version == "1.0.0"
-                && sub.sdk_id == "0.1.0"
-                && sub.manifest_sha256 == rack_project::manifest_sha256(&can.manifest).unwrap()
-                && sub.author_metadata == can.metadata
-                && sub.source_file_hashes == file_hashes(&seed),
-            "{name}: submission.json does not describe the seed: {sub:?}"
-        );
+fn test_seeds_pack_to_the_recorded_archives() {
+    for (name, digest, size) in [
+        ("buzztail", "a7c8f5f7715c8f5026027485fb9918a7132fbfaa0dde20ede8a2e6a2fe9e5bb7", 7194),
+        ("hexbite", "6adfe32c96b89bf179965d22499f8af449ddf64c5ff72410da19f8e37c25333e", 8559),
+        ("tincan", "e582265a4eb8e6a78ebd8a81a6ca86175427aa0e6447b13b78ad79a47588f7a1", 10345),
+    ] {
+        let archive = pack(name, "1.0.0", &read_project(&registry().join("seeds").join(name)).unwrap()).unwrap();
+        assert_eq!((rack_project::sha256(&archive).as_str(), archive.len()), (digest, size), "{name}");
     }
 }

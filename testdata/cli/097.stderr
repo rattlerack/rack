@@ -1,2 +1,2 @@
-error: registry yank takes no arguments after --
-hint: usage: rack registry yank --repo DIR --name NAME --version V --reason TEXT
+error: registry update takes no arguments after --
+hint: usage: rack registry update --repo DIR --index INDEX

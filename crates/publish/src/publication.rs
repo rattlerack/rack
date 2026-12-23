@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::names::SdkNames;
-use rack_schema::{Change, LedgerEvent, CanRecord, ProofReport, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::{CanRecord, Change, LedgerEvent, ProofReport, Review, SdkManifest, SdkRecord, Status, Time};
 use rack_transport::{Cancel, Cas, Policy};
 
 use crate::archive::archive_name;
 use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_NAME, RULE_REPORT, RULE_REVIEW, RULE_SDK, RULE_STATUS, RULE_UPLOAD};
-use crate::review::{Candidate, SOURCE_DIR, SdkSource, asset_url, report_name, review};
+use crate::index::Index;
+use crate::review::{Candidate, Listed, SdkSource, asset_url, check_review, report_name, review};
 use crate::state::{State, create_file};
 use crate::tree::read_regular;
 
@@ -20,14 +21,19 @@ use crate::tree::read_regular;
 const MAX_SDK_MEMBER: u64 = 64 << 20;
 
 /// The files of a checked build's output folder (rack registry build): the proposed release
-/// record, the archive and proof report under their asset names, and the build's evidence.
+/// record, the entry of the index it was built from, the archive and proof report under their
+/// asset names, and the build's evidence. Whether a second person reviewed the release, and when
+/// it is published, are settled at publication: the proposed record says nobody and the build's time.
 pub const RELEASE_FILE: &str = "release.json";
+pub const ENTRY_FILE: &str = "entry.toml";
 pub const EVIDENCE_DIR: &str = "evidence";
 
 /// A checked build's output, read back.
 #[derive(Debug, Clone)]
 pub struct Built {
     pub record: CanRecord,
+    /// The bytes of the can's entry in the index when it was built.
+    pub entry: Vec<u8>,
     pub archive: Vec<u8>,
     pub report: Vec<u8>,
     pub parsed: ProofReport,
@@ -52,7 +58,8 @@ pub fn read_built(dir: &Path) -> Result<Built> {
         return Err(policy_error(RULE_REPORT, &report_name(&r.name, &r.version, &sdk, &report_sha), format!("the proof report is not the one {RELEASE_FILE} names")));
     }
     let parsed = ProofReport::parse(&report).map_err(|e| Error::wrap(Code::Policy, e, "the proof report is invalid").with("rule", RULE_REPORT))?;
-    Ok(Built { record: r, archive, report, parsed })
+    let entry = read_asset(dir, ENTRY_FILE, rack_schema::MAX_ENTRY_BYTES as u64)?;
+    Ok(Built { record: r, entry, archive, report, parsed })
 }
 
 fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
@@ -71,6 +78,7 @@ fn check_report(r: &ProofReport, rec: &CanRecord, sdk: &SdkRecord, sdk_manifest:
         ("name", &r.name, &rec.name),
         ("version", &r.version, &rec.version),
         ("archiveSha256", &r.archive_sha256, &rec.archive.sha256),
+        ("sourceRepo", &r.source_repo, &rec.source_repo),
         ("sourceCommit", &r.source_commit, &rec.source_commit),
         ("sourcePath", &r.source_path, &rec.source_path),
         ("sdk.id", &r.sdk.id, &sdk.id),
@@ -111,31 +119,32 @@ impl Uploads<'_> {
     }
 }
 
-/// Catalogues a checked build (section 8.5, F14): it reviews the submission again from its
-/// reviewed commit, checks that the build's record, archive and proof report are exactly what
+/// Catalogues a checked build (section 8.5, F14) of a version that the index lists: it reviews
+/// the version again from its repository's `clone`, checks that the entry is byte for byte the one
+/// the build was made from, and that the build's record, archive and proof report are exactly what
 /// that review and the ledger's SDK give, fetches the archive and report from their public
 /// release URLs and compares them byte for byte, and appends the publication, or the SDK's
-/// attestation of a published version, to the ledger.
-pub fn publish(s: &mut State, build_dir: &Path, sdks: SdkSource, u: &Uploads, now: Time) -> Result<LedgerEvent> {
+/// attestation of a published version, to the ledger with the record of who reviewed it.
+#[allow(clippy::too_many_arguments)]
+pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, reviewed: &Review, sdks: SdkSource, u: &Uploads, now: Time) -> Result<LedgerEvent> {
     let b = read_built(build_dir)?;
     let rec = &b.record;
-    let suffix = format!("/{SOURCE_DIR}");
-    let Some(rel) = rec.source_path.strip_suffix(&suffix).filter(|r| !r.is_empty()) else {
-        return Err(policy_error(RULE_REVIEW, RELEASE_FILE, format!("the release's sourcePath {} is not a submission's source folder", rec.source_path)));
-    };
-    let c = review(s, rel, &rec.supported_sdks[0], sdks, now)?;
+    let c = review(s, Listed { index, name: &rec.name, version: &rec.version, clone }, &rec.supported_sdks[0], sdks, now)?;
+    check_review(&c, reviewed)?;
     let sdk = &c.sdk;
-    if c.commit != rec.source_commit {
-        return Err(policy_error(RULE_MUTATION, RELEASE_FILE, format!("the submission changed after the build (commit {}, built from {}): build it again", c.commit, rec.source_commit)));
+    if c.entry != b.entry {
+        return Err(policy_error(RULE_MUTATION, ENTRY_FILE, format!("the index's entry of {} is not the one this build was made from: build it again", rec.name)));
     }
     let want = release_of(&c.change(
+        reviewed,
         rec.proof_report_sha256_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or(""),
         rec.proof_report_url_by_sdk.get(&sdk.id).map(String::as_str).unwrap_or(""),
     ));
     let mut have = rec.clone();
     have.published_at = want.published_at;
+    have.reviewed = want.reviewed;
     if !records_equal(&have, &want) {
-        return Err(policy_error(RULE_MUTATION, RELEASE_FILE, format!("{RELEASE_FILE} is not the record the reviewed submission gives")));
+        return Err(policy_error(RULE_MUTATION, RELEASE_FILE, format!("{RELEASE_FILE} is not the record the reviewed version gives")));
     }
     if b.archive != c.archive {
         return Err(policy_error(RULE_MUTATION, "", "the built archive is not the one rebuilt from the reviewed source"));
@@ -150,7 +159,7 @@ pub fn publish(s: &mut State, build_dir: &Path, sdks: SdkSource, u: &Uploads, no
     u.fetch(&rec.archive.url, &b.archive)?;
     u.fetch(&report_url, &b.report)?;
     let digest = rec.proof_report_sha256_by_sdk.get(&sdk.id).cloned().unwrap_or_default();
-    s.append(c.change(&digest, &report_url), now)
+    s.append(c.change(reviewed, &digest, &report_url), now)
 }
 
 /// The release record of a publication or attestation.
@@ -249,8 +258,8 @@ pub fn set_owner(s: &mut State, name: &str, owner: &str, reason: &str, now: Time
 }
 
 /// Writes a checked build's output in `out`, which exists: the candidate's archive and its proof
-/// report under their asset names, and the release record that names both. It returns that
-/// record.
+/// report under their asset names, the entry it was built from, and the release record that names
+/// the archive and report. It returns that record.
 pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Result<CanRecord> {
     let parsed = ProofReport::parse(report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?;
     let rec = &c.record;
@@ -258,10 +267,12 @@ pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Resul
     check_report(&parsed, rec, &ledger_sdk, &c.sdk)?;
     let digest = rack_project::sha256(report);
     let name = report_name(&rec.name, &rec.version, &c.sdk.id, &digest);
-    let release = release_of(&c.change(&digest, &asset_url(&s.config.release_registry, &rec.name, &rec.version, &name)));
+    let mut release = rec.clone();
+    release.proof_report_sha256_by_sdk = [(c.sdk.id.clone(), digest.clone())].into();
+    release.proof_report_url_by_sdk = [(c.sdk.id.clone(), asset_url(&s.config.release_registry, &rec.name, &rec.version, &name))].into();
     let data = rack_schema::canonical(&release.value()).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot encode {RELEASE_FILE}")))?;
     CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
-    for (file, bytes) in [(archive_name(&rec.name, &rec.version, &rec.archive.sha256), c.archive.as_slice()), (name, report), (RELEASE_FILE.to_string(), data.as_slice())] {
+    for (file, bytes) in [(archive_name(&rec.name, &rec.version, &rec.archive.sha256), c.archive.as_slice()), (name, report), (ENTRY_FILE.to_string(), c.entry.as_slice()), (RELEASE_FILE.to_string(), data.as_slice())] {
         create_file(&out.join(file), bytes, 0o644)?;
     }
     Ok(release)

@@ -4,7 +4,7 @@ kind = "lib"
 version = "1.0.0"
 sdk = "0.1.0"
 description = "Packet frames for byte payloads: lowercase hex, ':' and an eight-digit CRC-32, proved to round-trip and to refuse any other checksum"
-homepage = "https://github.com/rattlerack/rack/tree/main/registry/seeds/tincan"
+homepage = "https://github.com/jowharshamshiri/tincan"
 license = "Apache-2.0"
 
 [dependencies]

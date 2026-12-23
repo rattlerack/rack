@@ -19,7 +19,7 @@ can --help
 search --help
 info --help
 registry --help
-registry yank --help
+registry update --help
 (none)
 --json
 --bogus
@@ -90,20 +90,20 @@ search a b
 search --bogus
 registry
 registry frobnicate
---offline registry yank --repo r --name hexbite --version 1.0.0 --reason x
-registry yank --repo r --name hexbite
-registry yank --repo r --name hexbite --version 1.0.0 --reason x extra
-registry yank --repo r --repo s --name hexbite --version 1.0.0 --reason x
-registry yank --repo r --name hexbite --version 1.0.0 --reason x -- y
+--offline registry update --repo r --index i
+registry update --repo r
+registry update --repo r --index i extra
+registry update --repo r --repo s --index i
+registry update --repo r --index i -- y
 registry sign --payload p --out o
 registry init --repo r
-registry build --repo r --submission s --out o
+registry build --repo r --index i --name hexbite --version 1.0.0 --source c --out o
 --json registry publish --repo r
 registry snapshot --repo r --sequence 1
-registry owner --repo r --name hexbite --owner bob
+registry change --repo r --before b --index i --agreed 1 --maintainers 2 --entry none
 registry add-sdk --record x
-registry validate --submission s
-registry unyank --repo r --id 0.1.0 --reason x
+registry validate --index i
+registry yank --repo r --name hexbite --version 1.0.0 --reason x
 registry yank-sdk --repo r --id 0.1.0
 registry revoke-sdk --id 0.1.0 --reason x
 registry unyank-sdk --repo r --reason x

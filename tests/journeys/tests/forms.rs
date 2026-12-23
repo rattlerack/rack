@@ -275,7 +275,7 @@ fn each_long_command_reports_the_steps_it_declares() {
 #[test]
 fn setting_up_and_preparing_a_can_report_their_steps() {
     let w = world("steps-more");
-    let out = w.at("submission").to_string_lossy().into_owned();
+    let out = w.at("prepared").to_string_lossy().into_owned();
     let (declared, done) = steps(&w, "", &["setup", "--sdk", "0.2.0"]);
     assert_eq!(declared, done);
     assert_eq!(steps(&w, "frames", &["lock"]).1.len(), 5);

@@ -1,8 +1,7 @@
 //! The seed cans' gate on the real SDK (F16, T06, T07), through the CLI. A maintainer's
 //! registry, signed with the test key and served as the fixture origin, starts with the SDK; each
-//! seed can of registry/seeds is locked and prepared by its author, matches its committed
-//! submission in registry/submissions, is reviewed (by test identities: the real review records
-//! belong to the real registry), built with every proof checked and its tests run, uploaded,
+//! seed can of registry/seeds is committed in a repository of its own, locked and prepared by its
+//! author, listed in an index of cans, reviewed (by test identities), built with every proof checked and its tests run, uploaded,
 //! published and served in a new signed snapshot. A can whose proof is false is refused by the
 //! checked build and never catalogued. The example of examples/demo then adds tincan, locks the
 //! graph, is tested, built, run and verified, and prints exactly "Rattle".
@@ -12,12 +11,11 @@ use std::path::Path;
 use std::process::Command;
 
 use rack_e2e::*;
-use rack_project::{BUILD_FILE, INITIAL_VERSION, LOCK_FILE, MANIFEST_FILE, MODULE_FILE};
-use rack_publish::{SOURCE_DIR, SUBMISSION_FILE, prepare, read_project};
-use rack_registrytest::{Outcome, digest};
-use rack_schema::Submission;
+use rack_project::{BUILD_FILE, INITIAL_VERSION, MANIFEST_FILE, MODULE_FILE};
+use rack_publish::{compare_with_commit, prepare, read_project, source_of};
+use rack_registrytest::Outcome;
 
-use crate::publication::Registry;
+use crate::publication::{Registry, commit_project};
 
 /// The order the seed cans are published in: each after the cans it depends on.
 const SEEDS: [&str; 3] = ["buzztail", "hexbite", "tincan"];
@@ -30,7 +28,6 @@ pub fn seeds_and_the_example() -> Outcome {
     let site = Site::new("e2e-seeds", &origin);
     let a = site.place("a");
     let work = a.work();
-    let update = std::env::var_os("RACK_E2E_UPDATE_SUBMISSIONS");
 
     // The maintainer's registry, with the SDK in snapshot 1.
     let mut registry = Registry::start(&rack, &site, &a, &sdk);
@@ -39,27 +36,18 @@ pub fn seeds_and_the_example() -> Outcome {
     a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
 
     for (i, name) in SEEDS.into_iter().enumerate() {
-        // The author: a copy of the seed, locked and prepared.
+        // The author: a copy of the seed, locked, committed and prepared.
         copy_into(&[repository().join("registry/seeds").join(name)], &work.join("seeds"));
         let lib = work.join("seeds").join(name);
         a.cli(&rack, &lib, 0, &["lock"]);
-        let prepared = work.join(format!("{name}-submission"));
-        let p = a.cli(&rack, &lib, 0, &["can", "prepare", "--out", prepared.to_str().unwrap()]);
-        let committed = match &update {
-            None => repository().join("registry/submissions").join(name).join("1.0.0"),
-            Some(folder) => {
-                let to = Path::new(folder).join(name).join("1.0.0");
-                copy_into(&[prepared.join(SOURCE_DIR), prepared.join(SUBMISSION_FILE)], &to);
-                to
-            }
-        };
-        same_submission(&prepared, &committed);
+        commit_project(&lib);
+        let p = a.cli(&rack, &lib, 0, &["can", "prepare", "--out", work.join(format!("{name}-prepared")).to_str().unwrap()]);
 
-        // The maintainer: the committed submission, reviewed, built and published.
-        let submission = registry.submit(&a, name, "1.0.0", &committed);
+        // The maintainer: the version listed, reviewed, built and published.
+        let listed = registry.list(&a, &lib, "1.0.0", &fs::read_to_string(text(&p["versionPath"])).unwrap());
         let out = site.path().join(format!("{name}-build"));
-        let b = registry.build(&a, &submission, &manifest.id, &out, text(&p["sha256"]));
-        registry.publish(&a, &origin, &manifest.id, &out, &b);
+        let b = registry.build(&a, &listed, &manifest.id, &out, text(&p["sha256"]));
+        registry.publish(&a, &origin, &listed, &manifest.id, &out, &b);
         registry.deploy(&a, &origin, i as i64 + 2);
 
         // A consumer sees the release, its SDK attestation and its archive digest.
@@ -75,7 +63,7 @@ pub fn seeds_and_the_example() -> Outcome {
     Ok(())
 }
 
-/// A can whose proof is false: its author's prepare refuses it, and a submission made without
+/// A can whose proof is false: its author's prepare refuses it, and a version listed without
 /// that check is refused by the checked build and never catalogued.
 fn false_proof_is_never_published(rack: &Path, a: &Place, registry: &mut Registry, site: &Site, sdk: &rack_schema::SdkManifest) {
     let work = a.work();
@@ -83,12 +71,15 @@ fn false_proof_is_never_published(rack: &Path, a: &Place, registry: &mut Registr
     let bad = work.join("badproof");
     edit(&bad.join("src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ low }");
     a.cli(rack, &bad, 0, &["lock"]);
-    let refused = a.cli(rack, &bad, 6, &["can", "prepare", "--out", work.join("bad-submission").to_str().unwrap()]);
+    commit_project(&bad);
+    let refused = a.cli(rack, &bad, 6, &["can", "prepare", "--out", work.join("bad-prepared").to_str().unwrap()]);
     assert_eq!(refused["code"], "PROOF_FAILED", "prepare of a false proof: {refused}");
     let unchecked = work.join("bad-unchecked");
-    prepare(&read_project(&bad).unwrap(), sdk, &digest(&fs::read(bad.join(LOCK_FILE)).unwrap()), &unchecked).unwrap();
-    let submission = registry.submit(a, "badproof", INITIAL_VERSION, &unchecked);
-    let refused = a.cli(rack, site.path(), 6, &registry.build_args(&submission, &sdk.id, &site.path().join("bad-build")));
+    let tree = read_project(&bad).unwrap();
+    let source = source_of(&bad, &compare_with_commit(&bad, &tree).unwrap()).unwrap();
+    let (_, table) = prepare(&tree, sdk, source.as_ref(), &unchecked).unwrap().version.unwrap();
+    let listed = registry.list(a, &bad, INITIAL_VERSION, &table);
+    let refused = a.cli(rack, site.path(), 6, &registry.build_args(&listed, &sdk.id, &site.path().join("bad-build")));
     assert_eq!(refused["code"], "PROOF_FAILED", "the checked build of a false proof: {refused}");
     assert_eq!(a.rack(rack, 5, &["info", "badproof"])["code"], "RESOLUTION", "a can that was never published has info");
 }
@@ -118,16 +109,4 @@ fn example_runs(rack: &Path, a: &Place) {
     let ran = a.raw(rack, &demo, &["run"]);
     assert!(ran.code == 0 && ran.stdout == "Rattle\n", "rack run: {ran:?}");
     assert_eq!(a.cli(rack, &demo, 0, &["verify"])["proofsChecked"], true);
-}
-
-/// A prepared submission is a committed one: the same source files, and the same submission.json
-/// but for the lock's digest, which names the author's own lock.
-fn same_submission(prepared: &Path, committed: &Path) {
-    assert_eq!(files(&prepared.join(SOURCE_DIR)), files(&committed.join(SOURCE_DIR)), "the prepared source is not the committed one");
-    let read = |dir: &Path| {
-        let mut s = Submission::parse(&fs::read(dir.join(SUBMISSION_FILE)).unwrap()).unwrap();
-        s.lock_sha256 = String::new();
-        s
-    };
-    assert_eq!(read(prepared), read(committed), "the prepared submission.json is not the committed one");
 }

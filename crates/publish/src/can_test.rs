@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use rack_registrytest::Home;
-use rack_schema::{Manifest, Submission, Time};
+use rack_schema::{Manifest, Time};
 
 use crate::fixture_test::*;
 use crate::*;
@@ -33,24 +33,31 @@ fn test_prepare_is_deterministic() {
     let home = Home::new("prepare");
     let sdk = new_sdk("0.1.0");
     let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: "a".repeat(40), pushed: true };
     let mut results = Vec::new();
-    let mut submissions = Vec::new();
+    let mut versions = Vec::new();
     for (i, (mode, mtime)) in [(0o644, T0), (0o600, T0.add(1000 * 3600))].into_iter().enumerate() {
         let dir = home.path().join("place").join(format!("{}", (b'a' + i as u8) as char)).join("hexbite");
         write_project(&dir, &tree, mode, mtime);
         let read = read_project(&dir).unwrap();
-        let res = prepare(&read, &sdk.manifest, &rack_project::sha256(b"lock"), &home.path().join(format!("out-{i}"))).unwrap();
-        submissions.push(std::fs::read(&res.manifest_path).unwrap());
+        let res = prepare(&read, &sdk.manifest, Some(&source), &home.path().join(format!("out-{i}"))).unwrap();
+        let (file, text) = res.version.clone().unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), text);
+        versions.push(text);
         results.push(res);
     }
     let a = std::fs::read(&results[0].archive_path).unwrap();
     let b = std::fs::read(&results[1].archive_path).unwrap();
     assert!(a == b && results[0].sha256 == results[1].sha256 && rack_project::sha256(&a) == results[0].sha256, "two prepares of the same source differ");
-    assert!(submissions[0] == submissions[1], "two prepares wrote different submission.json");
+    assert!(versions[0] == versions[1], "two prepares wrote different tables for the index");
     assert_eq!(results[0].archive_path.file_name().unwrap().to_string_lossy(), archive_name("hexbite", "1.0.0", &results[0].sha256));
-    let sub = Submission::parse(&submissions[0]).unwrap();
-    assert!(sub.archive_sha256 == results[0].sha256 && sub.size_bytes == a.len() as i64 && sub.source_file_hashes.len() == tree.files.len(), "{sub:?}");
-    assert!(!sub.source_file_hashes.contains_key(rack_project::LOCK_FILE), "the lock is in the can");
+    let entry = format!("schema = 1\nowner = \"alice\"\nowner-id = 1\n\n{}", versions[0]);
+    let entry = rack_schema::Entry::parse("hexbite", entry.as_bytes()).unwrap();
+    let v = entry.version("1.0.0").unwrap();
+    assert_eq!((&v.sha256, &v.repository, &v.folder, &v.commit), (&results[0].sha256, &source.repository, &source.folder, &source.commit));
+    // Outside a GitHub repository there is nothing for the index to name.
+    let res = prepare(&tree, &sdk.manifest, None, &home.path().join("out-none")).unwrap();
+    assert!(res.version.is_none() && res.sha256 == results[0].sha256 && !home.path().join("out-none").join(VERSION_FILE).exists());
 }
 
 // The archive is the canonical one of section 8.4.
@@ -432,4 +439,34 @@ fn test_a_notice_outside_the_can_is_named() {
     assert_eq!(notice_outside(&dir, &read).unwrap(), Some(root.join("NOTICE")));
     assert_eq!(notice_outside(&dir, &tree.set("NOTICE", b"Unicode\n")).unwrap(), None, "the can has its own");
     assert_eq!(notice_outside(&root, &tree).unwrap(), None, "the can is at the repository's root");
+}
+
+// What prepare gives the index of a project: its GitHub repository, its folder and commit there,
+// and whether the repository is known to have that commit.
+#[test]
+fn test_source_of_a_project() {
+    let home = Home::new("source-of");
+    let sdk = new_sdk("0.1.0");
+    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let top = home.path().join("repo");
+    let dir = top.join("cans/hexbite");
+    for f in &tree.files {
+        write_file(&dir.join(&f.path), &f.data);
+    }
+    let find = || source_of(&dir, &compare_with_commit(&dir, &tree).unwrap()).unwrap();
+    assert_eq!(find(), None, "a project in no repository");
+    git(&top, &["init", "-q", "-b", "main"]);
+    assert_eq!(find(), None, "a repository with no commit");
+    git(&top, &["add", "-A"]);
+    git(&top, &["commit", "-q", "-m", "one"]);
+    assert_eq!(find(), None, "a repository with no origin");
+    git(&top, &["remote", "add", "origin", "https://gitlab.com/alice/tools"]);
+    assert_eq!(find(), None, "a repository elsewhere");
+    let commit = git(&top, &["rev-parse", "HEAD"]);
+    for url in ["https://github.com/alice/tools", "https://github.com/alice/tools.git", "git@github.com:alice/tools.git", "ssh://git@github.com/alice/tools.git"] {
+        git(&top, &["remote", "set-url", "origin", url]);
+        assert_eq!(find(), Some(Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: commit.clone(), pushed: false }), "{url}");
+    }
+    git(&top, &["update-ref", "refs/remotes/origin/main", &commit]);
+    assert!(find().unwrap().pushed);
 }

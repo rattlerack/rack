@@ -11,7 +11,6 @@
 //! | `RACK_E2E_ARCHIVE` | the SDK archive the gates install |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |
 //! | `RACK_MEASURES_OUT` | a folder for the raw times of section 11's measurements |
-//! | `RACK_E2E_UPDATE_SUBMISSIONS` | a folder to write the seeds' prepared submissions to, instead of comparing them |
 
 use std::collections::BTreeMap;
 use std::fs;

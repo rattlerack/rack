@@ -1,2 +1,2 @@
-error: registry owner needs --reason
-hint: usage: rack registry owner --repo DIR --name NAME --owner LOGIN --reason TEXT
+error: registry change needs --build
+hint: usage: rack registry change --repo DIR --before INDEX --index INDEX --agreed IDS --maintainers IDS --entry RUN --build RUN

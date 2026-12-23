@@ -1,6 +1,7 @@
 # tincan
 
-Frames for byte payloads, written in Rattle on [hexbite](../hexbite) and [buzztail](../buzztail).
+Frames for byte payloads, written in Rattle on [hexbite](https://github.com/jowharshamshiri/hexbite)
+and [buzztail](https://github.com/jowharshamshiri/buzztail).
 
 ```rattle
 pub fn encode(bytes: &[u8]) -> Result<String, PacketError>

@@ -38,7 +38,7 @@ fn reads_every_field() {
     assert!(parse(&demo("\n[dependencies]\ntincan = \"1.0.0\"\n", "")).unwrap().dependencies.is_empty(), "a manifest may name no dependency");
 }
 
-// What the lock and the submission hash is the content alone.
+// What the lock hashes is the content alone.
 #[test]
 fn canonical_form_is_of_the_content() {
     let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0","version":"0.1.0"}"#;

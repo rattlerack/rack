@@ -4,111 +4,32 @@
 use std::collections::BTreeMap;
 
 use crate::base64;
-use crate::documents::{LICENSES, LockedCan, MAX_LOCKED_CANS, MAX_CAN_ARCHIVE, decode_base64, parse_document};
+use crate::documents::{LockedCan, MAX_LOCKED_CANS, decode_base64, parse_document};
 use crate::encode::{m, nullable, string_map, strings};
+use crate::entry::check_source_folder;
 use crate::fields::*;
 use crate::json::Value;
 use crate::time::{Time, format_time};
 use crate::Error;
 
 /// Limits on the publication documents (specification section 8.4).
-pub const MAX_SUBMISSION_BYTES: usize = 1 << 20;
 pub const MAX_REVIEW_BYTES: usize = 16 << 10;
 pub const MAX_REGISTRY_CONFIG_BYTES: usize = 16 << 10;
 pub const MAX_PROOF_REPORT_BYTES: usize = 1 << 20;
 pub const MAX_CAN_FILES: usize = 2000;
 pub const MAX_DESCRIPTION: usize = 256;
-/// The most characters of the approval a review without a reviewer rests on.
-pub const MAX_APPROVAL_CHARACTERS: usize = 1024;
 
 /// The size of an Ed25519 public key.
 pub const PUBLIC_KEY_SIZE: usize = 32;
 
-// --- 8.4 submission.json ----------------------------------------------------------------
+// --- 8.4 What publishing needs of a manifest ----------------------------------------------
 
-/// What publishing needs of a library's manifest, as its submission.json repeats it.
+/// What publishing needs of a library's manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorMetadata {
     pub description: String,
     pub homepage: String,
     pub license: String,
-}
-
-impl AuthorMetadata {
-    fn read(o: &mut Object) -> Result<AuthorMetadata, Error> {
-        Ok(AuthorMetadata {
-            description: o.string("description", &bounded_text(1, MAX_DESCRIPTION))?,
-            homepage: o.string("homepage", &check_https_url)?,
-            license: o.string("license", &one_of(LICENSES))?,
-        })
-    }
-
-    /// The metadata as a JSON value.
-    pub fn value(&self) -> Value {
-        Value::obj(vec![
-            m("schema", Value::int(1)),
-            m("description", Value::str(&self.description)),
-            m("homepage", Value::str(&self.homepage)),
-            m("license", Value::str(&self.license)),
-        ])
-    }
-}
-
-/// A library's submission.json: what `rack can prepare` made and the author submits for
-/// review with the library's source.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Submission {
-    pub name: String,
-    pub version: String,
-    pub archive_sha256: String,
-    pub size_bytes: i64,
-    pub sdk_id: String,
-    pub manifest_sha256: String,
-    pub lock_sha256: String,
-    pub author_metadata: AuthorMetadata,
-    pub source_file_hashes: BTreeMap<String, String>,
-}
-
-impl Submission {
-    /// Reads and validates submission.json.
-    pub fn parse(data: &[u8]) -> Result<Submission, Error> {
-        let v = parse_document(data, MAX_SUBMISSION_BYTES)?;
-        let mut o = as_object(&v, "")?;
-        o.schema_version()?;
-        let name = o.string("name", &check_can_name)?;
-        let version = o.string("version", &check_version)?;
-        let archive_sha256 = o.string("archiveSha256", &check_digest)?;
-        let size_bytes = o.integer("sizeBytes", 1, MAX_CAN_ARCHIVE)?;
-        let sdk_id = o.string("sdkId", &check_version)?;
-        let manifest_sha256 = o.string("manifestSha256", &check_digest)?;
-        let lock_sha256 = o.string("lockSha256", &check_digest)?;
-        let mut mo = o.object("authorMetadata")?;
-        mo.schema_version()?;
-        let author_metadata = AuthorMetadata::read(&mut mo)?;
-        mo.done()?;
-        let source_file_hashes = o.string_map("sourceFileHashes", Some(MAX_CAN_FILES), &check_relative_path, &check_digest)?;
-        if source_file_hashes.is_empty() {
-            return Err(field_error("sourceFileHashes", "must list the can's files"));
-        }
-        o.done()?;
-        Ok(Submission { name, version, archive_sha256, size_bytes, sdk_id, manifest_sha256, lock_sha256, author_metadata, source_file_hashes })
-    }
-
-    /// The submission as a JSON value.
-    pub fn value(&self) -> Value {
-        Value::obj(vec![
-            m("schema", Value::int(1)),
-            m("name", Value::str(&self.name)),
-            m("version", Value::str(&self.version)),
-            m("archiveSha256", Value::str(&self.archive_sha256)),
-            m("sizeBytes", Value::int(self.size_bytes)),
-            m("sdkId", Value::str(&self.sdk_id)),
-            m("manifestSha256", Value::str(&self.manifest_sha256)),
-            m("lockSha256", Value::str(&self.lock_sha256)),
-            m("authorMetadata", self.author_metadata.value()),
-            m("sourceFileHashes", string_map(&self.source_file_hashes)),
-        ])
-    }
 }
 
 // --- 8.5 review.json --------------------------------------------------------------------
@@ -143,7 +64,7 @@ fn check_pull_request(s: &str, path: &str) -> Result<(), Error> {
 }
 
 /// `^https://github\.com/LOGIN/[A-Za-z0-9._-]{1,100}$`
-fn check_repo(s: &str, path: &str) -> Result<(), Error> {
+pub(crate) fn check_repo(s: &str, path: &str) -> Result<(), Error> {
     if github_url(s, str::is_empty) {
         Ok(())
     } else {
@@ -160,10 +81,10 @@ fn check_anchor(s: &str, path: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The maintainer's record of a submission's review (sections 8.4, 8.5 and S06): who submitted
-/// it in which pull request, the maintainer who approved its licence and ownership, and the
-/// separate reviewer of its source. A registry whose review is optional also takes one that
-/// nobody else reviewed, which gives instead the approval it is published on.
+/// The record of a version's review (sections 8.4, 8.5 and S06), as its pull request on the index
+/// gives it: the owner who submitted it, the maintainer who merged it, having approved its licence
+/// and ownership, and the separate reviewer of its source. A registry whose review is optional
+/// also takes one that nobody else reviewed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     pub name: String,
@@ -173,9 +94,6 @@ pub struct Review {
     pub maintainer: String,
     /// Someone other than the maintainer and the submitter, or none when nobody else reviewed it.
     pub reviewer: Option<String>,
-    /// The maintainer's own words that approve publishing it, with their date: given exactly when
-    /// there is no reviewer.
-    pub approval: Option<String>,
 }
 
 impl Review {
@@ -197,8 +115,7 @@ impl Review {
         let maintainer = o.string("maintainer", &check_login)?;
         let reviewer = o.nullable_string("reviewer", &check_login)?;
         let Some(reviewer) = reviewer else {
-            let approval = o.string("approval", &bounded_text(1, MAX_APPROVAL_CHARACTERS))?;
-            return Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: None, approval: Some(approval) });
+            return Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: None });
         };
         // Logins are ASCII, so case folding them is ASCII's.
         if maintainer.eq_ignore_ascii_case(&reviewer) {
@@ -209,12 +126,12 @@ impl Review {
         if submitter.eq_ignore_ascii_case(&reviewer) {
             return Err(field_error(&join(&o.path, "reviewer"), format!("must be someone other than the submitter {submitter:?}")));
         }
-        Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: Some(reviewer), approval: None })
+        Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: Some(reviewer) })
     }
 
     /// The review as a JSON value.
     pub fn value(&self) -> Value {
-        let mut members = vec![
+        Value::obj(vec![
             m("schema", Value::int(1)),
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
@@ -222,11 +139,7 @@ impl Review {
             m("pullRequest", Value::str(&self.pull_request)),
             m("maintainer", Value::str(&self.maintainer)),
             m("reviewer", nullable(&self.reviewer)),
-        ];
-        if let Some(approval) = &self.approval {
-            members.push(m("approval", Value::str(approval)));
-        }
-        Value::obj(members)
+        ])
     }
 }
 
@@ -262,8 +175,7 @@ impl ReviewPolicy {
 
 /// The registry's identity in its catalog state: its id, the origin that serves its catalog,
 /// the public key its catalogs are signed with, the release registry that publishes its SDKs and
-/// cans, whether it asks for a second person's review, and the GitHub repository of its reviewed
-/// sources.
+/// cans, and whether it asks for a second person's review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryConfig {
     pub registry_id: String,
@@ -272,7 +184,6 @@ pub struct RegistryConfig {
     /// The release registry's anchor, with no slash at its end.
     pub release_registry: String,
     pub review: ReviewPolicy,
-    pub source_repo: String,
 }
 
 impl RegistryConfig {
@@ -294,9 +205,8 @@ impl RegistryConfig {
         })?;
         let release_registry = o.string("releaseRegistry", &check_anchor)?;
         let review = ReviewPolicy::of(&o.string("review", &one_of(&["required", "optional"]))?).expect("checked");
-        let source_repo = o.string("sourceRepo", &check_repo)?;
         o.done()?;
-        Ok(RegistryConfig { registry_id, origin, public_key, release_registry, review, source_repo })
+        Ok(RegistryConfig { registry_id, origin, public_key, release_registry, review })
     }
 
     /// The configuration as a JSON value.
@@ -308,7 +218,6 @@ impl RegistryConfig {
             m("publicKey", Value::str(base64::encode(&self.public_key))),
             m("releaseRegistry", Value::str(&self.release_registry)),
             m("review", Value::str(self.review.as_str())),
-            m("sourceRepo", Value::str(&self.source_repo)),
         ])
     }
 }
@@ -323,6 +232,7 @@ pub struct ProofReport {
     pub name: String,
     pub version: String,
     pub archive_sha256: String,
+    pub source_repo: String,
     pub source_commit: String,
     pub source_path: String,
     pub sdk: ProofReportSdk,
@@ -391,8 +301,9 @@ impl ProofReport {
         let name = o.string("name", &check_can_name)?;
         let version = o.string("version", &check_version)?;
         let archive_sha256 = o.string("archiveSha256", &check_digest)?;
+        let source_repo = o.string("sourceRepo", &check_repo)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
-        let source_path = o.string("sourcePath", &check_relative_path)?;
+        let source_path = o.string("sourcePath", &check_source_folder)?;
         let mut so = o.object("sdk")?;
         let sdk = ProofReportSdk {
             id: so.string("id", &check_version)?,
@@ -414,7 +325,7 @@ impl ProofReport {
         let assumptions = o.string("assumptions", &one_of(&[PROOF_TRUST_STATEMENT]))?;
         let checked_at = o.time("checkedAt")?;
         o.done()?;
-        Ok(ProofReport { name, version, archive_sha256, source_commit, source_path, sdk, graph, build, test, tests, assumptions, checked_at })
+        Ok(ProofReport { name, version, archive_sha256, source_repo, source_commit, source_path, sdk, graph, build, test, tests, assumptions, checked_at })
     }
 
     /// The report as a JSON value.
@@ -424,6 +335,7 @@ impl ProofReport {
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
             m("archiveSha256", Value::str(&self.archive_sha256)),
+            m("sourceRepo", Value::str(&self.source_repo)),
             m("sourceCommit", Value::str(&self.source_commit)),
             m("sourcePath", Value::str(&self.source_path)),
             m(
@@ -451,6 +363,11 @@ impl ProofReport {
 /// line.
 pub fn check_version_string(s: &str) -> Result<(), Error> {
     check_version(s, "")
+}
+
+/// Validates the address of a GitHub repository, `https://github.com/OWNER/REPO`.
+pub fn check_repository_string(s: &str) -> Result<(), Error> {
+    check_repo(s, "")
 }
 
 /// Validates a can's name.

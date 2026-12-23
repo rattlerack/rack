@@ -38,9 +38,9 @@ fn sdk() -> SdkManifest {
 /// MODULE.bazel and BUILD.bazel as recorded.
 const GENERATED: [&str; 6] = [
     "../examples/demo",
-    "../registry/submissions/buzztail/1.0.0/source",
-    "../registry/submissions/hexbite/1.0.0/source",
-    "../registry/submissions/tincan/1.0.0/source",
+    "../registry/seeds/buzztail",
+    "../registry/seeds/hexbite",
+    "../registry/seeds/tincan",
     "init/demo",
     "init/example",
 ];

@@ -9,14 +9,13 @@ use ed25519_dalek::SigningKey;
 use rack_failure::{Code, Error, Result};
 use rack_registrytest::{Home, Library};
 use rack_schema::names::SdkNames;
-use rack_schema::{Change, Manifest, RegistryConfig, Review, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::{Change, Entry, EntryVersion, Manifest, RegistryConfig, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
 
 use crate::*;
+use rack_schema::ROOT_FOLDER;
 
 /// 2026-12-19T12:00:00Z.
 pub(crate) const T0: Time = Time::from_unix(1_797_681_600);
-
-pub(crate) const SOURCE_REPO: &str = "https://github.com/rattlerack-test/registry";
 
 pub(crate) struct FixtureSdk {
     pub manifest: SdkManifest,
@@ -71,23 +70,27 @@ pub(crate) fn write_file(path: &Path, data: &[u8]) {
 /// A registry repository under test.
 pub(crate) struct TestRegistry {
     pub home: Home,
-    /// The git repository's root.
-    pub top: PathBuf,
-    /// The registry's folder, the root itself or one below it.
+    /// The registry's folder.
     pub repo: PathBuf,
     pub key: SigningKey,
     pub state: State,
     pub sdk: FixtureSdk,
 }
 
-/// Makes a git repository whose folder `folder` ("" for its root) has a registry's catalog state,
-/// with the SDK in its ledger, and commits it.
-pub(crate) fn new_registry(sdk: FixtureSdk, folder: &str, review: ReviewPolicy) -> TestRegistry {
+/// A version of a can that the index lists, and the clone of the can's repository.
+#[derive(Debug, Clone)]
+pub(crate) struct Submitted {
+    pub name: String,
+    pub version: String,
+    pub clone: PathBuf,
+}
+
+/// Makes a registry's catalog state, with the SDK in its ledger, in a folder of its own, and an
+/// index with no can.
+pub(crate) fn new_registry(sdk: FixtureSdk, review: ReviewPolicy) -> TestRegistry {
     let home = Home::new("publish");
-    let top = home.path().join("repo");
-    let repo = if folder.is_empty() { top.clone() } else { top.join(folder) };
-    std::fs::create_dir_all(&repo).unwrap();
-    git(&top, &["init", "-q", "-b", "main"]);
+    let repo = home.path().join("registry");
+    std::fs::create_dir_all(home.path().join("index").join(CANS_DIR)).unwrap();
     let key = SigningKey::from_bytes(&[7; 32]);
     let cfg = RegistryConfig {
         registry_id: rack_registrytest::REGISTRY_ID.into(),
@@ -95,14 +98,11 @@ pub(crate) fn new_registry(sdk: FixtureSdk, folder: &str, review: ReviewPolicy) 
         public_key: key.verifying_key().to_bytes(),
         release_registry: rack_registrytest::RELEASES.into(),
         review,
-        source_repo: SOURCE_REPO.into(),
     };
     init_state(&repo, &cfg).unwrap();
     let mut state = State::open(&repo).unwrap();
     state.append(Change::AddSdk(sdk.record.clone()), T0).unwrap();
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "registry"]);
-    TestRegistry { home, top, repo, key, state, sdk }
+    TestRegistry { home, repo, key, state, sdk }
 }
 
 impl TestRegistry {
@@ -133,40 +133,71 @@ impl TestRegistry {
         unreachable!()
     }
 
-    /// Prepares a tree as its author would, adds it with a review to the repository as
-    /// registry/submissions/NAME/VERSION in the registry's folder, commits it, and returns that
-    /// folder's path relative to the repository's root.
-    pub fn submit(&self, tree: &Tree, submitter: &str, edit: Option<&dyn Fn(&Path)>) -> String {
-        let out = self.temp("submission");
+    /// The index's root.
+    pub fn index_dir(&self) -> PathBuf {
+        self.home.path().join("index")
+    }
+
+    pub fn index(&self) -> Index {
+        Index::read(&self.index_dir()).unwrap()
+    }
+
+    /// Where a can's entry is.
+    pub fn entry_file(&self, name: &str) -> PathBuf {
+        self.index_dir().join(CANS_DIR).join(format!("{name}.toml"))
+    }
+
+    /// Changes the text of a can's entry.
+    pub fn edit_entry(&self, name: &str, old: &str, new: &str) {
+        let text = std::fs::read_to_string(self.entry_file(name)).unwrap();
+        assert!(text.contains(old), "{name}'s entry has no {old:?}: {text}");
+        std::fs::write(self.entry_file(name), text.replacen(old, new, 1)).unwrap();
+    }
+
+    /// Commits a can's tree at the root of a repository of its own, beside files that are not the
+    /// can's, clones it, and lists the version in the index as the owner's. `edit` changes the
+    /// repository's files before the commit; the index names the digest of the tree given.
+    pub fn submit(&self, tree: &Tree, owner: &str, edit: Option<&dyn Fn(&Path)>) -> Submitted {
+        self.submit_in(tree, owner, ROOT_FOLDER, edit)
+    }
+
+    /// The same, with the can in a folder of its repository.
+    pub fn submit_in(&self, tree: &Tree, owner: &str, folder: &str, edit: Option<&dyn Fn(&Path)>) -> Submitted {
         let m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
-        prepare(tree, &self.sdk.manifest, &rack_project::sha256(b"lock"), &out).unwrap();
-        let mut rel = format!("registry/submissions/{}/{}", m.name, m.version);
-        let mut n = 2;
-        while self.repo.join(&rel).exists() {
-            rel = format!("registry/submissions/{}/{}-{n}", m.name, m.version);
-            n += 1;
+        let origin = self.temp("origin");
+        let project = if folder == ROOT_FOLDER { origin.clone() } else { origin.join(folder) };
+        for f in &tree.files {
+            write_file(&project.join(&f.path), &f.data);
         }
-        let dir = self.repo.join(&rel);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::rename(out.join(SOURCE_DIR), dir.join(SOURCE_DIR)).unwrap();
-        std::fs::rename(out.join(SUBMISSION_FILE), dir.join(SUBMISSION_FILE)).unwrap();
-        let review = Review {
-            name: m.name.clone(),
-            version: m.version.clone(),
-            submitter: submitter.into(),
-            pull_request: "https://github.com/rattlerack-test/registry/pull/1".into(),
-            maintainer: "maintainer".into(),
-            reviewer: Some("reviewer".into()),
-            approval: None,
-        };
-        std::fs::write(dir.join(REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
+        write_file(&project.join("conformance/run.sh"), b"#!/bin/sh\n");
+        std::os::unix::fs::symlink("run.sh", project.join("conformance/link")).unwrap();
         if let Some(edit) = edit {
-            edit(&dir);
+            edit(&project);
         }
-        git(&self.repo, &["add", "-A"]);
-        git(&self.repo, &["commit", "-q", "-m", &format!("submit {} {}", m.name, m.version)]);
-        let folder = self.repo.strip_prefix(&self.top).unwrap();
-        folder.join(rel).to_str().unwrap().to_string()
+        git(&origin, &["init", "-q", "-b", "main"]);
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-q", "-m", &format!("{} {}", m.name, m.version)]);
+        let clone = self.temp("clone");
+        git(&origin, &["clone", "-q", ".", clone.to_str().unwrap()]);
+        let repository = format!("https://github.com/{owner}/{}", m.name);
+        git(&clone, &["remote", "set-url", "origin", &format!("{repository}.git")]);
+        let archive = pack(&m.name, &m.version, tree).unwrap();
+        let v = EntryVersion {
+            version: m.version.clone(),
+            repository,
+            folder: folder.into(),
+            commit: git(&clone, &["rev-parse", "HEAD"]),
+            sha256: rack_project::sha256(&archive),
+            state: Status::Active,
+            reason: None,
+        };
+        let mut versions = std::fs::read(self.entry_file(&m.name)).map(|data| Entry::parse(&m.name, &data).unwrap().versions).unwrap_or_default();
+        versions.retain(|have| have.version != v.version);
+        versions.push(v);
+        let mut text = format!("schema = 1\nowner = \"{owner}\"\nowner-id = {}\n", owner.len());
+        versions.iter().for_each(|v| text.push_str(&format!("\n{}", v.text())));
+        std::fs::write(self.entry_file(&m.name), text).unwrap();
+        Submitted { name: m.name, version: m.version, clone }
     }
 }
 

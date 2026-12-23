@@ -1,2 +1,2 @@
-error: registry yank needs --version
-hint: usage: rack registry yank --repo DIR --name NAME --version V --reason TEXT
+error: registry update needs --index
+hint: usage: rack registry update --repo DIR --index INDEX

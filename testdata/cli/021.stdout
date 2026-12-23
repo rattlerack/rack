@@ -3,19 +3,18 @@ Usage: rack registry COMMAND
 The registry maintainer's commands.
 
   registry init        start the catalog state of a new registry
-  registry validate    review a submission against the publication policy and ledger
-  registry build       review a submission again, build it with every proof checked and
+  registry plan        show what the registry lacks of what the index says
+  registry change      check a pull request on the index, and say what is next for it
+  registry validate    review a version against the publication policy and ledger
+  registry build       review a version again, build it with every proof checked and
                        test it
-  registry publish     catalogue a checked build
+  registry publish     catalogue a checked build with the record of its review
+  registry update      record the yanks, revocations and owners that the index asks for
   registry add-sdk     add an SDK release
   registry snapshot    write the next catalog payload
   registry sign        sign a payload offline
-  registry yank        stop new resolution of a release
-  registry unyank      restore a yanked release
-  registry revoke      block every use of a release, for good
   registry yank-sdk    stop new use of an SDK
   registry unyank-sdk  restore a yanked SDK
   registry revoke-sdk  block every use of an SDK, for good
-  registry owner       give a can another owner, after the transfer's own review
 
 `rack registry COMMAND --help` says all about one.

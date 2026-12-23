@@ -115,6 +115,7 @@ fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], 
         name: c.record.name.clone(),
         version: c.record.version.clone(),
         archive_sha256: c.record.archive.sha256.clone(),
+        source_repo: c.record.source_repo.clone(),
         source_commit: c.record.source_commit.clone(),
         source_path: c.record.source_path.clone(),
         sdk: ProofReportSdk {

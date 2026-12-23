@@ -1,2 +1,2 @@
 error: registry validate needs --repo
-hint: usage: rack registry validate --repo DIR --submission DIR
+hint: usage: rack registry validate --repo DIR --index INDEX --name NAME --version V --source CLONE

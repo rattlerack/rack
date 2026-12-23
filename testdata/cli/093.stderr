@@ -1,2 +1,2 @@
-error: --offline is not allowed with registry yank
-hint: usage: rack registry yank --repo DIR --name NAME --version V --reason TEXT
+error: --offline is not allowed with registry update
+hint: usage: rack registry update --repo DIR --index INDEX

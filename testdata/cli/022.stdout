@@ -1,12 +1,10 @@
-Usage: rack registry yank --repo DIR --name NAME --version V --reason TEXT
+Usage: rack registry update --repo DIR --index INDEX
 
-Stop new resolution of a release.
+Record the yanks, revocations and owners that the index asks for.
 
 Every change is a new event in the ledger; nothing is ever removed or replaced.
 
   --repo DIR     the registry's folder
-  --name NAME    the can
-  --version V    its version
-  --reason TEXT  why, for the ledger
+  --index INDEX  a checkout of the index of cans
 
 Every command also takes the flags that `rack --help` lists; this one not --offline.
