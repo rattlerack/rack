@@ -26,7 +26,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 
 - Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
 - How-to guides: [install rack and the Rattle SDK](docs/how-to/install-rack.md),
-  [work on a project day by day](docs/how-to/everyday-work.md),
+  [developing Rattle projects with rack](docs/how-to/everyday-work.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [publish a rattle can](docs/how-to/publish-a-can.md),
   [troubleshoot](docs/how-to/troubleshoot.md)
