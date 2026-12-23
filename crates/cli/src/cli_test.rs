@@ -499,7 +499,7 @@ fn registry_from_nothing_to_yank(folder: &str, review: ReviewPolicy) {
     f.origin.put(&rec.archive.url, archive);
     f.cli(0, &["registry", "add-sdk", "--repo", &repo_s, "--record", &record_s]);
 
-    // deploy signs the next snapshot and serves it as the site's latest.
+    // deploy signs the next snapshot and serves it as the origin's latest.
     let snapshots = repo.join(rack_publish::STATE_DIR).join(rack_publish::SNAPSHOTS_DIR);
     let mut sequence = 0;
     let mut deploy = || {

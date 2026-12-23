@@ -386,7 +386,7 @@ need rack fetch again.",
         flags: &[
             REPO,
             flag("registry-id", "UUID", true, "the registry's id"),
-            flag("origin", "URL", true, "where its site is served"),
+            flag("origin", "URL", true, "where its catalog is served"),
             flag("release-registry", "URL", true, "where its archives are published"),
             flag("source-repo", "URL", true, "the repository of the reviewed sources"),
             flag("public-key", "KEY", true, "its Ed25519 public key, as base64"),
