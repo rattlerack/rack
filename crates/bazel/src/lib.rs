@@ -7,6 +7,8 @@
 
 mod bazel;
 mod cgroup;
+#[cfg(test)]
+mod cgroup_test;
 mod init;
 mod probe;
 mod report;
@@ -14,7 +16,7 @@ mod sandbox;
 mod seccomp;
 
 pub use bazel::{EVENTS_LOG, FailedAction, KeptResults, Outcome, PROOF_MNEMONICS, RECORD_SUFFIX, Workspace, build, build_tree, can_repo, mod_graph, step_name, test};
-pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, prepare};
+pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, enter_scope, prepare};
 pub use init::{Facts, init, init_with};
 pub use probe::PROBE_LIMITS;
 pub use report::compiler_error;

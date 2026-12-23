@@ -902,3 +902,14 @@ fn test_an_old_catalog_warns_and_succeeds() {
     assert!(trust.split_whitespace().nth(1) == Some("warning") && trust.contains("catalog 1 is 365 days old"), "{trust}");
     assert!(!ran.stderr.contains("trust-state"), "doctor failed for the catalog's age: {}", ran.stderr);
 }
+
+#[test]
+fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
+    let asks = |line: &str| crate::confines(&line.split(' ').map(String::from).collect::<Vec<_>>());
+    for line in ["doctor", "lock", "update hexbite@1.0.0", "check", "--json build", "test --all", "verify", "run -- x", "can prepare --out d"] {
+        assert!(asks(line), "{line}");
+    }
+    for line in ["search", "info hexbite", "fetch", "deps", "can list", "self check", "--version", "build --help", "build --nonsense", "nonsense"] {
+        assert!(!asks(line), "{line}");
+    }
+}

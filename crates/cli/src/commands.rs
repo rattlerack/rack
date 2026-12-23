@@ -49,6 +49,8 @@ pub struct Command {
     pub json: bool,
     /// Whether it takes arguments after `--`.
     pub rest: bool,
+    /// Whether it runs something in the sandbox, for which rack needs a delegated scope.
+    pub confines: bool,
     /// The steps it reports, in order; none for a command that is over at once, which tells only its
     /// answer.
     pub steps: &'static [&'static str],
@@ -63,7 +65,7 @@ pub struct Command {
 /// The meaning of a flag that only rack gives itself.
 const OWN: &str = "";
 
-const PLAIN: Command = Command { name: "", params: &[], flags: &[], offline: false, json: true, rest: false, steps: &[], what: "", more: "", result: "" };
+const PLAIN: Command = Command { name: "", params: &[], flags: &[], offline: false, json: true, rest: false, confines: false, steps: &[], what: "", more: "", result: "" };
 
 const fn needed(field: &'static str, shown: &'static str, what: &'static str) -> Param {
     Param { field, shown, many: Many::One, what }
@@ -137,6 +139,7 @@ and removes it.",
     },
     Command {
         name: "doctor",
+        confines: true,
         offline: true,
         what: "check this host, rack itself, the trust state and the default SDK",
         more: "Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of memory, 10 GiB
@@ -149,6 +152,7 @@ It installs nothing.",
     },
     Command {
         name: "check",
+        confines: true,
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "check only the functions whose names start with NAME, and what they use" }],
         flags: &[MEMBER, ALL],
         offline: true,
@@ -161,6 +165,7 @@ nothing and runs no test, and its pass is not a build's.",
     },
     Command {
         name: "test",
+        confines: true,
         flags: &[MEMBER, ALL],
         offline: true,
         steps: &["inputs", "proof results", "build and tests"],
@@ -172,6 +177,7 @@ workspace it is for that member, and at the workspace's top for all of them.",
     },
     Command {
         name: "build",
+        confines: true,
         flags: &[MEMBER, ALL],
         offline: true,
         steps: &["inputs", "proof results", "build", "result"],
@@ -186,6 +192,7 @@ locks again on its own: a stale lock fails with status 5.",
     },
     Command {
         name: "run",
+        confines: true,
         flags: &[MEMBER],
         offline: true,
         json: false,
@@ -198,6 +205,7 @@ rack exits with its status, or 128 plus the signal that ended it.",
     },
     Command {
         name: "verify",
+        confines: true,
         flags: &[MEMBER, ALL],
         offline: true,
         steps: &["inputs", "proofs", "trust report"],
@@ -250,6 +258,7 @@ is then stale.",
     },
     Command {
         name: "update",
+        confines: true,
         params: &[CANS],
         steps: &["catalog", "resolve", "cans", "check the graph", "write"],
         what: "change direct dependencies' least versions, and lock",
@@ -259,6 +268,7 @@ is then stale.",
     },
     Command {
         name: "lock",
+        confines: true,
         flags: &[switch("regenerate", "replace generated files edited by hand, keeping a copy of each in .rack/reports/")],
         steps: &["catalog", "resolve", "cans", "check the graph", "write"],
         what: "resolve the graph and write rack.lock",
@@ -293,6 +303,7 @@ needs no lock and builds nothing.",
     },
     Command {
         name: "can prepare",
+        confines: true,
         flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty")],
         steps: &["inputs", "files", "resolve", "build", "tests", "pack"],
         what: "check, build and test this library and write its archive and its table for the index",
@@ -449,6 +460,7 @@ root says so.",
     },
     Command {
         name: "registry build",
+        confines: true,
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("sdk", "ID", true, "the installed SDK to check it with"), flag("out", "DIR", true, "where the build output goes")],
         steps: &["build", "tests"],
         what: "review a version again, build it with every proof checked and test it",

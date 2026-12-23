@@ -133,6 +133,11 @@ impl Context<'_> {
     }
 }
 
+/// Whether `args` ask for a command that runs something in the sandbox, and not for its help.
+pub fn confines(args: &[String]) -> bool {
+    matches!(parse(args).asks, Ok(Asks::Run(line)) if line.command.confines)
+}
+
 /// Executes one rack invocation and returns its exit status.
 pub fn run(ctx: &Context, args: &[String]) -> i32 {
     let parsed = parse(args);

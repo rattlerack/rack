@@ -1,5 +1,6 @@
 //! The rack executable. Started as the sandbox's init (section S05), it runs the init; otherwise
-//! it runs one rack invocation, which the terminal's signals reach, and exits with its status.
+//! it runs one rack invocation, which the terminal's signals reach, and exits with its status. One that
+//! confines what it runs is first put in a scope of its own.
 
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +11,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
+    }
+    if rack_cli::confines(&args[1..]) {
+        rack_bazel::enter_scope(&args[1..]);
     }
     let cancel = Cancel::new();
     rack_cli::signals::watch(&cancel);

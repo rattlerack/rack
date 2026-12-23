@@ -6,7 +6,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -54,8 +56,7 @@ impl Cgroups {
 
 /// rack's delegated cgroup subtree, prepared on first use. rack's own cgroup must be on cgroup
 /// v2, belong to this user, offer the memory, pids and cpu controllers, and hold no process but
-/// rack: that is what a delegated scope gives, such as
-/// `systemd-run --user --scope -p Delegate=yes rack ...`. rack then moves itself into a leaf of
+/// rack: that is what [`enter_scope`] gives it. rack then moves itself into a leaf of
 /// that cgroup and enables the controllers for the operations' cgroups. Anything else fails
 /// closed with UNSUPPORTED_HOST, naming what is missing.
 pub fn delegated() -> Result<Arc<Cgroups>> {
@@ -97,9 +98,8 @@ fn read_words(path: &Path) -> io::Result<Vec<String>> {
     Ok(fs::read_to_string(path)?.split_whitespace().map(String::from).collect())
 }
 
-/// Prepares the subtree of the process `pid`, whose cgroup `self_file` names, on the hierarchy
-/// mounted at `mount`.
-pub fn prepare(mount: &Path, self_file: &Path, pid: u32) -> Result<Cgroups> {
+/// The cgroup that `self_file` names, on the hierarchy mounted at `mount`.
+fn own_cgroup(mount: &Path, self_file: &Path) -> Result<PathBuf> {
     if statfs_type(mount).ok() != Some(CGROUP2_MAGIC) {
         return Err(unsupported(format!("no cgroup v2 hierarchy is mounted at {}: rack needs a unified (v2) cgroup hierarchy", mount.display())));
     }
@@ -113,7 +113,53 @@ pub fn prepare(mount: &Path, self_file: &Path, pid: u32) -> Result<Cgroups> {
         )));
     }
     let own = mount.join(lines[0].trim_start_matches("0::/"));
-    let own = if lines[0] == "0::/" { mount.to_path_buf() } else { own };
+    Ok(if lines[0] == "0::/" { mount.to_path_buf() } else { own })
+}
+
+/// Whether the process `pid` has a delegated cgroup to itself, which is what [`prepare`] asks. It
+/// changes nothing.
+pub(crate) fn has_scope(mount: &Path, self_file: &Path, pid: u32) -> bool {
+    own_cgroup(mount, self_file)
+        .and_then(|own| check_delegated(&own).map(|()| own))
+        .is_ok_and(|own| read_lines(&own.join("cgroup.procs")).is_ok_and(|p| p == [pid.to_string()]))
+}
+
+/// Set for the rack that [`enter_scope`] starts, which starts no other.
+pub(crate) const SCOPED: &str = "RACK_IN_SCOPE";
+
+/// Puts this process in a delegated scope of its own when it has none, by becoming `systemd-run`,
+/// which becomes rack again with the same arguments, terminal and process id. Call it before
+/// anything is written or started. It returns when there is nothing to do or it cannot be done:
+/// [`delegated`] then says what the host lacks.
+pub fn enter_scope(args: &[String]) {
+    let bus = std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("bus").exists());
+    let tried = std::env::var_os(SCOPED).is_some();
+    let alone = has_scope(Path::new("/sys/fs/cgroup"), Path::new("/proc/self/cgroup"), std::process::id());
+    if needs_scope(alone, tried, bus)
+        && let Ok(rack) = std::env::current_exe()
+    {
+        // exec returns only when systemd-run cannot be started.
+        let _ = scoped(&rack, args).exec();
+    }
+}
+
+/// Whether to start a scope: rack has none (`alone`), has not `tried`, and the user's systemd
+/// answers on its `bus`.
+pub(crate) fn needs_scope(alone: bool, tried: bool, bus: bool) -> bool {
+    !alone && !tried && bus
+}
+
+/// The command that starts `rack` with `args` in a delegated scope.
+pub(crate) fn scoped(rack: &Path, args: &[String]) -> Command {
+    let mut c = Command::new("systemd-run");
+    c.args(["--user", "--scope", "--quiet", "-p", "Delegate=yes", "--"]).arg(rack).args(args).env(SCOPED, "1");
+    c
+}
+
+/// Prepares the subtree of the process `pid`, whose cgroup `self_file` names, on the hierarchy
+/// mounted at `mount`.
+pub fn prepare(mount: &Path, self_file: &Path, pid: u32) -> Result<Cgroups> {
+    let own = own_cgroup(mount, self_file)?;
     let base = if own.file_name().is_some_and(|n| n == SELF_GROUP) {
         // rack has already moved itself (another delegated() in this process).
         own.parent().expect("a cgroup leaf has a parent").to_path_buf()
@@ -125,7 +171,7 @@ pub fn prepare(mount: &Path, self_file: &Path, pid: u32) -> Result<Cgroups> {
         let procs = read_lines(&base.join("cgroup.procs")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", base.display())))?;
         if procs.len() != 1 || procs[0] != pid.to_string() {
             return Err(unsupported(format!(
-                "rack's cgroup {} holds other processes ({}): start rack as the only process of a delegated scope, as with `systemd-run --user --scope -p Delegate=yes rack ...`",
+                "rack's cgroup {} holds other processes ({}), and rack could not start a scope of its own: that takes systemd-run and a systemd user session, which you have when you log in on the console, over SSH or in a desktop session",
                 base.display(),
                 procs.join(", ")
             )));
@@ -153,14 +199,14 @@ fn check_delegated(dir: &Path) -> Result<()> {
     // SAFETY: getuid has no preconditions and cannot fail.
     if info.uid() != unsafe { libc::getuid() } {
         return Err(unsupported(format!(
-            "rack's cgroup {} is not delegated to this user: start rack in a delegated scope, as with `systemd-run --user --scope -p Delegate=yes rack ...`",
+            "rack's cgroup {} is not delegated to this user, and rack could not start a scope of its own: that takes systemd-run and a systemd user session, which you have when you log in on the console, over SSH or in a desktop session",
             dir.display()
         )));
     }
     for name in ["cgroup.procs", "cgroup.subtree_control"] {
         if !writable(&dir.join(name)) {
             return Err(unsupported(format!(
-                "this user cannot write {}: start rack in a delegated scope, as with `systemd-run --user --scope -p Delegate=yes rack ...`",
+                "this user cannot write {}, and rack could not start a scope of its own",
                 dir.join(name).display()
             )));
         }
