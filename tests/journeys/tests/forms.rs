@@ -2,6 +2,7 @@
 //! reference (docs/reference/cli.md, "Where rack runs").
 
 use rack_journeys::{Cmd, Ended, World};
+use rack_schema::Lock;
 
 fn world(name: &str) -> World {
     World::new(env!("CARGO_BIN_EXE_rack-on-a-world"), name)
@@ -285,6 +286,22 @@ fn setting_up_and_preparing_a_can_report_their_steps() {
     assert_eq!(declared, done);
     let (declared, done) = steps(&w, "site/wire", &["can", "prepare", "--out", &format!("{out}-wire")]);
     assert_eq!(declared, done);
+}
+
+// A member's can is resolved for the can alone, so the workspace's lock is not the one it was built with: that
+// one is kept beside the archive. A project of its own has its lock in its folder.
+#[test]
+fn a_members_lock_is_kept_beside_its_archive() {
+    let w = world("member-lock");
+    let (member, own) = (w.at("prepared-wire"), w.at("prepared-frames"));
+    let before = std::fs::read(w.at("site/rack.lock")).ok();
+    assert_eq!(w.rack("site/wire", &["can", "prepare", "--out", &member.to_string_lossy()]).run().code, 0);
+    let lock = Lock::parse(&std::fs::read(member.join("rack.lock")).expect("no lock beside the member's archive")).unwrap();
+    assert_eq!(lock.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["wire"]);
+    assert_eq!(std::fs::read(w.at("site/rack.lock")).ok(), before, "preparing a member changed the workspace's lock");
+    assert_eq!(w.rack("frames", &["lock"]).run().code, 0);
+    assert_eq!(w.rack("frames", &["can", "prepare", "--out", &own.to_string_lossy()]).run().code, 0);
+    assert!(own.is_dir() && !own.join("rack.lock").exists(), "a project's lock was kept twice");
 }
 
 #[test]
