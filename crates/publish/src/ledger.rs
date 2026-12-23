@@ -33,6 +33,7 @@ pub enum Refusal {
     RecordMismatch,
     AlreadySupported,
     OwnerUnknown,
+    Unreviewed,
 }
 
 impl Refusal {
@@ -44,6 +45,7 @@ impl Refusal {
             Refusal::SdkUnusable | Refusal::SdkExists | Refusal::SdkNotActive | Refusal::SdkUnknown => RULE_SDK,
             Refusal::DependencyUnusable => RULE_DEPENDENCY,
             Refusal::Capacity => RULE_CAPACITY,
+            Refusal::Unreviewed => RULE_REVIEW,
             _ => RULE_STATUS,
         }
     }
@@ -66,6 +68,7 @@ impl fmt::Display for Refusal {
             Refusal::RecordMismatch => "the release's immutable fields differ from the published record's",
             Refusal::AlreadySupported => "the release is already checked against this SDK",
             Refusal::OwnerUnknown => "the ledger has no release of this can, so it has no owner",
+            Refusal::Unreviewed => "nobody but its author and the maintainer reviewed it, and this registry asks for a second person's review",
         })
     }
 }
@@ -102,6 +105,8 @@ pub struct Dep {
 /// The model's `Ledger`: the facts of each record, and the owners.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
+    /// Whether the registry takes a release that no second person reviewed.
+    pub review_optional: bool,
     pub sdks: Vec<SdkFact>,
     pub cans: Vec<CanFact>,
     pub owners: Vec<Owner>,
@@ -112,7 +117,7 @@ pub struct Facts {
 pub enum Event {
     AddSdk(SdkFact),
     SetSdk { id: String, status: Status },
-    Publish { name: String, version: String, immutable: String, sdk: String, report: String, submitter: String, deps: Vec<Dep> },
+    Publish { name: String, version: String, immutable: String, reviewed: bool, sdk: String, report: String, submitter: String, deps: Vec<Dep> },
     Attest { name: String, version: String, immutable: String, sdk: String, report: String, deps: Vec<Dep> },
     SetRelease { name: String, version: String, status: Status },
     SetOwner { name: String, owner: String },
@@ -192,9 +197,12 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
             }
             Ok(n)
         }
-        Event::Publish { name, version, immutable, sdk, report, submitter, deps } => {
+        Event::Publish { name, version, immutable, reviewed, sdk, report, submitter, deps } => {
             if find_release(f, name, version).is_some() {
                 return Err(Refusal::DuplicateVersion);
+            }
+            if !(f.review_optional || *reviewed) {
+                return Err(Refusal::Unreviewed);
             }
             if owned_by_other(f, name, submitter) {
                 return Err(Refusal::Unauthorized);
@@ -213,6 +221,7 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
                 name: name.clone(),
                 version: version.clone(),
                 immutable: immutable.clone(),
+                reviewed: *reviewed,
                 state: Status::Active,
                 supported: vec![sdk.clone()],
                 reports: vec![Report { sdk: sdk.clone(), value: report.clone() }],
@@ -274,6 +283,9 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
 /// The registry's records, as its events made them, in the order they were added.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ledger {
+    /// Whether the registry takes a release that no second person reviewed, as its configuration
+    /// says.
+    pub review_optional: bool,
     pub sdks: Vec<SdkRecord>,
     pub releases: Vec<CanRecord>,
     pub owners: Vec<Owner>,
@@ -282,7 +294,7 @@ pub struct Ledger {
 impl Ledger {
     /// The ledger's facts, as the model reads them.
     pub fn facts(&self) -> Result<Facts> {
-        let mut f = Facts { owners: self.owners.clone(), ..Facts::default() };
+        let mut f = Facts { review_optional: self.review_optional, owners: self.owners.clone(), ..Facts::default() };
         for r in &self.sdks {
             f.sdks.push(sdk_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute SDK {}'s facts", r.id)))?);
         }
@@ -417,6 +429,10 @@ fn check_release_change(kind: &str, r: &CanRecord, v: &rack_schema::Review) -> R
     if v.name != r.name || v.version != r.version {
         return Err(policy_error(RULE_REVIEW, "", format!("the review is of {}@{}, not {}@{}", v.name, v.version, r.name, r.version)));
     }
+    if r.reviewed != v.reviewer.is_some() {
+        let says = |reviewed: bool| if reviewed { "reviewed by a second person" } else { "not reviewed" };
+        return Err(policy_error(RULE_REVIEW, "", format!("{}@{}'s record says it is {}, but its review says it is {}", r.name, r.version, says(r.reviewed), says(v.reviewer.is_some()))));
+    }
     if r.owner != v.submitter {
         return Err(policy_error(RULE_OWNER, "", format!("{}@{}'s owner is {}, but its submitter is {}", r.name, r.version, r.owner, v.submitter)));
     }
@@ -437,7 +453,7 @@ pub fn event_of(c: &Change) -> Result<Event> {
             if matches!(c, Change::Attest { .. }) {
                 Event::Attest { name, version, immutable, sdk, report, deps }
             } else {
-                Event::Publish { name, version, immutable, sdk, report, submitter: review.submitter.clone(), deps }
+                Event::Publish { name, version, immutable, reviewed: f.reviewed, sdk, report, submitter: review.submitter.clone(), deps }
             }
         }
         Change::SetRelease { name, version, status, .. } => Event::SetRelease { name: name.clone(), version: version.clone(), status: locked_state(*status) },

@@ -8,10 +8,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Change, Envelope, LedgerEvent, Payload, RegistryConfig, Time, Value, format_time};
+use rack_schema::{Change, Envelope, LedgerEvent, Payload, RegistryConfig, ReviewPolicy, Time, Value, format_time};
 use rack_trust::{Candidate, Root, Snapshot as Facts, Verdict, decide, snapshot_of, verify_signature};
 
 use crate::ledger::Ledger;
+use crate::policy::{RULE_REVIEW, policy_error};
 
 pub const STATE_DIR: &str = "release/catalog-state";
 pub const CONFIG_FILE: &str = "registry.json";
@@ -108,7 +109,7 @@ impl State {
 
     /// The trust root a client of this registry embeds.
     pub fn root(&self) -> Root {
-        Root { origin: self.config.origin.clone(), registry_id: self.config.registry_id.clone(), public_key: self.config.public_key }
+        Root { origin: self.config.origin.clone(), registry_id: self.config.registry_id.clone(), public_key: self.config.public_key, review: self.config.review }
     }
 
     /// Reads and verifies the catalog state of the registry repository at `repo`. A ledger whose
@@ -121,7 +122,8 @@ impl State {
             Error::wrap(Code::InvalidArgument, e, format!("{} has no catalog state: {STATE_DIR}/{CONFIG_FILE} is missing or unreadable", repo.display()))
         })?;
         let config = RegistryConfig::parse(&data).map_err(|e| Error::wrap(Code::Integrity, e, format!("{STATE_DIR}/{CONFIG_FILE} is invalid")))?;
-        let mut s = State { repo: repo.to_path_buf(), config, events: vec![], ledger: Ledger::default(), snapshots: vec![], last_hash: None, prefixes: vec![] };
+        let ledger = Ledger { review_optional: config.review == ReviewPolicy::Optional, ..Ledger::default() };
+        let mut s = State { repo: repo.to_path_buf(), config, events: vec![], ledger, snapshots: vec![], last_hash: None, prefixes: vec![] };
         s.read_ledger()?;
         s.read_snapshots()?;
         Ok(s)
@@ -194,6 +196,7 @@ impl State {
             key_matches: true,
             signature_valid: true,
             registry_matches: p.registry_id == self.config.registry_id,
+            review_optional: root.review == ReviewPolicy::Optional,
             issued_at: p.issued_at.unix(),
             snapshot: facts.clone(),
         };
@@ -273,6 +276,29 @@ fn temp_file(dir: &Path) -> Result<(fs::File, PathBuf)> {
         }
     }
     Err(Error::new(Code::Io, format!("cannot write in {}: no free temporary name", dir.display())))
+}
+
+/// Refuses a registry that takes a release without a second person's review unless `root`, the
+/// trust root of the rack that runs, is that very registry's and says so. A rack built for a
+/// registry that asks for the review works on no other kind, whatever registry.json says.
+pub fn check_review_policy(c: &RegistryConfig, root: impl FnOnce() -> Result<Root>) -> Result<()> {
+    if c.review == ReviewPolicy::Required {
+        return Ok(());
+    }
+    let root = root()?;
+    if root.review == ReviewPolicy::Optional && root.registry_id == c.registry_id && root.public_key == c.public_key {
+        return Ok(());
+    }
+    Err(policy_error(
+        RULE_REVIEW,
+        CONFIG_FILE,
+        format!(
+            "{CONFIG_FILE} makes review optional for registry {}, but this rack is built for registry {}, whose review is {}: only a rack built for a registry that says so may work on it",
+            c.registry_id,
+            root.registry_id,
+            root.review.as_str()
+        ),
+    ))
 }
 
 /// Creates the catalog state of a new registry in `repo`, with its configuration and no events

@@ -149,6 +149,11 @@ impl<'a> Object<'a> {
         }
     }
 
+    /// Whether the object has the field: a member that a document has only when it says something.
+    pub fn has(&self, name: &str) -> bool {
+        self.members.iter().any(|m| m.name == name)
+    }
+
     pub fn array(&mut self, name: &str, max: usize) -> Result<(&'a [Value], String), Error> {
         let (v, path) = self.field(name)?;
         let Value::Array(elements) = v else {

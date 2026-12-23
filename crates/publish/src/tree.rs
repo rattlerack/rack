@@ -232,7 +232,7 @@ impl Git {
         Ok(out.stdout)
     }
 
-    /// The repository's root folder.
+    /// The repository's root folder, wherever in it `self.dir` is.
     pub fn toplevel(&self) -> Result<String> {
         Ok(String::from_utf8_lossy(&self.run(&["rev-parse", "--show-toplevel"])?).trim().to_string())
     }

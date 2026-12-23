@@ -9,7 +9,7 @@ use ed25519_dalek::SigningKey;
 use rack_failure::{Code, Error, Result};
 use rack_registrytest::{Home, Library};
 use rack_schema::names::SdkNames;
-use rack_schema::{Change, Manifest, RegistryConfig, Review, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::{Change, Manifest, RegistryConfig, Review, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
 
 use crate::*;
 
@@ -71,25 +71,30 @@ pub(crate) fn write_file(path: &Path, data: &[u8]) {
 /// A registry repository under test.
 pub(crate) struct TestRegistry {
     pub home: Home,
+    /// The git repository's root.
+    pub top: PathBuf,
+    /// The registry's folder, the root itself or one below it.
     pub repo: PathBuf,
     pub key: SigningKey,
     pub state: State,
     pub sdk: FixtureSdk,
 }
 
-/// Makes a git repository with a registry's catalog state, whose ledger has the SDK, and
-/// commits it.
-pub(crate) fn new_registry(sdk: FixtureSdk) -> TestRegistry {
+/// Makes a git repository whose folder `folder` ("" for its root) has a registry's catalog state,
+/// with the SDK in its ledger, and commits it.
+pub(crate) fn new_registry(sdk: FixtureSdk, folder: &str, review: ReviewPolicy) -> TestRegistry {
     let home = Home::new("publish");
-    let repo = home.path().join("repo");
+    let top = home.path().join("repo");
+    let repo = if folder.is_empty() { top.clone() } else { top.join(folder) };
     std::fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&top, &["init", "-q", "-b", "main"]);
     let key = SigningKey::from_bytes(&[7; 32]);
     let cfg = RegistryConfig {
         registry_id: rack_registrytest::REGISTRY_ID.into(),
         origin: rack_registrytest::ORIGIN.into(),
         public_key: key.verifying_key().to_bytes(),
         release_registry: rack_registrytest::RELEASES.into(),
+        review,
         source_repo: SOURCE_REPO.into(),
     };
     init_state(&repo, &cfg).unwrap();
@@ -97,7 +102,7 @@ pub(crate) fn new_registry(sdk: FixtureSdk) -> TestRegistry {
     state.append(Change::AddSdk(sdk.record.clone()), T0).unwrap();
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "registry"]);
-    TestRegistry { home, repo, key, state, sdk }
+    TestRegistry { home, top, repo, key, state, sdk }
 }
 
 impl TestRegistry {
@@ -129,8 +134,8 @@ impl TestRegistry {
     }
 
     /// Prepares a tree as its author would, adds it with a review to the repository as
-    /// registry/submissions/NAME/VERSION, commits it, and returns that folder's path relative
-    /// to the repository.
+    /// registry/submissions/NAME/VERSION in the registry's folder, commits it, and returns that
+    /// folder's path relative to the repository's root.
     pub fn submit(&self, tree: &Tree, submitter: &str, edit: Option<&dyn Fn(&Path)>) -> String {
         let out = self.temp("submission");
         let m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
@@ -151,7 +156,8 @@ impl TestRegistry {
             submitter: submitter.into(),
             pull_request: "https://github.com/rattlerack-test/registry/pull/1".into(),
             maintainer: "maintainer".into(),
-            reviewer: "reviewer".into(),
+            reviewer: Some("reviewer".into()),
+            approval: None,
         };
         std::fs::write(dir.join(REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
         if let Some(edit) = edit {
@@ -159,7 +165,8 @@ impl TestRegistry {
         }
         git(&self.repo, &["add", "-A"]);
         git(&self.repo, &["commit", "-q", "-m", &format!("submit {} {}", m.name, m.version)]);
-        rel
+        let folder = self.repo.strip_prefix(&self.top).unwrap();
+        folder.join(rel).to_str().unwrap().to_string()
     }
 }
 

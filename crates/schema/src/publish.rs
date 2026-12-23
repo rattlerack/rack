@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::base64;
 use crate::documents::{LICENSES, LockedCan, MAX_LOCKED_CANS, MAX_CAN_ARCHIVE, decode_base64, parse_document};
-use crate::encode::{m, string_map, strings};
+use crate::encode::{m, nullable, string_map, strings};
 use crate::fields::*;
 use crate::json::Value;
 use crate::time::{Time, format_time};
@@ -18,6 +18,8 @@ pub const MAX_REGISTRY_CONFIG_BYTES: usize = 16 << 10;
 pub const MAX_PROOF_REPORT_BYTES: usize = 1 << 20;
 pub const MAX_CAN_FILES: usize = 2000;
 pub const MAX_DESCRIPTION: usize = 256;
+/// The most characters of the approval a review without a reviewer rests on.
+pub const MAX_APPROVAL_CHARACTERS: usize = 1024;
 
 /// The size of an Ed25519 public key.
 pub const PUBLIC_KEY_SIZE: usize = 32;
@@ -160,7 +162,8 @@ fn check_anchor(s: &str, path: &str) -> Result<(), Error> {
 
 /// The maintainer's record of a submission's review (sections 8.4, 8.5 and S06): who submitted
 /// it in which pull request, the maintainer who approved its licence and ownership, and the
-/// separate reviewer of its source.
+/// separate reviewer of its source. A registry whose review is optional also takes one that
+/// nobody else reviewed, which gives instead the approval it is published on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     pub name: String,
@@ -168,7 +171,11 @@ pub struct Review {
     pub submitter: String,
     pub pull_request: String,
     pub maintainer: String,
-    pub reviewer: String,
+    /// Someone other than the maintainer and the submitter, or none when nobody else reviewed it.
+    pub reviewer: Option<String>,
+    /// The maintainer's own words that approve publishing it, with their date: given exactly when
+    /// there is no reviewer.
+    pub approval: Option<String>,
 }
 
 impl Review {
@@ -188,7 +195,11 @@ impl Review {
         let submitter = o.string("submitter", &check_login)?;
         let pull_request = o.string("pullRequest", &check_pull_request)?;
         let maintainer = o.string("maintainer", &check_login)?;
-        let reviewer = o.string("reviewer", &check_login)?;
+        let reviewer = o.nullable_string("reviewer", &check_login)?;
+        let Some(reviewer) = reviewer else {
+            let approval = o.string("approval", &bounded_text(1, MAX_APPROVAL_CHARACTERS))?;
+            return Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: None, approval: Some(approval) });
+        };
         // Logins are ASCII, so case folding them is ASCII's.
         if maintainer.eq_ignore_ascii_case(&reviewer) {
             return Err(field_error(&join(&o.path, "reviewer"), format!("must be someone other than the maintainer {maintainer:?}")));
@@ -198,28 +209,61 @@ impl Review {
         if submitter.eq_ignore_ascii_case(&reviewer) {
             return Err(field_error(&join(&o.path, "reviewer"), format!("must be someone other than the submitter {submitter:?}")));
         }
-        Ok(Review { name, version, submitter, pull_request, maintainer, reviewer })
+        Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: Some(reviewer), approval: None })
     }
 
     /// The review as a JSON value.
     pub fn value(&self) -> Value {
-        Value::obj(vec![
+        let mut members = vec![
             m("schema", Value::int(1)),
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
             m("submitter", Value::str(&self.submitter)),
             m("pullRequest", Value::str(&self.pull_request)),
             m("maintainer", Value::str(&self.maintainer)),
-            m("reviewer", Value::str(&self.reviewer)),
-        ])
+            m("reviewer", nullable(&self.reviewer)),
+        ];
+        if let Some(approval) = &self.approval {
+            members.push(m("approval", Value::str(approval)));
+        }
+        Value::obj(members)
     }
 }
 
 // --- release/catalog-state/registry.json ------------------------------------------------
 
+/// Whether a registry asks for a review of each release by someone other than its author and the
+/// maintainer. A rack's trust root says it of the registry that rack trusts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPolicy {
+    /// Every release has one.
+    Required,
+    /// A release may lack one, and its record then says that it is not reviewed.
+    Optional,
+}
+
+impl ReviewPolicy {
+    /// The policy a name gives, `required` or `optional`.
+    pub fn of(s: &str) -> Option<ReviewPolicy> {
+        match s {
+            "required" => Some(ReviewPolicy::Required),
+            "optional" => Some(ReviewPolicy::Optional),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReviewPolicy::Required => "required",
+            ReviewPolicy::Optional => "optional",
+        }
+    }
+}
+
 /// The registry's identity in its catalog state: its id, the origin that serves its catalog,
 /// the public key its catalogs are signed with, the release registry that publishes its SDKs and
-/// cans, and the GitHub repository of its reviewed sources.
+/// cans, whether it asks for a second person's review, and the GitHub repository of its reviewed
+/// sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryConfig {
     pub registry_id: String,
@@ -227,6 +271,7 @@ pub struct RegistryConfig {
     pub public_key: [u8; PUBLIC_KEY_SIZE],
     /// The release registry's anchor, with no slash at its end.
     pub release_registry: String,
+    pub review: ReviewPolicy,
     pub source_repo: String,
 }
 
@@ -248,9 +293,10 @@ impl RegistryConfig {
             field_error("publicKey", format!("decodes to {} bytes, not the {PUBLIC_KEY_SIZE} of an Ed25519 public key", raw.len()))
         })?;
         let release_registry = o.string("releaseRegistry", &check_anchor)?;
+        let review = ReviewPolicy::of(&o.string("review", &one_of(&["required", "optional"]))?).expect("checked");
         let source_repo = o.string("sourceRepo", &check_repo)?;
         o.done()?;
-        Ok(RegistryConfig { registry_id, origin, public_key, release_registry, source_repo })
+        Ok(RegistryConfig { registry_id, origin, public_key, release_registry, review, source_repo })
     }
 
     /// The configuration as a JSON value.
@@ -261,6 +307,7 @@ impl RegistryConfig {
             m("origin", Value::str(&self.origin)),
             m("publicKey", Value::str(base64::encode(&self.public_key))),
             m("releaseRegistry", Value::str(&self.release_registry)),
+            m("review", Value::str(self.review.as_str())),
             m("sourceRepo", Value::str(&self.source_repo)),
         ])
     }

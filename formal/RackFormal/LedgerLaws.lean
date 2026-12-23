@@ -7,7 +7,8 @@ claims about `apply`: every accepted event keeps the ledger well formed and
 breaks nothing a client checks of a newer catalog (no record dropped or
 changed, no revoked record restored, no support withdrawn), no version is
 published twice, only a can's owner publishes it, a publication needs an
-active SDK and usable dependencies, and the ledger never passes its capacity.
+active SDK and usable dependencies, a registry that asks for a second person's
+review of each release holds none without one, and the ledger never passes its capacity.
 -/
 import Lungo
 import RackFormal.Catalog
@@ -188,15 +189,15 @@ def AppendOnly (f : Step) : Prop :=
 /-- A version that is catalogued is never published again. -/
 @[lungo_spec "lungo.state"]
 def NoOverwrite (f : Step) : Prop :=
-  ∀ l name version immutable sdk report submitter deps, (findRelease l name version).isSome →
-    f l (.publish name version immutable sdk report submitter deps) = .refused .duplicateVersion
+  ∀ l name version immutable reviewed sdk report submitter deps, (findRelease l name version).isSome →
+    f l (.publish name version immutable reviewed sdk report submitter deps) = .refused .duplicateVersion
 
 /-- Only a can's owner publishes it, and the first publisher of a can
 becomes its owner. -/
 @[lungo_spec "lungo.state"]
 def OwnerPublishes (f : Step) : Prop :=
-  ∀ l name version immutable sdk report submitter deps l',
-    f l (.publish name version immutable sdk report submitter deps) = .ok l' →
+  ∀ l name version immutable reviewed sdk report submitter deps l',
+    f l (.publish name version immutable reviewed sdk report submitter deps) = .ok l' →
       (ownerOf l name = none ∨ ownerOf l name = some submitter) ∧ ownerOf l' name = some submitter
 
 /-- A release is catalogued, or gains an SDK, only against an active SDK, and
@@ -204,12 +205,19 @@ only when each dependency's minimum version is an active release checked
 against that SDK. -/
 @[lungo_spec "lungo.state"]
 def NeedsUsableInputs (f : Step) : Prop :=
-  (∀ l name version immutable sdk report submitter deps l',
-    f l (.publish name version immutable sdk report submitter deps) = .ok l' →
+  (∀ l name version immutable reviewed sdk report submitter deps l',
+    f l (.publish name version immutable reviewed sdk report submitter deps) = .ok l' →
       sdkUsable l sdk = true ∧ deps.all (depUsable l sdk) = true) ∧
   (∀ l name version immutable sdk report deps l',
     f l (.attest name version immutable sdk report deps) = .ok l' →
       sdkUsable l sdk = true ∧ deps.all (depUsable l sdk) = true)
+
+/-- No event changes whether the registry asks for a second person's review, and
+one that asks for it, whose releases all have it, takes no release without. -/
+@[lungo_spec "lungo.state"]
+def ReviewHeld (f : Step) : Prop :=
+  ∀ l e l', f l e = .ok l' → l'.reviewOptional = l.reviewOptional ∧
+    (l.reviewOptional = false → (∀ r ∈ l.cans, r.reviewed = true) → ∀ r ∈ l'.cans, r.reviewed = true)
 
 theorem ok_inj {a b : Ledger} (h : Outcome.ok a = Outcome.ok b) : a = b := by cases h; rfl
 
@@ -264,9 +272,9 @@ theorem setSdk_ok {l l' : Ledger} {id : String} {st : Status} (hw : WellFormed l
       · simp only [f]; simp [hio, hrev]
     · exact cans_kept _ hk
 
-theorem publish_ok {l l' : Ledger} {name version immutable sdk report submitter : String}
+theorem publish_ok {l l' : Ledger} {name version immutable : String} {reviewed : Bool} {sdk report submitter : String}
     {deps : List (String × String)} (hw : WellFormed l)
-    (h : apply l (.publish name version immutable sdk report submitter deps) = .ok l') :
+    (h : apply l (.publish name version immutable reviewed sdk report submitter deps) = .ok l') :
     WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
   obtain ⟨hn, hk, hc, ho⟩ := hw
   simp only [apply] at h
@@ -281,19 +289,21 @@ theorem publish_ok {l l' : Ledger} {name version immutable sdk report submitter 
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   next hcap =>
   have e := ok_inj h; subst e
   have hnone : findRelease l name version = none := by simpa using hdup
   refine ⟨⟨hn, ?_, ?_, ?_⟩, ?_⟩
-  · show ((l.cans ++ [newRelease name version immutable sdk report]).map key).Nodup
+  · show ((l.cans ++ [newRelease name version immutable reviewed sdk report]).map key).Nodup
     rw [List.map_append]
     exact nodup_append_single hk (not_mem_keys hnone)
-  · show (l.cans ++ [newRelease name version immutable sdk report]).length ≤ maxReleases
+  · show (l.cans ++ [newRelease name version immutable reviewed sdk report]).length ≤ maxReleases
     simp only [List.length_append, List.length_singleton]; omega
   · intro p hp
     show ((((if (ownerOf l name).isSome then l.owners else l.owners ++ [(name, submitter)])).find?
       (fun o => o.1 == p.name)).map (·.2)).isSome
-    have hnew : p ∈ l.cans ∨ p = newRelease name version immutable sdk report := by
+    have hnew : p ∈ l.cans ∨ p = newRelease name version immutable reviewed sdk report := by
       cases List.mem_append.mp hp with
       | inl h => exact Or.inl h
       | inr h => exact Or.inr (List.mem_singleton.mp h)
@@ -441,20 +451,22 @@ theorem apply_append_only : AppendOnly apply := by
   cases e with
   | addSdk s => exact addSdk_ok hw h
   | setSdk id st => exact setSdk_ok hw h
-  | publish name version immutable sdk report submitter deps => exact publish_ok hw h
+  | publish name version immutable reviewed sdk report submitter deps => exact publish_ok hw h
   | attest name version immutable sdk report deps => exact attest_ok hw h
   | setRelease name version st => exact setRelease_ok hw h
   | setOwner name owner => exact setOwner_ok hw h
 
 @[lungo_claim "lungo.law" subject apply spec NoOverwrite]
 theorem apply_no_overwrite : NoOverwrite apply := by
-  intro l name version immutable sdk report submitter deps h
+  intro l name version immutable reviewed sdk report submitter deps h
   simp [apply, h]
 
 @[lungo_claim "lungo.law" subject apply spec OwnerPublishes]
 theorem apply_owner_publishes : OwnerPublishes apply := by
-  intro l name version immutable sdk report submitter deps l' h
+  intro l name version immutable reviewed sdk report submitter deps l' h
   simp only [apply] at h
+  split at h
+  · cases h
   split at h
   · cases h
   split at h
@@ -485,11 +497,67 @@ theorem apply_owner_publishes : OwnerPublishes apply := by
     simp only [hsome, ite_true]
     exact hs
 
+/-- A change to the releases that keeps each one's review keeps every release reviewed. -/
+theorem map_reviewed {l : List CanRec} (f : CanRec → CanRec) (hf : ∀ x, (f x).reviewed = x.reviewed)
+    (h : ∀ r ∈ l, r.reviewed = true) : ∀ r ∈ l.map f, r.reviewed = true := by
+  intro r hr
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hr
+  rw [hf]; exact h x hx
+
+@[lungo_claim "lungo.law" subject apply spec ReviewHeld]
+theorem apply_review_held : ReviewHeld apply := by
+  intro l e l' h
+  cases e with
+  | addSdk s =>
+    simp only [apply] at h
+    repeat' split at h
+    all_goals first | cases h; done | (have e := ok_inj h; subst e; exact ⟨rfl, fun _ hr => hr⟩)
+  | setSdk id st =>
+    simp only [apply] at h
+    repeat' split at h
+    all_goals first | cases h; done | (have e := ok_inj h; subst e; exact ⟨rfl, fun _ hr => hr⟩)
+  | publish name version immutable reviewed sdk report submitter deps =>
+    simp only [apply] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    next hrev =>
+    repeat' split at h
+    all_goals first
+      | cases h; done
+      | (have e := ok_inj h
+         subst e
+         refine ⟨rfl, fun hreq hr r hm => ?_⟩
+         cases List.mem_append.mp hm with
+         | inl hm => exact hr r hm
+         | inr hm => rw [List.mem_singleton.mp hm]; simpa [hreq, newRelease] using hrev)
+  | attest name version immutable sdk report deps =>
+    simp only [apply] at h
+    repeat' split at h
+    all_goals first
+      | cases h; done
+      | (have e := ok_inj h; subst e
+         exact ⟨rfl, fun _ hr => map_reviewed _ (fun x => by split <;> rfl) hr⟩)
+  | setRelease name version st =>
+    simp only [apply] at h
+    repeat' split at h
+    all_goals first
+      | cases h; done
+      | (have e := ok_inj h; subst e
+         exact ⟨rfl, fun _ hr => map_reviewed _ (fun x => by split <;> rfl) hr⟩)
+  | setOwner name owner =>
+    simp only [apply] at h
+    repeat' split at h
+    all_goals first | cases h; done | (have e := ok_inj h; subst e; exact ⟨rfl, fun _ hr => hr⟩)
+
 @[lungo_claim "lungo.law" subject apply spec NeedsUsableInputs]
 theorem apply_needs_usable_inputs : NeedsUsableInputs apply := by
   constructor
-  · intro l name version immutable sdk report submitter deps l' h
+  · intro l name version immutable reviewed sdk report submitter deps l' h
     simp only [apply] at h
+    split at h
+    · cases h
     split at h
     · cases h
     split at h

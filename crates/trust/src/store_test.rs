@@ -30,7 +30,7 @@ fn other_key() -> SigningKey {
 }
 
 fn root() -> Root {
-    Root { origin: "https://registry.example".into(), registry_id: REGISTRY_ID.into(), public_key: signing_key().verifying_key().to_bytes() }
+    Root { origin: "https://registry.example".into(), registry_id: REGISTRY_ID.into(), public_key: signing_key().verifying_key().to_bytes(), review: rack_schema::ReviewPolicy::Required }
 }
 
 fn key_id(k: &SigningKey) -> String {
@@ -68,6 +68,7 @@ fn release(name: &str, version: &str) -> CanRecord {
         archive: Archive { url: format!("https://registry.rattlerack.test/releases/hexbite/release/1.0.0/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 100 },
         source_commit: COMMIT_A.into(),
         source_path: format!("cans/{name}"),
+        reviewed: true,
         supported_sdks: vec!["0.1.0".into()],
         proof_report_sha256_by_sdk: [("0.1.0".to_string(), DIGEST_B.to_string())].into(),
         proof_report_url_by_sdk: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json".to_string())].into(),

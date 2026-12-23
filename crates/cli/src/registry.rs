@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use rack_failure::{Code, Error, Result};
 use rack_publish::State;
 use rack_schema::names::SdkNames;
-use rack_schema::{LedgerEvent, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::{LedgerEvent, ReviewPolicy, SdkManifest, SdkRecord, Status, Time};
 use rack_sdk::{Installed, Manager};
 
 use crate::json::J;
@@ -17,7 +17,7 @@ use crate::{Context, Invocation, REGISTRY_USAGE, split_command};
 /// The maintainer's commands and the options each takes, all required but sign's --previous.
 fn options_of(sub: &str) -> Option<&'static [&'static str]> {
     Some(match sub {
-        "init" => &["repo", "registry-id", "origin", "release-registry", "source-repo", "public-key"],
+        "init" => &["repo", "registry-id", "origin", "release-registry", "source-repo", "public-key", "review"],
         "validate" => &["repo", "submission"],
         "build" => &["repo", "submission", "sdk", "out"],
         "publish" => &["repo", "build"],
@@ -121,16 +121,20 @@ fn run_registry(ctx: &Context, sub: &str, opts: &BTreeMap<String, String>, json:
             let key: [u8; 32] = rack_schema::base64::decode_canonical(&opt("public-key"))
                 .and_then(|k| k.try_into().ok())
                 .ok_or_else(|| Error::new(Code::InvalidArgument, "--public-key must be the standard base64 of a 32-byte Ed25519 public key"))?;
-            let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_registry: opt("release-registry"), source_repo: opt("source-repo") };
+            let review = ReviewPolicy::of(&opt("review"))
+                .ok_or_else(|| Error::new(Code::InvalidArgument, format!("--review must be required or optional, not {}", rack_publish::go_quote(&opt("review")))))?;
+            let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_registry: opt("release-registry"), review, source_repo: opt("source-repo") };
             let repo = PathBuf::from(opt("repo"));
+            rack_publish::check_review_policy(&c, || Ok(ctx.manager(json)?.root))?;
             rack_publish::init_state(&repo, &c)?;
             let path = shown(&repo.join(rack_publish::STATE_DIR).join(rack_publish::CONFIG_FILE));
             return Ok((J::sorted(vec![("path".into(), J::str(&path))]), format!("wrote {path}: review and commit it\n")));
         }
-        "sign" => return sign(opts, now),
+        "sign" => return sign(ctx, opts, now, json),
         _ => {}
     }
     let mut s = State::open(Path::new(&opt("repo")))?;
+    rack_publish::check_review_policy(&s.config, || Ok(ctx.manager(json)?.root))?;
     let reason = opt("reason");
     let event = match sub {
         "yank" | "unyank" | "revoke" => rack_publish::set_release(&mut s, &opt("name"), &opt("version"), status_for(sub), &reason, now)?,
@@ -233,7 +237,18 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
     }
 }
 
-fn sign(opts: &BTreeMap<String, String>, now: Time) -> Result<(J, String)> {
+/// The review policy a payload is signed under: this rack's trust root's when the payload is of that
+/// registry and the key is its own, and a required one for any other.
+fn signing_policy(ctx: &Context, payload: &[u8], key: &[u8; 32], json: bool) -> Result<ReviewPolicy> {
+    let payload = rack_schema::Payload::parse(payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the payload is invalid"))?;
+    if payload.cans.iter().all(|r| r.reviewed) {
+        return Ok(ReviewPolicy::Required);
+    }
+    let root = ctx.manager(json)?.root;
+    Ok(if root.registry_id == payload.registry_id && &root.public_key == key { root.review } else { ReviewPolicy::Required })
+}
+
+fn sign(ctx: &Context, opts: &BTreeMap<String, String>, now: Time, json: bool) -> Result<(J, String)> {
     let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
     let payload = std::fs::read(opt("payload")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read the payload {}", opt("payload"))))?;
     let key = rack_publish::read_signing_key(Path::new(&opt("key")))?;
@@ -241,7 +256,8 @@ fn sign(opts: &BTreeMap<String, String>, now: Time) -> Result<(J, String)> {
         Some(p) => Some(std::fs::read(p).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read the previous snapshot {p}")))?),
         None => None,
     };
-    let envelope = rack_publish::sign(&payload, &key, previous.as_deref(), now)?;
+    let review = signing_policy(ctx, &payload, &key.verifying_key().to_bytes(), json)?;
+    let envelope = rack_publish::sign(&payload, &key, previous.as_deref(), review, now)?;
     rack_publish::write_new(Path::new(&opt("out")), &envelope)?;
     let res = J::sorted(vec![("path".into(), J::str(opt("out"))), ("sha256".into(), J::str(rack_project::sha256(&envelope)))]);
     Ok((res, format!("signed {} into {}\n", opt("payload"), opt("out"))))

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Envelope, Payload, Time, format_time};
+use rack_schema::{Envelope, Payload, ReviewPolicy, Time, format_time};
 use rack_trust::{Candidate, FUTURE_SKEW, Root, Snapshot as Facts, Verdict, decide, payload_hash, snapshot_of, verify_signature};
 
 use crate::ledger::MAX_RELEASES;
@@ -41,6 +41,7 @@ fn candidate(s: &State, p: &Payload, payload: &[u8]) -> Result<Candidate> {
         key_matches: true,
         signature_valid: true,
         registry_matches: p.registry_id == s.config.registry_id,
+        review_optional: s.config.review == ReviewPolicy::Optional,
         issued_at: p.issued_at.unix(),
         snapshot: f,
     })
@@ -135,11 +136,12 @@ pub fn read_signing_key(path: &Path) -> Result<SigningKey> {
 /// its schema, and, after the first, that it follows the previous signed snapshot as a client
 /// that trusts that one would accept (same registry and key, the next sequence, chained to its
 /// payload, nothing dropped or changed). The first snapshot has no previous one. It refuses a
-/// payload issued further after `now` than clients accept. It returns the envelope's bytes.
-pub fn sign(payload: &[u8], key: &SigningKey, previous: Option<&[u8]>, now: Time) -> Result<Vec<u8>> {
+/// payload issued further after `now` than clients accept, and one that lists a release no second
+/// person reviewed unless `review`, the policy of the registry's trust root, allows it. It returns the envelope's bytes.
+pub fn sign(payload: &[u8], key: &SigningKey, previous: Option<&[u8]>, review: ReviewPolicy, now: Time) -> Result<Vec<u8>> {
     let p = Payload::parse(payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the payload is invalid"))?;
     let public = key.verifying_key().to_bytes();
-    let root = Root { origin: String::new(), registry_id: p.registry_id.clone(), public_key: public };
+    let root = Root { origin: String::new(), registry_id: p.registry_id.clone(), public_key: public, review };
     let mut prior: Option<Facts> = None;
     match (p.sequence, previous) {
         (1, Some(_)) => return Err(Error::new(Code::InvalidArgument, "the payload is sequence 1, which has no previous snapshot")),
@@ -166,9 +168,9 @@ pub fn sign(payload: &[u8], key: &SigningKey, previous: Option<&[u8]>, now: Time
         _ => {}
     }
     let facts = snapshot_of(&p, payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the payload's facts"))?;
-    let c = Candidate { key_matches: true, signature_valid: true, registry_matches: true, issued_at: p.issued_at.unix(), snapshot: facts };
+    let c = Candidate { key_matches: true, signature_valid: true, registry_matches: true, review_optional: review == ReviewPolicy::Optional, issued_at: p.issued_at.unix(), snapshot: facts };
     if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, c.issued_at) {
-        return Err(Error::new(Code::Integrity, format!("a client that trusts the previous snapshot would refuse this one: {reason}")));
+        return Err(Error::new(Code::Integrity, format!("a client would refuse this snapshot: {reason}")));
     }
     // Clients refuse a catalog issued more than FUTURE_SKEW ahead of their clock.
     if p.issued_at > now.add(FUTURE_SKEW) {

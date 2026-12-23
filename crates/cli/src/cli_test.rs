@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rack_failure::{Code, Error};
 use rack_registrytest::{Catalog, Home, ORIGIN, Origin, SyntheticSdk, record, root};
-use rack_schema::{Status, Time};
+use rack_schema::{ReviewPolicy, Status, Time};
 use rack_sdk::{Dirs, Host, Manager};
 use rack_transport::Cancel;
 
@@ -164,7 +164,7 @@ fn test_help_lists_commands() {
 // A build with no embedded trust root refuses to reach a registry.
 #[test]
 fn test_no_trust_root_fails_closed() {
-    if REGISTRY_ORIGIN.is_some() || REGISTRY_ID.is_some() || REGISTRY_KEY.is_some() {
+    if REGISTRY_ORIGIN.is_some() || REGISTRY_ID.is_some() || REGISTRY_KEY.is_some() || REGISTRY_REVIEW.is_some() {
         panic!("this test build embeds a trust root; build the tests without RACK_REGISTRY_*");
     }
     let home = Home::new("cli-no-root");
@@ -214,11 +214,13 @@ fn fake_host(root: &Path) -> Host {
 struct Fixture {
     origin: Origin,
     home: Home,
+    /// What the rack's trust root says of its registry's review.
+    review: rack_schema::ReviewPolicy,
 }
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        Fixture { origin: Origin::new(), home: Home::new(name) }
+        Fixture { origin: Origin::new(), home: Home::new(name), review: rack_schema::ReviewPolicy::Required }
     }
 
     /// Serves a catalog of the synthetic SDKs given, with their states.
@@ -242,7 +244,7 @@ impl Fixture {
         let (catalog_policy, archive_policy) = self.origin.policies();
         Ok(Manager {
             dirs,
-            root: root(),
+            root: rack_trust::Root { review: self.review, ..root() },
             catalog_policy,
             archive_policy,
             host: fake_host(&self.home.path().join("host")),
@@ -413,18 +415,59 @@ fn git(dir: &Path, args: &[&str]) {
 // snapshot 3; a consumer then finds it with search and info, online and offline.
 #[test]
 fn test_registry_commands_from_nothing_to_yank() {
+    registry_from_nothing_to_yank("", ReviewPolicy::Required);
+}
+
+// The same commands take a registry kept in a folder of a repository, whose review is optional and
+// whose can no second person reviewed, as staging's are: info says that it is not reviewed.
+#[test]
+fn test_registry_commands_in_a_folder_with_optional_review() {
+    registry_from_nothing_to_yank("registries/staging", ReviewPolicy::Optional);
+}
+
+// A rack built for a registry that asks for the review neither makes nor works on one whose
+// registry.json says that it is optional.
+#[test]
+fn test_a_production_rack_refuses_an_optional_review() {
+    let mut f = Fixture::new("cli-registry-review");
+    let repo = f.home.path().join("registries/prod");
+    let repo_s = repo.to_string_lossy().into_owned();
+    let public = rack_schema::base64::encode(&rack_registrytest::key().verifying_key().to_bytes());
+    let init = |review: &'static str| {
+        ["registry", "init", "--repo", &repo_s, "--registry-id", rack_registrytest::REGISTRY_ID, "--origin", ORIGIN, "--release-registry", rack_registrytest::RELEASES, "--source-repo", "https://github.com/rattlerack-test/registry", "--public-key", &public, "--review", review].map(str::to_string)
+    };
+    let run = |f: &Fixture, want: i32, args: &[String]| f.cli(want, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(run(&f, 8, &init("optional")).contains("\"rule\":\"review\"") && !repo.exists(), "init");
+    run(&f, 2, &init("some"));
+    f.review = ReviewPolicy::Optional;
+    run(&f, 0, &init("optional"));
+    f.review = ReviewPolicy::Required;
+    let out = f.home.path().join("out").to_string_lossy().into_owned();
+    for args in [
+        &["registry", "snapshot", "--repo", &repo_s, "--sequence", "1", "--out", &out][..],
+        &["registry", "validate", "--repo", &repo_s, "--submission", &repo_s],
+        &["registry", "publish", "--repo", &repo_s, "--build", &out],
+        &["registry", "owner", "--repo", &repo_s, "--name", "hexbite", "--owner", "bob", "--reason", "x"],
+    ] {
+        assert!(f.cli(8, args).contains("\"rule\":\"review\""), "{args:?}");
+    }
+}
+
+fn registry_from_nothing_to_yank(folder: &str, review: ReviewPolicy) {
     use std::os::unix::fs::PermissionsExt;
-    let f = Fixture::new("cli-registry");
-    let repo = f.home.path().join("repo");
+    let mut f = Fixture::new(&format!("cli-registry-{}", review.as_str()));
+    f.review = review;
+    let top = f.home.path().join("repo");
+    let repo = if folder.is_empty() { top.clone() } else { top.join(folder) };
     std::fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&top, &["init", "-q", "-b", "main"]);
     let key = rack_registrytest::key();
     let key_file = f.home.path().join("signing.key");
     std::fs::write(&key_file, key.to_bytes()).unwrap();
     std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
     let public = rack_schema::base64::encode(&key.verifying_key().to_bytes());
     let repo_s = repo.to_string_lossy().into_owned();
-    f.cli(0, &["registry", "init", "--repo", &repo_s, "--registry-id", rack_registrytest::REGISTRY_ID, "--origin", ORIGIN, "--release-registry", rack_registrytest::RELEASES, "--source-repo", "https://github.com/rattlerack-test/registry", "--public-key", &public]);
+    f.cli(0, &["registry", "init", "--repo", &repo_s, "--registry-id", rack_registrytest::REGISTRY_ID, "--origin", ORIGIN, "--release-registry", rack_registrytest::RELEASES, "--source-repo", "https://github.com/rattlerack-test/registry", "--public-key", &public, "--review", review.as_str()]);
 
     // The SDK release, uploaded and added.
     let syn = SyntheticSdk::new("0.1.0");
@@ -478,15 +521,16 @@ fn test_registry_commands_from_nothing_to_yank() {
     std::fs::create_dir_all(&submission).unwrap();
     std::fs::rename(prepared.join(rack_publish::SOURCE_DIR), submission.join(rack_publish::SOURCE_DIR)).unwrap();
     std::fs::rename(prepared.join(rack_publish::SUBMISSION_FILE), submission.join(rack_publish::SUBMISSION_FILE)).unwrap();
-    let review = rack_schema::Review {
+    let given = rack_schema::Review {
         name: "hexbite".into(),
         version: "1.0.0".into(),
         submitter: "alice".into(),
         pull_request: "https://github.com/rattlerack-test/registry/pull/3".into(),
         maintainer: "maintainer".into(),
-        reviewer: "reviewer".into(),
+        reviewer: (review == ReviewPolicy::Required).then(|| "reviewer".into()),
+        approval: (review == ReviewPolicy::Optional).then(|| "publish these cans".into()),
     };
-    std::fs::write(submission.join(rack_publish::REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
+    std::fs::write(submission.join(rack_publish::REVIEW_FILE), rack_schema::canonical(&given.value()).unwrap()).unwrap();
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "submit hexbite 1.0.0"]);
     let sub_s = submission.to_string_lossy().into_owned();
@@ -509,7 +553,7 @@ fn test_registry_commands_from_nothing_to_yank() {
     let inst = m.use_sdk("0.1.0").unwrap();
     let manifest = inst.manifest.clone();
     let sdks = move |id: &str| if id == manifest.id { Ok((manifest.clone(), Default::default())) } else { Err(Error::new(Code::SdkMissing, id.to_string())) };
-    let c = rack_publish::review(&state, "registry/submissions/hexbite/1.0.0", "", &sdks, Time::now()).unwrap();
+    let c = rack_publish::review(&state, &rack_publish::submission_rel(&repo, &submission).unwrap(), "", &sdks, Time::now()).unwrap();
     let report = rack_schema::ProofReport {
         name: "hexbite".into(),
         version: "1.0.0".into(),
@@ -546,6 +590,7 @@ fn test_registry_commands_from_nothing_to_yank() {
     assert!(out.contains("\"name\":\"hexbite\"") && out.contains("\"latest\":\"1.0.0\""), "search: {out}");
     let out = f.cli(0, &["info", "hexbite", "--version", "1.0.0"]);
     assert!(out.contains("\"owner\":\"alice\"") && out.contains(&built.archive.sha256), "info: {out}");
+    assert!(out.contains(&format!("\"reviewed\":{}", review == ReviewPolicy::Required)), "info: {out}");
 
     // Yanked, it leaves search but keeps its record.
     f.cli(0, &["registry", "yank", "--repo", &repo_s, "--name", "hexbite", "--version", "1.0.0", "--reason", "a bug in decode"]);
@@ -557,6 +602,7 @@ fn test_registry_commands_from_nothing_to_yank() {
     assert!(f.cli(0, &["--offline", "info", "hexbite", "--version", "1.0.0"]).contains("\"state\":\"yanked\""));
     let env = |_: Getenv, stderr: &Out, _: bool| f.manager(stderr);
     let ran = invoke_in(&env, f.home.path(), &["--offline", "info", "hexbite", "--version", "1.0.0"]);
+    assert_eq!(ran.stdout.contains("review:       not reviewed"), review == ReviewPolicy::Optional, "{}", ran.stdout);
     assert!(ran.code == 0 && ran.stdout.contains("a bug in decode") && ran.stderr.contains("cannot learn of later yanks or revocations"), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
 
     // Revocation is final.

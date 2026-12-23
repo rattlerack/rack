@@ -9,7 +9,7 @@ use std::process::Command;
 use rack_publish::*;
 use rack_registrytest::Origin;
 use rack_schema::names::SdkNames;
-use rack_schema::{Change, LockedCan, ProofReportStep, RegistryConfig, Review, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
+use rack_schema::{Change, LockedCan, ProofReportStep, RegistryConfig, Review, ReviewPolicy, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
 use rack_transport::{Cancel, Cas};
 
 /// The repository's catalog state's id, origin and source repository.
@@ -124,7 +124,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, 0, &["init", "-q", "-b", "main"]);
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
-    init_state(&repo, &RegistryConfig { registry_id: REGISTRY_ID.into(), origin: ORIGIN.into(), public_key: key.verifying_key().to_bytes(), release_registry: rack_registrytest::RELEASES.into(), source_repo: SOURCE_REPO.into() }).unwrap();
+    init_state(&repo, &RegistryConfig { registry_id: REGISTRY_ID.into(), origin: ORIGIN.into(), public_key: key.verifying_key().to_bytes(), release_registry: rack_registrytest::RELEASES.into(), review: ReviewPolicy::Required, source_repo: SOURCE_REPO.into() }).unwrap();
     let mut s = State::open(&repo).unwrap();
     s.append(Change::AddSdk(sdk_record()), at(1)).unwrap();
     git(&repo, 1, &["add", "-A"]);
@@ -150,7 +150,8 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             submitter: submitter.into(),
             pull_request: format!("https://github.com/rattlerack-test/registry/pull/{step}"),
             maintainer: "maintainer".into(),
-            reviewer: "reviewer".into(),
+            reviewer: Some("reviewer".into()),
+            approval: None,
         };
         std::fs::write(to.join(REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
         git(&repo, step, &["add", "-A"]);

@@ -195,6 +195,9 @@ pub struct CanRecord {
     pub archive: Archive,
     pub source_commit: String,
     pub source_path: String,
+    /// Whether someone other than its author and the maintainer reviewed it. The record says so
+    /// only when nobody did, as `"reviewed": false`.
+    pub reviewed: bool,
     pub supported_sdks: Vec<String>,
     pub proof_report_sha256_by_sdk: BTreeMap<String, String>,
     pub proof_report_url_by_sdk: BTreeMap<String, String>,
@@ -220,6 +223,15 @@ impl CanRecord {
         let archive = Archive::read(archive, &archive_path, MAX_CAN_ARCHIVE)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
         let source_path = o.string("sourcePath", &check_relative_path)?;
+        let reviewed = if o.has("reviewed") {
+            let (v, path) = o.field("reviewed")?;
+            if *v != Value::Bool(false) {
+                return Err(field_error(&path, "must be false: a release that a second person reviewed has no such field"));
+            }
+            false
+        } else {
+            true
+        };
         let (sdks, sdks_path) = o.array("supportedSdks", 64)?;
         if sdks.is_empty() {
             return Err(field_error(&sdks_path, "must name at least one SDK"));
@@ -267,6 +279,7 @@ impl CanRecord {
             archive,
             source_commit,
             source_path,
+            reviewed,
             supported_sdks,
             proof_report_sha256_by_sdk,
             proof_report_url_by_sdk,
@@ -278,7 +291,7 @@ impl CanRecord {
 
     /// The record as a JSON value.
     pub fn value(&self) -> Value {
-        Value::obj(vec![
+        let mut members = vec![
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
             m("owner", Value::str(&self.owner)),
@@ -295,7 +308,11 @@ impl CanRecord {
             m("state", Value::str(self.state.as_str())),
             m("reason", nullable(&self.reason)),
             m("publishedAt", Value::str(format_time(self.published_at))),
-        ])
+        ];
+        if !self.reviewed {
+            members.push(m("reviewed", Value::Bool(false)));
+        }
+        Value::obj(members)
     }
 }
 

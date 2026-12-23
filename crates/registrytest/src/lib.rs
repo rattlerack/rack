@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_schema::names::SdkNames;
-use rack_schema::{Archive, Envelope, Payload, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
+use rack_schema::{Archive, Envelope, Payload, ReviewPolicy, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
 use rack_trust::Root;
 
 mod harness;
@@ -39,7 +39,7 @@ pub fn key() -> SigningKey {
 
 /// The trust root of a test build.
 pub fn root() -> Root {
-    Root { origin: ORIGIN.into(), registry_id: REGISTRY_ID.into(), public_key: key().verifying_key().to_bytes() }
+    Root { origin: ORIGIN.into(), registry_id: REGISTRY_ID.into(), public_key: key().verifying_key().to_bytes(), review: ReviewPolicy::Required }
 }
 
 /// The lowercase hex SHA-256 of `b`.

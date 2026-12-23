@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, code_of};
 use rack_registrytest::Origin;
-use rack_schema::{Envelope, Manifest, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, Status, Submission, Time};
+use rack_schema::{Envelope, Manifest, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, Review, ReviewPolicy, Status, Submission, Time};
 use rack_transport::Cancel;
 use rack_trust::{Store, Use};
 
@@ -62,7 +62,12 @@ impl std::ops::DerefMut for Fixture {
 
 impl Fixture {
     pub fn new() -> Fixture {
-        Fixture { reg: new_registry(new_sdk("0.1.0")), server: Origin::new(), cancel: Cancel::new(), now: T0.add(3600) }
+        Fixture::at("", ReviewPolicy::Required)
+    }
+
+    /// A registry in a folder of its repository, with a review policy.
+    pub fn at(folder: &str, review: ReviewPolicy) -> Fixture {
+        Fixture { reg: new_registry(new_sdk("0.1.0"), folder, review), server: Origin::new(), cancel: Cancel::new(), now: T0.add(3600) }
     }
 
     pub fn tick(&mut self) -> Time {
@@ -124,7 +129,7 @@ impl Fixture {
         let out = self.temp("snapshot");
         let payload = make_snapshot(&self.state, seq, now, &out).unwrap();
         let previous = self.state.latest().map(|l| l.envelope.clone());
-        let envelope = sign(&payload, &self.key, previous.as_deref(), now).unwrap();
+        let envelope = sign(&payload, &self.key, previous.as_deref(), self.state.config.review, now).unwrap();
         write_new(&self.repo.join(STATE_DIR).join(SNAPSHOTS_DIR).join(snapshot_file(seq)), &envelope).unwrap();
         self.reopen();
         envelope
@@ -163,6 +168,168 @@ fn test_candidate_to_active() {
     assert_eq!(listed.archive, rec.archive);
     let downloaded = rack_transport::fetch_bytes(&f.cancel, &f.server.policies().1, &listed.archive.url, listed.archive.size_bytes as u64).unwrap();
     assert_eq!(rack_project::sha256(&downloaded), listed.archive.sha256, "the downloaded archive is not the catalogued one");
+}
+
+// A registry kept in a folder of a repository, as staging's and production's are, publishes as one
+// at a root does: what the release records of its source is named from the repository's root,
+// where the commit has it, though the root has another file at the same path below it.
+#[test]
+fn test_a_registry_in_a_folder_of_a_repository_publishes() {
+    let mut f = Fixture::at("registries/staging", ReviewPolicy::Required);
+    let decoy = f.top.join("registry/submissions/hexbite/1.0.0");
+    write_file(&decoy.join(SUBMISSION_FILE), b"another registry's");
+    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    assert_eq!(rel, "registries/staging/registry/submissions/hexbite/1.0.0");
+    let submission = f.repo.join("registry/submissions/hexbite/1.0.0");
+    assert_eq!(submission_rel(&f.repo, &submission).unwrap(), rel);
+    f.publish(&rel);
+    let envelope = f.snapshot();
+    let cat = f.client().accept(&envelope, f.now).unwrap();
+    let listed = cat.parsed.cans.iter().find(|p| p.name == "hexbite").unwrap();
+    assert_eq!(listed.source_path, format!("{rel}/source"));
+    // Whoever follows the commit and path finds the reviewed source.
+    git(&f.top, &["cat-file", "-e", &format!("{}:{}/rack.toml", listed.source_commit, listed.source_path)]);
+}
+
+// What a registry's repository must be, whether the registry is its root or a folder of it.
+#[test]
+fn test_a_registry_is_kept_in_the_repository_that_has_it_committed() {
+    for folder in ["", "registries/staging"] {
+        // In no repository.
+        let mut f = Fixture::at(folder, ReviewPolicy::Required);
+        let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+        let submission = f.top.join(&rel);
+        let other = f.top.join("elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        if !folder.is_empty() {
+            let err = submission_rel(&f.repo, &other).unwrap_err();
+            assert_eq!(code_of(&err), Code::InvalidArgument, "a submission outside the registry's folder: {err}");
+        }
+        let err = submission_rel(&f.repo, &f.repo).unwrap_err();
+        assert_eq!(code_of(&err), Code::InvalidArgument, "the registry itself as a submission: {err}");
+        submission_rel(&f.repo, &submission).expect("the registry as it is committed");
+
+        // Its configuration is not what the repository has committed.
+        let config = f.repo.join(STATE_DIR).join(CONFIG_FILE);
+        let committed = std::fs::read(&config).unwrap();
+        std::fs::write(&config, replace(committed.clone(), "\"required\"", "\"optional\"")).unwrap();
+        want_rule(submission_rel(&f.repo, &submission), RULE_UNCOMMITTED);
+        let id = f.sdk.manifest.id.clone();
+        want_rule(f.review(&rel, &id).map(|_| ()), RULE_UNCOMMITTED);
+        std::fs::write(&config, committed).unwrap();
+
+        // It is in a repository that does not have it: one that only happens to be above it.
+        git(&f.top, &["rm", "-r", "-q", "--cached", "--", config.to_str().unwrap()]);
+        git(&f.top, &["commit", "-q", "-m", "forget the registry"]);
+        want_rule(submission_rel(&f.repo, &submission), RULE_UNCOMMITTED);
+
+        std::fs::rename(f.top.join(".git"), f.home.path().join("git-of-none")).unwrap();
+        submission_rel(&f.repo, &submission).expect_err("a registry in no repository");
+    }
+}
+
+// Two registries in one repository: a build made for one is not published in the other.
+#[test]
+fn test_a_build_of_another_registry_is_refused() {
+    let mut f = Fixture::at("registries/prod", ReviewPolicy::Required);
+    let staging = f.top.join("registries/staging");
+    for (path, data) in read_tree(&f.repo.join(STATE_DIR)) {
+        write_file(&staging.join(STATE_DIR).join(path), &data);
+    }
+    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    let (out, rec, report) = f.build(&rel, None);
+    f.upload(&rec, &f.archive_of(&out, &rec), &report);
+    let prod = std::mem::replace(&mut f.reg.repo, staging);
+    f.reopen();
+    want_rule(f.publish_build(&out), RULE_REVIEW);
+    f.reopen();
+    assert_eq!(f.state.events.len(), 1, "a refused build changed the ledger");
+    f.reg.repo = prod;
+    f.reopen();
+    f.publish_build(&out).expect("the registry it was made for");
+}
+
+/// Makes a submission's review one that nobody else gave, as staging's are.
+fn unreviewed(dir: &Path) {
+    let p = dir.join(REVIEW_FILE);
+    let mut r = Review::parse(&std::fs::read(&p).unwrap()).unwrap();
+    r.reviewer = None;
+    r.approval = Some("publish these cans".into());
+    std::fs::write(&p, rack_schema::canonical(&r.value()).unwrap()).unwrap();
+}
+
+// A can that no second person reviewed is published where the registry's review is optional, and
+// the catalog, its client and the site say that it is not reviewed.
+#[test]
+fn test_an_unreviewed_can_is_published_where_review_is_optional() {
+    let mut f = Fixture::at("registries/staging", ReviewPolicy::Optional);
+    let rel = f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&unreviewed));
+    f.publish(&rel);
+    let rel = f.submit_tree("buzztail", "1.0.0", &[], "alice");
+    f.publish(&rel);
+    let out = f.temp("site");
+    let now = f.tick();
+    make_snapshot(&f.state, 1, now, &out).unwrap();
+    let page = |name: &str| std::fs::read_to_string(out.join(SITE_DIR).join(name)).unwrap();
+    assert!(page("cans/hexbite/index.html").contains("not reviewed") && !page("cans/buzztail/index.html").contains("not reviewed"));
+    assert!(page("index.html").contains("active, not reviewed"));
+
+    let envelope = f.snapshot();
+    let cat = f.client().accept(&envelope, f.now).unwrap();
+    let reviewed: Vec<(&str, bool)> = cat.parsed.cans.iter().map(|r| (r.name.as_str(), r.reviewed)).collect();
+    assert_eq!(reviewed, [("buzztail", true), ("hexbite", false)]);
+    assert!(!rack_registry::info(&cat.parsed, "hexbite", None).unwrap().reviewed);
+
+    // A rack whose trust root asks for the review refuses the same catalog, whoever signed it.
+    let mut root = f.state.root();
+    root.review = ReviewPolicy::Required;
+    let dir = f.temp("production-client");
+    rack_project::ensure_private_dir(&dir).unwrap();
+    let err = Store::new(root, dir).accept(&envelope, f.now).unwrap_err();
+    assert!(code_of(&err) == Code::Integrity && err.to_string().contains("nobody but its author"), "{err}");
+    // And it is not signed for one.
+    let payload = Envelope::parse(&envelope).unwrap().payload;
+    let err = sign(&payload, &f.key, None, ReviewPolicy::Required, f.now).unwrap_err();
+    assert_eq!(code_of(&err), Code::Integrity, "{err}");
+}
+
+// Where review is required, as production's is, the same can is refused at review; and a ledger
+// that took one while its registry's review was optional does not open once it is required.
+#[test]
+fn test_an_unreviewed_can_is_refused_where_review_is_required() {
+    let mut f = Fixture::at("registries/prod", ReviewPolicy::Required);
+    let rel = f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&unreviewed));
+    let id = f.sdk.manifest.id.clone();
+    want_rule(f.review(&rel, &id).map(|_| ()), RULE_REVIEW);
+
+    let mut f = Fixture::at("registries/staging", ReviewPolicy::Optional);
+    let rel = f.submit(&lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&unreviewed));
+    f.publish(&rel);
+    let config = f.repo.join(STATE_DIR).join(CONFIG_FILE);
+    let data = std::fs::read(&config).unwrap();
+    std::fs::write(&config, replace(data, "\"optional\"", "\"required\"")).unwrap();
+    assert_eq!(code_of(&State::open(&f.repo).unwrap_err()), Code::Integrity);
+}
+
+// An optional review is only for the registry a rack is built for, and only when that rack's
+// trust root says so: registry.json cannot make production's review optional.
+#[test]
+fn test_optional_review_needs_the_racks_own_trust_root() {
+    let f = Fixture::at("registries/staging", ReviewPolicy::Optional);
+    let own = f.state.root();
+    check_review_policy(&f.state.config, || Ok(own.clone())).expect("the registry's own rack");
+    let roots = [
+        ("a production rack", rack_trust::Root { review: ReviewPolicy::Required, ..own.clone() }),
+        ("a rack of another registry", rack_trust::Root { registry_id: "3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42".into(), ..own.clone() }),
+        ("a rack of another key", rack_trust::Root { public_key: [1; 32], ..own }),
+    ];
+    for (name, root) in roots {
+        let res = check_review_policy(&f.state.config, || Ok(root));
+        assert_eq!(res.as_ref().err().map(rule_of), Some(RULE_REVIEW.to_string()), "{name}");
+    }
+    // A registry that asks for the review needs no trust root.
+    let f = Fixture::new();
+    check_review_policy(&f.state.config, || panic!("the trust root was read")).unwrap();
 }
 
 fn edited(file: &'static str, change: fn(Vec<u8>) -> Vec<u8>) -> impl Fn(&Path) {
@@ -501,7 +668,7 @@ fn test_sign_refuses() {
         rack_schema::canonical(&p.value()).unwrap()
     };
     let good = payload_of(&|_| {});
-    sign(&good, &f.key, Some(&first), issued).expect("a good payload");
+    sign(&good, &f.key, Some(&first), ReviewPolicy::Required, issued).expect("a good payload");
     let other = rack_registrytest::Catalog { sequence: 1, issued: T0, previous: None, sdks: vec![], cans: vec![] }.envelope();
     let cases: Vec<(&str, Vec<u8>, Option<&[u8]>, Code)> = vec![
         (
@@ -520,16 +687,16 @@ fn test_sign_refuses() {
         ("a previous snapshot of another key", good.clone(), Some(&other), Code::Signature),
     ];
     for (name, payload, previous, code) in cases {
-        let err = sign(&payload, &f.key, previous, issued).err().unwrap_or_else(|| panic!("{name}: signed"));
+        let err = sign(&payload, &f.key, previous, ReviewPolicy::Required, issued).err().unwrap_or_else(|| panic!("{name}: signed"));
         assert_eq!(code_of(&err), code, "{name}: {err}");
     }
     // A payload issued further ahead of the signer's clock than clients accept (S03) would be
     // refused by every client until then.
-    let err = sign(&good, &f.key, Some(&first), issued.add(-(rack_trust::FUTURE_SKEW + 1))).unwrap_err();
+    let err = sign(&good, &f.key, Some(&first), ReviewPolicy::Required, issued.add(-(rack_trust::FUTURE_SKEW + 1))).unwrap_err();
     assert_eq!(code_of(&err), Code::InvalidArgument, "{err}");
-    sign(&good, &f.key, Some(&first), issued.add(-rack_trust::FUTURE_SKEW)).expect("a payload issued within the allowed skew");
+    sign(&good, &f.key, Some(&first), ReviewPolicy::Required, issued.add(-rack_trust::FUTURE_SKEW)).expect("a payload issued within the allowed skew");
     // A payload made long ago is signed all the same: it says when it was issued.
-    sign(&good, &f.key, Some(&first), issued.add(365 * 24 * 60 * 60)).expect("a payload made a year ago");
+    sign(&good, &f.key, Some(&first), ReviewPolicy::Required, issued.add(365 * 24 * 60 * 60)).expect("a payload made a year ago");
 
     let dir = f.temp("keys");
     std::fs::create_dir_all(&dir).unwrap();
@@ -569,6 +736,7 @@ fn test_release_capacity() {
             archive: rack_schema::Archive { url: "https://registry.rattlerack.test/releases/a/release/1.0.0/a.tar.gz".into(), sha256: rack_project::sha256(i.to_string().as_bytes()), size_bytes: 1 },
             source_commit: "a".repeat(40),
             source_path: "registry/submissions/bulk/source".into(),
+            reviewed: true,
             supported_sdks: vec!["0.1.0".into()],
             proof_report_sha256_by_sdk: [("0.1.0".to_string(), rack_project::sha256(b"r"))].into(),
             proof_report_url_by_sdk: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/a/release/1.0.0/r.json".to_string())].into(),
@@ -582,7 +750,8 @@ fn test_release_capacity() {
             submitter: "alice".into(),
             pull_request: "https://github.com/o/r/pull/1".into(),
             maintainer: "m".into(),
-            reviewer: "r".into(),
+            reviewer: Some("r".into()),
+            approval: None,
         };
         l.apply(&rack_schema::Change::Publish { release: r, review })
     };

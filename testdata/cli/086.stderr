@@ -3,7 +3,8 @@ rack: --version is given twice
 Usage: rack [--json] [--offline] info NAME [--version VERSION]
 
 Shows a can's release from the verified catalog: its owner and publisher,
-licence, dependencies, the SDKs it was checked against with their proof
+licence, dependencies, whether anyone but its author and the registry's
+maintainer reviewed it, the SDKs it was checked against with their proof
 reports, its archive's digest and its status, with every version of the
 can. Without --version it shows the newest active version; with it, that
 exact release, whatever its status.

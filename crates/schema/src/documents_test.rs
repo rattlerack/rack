@@ -55,6 +55,7 @@ fn sample_can(name: &str, version: &str) -> CanRecord {
         },
         source_commit: COMMIT_A.into(),
         source_path: format!("cans/{name}"),
+        reviewed: true,
         supported_sdks: vec!["0.1.0".into()],
         proof_report_sha256_by_sdk: map(&[("0.1.0", DIGEST_B)]),
         proof_report_url_by_sdk: map(&[("0.1.0", "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json")]),
@@ -325,6 +326,32 @@ fn review_needs_an_independent_reviewer() {
     for (s, mt, r) in [("alice", "bob", "alice"), ("alice", "bob", "ALICE"), ("alice", "bob", "bob"), ("alice", "bob", "Bob")] {
         assert!(Review::parse(review(s, mt, r).as_bytes()).is_err(), "submitter {s}, maintainer {mt}, reviewer {r}: accepted");
     }
+}
+
+// A review that nobody else gave says so with a null reviewer and the approval it rests on; one
+// without the other, or an approval beside a reviewer, is refused.
+#[test]
+fn review_without_a_reviewer_gives_its_approval() {
+    let review = |members: &str| format!(r#"{{"maintainer":"alice","name":"hexbite","pullRequest":"https://github.com/o/r/pull/1","schema":1,"submitter":"alice","version":"1.0.0"{members}}}"#);
+    let r = Review::parse(review(r#","reviewer":null,"approval":"publish these cans""#).as_bytes()).unwrap();
+    assert_eq!((r.reviewer.as_deref(), r.approval.as_deref()), (None, Some("publish these cans")));
+    assert_eq!(Review::parse(&canon(&r.value())).unwrap(), r);
+    for bad in ["", r#","reviewer":null"#, r#","reviewer":null,"approval":"""#, r#","reviewer":null,"approval":null"#, r#","reviewer":"carol","approval":"yes""#] {
+        assert!(Review::parse(review(bad).as_bytes()).is_err(), "accepted {bad}");
+    }
+}
+
+// A release's record says that it is not reviewed, and nothing when it is, so there is one way to
+// write each.
+#[test]
+fn a_record_says_only_that_a_release_is_not_reviewed() {
+    let mut p = sample_payload();
+    assert!(p.cans[0].reviewed && !String::from_utf8(canon(&p.value())).unwrap().contains("reviewed"));
+    p.cans[0].reviewed = false;
+    let data = String::from_utf8(canon(&p.value())).unwrap();
+    assert!(data.contains(r#""reviewed":false"#) && !Payload::parse(data.as_bytes()).unwrap().cans[0].reviewed, "{data}");
+    let err = Payload::parse(data.replace(r#""reviewed":false"#, r#""reviewed":true"#).as_bytes()).unwrap_err();
+    assert_eq!(err.field().map(|f| f.path.as_str()), Some("cans[0].reviewed"), "{err}");
 }
 
 // Neither a release's record nor a locked can bounds how many dependencies it names.

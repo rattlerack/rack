@@ -36,7 +36,7 @@ fn signing_key() -> SigningKey {
 }
 
 fn root() -> Root {
-    Root { origin: "https://registry.example".into(), registry_id: REGISTRY_ID.into(), public_key: signing_key().verifying_key().to_bytes() }
+    Root { origin: "https://registry.example".into(), registry_id: REGISTRY_ID.into(), public_key: signing_key().verifying_key().to_bytes(), review: schema::ReviewPolicy::Required }
 }
 
 /// Each signed catalog, with the SHA-256 of its envelope and of its payload as testdata/README.md
@@ -179,6 +179,7 @@ fn rewritten_rehearsal_snapshot_is_refused_for_its_signature() {
         origin: "https://registry.rehearsal.rack.test".into(),
         registry_id: "0421c466-9ad0-4401-82a0-9cf238ef46a1".into(),
         public_key: key.try_into().unwrap(),
+        review: schema::ReviewPolicy::Required,
     };
     let envelope = read("documents/altered-snapshot.json");
     let env = Envelope::parse(&envelope).unwrap();

@@ -86,8 +86,9 @@ built from. `release/versions/sdk.txt` holds the id of the SDK the release ships
 
 The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its
-UUID) and `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
-raw 32 bytes) at build time; a build without them refuses to reach a registry. A release also
+UUID), `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
+raw 32 bytes) and `RACK_REGISTRY_REVIEW` (whether it asks for a second person's review of
+each can, `required` or `optional`) at build time; a build without them refuses to reach a registry. A release also
 carries its release line, from the variables `crates/release/src/line.rs` describes; a build
 without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none: it never looks for a
 newer rack, and fetches no SDK or can, which come from the line's release registry. A release's

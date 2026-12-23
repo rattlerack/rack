@@ -19,6 +19,7 @@ fn release(name: &str, version: &str, description: &str, state: Status) -> CanRe
         archive: Archive { url: format!("https://registry.rattlerack.test/releases/{name}/release/{version}/{name}-{version}.tar.gz"), sha256: "a".repeat(64), size_bytes: 10 },
         source_commit: "b".repeat(40),
         source_path: format!("registry/submissions/{name}/{version}/source"),
+        reviewed: true,
         supported_sdks: vec!["0.1.0".into()],
         proof_report_sha256_by_sdk: BTreeMap::from([("0.1.0".into(), "c".repeat(64))]),
         proof_report_url_by_sdk: BTreeMap::from([("0.1.0".into(), format!("https://registry.rattlerack.test/releases/{name}/release/{version}/report.json"))]),

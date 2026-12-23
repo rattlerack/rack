@@ -223,7 +223,8 @@ first; --offline uses the cached one.
 pub const INFO_USAGE: &str = r#"Usage: rack [--json] [--offline] info NAME [--version VERSION]
 
 Shows a can's release from the verified catalog: its owner and publisher,
-licence, dependencies, the SDKs it was checked against with their proof
+licence, dependencies, whether anyone but its author and the registry's
+maintainer reviewed it, the SDKs it was checked against with their proof
 reports, its archive's digest and its status, with every version of the
 can. Without --version it shows the newest active version; with it, that
 exact release, whatever its status.
@@ -231,12 +232,14 @@ exact release, whatever its status.
 
 pub const REGISTRY_USAGE: &str = r#"Usage: rack [--json] registry COMMAND OPTIONS
 
-The registry maintainer's commands. Each works on the local, reviewed registry
-repository DIR and its catalog state in release/catalog-state; none uploads,
-deploys or signs on its own.
+The registry maintainer's commands. Each works on the local registry DIR,
+a git repository or a folder of one, and its catalog state in
+release/catalog-state; none uploads, deploys or signs on its own.
 
-  init --repo DIR --registry-id UUID --origin URL --release-registry URL --source-repo URL --public-key KEY
-      start the catalog state of a new registry (KEY: base64 Ed25519 public key)
+  init --repo DIR --registry-id UUID --origin URL --release-registry URL --source-repo URL --public-key KEY --review required|optional
+      start the catalog state of a new registry (KEY: base64 Ed25519 public key);
+      optional review is only for the registry this rack is built for, when that
+      one's trust root says so
   validate --repo DIR --submission DIR
       review a committed submission against the publication policy and ledger
   build --repo DIR --submission DIR --sdk ID --out DIR

@@ -62,10 +62,12 @@ pub const EXIT_OK: i32 = 0;
 
 /// The registry trust root this build embeds (section 7.4, S02), set when it is built: the
 /// registry's HTTPS origin, its UUID, and its Ed25519 public key as standard base64 of the raw 32
-/// bytes. Nothing a project or a catalog says can change them.
+/// bytes; and whether it asks for a second person's review of each release, `required` or
+/// `optional`. Nothing a project or a catalog says can change them.
 const REGISTRY_ORIGIN: Option<&str> = option_env!("RACK_REGISTRY_ORIGIN");
 const REGISTRY_ID: Option<&str> = option_env!("RACK_REGISTRY_ID");
 const REGISTRY_KEY: Option<&str> = option_env!("RACK_REGISTRY_KEY");
+const REGISTRY_REVIEW: Option<&str> = option_env!("RACK_REGISTRY_REVIEW");
 
 /// This rack's version: the one its commit was given, which version.txt and the workspace's Cargo.toml hold.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -451,14 +453,16 @@ fn doctor(ctx: &Context, m: &Manager, inv: &Invocation) -> i32 {
 
 /// The trust root this build embeds.
 pub fn trust_root() -> Result<Root> {
-    let (origin, id, key) = (REGISTRY_ORIGIN.unwrap_or(""), REGISTRY_ID.unwrap_or(""), REGISTRY_KEY.unwrap_or(""));
-    if origin.is_empty() && id.is_empty() && key.is_empty() {
+    let (origin, id, key, review) = (REGISTRY_ORIGIN.unwrap_or(""), REGISTRY_ID.unwrap_or(""), REGISTRY_KEY.unwrap_or(""), REGISTRY_REVIEW.unwrap_or(""));
+    if origin.is_empty() && id.is_empty() && key.is_empty() && review.is_empty() {
         return Err(Error::new(Code::Signature, "this rack build embeds no registry trust root: use a released rack"));
     }
     let key: [u8; 32] = rack_schema::base64::decode_canonical(key)
         .and_then(|k| k.try_into().ok())
         .ok_or_else(|| Error::new(Code::Signature, "this rack build's embedded registry key is not a base64 Ed25519 public key"))?;
-    let root = Root { origin: origin.into(), registry_id: id.into(), public_key: key };
+    let review = rack_schema::ReviewPolicy::of(review)
+        .ok_or_else(|| Error::new(Code::Signature, format!("this rack build's embedded trust root says its registry's review is {review:?}, neither required nor optional")))?;
+    let root = Root { origin: origin.into(), registry_id: id.into(), public_key: key, review };
     root.validate().map_err(|e| Error::new(Code::Signature, format!("this rack build's embedded trust root is invalid: {e}")))?;
     Ok(root)
 }

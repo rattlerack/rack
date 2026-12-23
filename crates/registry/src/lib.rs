@@ -20,7 +20,7 @@ mod search;
 
 pub use discover::{Catalogs, Discovery, MAX_DISCOVERED, Mode, ROOT_REQUESTER, Request, discover, walk, wanted_of};
 pub use graph::{Graph, ROOT_KEY, Upstream, bundled_upstream, check_graph, parse_graph};
-pub use search::{Hit, InfoArchive, InfoResult, InfoVersion, MAX_QUERY_BYTES, MAX_SEARCH_RESULTS, ProofReport, SearchResult, check_query, info, search};
+pub use search::{Hit, InfoArchive, InfoResult, InfoVersion, MAX_QUERY_BYTES, MAX_SEARCH_RESULTS, NOT_REVIEWED, ProofReport, SearchResult, check_query, info, search};
 
 /// A can release the registry exposes, with the state Bazel is told it has: a yanked
 /// release is listed among metadata.json's yanked_versions.

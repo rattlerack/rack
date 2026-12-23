@@ -24,7 +24,7 @@ def AcceptsAgainst : Option Snapshot → Candidate → Prop
 theorem decide_eq_accept (p : Option Snapshot) (c : Candidate) (now : Nat) :
     decide p c now = .accept ↔
       c.keyMatches = true ∧ c.signatureValid = true ∧ c.registryMatches = true ∧
-      c.issuedAt ≤ now + futureSkew ∧ AcceptsAgainst p c := by
+      c.issuedAt ≤ now + futureSkew ∧ reviewHolds c = true ∧ AcceptsAgainst p c := by
   unfold decide
   cases hk : c.keyMatches <;> simp
   cases hs : c.signatureValid <;> simp
@@ -32,6 +32,7 @@ theorem decide_eq_accept (p : Option Snapshot) (c : Candidate) (now : Nat) :
   by_cases hf : c.issuedAt > now + futureSkew
   · simp [hf]; omega
   simp only [hf, ite_false]
+  cases hv : reviewHolds c <;> simp
   cases p with
   | none => simp [AcceptsAgainst]; omega
   | some t =>
@@ -150,6 +151,12 @@ def Authentic (f : Decision) : Prop :=
 def NotFromTheFuture (f : Decision) : Prop :=
   ∀ p c now, f p c now = .accept → c.issuedAt ≤ now + futureSkew
 
+/-- An accepted catalog lists no release without a second person's review, unless the
+trust root says that its registry may. -/
+@[lungo_spec "lungo.property"]
+def ReviewedUnlessOptional (f : Decision) : Prop :=
+  ∀ p c now, f p c now = .accept → c.reviewOptional = false → ∀ r ∈ c.snapshot.cans, r.reviewed = true
+
 /-- A catalog's age refuses nothing: one accepted at some time is accepted, against the
 same trusted snapshot, at every later time. This does not say that it is the newest: a
 later catalog may exist that rack has not been given, and what that one revokes is then
@@ -232,11 +239,18 @@ theorem decide_not_from_the_future : NotFromTheFuture decide := by
   intro p c now h
   exact ((decide_eq_accept p c now).mp h).2.2.2.1
 
+@[lungo_claim "lungo.law" subject decide spec ReviewedUnlessOptional]
+theorem decide_reviewed_unless_optional : ReviewedUnlessOptional decide := by
+  intro p c now h hreq r hr
+  have hv := ((decide_eq_accept p c now).mp h).2.2.2.2.1
+  simp only [reviewHolds, hreq, Bool.false_or] at hv
+  exact List.all_eq_true.mp hv r hr
+
 @[lungo_claim "lungo.law" subject decide spec NeverExpires]
 theorem decide_never_expires : NeverExpires decide := by
   intro p c now later h hle
-  have ⟨hk, hs, hr, hi, ha⟩ := (decide_eq_accept p c now).mp h
-  exact (decide_eq_accept p c later).mpr ⟨hk, hs, hr, by omega, ha⟩
+  have ⟨hk, hs, hr, hi, hv, ha⟩ := (decide_eq_accept p c now).mp h
+  exact (decide_eq_accept p c later).mpr ⟨hk, hs, hr, by omega, hv, ha⟩
 
 @[lungo_claim "lungo.law" subject old spec OldAfterNinetyDays]
 theorem old_after_ninety_days : OldAfterNinetyDays old := by
@@ -250,14 +264,14 @@ theorem old_after_ninety_days : OldAfterNinetyDays old := by
 @[lungo_claim "lungo.law" subject decide spec NoRollback]
 theorem decide_no_rollback : NoRollback decide := by
   intro t c now h
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2
   simp only [AcceptsAgainst] at this
   omega
 
 @[lungo_claim "lungo.law" subject decide spec NoEquivocation]
 theorem decide_no_equivocation : NoEquivocation decide := by
   intro t c now h heq
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2
   simp only [AcceptsAgainst] at this
   rcases this with ⟨_, hh⟩ | ⟨hlt, _, _⟩
   · exact hh
@@ -266,7 +280,7 @@ theorem decide_no_equivocation : NoEquivocation decide := by
 @[lungo_claim "lungo.law" subject decide spec Chained]
 theorem decide_chained : Chained decide := by
   intro t c now h hnext
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2
   simp only [AcceptsAgainst] at this
   rcases this with ⟨heq, _⟩ | ⟨_, hc, _⟩
   · omega
@@ -277,7 +291,7 @@ theorem decide_chained : Chained decide := by
 theorem accept_ahead_preserves {t : Snapshot} {c : Candidate} {now : Nat}
     (h : decide (some t) c now = .accept) (hlt : t.sequence < c.snapshot.sequence) :
     preservationBreak t c.snapshot = none := by
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2
   simp only [AcceptsAgainst] at this
   rcases this with ⟨heq, _⟩ | ⟨_, _, hb⟩
   · omega

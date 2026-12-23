@@ -9,8 +9,8 @@ use rack_schema::names::SdkNames;
 use rack_schema::{Archive, Change, CanRecord, Review, SdkManifest, Status, Submission, Time};
 
 use crate::archive::{archive_name, file_hashes, pack};
-use crate::policy::{Can, check_can, policy_error, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_SDK};
-use crate::state::State;
+use crate::policy::{Can, check_can, policy_error, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_SDK, RULE_UNCOMMITTED};
+use crate::state::{CONFIG_FILE, STATE_DIR, State};
 use crate::tree::{Git, clean_path};
 
 /// A submission's folder in the registry repository, conventionally
@@ -93,20 +93,53 @@ fn resolved(p: &Path) -> Result<std::path::PathBuf> {
     Ok(std::fs::canonicalize(&abs).unwrap_or(abs))
 }
 
-/// Names a submission folder relative to the registry repository's root, which it must be
-/// inside.
-pub fn submission_rel(repo: &Path, submission: &Path) -> Result<String> {
-    let top = Git::new(repo).toplevel()?;
-    let abs_repo = resolved(repo)?;
-    if Path::new(&clean_path(&top)) != abs_repo {
-        return Err(Error::new(Code::InvalidArgument, format!("{} is not the root of a git repository (its root is {top})", repo.display())));
+/// Where a registry is kept: a git repository, and the registry's folder in it. git names a
+/// commit's files from the repository's root, so every path rack takes from a commit, and every
+/// one a release records, is from there too.
+pub struct Place {
+    /// The repository, read from its root.
+    git: Git,
+    /// The registry's folder from the repository's root with a slash at its end, or "" when it is
+    /// the root itself.
+    folder: String,
+}
+
+impl Place {
+    /// Finds the repository that holds the registry `repo`. Its registry.json must be what the
+    /// repository's HEAD has there: any folder below a repository is in one, and only this says
+    /// that the registry is kept in it.
+    pub fn of(repo: &Path) -> Result<Place> {
+        let top = resolved(Path::new(&Git::new(repo).toplevel()?))?;
+        let inside = resolved(repo)?;
+        let outside = || Error::new(Code::InvalidArgument, format!("{} is not in the git repository {}", repo.display(), top.display()));
+        let mut folder = inside.strip_prefix(&top).map_err(|_| outside())?.to_str().ok_or_else(outside)?.to_string();
+        if !folder.is_empty() {
+            folder.push('/');
+        }
+        let git = Git::new(&top);
+        let config = format!("{folder}{STATE_DIR}/{CONFIG_FILE}");
+        let uncommitted = |what: &str| policy_error(RULE_UNCOMMITTED, &config, format!("{config} {what} the git repository {}: a registry is kept in the repository that has it committed", top.display()));
+        let committed = git.read_file("HEAD", &config).map_err(|_| uncommitted("is not committed in"))?;
+        let here = std::fs::read(repo.join(STATE_DIR).join(CONFIG_FILE)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {config}")))?;
+        if here != committed {
+            return Err(uncommitted("is not what is committed in"));
+        }
+        Ok(Place { git, folder })
     }
+}
+
+/// Names a submission folder relative to the root of the repository the registry is kept in. It
+/// must be inside the registry's own folder.
+pub fn submission_rel(repo: &Path, submission: &Path) -> Result<String> {
+    let place = Place::of(repo)?;
+    let abs_repo = resolved(repo)?;
     let abs = resolved(submission)?;
-    let outside = || Error::new(Code::InvalidArgument, format!("{} is not a folder inside the registry repository {}", submission.display(), repo.display()));
+    let outside = || Error::new(Code::InvalidArgument, format!("{} is not a folder inside the registry {}", submission.display(), repo.display()));
     let rel = abs.strip_prefix(&abs_repo).map_err(|_| outside())?.to_string_lossy().into_owned();
     if rel.is_empty() || rel.starts_with("..") {
         return Err(outside());
     }
+    let rel = format!("{}{rel}", place.folder);
     rack_schema::check_relative_path_string(&format!("{rel}/{SOURCE_DIR}")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{rel} cannot be a submission's folder")))?;
     Ok(rel)
 }
@@ -140,11 +173,15 @@ impl State {
 /// the review record, the can's files, licence and generated Bazel files, that the author's
 /// submission.json describes exactly the reviewed source and the archive rebuilt from it, and
 /// that the ledger lets the submitter publish this version checked against the target SDK. It
-/// reads only the reviewed commit, never the working tree. The target is the SDK of the
+/// reads only the reviewed commit, never the working tree. `rel` is the submission's folder from
+/// the root of the repository the registry is kept in, inside the registry's own. The target is the SDK of the
 /// can's rack.toml for a new version (an empty `target`); another one adds that SDK to a
 /// published version. Each SDK must be installed and be the ledger's.
 pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) -> Result<Candidate> {
-    let g = Git::new(&s.repo);
+    let Place { git: g, folder } = Place::of(&s.repo)?;
+    if !rel.starts_with(&folder) {
+        return Err(policy_error(RULE_REVIEW, "", format!("{rel} is not in this registry's folder, {folder}: another registry's submission is published there")));
+    }
     let commit = g.last_commit(rel)?;
     let sub = read_document(&g, &commit, rel, SUBMISSION_FILE, Submission::parse)?;
     let review = read_document(&g, &commit, rel, REVIEW_FILE, Review::parse)?;
@@ -196,6 +233,7 @@ pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) ->
         },
         source_commit: commit.clone(),
         source_path: format!("{rel}/{SOURCE_DIR}"),
+        reviewed: review.reviewer.is_some(),
         supported_sdks: vec![target.clone()],
         proof_report_sha256_by_sdk: Default::default(),
         proof_report_url_by_sdk: Default::default(),

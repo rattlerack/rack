@@ -50,7 +50,7 @@ fn snapshot_as_recorded(dir: &Path, seq: i64) {
     }
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
     let previous = s.latest().map(|l| l.envelope.clone());
-    let envelope = sign(&payload, &key, previous.as_deref(), issued).unwrap();
+    let envelope = sign(&payload, &key, previous.as_deref(), rack_schema::ReviewPolicy::Required, issued).unwrap();
     assert!(envelope == std::fs::read(fixture().join(format!("{seq}.json"))).unwrap(), "snapshot {seq}'s envelope is not the recorded one");
     write_new(&repo.join(STATE_DIR).join(SNAPSHOTS_DIR).join(snapshot_file(seq)), &envelope).unwrap();
 }

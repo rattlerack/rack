@@ -27,7 +27,7 @@ pub use publication::{Built, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_sdk, publi
 pub use review::{CHANNEL, Candidate, REVIEW_FILE, SDK_PRODUCT, SOURCE_DIR, SUBMISSION_FILE, SdkSource, asset_url, report_name, review, submission_rel};
 pub use site::{LATEST_PATH, MAX_SITE_BYTES, SEARCH_INDEX_PATH, Site, build_site, latest_active, snapshot_file, snapshot_path};
 pub use snapshot::{PAYLOAD_FILE, SEED_SIZE, SITE_DIR, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, write_new};
-pub use state::{CONFIG_FILE, LEDGER_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, create_file, init_state};
+pub use state::{CONFIG_FILE, LEDGER_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
 pub use tree::{Compared, Difference, File, FileState, Git, Tree, clean_path, read_dir, read_regular};
 
 #[cfg(test)]

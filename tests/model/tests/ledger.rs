@@ -33,6 +33,7 @@ fn pairs(deps: &[Dep]) -> List<(String, String)> {
 
 fn model_ledger(f: &Facts) -> formal::Ledger {
     formal::Ledger {
+        review_optional: f.review_optional,
         sdks: f.sdks.iter().map(|s| catalog::SdkRec { id: s.id.clone(), immutable: s.immutable.clone(), status: model_status(s.status) }).collect(),
         cans: f
             .cans
@@ -41,6 +42,7 @@ fn model_ledger(f: &Facts) -> formal::Ledger {
                 name: p.name.clone(),
                 version: p.version.clone(),
                 immutable: p.immutable.clone(),
+                reviewed: p.reviewed,
                 state: model_status(p.state),
                 supported: List(p.supported.clone()),
                 reports: p.reports.iter().map(|r| (r.sdk.clone(), r.value.clone())).collect(),
@@ -52,6 +54,7 @@ fn model_ledger(f: &Facts) -> formal::Ledger {
 
 fn rack_facts(l: &formal::Ledger) -> Facts {
     Facts {
+        review_optional: l.review_optional,
         sdks: l.sdks.0.iter().map(|s| SdkFact { id: s.id.clone(), immutable: s.immutable.clone(), status: rack_status(&s.status) }).collect(),
         cans: l
             .cans
@@ -61,6 +64,7 @@ fn rack_facts(l: &formal::Ledger) -> Facts {
                 name: p.name.clone(),
                 version: p.version.clone(),
                 immutable: p.immutable.clone(),
+                reviewed: p.reviewed,
                 state: rack_status(&p.state),
                 supported: p.supported.0.clone(),
                 reports: p.reports.0.iter().map(|(sdk, value)| Report { sdk: sdk.clone(), value: value.clone() }).collect(),
@@ -74,8 +78,8 @@ fn model_event(e: &Event) -> formal::Event {
     match e.clone() {
         Event::AddSdk(s) => formal::Event::AddSdk { sdk: catalog::SdkRec { id: s.id, immutable: s.immutable, status: model_status(s.status) } },
         Event::SetSdk { id, status } => formal::Event::SetSdk { id, status: model_status(status) },
-        Event::Publish { name, version, immutable, sdk, report, submitter, deps } => {
-            formal::Event::Publish { name, version, immutable, sdk, report, submitter, deps: pairs(&deps) }
+        Event::Publish { name, version, immutable, reviewed, sdk, report, submitter, deps } => {
+            formal::Event::Publish { name, version, immutable, reviewed, sdk, report, submitter, deps: pairs(&deps) }
         }
         Event::Attest { name, version, immutable, sdk, report, deps } => formal::Event::Attest { name, version, immutable, sdk, report, deps: pairs(&deps) },
         Event::SetRelease { name, version, status } => formal::Event::SetRelease { name, version, state: model_status(status) },
@@ -99,6 +103,7 @@ fn refusal_of(r: &formal::Refusal) -> Refusal {
         formal::Refusal::RecordMismatch => Refusal::RecordMismatch,
         formal::Refusal::AlreadySupported => Refusal::AlreadySupported,
         formal::Refusal::OwnerUnknown => Refusal::OwnerUnknown,
+        formal::Refusal::Unreviewed => Refusal::Unreviewed,
     }
 }
 
@@ -160,7 +165,8 @@ fn random_event(r: &mut Pcg) -> Event {
             let report = pick(r, &["r1", "r2"]);
             let submitter = pick(r, &LOGINS);
             let deps = random_deps(r);
-            Event::Publish { name, version, immutable, sdk, report, submitter, deps }
+            let reviewed = r.int_n(4) > 0;
+            Event::Publish { name, version, immutable, reviewed, sdk, report, submitter, deps }
         }
         3 => {
             let name = pick(r, &NAMES);
@@ -192,7 +198,7 @@ fn ledger_agrees_with_model_on_random_sequences() {
     let mut r = Pcg::new(11, 17);
     let mut accepted = std::collections::BTreeMap::new();
     for seq in 0..2000 {
-        let mut f = Facts::default();
+        let mut f = Facts { review_optional: seq % 2 == 1, ..Facts::default() };
         for i in 0..40 {
             let e = random_event(&mut r);
             if let Ok(next) = agree_step(&format!("sequence {seq} step {i}"), &f, &e) {
@@ -211,6 +217,7 @@ fn publish_event(name: &str, version: &str, submitter: &str, deps: Vec<Dep>) -> 
         name: name.into(),
         version: version.into(),
         immutable: "i".into(),
+        reviewed: true,
         sdk: "0.1.0".into(),
         report: "r".into(),
         submitter: submitter.into(),
@@ -227,6 +234,7 @@ fn ledger_agrees_with_model_at_capacity() {
             name: "bulk".into(),
             version: format!("1.0.{i}"),
             immutable: "i".into(),
+            reviewed: true,
             state: Status::Active,
             supported: vec!["0.1.0".into()],
             reports: vec![Report { sdk: "0.1.0".into(), value: "r".into() }],
@@ -244,6 +252,10 @@ fn ledger_agrees_with_model_on_each_refusal() {
     let base = step(&Facts::default(), &Event::AddSdk(active.clone())).unwrap();
     let with_hex = step(&base, &publish_event("hexbite", "1.0.0", "alice", vec![])).unwrap();
     let revoked = step(&with_hex, &Event::SetRelease { name: "hexbite".into(), version: "1.0.0".into(), status: Status::Revoked }).unwrap();
+    let unreviewed = || match publish_event("hexbite", "1.0.0", "alice", vec![]) {
+        Event::Publish { name, version, immutable, sdk, report, submitter, deps, .. } => Event::Publish { name, version, immutable, reviewed: false, sdk, report, submitter, deps },
+        e => e,
+    };
     let attest = |immutable: &str| Event::Attest { name: "hexbite".into(), version: "1.0.0".into(), immutable: immutable.into(), sdk: "0.1.0".into(), report: String::new(), deps: vec![] };
     let cases: Vec<(&str, &Facts, Event, Refusal)> = vec![
         ("sdk exists", &base, Event::AddSdk(active.clone()), Refusal::SdkExists),
@@ -251,6 +263,7 @@ fn ledger_agrees_with_model_on_each_refusal() {
         ("sdk unknown", &base, Event::SetSdk { id: "9.9.9".into(), status: Status::Yanked }, Refusal::SdkUnknown),
         ("sdk unchanged", &base, Event::SetSdk { id: "0.1.0".into(), status: Status::Active }, Refusal::Unchanged),
         ("duplicate version", &with_hex, publish_event("hexbite", "1.0.0", "alice", vec![]), Refusal::DuplicateVersion),
+        ("unreviewed", &base, unreviewed(), Refusal::Unreviewed),
         ("unauthorized", &with_hex, publish_event("hexbite", "1.1.0", "mallory", vec![]), Refusal::Unauthorized),
         (
             "sdk unusable",
@@ -259,6 +272,7 @@ fn ledger_agrees_with_model_on_each_refusal() {
                 name: "newcomer".into(),
                 version: "1.0.0".into(),
                 immutable: String::new(),
+                reviewed: true,
                 sdk: "0.2.0".into(),
                 report: String::new(),
                 submitter: "bob".into(),
@@ -282,4 +296,8 @@ fn ledger_agrees_with_model_on_each_refusal() {
     for (name, f, e, want) in cases {
         assert_eq!(agree_step(name, f, &e).err(), Some(want), "{name}");
     }
+    // A registry whose review is optional takes what another refuses, and the release says so.
+    let optional = Facts { review_optional: true, ..base.clone() };
+    let taken = agree_step("unreviewed, where review is optional", &optional, &unreviewed()).expect("refused");
+    assert!(taken.review_optional && !taken.cans[0].reviewed, "{taken:?}");
 }

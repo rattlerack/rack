@@ -25,8 +25,10 @@ open Rack.Catalog
 def maxReleases : Nat := 500
 
 /-- The registry's records: SDKs, can releases, and each can's owner
-as (can, GitHub login). -/
+as (can, GitHub login). `reviewOptional` is the registry's configuration: whether
+it takes a release that nobody but its author and the maintainer reviewed. -/
 structure Ledger where
+  reviewOptional : Bool
   sdks : List SdkRec
   cans : List CanRec
   owners : List (String × String)
@@ -40,8 +42,8 @@ inductive Event where
   | setSdk (id : String) (status : Status)
   /-- Catalogue a release checked against one SDK, with that SDK's proof
   report, submitted by `submitter`, whose release depends on `deps` as
-  (can, minimum version). -/
-  | publish (name version immutable sdk report submitter : String) (deps : List (String × String))
+  (can, minimum version); `reviewed` says whether a second person reviewed it. -/
+  | publish (name version immutable : String) (reviewed : Bool) (sdk report submitter : String) (deps : List (String × String))
   /-- Add a checked SDK and its proof report to a release. -/
   | attest (name version immutable sdk report : String) (deps : List (String × String))
   /-- Yank, restore or revoke a release. -/
@@ -66,6 +68,7 @@ inductive Refusal where
   | recordMismatch
   | alreadySupported
   | ownerUnknown
+  | unreviewed
   deriving DecidableEq, Repr
 
 /-- What an event does: the ledger after it, or why it is refused. -/
@@ -113,8 +116,8 @@ def ownedByOther (l : Ledger) (name submitter : String) : Bool :=
   | none => false
 
 /-- The new release a publication adds. -/
-def newRelease (name version immutable sdk report : String) : CanRec :=
-  ⟨name, version, immutable, .active, [sdk], [(sdk, report)]⟩
+def newRelease (name version immutable : String) (reviewed : Bool) (sdk report : String) : CanRec :=
+  ⟨name, version, immutable, reviewed, .active, [sdk], [(sdk, report)]⟩
 
 /-- Whether a release is the one at `name` and `version`. -/
 def isRelease (name version : String) (p : CanRec) : Bool :=
@@ -134,15 +137,17 @@ def apply (l : Ledger) : Event → Outcome
       match transition s.status st with
       | some r => .refused r
       | none => .ok { l with sdks := l.sdks.map (fun x => if x.id == id then { x with status := st } else x) }
-  | .publish name version immutable sdk report submitter deps =>
+  | .publish name version immutable reviewed sdk report submitter deps =>
     if (findRelease l name version).isSome then .refused .duplicateVersion
+    else if !(l.reviewOptional || reviewed) then .refused .unreviewed
     else if ownedByOther l name submitter then .refused .unauthorized
     else if !sdkUsable l sdk then .refused .sdkUnusable
     else if !deps.all (depUsable l sdk) then .refused .dependencyUnusable
     else if l.cans.length ≥ maxReleases then .refused .capacity
     else .ok {
+      reviewOptional := l.reviewOptional,
       sdks := l.sdks,
-      cans := l.cans ++ [newRelease name version immutable sdk report],
+      cans := l.cans ++ [newRelease name version immutable reviewed sdk report],
       owners := if (ownerOf l name).isSome then l.owners else l.owners ++ [(name, submitter)] }
   | .attest name version immutable sdk report deps =>
     match findRelease l name version with

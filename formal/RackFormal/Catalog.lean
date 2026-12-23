@@ -28,12 +28,14 @@ structure SdkRec where
   status : Status
   deriving DecidableEq, Repr
 
-/-- A can release: its identity, the digest of its immutable fields, its
-state, the SDKs it supports, and its proof reports as (SDK, digest and URL). -/
+/-- A can release: its identity, the digest of its immutable fields, whether
+someone other than its author and the maintainer reviewed it, its state, the
+SDKs it supports, and its proof reports as (SDK, digest and URL). -/
 structure CanRec where
   name : String
   version : String
   immutable : String
+  reviewed : Bool
   state : Status
   supported : List String
   reports : List (String × String)
@@ -48,11 +50,14 @@ structure Snapshot where
   cans : List CanRec
   deriving DecidableEq, Repr
 
-/-- A fetched catalog, as facts about its envelope and payload. Times are seconds. -/
+/-- A fetched catalog, as facts about its envelope and payload. Times are seconds.
+`reviewOptional` is the trust root's word, not the catalog's: whether the registry
+may list a release that nobody but its author and the maintainer reviewed. -/
 structure Candidate where
   keyMatches : Bool
   signatureValid : Bool
   registryMatches : Bool
+  reviewOptional : Bool
   issuedAt : Nat
   snapshot : Snapshot
   deriving DecidableEq, Repr
@@ -63,6 +68,7 @@ inductive Reason where
   | badSignature
   | wrongRegistry
   | issuedInFuture
+  | unreviewed
   | rollback
   | equivocation
   | brokenChain
@@ -121,6 +127,10 @@ def canBreak (old : CanRec) (news : List CanRec) : Option Reason :=
 def preservationBreak (old new : Snapshot) : Option Reason :=
   firstReason (old.sdks.map (fun o => sdkBreak o new.sdks) ++ old.cans.map (fun o => canBreak o new.cans))
 
+/-- Whether every release a candidate lists has the review its registry asks for. -/
+def reviewHolds (c : Candidate) : Bool :=
+  c.reviewOptional || c.snapshot.cans.all (·.reviewed)
+
 /-- Acceptance against the highest trusted snapshot, if any (S03). Checks run in
 this order, and the first that fails is the reason. -/
 def decide (prior : Option Snapshot) (c : Candidate) (now : Nat) : Verdict :=
@@ -128,6 +138,7 @@ def decide (prior : Option Snapshot) (c : Candidate) (now : Nat) : Verdict :=
   else if !c.signatureValid then .reject .badSignature
   else if !c.registryMatches then .reject .wrongRegistry
   else if c.issuedAt > now + futureSkew then .reject .issuedInFuture
+  else if !reviewHolds c then .reject .unreviewed
   else match prior with
     | none => .accept
     | some t =>

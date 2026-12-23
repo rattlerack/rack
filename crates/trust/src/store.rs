@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{self as schema, Envelope, CanRecord, Payload, SdkRecord, Time, TrustState, Value};
+use rack_schema::{self as schema, Envelope, CanRecord, Payload, ReviewPolicy, SdkRecord, Time, TrustState, Value};
 use sha2::{Digest, Sha256};
 
 use crate::decide::*;
@@ -44,6 +44,9 @@ pub struct Root {
     pub origin: String,
     pub registry_id: String,
     pub public_key: [u8; 32],
+    /// Whether the registry may list a release that no second person reviewed: a staging one may,
+    /// production's never.
+    pub review: ReviewPolicy,
 }
 
 impl Root {
@@ -97,6 +100,7 @@ pub fn can_fact_of(r: &CanRecord) -> std::result::Result<CanFact, schema::Error>
         name: r.name.clone(),
         version: r.version.clone(),
         immutable,
+        reviewed: r.reviewed,
         state: status_of(r.state),
         supported: r.supported_sdks.clone(),
         reports: r.proof_report_sha256_by_sdk.iter().map(|(id, digest)| report_of(id, digest, &r.proof_report_url_by_sdk[id])).collect(),
@@ -137,7 +141,7 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
     let empty = Snapshot { sequence: 0, payload_hash: String::new(), previous_hash: None, sdks: vec![], cans: vec![] };
     if !key_matches || !signature_valid {
         // The model refuses on these facts alone, whatever the payload says.
-        let c = Candidate { key_matches, signature_valid, registry_matches: false, issued_at: 0, snapshot: empty };
+        let c = Candidate { key_matches, signature_valid, registry_matches: false, review_optional: false, issued_at: 0, snapshot: empty };
         return Ok((c, None));
     }
     let p = Payload::parse(&env.payload).map_err(|e| Error::wrap(Code::Integrity, e, "the signed catalog payload is malformed"))?;
@@ -146,6 +150,7 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
         key_matches,
         signature_valid,
         registry_matches: p.registry_id == root.registry_id,
+        review_optional: root.review == ReviewPolicy::Optional,
         issued_at: p.issued_at.unix(),
         snapshot,
     };

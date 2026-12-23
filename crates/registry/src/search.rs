@@ -102,6 +102,9 @@ pub struct InfoVersion {
     pub reason: Option<String>,
 }
 
+/// What a release no second person reviewed is said to be.
+pub const NOT_REVIEWED: &str = "not reviewed: nobody but its author and the registry's maintainer has read it";
+
 /// rack info's result: one release's immutable record, its status, its can's owner, and the
 /// can's versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +123,8 @@ pub struct InfoResult {
     pub archive: InfoArchive,
     pub source_commit: String,
     pub source_path: String,
+    /// Whether someone other than its author and the maintainer reviewed it.
+    pub reviewed: bool,
     pub state: String,
     pub reason: Option<String>,
     pub published_at: String,
@@ -183,6 +188,7 @@ pub fn info(p: &Payload, name: &str, version: Option<&str>) -> Result<InfoResult
         archive: InfoArchive { url: chosen.archive.url.clone(), sha256: chosen.archive.sha256.clone(), size_bytes: chosen.archive.size_bytes },
         source_commit: chosen.source_commit.clone(),
         source_path: chosen.source_path.clone(),
+        reviewed: chosen.reviewed,
         state: chosen.state.as_str().to_string(),
         reason: chosen.reason.clone(),
         published_at: rack_schema::format_time(chosen.published_at),

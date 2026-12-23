@@ -38,6 +38,7 @@ fn model_snapshot(s: &Snapshot) -> formal::Snapshot {
                 name: r.name.clone(),
                 version: r.version.clone(),
                 immutable: r.immutable.clone(),
+                reviewed: r.reviewed,
                 state: model_status(r.state),
                 supported: List(r.supported.clone()),
                 reports: r.reports.iter().map(|rep| (rep.sdk.clone(), rep.value.clone())).collect(),
@@ -51,6 +52,7 @@ fn model_candidate(c: &Candidate) -> formal::Candidate {
         key_matches: c.key_matches,
         signature_valid: c.signature_valid,
         registry_matches: c.registry_matches,
+        review_optional: c.review_optional,
         issued_at: nat(c.issued_at),
         snapshot: model_snapshot(&c.snapshot),
     }
@@ -63,6 +65,7 @@ fn reason_of(r: &formal::Reason) -> Reason {
         formal::Reason::BadSignature => Reason::BadSignature,
         formal::Reason::WrongRegistry => Reason::WrongRegistry,
         formal::Reason::IssuedInFuture => Reason::IssuedInFuture,
+        formal::Reason::Unreviewed => Reason::Unreviewed,
         formal::Reason::Rollback => Reason::Rollback,
         formal::Reason::Equivocation => Reason::Equivocation,
         formal::Reason::BrokenChain => Reason::BrokenChain,
@@ -109,6 +112,7 @@ fn base() -> Snapshot {
             name: "hexbite".into(),
             version: "1.0.0".into(),
             immutable: "hex".into(),
+            reviewed: true,
             state: Status::Active,
             supported: vec!["0.1.0".into()],
             reports: vec![Report { sdk: "0.1.0".into(), value: "r".into() }],
@@ -117,7 +121,7 @@ fn base() -> Snapshot {
 }
 
 fn good(s: Snapshot) -> Candidate {
-    Candidate { key_matches: true, signature_valid: true, registry_matches: true, issued_at: ISSUED, snapshot: s }
+    Candidate { key_matches: true, signature_valid: true, registry_matches: true, review_optional: false, issued_at: ISSUED, snapshot: s }
 }
 
 /// `s` one sequence ahead, chained to it.
@@ -135,6 +139,8 @@ fn model_agrees_on_t02_cases() {
         c
     };
     let ahead = next(&first);
+    let mut unreviewed = first.clone();
+    unreviewed.cans[0].reviewed = false;
     let revoked_sdk = Snapshot { sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "sdk".into(), status: Status::Revoked }], ..first.clone() };
     let revoked_release = {
         let mut s = first.clone();
@@ -155,6 +161,9 @@ fn model_agrees_on_t02_cases() {
             NOW,
             Verdict::Reject(Reason::IssuedInFuture),
         ),
+        ("an unreviewed release", trusted, modified(&|c| c.snapshot.cans[0].reviewed = false), NOW, Verdict::Reject(Reason::Unreviewed)),
+        ("an unreviewed release, on a first run", None, good(unreviewed.clone()), NOW, Verdict::Reject(Reason::Unreviewed)),
+        ("an unreviewed release, where review is optional", None, Candidate { review_optional: true, ..good(unreviewed) }, NOW, Verdict::Accept),
         ("ten years old", trusted, good(next(&first)), ISSUED + 10 * 365 * 86400, Verdict::Accept),
         ("ten years old, and lower", Some(&ahead), good(first.clone()), ISSUED + 10 * 365 * 86400, Verdict::Reject(Reason::Rollback)),
         ("lower sequence", Some(&ahead), good(first.clone()), NOW, Verdict::Reject(Reason::Rollback)),
@@ -270,7 +279,7 @@ impl Gen {
             let version = self.pick(&["1.0.0", "2.0.0"]);
             let immutable = self.pick(&["x", "y"]);
             let state = self.status();
-            let mut p = CanFact { name, version, immutable, state, supported: vec![], reports: vec![] };
+            let mut p = CanFact { name, version, immutable, reviewed: true, state, supported: vec![], reports: vec![] };
             for _ in 0..self.0.int_n(3) {
                 p.supported.push(self.pick(&["0.1.0", "0.2.0"]));
             }
@@ -312,8 +321,13 @@ impl Gen {
         let key_matches = self.0.int_n(12) > 0;
         let signature_valid = self.0.int_n(12) > 0;
         let registry_matches = self.0.int_n(12) > 0;
+        let review_optional = self.0.int_n(2) == 0;
+        let mut snapshot = snapshot;
+        for r in &mut snapshot.cans {
+            r.reviewed = self.0.int_n(12) > 0;
+        }
         let issued_at = NOW + self.0.int_n(1000) as i64 - 600;
-        Candidate { key_matches, signature_valid, registry_matches, issued_at, snapshot }
+        Candidate { key_matches, signature_valid, registry_matches, review_optional, issued_at, snapshot }
     }
 }
 

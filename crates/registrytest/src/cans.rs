@@ -121,6 +121,7 @@ impl Library {
             archive: Archive { url: can_asset_url(&self.name, &self.version, &d), sha256: d, size_bytes: archive.len() as i64 },
             source_commit: digest(format!("{}{}", self.name, self.version).as_bytes())[..40].to_string(),
             source_path: format!("registry/submissions/{}/{}", self.name, self.version),
+            reviewed: true,
             supported_sdks: self.sdks.clone(),
             proof_report_sha256_by_sdk: reports,
             proof_report_url_by_sdk: urls,

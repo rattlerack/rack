@@ -27,7 +27,7 @@ impl Registry {
         let r = Registry { repo, rack: rack.into(), root, pulls: 0 };
         let public = rack_schema::base64::encode(&key().verifying_key().to_bytes());
         let source_repo = "https://github.com/rattlerack-test/registry";
-        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--source-repo", source_repo, "--public-key", &public]);
+        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--source-repo", source_repo, "--public-key", &public, "--review", "required"]);
         let record = r.root.join("sdk.json");
         fs::write(&record, rack_schema::canonical(&sdk.value()).unwrap()).unwrap();
         r.run(place, "add-sdk", &["--record", record.to_str().unwrap()]);
@@ -51,7 +51,8 @@ impl Registry {
             submitter: "test-author".into(),
             pull_request: format!("https://github.com/rattlerack-test/registry/pull/{}", self.pulls),
             maintainer: "test-maintainer".into(),
-            reviewer: "test-reviewer".into(),
+            reviewer: Some("test-reviewer".into()),
+            approval: None,
         };
         fs::write(submission.join(REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
         git(&self.repo, &["add", "-A"]);

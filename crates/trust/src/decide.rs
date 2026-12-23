@@ -35,6 +35,7 @@ pub struct CanFact {
     pub name: String,
     pub version: String,
     pub immutable: String,
+    pub reviewed: bool,
     pub state: Status,
     pub supported: Vec<String>,
     pub reports: Vec<Report>,
@@ -51,11 +52,13 @@ pub struct Snapshot {
 }
 
 /// The model's `Candidate`: facts about a fetched envelope. Times are seconds since 1970.
+/// `review_optional` is the trust root's word, never the catalog's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub key_matches: bool,
     pub signature_valid: bool,
     pub registry_matches: bool,
+    pub review_optional: bool,
     pub issued_at: i64,
     pub snapshot: Snapshot,
 }
@@ -67,6 +70,7 @@ pub enum Reason {
     BadSignature,
     WrongRegistry,
     IssuedInFuture,
+    Unreviewed,
     Rollback,
     Equivocation,
     BrokenChain,
@@ -81,11 +85,12 @@ pub enum Reason {
 
 impl Reason {
     /// Every reason, in the model's order.
-    pub const ALL: [Reason; 14] = [
+    pub const ALL: [Reason; 15] = [
         Reason::WrongKey,
         Reason::BadSignature,
         Reason::WrongRegistry,
         Reason::IssuedInFuture,
+        Reason::Unreviewed,
         Reason::Rollback,
         Reason::Equivocation,
         Reason::BrokenChain,
@@ -106,6 +111,7 @@ impl fmt::Display for Reason {
             Reason::BadSignature => "the catalog's signature does not verify",
             Reason::WrongRegistry => "the catalog is for another registry",
             Reason::IssuedInFuture => "the catalog was issued more than five minutes in the future",
+            Reason::Unreviewed => "the catalog lists a can release that nobody but its author and the maintainer reviewed, which its registry never does",
             Reason::Rollback => "the catalog's sequence is lower than the trusted one (a rollback)",
             Reason::Equivocation => "the catalog has the trusted sequence with another payload (equivocation)",
             Reason::BrokenChain => "the catalog does not chain to the trusted payload",
@@ -176,6 +182,11 @@ pub fn preservation_break(old: &Snapshot, new: &Snapshot) -> Option<Reason> {
     first_reason(old.sdks.iter().map(|o| sdk_break(o, &new.sdks)).chain(old.cans.iter().map(|o| can_break(o, &new.cans))))
 }
 
+/// The model's `reviewHolds`.
+fn review_holds(c: &Candidate) -> bool {
+    c.review_optional || c.snapshot.cans.iter().all(|r| r.reviewed)
+}
+
 /// The model's `decide`: acceptance against the highest trusted snapshot, if any. Checks run
 /// in this order; the first that fails is the reason.
 pub fn decide(prior: Option<&Snapshot>, c: &Candidate, now: i64) -> Verdict {
@@ -190,6 +201,9 @@ pub fn decide(prior: Option<&Snapshot>, c: &Candidate, now: i64) -> Verdict {
     }
     if c.issued_at > now + FUTURE_SKEW {
         return Verdict::Reject(Reason::IssuedInFuture);
+    }
+    if !review_holds(c) {
+        return Verdict::Reject(Reason::Unreviewed);
     }
     let Some(t) = prior else {
         return Verdict::Accept;

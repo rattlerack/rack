@@ -240,6 +240,9 @@ fn can_page(p: &Page, row: &CanRow, homepage: &str, source_repo: &str, releases:
         ));
         let source = format!("{source_repo}/tree/{}/{}", r.source_commit, r.source_path);
         out.push_str(&format!("<dt>Source</dt><dd><a href=\"{}\">{} at {}</a></dd>\n", url_start(&source), html(&r.source_path), html(&r.source_commit)));
+        if !r.reviewed {
+            out.push_str(&format!("<dt>Review</dt><dd>{}</dd>\n", html(rack_registry::NOT_REVIEWED)));
+        }
         out.push_str("<dt>Checked SDKs</dt><dd><ul>");
         for sdk in &r.supported_sdks {
             let url = r.proof_report_url_by_sdk.get(sdk).map(String::as_str).unwrap_or("");
@@ -303,7 +306,7 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
             latest: latest_text,
             description: shown.description.clone(),
             license: shown.license.clone(),
-            status,
+            status: if shown.reviewed { status } else { format!("{status}, not reviewed") },
             owner: p.owners.get(*name).cloned().unwrap_or_default(),
             sdks: shown.supported_sdks.clone(),
         };

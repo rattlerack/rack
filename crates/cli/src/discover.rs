@@ -92,6 +92,7 @@ fn info_json(r: &InfoResult) -> J {
         ("archive", J::obj([("url", J::str(&r.archive.url)), ("sha256", J::str(&r.archive.sha256)), ("sizeBytes", J::Int(r.archive.size_bytes))])),
         ("sourceCommit", J::str(&r.source_commit)),
         ("sourcePath", J::str(&r.source_path)),
+        ("reviewed", J::Bool(r.reviewed)),
         ("state", J::str(&r.state)),
         ("reason", J::opt(&r.reason)),
         ("publishedAt", J::str(&r.published_at)),
@@ -113,6 +114,7 @@ fn info_text(r: &InfoResult) -> String {
     b.push_str(&format!("  dependencies: {}\n", if deps.is_empty() { "none".to_string() } else { deps.join(", ") }));
     b.push_str(&format!("  archive:      {}\n                sha256 {}, {} bytes\n", r.archive.url, r.archive.sha256, r.archive.size_bytes));
     b.push_str(&format!("  source:       {} at {}\n", r.source_path, r.source_commit));
+    b.push_str(&format!("  review:       {}\n", if r.reviewed { "by someone other than its author and the maintainer" } else { rack_registry::NOT_REVIEWED }));
     for p in &r.proof_reports {
         b.push_str(&format!("  checked with SDK {}: proof report {}\n                sha256 {}\n", p.sdk, p.url, p.sha256));
     }
