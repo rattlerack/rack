@@ -1,0 +1,131 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use rack_failure::Code;
+use rack_schema::Manifest;
+
+use super::*;
+use crate::{BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_module, race_test::temp_dir as make_test_dir, remove_tree};
+
+/// A folder with a workspace of these members, each a folder, a name, a kind, a version and the
+/// names of its dependencies at 1.0.0.
+fn workspace(name: &str, members: &[(&str, &str, &str, &str, &[&str])]) -> PathBuf {
+    let top = make_test_dir(name);
+    let mut list = String::from("schema = 1\nmembers = [\n");
+    for (folder, name, kind, version, deps) in members {
+        let mut m = Manifest::new(name, kind, version, "0.1.0");
+        m.dependencies = deps.iter().map(|d| (d.to_string(), "1.0.0".to_string())).collect();
+        fs::create_dir_all(top.join(folder)).unwrap();
+        fs::write(top.join(folder).join(MANIFEST_FILE), m.text()).unwrap();
+        list.push_str(&format!("    {folder:?},\n"));
+    }
+    fs::write(top.join(WORKSPACE_FILE), list + "]\n").unwrap();
+    top
+}
+
+fn read(top: &Path) -> Result<Workspace> {
+    locate(top)?.read()
+}
+
+#[test]
+fn members_are_found_from_the_top_and_from_their_folders() {
+    let top = workspace(
+        "found",
+        &[
+            ("crates/js", "flint_js", "lib", "1.0.0", &["flint_js_lexer", "hexbite"]),
+            ("crates/js/lexer", "flint_js_lexer", "lib", "1.2.0", &[]),
+            ("crates/worker", "flint_worker", "bin", "1.0.0", &["flint_js"]),
+        ],
+    );
+    assert_eq!(locate(&top).unwrap(), Place { top: top.clone(), listed: true, here: None });
+    let lexer = locate(&top.join("crates/js/lexer")).unwrap();
+    assert_eq!(lexer, Place { top: top.clone(), listed: true, here: Some("crates/js/lexer".into()) });
+    let w = lexer.read().unwrap();
+    assert_eq!(w.order, ["flint_js_lexer", "flint_js", "flint_worker"]);
+    let closure = |name: &str| w.closure(&[name.to_string()]).iter().map(|m| m.folder.clone()).collect::<Vec<_>>();
+    assert_eq!(closure("flint_js"), ["crates/js/lexer", "crates/js"]);
+    assert_eq!(closure("flint_js_lexer"), ["crates/js/lexer"]);
+
+    // A folder that is no project, and a project the workspace does not list.
+    assert_eq!(locate(&top.join("crates")).unwrap_err().code, Code::InvalidArgument);
+    fs::create_dir_all(top.join("crates/new")).unwrap();
+    fs::write(top.join("crates/new").join(MANIFEST_FILE), Manifest::new("new", "lib", "0.1.0", "0.1.0").text()).unwrap();
+    let e = locate(&top.join("crates/new")).unwrap_err();
+    assert!(e.code == Code::InvalidManifest && e.to_string().contains("add \"crates/new\" to its members"), "{e}");
+
+    // In no workspace, a project is the one member of its own.
+    let alone = make_test_dir("alone");
+    fs::write(alone.join(MANIFEST_FILE), Manifest::new("one", "lib", "0.1.0", "0.1.0").text()).unwrap();
+    let place = locate(&alone).unwrap();
+    assert_eq!(place, Place { top: alone.clone(), listed: false, here: Some(".".into()) });
+    assert_eq!(place.read().unwrap().order, ["one"]);
+    for dir in [top, alone] {
+        remove_tree(&dir).unwrap();
+    }
+}
+
+#[test]
+fn what_is_no_workspace_is_refused_by_name() {
+    type Members<'a> = &'a [(&'a str, &'a str, &'a str, &'a str, &'a [&'a str])];
+    let cases: [(&str, Members, &str); 8] = [
+        ("empty", &[], "lists no member"),
+        ("twice", &[("a", "a", "lib", "1.0.0", &[]), ("a", "a", "lib", "1.0.0", &[])], "lists a twice"),
+        ("name", &[("a", "wire", "lib", "1.0.0", &[]), ("old/a", "wire", "lib", "1.0.0", &[])], "a and old/a are both named wire"),
+        ("inside", &[("a", "a", "lib", "1.0.0", &[]), ("a/src/b", "b", "lib", "1.0.0", &[])], "a/src/b lies in the sources of a,"),
+        ("root", &[(".", "a", "lib", "1.0.0", &[]), ("proofs", "b", "lib", "1.0.0", &[])], "proofs lies in the sources of ."),
+        ("program", &[("a", "a", "bin", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &["a"])], "b depends on a, which is a program"),
+        ("version", &[("a", "a", "lib", "0.9.0", &[]), ("b", "b", "lib", "1.0.0", &["a"])], "b asks for a 1.0.0, and a is 0.9.0"),
+        (
+            "cycle",
+            &[("top", "top", "lib", "1.0.0", &["a"]), ("a", "a", "lib", "1.0.0", &["b", "hexbite"]), ("b", "b", "lib", "1.0.0", &["c"]), ("c", "c", "lib", "1.0.0", &["a"])],
+            "in a cycle: a → b → c → a",
+        ),
+    ];
+    for (name, members, mention) in cases {
+        let top = workspace(name, members);
+        let e = read(&top).unwrap_err();
+        assert!(e.code == Code::InvalidManifest && e.to_string().contains(mention), "{name}: {e}");
+        remove_tree(&top).unwrap();
+    }
+
+    let top = workspace("sdk", &[("a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[])]);
+    fs::write(top.join("b").join(MANIFEST_FILE), Manifest::new("b", "lib", "1.0.0", "0.2.0").text()).unwrap();
+    let e = read(&top).unwrap_err().to_string();
+    assert!(e.contains("a (a) selects SDK 0.1.0, and b (b) SDK 0.2.0"), "{e}");
+    fs::remove_file(top.join("b").join(MANIFEST_FILE)).unwrap();
+    assert!(read(&top).unwrap_err().to_string().contains("lists b, which has no rack.toml"));
+    remove_tree(&top.join("b")).unwrap();
+    std::os::unix::fs::symlink("a", top.join("b")).unwrap();
+    assert!(read(&top).unwrap_err().to_string().contains("is a link"));
+    remove_tree(&top).unwrap();
+}
+
+#[test]
+fn a_transaction_writes_the_files_of_every_member() {
+    let top = workspace("txn", &[("crates/a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[])]);
+    let p = Project::open(&top, Duration::from_secs(1)).unwrap();
+    let names = [LOCK_FILE.to_string(), member_path("crates/a", MODULE_FILE), member_path("b", BUILD_FILE)];
+    let files: BTreeMap<String, Vec<u8>> = names.iter().map(|n| (n.clone(), n.clone().into_bytes())).collect();
+    p.commit(&files).unwrap();
+    for n in &names {
+        assert_eq!(fs::read(top.join(n)).unwrap(), n.as_bytes());
+    }
+    assert!(!top.join(".rack/txn").exists(), "the transaction is not cleared");
+    for bad in ["crates/a/rack.lock", "../b/BUILD.bazel", "crates/a/src/lib.rt", "/etc/rack.toml", "b/rack-workspace.toml"] {
+        assert_eq!(p.commit(&BTreeMap::from([(bad.to_string(), vec![])])).unwrap_err().code, Code::Internal, "{bad}");
+    }
+    p.close().unwrap();
+    remove_tree(&top).unwrap();
+}
+
+#[test]
+fn the_root_module_reads_each_member_from_its_folder() {
+    let top = workspace("module", &[("crates/z", "a", "lib", "1.0.0", &[]), ("crates/a", "b", "lib", "1.0.0", &["a"])]);
+    let w = read(&top).unwrap();
+    let text = String::from_utf8(generate_root_module(&w, &crate::generate_test::test_sdk(), ".rack/sdk", &|m| format!("members/{}", m.manifest.name))).unwrap();
+    let want = "\nbazel_dep(name = \"can.a\", version = \"1.0.0\", repo_name = \"a\")\nlocal_path_override(module_name = \"can.a\", path = \"members/a\")\n\nbazel_dep(name = \"can.b\", version = \"1.0.0\", repo_name = \"b\")\nlocal_path_override(module_name = \"can.b\", path = \"members/b\")\n";
+    assert!(text.ends_with(want) && text.contains("path = \".rack/sdk/rattle\""), "{text}");
+    remove_tree(&top).unwrap();
+}

@@ -229,9 +229,19 @@ fn envelope_rejects() {
     }
 }
 
+fn member(folder: &str, name: &str) -> LockedMember {
+    LockedMember {
+        folder: folder.into(),
+        name: name.into(),
+        manifest_sha256: DIGEST_A.into(),
+        generated_module_sha256: DIGEST_A.into(),
+        generated_build_sha256: DIGEST_B.into(),
+    }
+}
+
 fn sample_lock() -> Lock {
     Lock {
-        manifest_sha256: DIGEST_A.into(),
+        members: vec![member(".", "demo")],
         registry_id: REGISTRY.into(),
         catalog_sequence: 7,
         catalog_payload_sha256: DIGEST_B.into(),
@@ -243,8 +253,6 @@ fn sample_lock() -> Lock {
             LockedCan { name: "hexbite".into(), version: "1.0.0".into(), archive_sha256: DIGEST_B.into(), dependencies: BTreeMap::new() },
         ],
         upstream_inputs_sha256: DIGEST_A.into(),
-        generated_module_sha256: DIGEST_A.into(),
-        generated_build_sha256: DIGEST_B.into(),
     }
 }
 
@@ -258,6 +266,17 @@ fn lock_valid_and_rejects() {
         a.swap(0, 1);
     });
     want_field_error("unsorted cans", Lock::parse(&unsorted), "cans[1]");
+    // A workspace's lock has a member for each folder, in their order.
+    let several = Lock { members: vec![member("crates/a", "a"), member("crates/b", "b")], ..sample_lock() };
+    assert_eq!(Lock::parse(&canon(&several.value())).unwrap(), several);
+    for (what, members, path) in [
+        ("no member", vec![], "members"),
+        ("unsorted members", vec![member("crates/b", "b"), member("crates/a", "a")], "members[1]"),
+        ("a folder twice", vec![member("crates/a", "a"), member("crates/a", "b")], "members[1]"),
+        ("a folder above the lock's", vec![member("../a", "a")], "members[0].folder"),
+    ] {
+        want_field_error(what, Lock::parse(&canon(&Lock { members, ..sample_lock() }.value())), path);
+    }
     want_field_error("unknown can field", Lock::parse(&edit(&doc, |v| set(at(v, "cans.0"), "path", Value::str("/home/x")))), "cans[0].path");
 }
 

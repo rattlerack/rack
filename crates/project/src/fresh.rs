@@ -4,54 +4,68 @@
 //! each other; a defect is fixed in the model first.
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Lock, Manifest, SdkManifest};
+use rack_schema::{Lock, SdkManifest};
 
 use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, generate_build, generate_module};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, manifest_sha256, sha256};
 use crate::txn::Project;
+use crate::workspace::{WORKSPACE_FILE, Workspace, member_path};
 
-/// What decides whether a project's lock is fresh: whether it exists, whether it was written for
-/// this manifest and SDK, how each generated file compares with what the manifest generates, and
-/// whether the lock's digests of the generated files are those of what it generates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LockFacts {
-    pub lock_present: bool,
+/// What is compared of one member of the lock: the digest the lock has of its manifest, how each
+/// generated file compares with what the manifest generates, and the digests the lock has of
+/// those.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberFacts {
+    pub folder: String,
     pub manifest_matches: bool,
-    pub sdk_matches: bool,
     pub module: GeneratedState,
     pub build: GeneratedState,
     pub generated_in_lock: bool,
 }
 
-/// Whether a frozen operation may use the lock, and if not, why: the model's verdicts, in its
-/// order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What decides whether a lock is fresh: whether it exists, whether it was written for these
+/// members and their SDK, and the facts of each. A project in no workspace is its one member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockFacts {
+    pub lock_present: bool,
+    pub members_match: bool,
+    pub sdk_matches: bool,
+    pub members: Vec<MemberFacts>,
+}
+
+/// Whether a frozen operation may use the lock, and if not, why, with the folder of the first
+/// member it is so of: the model's verdicts, in its order.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LockVerdict {
     Fresh,
     Missing,
-    ManifestChanged,
+    MembersChanged,
+    ManifestChanged(String),
     SdkChanged,
-    GeneratedModified,
-    GeneratedOutdated,
-    GeneratedMismatch,
+    GeneratedModified(String),
+    GeneratedOutdated(String),
+    GeneratedMismatch(String),
 }
 
-/// The model's decideFresh: a lock is fresh only if it exists, was written for this manifest and
-/// SDK, and each generated file is what the manifest generates, with the digests the lock
-/// records. A hand edit is told apart from a file that is only out of date.
-pub fn decide_fresh(f: LockFacts) -> LockVerdict {
+/// The model's decideFresh: a lock is fresh only if it exists, was written for these members,
+/// their manifests and their SDK, and each generated file is what its manifest generates, with
+/// the digests the lock records. A hand edit is told apart from a file that is only out of date.
+pub fn decide_fresh(f: &LockFacts) -> LockVerdict {
+    let first = |is: fn(&MemberFacts) -> bool| f.members.iter().find(|m| is(m)).map(|m| m.folder.clone());
     if !f.lock_present {
         LockVerdict::Missing
-    } else if !f.manifest_matches {
-        LockVerdict::ManifestChanged
+    } else if !f.members_match {
+        LockVerdict::MembersChanged
+    } else if let Some(folder) = first(|m| !m.manifest_matches) {
+        LockVerdict::ManifestChanged(folder)
     } else if !f.sdk_matches {
         LockVerdict::SdkChanged
-    } else if f.module == GeneratedState::Modified || f.build == GeneratedState::Modified {
-        LockVerdict::GeneratedModified
-    } else if f.module != GeneratedState::Current || f.build != GeneratedState::Current {
-        LockVerdict::GeneratedOutdated
-    } else if !f.generated_in_lock {
-        LockVerdict::GeneratedMismatch
+    } else if let Some(folder) = first(|m| m.module == GeneratedState::Modified || m.build == GeneratedState::Modified) {
+        LockVerdict::GeneratedModified(folder)
+    } else if let Some(folder) = first(|m| m.module != GeneratedState::Current || m.build != GeneratedState::Current) {
+        LockVerdict::GeneratedOutdated(folder)
+    } else if let Some(folder) = first(|m| !m.generated_in_lock) {
+        LockVerdict::GeneratedMismatch(folder)
     } else {
         LockVerdict::Fresh
     }
@@ -60,7 +74,7 @@ pub fn decide_fresh(f: LockFacts) -> LockVerdict {
 /// What rack lock does with the generated files: the model's verdicts, in its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeneratedVerdict {
-    /// Write what the manifest generates over each file.
+    /// Write what the manifests generate over each file.
     Write,
     /// --regenerate was given: keep a copy of each hand-edited file, then write.
     WriteWithBackup,
@@ -68,10 +82,10 @@ pub enum GeneratedVerdict {
     Refuse,
 }
 
-/// The model's decideGenerated (F07): rack lock replaces a current, outdated or missing
-/// generated file freely, and a hand-edited one only when told to.
-pub fn decide_generated(module: GeneratedState, build: GeneratedState, regenerate: bool) -> GeneratedVerdict {
-    if module != GeneratedState::Modified && build != GeneratedState::Modified {
+/// The model's decideGenerated (F07) over the states of every member's generated files: rack lock
+/// replaces current, outdated and missing ones freely, and hand-edited ones only when told to.
+pub fn decide_generated(files: &[GeneratedState], regenerate: bool) -> GeneratedVerdict {
+    if !files.contains(&GeneratedState::Modified) {
         GeneratedVerdict::Write
     } else if regenerate {
         GeneratedVerdict::WriteWithBackup
@@ -80,10 +94,11 @@ pub fn decide_generated(module: GeneratedState, build: GeneratedState, regenerat
     }
 }
 
-/// The generated files' bytes on disk (`None` when missing) and the bytes the manifest
-/// generates now.
+/// A member's generated files: their bytes on disk (`None` when missing) and the bytes its
+/// manifest generates now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Generated {
+    pub folder: String,
     pub module: Option<Vec<u8>>,
     pub build: Option<Vec<u8>>,
     pub want_module: Vec<u8>,
@@ -96,60 +111,87 @@ impl Generated {
         (classify_generated(self.module.as_deref(), &self.want_module), classify_generated(self.build.as_deref(), &self.want_build))
     }
 
-    /// The hand-edited generated files.
-    pub fn modified(&self) -> Vec<&'static str> {
+    /// The hand-edited generated files, by path from the lock's folder, with their bytes.
+    pub fn modified(&self) -> Vec<(String, &[u8])> {
         let (module, build) = self.states();
-        let mut names = Vec::new();
-        if module == GeneratedState::Modified {
-            names.push(MODULE_FILE);
-        }
-        if build == GeneratedState::Modified {
-            names.push(BUILD_FILE);
-        }
-        names
+        [(MODULE_FILE, module, &self.module), (BUILD_FILE, build, &self.build)]
+            .into_iter()
+            .filter(|(_, state, _)| *state == GeneratedState::Modified)
+            .filter_map(|(name, _, data)| data.as_deref().map(|d| (member_path(&self.folder, name), d)))
+            .collect()
     }
 }
 
+/// The hand-edited files of all the members, by path.
+pub fn modified_files(all: &[Generated]) -> Vec<(String, &[u8])> {
+    all.iter().flat_map(Generated::modified).collect()
+}
+
 impl Project {
-    /// Reads the generated files and generates their expected bytes.
-    pub fn read_generated(&self, m: &Manifest, sdk: &SdkManifest) -> Result<Generated> {
-        Ok(Generated {
-            want_module: generate_module(m, sdk)?,
-            want_build: generate_build(m)?,
-            module: self.read_file(MODULE_FILE)?,
-            build: self.read_file(BUILD_FILE)?,
-        })
+    /// Reads each member's generated files and generates their expected bytes, in the members'
+    /// order.
+    pub fn read_generated(&self, w: &Workspace, sdk: &SdkManifest) -> Result<Vec<Generated>> {
+        w.members
+            .iter()
+            .map(|m| {
+                Ok(Generated {
+                    folder: m.folder.clone(),
+                    want_module: generate_module(&m.manifest, sdk)?,
+                    want_build: generate_build(&m.manifest)?,
+                    module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
+                    build: self.read_file(&member_path(&m.folder, BUILD_FILE))?,
+                })
+            })
+            .collect()
     }
 
     /// Decides whether a frozen operation may use the lock `l` (`None` when there is none) for
-    /// manifest `m` with the SDK whose sdk.json is `sdk`, and fails with STALE_LOCK, saying what
+    /// these members with the SDK whose sdk.json is `sdk`, and fails with STALE_LOCK, saying what
     /// to do, when it may not. rack never re-locks silently (F09).
-    pub fn check_fresh(&self, m: &Manifest, l: Option<&Lock>, sdk: &SdkManifest) -> Result<()> {
-        let g = self.read_generated(m, sdk)?;
-        let manifest_sha = manifest_sha256(m)?;
-        let (module, build) = g.states();
-        let mut f = LockFacts { lock_present: l.is_some(), manifest_matches: false, sdk_matches: false, module, build, generated_in_lock: false };
+    pub fn check_fresh(&self, w: &Workspace, l: Option<&Lock>, sdk: &SdkManifest) -> Result<()> {
+        let generated = self.read_generated(w, sdk)?;
+        let mut f = LockFacts { lock_present: l.is_some(), members_match: false, sdk_matches: false, members: vec![] };
         if let Some(l) = l {
-            f.manifest_matches = l.manifest_sha256 == manifest_sha;
-            f.sdk_matches = l.sdk_id == m.sdk;
-            f.generated_in_lock = l.generated_module_sha256 == sha256(&g.want_module) && l.generated_build_sha256 == sha256(&g.want_build);
+            let same = |m: &crate::Member| l.members.iter().any(|k| k.folder == m.folder && k.name == m.manifest.name);
+            f.members_match = l.members.len() == w.members.len() && w.members.iter().all(same);
+            f.sdk_matches = l.sdk_id == w.sdk();
+        }
+        for (m, g) in w.members.iter().zip(&generated) {
+            let (module, build) = g.states();
+            let locked = l.and_then(|l| l.members.iter().find(|k| k.folder == m.folder));
+            f.members.push(MemberFacts {
+                folder: m.folder.clone(),
+                manifest_matches: locked.is_some_and(|k| manifest_sha256(&m.manifest).is_ok_and(|sha| k.manifest_sha256 == sha)),
+                module,
+                build,
+                generated_in_lock: locked.is_some_and(|k| k.generated_module_sha256 == sha256(&g.want_module) && k.generated_build_sha256 == sha256(&g.want_build)),
+            });
         }
         let stale = |msg: String| Error::new(Code::StaleLock, msg).with("lock", LOCK_FILE);
-        match decide_fresh(f) {
+        let file = |folder: &str, name: &str| member_path(folder, name);
+        match decide_fresh(&f) {
             LockVerdict::Fresh => Ok(()),
-            LockVerdict::Missing => Err(stale(format!("the project has no {LOCK_FILE}: run `rack lock`"))),
-            LockVerdict::ManifestChanged => Err(stale(format!("{MANIFEST_FILE} changed since {LOCK_FILE} was written: run `rack lock`"))),
+            LockVerdict::Missing => Err(stale(format!("the {} has no {LOCK_FILE}: run `rack lock`", if w.listed { "workspace" } else { "project" }))),
+            LockVerdict::MembersChanged => Err(stale(if w.listed {
+                format!("{LOCK_FILE} was not written for the members {WORKSPACE_FILE} lists: run `rack lock`")
+            } else {
+                format!("{LOCK_FILE} was not written for this project alone, by the name {MANIFEST_FILE} gives it: run `rack lock`")
+            })),
+            LockVerdict::ManifestChanged(folder) => Err(stale(format!("{} changed since {LOCK_FILE} was written: run `rack lock`", file(&folder, MANIFEST_FILE)))),
             LockVerdict::SdkChanged => Err(stale(format!(
-                "{LOCK_FILE} was written for SDK {}, but {MANIFEST_FILE} selects SDK {}: run `rack lock`",
+                "{LOCK_FILE} was written for SDK {}, but {} selects SDK {}: run `rack lock`",
                 l.map(|l| l.sdk_id.as_str()).unwrap_or_default(),
-                m.sdk
+                file(&w.members[0].folder, MANIFEST_FILE),
+                w.sdk()
             ))),
-            LockVerdict::GeneratedModified => {
-                let names = g.modified();
+            LockVerdict::GeneratedModified(_) => {
+                let names: Vec<String> = modified_files(&generated).into_iter().map(|(name, _)| name).collect();
                 Err(stale(format!("{} was edited by hand: review the change, then run `rack lock --regenerate`", names.join(" and "))).with("files", names.join(",")))
             }
-            LockVerdict::GeneratedOutdated => Err(stale(format!("{MODULE_FILE} and {BUILD_FILE} are not what {MANIFEST_FILE} generates: run `rack lock`"))),
-            LockVerdict::GeneratedMismatch => Err(stale(format!("{LOCK_FILE} records other generated files than {MANIFEST_FILE} generates: run `rack lock`"))),
+            LockVerdict::GeneratedOutdated(folder) => {
+                Err(stale(format!("{} and {} are not what {} generates: run `rack lock`", file(&folder, MODULE_FILE), file(&folder, BUILD_FILE), file(&folder, MANIFEST_FILE))))
+            }
+            LockVerdict::GeneratedMismatch(folder) => Err(stale(format!("{LOCK_FILE} records other generated files than {} generates: run `rack lock`", file(&folder, MANIFEST_FILE)))),
         }
     }
 }

@@ -161,7 +161,7 @@ impl Manifest {
 }
 
 /// `s` as a TOML string.
-fn quoted(s: &str) -> String {
+pub(crate) fn quoted(s: &str) -> String {
     Toml::from(s).to_string()
 }
 
@@ -170,14 +170,14 @@ fn key_span(key: &Key) -> Range<usize> {
     key.span().expect("a parsed key has its place")
 }
 
-/// The text of a rack.toml, and what the TOML parser read from it.
-struct File<'a> {
-    text: &'a str,
-    doc: Document<&'a str>,
+/// The text of a rack.toml or a rack-workspace.toml, and what the TOML parser read from it.
+pub(crate) struct File<'a> {
+    pub text: &'a str,
+    pub doc: Document<&'a str>,
 }
 
 impl<'a> File<'a> {
-    fn read(data: &'a [u8]) -> Result<File<'a>, Error> {
+    pub fn read(data: &'a [u8]) -> Result<File<'a>, Error> {
         if data.len() > MAX_MANIFEST_BYTES {
             return Err(Error::TooLarge { size: data.len(), limit: MAX_MANIFEST_BYTES });
         }
@@ -191,7 +191,7 @@ impl<'a> File<'a> {
         Ok(File { text, doc })
     }
 
-    fn item(&self, name: &str) -> Option<&Item> {
+    pub fn item(&self, name: &str) -> Option<&Item> {
         self.doc.as_table().get(name)
     }
 
@@ -205,7 +205,12 @@ impl<'a> File<'a> {
             None => self.doc.as_table().key(path),
             Some((_, name)) => self.dependencies().and_then(|t| t.key(name)),
         }?;
-        Some(1 + self.text[..key_span(key).start].matches('\n').count())
+        Some(self.line_of(key_span(key).start))
+    }
+
+    /// The line of a place in the text.
+    pub fn line_of(&self, at: usize) -> usize {
+        1 + self.text[..at].matches('\n').count()
     }
 
     /// `e` with the line of the field it names.
@@ -216,8 +221,18 @@ impl<'a> File<'a> {
         }
     }
 
-    fn error(&self, path: &str, msg: impl Into<String>) -> Error {
+    pub fn error(&self, path: &str, msg: impl Into<String>) -> Error {
         self.locate(field_error(path, msg))
+    }
+
+    /// Checks the file's schema version.
+    pub fn schema(&self) -> Result<(), Error> {
+        let schema = self.item("schema").ok_or_else(|| self.error("schema", "is required"))?;
+        match schema.as_integer() {
+            Some(1) => Ok(()),
+            Some(n) => Err(self.error("schema", format!("must be 1, not {n}"))),
+            None => Err(self.error("schema", format!("must be an integer, not {}", schema.type_name()))),
+        }
     }
 
     /// The manifest the file declares: every field known, of its type and, when the manifest
@@ -232,12 +247,7 @@ impl<'a> File<'a> {
         };
         let optional = |name: &str| self.item(name).map(|item| string(name, item)).transpose();
         let required = |name: &str| optional(name)?.ok_or_else(|| self.error(name, "is required"));
-        let schema = self.item("schema").ok_or_else(|| self.error("schema", "is required"))?;
-        match schema.as_integer() {
-            Some(1) => {}
-            Some(n) => return Err(self.error("schema", format!("must be 1, not {n}"))),
-            None => return Err(self.error("schema", format!("must be an integer, not {}", schema.type_name()))),
-        }
+        self.schema()?;
         let mut dependencies = BTreeMap::new();
         if let Some(item) = self.item(DEPENDENCIES) {
             let table = item.as_table_like().ok_or_else(|| self.error(DEPENDENCIES, format!("must be a table, not {}", item.type_name())))?;
@@ -274,7 +284,7 @@ impl<'a> File<'a> {
     }
 
     /// Where the line that holds `at` starts.
-    fn line_start(&self, at: usize) -> usize {
+    pub fn line_start(&self, at: usize) -> usize {
         self.text[..at].rfind('\n').map_or(0, |i| i + 1)
     }
 
@@ -284,7 +294,7 @@ impl<'a> File<'a> {
     }
 
     /// The file's line ending: its first line's.
-    fn newline(&self) -> &'static str {
+    pub fn newline(&self) -> &'static str {
         match self.text.split_once('\n') {
             Some((first, _)) if first.ends_with('\r') => "\r\n",
             _ => "\n",
@@ -292,12 +302,12 @@ impl<'a> File<'a> {
     }
 
     /// The text with `insert` in place of `at`.
-    fn spliced(&self, at: Range<usize>, insert: &str) -> String {
+    pub fn spliced(&self, at: Range<usize>, insert: &str) -> String {
         format!("{}{insert}{}", &self.text[..at.start], &self.text[at.end..])
     }
 
-    /// The place of the comma that follows `from` in an inline table, past any comment.
-    fn comma(&self, from: usize) -> Option<usize> {
+    /// The place of the comma that follows `from` in an inline table or a list, past any comment.
+    pub fn comma(&self, from: usize) -> Option<usize> {
         let mut comment = false;
         for (i, c) in self.text[from..].char_indices() {
             match c {

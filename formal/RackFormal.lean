@@ -10,3 +10,5 @@ import RackFormal.SelfUpdate
 import RackFormal.SelfUpdateLaws
 import RackFormal.Check
 import RackFormal.CheckLaws
+import RackFormal.Workspace
+import RackFormal.WorkspaceLaws

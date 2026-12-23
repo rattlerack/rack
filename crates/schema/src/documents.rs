@@ -9,6 +9,7 @@ use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
 use crate::time::{Time, format_time};
 use crate::Error;
+use crate::workspace::{MAX_MEMBERS, check_folder};
 
 /// Limits that specification sections 7 and 11 (N10) set on documents.
 pub const MAX_MANIFEST_BYTES: usize = 64 << 10;
@@ -510,10 +511,58 @@ impl LockedCan {
     }
 }
 
-/// A project's rack.lock.
+/// One member of a lock: its folder and name, and the digests of what the lock was made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedMember {
+    /// Its folder, relative to the lock's: `.` for a project in no workspace.
+    pub folder: String,
+    pub name: String,
+    pub manifest_sha256: String,
+    pub generated_module_sha256: String,
+    pub generated_build_sha256: String,
+}
+
+impl LockedMember {
+    /// Reads a lock's members: at least one, in strictly ascending order of their folders.
+    fn read_list(values: &[Value], list_path: &str) -> Result<Vec<LockedMember>, Error> {
+        if values.is_empty() {
+            return Err(field_error(list_path, "must not be empty"));
+        }
+        let mut out: Vec<LockedMember> = Vec::new();
+        for (i, v) in values.iter().enumerate() {
+            let path = index(list_path, i);
+            let mut o = as_object(v, &path)?;
+            let folder = o.string("folder", &check_folder)?;
+            let name = o.string("name", &check_can_name)?;
+            let manifest_sha256 = o.string("manifestSha256", &check_digest)?;
+            let generated_module_sha256 = o.string("generatedModuleSha256", &check_digest)?;
+            let generated_build_sha256 = o.string("generatedBuildSha256", &check_digest)?;
+            o.done()?;
+            if let Some(prev) = out.last()
+                && prev.folder >= folder
+            {
+                return Err(field_error(&path, format!("must follow {:?} in strictly ascending order of folders", prev.folder)));
+            }
+            out.push(LockedMember { folder, name, manifest_sha256, generated_module_sha256, generated_build_sha256 });
+        }
+        Ok(out)
+    }
+
+    fn value(&self) -> Value {
+        Value::obj(vec![
+            m("folder", Value::str(&self.folder)),
+            m("name", Value::str(&self.name)),
+            m("manifestSha256", Value::str(&self.manifest_sha256)),
+            m("generatedModuleSha256", Value::str(&self.generated_module_sha256)),
+            m("generatedBuildSha256", Value::str(&self.generated_build_sha256)),
+        ])
+    }
+}
+
+/// A rack.lock: a workspace's, or a project's, which is then its one member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lock {
-    pub manifest_sha256: String,
+    pub members: Vec<LockedMember>,
     pub registry_id: String,
     pub catalog_sequence: i64,
     pub catalog_payload_sha256: String,
@@ -522,8 +571,6 @@ pub struct Lock {
     pub bazel_version: String,
     pub cans: Vec<LockedCan>,
     pub upstream_inputs_sha256: String,
-    pub generated_module_sha256: String,
-    pub generated_build_sha256: String,
 }
 
 impl Lock {
@@ -532,7 +579,8 @@ impl Lock {
         let v = parse_document(data, MAX_LOCK_BYTES)?;
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
-        let manifest_sha256 = o.string("manifestSha256", &check_digest)?;
+        let (values, members_path) = o.array("members", MAX_MEMBERS)?;
+        let members = LockedMember::read_list(values, &members_path)?;
         let registry_id = o.string("registryId", &check_uuid)?;
         let catalog_sequence = o.integer("catalogSequence", 1, MAX_SAFE_INTEGER)?;
         let catalog_payload_sha256 = o.string("catalogPayloadSha256", &check_digest)?;
@@ -542,29 +590,15 @@ impl Lock {
         let (values, cans_path) = o.array("cans", MAX_LOCKED_CANS)?;
         let cans = LockedCan::read_list(values, &cans_path)?;
         let upstream_inputs_sha256 = o.string("upstreamInputsSha256", &check_digest)?;
-        let generated_module_sha256 = o.string("generatedModuleSha256", &check_digest)?;
-        let generated_build_sha256 = o.string("generatedBuildSha256", &check_digest)?;
         o.done()?;
-        Ok(Lock {
-            manifest_sha256,
-            registry_id,
-            catalog_sequence,
-            catalog_payload_sha256,
-            sdk_id,
-            sdk_archive_sha256,
-            bazel_version,
-            cans,
-            upstream_inputs_sha256,
-            generated_module_sha256,
-            generated_build_sha256,
-        })
+        Ok(Lock { members, registry_id, catalog_sequence, catalog_payload_sha256, sdk_id, sdk_archive_sha256, bazel_version, cans, upstream_inputs_sha256 })
     }
 
     /// The lock as a JSON value.
     pub fn value(&self) -> Value {
         Value::obj(vec![
             m("schema", Value::int(1)),
-            m("manifestSha256", Value::str(&self.manifest_sha256)),
+            m("members", Value::arr(self.members.iter().map(LockedMember::value).collect())),
             m("registryId", Value::str(&self.registry_id)),
             m("catalogSequence", Value::int(self.catalog_sequence)),
             m("catalogPayloadSha256", Value::str(&self.catalog_payload_sha256)),
@@ -573,8 +607,6 @@ impl Lock {
             m("bazelVersion", Value::str(&self.bazel_version)),
             m("cans", Value::arr(self.cans.iter().map(LockedCan::value).collect())),
             m("upstreamInputsSha256", Value::str(&self.upstream_inputs_sha256)),
-            m("generatedModuleSha256", Value::str(&self.generated_module_sha256)),
-            m("generatedBuildSha256", Value::str(&self.generated_build_sha256)),
         ])
     }
 }

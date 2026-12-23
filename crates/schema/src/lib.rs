@@ -18,6 +18,7 @@ pub mod names;
 mod publish;
 mod sdk;
 mod time;
+mod workspace;
 
 pub use canonical::{canonical, canonical_bytes, format_number};
 pub use documents::*;
@@ -28,6 +29,7 @@ pub use ledger::*;
 pub use manifest::Manifest;
 pub use publish::*;
 pub use sdk::*;
+pub use workspace::*;
 pub use time::{Time, format_time, from_civil, parse_time};
 
 /// Why a document was refused.
@@ -35,7 +37,7 @@ pub use time::{Time, format_time, from_civil, parse_time};
 pub enum Error {
     /// Malformed or rejected JSON.
     Syntax(SyntaxError),
-    /// Malformed TOML, or a key given twice, at a line of the manifest.
+    /// Malformed TOML, or a key given twice, at a line of the file.
     Toml { line: usize, msg: String },
     /// A document longer than the limit its caller allows.
     TooLarge { size: usize, limit: usize },

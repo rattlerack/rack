@@ -120,72 +120,117 @@ theorem wanted_largest {rs : List Request} {n : String} {v : Version} (h : wante
 /-- The type of the freshness decision. -/
 abbrev FreshDecision := LockFacts → LockVerdict
 
-/-- A lock is fresh exactly when it exists, was written for this manifest and
-SDK, each generated file is what the manifest generates, and the lock records
-those files' digests: a frozen operation never uses a stale lock, and never
-refuses a fresh one. -/
+/-- A lock is fresh exactly when it exists, was written for these members and
+their SDK, and of every member the manifest is the one it was written for,
+each generated file is what the manifest generates, and the lock records those
+files' digests: a frozen operation never uses a stale lock, and never refuses
+a fresh one. -/
 @[lungo_spec "lungo.state"]
 def FreshExactlyWhenEverythingMatches (f : FreshDecision) : Prop :=
   ∀ facts, f facts = .fresh ↔
-    (facts.lockPresent = true ∧ facts.manifestMatches = true ∧ facts.sdkMatches = true ∧
-      facts.module = .current ∧ facts.build = .current ∧ facts.generatedInLock = true)
+    (facts.lockPresent = true ∧ facts.membersMatch = true ∧ facts.sdkMatches = true ∧
+      ∀ m ∈ facts.members, m.manifestMatches = true ∧ m.module = .current ∧ m.build = .current ∧ m.generatedInLock = true)
 
 /-- A hand-edited generated file is reported as such, before any other
-difference of the generated files, whenever the lock is otherwise for this
-manifest and SDK. -/
+difference of any member's generated files, whenever the lock is otherwise for
+these manifests and this SDK. -/
 @[lungo_spec "lungo.state"]
 def HandEditIsReported (f : FreshDecision) : Prop :=
-  ∀ facts, facts.lockPresent = true → facts.manifestMatches = true → facts.sdkMatches = true →
-    (facts.module = .modified ∨ facts.build = .modified) → f facts = .generatedModified
+  ∀ facts, facts.lockPresent = true → facts.membersMatch = true → facts.sdkMatches = true →
+    (∀ m ∈ facts.members, m.manifestMatches = true) → (∃ m ∈ facts.members, m.module = .modified ∨ m.build = .modified) →
+      ∃ folder, f facts = .generatedModified folder
+
+/-- The member a verdict names is one it is true of. -/
+@[lungo_spec "lungo.state"]
+def NamesAMemberAtFault (f : FreshDecision) : Prop :=
+  ∀ facts folder,
+    (f facts = .manifestChanged folder → ∃ m ∈ facts.members, m.folder = folder ∧ m.manifestMatches = false) ∧
+    (f facts = .generatedModified folder → ∃ m ∈ facts.members, m.folder = folder ∧ (m.module = .modified ∨ m.build = .modified)) ∧
+    (f facts = .generatedOutdated folder → ∃ m ∈ facts.members, m.folder = folder ∧ (m.module ≠ .current ∨ m.build ≠ .current)) ∧
+    (f facts = .generatedMismatch folder → ∃ m ∈ facts.members, m.folder = folder ∧ m.generatedInLock = false)
 
 @[lungo_claim "lungo.law" subject decideFresh spec FreshExactlyWhenEverythingMatches]
 theorem decideFresh_exact : FreshExactlyWhenEverythingMatches decideFresh := by
   intro facts
-  obtain ⟨lp, mm, sm, mo, bu, gl⟩ := facts
-  cases lp <;> cases mm <;> cases sm <;> cases mo <;> cases bu <;> cases gl <;> simp [decideFresh]
+  constructor
+  · intro h
+    unfold decideFresh decideFiles at h
+    repeat' split at h
+    all_goals first | cases h | skip
+    rename_i hl hw _ hm hs _ hmod _ hout _ hin
+    refine ⟨by simpa using hl, by simpa using hw, by simpa using hs, fun m hmem => ?_⟩
+    have h1 := List.find?_eq_none.mp hm m hmem
+    have h2 := List.find?_eq_none.mp hout m hmem
+    have h3 := List.find?_eq_none.mp hin m hmem
+    simp only [MemberFacts.isOutdated, decide_eq_true_eq, not_or, Decidable.not_not] at h2
+    exact ⟨by simpa using h1, h2.1, h2.2, by simpa using h3⟩
+  · rintro ⟨hl, hw, hs, hall⟩
+    have h1 : facts.members.find? (fun m => !m.manifestMatches) = none :=
+      List.find?_eq_none.mpr fun m hm => by simp [(hall m hm).1]
+    have h2 : facts.members.find? (·.isModified) = none :=
+      List.find?_eq_none.mpr fun m hm => by simp [MemberFacts.isModified, (hall m hm).2.1, (hall m hm).2.2.1]
+    have h3 : facts.members.find? (·.isOutdated) = none :=
+      List.find?_eq_none.mpr fun m hm => by simp [MemberFacts.isOutdated, (hall m hm).2.1, (hall m hm).2.2.1]
+    have h4 : facts.members.find? (fun m => !m.generatedInLock) = none :=
+      List.find?_eq_none.mpr fun m hm => by simp [(hall m hm).2.2.2]
+    simp [decideFresh, decideFiles, hl, hw, hs, h1, h2, h3, h4]
 
 @[lungo_claim "lungo.law" subject decideFresh spec HandEditIsReported]
 theorem decideFresh_reports_hand_edits : HandEditIsReported decideFresh := by
-  intro facts hl hm hs he
-  obtain ⟨lp, mm, sm, mo, bu, gl⟩ := facts
-  simp only at hl hm hs he
-  subst hl hm hs
-  cases mo <;> cases bu <;> simp_all [decideFresh]
+  intro facts hl hw hs hall ⟨m, hm, he⟩
+  have h1 : facts.members.find? (fun m => !m.manifestMatches) = none :=
+    List.find?_eq_none.mpr fun x hx => by simp [hall x hx]
+  cases h2 : facts.members.find? (·.isModified) with
+  | none =>
+    have := List.find?_eq_none.mp h2 m hm
+    simp [MemberFacts.isModified, he] at this
+  | some x => exact ⟨x.folder, by simp [decideFresh, decideFiles, hl, hw, hs, h1, h2]⟩
+
+@[lungo_claim "lungo.law" subject decideFresh spec NamesAMemberAtFault]
+theorem decideFresh_names_a_member_at_fault : NamesAMemberAtFault decideFresh := by
+  intro facts folder
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;>
+    unfold decideFresh decideFiles at h <;> (repeat' split at h) <;> first | cases h | skip
+  all_goals
+    rename_i m hm
+    refine ⟨m, List.mem_of_find?_eq_some hm, rfl, ?_⟩
+    have := List.find?_some hm
+    simpa [MemberFacts.isModified, MemberFacts.isOutdated] using this
 
 /-- The type of the generated-files decision. -/
-abbrev GeneratedDecision := GeneratedState → GeneratedState → Bool → GeneratedVerdict
+abbrev GeneratedDecision := List GeneratedState → Bool → GeneratedVerdict
 
 /-- rack lock never overwrites a hand-edited generated file unless told to
-(F07). -/
+(F07), and then writes none of the others either. -/
 @[lungo_spec "lungo.state"]
 def NoSilentOverwrite (f : GeneratedDecision) : Prop :=
-  ∀ m b, (m = .modified ∨ b = .modified) → f m b false = .refuse
+  ∀ files, .modified ∈ files → f files false = .refuse
 
 /-- Told to, it keeps a copy of what it replaces. -/
 @[lungo_spec "lungo.state"]
 def RegenerateKeepsACopy (f : GeneratedDecision) : Prop :=
-  ∀ m b, (m = .modified ∨ b = .modified) → f m b true = .writeWithBackup
+  ∀ files, .modified ∈ files → f files true = .writeWithBackup
 
 /-- Files that were not edited by hand are always written, and never
 refused. -/
 @[lungo_spec "lungo.state"]
 def UneditedAreWritten (f : GeneratedDecision) : Prop :=
-  ∀ m b r, m ≠ .modified → b ≠ .modified → f m b r = .write
+  ∀ files r, .modified ∉ files → f files r = .write
 
 @[lungo_claim "lungo.law" subject decideGenerated spec NoSilentOverwrite]
 theorem decideGenerated_no_silent_overwrite : NoSilentOverwrite decideGenerated := by
-  intro m b h
-  cases m <;> cases b <;> simp_all [decideGenerated]
+  intro files h
+  simp [decideGenerated, h]
 
 @[lungo_claim "lungo.law" subject decideGenerated spec RegenerateKeepsACopy]
 theorem decideGenerated_regenerate_keeps_a_copy : RegenerateKeepsACopy decideGenerated := by
-  intro m b h
-  cases m <;> cases b <;> simp_all [decideGenerated]
+  intro files h
+  simp [decideGenerated, h]
 
 @[lungo_claim "lungo.law" subject decideGenerated spec UneditedAreWritten]
 theorem decideGenerated_unedited_written : UneditedAreWritten decideGenerated := by
-  intro m b r hm hb
-  simp [decideGenerated, hm, hb]
+  intro files r h
+  simp [decideGenerated, h]
 
 /-- The type of minimal version selection's choice. -/
 abbrev Selection := List Request → String → Option Version

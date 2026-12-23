@@ -62,7 +62,7 @@ const REQUIRED_FILES: [&str; 4] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICEN
 
 /// The folders a can may have, which hold its sources, specifications, proofs and lemmas. With
 /// the root files they are all that a can holds and all that a build of it reads.
-pub const SOURCE_FOLDERS: [&str; 4] = ["src", "specs", "proofs", "lemmas"];
+pub use rack_project::SOURCE_FOLDERS;
 
 /// Whether a path below a project's folder is one of its can's: a root file, or anything in the
 /// can's folders, where [`check_can`] refuses what a can may not hold. The rest of a project is

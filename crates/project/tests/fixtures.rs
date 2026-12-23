@@ -12,7 +12,7 @@ use std::time::Duration;
 use rack_failure::Code;
 use rack_project::*;
 use rack_registrytest::{Home, SyntheticSdk};
-use rack_schema::{Lock, LockedCan, Manifest, SdkManifest};
+use rack_schema::{Lock, LockedCan, LockedMember, Manifest, SdkManifest};
 
 fn testdata(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(rel)
@@ -122,7 +122,7 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
         ]
     };
     Lock {
-        manifest_sha256: manifest_sha256(m).unwrap(),
+        members: vec![LockedMember { folder: ".".into(), name: m.name.clone(), manifest_sha256: manifest_sha256(m).unwrap(), generated_module_sha256: sha256(&read(&dir.join(MODULE_FILE))), generated_build_sha256: sha256(&read(&dir.join(BUILD_FILE))) }],
         registry_id: "0421c466-9ad0-4401-82a0-9cf238ef46a1".into(),
         catalog_sequence: 7,
         catalog_payload_sha256: "099d5aea0aa1153d1a8b118058ed80dd72d311445999d1ae8e2e73ed0c70ab2a".into(),
@@ -131,8 +131,6 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
         bazel_version: "9.3.1".into(),
         cans,
         upstream_inputs_sha256: sha256(b"upstream inputs"),
-        generated_module_sha256: sha256(&read(&dir.join(MODULE_FILE))),
-        generated_build_sha256: sha256(&read(&dir.join(BUILD_FILE))),
     }
 }
 
@@ -147,24 +145,25 @@ fn accepts_as_fresh_a_recorded_project() {
         let dir = home.path().join(rel.replace('/', "-"));
         copy_project(&from, &dir);
         let m = read_manifest(&dir).unwrap();
+        let alone = rack_project::Workspace::alone(m.clone(), vec![]).unwrap();
         let lock = recorded_lock(&from, &m);
         let data = encode_lock(&lock).unwrap();
         fs::write(dir.join(LOCK_FILE), &data).unwrap();
         let p = Project::open(&dir, Duration::from_secs(5)).unwrap();
         let (l, raw) = read_lock(&dir).unwrap().expect("the lock just written");
         assert_eq!(raw, data);
-        p.check_fresh(&m, Some(&l), &sdk).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        p.check_fresh(&alone, Some(&l), &sdk).unwrap_or_else(|e| panic!("{rel}: {e}"));
 
         let module = dir.join(MODULE_FILE);
         let mut edited = read(&module);
         edited.extend_from_slice(b"# mine\n");
         fs::write(&module, &edited).unwrap();
-        let err = p.check_fresh(&m, Some(&l), &sdk).unwrap_err();
+        let err = p.check_fresh(&alone, Some(&l), &sdk).unwrap_err();
         assert!(err.code == Code::StaleLock && err.to_string().contains("edited by hand"), "{rel}: a hand edit: {err}");
         fs::copy(from.join(MODULE_FILE), &module).unwrap();
         let mut other = l.clone();
-        other.generated_build_sha256 = sha256(b"another BUILD.bazel");
-        let err = p.check_fresh(&m, Some(&other), &sdk).unwrap_err();
+        other.members[0].generated_build_sha256 = sha256(b"another BUILD.bazel");
+        let err = p.check_fresh(&alone, Some(&other), &sdk).unwrap_err();
         assert!(err.code == Code::StaleLock && err.to_string().contains("records other generated files"), "{rel}: a lock of other files: {err}");
         p.close().unwrap();
     }

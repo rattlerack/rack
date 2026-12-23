@@ -24,16 +24,20 @@ mod fresh;
 mod generate;
 mod init;
 mod manifest;
+mod members;
 pub(crate) mod txn;
+mod workspace;
 
 pub use check::{CheckFacts, CheckPlan, PartAction, PartFacts, Reason, decide_check, decide_part};
-pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, decide_fresh, decide_generated};
+pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, SDK_LINK, STD_LABEL, classify_generated, generate_build, generate_module, can_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, SDK_LINK, STD_LABEL, classify_generated, generate_build, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, init, rename_no_replace};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
+pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
+pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, locate, member_path};
 pub use txn::{DEFAULT_PROJECT_WAIT, OUT_DIR, Project, REPORTS_DIR, STATE_DIR, TRANSACTED};
 
 /// The start of the name of every temporary file or directory rack makes. Whatever carries it

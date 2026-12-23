@@ -9,7 +9,7 @@ crates/registry follow these definitions; a defect is fixed here first.
 
 `decideFresh` says whether a frozen build, test, verify, run, fetch or deps
 may use the lock. `decideGenerated` says what rack lock does with the
-generated MODULE.bazel and BUILD.bazel. `wanted` is minimal version
+MODULE.bazel and BUILD.bazel generated for each of its members. `wanted` is minimal version
 selection's choice for one can: the largest of the versions requested,
 which Bazel selects and rack checks it did. The facts each decision reads
 (digests, file states, the requests Bzlmod reads) are computed outside the
@@ -27,44 +27,73 @@ inductive GeneratedState where
   | modified
   deriving DecidableEq, Repr
 
-/-- What decides whether a lock is fresh. -/
-structure LockFacts where
-  /-- rack.lock exists. -/
-  lockPresent : Bool
-  /-- The lock's manifest digest is the manifest's. -/
+/-- What is compared of one member of the lock. -/
+structure MemberFacts where
+  /-- Its folder, which names it in a verdict. -/
+  folder : String
+  /-- The lock's digest of its manifest is the manifest's. -/
   manifestMatches : Bool
-  /-- The lock's SDK is the one the manifest selects. -/
-  sdkMatches : Bool
   module : GeneratedState
   build : GeneratedState
-  /-- The lock's digests of the generated files are those of what the
+  /-- The lock's digests of its generated files are those of what its
   manifest generates. -/
   generatedInLock : Bool
   deriving DecidableEq, Repr
 
-/-- Whether a frozen operation may use the lock, and if not, why. -/
+/-- What decides whether a lock is fresh. A project in no workspace is the
+one member of its lock. -/
+structure LockFacts where
+  /-- rack.lock exists. -/
+  lockPresent : Bool
+  /-- The lock's members are the workspace's, by folder and name. -/
+  membersMatch : Bool
+  /-- The lock's SDK is the one the manifests select. -/
+  sdkMatches : Bool
+  members : List MemberFacts
+  deriving DecidableEq, Repr
+
+/-- Whether a frozen operation may use the lock, and if not, why, with the
+first member it is so of. -/
 inductive LockVerdict where
   | fresh
   | missing
-  | manifestChanged
+  | membersChanged
+  | manifestChanged (folder : String)
   | sdkChanged
-  | generatedModified
-  | generatedOutdated
-  | generatedMismatch
+  | generatedModified (folder : String)
+  | generatedOutdated (folder : String)
+  | generatedMismatch (folder : String)
   deriving DecidableEq, Repr
+
+def MemberFacts.isModified (m : MemberFacts) : Bool :=
+  m.module = .modified ∨ m.build = .modified
+
+def MemberFacts.isOutdated (m : MemberFacts) : Bool :=
+  m.module ≠ .current ∨ m.build ≠ .current
+
+/-- What is wrong with the members' generated files, if anything. -/
+def decideFiles (ms : List MemberFacts) : LockVerdict :=
+  match ms.find? (·.isModified) with
+  | some m => .generatedModified m.folder
+  | none =>
+    match ms.find? (·.isOutdated) with
+    | some m => .generatedOutdated m.folder
+    | none =>
+      match ms.find? (fun m => !m.generatedInLock) with
+      | some m => .generatedMismatch m.folder
+      | none => .fresh
 
 def decideFresh (f : LockFacts) : LockVerdict :=
   if !f.lockPresent then .missing
-  else if !f.manifestMatches then .manifestChanged
-  else if !f.sdkMatches then .sdkChanged
-  else if f.module = .modified ∨ f.build = .modified then .generatedModified
-  else if f.module ≠ .current ∨ f.build ≠ .current then .generatedOutdated
-  else if !f.generatedInLock then .generatedMismatch
-  else .fresh
+  else if !f.membersMatch then .membersChanged
+  else
+    match f.members.find? (fun m => !m.manifestMatches) with
+    | some m => .manifestChanged m.folder
+    | none => if !f.sdkMatches then .sdkChanged else decideFiles f.members
 
 /-- What rack lock does with the generated files. -/
 inductive GeneratedVerdict where
-  /-- Write what the manifest generates. -/
+  /-- Write what the manifests generate. -/
   | write
   /-- Keep a copy of each hand-edited file, then write. -/
   | writeWithBackup
@@ -72,8 +101,10 @@ inductive GeneratedVerdict where
   | refuse
   deriving DecidableEq, Repr
 
-def decideGenerated (module build : GeneratedState) (regenerate : Bool) : GeneratedVerdict :=
-  if module ≠ .modified ∧ build ≠ .modified then .write
+/-- `files` are the states of every member's generated files: one that was
+edited by hand holds back all of them. -/
+def decideGenerated (files : List GeneratedState) (regenerate : Bool) : GeneratedVerdict :=
+  if !files.contains .modified then .write
   else if regenerate then .writeWithBackup
   else .refuse
 

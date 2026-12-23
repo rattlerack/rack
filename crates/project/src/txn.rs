@@ -13,6 +13,7 @@ use rack_schema::{Member, Mode, Value};
 
 use crate::generate::{BUILD_FILE, MODULE_FILE};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, read_bounded, sha256};
+use crate::workspace::WORKSPACE_FILE;
 use crate::{Lock, TEMP_PREFIX, acquire, clean_temp, random_suffix, sync_dir, write_file_atomic};
 
 /// The project's own state folder. It is ignored by version control; nothing in it is
@@ -30,13 +31,22 @@ const JOURNAL_NAME: &str = "journal.json";
 /// generated files.
 pub const TRANSACTED: [&str; 4] = [MANIFEST_FILE, LOCK_FILE, MODULE_FILE, BUILD_FILE];
 
+/// Whether a transaction may write the file at `path`, from the folder it is of: the lock and the
+/// list of a workspace's members there, and the manifest and generated files of any member.
+fn transacted(path: &str) -> bool {
+    match path.rsplit_once('/') {
+        None => TRANSACTED.contains(&path) || path == WORKSPACE_FILE,
+        Some((folder, name)) => name != LOCK_FILE && TRANSACTED.contains(&name) && folder.split('/').all(|s| !matches!(s, "" | "." | "..")),
+    }
+}
+
 /// How long an operation waits by default for another that holds the project.
 pub const DEFAULT_PROJECT_WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// The bound on a project file rack reads.
 const PROJECT_FILE_LIMIT: u64 = 4 << 20;
 
-/// A project folder held by one rack operation. Dropping it releases the project.
+/// The folder of a project or a workspace, held by one rack operation. Dropping it releases it.
 #[derive(Debug)]
 pub struct Project {
     pub dir: PathBuf,
@@ -135,7 +145,7 @@ impl Project {
         }
         let mut entries = Vec::new();
         for (name, data) in files {
-            if !TRANSACTED.contains(&name.as_str()) {
+            if !transacted(name) {
                 return Err(Error::new(Code::Internal, format!("a project transaction cannot write {name}")));
             }
             entries.push((name.clone(), sha256(data)));
@@ -174,13 +184,14 @@ impl Project {
         let data = fs::read(txn.join(JOURNAL_NAME)).map_err(|e| Error::wrap(Code::Io, e, format!("{shown} is damaged: it has no journal")))?;
         let entries = read_journal(&data).map_err(|e| Error::wrap(Code::Io, io::Error::other(e), format!("{shown} is damaged: its journal does not parse")))?;
         for (name, digest) in &entries {
-            if !TRANSACTED.contains(&name.as_str()) {
+            if !transacted(name) {
                 return Err(Error::new(Code::Io, format!("{shown} is damaged: its journal names {name}")));
             }
             let staged = txn.join(name);
             let target = self.dir.join(name);
             if fs::symlink_metadata(&staged).is_ok() {
                 fs::rename(&staged, &target).map_err(|e| Error::wrap(Code::Io, e, format!("cannot replace {}", target.display())))?;
+                sync_dir(target.parent().expect("a project's file lies in a folder"))?;
                 continue;
             }
             match fs::read(&target) {
@@ -190,7 +201,8 @@ impl Project {
         }
         sync_dir(&self.dir)?;
         fs::remove_file(txn.join(JOURNAL_NAME)).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
-        fs::remove_dir(&txn).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
+        // What is left of the staged files are the folders of members.
+        crate::remove_tree(&txn).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
         sync_dir(&self.state(""))
     }
 
@@ -199,12 +211,12 @@ impl Project {
         read_bounded(&self.dir.join(name), PROJECT_FILE_LIMIT)
     }
 
-    /// Keeps a copy of a file rack is about to replace, under .rack/reports/, and returns its
+    /// Keeps a copy of a file rack is about to replace, `name` its path from the folder, under .rack/reports/, and returns its
     /// path.
     pub fn backup(&self, name: &str, data: &[u8]) -> Result<PathBuf> {
         let dir = self.state("reports");
         fs::DirBuilder::new().recursive(true).mode(0o755).create(&dir).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", dir.display())))?;
-        let path = dir.join(format!("{name}.hand-edited-{}", &sha256(data)[..16]));
+        let path = dir.join(format!("{}.hand-edited-{}", name.replace('/', "-"), &sha256(data)[..16]));
         if fs::read(&path).is_ok_and(|existing| existing == data) {
             return Ok(path);
         }

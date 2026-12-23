@@ -1,0 +1,232 @@
+//! Workspaces (specification section 7.1): where the project or the workspace of a folder is, and
+//! its members, read from their manifests and decided on as a whole. A project in no workspace is
+//! read as a workspace of itself alone, in folder `.`.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error, Result};
+use rack_schema::{MAX_MANIFEST_BYTES, Manifest, WorkspaceFile};
+
+use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
+use crate::members::{MemberInfo, Refusal, decide_workspace};
+
+/// The workspace's file, at its top.
+pub const WORKSPACE_FILE: &str = "rack-workspace.toml";
+
+/// The folders whose files a build reads and a can holds.
+pub const SOURCE_FOLDERS: [&str; 4] = ["src", "specs", "proofs", "lemmas"];
+
+/// Where a folder's project or workspace is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The folder of the lock and of rack's state: the workspace's top, or the project's own.
+    pub top: PathBuf,
+    /// Whether the top has a rack-workspace.toml.
+    pub listed: bool,
+    /// The member whose folder this is, by folder. `None` at the top of a workspace that is no
+    /// member itself.
+    pub here: Option<String>,
+}
+
+/// One member, with its rack.toml as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// Its folder, relative to the top.
+    pub folder: String,
+    pub manifest: Manifest,
+    pub text: Vec<u8>,
+}
+
+/// The members of a workspace, sorted by folder, and the order that has each after those it
+/// depends on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workspace {
+    pub listed: bool,
+    pub members: Vec<Member>,
+    /// The members' names, dependencies first.
+    pub order: Vec<String>,
+}
+
+/// The path of a member's file from the top.
+pub fn member_path(folder: &str, name: &str) -> String {
+    if folder == "." { name.to_string() } else { format!("{folder}/{name}") }
+}
+
+fn exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(false),
+        Err(e) => Err(Error::wrap(Code::Io, e, format!("cannot read {}", path.display()))),
+    }
+}
+
+fn read_list(top: &Path) -> Result<WorkspaceFile> {
+    let path = top.join(WORKSPACE_FILE);
+    let data = read_bounded(&path, MAX_MANIFEST_BYTES as u64)?.ok_or_else(|| Error::new(Code::Io, format!("{} is gone", path.display())))?;
+    WorkspaceFile::parse(&data).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{} is invalid", path.display())).with("file", WORKSPACE_FILE))
+}
+
+/// Finds the project or workspace of `dir`: the nearest rack-workspace.toml in it or in a folder
+/// above it, or else `dir` alone. A project below a workspace that does not list it is refused.
+pub fn locate(dir: &Path) -> Result<Place> {
+    let dir = std::path::absolute(dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the project folder"))?;
+    let project = exists(&dir.join(MANIFEST_FILE))?;
+    for top in dir.ancestors() {
+        if !exists(&top.join(WORKSPACE_FILE))? {
+            continue;
+        }
+        let folder = dir.strip_prefix(top).expect("an ancestor is a prefix").to_string_lossy().into_owned();
+        let folder = if folder.is_empty() { ".".to_string() } else { folder };
+        let listed = read_list(top)?.members.contains(&folder);
+        if !listed && project {
+            return Err(Error::new(
+                Code::InvalidManifest,
+                format!("{folder} is a project below the workspace {}, which does not list it: add {folder:?} to its members", top.join(WORKSPACE_FILE).display()),
+            )
+            .with("file", WORKSPACE_FILE)
+            .with("folder", folder));
+        }
+        if !listed && folder != "." {
+            // No project's folder: reading its manifest says so.
+            read_manifest_file(&dir)?;
+        }
+        return Ok(Place { top: top.to_path_buf(), listed: true, here: listed.then_some(folder) });
+    }
+    Ok(Place { top: dir, listed: false, here: Some(".".into()) })
+}
+
+/// Refuses a member's folder that is reached through a link, which could be another member's.
+fn check_no_link(top: &Path, folder: &str) -> Result<()> {
+    let mut path = top.to_path_buf();
+    for name in folder.split('/').filter(|n| *n != ".") {
+        path.push(name);
+        let is_link = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+        if is_link {
+            return Err(Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} lists {folder}, but {} is a link: list the folder itself", path.display())).with("folder", folder));
+        }
+    }
+    Ok(())
+}
+
+impl Place {
+    /// Reads the members and decides whether they are a workspace.
+    pub fn read(&self) -> Result<Workspace> {
+        if !self.listed {
+            let (manifest, text) = read_manifest_file(&self.top)?;
+            return Workspace::alone(manifest, text);
+        }
+        let mut members: Vec<Member> = Vec::new();
+        for folder in read_list(&self.top)?.members {
+            check_no_link(&self.top, &folder)?;
+            let dir = self.top.join(&folder);
+            if !exists(&dir.join(MANIFEST_FILE))? {
+                return Err(Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} lists {folder}, which has no {MANIFEST_FILE}")).with("folder", folder));
+            }
+            let (manifest, text) = read_manifest_file(&dir)?;
+            members.push(Member { folder, manifest, text });
+        }
+        Workspace::new(true, members)
+    }
+}
+
+/// The folder of the member whose sources hold `folder`, if one does.
+fn inside(folders: &[&str], folder: &str) -> Option<String> {
+    let holds = |outer: &str| SOURCE_FOLDERS.iter().any(|s| folder == member_path(outer, s) || folder.starts_with(&format!("{}/", member_path(outer, s))));
+    folders.iter().find(|outer| holds(outer)).map(|outer| outer.to_string())
+}
+
+impl Workspace {
+    /// The workspace of these members, in the order given; INVALID_MANIFEST, naming the members
+    /// concerned, when they are none.
+    pub fn new(listed: bool, mut members: Vec<Member>) -> Result<Workspace> {
+        let infos = infos(&members);
+        let order = decide_workspace(&infos).map_err(|why| refusal(&members, why))?;
+        members.sort_by(|a, b| a.folder.cmp(&b.folder));
+        Ok(Workspace { listed, members, order })
+    }
+
+    /// A project in no workspace, as the one member of its own.
+    pub fn alone(manifest: Manifest, text: Vec<u8>) -> Result<Workspace> {
+        Workspace::new(false, vec![Member { folder: ".".into(), manifest, text }])
+    }
+
+    /// The SDK, which every member selects.
+    pub fn sdk(&self) -> &str {
+        &self.members[0].manifest.sdk
+    }
+
+    pub fn infos(&self) -> Vec<MemberInfo> {
+        infos(&self.members)
+    }
+
+    pub fn by_name(&self, name: &str) -> Option<&Member> {
+        self.members.iter().find(|m| m.manifest.name == name)
+    }
+
+    pub fn by_folder(&self, folder: &str) -> Option<&Member> {
+        self.members.iter().find(|m| m.folder == folder)
+    }
+
+    /// The members in the order that has dependencies first.
+    pub fn ordered(&self) -> impl Iterator<Item = &Member> {
+        self.order.iter().map(|n| self.by_name(n).expect("the order holds the members' names"))
+    }
+
+    /// These members and those they depend on, however far below, dependencies first.
+    pub fn closure(&self, names: &[String]) -> Vec<&Member> {
+        let mut wanted: std::collections::BTreeSet<&str> = names.iter().map(String::as_str).collect();
+        for name in self.order.iter().rev().filter(|n| self.by_name(n).is_some()) {
+            if wanted.contains(name.as_str()) {
+                let m = self.by_name(name).expect("a name of the order");
+                wanted.extend(m.manifest.dependencies.keys().map(String::as_str).filter(|n| self.by_name(n).is_some()));
+            }
+        }
+        self.ordered().filter(|m| wanted.contains(m.manifest.name.as_str())).collect()
+    }
+}
+
+fn infos(members: &[Member]) -> Vec<MemberInfo> {
+    let folders: Vec<&str> = members.iter().map(|m| m.folder.as_str()).collect();
+    members
+        .iter()
+        .map(|m| MemberInfo {
+            folder: m.folder.clone(),
+            name: m.manifest.name.clone(),
+            is_program: m.manifest.kind == "bin",
+            version: m.manifest.version.clone(),
+            sdk: m.manifest.sdk.clone(),
+            inside: inside(&folders, &m.folder),
+            dependencies: m.manifest.dependencies.clone(),
+        })
+        .collect()
+}
+
+fn refusal(members: &[Member], why: Refusal) -> Error {
+    let named = |name: &str| members.iter().find(|m| m.manifest.name == name).expect("a refusal names members");
+    let (msg, who) = match why {
+        Refusal::Empty => (format!("{WORKSPACE_FILE} lists no member"), vec![]),
+        Refusal::FolderTwice { folder } => (format!("{WORKSPACE_FILE} lists {folder} twice"), vec![folder]),
+        Refusal::NameTwice { name, first, second } => (format!("{first} and {second} are both named {name}: a workspace has one member of a name"), vec![first, second]),
+        Refusal::InsideSources { folder, outer } => (format!("{folder} lies in the sources of {outer}, which would build it as a part of itself: move it"), vec![folder, outer]),
+        Refusal::SdkDiffers { first, second } => {
+            let (a, b) = (named(&first), named(&second));
+            (
+                format!("{first} ({}) selects SDK {}, and {second} ({}) SDK {}: the members of a workspace share one", a.folder, a.manifest.sdk, b.folder, b.manifest.sdk),
+                vec![first, second],
+            )
+        }
+        Refusal::OnProgram { member, dependency } => (format!("{member} depends on {dependency}, which is a program: only a library can be used"), vec![member, dependency]),
+        Refusal::NotGiven { member, dependency } => {
+            let (asked, own) = (&named(&member).manifest.dependencies[&dependency], named(&dependency));
+            (format!("{member} asks for {dependency} {asked}, and {} is {}", own.folder, own.manifest.version), vec![member, dependency])
+        }
+        Refusal::Cycle(path) => (format!("members depend on each other in a cycle: {} → {}", path.join(" → "), path[0]), path),
+    };
+    Error::new(Code::InvalidManifest, msg).with("members", who.join(","))
+}
+
+#[cfg(test)]
+#[path = "workspace_test.rs"]
+mod workspace_test;

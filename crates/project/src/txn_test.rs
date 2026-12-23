@@ -5,7 +5,7 @@ use std::fs;
 use std::time::Duration;
 
 use rack_failure::Code;
-use rack_schema::{Lock, LockedCan};
+use rack_schema::{Lock, LockedCan, LockedMember};
 
 use super::*;
 use crate::generate_test::{demo, test_sdk};
@@ -114,8 +114,9 @@ fn check_fresh_verdicts() {
     let module = generate_module(&m, &test_sdk()).unwrap();
     let build = generate_build(&m).unwrap();
     let manifest_sha = manifest_sha256(&m).unwrap();
+    let alone = Workspace::alone(m.clone(), vec![]).unwrap();
     let lock = || Lock {
-        manifest_sha256: manifest_sha.clone(),
+        members: vec![LockedMember { folder: ".".into(), name: "demo".into(), manifest_sha256: manifest_sha.clone(), generated_module_sha256: sha256(&module), generated_build_sha256: sha256(&build) }],
         registry_id: String::new(),
         catalog_sequence: 0,
         catalog_payload_sha256: String::new(),
@@ -124,29 +125,28 @@ fn check_fresh_verdicts() {
         bazel_version: String::new(),
         cans: vec![],
         upstream_inputs_sha256: String::new(),
-        generated_module_sha256: sha256(&module),
-        generated_build_sha256: sha256(&build),
     };
     let write = |m: &[u8], b: &[u8]| {
         fs::write(dir.join(MODULE_FILE), m).unwrap();
         fs::write(dir.join(BUILD_FILE), b).unwrap();
     };
     write(&module, &build);
-    p.check_fresh(&m, Some(&lock()), &test_sdk()).expect("fresh");
+    p.check_fresh(&alone, Some(&lock()), &test_sdk()).expect("fresh");
     let mut older = demo();
     older.dependencies.remove("hexbite");
     let old_module = generate_module(&older, &test_sdk()).unwrap();
     let mut edited = module.clone();
     edited.extend_from_slice(b"# mine\n");
     type Prepare = fn(Lock) -> Option<Lock>;
-    let cases: [(&str, Prepare, Option<Vec<u8>>, &str); 7] = [
+    let cases: [(&str, Prepare, Option<Vec<u8>>, &str); 8] = [
+        ("another project's", |mut l| { l.members[0].name = "other".into(); Some(l) }, Some(module.clone()), "this project alone"),
         ("no lock", |_| None, Some(module.clone()), "no rack.lock"),
-        ("manifest changed", |mut l| { l.manifest_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "rack.toml changed"),
+        ("manifest changed", |mut l| { l.members[0].manifest_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "rack.toml changed"),
         ("sdk changed", |mut l| { l.sdk_id = "0.2.0".into(); Some(l) }, Some(module.clone()), "written for SDK 0.2.0"),
         ("hand edit", Some, Some(edited), "lock --regenerate"),
         ("outdated", Some, Some(old_module), "not what rack.toml generates"),
         ("missing", Some, None, "not what rack.toml generates"),
-        ("lock digests", |mut l| { l.generated_build_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "records other generated files"),
+        ("lock digests", |mut l| { l.members[0].generated_build_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "records other generated files"),
     ];
     for (name, prepare, module_on_disk, mention) in cases {
         match &module_on_disk {
@@ -154,7 +154,7 @@ fn check_fresh_verdicts() {
             Some(data) => write(data, &build),
         }
         let l = prepare(lock());
-        let err = p.check_fresh(&m, l.as_ref(), &test_sdk()).expect_err(name);
+        let err = p.check_fresh(&alone, l.as_ref(), &test_sdk()).expect_err(name);
         assert!(err.code == Code::StaleLock && err.to_string().contains(mention), "{name}: {err}");
     }
     p.close().unwrap();
@@ -167,7 +167,7 @@ fn decide_generated_verdicts() {
     for m in states {
         for b in states {
             for regen in [false, true] {
-                let got = decide_generated(m, b, regen);
+                let got = decide_generated(&[GeneratedState::Current, m, b], regen);
                 let edited = m == GeneratedState::Modified || b == GeneratedState::Modified;
                 let want = match (edited, regen) {
                     (false, _) => GeneratedVerdict::Write,
@@ -184,7 +184,7 @@ fn decide_generated_verdicts() {
 fn lock_round_trip() {
     let dir = temp_dir("lock");
     let l = Lock {
-        manifest_sha256: sha256(b"m"),
+        members: vec![LockedMember { folder: ".".into(), name: "m".into(), manifest_sha256: sha256(b"m"), generated_module_sha256: sha256(b"g"), generated_build_sha256: sha256(b"b") }],
         registry_id: "7d4f9a2e-3c1b-4e8a-9f60-1b2c3d4e5f60".into(),
         catalog_sequence: 3,
         catalog_payload_sha256: sha256(b"p"),
@@ -193,8 +193,6 @@ fn lock_round_trip() {
         bazel_version: "9.3.1".into(),
         cans: vec![LockedCan { name: "a".into(), version: "1.0.0".into(), archive_sha256: sha256(b"a"), dependencies: BTreeMap::new() }],
         upstream_inputs_sha256: sha256(b"u"),
-        generated_module_sha256: sha256(b"g"),
-        generated_build_sha256: sha256(b"b"),
     };
     let data = encode_lock(&l).unwrap();
     fs::write(dir.join(LOCK_FILE), &data).unwrap();
