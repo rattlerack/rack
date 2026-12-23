@@ -260,11 +260,9 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
             }
         }
         step.done("what Bazel run by hand reads");
-        if crate::proofs::takes_results(&pr.inst().manifest) {
-            let step = e.progress.begin("proof results");
-            fetch_results(e, pr)?;
-            step.done("what the registry publishes with the cans");
-        }
+        let step = e.progress.begin("proof results");
+        fetch_results(e, pr)?;
+        step.done(if crate::proofs::takes_results(&pr.inst().manifest) { "what the registry publishes with the cans".into() } else { takes_none(pr) });
         Ok(FetchResult { sdk: pr.l.sdk_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
 }
@@ -369,13 +367,23 @@ fn fetch_results(e: &Env, pr: &Prepared) -> Result<()> {
     crate::proofs::fetch_published(e, &pr.inst().manifest, &pr.inst().record.archive_sha256, cans)
 }
 
+/// What the step of the proof results comes to with an SDK that cannot take any.
+fn takes_none(pr: &Prepared) -> String {
+    format!("none: SDK {} takes none", pr.inst().id)
+}
+
 /// The user's kept proof results, for a run of this project that may take them.
 fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option<Reusing<'a>>> {
     let (sdk, archive) = (&pr.inst().manifest, &pr.inst().record.archive_sha256);
-    if !crate::proofs::takes_results(sdk) || !rack_project::reuse(true, purpose).takes {
+    if !rack_project::reuse(true, purpose).takes {
         return Reusing::start(e, sdk, archive, purpose);
     }
     let step = e.progress.begin("proof results");
+    if !crate::proofs::takes_results(sdk) {
+        let reusing = Reusing::start(e, sdk, archive, purpose)?;
+        step.done(takes_none(pr));
+        return Ok(reusing);
+    }
     if !pr.offline {
         fetch_results(e, pr)?;
     }

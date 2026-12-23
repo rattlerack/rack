@@ -8,6 +8,9 @@ mod scripted;
 mod terminal;
 mod world;
 
+/// What a user's first build with the journeys' SDK says, once.
+pub const TOLD_ONCE: &str = "SDK 0.1.0 cannot take proof results from earlier builds, so each build proves everything again; a later SDK can";
+
 pub use scripted::{Build, Scripted};
 pub use terminal::{Cmd, Ended, Session};
 pub use world::{Registry, World, host, manager};

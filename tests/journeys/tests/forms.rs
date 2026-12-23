@@ -1,7 +1,7 @@
 //! How rack speaks in each place it can run in: a journey for every row of the table in the command
 //! reference (docs/reference/cli.md, "Where rack runs").
 
-use rack_journeys::{Cmd, Ended, World};
+use rack_journeys::{Cmd, Ended, TOLD_ONCE, World};
 use rack_schema::Lock;
 
 fn world(name: &str) -> World {
@@ -12,7 +12,7 @@ fn world(name: &str) -> World {
 #[track_caller]
 fn tells_lines(e: &Ended) {
     let told = format!("{}\n{}", e.screen.join("\n"), e.stderr);
-    for line in ["[1/3] inputs  started", "[1/3] inputs  done: rack.lock, SDK 0.1.0 and 0 cans checked", "[2/3] build  started", "[2/3] build  done: every proof checked", "[3/3] result  done"] {
+    for line in ["[1/4] inputs  started", "[1/4] inputs  done: rack.lock, SDK 0.1.0 and 0 cans checked", "[2/4] proof results  done: none: SDK 0.1.0 takes none", "[3/4] build  started", "[3/4] build  done: every proof checked", "[4/4] result  done"] {
         assert!(told.contains(line), "no {line:?} in\n{told}");
     }
     assert!(!e.drawn.contains("\x1b[?25l") && !told.contains("Ctrl-C cancel"), "a view was drawn:\n{told}");
@@ -23,7 +23,7 @@ fn tells_lines(e: &Ended) {
 #[track_caller]
 fn draws_a_view(e: &Ended, screen: &[&str]) {
     assert!(e.drawn.contains("Ctrl-C cancel"), "no view was drawn: {:?}", e.drawn);
-    assert!(!e.drawn.contains("[1/3]"), "lines were told beside the view");
+    assert!(!e.drawn.contains("[1/4]"), "lines were told beside the view");
     assert_eq!(e.screen, screen);
     assert!(e.given_back, "the terminal was not given back");
     assert_eq!(e.code, 0);
@@ -40,13 +40,15 @@ fn a_terminal_shows_a_live_view_and_the_path_once() {
     let mut s = build(&w).terminals(true, true, true).size(100, 30).slow(20).start();
     s.sees("rack build · app · SDK 0.1.0").sees("of 100   Taking the theorem of @rattle//library/core:core");
     let screen = s.screen();
-    assert!(screen[1].starts_with(" ✓ inputs      rack.lock, SDK 0.1.0 and 0 cans checked"), "{screen:?}");
-    assert!(screen[2].starts_with("›◐ build       ━"), "{screen:?}");
-    assert_eq!(screen[3], " · result");
-    assert!(screen[4].starts_with(" Ctrl-C cancel"), "{screen:?}");
+    assert_eq!(screen[0], TOLD_ONCE);
+    assert!(screen[2].starts_with(" ✓ inputs          rack.lock, SDK 0.1.0 and 0 cans checked"), "{screen:?}");
+    assert!(screen[3].starts_with(" ✓ proof results   none: SDK 0.1.0 takes none"), "{screen:?}");
+    assert!(screen[4].starts_with("›◐ build           ━"), "{screen:?}");
+    assert_eq!(screen[5], " · result");
+    assert!(screen[6].starts_with(" Ctrl-C cancel"), "{screen:?}");
     let e = s.end();
-    let took = e.screen[1].rsplit(" · ").next().unwrap().to_string();
-    draws_a_view(&e, &[&app, &format!("✓ built app, every proof checked · {took}")]);
+    let took = e.screen[2].rsplit(" · ").next().unwrap().to_string();
+    draws_a_view(&e, &[TOLD_ONCE, &app, &format!("✓ built app, every proof checked · {took}")]);
 }
 
 #[test]
@@ -55,7 +57,7 @@ fn stdout_in_a_pipe_leaves_the_view_and_names_the_path_in_both() {
     let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
     let e = build(&w).run();
     assert_eq!(e.stdout, format!("{app}\n"));
-    draws_a_view(&e, &["✓ built app, every proof checked", &format!("  → {app}")]);
+    draws_a_view(&e, &[TOLD_ONCE, "✓ built app, every proof checked", &format!("  → {app}")]);
 }
 
 #[test]
@@ -121,7 +123,7 @@ fn a_locale_without_unicode_gets_ascii_marks() {
     let w = world("ascii");
     let e = build(&w).env("LANG", Some("C")).run();
     let app = w.at("app/.rack/out/app");
-    draws_a_view(&e, &["+ built app, every proof checked", &format!("  -> {}", app.display())]);
+    draws_a_view(&e, &[TOLD_ONCE, "+ built app, every proof checked", &format!("  -> {}", app.display())]);
     assert!(e.drawn.is_ascii(), "{:?}", e.drawn);
 }
 
@@ -142,7 +144,7 @@ fn json_gives_records_and_the_answer_last() {
     for terminals in [(false, false, false), (true, false, true)] {
         let e = w.rack("app", &["--json", "build"]).terminals(terminals.0, terminals.1, terminals.2).slow(15).run();
         let r = records(&e);
-        assert_eq!(r[0], serde_json::json!({ "type": "step", "step": "inputs", "index": 1, "of": 3, "state": "running" }));
+        assert_eq!(r[0], serde_json::json!({ "type": "step", "step": "inputs", "index": 1, "of": 4, "state": "running" }));
         let far: Vec<_> = r.iter().filter(|r| r["step"] == "build" && r["unit"] == "actions").collect();
         assert!(!far.is_empty() && far.len() < 10 && far.iter().all(|r| r["total"] == 100 && r["done"].as_u64().unwrap() <= 100), "{far:?}");
         assert!(r.iter().any(|r| r["step"] == "build" && r["state"] == "done"));
@@ -184,7 +186,7 @@ fn progress_says_which_form_whatever_the_place() {
 fn verbose_tells_each_action_and_digests() {
     let w = world("verbose");
     let e = w.rack("app", &["-v", "build"]).terminals(false, false, false).run();
-    assert!(e.stderr.contains("[2/3] build  1 of 100, Running the object step") && e.stderr.contains("[2/3] build  60 of 100, Checking the theorem of //:app"), "{}", e.stderr);
+    assert!(e.stderr.contains("[3/4] build  1 of 100, Running the object step") && e.stderr.contains("[3/4] build  60 of 100, Checking the theorem of //:app"), "{}", e.stderr);
     let digest = |args: &[&str]| w.rack("app", args).terminals(false, false, false).run().stdout.split_whitespace().any(|w| w.len() == 64);
     assert!(digest(&["-v", "info", "base"]) && !digest(&["info", "base"]));
 }
@@ -208,6 +210,7 @@ fn a_failure_shows_what_and_where_and_what_next() {
     assert_eq!(
         e.screen,
         [
+            TOLD_ONCE,
             "error: a proof does not check: //:app (RattleTheorem)",
             "  error: `clamp` has goals that its tactic doesn't prove",
             "    --> src/main.rt:19:1",
