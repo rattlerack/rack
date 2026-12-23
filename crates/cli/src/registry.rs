@@ -112,10 +112,9 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
             let res = J::sorted(vec![
                 ("sequence".into(), J::Int(seq)),
                 ("payloadPath".into(), J::str(shown(&out.join(rack_publish::PAYLOAD_FILE)))),
-                ("siteDir".into(), J::str(shown(&out.join(rack_publish::SITE_DIR)))),
                 ("sha256".into(), J::str(&sha)),
             ]);
-            let a = Answer::did(res, format!("wrote snapshot {seq}'s payload and site")).made(vec![shown(&out.join(rack_publish::PAYLOAD_FILE)), shown(&out.join(rack_publish::SITE_DIR))]);
+            let a = Answer::did(res, format!("wrote snapshot {seq}'s payload")).made(vec![shown(&out.join(rack_publish::PAYLOAD_FILE))]);
             return Ok(a.more(format!("payload sha256 {sha}")).more("sign the payload offline"));
         }
         _ => {

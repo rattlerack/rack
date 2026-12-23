@@ -515,7 +515,6 @@ fn registry_from_nothing_to_yank(folder: &str, review: ReviewPolicy) {
             args.extend(["--previous", &previous]);
         }
         f.cli(0, &args);
-        assert!(out.join(rack_publish::SITE_DIR).join("index.html").exists(), "the snapshot wrote no site");
         f.origin.put(&format!("{ORIGIN}/catalog/latest.json"), std::fs::read(&signed).unwrap());
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", &format!("snapshot {seq}")]);

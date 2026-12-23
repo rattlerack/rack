@@ -1,8 +1,7 @@
 //! rack's publication against the recorded one (testdata/publish): the seed cans' submissions,
 //! published at the recorded times and signed with the recorded key, give the recorded ledger,
-//! snapshots, sites, signatures and release records, byte for byte.
+//! snapshots, signatures and release records, byte for byte.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use rack_publish::*;
@@ -16,22 +15,6 @@ fn fixture() -> std::path::PathBuf {
     testdata().join("publish")
 }
 
-fn read_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else {
-                out.insert(p.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}
-
 /// Makes snapshot `seq` of the registry at the recorded issue time and signs it, and checks both
 /// against the recorded ones; it records the signed snapshot in the repository, as the maintainer does.
 fn snapshot_as_recorded(dir: &Path, seq: i64) {
@@ -43,11 +26,6 @@ fn snapshot_as_recorded(dir: &Path, seq: i64) {
     let out = dir.join(format!("snapshot-{seq}"));
     let payload = make_snapshot(&s, seq, issued, &out).unwrap();
     assert!(payload == recorded_payload, "snapshot {seq}'s payload is not the recorded one");
-    let (site, recorded_site) = (read_tree(&out.join(SITE_DIR)), read_tree(&recorded.join(SITE_DIR)));
-    assert_eq!(site.keys().collect::<Vec<_>>(), recorded_site.keys().collect::<Vec<_>>(), "snapshot {seq}'s site has other files than the recorded one");
-    for (path, data) in &site {
-        assert!(data == &recorded_site[path], "snapshot {seq}'s {path} is not the recorded one:\n{}", String::from_utf8_lossy(data));
-    }
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
     let previous = s.latest().map(|l| l.envelope.clone());
     let envelope = sign(&payload, &key, previous.as_deref(), rack_schema::ReviewPolicy::Required, issued).unwrap();
@@ -65,8 +43,8 @@ fn ledger_is_the_recorded_one(dir: &Path, events: usize) {
     }
 }
 
-// The seed cans' submissions, published, give the recorded ledger; the two snapshots of it, their
-// sites and their signatures, the second after a yank and chained to the first, are the recorded ones; and
+// The seed cans' submissions, published, give the recorded ledger; the two snapshots of it and
+// their signatures, the second after a yank and chained to the first, are the recorded ones; and
 // each release.json a checked build wrote is the record the catalog lists.
 #[test]
 fn publishes_the_seeds_as_recorded() {

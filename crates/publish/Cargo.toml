@@ -1,6 +1,6 @@
 [package]
 name = "rack-publish"
-description = "rack's publication: can archives and submissions, the registry ledger, review, checked builds, signed catalog snapshots and the static site"
+description = "rack's publication: can archives and submissions, the registry ledger, review, checked builds and signed catalog snapshots"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

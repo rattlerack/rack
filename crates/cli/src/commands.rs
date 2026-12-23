@@ -432,9 +432,9 @@ root says so.",
     },
     Command {
         name: "registry snapshot",
-        flags: &[REPO, flag("sequence", "N", true, "one more than the last signed snapshot's"), flag("out", "DIR", true, "where the payload and the site go")],
-        what: "write the next catalog payload and the static site",
-        result: "{sequence, payloadPath, siteDir, sha256}",
+        flags: &[REPO, flag("sequence", "N", true, "one more than the last signed snapshot's"), flag("out", "DIR", true, "where the payload goes")],
+        what: "write the next catalog payload",
+        result: "{sequence, payloadPath, sha256}",
         ..PLAIN
     },
     Command {

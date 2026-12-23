@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, code_of};
 use rack_registrytest::Origin;
-use rack_schema::{Envelope, Manifest, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, Review, ReviewPolicy, Status, Submission, Time};
+use rack_schema::{Envelope, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, Review, ReviewPolicy, Status, Submission, Time};
 use rack_transport::Cancel;
 use rack_trust::{Store, Use};
 
@@ -259,7 +259,7 @@ fn unreviewed(dir: &Path) {
 }
 
 // A can that no second person reviewed is published where the registry's review is optional, and
-// the catalog, its client and the site say that it is not reviewed.
+// the catalog and its client say that it is not reviewed.
 #[test]
 fn test_an_unreviewed_can_is_published_where_review_is_optional() {
     let mut f = Fixture::at("registries/staging", ReviewPolicy::Optional);
@@ -267,13 +267,6 @@ fn test_an_unreviewed_can_is_published_where_review_is_optional() {
     f.publish(&rel);
     let rel = f.submit_tree("buzztail", "1.0.0", &[], "alice");
     f.publish(&rel);
-    let out = f.temp("site");
-    let now = f.tick();
-    make_snapshot(&f.state, 1, now, &out).unwrap();
-    let page = |name: &str| std::fs::read_to_string(out.join(SITE_DIR).join(name)).unwrap();
-    assert!(page("cans/hexbite/index.html").contains("not reviewed") && !page("cans/buzztail/index.html").contains("not reviewed"));
-    assert!(page("index.html").contains("active, not reviewed"));
-
     let envelope = f.snapshot();
     let cat = f.client().accept(&envelope, f.now).unwrap();
     let reviewed: Vec<(&str, bool)> = cat.parsed.cans.iter().map(|r| (r.name.as_str(), r.reviewed)).collect();
@@ -761,66 +754,6 @@ fn test_release_capacity() {
     let err = publish(&l, MAX_RELEASES).unwrap_err();
     assert_eq!(refusal_of(&err), Some(Refusal::Capacity), "release 501: {err}");
     want_rule(Err::<(), _>(err), RULE_CAPACITY);
-}
-
-// A site that, with every snapshot kept, would pass 900 MiB is refused rather than dropping
-// history.
-#[test]
-fn test_site_capacity() {
-    let mut f = Fixture::new();
-    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
-    f.publish(&rel);
-    f.reopen();
-    f.snapshot();
-    let latest = f.state.latest().unwrap().clone();
-    // Snapshots of 8 MiB each, as a registry near its cap would hold.
-    let big = vec![0u8; 8 << 20];
-    let mut kept = Vec::new();
-    let mut i = 1;
-    while (kept.len() as i64) * (big.len() as i64) <= MAX_SITE_BYTES {
-        let mut parsed = latest.parsed.clone();
-        parsed.sequence = i;
-        kept.push(Snapshot { envelope: big.clone(), payload: latest.payload.clone(), parsed });
-        i += 1;
-    }
-    f.reg.state.snapshots = kept.clone();
-    want_rule(build_site(&f.state, &latest.parsed, &latest.payload), RULE_CAPACITY);
-    kept.truncate(kept.len() - 2);
-    f.reg.state.snapshots = kept;
-    build_site(&f.state, &latest.parsed, &latest.payload).expect("a site under the cap");
-}
-
-// The site is generated deterministically from the catalog, with every can, version and
-// status, escaped, and a search index.
-#[test]
-fn test_site_is_deterministic() {
-    let mut f = Fixture::new();
-    let tree = lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[]);
-    let mut m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
-    m.description = Some("Hex <script>alert(1)</script>".into());
-    let rel = f.submit(&tree.set(rack_project::MANIFEST_FILE, m.text().as_bytes()), "alice", None);
-    f.publish(&rel);
-    f.reopen();
-    f.snapshot();
-    let now = f.tick();
-    set_release(&mut f.reg.state, "hexbite", "1.0.0", Status::Yanked, "a bug", now).unwrap();
-    let issued = f.tick();
-    let outs = [f.temp("a"), f.temp("a-again")];
-    for out in &outs {
-        make_snapshot(&f.state, 2, issued, out).unwrap();
-    }
-    let a = read_tree(&outs[0]);
-    let b = read_tree(&outs[1]);
-    assert_eq!(a, b, "the site differs between two runs");
-    let page = String::from_utf8(a["site/cans/hexbite/index.html"].clone()).unwrap();
-    assert!(!page.contains("<script>") && page.contains("&lt;script&gt;"), "the description is not escaped");
-    for want in ["1.0.0", "yanked", "a bug", "Apache-2.0", "0.1.0", "proof report"] {
-        assert!(page.contains(want), "the can page lacks {want:?}");
-    }
-    assert_eq!(a.get("site/catalog/snapshots/1.json"), Some(&f.state.snapshots[0].envelope), "the site's snapshot 1 is not the signed one");
-    assert!(a.contains_key("payload.json"), "no payload.json");
-    let index = String::from_utf8(a["site/index.html"].clone()).unwrap();
-    assert!(index.contains("not affiliated"), "the index lacks the independence notice");
 }
 
 fn read_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {

@@ -65,8 +65,8 @@ empty folder. `crates/cli`'s tests require the same three for each line, byte fo
 
 ## publish/
 
-A registry of the seed cans: `ledger/` holds its five events, `snapshot-N/` the payload and the
-static site of its snapshot N, and `N.json` that snapshot's signed envelope. The ledger adds SDK 0.1.0
+A registry of the seed cans: `ledger/` holds its five events, `snapshot-N/` the payload
+of its snapshot N, and `N.json` that snapshot's signed envelope. The ledger adds SDK 0.1.0
 (`release/`) and publishes the three seed submissions of `registry/submissions/` at fixed commits and
 times; snapshot 1 is taken; hexbite 1.0.0 is yanked; and snapshot 2 is taken. With `$S` a scratch folder:
 
@@ -83,4 +83,4 @@ rack registry sign --payload $S/2/payload.json --key seed \
 ```
 
 `crates/publish/tests/fixtures.rs` publishes the seeds again and requires the same ledger, payloads,
-sites, envelopes and release records at the same times, byte for byte.
+envelopes and release records at the same times, byte for byte.

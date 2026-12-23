@@ -1,5 +1,5 @@
-//! Catalog snapshots (sections 7.4 and 8.5): the payload generated from the ledger, the static
-//! site that serves it, and its offline signature.
+//! Catalog snapshots (sections 7.4 and 8.5): the payload generated from the ledger, and its
+//! offline signature.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -12,14 +12,16 @@ use rack_trust::{Candidate, FUTURE_SKEW, Root, Snapshot as Facts, Verdict, decid
 
 use crate::ledger::MAX_RELEASES;
 use crate::policy::{policy_error, RULE_CAPACITY};
-use crate::site::build_site;
 use crate::state::{SNAPSHOTS_DIR, STATE_DIR, State, create_file};
 use crate::tree::read_regular;
 
-/// The files a snapshot writes in its output folder: the canonical payload to sign, and the
-/// static site without the snapshot's own envelope.
+/// The file a snapshot writes in its output folder: the canonical payload to sign.
 pub const PAYLOAD_FILE: &str = "payload.json";
-pub const SITE_DIR: &str = "site";
+
+/// The file name of a signed snapshot.
+pub fn snapshot_file(sequence: i64) -> String {
+    format!("{sequence}.json")
+}
 
 /// The size of a raw Ed25519 seed.
 pub const SEED_SIZE: u64 = 32;
@@ -48,10 +50,10 @@ fn candidate(s: &State, p: &Payload, payload: &[u8]) -> Result<Candidate> {
 }
 
 /// Generates the catalog payload of `sequence` from the ledger, issued at `now` (sections 7.4 and
-/// 8.5), and the static site that serves it, into `out`. The sequence must be the one after the
+/// 8.5), into `out`. The sequence must be the one after the
 /// last signed snapshot, the payload must chain to that snapshot's payload, and a client that
 /// trusts that snapshot must accept it: nothing is dropped or changed and no revoked record
-/// returns. A payload over 8 MiB, a catalog over 500 releases or a site over 900 MiB is refused:
+/// returns. A payload over 8 MiB or a catalog over 500 releases is refused:
 /// no history is ever dropped to fit. It returns the payload.
 pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<Vec<u8>> {
     let want = s.snapshots.len() as i64 + 1;
@@ -88,10 +90,8 @@ pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<
     if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, c.issued_at) {
         return Err(Error::new(Code::Integrity, format!("a client that trusts snapshot {} would refuse this one: {reason}", sequence - 1)));
     }
-    let site = build_site(s, &parsed, &payload)?;
     prepare_out(out)?;
     create_file(&out.join(PAYLOAD_FILE), &payload, 0o644)?;
-    site.write(&out.join(SITE_DIR))?;
     Ok(payload)
 }
 

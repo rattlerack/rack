@@ -8,7 +8,7 @@ The registry maintainer's commands.
                        test it
   registry publish     catalogue a checked build
   registry add-sdk     add an SDK release
-  registry snapshot    write the next catalog payload and the static site
+  registry snapshot    write the next catalog payload
   registry sign        sign a payload offline
   registry yank        stop new resolution of a release
   registry unyank      restore a yanked release
