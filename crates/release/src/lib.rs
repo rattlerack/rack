@@ -16,7 +16,7 @@ pub use check::{State, check, load, note, start_check};
 pub use decide::{INTERVAL, Setting, State as CheckState, UpdateVerdict, Version, allowed, decide_update, elapsed, newer, start, tell};
 pub use line::{INPUTS, Line, bake, parse_baked};
 pub use package::{MARKER, Package};
-pub use published::{APP_ID, PLATFORM, Release, Source, archive_root, latest};
+pub use published::{APP_ID, ARCHIVE_ROOT, PLATFORM, Release, Source, latest};
 pub use setup::{Done, Installation, Updated};
 
 /// This build's release line, or `None` for a rack built from source.

@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::check::load;
 use crate::decide::{UpdateVerdict, Version, decide_update};
 use crate::package::Package;
-use crate::published::{Release, Source, archive_root};
+use crate::published::{ARCHIVE_ROOT, Release, Source};
 
 /// Marks the lines setup adds to a shell startup file.
 const MARK: &str = "# Added by `rack setup`: rack's folder first on PATH";
@@ -384,7 +384,7 @@ fn fetch_release(release: &Release, source: &Source, work: &Path, cancel: &Cance
     cas.fetch(cancel, &source.archives, &release.url, &release.sha256, release.size).map_err(refused)?;
     let archive = cas.open(&release.sha256, release.size).map_err(refused)?;
     let unpacked = work.join("rack");
-    rack_transport::extract(archive, &unpacked, ARCHIVE_LIMITS, &archive_root(version)).map_err(refused)?;
+    rack_transport::extract(archive, &unpacked, ARCHIVE_LIMITS, ARCHIVE_ROOT).map_err(refused)?;
     let new = unpacked.join("rack");
     let says = Command::new(&new).arg("--version").output().map_err(|e| Error::wrap(Code::Integrity, e, format!("rack {version} was refused: its executable does not run")))?;
     let says = String::from_utf8_lossy(&says.stdout).trim().to_string();

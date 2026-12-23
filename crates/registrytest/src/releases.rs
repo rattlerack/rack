@@ -120,7 +120,7 @@ impl ReleaseLine {
 
     /// The CLI archive of `version`, whose `rack` is `executable`.
     pub fn archive(version: &str, executable: Vec<u8>) -> Vec<u8> {
-        pack(&format!("rack-{version}-linux-x86_64"), &BTreeMap::from([("rack".to_string(), Entry::exe(executable)), ("LICENSE".to_string(), Entry::file("Apache-2.0\n"))]))
+        pack("rack", &BTreeMap::from([("rack".to_string(), Entry::exe(executable)), ("LICENSE".to_string(), Entry::file("Apache-2.0\n"))]))
     }
 
     /// The URL of the archive of `version`.

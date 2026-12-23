@@ -64,10 +64,8 @@ pub struct Release {
     pub size: u64,
 }
 
-/// The one folder release `version`'s archive unpacks to.
-pub fn archive_root(version: Version) -> String {
-    format!("rack-{version}-{PLATFORM}")
-}
+/// The one folder a release's archive unpacks to.
+pub const ARCHIVE_ROOT: &str = "rack";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
