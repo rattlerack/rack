@@ -449,7 +449,7 @@ fn test_registry_commands_from_nothing_to_yank() {
 }
 
 // The same commands take a registry whose review is optional and whose can no second person
-// reviewed, as staging's are: info says that it is not reviewed.
+// reviewed: info says that it is not reviewed.
 #[test]
 fn test_registry_commands_with_optional_review() {
     registry_from_nothing_to_yank(ReviewPolicy::Optional);
@@ -923,4 +923,15 @@ fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
     for line in ["search", "info hexbite", "fetch", "deps", "can list", "self check", "--version", "build --help", "build --nonsense", "nonsense"] {
         assert!(!asks(line), "{line}");
     }
+}
+
+// Everything of the registry comes from its own host: a rack released elsewhere, as a staging one is, takes the
+// catalog and what it lists from there.
+#[test]
+fn test_the_catalog_and_its_archives_come_from_the_registrys_host() {
+    let home = rack_registrytest::Home::new("cli-hosts");
+    let path = home.path().to_str().unwrap().to_string();
+    let dirs = rack_toolchain::Dirs::from_env(&|name: &str| (name == "HOME").then(|| path.clone().into())).unwrap();
+    let m = manager(rack_registrytest::root(), dirs, &rack_progress::Progress::default()).unwrap();
+    assert_eq!((m.catalog_policy.hosts, m.archive_policy.hosts), (vec![rack_registrytest::REGISTRY_HOST.to_string()], vec![rack_registrytest::REGISTRY_HOST.to_string()]));
 }

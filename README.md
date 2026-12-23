@@ -96,7 +96,7 @@ raw 32 bytes) and `RACK_REGISTRY_REVIEW` (whether it asks for a second person's 
 each can, `required` or `optional`) at build time; a build without them refuses to reach a registry. A release also
 carries its release line, from the variables `crates/release/src/line.rs` describes; a build
 without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none: it never looks for a
-newer rack, and fetches no toolchain or can, which come from the line's release registry. A release's
+newer rack. Toolchains and cans come from the host of the registry whose trust root it embeds. A release's
 is static, linked with musl.
 
 `qrust test` runs everywhere. The tests that need more are skipped where it is missing, and say

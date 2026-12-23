@@ -44,8 +44,7 @@ pub struct Root {
     pub origin: String,
     pub registry_id: String,
     pub public_key: [u8; 32],
-    /// Whether the registry may list a release that no second person reviewed: a staging one may,
-    /// production's never.
+    /// Whether the registry may list a release that no second person reviewed.
     pub review: ReviewPolicy,
 }
 

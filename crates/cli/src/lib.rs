@@ -377,23 +377,20 @@ pub fn trust_root() -> Result<Root> {
     Ok(root)
 }
 
-/// The host toolchains and cans are fetched from: the release registry's in this build's release
-/// line. A rack built from source has no line, and fetches none.
-fn release_hosts() -> Result<Vec<String>> {
-    let Some(line) = rack_release::baked() else { return Ok(vec![]) };
-    let anchor = rack_schema::parse_https_url(&line.registry).map_err(|e| Error::new(Code::Signature, format!("this rack's release registry {:?} is not an HTTPS URL: {e}", line.registry)))?;
-    Ok(vec![anchor.hostname().to_string()])
-}
-
 /// The manager of this user, with the trust root this build embeds.
 pub fn system_manager(getenv: Getenv, progress: &Progress) -> Result<Manager> {
     let dirs = rack_toolchain::Dirs::from_env(getenv)?;
-    let root = trust_root()?;
+    manager(trust_root()?, dirs, progress)
+}
+
+/// The manager of a user's folders with a trust root. The catalog, and the toolchains and cans it lists, are fetched
+/// from the registry's own host, whichever release registry this rack's own releases come from.
+fn manager(root: Root, dirs: rack_toolchain::Dirs, progress: &Progress) -> Result<Manager> {
     let origin = rack_schema::gourl::parse(&root.origin).map_err(|e| Error::new(Code::Signature, format!("this rack's registry origin is invalid: {e}")))?;
     Ok(Manager {
         dirs,
         catalog_policy: rack_transport::catalog_policy(&[origin.hostname()]),
-        archive_policy: rack_transport::archive_policy(&release_hosts()?),
+        archive_policy: rack_transport::archive_policy(&[origin.hostname()]),
         root,
         host: rack_toolchain::Host::system(),
         now: None,
