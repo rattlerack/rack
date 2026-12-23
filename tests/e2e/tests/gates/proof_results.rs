@@ -9,7 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Outcome, digest, fixtures, publish};
+use rack_registrytest::{Catalog, Outcome, SyntheticSdk, digest, fixtures, publish, record};
+use rack_schema::Status;
 use serde_json::Value;
 
 /// A library that uses the can base, with a word of its own.
@@ -77,8 +78,11 @@ pub fn proof_results_are_reused() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let sdk = publish_sdk(&origin, &manifest, &archive, issued);
+    // An SDK that one of the cans supports, so the catalog lists it, and no place installs.
+    let other = SyntheticSdk::new("0.9.0");
+    let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let libraries = fixtures(&manifest.id, "0.9.0");
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], cans: publish(Some(&origin), &libraries, issued).unwrap() });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk, other], cans: publish(Some(&origin), &libraries, issued).unwrap() });
     let site = Site::new("e2e-proofs", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
