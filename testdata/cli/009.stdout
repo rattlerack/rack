@@ -4,7 +4,7 @@ Change direct dependencies' least versions, and lock.
 
 The manifest and the lock are changed together, or neither.
 
-  NAME@MINIMUM  a can and its least version, such as hexbite@1.0.0; several are changed
+  NAME@MINIMUM  a can and its least version, such as example@1.0.0; several are changed
                 together or not at all
 
 Every command also takes the flags that `rack --help` lists; this one not --offline.

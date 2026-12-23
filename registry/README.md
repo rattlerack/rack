@@ -1,6 +1,7 @@
 # The registry's seed cans
 
-`seeds/` holds the seed cans buzztail, hexbite and tincan 1.0.0, each a library project for SDK 0.1.0 under Apache-2.0.
+`seeds/` holds copies of the cans buzztail, hexbite and tincan for rack's tests, each a library project for SDK 0.1.0
+under Apache-2.0. Their version, 1.0.0, is the tests' own: a can's real one is in its own repository's `rack.toml`.
 tincan depends on the other two. Each README gives its API and what is proved. `crates/publish`'s tests record the digest
 of each one's archive.
 

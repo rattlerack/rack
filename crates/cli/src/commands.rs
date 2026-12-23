@@ -80,7 +80,7 @@ const fn switch(name: &'static str, what: &'static str) -> Flag {
 }
 
 const SDK_ID: Param = needed("id", "ID", "the SDK's id, such as 0.1.0");
-const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Several, what: "a can and its least version, such as hexbite@1.0.0; several are changed together or not at all" };
+const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Several, what: "a can and its least version, such as example@1.0.0; several are changed together or not at all" };
 const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's member of this name");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
 const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
