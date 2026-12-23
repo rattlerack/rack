@@ -215,3 +215,221 @@ fn test_read_project_refuses_links_and_executables() {
         assert_eq!(res.as_ref().err().map(rule_of), Some(RULE_FILES.to_string()), "{name}");
     }
 }
+
+/// Puts beside a can what its repository has too: programs with their own rack.toml, executables,
+/// links and binary data, none of which a can may hold.
+fn write_beside(dir: &Path) {
+    write_file(&dir.join("CONTRIBUTING.md"), b"# Working on it\n");
+    write_file(&dir.join("conformance/run.sh"), b"#!/bin/sh\n");
+    std::fs::set_permissions(dir.join("conformance/run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_file(&dir.join("conformance/cases.bin"), &[0, 1, 2]);
+    write_file(&dir.join("examples/demo/rack.toml"), b"schema = 1\n");
+    write_file(&dir.join("examples/demo/src/main.rt"), b"extern \"C\" {}\n");
+    std::os::unix::fs::symlink("conformance/run.sh", dir.join("run")).unwrap();
+}
+
+/// A repository whose one commit has the can `tree` in its folder `at`, with other files beside
+/// it.
+fn committed_can(home: &Home, at: &str, tree: &Tree) -> std::path::PathBuf {
+    let repo = home.path().join("repo");
+    let dir = repo.join(at);
+    for f in &tree.files {
+        write_file(&dir.join(&f.path), &f.data);
+    }
+    write_beside(&dir);
+    write_file(&dir.join(".gitignore"), b"/.rack/\nignored.rt\n");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "can"]);
+    dir
+}
+
+// A can's repository may hold other files beside it. They are not packed, whatever they are, and
+// the author is told of each.
+#[test]
+fn test_files_beside_the_can_are_left_out_and_named() {
+    let home = Home::new("beside");
+    let sdk = new_sdk("0.1.0");
+    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let dir = home.path().join("hexbite");
+    write_project(&dir, &tree, 0o644, T0);
+    write_beside(&dir);
+    let read = read_project(&dir).unwrap();
+    assert_eq!(read, tree, "the can is not its own files alone");
+    check_can(&read, &sdk.manifest).unwrap();
+    assert_eq!(left_out(&dir).unwrap(), [".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
+}
+
+// A root entry that a filesystem without case would take for one of the can's is refused, not
+// left out.
+#[test]
+fn test_read_project_refuses_a_root_name_in_another_case() {
+    let sdk = new_sdk("0.1.0");
+    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    for (path, name) in [("Readme.md", "Readme.md"), ("Specs/Lib.antt", "Specs"), ("license", "license")] {
+        let home = Home::new("miscased");
+        let dir = home.path().join("hexbite");
+        write_project(&dir, &tree, 0o644, T0);
+        write_file(&dir.join(path), b"x\n");
+        let err = read_project(&dir).unwrap_err();
+        assert_eq!((rule_of(&err).as_str(), err.details.get("file").map(String::as_str)), (RULE_FILES, Some(name)), "{path}: {err}");
+    }
+}
+
+// The can's files are compared with the commit's own bytes and modes: what git's index, filters
+// or this clone's settings hide is found and named, and what lies beside the can is not looked at.
+#[test]
+fn test_can_files_must_be_the_commits() {
+    let sdk = new_sdk("0.1.0");
+    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]).set("src/codec.rt", b"// codec\n");
+    let changed = |dir: &Path| write_file(&dir.join("src/codec.rt"), b"// other\n");
+    type Case<'a> = (&'a str, &'a dyn Fn(&Path), &'a [(&'a str, FileState)]);
+    let cases: [Case; 12] = [
+        ("as committed", &|_| {}, &[]),
+        ("changes beside the can", &|d| write_file(&d.join("conformance/new"), b"x"), &[]),
+        ("an untracked file", &|d| write_file(&d.join("src/new.rt"), b"// new\n"), &[("src/new.rt", FileState::NotCommitted)]),
+        ("an ignored file", &|d| write_file(&d.join("src/ignored.rt"), b"// new\n"), &[("src/ignored.rt", FileState::NotCommitted)]),
+        (
+            "a file only staged",
+            &|d| {
+                write_file(&d.join("NOTICE"), b"Notice\n");
+                git(d, &["add", "NOTICE"]);
+            },
+            &[("NOTICE", FileState::NotCommitted)],
+        ),
+        ("a changed file", &changed, &[("src/codec.rt", FileState::Changed)]),
+        (
+            "a changed file git assumes unchanged",
+            &|d| {
+                git(d, &["update-index", "--assume-unchanged", "src/codec.rt"]);
+                changed(d);
+                assert_eq!(git(d, &["status", "--porcelain"]), "");
+            },
+            &[("src/codec.rt", FileState::Changed)],
+        ),
+        (
+            "a changed file git skips",
+            &|d| {
+                git(d, &["update-index", "--skip-worktree", "src/codec.rt"]);
+                changed(d);
+                assert_eq!(git(d, &["status", "--porcelain"]), "");
+            },
+            &[("src/codec.rt", FileState::Changed)],
+        ),
+        (
+            "line ends that git converts",
+            &|d| {
+                git(d, &["config", "core.autocrlf", "true"]);
+                std::fs::remove_file(d.join("src/codec.rt")).unwrap();
+                git(d, &["checkout", "--", "src/codec.rt"]);
+                assert_eq!(std::fs::read(d.join("src/codec.rt")).unwrap(), b"// codec\r\n");
+                assert_eq!(git(d, &["status", "--porcelain"]), "");
+            },
+            &[("src/codec.rt", FileState::Changed)],
+        ),
+        (
+            "a file committed as an executable",
+            &|d| {
+                git(d, &["config", "core.fileMode", "false"]);
+                git(d, &["update-index", "--chmod=+x", "src/codec.rt"]);
+                git(d, &["commit", "-q", "-m", "mode"]);
+                assert_eq!(git(d, &["status", "--porcelain"]), "");
+            },
+            &[("src/codec.rt", FileState::Mode)],
+        ),
+        ("a missing file", &|d| std::fs::remove_file(d.join("src/codec.rt")).unwrap(), &[("src/codec.rt", FileState::Missing)]),
+        (
+            "an object this clone replaces",
+            &|d| {
+                changed(d);
+                let new = git(d, &["hash-object", "-w", "src/codec.rt"]);
+                let old = git(d, &["rev-parse", "HEAD:./src/codec.rt"]);
+                git(d, &["replace", &old, &new]);
+            },
+            &[("src/codec.rt", FileState::Changed)],
+        ),
+    ];
+    for at in ["", "crates/wire"] {
+        for (name, setup, want) in &cases {
+            let home = Home::new("committed");
+            let dir = committed_can(&home, at, &tree);
+            setup(&dir);
+            let compared = compare_with_commit(&dir, &read_project(&dir).unwrap()).unwrap();
+            let Compared::Commit { commit, differences } = &compared else { panic!("{name}: {compared:?}") };
+            assert_eq!(*commit, git(&dir, &["rev-parse", "HEAD"]));
+            let got: Vec<_> = differences.iter().map(|d| (d.path.as_str(), d.state)).collect();
+            assert_eq!(got, *want, "{name}, at {at:?}");
+            match (require_committed(&compared), want.first()) {
+                (Ok(()), None) => {}
+                (Err(e), Some((path, _))) => {
+                    assert_eq!((rule_of(&e).as_str(), e.details.get("file").map(String::as_str)), (RULE_UNCOMMITTED, Some(*path)), "{name}: {e}");
+                    assert!(e.to_string().contains(path), "{name}: {e}");
+                }
+                (res, _) => panic!("{name}: {res:?}"),
+            }
+        }
+    }
+}
+
+// Only a project in no repository passes with nothing to compare: a repository with no commit,
+// or one that rack has no git to read, is refused, saying which.
+#[test]
+fn test_a_repository_that_cannot_be_compared_is_refused() {
+    let home = Home::new("no-commit");
+    let sdk = new_sdk("0.1.0");
+    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let dir = home.path().join("hexbite");
+    for f in &tree.files {
+        write_file(&dir.join(&f.path), &f.data);
+    }
+    let compared = compare_with_commit(&dir, &tree).unwrap();
+    assert_eq!(compared, Compared::NoRepository);
+    require_committed(&compared).unwrap();
+
+    git(&dir, &["init", "-q", "-b", "main"]);
+    let compared = compare_with_commit(&dir, &tree).unwrap();
+    assert_eq!(compared, Compared::NoCommit);
+    let err = require_committed(&compared).unwrap_err();
+    assert!(rule_of(&err) == RULE_UNCOMMITTED && err.to_string().contains("no commit yet"), "{err}");
+
+    let err = Git::with_program(&dir, "/nonexistent/git").compare(&tree, &in_can).unwrap_err();
+    assert!(err.code == rack_failure::Code::UnsupportedHost && err.to_string().contains("git is not installed"), "{err}");
+
+    // A HEAD that git cannot read is git's error, not a repository with no commit.
+    std::fs::write(dir.join(".git/HEAD"), format!("{}\n", "1".repeat(40))).unwrap();
+    let err = compare_with_commit(&dir, &tree).unwrap_err();
+    assert_eq!(err.code, rack_failure::Code::Io, "{err}");
+}
+
+// A can's folder may have other cans in subfolders. Each is a can of its own: the outer one
+// leaves it out and names it, and it does not hold the outer one's files.
+#[test]
+fn test_a_can_in_a_subfolder_is_left_out_of_the_outer_can() {
+    let home = Home::new("nested");
+    let sdk = new_sdk("0.1.0");
+    let (outer, inner) = (lib_tree(&sdk.manifest, "script", "1.0.0", &[]), lib_tree(&sdk.manifest, "lexer", "1.0.0", &[]));
+    let dir = home.path().join("js");
+    write_project(&dir, &outer, 0o644, T0);
+    write_project(&dir.join("lexer"), &inner, 0o644, T0);
+    assert_eq!(read_project(&dir).unwrap(), outer);
+    assert_eq!(left_out(&dir).unwrap(), [".gitignore", "lexer/", "rack.lock"]);
+    assert_eq!(read_project(&dir.join("lexer")).unwrap(), inner);
+}
+
+// A can without a NOTICE, in a repository that has one at its root, is said to lack it. The
+// repository's is not packed.
+#[test]
+fn test_a_notice_outside_the_can_is_named() {
+    let home = Home::new("notice");
+    let sdk = new_sdk("0.1.0");
+    let tree = lib_tree(&sdk.manifest, "hexbite", "1.0.0", &[]);
+    let dir = committed_can(&home, "crates/wire", &tree);
+    let root = std::fs::canonicalize(home.path().join("repo")).unwrap();
+    assert_eq!(notice_outside(&dir, &tree).unwrap(), None, "no NOTICE anywhere");
+    write_file(&root.join("NOTICE"), b"Unicode\n");
+    let read = read_project(&dir).unwrap();
+    assert_eq!(read, tree, "the repository's NOTICE is in the can");
+    assert_eq!(notice_outside(&dir, &read).unwrap(), Some(root.join("NOTICE")));
+    assert_eq!(notice_outside(&dir, &tree.set("NOTICE", b"Unicode\n")).unwrap(), None, "the can has its own");
+    assert_eq!(notice_outside(&root, &tree).unwrap(), None, "the can is at the repository's root");
+}

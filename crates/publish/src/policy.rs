@@ -60,6 +60,23 @@ const ROOT_FILES: [&str; 6] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_F
 /// The files every can has.
 const REQUIRED_FILES: [&str; 4] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE];
 
+/// The folders a can may have, which hold its sources, specifications, proofs and lemmas. With
+/// the root files they are all that a can holds and all that a build of it reads.
+pub const SOURCE_FOLDERS: [&str; 4] = ["src", "specs", "proofs", "lemmas"];
+
+/// Whether a path below a project's folder is one of its can's: a root file, or anything in the
+/// can's folders, where [`check_can`] refuses what a can may not hold. The rest of a project is
+/// not packed.
+pub fn in_can(rel: &str) -> bool {
+    let top = rel.split('/').next().unwrap_or_default();
+    ROOT_FILES.contains(&top) || SOURCE_FOLDERS.contains(&top)
+}
+
+/// The name of a can's that an entry of a project's folder has in another case, if it has one.
+pub(crate) fn miscased(top: &str) -> Option<&'static str> {
+    ROOT_FILES.into_iter().chain(SOURCE_FOLDERS).find(|n| *n != top && n.eq_ignore_ascii_case(top))
+}
+
 /// One segment of a can path: ASCII letters, digits, '.', '_' and '-', not starting with
 /// '.', at most 128 bytes, so that no file is hidden and no name is spelled two ways.
 fn plain_segment(s: &str) -> bool {
@@ -180,11 +197,9 @@ pub struct Can {
     pub metadata: AuthorMetadata,
 }
 
-/// Checks a can tree against the publication policy of section 8.4, for the SDK it is built
-/// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
-/// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
-/// dependency, unproved module or axiom), and its source, which may declare no foreign code.
-pub fn check_can(t: &Tree, sdk: &SdkManifest) -> Result<Can> {
+/// Checks the files of a can tree alone, before any is read as a document: their paths, number,
+/// sizes and text, and that every file a can needs is there.
+pub fn check_files(t: &Tree) -> Result<()> {
     if t.files.len() > MAX_FILES {
         return Err(policy_error(RULE_LIMITS, "", format!("the can has {} files, more than {MAX_FILES}", t.files.len())));
     }
@@ -209,7 +224,15 @@ pub fn check_can(t: &Tree, sdk: &SdkManifest) -> Result<Can> {
     if t.get("src/lib.rt").is_some() == t.get("src/lib.rs").is_some() {
         return Err(policy_error(RULE_FILES, "src/lib.rt", "a library has exactly one root, src/lib.rt or src/lib.rs"));
     }
+    Ok(())
+}
 
+/// Checks a can tree against the publication policy of section 8.4, for the SDK it is built
+/// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
+/// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
+/// dependency, unproved module or axiom), and its source, which may declare no foreign code.
+pub fn check_can(t: &Tree, sdk: &SdkManifest) -> Result<Can> {
+    check_files(t)?;
     let data = t.get(MANIFEST_FILE).unwrap_or_default();
     let m = Manifest::parse(data).map_err(|e| {
         let rule = if matches!(&e, rack_schema::Error::Field(f) if f.path == "name") { RULE_NAME } else { RULE_MANIFEST };

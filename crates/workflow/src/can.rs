@@ -107,6 +107,33 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
     })
 }
 
+/// What a library's can holds, and what of its project it leaves out (rack can list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanList {
+    pub name: String,
+    pub version: String,
+    pub tree: rack_publish::Tree,
+    pub left_out: Vec<String>,
+    pub compared: rack_publish::Compared,
+    /// The repository's NOTICE, when the can has none ([`rack_publish::notice_outside`]).
+    pub notice_outside: Option<PathBuf>,
+}
+
+/// Lists the files that rack can prepare packs, from the project's folder alone: it reads no
+/// lock, SDK or catalog, and writes nothing. The files must be ones a can may hold, and all that
+/// it needs; those that are not the commit's are said to be so, and not refused.
+pub fn can_list(dir: &Path) -> Result<CanList> {
+    let m = rack_project::read_manifest(dir)?;
+    if m.kind != "lib" {
+        return Err(Error::new(Code::InvalidArgument, format!("{} is a program: only a library is published as a can", m.name)));
+    }
+    let tree = rack_publish::read_project(dir)?;
+    rack_publish::check_files(&tree)?;
+    let compared = rack_publish::compare_with_commit(dir, &tree)?;
+    let notice_outside = rack_publish::notice_outside(dir, &tree)?;
+    Ok(CanList { name: m.name, version: m.version, tree, left_out: rack_publish::left_out(dir)?, compared, notice_outside })
+}
+
 /// Makes a library's candidate submission (rack can prepare; sections 8.2 and 8.4, F13) in
 /// `out`, which must not exist or be empty and must lie outside the project. The project's
 /// frozen inputs are checked as for rack build; its can tree must pass the publication
@@ -125,6 +152,18 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Submission> {
         }
         let tree = rack_publish::read_project(&pr.p.dir)?;
         rack_publish::check_can(&tree, &pr.inst().manifest)?;
+        let compared = rack_publish::compare_with_commit(&pr.p.dir, &tree)?;
+        rack_publish::require_committed(&compared)?;
+        if compared == rack_publish::Compared::NoRepository {
+            e.say("the project is in no git repository: its files are packed as they are here");
+        }
+        let left_out = rack_publish::left_out(&pr.p.dir)?;
+        if !left_out.is_empty() {
+            e.say(&format!("not in the can: {}", left_out.join(", ")));
+        }
+        if let Some(notice) = rack_publish::notice_outside(&pr.p.dir, &tree)? {
+            e.say(&rack_publish::notice_remark(&notice));
+        }
         let new = !pr.snapshot.as_ref().is_some_and(|s| s.parsed.owners.contains_key(&pr.m.name));
         if let Some(why) = pr.inst().names()?.clash(&pr.m.name, new) {
             return Err(rack_publish::policy_error(rack_publish::RULE_NAME, rack_project::MANIFEST_FILE, format!("{} {why} {}: a can needs a name of its own", pr.m.name, pr.inst().id)));

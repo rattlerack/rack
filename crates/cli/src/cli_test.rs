@@ -152,6 +152,7 @@ fn test_help_lists_commands() {
         ("cache --help", "prune"),
         ("run --help", "128 plus the signal"),
         ("can --help", "source/"),
+        ("can --help", "can list"),
         ("info --help", "--version VERSION"),
     ] {
         let args: Vec<&str> = args.split(' ').collect();
@@ -362,6 +363,9 @@ fn test_project_commands_reject_invalid_invocations() {
         &["can", "prepare", "--out"],
         &["can", "prepare", "extra", "--out", "x"],
         &["--offline", "can", "prepare", "--out", "x"],
+        &["can", "list", "extra"],
+        &["can", "list", "--out", "x"],
+        &["--offline", "can", "list"],
     ] {
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
@@ -685,4 +689,37 @@ fn test_setup_update_and_uninstall_commands() {
     assert!(installed.is_file(), "removed without --yes");
     ran(&rack, 0, &["self", "uninstall", "--yes"]);
     assert!(!home.join(".local/share/rattlerack").exists() && !home.join(".cache/rattlerack").exists());
+}
+
+// can list shows a new library's can and what it leaves out, with no lock, SDK or catalog, and
+// writes nothing.
+#[test]
+fn test_can_list() {
+    let home = Home::new("cli-can-list");
+    let sdk = rack_workflow::generation_sdk("0.1.0");
+    let dir = rack_project::init(home.path(), "example", "lib", &sdk).unwrap().path;
+    std::fs::create_dir(dir.join("tools")).unwrap();
+    std::fs::write(dir.join("tools/check.sh"), "#!/bin/sh\n").unwrap();
+    let ran = invoke_in(&no_env, &dir, &["can", "list"]);
+    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  tools/\nThe project is in no git repository: rack can prepare packs the files as they are here.\n";
+    assert_eq!((ran.code, ran.stdout.as_str(), ran.stderr.as_str()), (0, want, ""));
+    assert!(!dir.join(".rack").exists(), "can list wrote to the project");
+
+    let ran = invoke_in(&no_env, &dir, &["--json", "can", "list"]);
+    let v: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+    let r = &v["result"];
+    assert_eq!(r["files"][7]["path"], "src/lib.rt", "{r}");
+    assert_eq!(r["files"][7]["sizeBytes"], std::fs::metadata(dir.join("src/lib.rt")).unwrap().len(), "{r}");
+    assert_eq!(r["leftOut"], serde_json::json!([".gitignore", "tools/"]), "{r}");
+    assert!(r["repository"] == false && r["commit"].is_null() && r["notAsCommitted"] == serde_json::json!([]), "{r}");
+    assert!(r["noticeOutside"].is_null(), "{r}");
+
+    // The can is in a folder of a repository whose NOTICE it does not hold.
+    std::fs::create_dir(home.path().join(".git")).unwrap();
+    std::fs::write(home.path().join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::create_dir(home.path().join(".git/objects")).unwrap();
+    std::fs::create_dir(home.path().join(".git/refs")).unwrap();
+    std::fs::write(home.path().join("NOTICE"), "Notice\n").unwrap();
+    let ran = invoke_in(&no_env, &dir, &["can", "list"]);
+    assert!(ran.code == 0 && ran.stdout.contains("the can has no NOTICE, and its repository has") && ran.stdout.contains("no commit yet"), "{} {}", ran.stdout, ran.stderr);
 }

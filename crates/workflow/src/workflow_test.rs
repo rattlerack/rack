@@ -332,7 +332,31 @@ fn test_can_prepare_checks_before_the_build() {
     want_code::<()>("a licence rack.toml does not declare", Err(err), Code::Policy, "LICENSE");
     std::fs::write(&license, original).unwrap();
 
-    want_code("a can that passes every check, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "");
+    want_code("a can that passes every check, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "no sandbox");
+    let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
+    assert!(said.contains("in no git repository") && said.contains("not in the can: .gitignore, rack.lock"), "{said}");
+
+    // In a repository, the can's files must be the commit's.
+    let git = |args: &[&str]| {
+        let run = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["-c", "user.name=rack test", "-c", "user.email=test@rattlerack.test", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status();
+        assert!(run.expect("git runs").success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    want_code("a repository with no commit", can_prepare(&e, &dir, &out), Code::Policy, "no commit yet");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "can"]);
+    want_code("a committed can, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "no sandbox");
+    std::fs::write(dir.join("src/more.rt"), "// more\n").unwrap();
+    want_code("a file not committed", can_prepare(&e, &dir, &out), Code::Policy, "src/more.rt is not committed");
+    let listed = can_list(&dir).expect("can list marks what is not committed, and refuses nothing for it");
+    assert!(matches!(&listed.compared, rack_publish::Compared::Commit { differences, .. } if differences.len() == 1), "{listed:?}");
     assert!(!out.exists(), "prepare wrote {} before the checked build passed", out.display());
 
     let zlib = f.project("zlib", "lib");
@@ -342,6 +366,32 @@ fn test_can_prepare_checks_before_the_build() {
     let bin = f.project("app", "bin");
     lock_by_hand(&f, &bin);
     want_code("a program", can_prepare(&e, &bin, &out), Code::InvalidArgument, "only a library");
+    want_code("a program's can", can_list(&bin), Code::InvalidArgument, "only a library");
+}
+
+// The library rack init makes is a can at its folder's root, and stays that can with programs and
+// tools beside it. A file it needs and does not have is refused by name.
+#[test]
+fn test_a_new_library_is_a_can_at_its_root() {
+    let home = Home::new("can-list");
+    let sdk = generation_sdk("0.1.0");
+    let dir = rack_project::init(home.path(), "example", "lib", &sdk).unwrap().path;
+    let new = can_list(&dir).unwrap();
+    rack_publish::check_can(&new.tree, &sdk).unwrap();
+    for p in ["conformance/run.sh", "examples/demo/rack.toml", "tools/bazel.sh"] {
+        let p = dir.join(p);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "not the can's\n").unwrap();
+    }
+    let list = can_list(&dir).unwrap();
+    assert_eq!(list.tree, new.tree);
+    assert_eq!(list.left_out, [".gitignore", "conformance/", "examples/", "tools/"]);
+    for (path, mention) in [("src/lib.rt", "src/lib.rt"), ("LICENSE", "no LICENSE"), ("BUILD.bazel", "no BUILD.bazel")] {
+        let data = std::fs::read(dir.join(path)).unwrap();
+        std::fs::remove_file(dir.join(path)).unwrap();
+        want_code(path, can_list(&dir), Code::Policy, mention);
+        std::fs::write(dir.join(path), data).unwrap();
+    }
 }
 
 // A can archive is checked against its signed record before Bazel reads it: its files, its

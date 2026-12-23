@@ -1,6 +1,8 @@
 //! A can's source tree: read from a folder without following links, or from a commit of the
 //! registry repository with git.
 
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -120,16 +122,90 @@ pub fn read_regular(p: &Path, size: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// How a can file on disk differs from the commit's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileState {
+    /// The commit has no such file.
+    NotCommitted,
+    /// The commit's file has other bytes.
+    Changed,
+    /// The commit has the file as an executable, a link or a submodule.
+    Mode,
+    /// The commit has the file, and the folder does not.
+    Missing,
+}
+
+impl FileState {
+    /// The state as `rack can list --json` names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            FileState::NotCommitted => "not-committed",
+            FileState::Changed => "changed",
+            FileState::Mode => "mode",
+            FileState::Missing => "missing",
+        }
+    }
+
+    /// The state in words that follow the file's path.
+    pub fn text(self) -> &'static str {
+        match self {
+            FileState::NotCommitted => "is not committed",
+            FileState::Changed => "is not what the commit has",
+            FileState::Mode => "is committed as an executable, a link or a submodule",
+            FileState::Missing => "is committed, but is missing here",
+        }
+    }
+}
+
+/// A can file that is not what the commit has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub path: String,
+    pub state: FileState,
+}
+
+/// A project's can files against its repository's HEAD.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Compared {
+    /// The project is in no repository.
+    NoRepository,
+    /// The repository has no commit yet.
+    NoCommit,
+    /// The files that are not the commit's, sorted by path.
+    Commit { commit: String, differences: Vec<Difference> },
+}
+
 /// Reads a repository with the git command, with no user or system configuration and nothing of
 /// the caller's environment but PATH.
 #[derive(Debug, Clone)]
 pub struct Git {
     pub dir: PathBuf,
+    /// The git command: "git", which PATH finds.
+    program: OsString,
+}
+
+/// One entry of a commit's tree, by its path under the folder listed.
+struct Entry {
+    path: String,
+    mode: String,
+    kind: String,
+    object: String,
 }
 
 impl Git {
+    /// The repository that holds `dir`.
+    pub fn new(dir: impl Into<PathBuf>) -> Git {
+        Git { dir: dir.into(), program: "git".into() }
+    }
+
+    /// The same, read with another git command.
+    #[cfg(test)]
+    pub(crate) fn with_program(dir: impl Into<PathBuf>, program: impl Into<OsString>) -> Git {
+        Git { dir: dir.into(), program: program.into() }
+    }
+
     fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let out = Command::new("git")
+        let out = Command::new(&self.program)
             .arg("-C")
             .arg(&self.dir)
             .args(args)
@@ -138,13 +214,15 @@ impl Git {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_TERMINAL_PROMPT", "0")
+            // A replacement is this clone's own: another one reads the commit's true objects.
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("HOME", "/nonexistent")
             .env("LC_ALL", "C")
             .output();
         let out = match out {
             Ok(out) => out,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Error::new(Code::UnsupportedHost, "git is not installed: the maintainer's commands read the registry repository with git"));
+                return Err(Error::new(Code::UnsupportedHost, format!("git is not installed: rack reads the repository of {} with git", self.dir.display())));
             }
             Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot run git in {}", self.dir.display()))),
         };
@@ -175,13 +253,15 @@ impl Git {
         Ok(commit)
     }
 
-    /// Reads the tree at `rel` in a commit, refusing anything but regular, non-executable files.
-    pub fn read_tree(&self, commit: &str, rel: &str) -> Result<Tree> {
-        let out = self.run(&["ls-tree", "-r", "-z", "--full-tree", commit, "--", &format!("{rel}/")])?;
-        let out = out.strip_suffix(&[0]).unwrap_or(&out);
-        let mut files = Vec::new();
-        let mut total = 0u64;
-        let prefix = format!("{rel}/");
+    /// What a commit has below `prefix`, a folder's path from the repository's root with a slash
+    /// at its end, or "" for the root itself.
+    fn entries(&self, commit: &str, prefix: &str) -> Result<Vec<Entry>> {
+        let mut args = vec!["ls-tree", "-r", "-z", "--full-tree", commit];
+        if !prefix.is_empty() {
+            args.extend(["--", prefix]);
+        }
+        let out = self.run(&args)?;
+        let mut entries = Vec::new();
         for entry in out.split(|&b| b == 0) {
             if entry.is_empty() {
                 continue;
@@ -193,12 +273,56 @@ impl Git {
                 return Err(Error::new(Code::Io, format!("git ls-tree wrote an entry rack cannot read: {:?}", String::from_utf8_lossy(entry))));
             };
             let full = String::from_utf8_lossy(&entry[t + 1..]).into_owned();
-            let p = full.strip_prefix(&prefix).map(str::to_string).unwrap_or(full);
-            let (mode, kind, object) = (fields[0], fields[1], fields[2]);
+            let path = full.strip_prefix(prefix).map(str::to_string).unwrap_or(full);
+            entries.push(Entry { path, mode: fields[0].into(), kind: fields[1].into(), object: fields[2].into() });
+        }
+        Ok(entries)
+    }
+
+    /// Whether HEAD names a branch that does not exist yet, as in a new repository.
+    fn has_no_commit(&self) -> Result<bool> {
+        let Ok(branch) = self.run(&["symbolic-ref", "HEAD"]) else { return Ok(false) };
+        let branch = String::from_utf8_lossy(&branch).trim().to_string();
+        Ok(self.run(&["for-each-ref", "--format=%(refname)", &branch])?.is_empty())
+    }
+
+    /// How the can files `t`, read from this repository's folder `self.dir`, differ from the
+    /// ones that HEAD has there: their bytes and modes, whatever git's index, filters and
+    /// configuration say of them. `in_can` says which of a commit's paths are the can's.
+    pub fn compare(&self, t: &Tree, in_can: &dyn Fn(&str) -> bool) -> Result<Compared> {
+        let prefix = self.run(&["rev-parse", "--show-prefix"])?;
+        let prefix = String::from_utf8_lossy(prefix.strip_suffix(b"\n").unwrap_or(&prefix)).into_owned();
+        let commit = match self.run(&["rev-parse", "--verify", "HEAD^{commit}"]) {
+            Ok(out) => String::from_utf8_lossy(&out).trim().to_string(),
+            Err(_) if self.has_no_commit()? => return Ok(Compared::NoCommit),
+            Err(e) => return Err(e),
+        };
+        let mut entries: BTreeMap<String, Entry> =
+            self.entries(&commit, &prefix)?.into_iter().filter(|e| in_can(&e.path)).map(|e| (e.path.clone(), e)).collect();
+        let mut differences = Vec::new();
+        for f in &t.files {
+            let state = match entries.remove(&f.path) {
+                None => FileState::NotCommitted,
+                Some(e) if e.kind != "blob" || e.mode != "100644" => FileState::Mode,
+                Some(e) if self.run(&["cat-file", "blob", &e.object])? != f.data => FileState::Changed,
+                Some(_) => continue,
+            };
+            differences.push(Difference { path: f.path.clone(), state });
+        }
+        differences.extend(entries.into_keys().map(|path| Difference { path, state: FileState::Missing }));
+        differences.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(Compared::Commit { commit, differences })
+    }
+
+    /// Reads the tree at `rel` in a commit, refusing anything but regular, non-executable files.
+    pub fn read_tree(&self, commit: &str, rel: &str) -> Result<Tree> {
+        let mut files = Vec::new();
+        let mut total = 0u64;
+        for Entry { path: p, mode, kind, object } in self.entries(commit, &format!("{rel}/"))? {
             if kind != "blob" {
                 return Err(policy_error(RULE_FILES, &p, format!("{p} is a {kind}, not a file")));
             }
-            match mode {
+            match mode.as_str() {
                 "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p} is a link: a can holds regular files only"))),
                 "100755" => return Err(policy_error(RULE_FILES, &p, format!("{p} is executable: a can holds no executable file"))),
                 "100644" => {}
@@ -207,7 +331,7 @@ impl Git {
             if files.len() >= MAX_FILES {
                 return Err(policy_error(RULE_LIMITS, "", format!("the can has more than {MAX_FILES} files")));
             }
-            let data = self.run(&["cat-file", "blob", object])?;
+            let data = self.run(&["cat-file", "blob", &object])?;
             if data.len() > MAX_FILE_BYTES {
                 return Err(policy_error(RULE_LIMITS, &p, format!("{p} has {} bytes, more than {}", data.len(), MAX_FILE_BYTES)));
             }

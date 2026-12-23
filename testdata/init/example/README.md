@@ -7,6 +7,9 @@ A Rattle library, made with `rack init example --kind lib` for RattleRack SDK 0.
 - `rack lock` resolves the dependencies and writes `rack.lock`. Commit both files.
 - `MODULE.bazel` and `BUILD.bazel` are generated from `rack.toml`: do not edit them.
 - `src/lib.rt` is the library, `specs/` what its contracts say, and `proofs/` how they are proved.
+- The library's can holds `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, `LICENSE`, this README and all of
+  `src/`, `specs/` and `proofs/`, with `lemmas/` and `NOTICE` if you add them. What else you keep here,
+  such as `examples/` or `tools/`, is not in it.
 - Publishing needs the `description`, `homepage` and `license` in `rack.toml`: replace the first two
   with your own. `LICENSE` must be the text of its licence. Published in rack's registry, the
   library is a rattle can.
@@ -15,6 +18,7 @@ A Rattle library, made with `rack init example --kind lib` for RattleRack SDK 0.
 rack lock      # resolve and lock the dependencies
 rack test      # run the tests, with every proof checked
 rack verify    # check every proof again from scratch
+rack can list  # show what the can holds, and what it does not
 rack can prepare --out ../submission
 ```
 

@@ -51,9 +51,6 @@ fn registry_in() -> String {
     format!("{}/{REGISTRY_REL}", rack_bazel::WORKSPACE_PATH)
 }
 
-/// The project folders a build reads (section 7.6).
-const MANAGED_TREES: [&str; 4] = ["src", "specs", "proofs", "lemmas"];
-
 /// The project files a build reads.
 const MANAGED_FILES: [&str; 4] = [MANIFEST_FILE, LOCK_FILE, MODULE_FILE, BUILD_FILE];
 
@@ -101,7 +98,7 @@ impl Staged {
             }
             copy_regular(&self.project.join(name), &dir.join(name), name != LOCK_FILE)?;
         }
-        for tree in MANAGED_TREES {
+        for tree in rack_publish::SOURCE_FOLDERS {
             let root = self.project.join(tree);
             if fs::symlink_metadata(&root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
                 continue;

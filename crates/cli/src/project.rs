@@ -1,8 +1,9 @@
 //! The commands that make a project or work on the project in the current folder.
 
 use rack_failure::{Code, Error, Result};
+use rack_publish::{Compared, Difference};
 use rack_sdk::{Installed, Manager};
-use rack_workflow::{Env, LockOptions, CanRef};
+use rack_workflow::{CanList, CanRef, Env, LockOptions};
 
 use crate::json::J;
 use crate::{CACHE_USAGE, Context, INIT_USAGE, Invocation, CAN_USAGE, PROJECT_USAGE, split_command};
@@ -253,9 +254,12 @@ pub(crate) fn cache_command(ctx: &Context, inv: &Invocation) -> i32 {
 }
 
 pub(crate) fn can_command(ctx: &Context, inv: &Invocation) -> i32 {
+    if inv.words.get(1).is_some_and(|w| w == "list") {
+        return can_list_command(ctx, inv);
+    }
     let checked = split_command(&inv.words[1..], &["--out"], &[]).and_then(|cl| {
         if cl.args.len() != 1 || cl.args[0] != "prepare" {
-            return Err(Error::new(Code::InvalidArgument, "can takes one subcommand, prepare"));
+            return Err(Error::new(Code::InvalidArgument, "can takes one subcommand, list or prepare"));
         }
         let out = cl.values.get("--out").cloned().unwrap_or_default();
         if out.is_empty() {
@@ -293,4 +297,67 @@ pub(crate) fn can_command(ctx: &Context, inv: &Invocation) -> i32 {
         }
         Err(e) => ctx.fail(inv.json, &e, CAN_USAGE),
     }
+}
+
+fn can_list_command(ctx: &Context, inv: &Invocation) -> i32 {
+    let checked = split_command(&inv.words[1..], &[], &[]).and_then(|cl| {
+        if cl.args.len() != 1 {
+            return Err(Error::new(Code::InvalidArgument, "can list takes no argument"));
+        }
+        if inv.offline {
+            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with can list"));
+        }
+        Ok(())
+    });
+    if let Err(e) = checked {
+        return ctx.fail(inv.json, &e, CAN_USAGE);
+    }
+    let list = match ctx.cwd().and_then(|dir| rack_workflow::can_list(&dir)) {
+        Ok(l) => l,
+        Err(e) => return ctx.fail(inv.json, &e, CAN_USAGE),
+    };
+    let (repository, commit, differences) = match &list.compared {
+        Compared::NoRepository => (false, J::Null, &[][..]),
+        Compared::NoCommit => (true, J::Null, &[][..]),
+        Compared::Commit { commit, differences } => (true, J::str(commit), differences.as_slice()),
+    };
+    let result = J::obj([
+        ("name", J::str(&list.name)),
+        ("version", J::str(&list.version)),
+        ("files", J::Arr(list.tree.files.iter().map(|f| J::obj([("path", J::str(&f.path)), ("sizeBytes", J::Int(f.data.len() as i64))])).collect())),
+        ("leftOut", J::Arr(list.left_out.iter().map(|p| J::str(p)).collect())),
+        ("noticeOutside", list.notice_outside.as_ref().map_or(J::Null, |p| J::str(p.to_string_lossy()))),
+        ("repository", J::Bool(repository)),
+        ("commit", commit),
+        ("notAsCommitted", J::Arr(differences.iter().map(|d| J::obj([("path", J::str(&d.path)), ("state", J::str(d.state.name()))])).collect())),
+    ]);
+    ctx.succeed(inv.json, result, &can_list_text(&list, differences))
+}
+
+fn can_list_text(list: &CanList, differences: &[Difference]) -> String {
+    let mut b = format!("{}@{} holds:\n", list.name, list.version);
+    for f in &list.tree.files {
+        b.push_str(&format!("  {}\n", f.path));
+    }
+    if !list.left_out.is_empty() {
+        b.push_str("not in the can:\n");
+        for p in &list.left_out {
+            b.push_str(&format!("  {p}\n"));
+        }
+    }
+    if let Some(notice) = &list.notice_outside {
+        b.push_str(&format!("{}\n", rack_publish::notice_remark(notice)));
+    }
+    match &list.compared {
+        Compared::NoRepository => b.push_str("The project is in no git repository: rack can prepare packs the files as they are here.\n"),
+        Compared::NoCommit => b.push_str("The repository has no commit yet: rack can prepare refuses the can until its files are committed.\n"),
+        Compared::Commit { .. } if differences.is_empty() => {}
+        Compared::Commit { .. } => {
+            b.push_str("rack can prepare refuses the can until these are as committed:\n");
+            for d in differences {
+                b.push_str(&format!("  {} {}\n", d.path, d.state.text()));
+            }
+        }
+    }
+    b
 }

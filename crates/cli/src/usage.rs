@@ -31,6 +31,8 @@ Commands:
   verify             check every proof again from scratch
   run [-- ARGS...]   build the program and run it confined
   cache prune        remove cached archives nothing needs
+  can list           show the files this library's can holds, and what it
+                     leaves out
   can prepare --out DIR
                      check, build and test this library from its lock and
                      write its candidate submission to DIR
@@ -176,14 +178,22 @@ and no installed SDK came from. The catalog and trust state stay. A later
 offline build may need rack fetch again.
 "#;
 
-pub const CAN_USAGE: &str = r#"Usage: rack [--json] can prepare --out DIR
+pub const CAN_USAGE: &str = r#"Usage: rack [--json] can list
+       rack [--json] can prepare --out DIR
 
-Run in a library project whose lock is fresh. rack checks the frozen inputs as
-rack build does, checks the can the library makes against the publication
-policy (name, files, licence, rack.toml, generated Bazel files, no foreign
-code), builds the library with every proof checked and runs its tests, then
-writes to DIR, which must not exist or be empty and must lie outside the
-project:
+Run in a library project. Its can holds rack.toml, MODULE.bazel, BUILD.bazel,
+LICENSE, and README.md and NOTICE if they are there, and everything under src/,
+specs/, proofs/ and lemmas/. Nothing else beside rack.toml is in it.
+
+list shows the can's files, what is left out, and which of the can's files are
+not as the git commit has them. It needs no lock and builds nothing.
+
+prepare needs a fresh lock and, in a git repository, every file of the can as
+the commit has it, so that each machine packs the same. rack checks the frozen
+inputs as rack build does, checks the can against the publication policy
+(name, files, licence, rack.toml, generated Bazel files, no foreign code),
+builds the library with every proof checked and runs its tests, then writes to
+DIR, which must not exist or be empty and must lie outside the project:
 
   NAME-VERSION-SHA256.tar.gz   the canonical source archive
   submission.json              what the maintainer checks the archive against

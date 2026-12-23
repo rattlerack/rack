@@ -96,7 +96,7 @@ fn resolved(p: &Path) -> Result<std::path::PathBuf> {
 /// Names a submission folder relative to the registry repository's root, which it must be
 /// inside.
 pub fn submission_rel(repo: &Path, submission: &Path) -> Result<String> {
-    let top = Git { dir: repo.to_path_buf() }.toplevel()?;
+    let top = Git::new(repo).toplevel()?;
     let abs_repo = resolved(repo)?;
     if Path::new(&clean_path(&top)) != abs_repo {
         return Err(Error::new(Code::InvalidArgument, format!("{} is not the root of a git repository (its root is {top})", repo.display())));
@@ -144,7 +144,7 @@ impl State {
 /// can's rack.toml for a new version (an empty `target`); another one adds that SDK to a
 /// published version. Each SDK must be installed and be the ledger's.
 pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) -> Result<Candidate> {
-    let g = Git { dir: s.repo.clone() };
+    let g = Git::new(&s.repo);
     let commit = g.last_commit(rel)?;
     let sub = read_document(&g, &commit, rel, SUBMISSION_FILE, Submission::parse)?;
     let review = read_document(&g, &commit, rel, REVIEW_FILE, Review::parse)?;
