@@ -13,7 +13,7 @@ mod report;
 mod sandbox;
 mod seccomp;
 
-pub use bazel::{EVENTS_LOG, FailedAction, Outcome, PROOF_MNEMONICS, Workspace, build, build_tree, mod_graph, test};
+pub use bazel::{EVENTS_LOG, FailedAction, Outcome, PROOF_MNEMONICS, Workspace, build, build_tree, can_repo, mod_graph, test};
 pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, prepare};
 pub use init::{Facts, init, init_with};
 pub use probe::PROBE_LIMITS;

@@ -40,6 +40,7 @@ pub const RULE_CAPACITY: &str = "capacity";
 pub const RULE_STATUS: &str = "status";
 pub const RULE_REVIEW: &str = "review";
 pub const RULE_UNCOMMITTED: &str = "uncommitted";
+pub const RULE_UNPUBLISHED: &str = "unpublished";
 
 /// A publication policy failure (exit status 8), naming the rule it breaks and, when there is
 /// one, the file.

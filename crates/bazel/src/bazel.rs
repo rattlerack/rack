@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::SdkManifest;
+use rack_schema::names::{can_of_module, module_name};
 use rack_transport::Cancel;
 use serde::Deserialize;
 
@@ -226,12 +227,20 @@ impl Workspace {
     }
 }
 
+/// The folder, among those of the modules Bazel reads, of a can's or a workspace's member's module.
+pub fn can_repo(name: &str) -> String {
+    format!("{}+", module_name(name))
+}
+
 /// The log Bazel keeps of a test target's run, by path under /scratch.
 fn test_log(target: &str) -> String {
-    let label = target.trim_start_matches("//");
+    let (repo, label) = match target.strip_prefix('@').and_then(|t| t.split_once("//")) {
+        Some((name, label)) => (format!("external/{}/", can_repo(name)), label),
+        None => (String::new(), target.trim_start_matches("//")),
+    };
     let (package, name) = label.split_once(':').unwrap_or((label, label.rsplit('/').next().unwrap_or(label)));
     let package = if package.is_empty() { String::new() } else { format!("{package}/") };
-    format!("workspace/bazel-testlogs/{package}{name}/test.log")
+    format!("workspace/bazel-testlogs/{repo}{package}{name}/test.log")
 }
 
 /// A Bazel command's result: how the sandbox ended, the actions and tests that failed, and what
@@ -329,16 +338,15 @@ impl Outcome {
 }
 
 impl Outcome {
-    /// The names of the tests that passed, in the order they ran, from the tests' logs.
-    pub fn passed_tests(&self) -> Result<Vec<String>> {
-        Ok(self.read_tests()?.passed)
+    /// The names of each target's tests that passed, in the order they ran, from the tests' logs.
+    pub fn passed_tests(&self) -> Result<BTreeMap<String, Vec<String>>> {
+        self.test_logs.iter().map(|(target, log)| Ok((target.clone(), read_log(log)?.passed))).collect()
     }
 
     fn read_tests(&self) -> Result<report::Found> {
         let mut found = report::Found::default();
         for log in self.test_logs.values() {
-            let f = File::open(log).map_err(|e| Error::wrap(Code::Io, e, "cannot read the tests' log"))?;
-            found.extend(report::test_failures(BufReader::new(f)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the tests' log"))?);
+            found.extend(read_log(log)?);
         }
         Ok(found)
     }
@@ -354,6 +362,11 @@ impl Outcome {
         let output = if found.rest.is_empty() { report::plain(&last_lines(&self.diagnostics, 20)) } else { found.rest };
         Ok(err.with("diagnostics", output))
     }
+}
+
+fn read_log(log: &Path) -> Result<report::Found> {
+    let failed = |e| Error::wrap(Code::Io, e, "cannot read the tests' log");
+    report::test_failures(BufReader::new(File::open(log).map_err(failed)?)).map_err(failed)
 }
 
 fn failed_tests(tests: &BTreeMap<String, String>) -> String {
@@ -445,11 +458,17 @@ pub(crate) fn read_events(file: &Path) -> Result<Events> {
 
 /// Writes a label of the main repository as rack names it: Bazel may spell //package:name as
 /// @@//package:name or @//package:name.
+/// And a can's or a member's label by its name: @name//package:name for @@can.name+//package:name.
 pub(crate) fn main_label(label: &str) -> String {
     for prefix in ["@@//", "@//"] {
         if let Some(rest) = label.strip_prefix(prefix) {
             return format!("//{rest}");
         }
+    }
+    if let Some((repo, rest)) = label.strip_prefix("@@").and_then(|l| l.split_once("//"))
+        && let Some(name) = repo.strip_suffix('+').and_then(can_of_module)
+    {
+        return format!("@{name}//{rest}");
     }
     label.to_string()
 }

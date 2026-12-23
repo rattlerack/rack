@@ -6,23 +6,27 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::{Limits, Outcome, Sandbox, Workspace};
-use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, STATE_DIR};
-use rack_registry::Release;
-use rack_schema::{LockedCan, Manifest, SdkManifest};
+use rack_bazel::{Limits, Outcome, Sandbox, can_repo};
+use rack_failure::{Code, Error, Failure, Place, Result};
+use rack_project::{BUILD_FILE, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
+use rack_registry::{Release, RootMember, Roots};
+use rack_schema::{LockedCan, SdkManifest};
 use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
 
-/// A project to resolve, build or test in the sandbox: its folder and manifest, the installed
-/// SDK, the registry of can releases Bazel may read, and the folder that holds their
+/// A project, or members of a workspace, to resolve, build or test in the sandbox: the workspace
+/// with its folder, which of its members are asked for, the installed SDK, the registry of can releases Bazel may read, and the folder that holds their
 /// archives.
 #[derive(Debug, Clone)]
 pub struct Staged {
-    /// The project's folder on the host.
-    pub project: PathBuf,
-    pub manifest: Manifest,
+    /// The folder of the workspace, or of the project alone, on the host.
+    pub top: PathBuf,
+    /// Where the stage is made: rack's state folder.
+    pub state: PathBuf,
+    pub workspace: Workspace,
+    /// The members to build or test, by name.
+    pub targets: Vec<String>,
     /// The installed SDK's folder, and its sdk.json.
     pub sdk_dir: PathBuf,
     pub sdk: SdkManifest,
@@ -36,7 +40,8 @@ pub struct Staged {
     pub jobs: i32,
     pub memory_mb: i64,
     pub limits: Limits,
-    /// Replace managed files (rack.toml, rack.lock, MODULE.bazel, BUILD.bazel), by name, with
+    /// Replace managed files (rack.toml, rack.lock, MODULE.bazel, BUILD.bazel), by path from the
+    /// top, with
     /// new bytes not yet committed, as rack lock stages the files it is about to write.
     pub overrides: BTreeMap<String, Vec<u8>>,
     /// The graph the lock pins: a build or test fails with STALE_LOCK before Bazel builds
@@ -50,6 +55,9 @@ const REGISTRY_REL: &str = ".rack/registry";
 fn registry_in() -> String {
     format!("{}/{REGISTRY_REL}", rack_bazel::WORKSPACE_PATH)
 }
+
+/// Holds a workspace's members in the stage, each by its name.
+const MEMBERS: &str = "members";
 
 /// The project files a build reads.
 const MANAGED_FILES: [&str; 4] = [MANIFEST_FILE, LOCK_FILE, MODULE_FILE, BUILD_FILE];
@@ -74,13 +82,47 @@ pub(crate) fn copy_regular(from: &Path, to: &Path, required: bool) -> Result<()>
 }
 
 impl Staged {
-    /// Copies the project's managed files into a new folder under its state folder, with the
-    /// registry at .rack/registry, and returns it. Only regular files and folders are copied: a
-    /// link is refused.
+    /// What Bazel resolves from: the project's own dependencies, or every member of the workspace.
+    pub(crate) fn roots(&self) -> Roots {
+        if !self.workspace.listed {
+            return Roots::Project(self.workspace.members[0].manifest.dependencies.clone());
+        }
+        let member = |m: &Member| {
+            let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.dependencies.clone());
+            (m.manifest.name.clone(), RootMember { file, version, dependencies })
+        };
+        Roots::Members(self.workspace.members.iter().map(member).collect())
+    }
+
+    pub(crate) fn member(&self, name: &str) -> &Member {
+        self.workspace.by_name(name).expect("a staged target is a member")
+    }
+
+    /// A target of a member, as Bazel is asked for it: the project alone is the root module, and a
+    /// workspace's members are modules below rack's own.
+    pub(crate) fn label(&self, name: &str, target: &str) -> String {
+        if self.workspace.listed { rack_project::member_target(name, target) } else { rack_project::root_target(target) }
+    }
+
+    /// Where Bazel puts what it builds of a member, under /scratch.
+    pub(crate) fn built(&self, name: &str) -> String {
+        if self.workspace.listed { format!("workspace/bazel-bin/external/{}", can_repo(name)) } else { "workspace/bazel-bin".into() }
+    }
+
+    /// A member's folder in the stage: each has one of its own, whatever its folder on the host.
+    fn staged_folder(&self, name: &str) -> String {
+        if self.workspace.listed { format!("{MEMBERS}/{name}") } else { ".".into() }
+    }
+
+    /// Copies the managed files into a new folder under the state folder, with the registry at
+    /// .rack/registry, and returns it: a project's at its root; or, of a workspace, rack's root
+    /// module, every member's manifest and generated files, from which Bazel resolves the graph
+    /// that the lock pins, and the sources of the members asked for and of those below them. Only
+    /// regular files and folders are copied: a link is refused.
     pub fn stage(&self) -> Result<PathBuf> {
-        let state = self.project.join(STATE_DIR);
-        fs::create_dir_all(&state).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", state.display())))?;
-        let dir = temp_dir(&state, "stage-").map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project"))?;
+        let state = &self.state;
+        fs::create_dir_all(state).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", state.display())))?;
+        let dir = temp_dir(state, "stage-").map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project"))?;
         match self.stage_into(&dir) {
             Ok(()) => Ok(dir),
             Err(e) => {
@@ -91,48 +133,69 @@ impl Staged {
     }
 
     fn stage_into(&self, dir: &Path) -> Result<()> {
-        for name in MANAGED_FILES {
-            if let Some(data) = self.overrides.get(name) {
-                fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {name}")))?;
-                continue;
+        if self.workspace.listed {
+            let module = rack_project::generate_root_module(&self.workspace, &self.sdk, rack_project::SDK_LINK, &|m| self.staged_folder(&m.manifest.name));
+            for (name, data) in [(MODULE_FILE, module), (BUILD_FILE, vec![])] {
+                fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the workspace"))?;
             }
-            copy_regular(&self.project.join(name), &dir.join(name), name != LOCK_FILE)?;
         }
-        for tree in rack_publish::SOURCE_FOLDERS {
-            let root = self.project.join(tree);
-            if fs::symlink_metadata(&root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-                continue;
+        let with_sources: Vec<&str> = self.workspace.closure(&self.targets).iter().map(|m| m.manifest.name.as_str()).collect();
+        for m in &self.workspace.members {
+            let to = dir.join(self.staged_folder(&m.manifest.name));
+            fs::create_dir_all(&to).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", m.folder)))?;
+            for name in MANAGED_FILES {
+                if name == LOCK_FILE && self.workspace.listed {
+                    continue;
+                }
+                let from = member_path(&m.folder, name);
+                match self.overrides.get(&from) {
+                    Some(data) => fs::write(to.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?,
+                    None => copy_regular(&self.top.join(&from), &to.join(name), name != LOCK_FILE)?,
+                }
             }
-            self.copy_tree(&root, dir)?;
+            if with_sources.contains(&m.manifest.name.as_str()) {
+                self.copy_sources(m, &to)?;
+            }
         }
         fs::create_dir(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
         rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.sdk, rack_bazel::CAS_PATH)
     }
 
-    pub(crate) fn copy_tree(&self, p: &Path, dir: &Path) -> Result<()> {
-        let rel = p.strip_prefix(&self.project).unwrap_or(p).to_path_buf();
-        let meta = fs::symlink_metadata(p).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", p.display())))?;
+    /// Copies a member's source folders, those it has, into `to`.
+    pub(crate) fn copy_sources(&self, m: &Member, to: &Path) -> Result<()> {
+        let from = self.top.join(&m.folder);
+        for tree in rack_project::SOURCE_FOLDERS {
+            match fs::symlink_metadata(from.join(tree)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => self.copy_tree(&from.join(tree), &to.join(tree), &member_path(&m.folder, tree))?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies a file or a folder; `shown` is its path from the top.
+    fn copy_tree(&self, from: &Path, to: &Path, shown: &str) -> Result<()> {
+        let meta = fs::symlink_metadata(from).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", from.display())))?;
         if meta.is_dir() {
-            fs::create_dir_all(dir.join(&rel)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", rel.display())))?;
-            let mut entries: Vec<_> = fs::read_dir(p)
+            fs::create_dir_all(to).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {shown}")))?;
+            let mut entries: Vec<_> = fs::read_dir(from)
                 .and_then(|d| d.collect::<std::io::Result<Vec<_>>>())
-                .map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", p.display())))?;
+                .map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", from.display())))?;
             entries.sort_by_key(|e| e.file_name());
             for e in entries {
-                self.copy_tree(&e.path(), dir)?;
+                self.copy_tree(&e.path(), &to.join(e.file_name()), &format!("{shown}/{}", e.file_name().to_string_lossy()))?;
             }
             return Ok(());
         }
         if meta.file_type().is_file() {
-            return copy_regular(p, &dir.join(&rel), true);
+            return copy_regular(from, to, true);
         }
-        let shown = rel.to_string_lossy().into_owned();
         Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown))
     }
 
     /// The Bazel workspace of a staged folder.
-    pub(crate) fn workspace(&self, input: &Path) -> Workspace {
-        Workspace {
+    pub(crate) fn bazel_workspace(&self, input: &Path) -> rack_bazel::Workspace {
+        rack_bazel::Workspace {
             sdk: self.sdk_dir.clone(),
             manifest: self.sdk.clone(),
             input: input.to_path_buf(),
@@ -146,26 +209,27 @@ impl Staged {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        if self.sdk_dir.as_os_str().is_empty() || self.project.as_os_str().is_empty() {
-            return Err(Error::new(Code::Internal, "a staged project needs its folder, manifest and SDK"));
+        if self.sdk_dir.as_os_str().is_empty() || self.top.as_os_str().is_empty() || self.targets.is_empty() {
+            return Err(Error::new(Code::Internal, "a staged project needs its folder, its targets and an SDK"));
         }
-        if self.sdk.id != self.manifest.sdk {
-            return Err(Error::new(Code::Internal, format!("the project selects SDK {}, not {}", self.manifest.sdk, self.sdk.id)));
+        if self.sdk.id != self.workspace.sdk() {
+            return Err(Error::new(Code::Internal, format!("the project selects SDK {}, not {}", self.workspace.sdk(), self.sdk.id)));
         }
         Ok(())
     }
 
     pub(crate) fn resolve_staged(&self, cancel: &Cancel, s: &Sandbox, input: &Path) -> Result<Resolution> {
         let records: Vec<_> = self.releases.iter().map(|r| r.record.clone()).collect();
-        let d = rack_registry::walk(&records, &self.manifest.dependencies, None)?;
-        let mut w = self.workspace(input);
+        let roots = self.roots();
+        let d = rack_registry::walk(&records, &roots, None)?;
+        let mut w = self.bazel_workspace(input);
         // A resolution reads no archive.
         w.cas = None;
         let (_, data) = rack_bazel::mod_graph(cancel, s, &w);
         let data = data?;
         let g = rack_registry::parse_graph(&data)?;
         let upstream = rack_registry::bundled_upstream(&self.sdk_dir.join(&self.sdk.bazel.registry), &self.sdk.bazel.module);
-        let locked = rack_registry::check_graph(&g, &d, &self.manifest.dependencies, &upstream)?;
+        let locked = rack_registry::check_graph(&g, &d, &roots, &upstream)?;
         Ok(Resolution { graph: locked, graph_json: data })
     }
 
@@ -200,24 +264,28 @@ impl Staged {
             return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![] }), Err(err));
         }
         let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![] };
-        let w = self.workspace(input);
-        let name = &self.manifest.name;
-        let test_target = rack_project::root_target(&rack_project::test_target(name));
-        let (outcome, mut err) = match kind {
-            RunKind::Test => rack_bazel::test(cancel, s, &w, &[test_target], export_dir),
-            RunKind::Check => rack_bazel::build(cancel, s, &w, &[rack_project::root_target(name), test_target], &[], export_dir),
+        let w = self.bazel_workspace(input);
+        let crates: Vec<String> = self.targets.iter().map(|n| self.label(n, n)).collect();
+        let tests: Vec<String> = self.targets.iter().map(|n| self.label(n, &rack_project::test_target(n))).collect();
+        let (outcome, err) = match kind {
+            RunKind::Test => rack_bazel::test(cancel, s, &w, &tests, export_dir),
+            RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &[], export_dir),
             RunKind::Build => {
-                let results = self.results();
-                let (outcome, err) = rack_bazel::build(cancel, s, &w, &[rack_project::root_target(name)], &results, export_dir);
+                let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
+                let paths: Vec<String> = results.iter().map(|(_, p)| p.clone()).collect();
+                let (outcome, err) = rack_bazel::build(cancel, s, &w, &crates, &paths, export_dir);
                 if err.is_ok() {
-                    r.artifacts = results.iter().map(|p| export_dir.join("results").join(p)).collect();
+                    r.artifacts = results.into_iter().map(|(n, p)| (n, export_dir.join("results").join(p))).collect();
                 }
                 (outcome, err)
             }
         };
-        if let Err(e) = &mut err {
-            crate::declared::place_tests(input, &mut e.failures);
-        }
+        let err = err.map_err(|mut e| {
+            for name in &self.targets {
+                crate::declared::place_tests(&input.join(self.staged_folder(name)), name, &mut e.failures);
+            }
+            self.with_folders(e)
+        });
         r.outcome = outcome;
         if r.events_log.as_ref().is_some_and(|p| !p.exists()) {
             r.events_log = None;
@@ -225,14 +293,56 @@ impl Staged {
         (Some(r), err)
     }
 
-    /// The files, under /scratch, that a build of the project exports: the program, or the
-    /// library's compiled crate.
-    fn results(&self) -> Vec<String> {
-        let bin = format!("workspace/bazel-bin/{}", self.manifest.name);
-        if self.manifest.kind == "bin" {
+    /// The files, under /scratch, that a build of a member exports: the program, or the library's
+    /// compiled crate.
+    fn results(&self, name: &str) -> Vec<String> {
+        let bin = format!("{}/{name}", self.built(name));
+        if self.member(name).manifest.kind == "bin" {
             return vec![bin];
         }
         LIBRARY_OUTPUTS.iter().map(|ext| format!("{bin}{ext}")).collect()
+    }
+}
+
+impl Staged {
+    /// `e` with each file of a member named from the workspace's top, as its author knows it.
+    pub(crate) fn with_folders(&self, mut e: Error) -> Error {
+        if !self.workspace.listed {
+            return e;
+        }
+        let fix = |text: &mut String| {
+            for m in &self.workspace.members {
+                for place in member_places(&m.manifest.name) {
+                    *text = text.replace(&place, &member_path(&m.folder, ""));
+                }
+            }
+        };
+        let fix_place = |p: &mut Option<Place>| p.iter_mut().for_each(|p| fix(&mut p.file));
+        fix(&mut e.message);
+        e.details.values_mut().for_each(fix);
+        for f in &mut e.failures {
+            match f {
+                Failure::Test { message, place, output, .. } => {
+                    fix_place(place);
+                    message.iter_mut().chain(output).for_each(fix);
+                }
+                Failure::Compiler { message, place, goals, text } => {
+                    fix_place(place);
+                    fix(message);
+                    fix(text);
+                    goals.iter_mut().for_each(|g| fix(&mut g.text));
+                }
+            }
+        }
+        // A test is placed from its own member's folder.
+        for f in &mut e.failures {
+            if let Failure::Test { name, declared: Some(p), .. } = f
+                && let Some(m) = name.split("::").next().and_then(|n| self.workspace.by_name(n))
+            {
+                p.file = member_path(&m.folder, &p.file);
+            }
+        }
+        e
     }
 }
 
@@ -262,13 +372,19 @@ pub struct StagedRun {
     pub outcome: Option<Outcome>,
     /// Bazel's build event file, under the export folder.
     pub events_log: Option<PathBuf>,
-    /// The exported results, under the export folder.
-    pub artifacts: Vec<PathBuf>,
+    /// The exported results, under the export folder, each with its member's name.
+    pub artifacts: Vec<(String, PathBuf)>,
 }
 
 /// The files of a compiled library crate that rack build exports: its interface, codegen
 /// interface, bodies, objects, dev objects and exports, as upstream's rattle_library makes them.
 pub const LIBRARY_OUTPUTS: [&str; 6] = [".rti", ".rtg", ".rtb", ".rto", ".rtc", ".rts"];
+
+/// Where each of a workspace's members lies in what Bazel and the compiler write.
+fn member_places(name: &str) -> [String; 3] {
+    let repo = can_repo(name);
+    [format!("external/{repo}/"), format!("../{repo}/"), format!("{MEMBERS}/{name}/")]
+}
 
 #[derive(Debug, Clone, Copy)]
 enum RunKind {

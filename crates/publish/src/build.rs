@@ -80,7 +80,7 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
     prepare_out(out)?;
     let payload = s.ledger.payload(&s.config.registry_id, 1, now, None);
     let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload };
-    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.sdk.id, &c.can.manifest.dependencies, Mode::ForNewLock).map_err(|e| {
+    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.sdk.id, &rack_registry::Roots::Project(c.can.manifest.dependencies.clone()), Mode::ForNewLock).map_err(|e| {
         Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", c.record.name, c.record.version)).with("rule", RULE_DEPENDENCY)
     })?;
     let releases = found.exposed(&cat);

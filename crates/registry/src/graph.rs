@@ -10,7 +10,7 @@ use rack_schema::LockedCan;
 use rack_schema::names::{can_of_module, module_name};
 use serde_json::Value;
 
-use crate::discover::{Discovery, ROOT_REQUESTER};
+use crate::discover::{Discovery, ROOT_REQUESTER, Roots};
 use crate::key;
 
 /// The root module's key in Bazel's graph.
@@ -185,13 +185,21 @@ impl Graph {
     }
 }
 
+/// The version Bazel gives, in a module's key, to one it reads from a folder.
+const FROM_FOLDER: &str = "_";
+
+/// A module's key as a message names it: a member by its name alone.
+fn shown(k: &str) -> &str {
+    k.strip_suffix("@_").unwrap_or(k)
+}
+
 /// Validates the graph Bazel selected against the discovery it read and the signed records
 /// (section 8.3), and returns the locked cans, sorted by name. It detects a violation; it
 /// chooses nothing. Every can has one version, the largest requested (MVS); its edges are
-/// its signed record's dependencies; the cans are exactly those reachable from the
-/// manifest's dependencies, at most 256 and without a cycle; every other module is a bundled
-/// upstream module.
-pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, upstream: Upstream) -> Result<Vec<LockedCan>> {
+/// its signed record's dependencies; every member is read from its folder, with the edges of its
+/// manifest; the cans are exactly those reachable from the roots, at most 256; nothing of these
+/// forms a cycle; every other module is a bundled upstream module.
+pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) -> Result<Vec<LockedCan>> {
     let mut selected: BTreeMap<String, String> = BTreeMap::new();
     for (k, name) in &g.names {
         let Some(version) = k.strip_prefix(&format!("{name}@")) else {
@@ -203,24 +211,44 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
             }
             continue;
         };
+        if roots.member(name).is_some() != (version == FROM_FOLDER) {
+            return Err(bad(format!("it selects {name} at {version:?}, but only the workspace's members, and all of them, are read from folders")));
+        }
         if let Some(other) = selected.get(name)
             && other != version {
                 return Err(bad(format!("it selects {name} at both {other} and {version}")));
             }
         selected.insert(name.to_string(), version.to_string());
     }
-    let wanted = d.wanted();
-    let root_want: BTreeSet<String> = direct.keys().map(|name| key(name, selected.get(name).map(String::as_str).unwrap_or(""))).collect();
+    let edges_of = |who: &str, deps: &BTreeMap<String, String>| -> Result<BTreeSet<String>> {
+        deps.keys()
+            .map(|dep| match selected.get(dep) {
+                Some(v) => Ok(key(dep, v)),
+                None => Err(bad(format!("{who} depends on {dep}, which the graph lacks"))),
+            })
+            .collect()
+    };
+    let list = |set: &BTreeSet<String>| go_list(&set.iter().map(|k| shown(k)).collect::<Vec<_>>());
+    let root_want: BTreeSet<String> = match roots {
+        Roots::Project(direct) => direct.keys().map(|name| key(name, selected.get(name).map(String::as_str).unwrap_or(""))).collect(),
+        Roots::Members(members) => members.keys().map(|name| key(name, FROM_FOLDER)).collect(),
+    };
     let root_got = g.can_edges(ROOT_KEY);
     if root_got != root_want {
-        return Err(bad(format!(
-            "the root's cans are {}, not rack.toml's dependencies {}",
-            go_list(&root_got.iter().collect::<Vec<_>>()),
-            go_list(&root_want.iter().collect::<Vec<_>>())
-        )));
+        let whose = if matches!(roots, Roots::Project(_)) { "rack.toml's dependencies" } else { "the workspace's members" };
+        return Err(bad(format!("the root's cans are {}, not {whose} {}", list(&root_got), list(&root_want))));
     }
+    if let Roots::Members(members) = roots {
+        for (name, m) in members {
+            let (want, got) = (edges_of(name, &m.dependencies)?, g.can_edges(&module_name(&key(name, FROM_FOLDER))));
+            if got != want {
+                return Err(bad(format!("{name} depends on {}, but {} says {}", list(&got), m.file, list(&want))));
+            }
+        }
+    }
+    let wanted = d.wanted();
     let mut locked = Vec::new();
-    for (name, version) in &selected {
+    for (name, version) in selected.iter().filter(|(name, _)| roots.member(name).is_none()) {
         let k = key(name, version);
         let want_version = wanted.get(name).map(String::as_str).unwrap_or("");
         if want_version != version {
@@ -229,27 +257,17 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
         let Some(r) = d.releases.get(&k) else {
             return Err(bad(format!("it selects {k}, which no request reached")));
         };
-        let mut want = BTreeSet::new();
-        for dep in r.dependencies.keys() {
-            let Some(v) = selected.get(dep) else {
-                return Err(bad(format!("{k} depends on {dep}, which the graph lacks")));
-            };
-            want.insert(key(dep, v));
-        }
+        let want = edges_of(&k, &r.dependencies)?;
         let got = g.can_edges(&module_name(&k));
         if got != want {
-            return Err(bad(format!(
-                "{k} depends on {}, but its signed record says {}",
-                go_list(&got.iter().collect::<Vec<_>>()),
-                go_list(&want.iter().collect::<Vec<_>>())
-            )));
+            return Err(bad(format!("{k} depends on {}, but its signed record says {}", list(&got), list(&want))));
         }
         locked.push(LockedCan { name: name.clone(), version: version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
     }
     if locked.len() > rack_schema::MAX_LOCKED_CANS {
         return Err(Error::new(Code::Resolution, format!("the graph has {} cans, more than {}", locked.len(), rack_schema::MAX_LOCKED_CANS)));
     }
-    // Exactly the cans reachable from the root, and no cycle among them.
+    // Exactly the cans reachable from the root, and no cycle among them and the members.
     #[derive(PartialEq)]
     enum Mark {
         Visiting,
@@ -258,8 +276,8 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
     fn visit(g: &Graph, k: &str, path: &mut Vec<String>, state: &mut BTreeMap<String, Mark>) -> Result<()> {
         match state.get(k) {
             Some(Mark::Visiting) => {
-                let cycle = path.iter().map(String::as_str).chain([k]).collect::<Vec<_>>().join(" → ");
-                return Err(Error::new(Code::Resolution, format!("the cans depend on each other in a cycle: {cycle}")).with("can", k));
+                let cycle = path.iter().map(String::as_str).chain([k]).map(shown).collect::<Vec<_>>().join(" → ");
+                return Err(Error::new(Code::Resolution, format!("the cans depend on each other in a cycle: {cycle}")).with("can", shown(k)));
             }
             Some(Mark::Finished) => return Ok(()),
             None => {}
@@ -275,10 +293,11 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
     }
     let mut state = BTreeMap::new();
     for k in &root_want {
-        visit(g, k, &mut vec![ROOT_REQUESTER.to_string()], &mut state)?;
+        let from = if matches!(roots, Roots::Project(_)) { vec![ROOT_REQUESTER.to_string()] } else { vec![] };
+        visit(g, k, &mut from.clone(), &mut state)?;
     }
-    if state.len() != locked.len() {
-        return Err(bad(format!("it holds {} cans, of which {} are reachable from rack.toml", locked.len(), state.len())));
+    if state.len() != selected.len() {
+        return Err(bad(format!("it holds {} cans and members, of which {} are reachable from the root", selected.len(), state.len())));
     }
     Ok(locked)
 }

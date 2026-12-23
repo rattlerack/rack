@@ -11,14 +11,14 @@ use std::path::Path;
 
 use rack_bazel::{GIVEN_PATH, Sandbox, Spec, Tree, build_tree, read_links};
 use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, CheckFacts, MODULE_FILE, PartAction, decide_check, decide_part};
+use rack_project::{BUILD_FILE, CheckFacts, MODULE_FILE, PartAction, decide_check, decide_part, member_path};
 use rack_sdk::Inventory;
 use rack_transport::Cancel;
 
 use crate::kept::{Part, why};
 use crate::staged::{Staged, graph_text, same_graph};
 
-/// The project's folder in the sandbox, beside the folders of the modules that its trial reads, as
+/// The folder of a project that is the root module in the sandbox, beside the folders of the modules that its trial reads, as
 /// Bazel lays them out.
 const MAIN: &str = "_main";
 /// The trial's cache, under /scratch.
@@ -98,11 +98,12 @@ fn words(line: &str) -> Vec<String> {
 }
 
 /// The options that name a project's specs and proofs to the trial, as Rattle's rules name them:
-/// lemmas/ stands for specs/Lemmas/, and proofs/Impls goes with the specs too.
-fn proof_words(files: &BTreeSet<String>) -> String {
+/// lemmas/ stands for specs/Lemmas/, and proofs/Impls goes with the specs too. `at` leads from the
+/// folder the trial runs in to the crate's.
+fn proof_words(files: &BTreeSet<String>, at: &str) -> String {
     let under = |folder: &'static str| files.iter().filter_map(move |f| f.strip_prefix(folder).map(|rest| (f, rest)));
     let mut out = Vec::new();
-    let mut add = |option: &str, name: String, file: &str| out.extend([quoted(option), quoted(&format!("{name}={file}"))]);
+    let mut add = |option: &str, name: String, file: &str| out.extend([quoted(option), quoted(&format!("{name}={at}{file}"))]);
     for (file, rest) in under("lemmas/") {
         add("--spec", format!("Lemmas/{rest}"), file);
     }
@@ -144,8 +145,8 @@ fn proof_files(root: &Path) -> Result<BTreeSet<String>> {
 }
 
 /// The two scripts of a project's part, from the one Bazel wrote for a project with these files.
-fn scripts(written: &str, files: &BTreeSet<String>) -> Result<(String, String)> {
-    let named = proof_words(files);
+fn scripts(written: &str, files: &BTreeSet<String>, at_crate: &str) -> Result<(String, String)> {
+    let named = proof_words(files, at_crate);
     // Where a list of options is empty, the rules leave the spaces around it.
     let mut written = written.to_string();
     while written.contains("'  '") {
@@ -189,19 +190,30 @@ struct Prepared {
 
 /// Has Bazel build what a project's trial reads, and exports it to `out`.
 fn prepare(cancel: &Cancel, s: &Sandbox, st: &Staged, input: &Path, out: &Path) -> Result<Prepared> {
-    let target = format!("{}.tests.dev", st.manifest.name);
-    let tree = format!("workspace/bazel-bin/{target}.runfiles");
-    let (_, built) = build_tree(cancel, s, &st.workspace(input), &[rack_project::root_target(&target)], &tree, out);
-    built?;
+    let (name, own) = (&st.targets[0], own_folder(st));
+    let target = format!("{name}.tests.dev");
+    let tree = format!("{}/{target}.runfiles", st.built(name));
+    let (_, built) = build_tree(cancel, s, &st.bazel_workspace(input), &[st.label(name, &target)], &tree, out);
+    built.map_err(|e| st.with_folders(e))?;
     let modules = out.join("trees").join(&tree);
-    let script = modules.join(MAIN).join(&target);
+    let script = modules.join(&own).join(&target);
     let script = fs::read_to_string(&script).map_err(io_err(format!("cannot read {}", script.display())))?;
     // The project's own files are staged for each check, and Bazel's lists serve no trial.
-    for name in [MAIN, "MANIFEST", "_repo_mapping"] {
+    for name in [own.as_str(), MAIN, "MANIFEST", "_repo_mapping"] {
         rack_project::remove_tree(&modules.join(name)).map_err(io_err("cannot clear what Bazel exported"))?;
     }
-    let links = read_links(out, &tree)?.into_iter().filter(|(at, _)| !at.starts_with(&format!("{MAIN}/"))).collect();
+    let links = read_links(out, &tree)?.into_iter().filter(|(at, _)| ![own.as_str(), MAIN].contains(&top(at))).collect();
     Ok(Prepared { script, modules, links })
+}
+
+/// The folder of the crate checked, among those of the modules that its trial reads.
+fn own_folder(st: &Staged) -> String {
+    if st.workspace.listed { rack_bazel::can_repo(&st.targets[0]) } else { MAIN.into() }
+}
+
+/// What leads to the crate's folder from the one its trial runs in, the root module's.
+fn to_own(st: &Staged) -> String {
+    if st.workspace.listed { format!("../{}/", own_folder(st)) } else { String::new() }
 }
 
 fn top(path: &str) -> &str {
@@ -214,7 +226,7 @@ fn folders(dir: &Path) -> Result<BTreeSet<String>> {
 }
 
 impl<'a> Quick<'a> {
-    /// The check of a frozen project whose rack.lock is `lock`, with the SDK that its archive's
+    /// The check of the one target of a frozen project whose rack.lock is `lock`, with the SDK that its archive's
     /// digest names. `prepared` holds the parts that projects share.
     #[allow(clippy::too_many_arguments)]
     pub fn new(st: &'a Staged, inventory: &'a Inventory, check_sdk: &'a dyn Fn() -> Result<()>, prepared: &Path, sdk_sha256: &str, lock: &[u8], say: &'a dyn Fn(&str)) -> Result<Quick<'a>> {
@@ -222,12 +234,14 @@ impl<'a> Quick<'a> {
         let format = 1;
         let listed: String = inventory.iter().map(|(path, digest)| format!("{digest}  {path}\n")).collect();
         let sdk_key = rack_project::sha256(format!("{format}\n{sdk_sha256}\n{listed}").as_bytes());
-        let kept = st.project.join(rack_project::STATE_DIR).join("check");
+        let kept = st.state.join("check");
+        // Each member of a workspace has its own.
+        let kept = if st.workspace.listed { kept.join(&st.targets[0]) } else { kept };
         Ok(Quick {
             st,
             inventory,
             check_sdk,
-            project: Part { dir: kept.join("project"), key: project_key(&sdk_key, lock, &st.project)? },
+            project: Part { dir: kept.join("project"), key: project_key(&sdk_key, lock, st)? },
             cache: Part { dir: kept.join("cache"), key: rack_project::sha256(format!("{sdk_key}\n{}", rack_project::sha256(lock)).as_bytes()) },
             shared: Part { dir: prepared.join(sdk_sha256), key: sdk_key },
             say,
@@ -270,7 +284,7 @@ impl<'a> Quick<'a> {
         let plan = decide_check(self.facts());
         if plan.project != PartAction::Use {
             (self.check_sdk)()?;
-            (self.say)(&reason(plan.project, &format!("preparing {} for quick checks", self.st.manifest.name)));
+            (self.say)(&reason(plan.project, &format!("preparing {} for quick checks", self.st.targets[0])));
             self.make_project(cancel, s)?;
         }
         if let PartAction::Remake(why_) = plan.cache {
@@ -285,7 +299,9 @@ impl<'a> Quick<'a> {
         let temp = self.shared.workshop()?;
         let result = (|| {
             let seed = rack_project::init(&temp, "seed", "lib", &self.st.sdk)?.path;
-            let st = Staged { project: seed.clone(), manifest: rack_project::read_manifest(&seed)?, releases: vec![], cas_dir: None, overrides: BTreeMap::new(), expect: None, ..self.st.clone() };
+            let workspace = rack_project::Workspace::alone(rack_project::read_manifest(&seed)?, vec![])?;
+            let (state, targets) = (seed.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
+            let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides: BTreeMap::new(), expect: None, ..self.st.clone() };
             let made = prepare(cancel, s, &st, &st.stage()?, &temp.join("out"))?;
             self.shared.put(&made.modules, &made.links)
         })();
@@ -305,11 +321,13 @@ impl<'a> Quick<'a> {
                 {
                     return Err(Error::new(Code::StaleLock, format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&graph), graph_text(expect))));
                 }
-                Ok((prepare(cancel, s, self.st, &input, &temp.join("out"))?, proof_files(&input)?))
+                let sources = temp.join("sources");
+                self.st.copy_sources(self.st.member(&self.st.targets[0]), &sources)?;
+                Ok((prepare(cancel, s, self.st, &input, &temp.join("out"))?, proof_files(&sources)?))
             })();
             let _ = rack_project::remove_tree(&input);
             let (made, files) = made?;
-            let (trial, source) = scripts(&made.script, &files)?;
+            let (trial, source) = scripts(&made.script, &files, &to_own(self.st))?;
             let part = temp.join("part");
             fs::create_dir_all(part.join(MODULES)).map_err(io_err("cannot prepare the project"))?;
             fs::write(part.join(SCRIPT), trial).map_err(io_err("cannot prepare the project"))?;
@@ -369,15 +387,11 @@ impl<'a> Quick<'a> {
         for dir in [&main, &sdk] {
             fs::DirBuilder::new().recursive(true).mode(0o755).create(dir).map_err(io_err("cannot stage the check"))?;
         }
-        for tree in rack_publish::SOURCE_FOLDERS {
-            let root = self.st.project.join(tree);
-            if fs::symlink_metadata(&root).is_ok() {
-                self.st.copy_tree(&root, &main)?;
-            }
-        }
+        let own = input.join(own_folder(self.st));
+        self.st.copy_sources(self.st.member(&self.st.targets[0]), &own)?;
         self.copy_sdk(&sdk)?;
         let read = |name: &str| fs::read_to_string(self.project.files().join(name)).map_err(io_err(format!("cannot read {name}")));
-        let script = read(SCRIPT)?.replacen(PROOF_WORDS, &proof_words(&proof_files(&main)?), 1);
+        let script = read(SCRIPT)?.replacen(PROOF_WORDS, &proof_words(&proof_files(&own)?, &to_own(self.st)), 1);
         for (name, text) in [(SCRIPT, script), (SOURCE_STEP, read(SOURCE_STEP)?)] {
             fs::write(input.join(name), text).map_err(io_err("cannot stage the check"))?;
         }
@@ -449,12 +463,38 @@ fn reason(action: PartAction, doing: &str) -> String {
     }
 }
 
-/// What the project's part is made from, beside the SDK.
-pub(crate) fn project_key(sdk_key: &str, lock: &[u8], dir: &Path) -> Result<String> {
+/// What the project's part is made from, beside the SDK: the lock, the crate's generated files,
+/// and all the sources of the workspace's members below it, whose interfaces and contracts the
+/// part holds.
+fn project_key(sdk_key: &str, lock: &[u8], st: &Staged) -> Result<String> {
     let mut all = format!("{sdk_key}\n{}\n", rack_project::sha256(lock));
-    for name in [MODULE_FILE, BUILD_FILE] {
-        let data = fs::read(dir.join(name)).map_err(io_err(format!("cannot read {name}")))?;
-        all.push_str(&format!("{name} {}\n", rack_project::sha256(&data)));
+    let mut add = |path: &Path, shown: &str| -> Result<()> {
+        let data = fs::read(path).map_err(io_err(format!("cannot read {shown}")))?;
+        all.push_str(&format!("{shown} {}\n", rack_project::sha256(&data)));
+        Ok(())
+    };
+    fn walk(path: &Path, shown: &str, add: &mut dyn FnMut(&Path, &str) -> Result<()>) -> Result<()> {
+        if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+            return add(path, shown);
+        }
+        let mut entries: Vec<_> = fs::read_dir(path).and_then(|d| d.collect::<std::io::Result<_>>()).map_err(io_err(format!("cannot read {shown}")))?;
+        entries.sort_by_key(|e: &fs::DirEntry| e.file_name());
+        entries.iter().try_for_each(|e| walk(&e.path(), &format!("{shown}/{}", e.file_name().to_string_lossy()), add))
+    }
+    for m in st.workspace.closure(&st.targets) {
+        for name in [MODULE_FILE, BUILD_FILE] {
+            let file = member_path(&m.folder, name);
+            add(&st.top.join(&file), &file)?;
+        }
+        if m.manifest.name == st.targets[0] {
+            continue;
+        }
+        for tree in rack_project::SOURCE_FOLDERS {
+            let tree = member_path(&m.folder, tree);
+            if st.top.join(&tree).exists() {
+                walk(&st.top.join(&tree), &tree, &mut add)?;
+            }
+        }
     }
     Ok(rack_project::sha256(all.as_bytes()))
 }
@@ -502,10 +542,11 @@ mod tests {
     fn proof_files_are_named_as_the_rules_name_them() {
         let all = files(&["lemmas/A.antt", "specs/Lib.antt", "specs/deep/B.antt", "proofs/Impls.antt", "proofs/Impls/C.antt", "proofs/Lib.antt"]);
         assert_eq!(
-            proof_words(&all),
+            proof_words(&all, ""),
             "'--spec' 'Lemmas/A.antt=lemmas/A.antt' '--spec' 'Lib.antt=specs/Lib.antt' '--spec' 'deep/B.antt=specs/deep/B.antt' '--spec' '../proofs/Impls.antt=proofs/Impls.antt' '--spec' '../proofs/Impls/C.antt=proofs/Impls/C.antt' '--antt' 'Impls.antt=proofs/Impls.antt' '--antt' 'Impls/C.antt=proofs/Impls/C.antt' '--antt' 'Lib.antt=proofs/Lib.antt'"
         );
-        assert_eq!(proof_words(&files(&[])), "");
+        assert_eq!(proof_words(&files(&[]), ""), "");
+        assert_eq!(proof_words(&files(&["specs/Lib.antt"]), "../can.wire+/"), "'--spec' 'Lib.antt=../can.wire+/specs/Lib.antt'");
         assert_eq!(quoted("a'b"), r"'a'\''b'");
     }
 
@@ -529,25 +570,25 @@ mod tests {
     #[test]
     fn a_script_takes_other_proof_files_and_the_source_step_its_options() {
         let have = files(&["specs/Lib.antt"]);
-        let written = WRITTEN.replace("NAMES", &proof_words(&have));
-        let (trial, source) = scripts(&written, &have).unwrap();
-        assert_eq!(trial.replacen(PROOF_WORDS, &proof_words(&have), 1), written);
+        let written = WRITTEN.replace("NAMES", &proof_words(&have, ""));
+        let (trial, source) = scripts(&written, &have, "").unwrap();
+        assert_eq!(trial.replacen(PROOF_WORDS, &proof_words(&have, ""), 1), written);
         assert_eq!(source, "exec './../rattle+/rattle' mir --output /scratch/tmp/source.mir '--crate-name' 'demo' '--tests' '--interface' 'std.rti' 'src/lib.rt'\n");
         // The rules leave two spaces where a list of options between the two is empty.
         let both = files(&["proofs/Lib.antt", "specs/Lib.antt"]);
-        let spaced = WRITTEN.replace("NAMES", &proof_words(&both).replace(" '--antt'", "  '--antt'"));
-        assert_eq!(scripts(&spaced, &both).unwrap().0, trial);
+        let spaced = WRITTEN.replace("NAMES", &proof_words(&both, "").replace(" '--antt'", "  '--antt'"));
+        assert_eq!(scripts(&spaced, &both, "").unwrap().0, trial);
         // A project with no proof file yet.
         let bare = WRITTEN.replace("NAMES ", "");
-        let (trial, _) = scripts(&bare, &files(&[])).unwrap();
-        assert_eq!(trial.replacen(PROOF_WORDS, &proof_words(&have), 1), written);
+        let (trial, _) = scripts(&bare, &files(&[]), "").unwrap();
+        assert_eq!(trial.replacen(PROOF_WORDS, &proof_words(&have, ""), 1), written);
     }
 
     #[test]
     fn a_script_rack_does_not_know_is_refused() {
         let have = files(&["specs/Lib.antt"]);
-        for written in [WRITTEN.replace("NAMES", "'--spec' 'Other=specs/Lib.antt'"), "echo\n".into(), WRITTEN.replace("'--trial' ", "").replace("NAMES", &proof_words(&have))] {
-            assert_eq!(scripts(&written, &have).unwrap_err().code, Code::Internal, "{written}");
+        for written in [WRITTEN.replace("NAMES", "'--spec' 'Other=specs/Lib.antt'"), "echo\n".into(), WRITTEN.replace("'--trial' ", "").replace("NAMES", &proof_words(&have, ""))] {
+            assert_eq!(scripts(&written, &have, "").unwrap_err().code, Code::Internal, "{written}");
         }
     }
 }

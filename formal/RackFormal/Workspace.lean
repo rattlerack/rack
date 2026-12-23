@@ -175,8 +175,8 @@ def decide (ms : List Member) : Verdict :=
             | none => order ms
 
 /-- The requests for members that a publication waits for: those whose
-version the registry has not published. `published` are the releases that a
-new lock could use. -/
+version the registry has not published. `published` are the releases it has;
+whether a new lock may use one, the resolution says. -/
 def unpublished (ms : List Member) (published : List Request) (m : Member) : List Request :=
   m.dependencies.filter (fun r => (names ms).contains r.name && !published.contains r)
 

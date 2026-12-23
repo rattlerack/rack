@@ -17,7 +17,7 @@ pub enum J {
 
 impl J {
     /// An object with these members, in this order.
-    pub fn obj<const N: usize>(members: [(&str, J); N]) -> J {
+    pub fn obj<'k>(members: impl IntoIterator<Item = (&'k str, J)>) -> J {
         J::Obj(members.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 

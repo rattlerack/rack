@@ -3,20 +3,22 @@
 use rack_failure::{Code, Error, Result};
 use rack_publish::{Compared, Difference};
 use rack_sdk::{Installed, Manager};
-use rack_workflow::{CanList, CanRef, Env, LockOptions};
+use rack_workflow::{Pick, CanList, CanRef, Env, LockOptions};
 
 use crate::json::J;
 use crate::{CACHE_USAGE, Context, INIT_USAGE, Invocation, CAN_USAGE, PROJECT_USAGE, split_command};
 
 /// The commands that work on the project in the current folder: the arguments each takes,
 /// whether --offline is allowed, and its flags.
+/// How many arguments a project command takes, whether it may be offline, and its flags.
 fn project_spec(name: &str) -> Option<(usize, bool, &'static [&'static str])> {
     Some(match name {
         "add" | "remove" | "update" => (1, false, &[]),
         "lock" => (0, false, &["--regenerate"]),
         "deps" => (0, true, &[]),
         "fetch" => (0, false, &[]),
-        "build" | "test" | "verify" | "run" | "check" => (0, true, &[]),
+        "build" | "test" | "verify" | "check" => (0, true, &["--all"]),
+        "run" => (0, true, &[]),
         _ => return None,
     })
 }
@@ -60,6 +62,19 @@ fn refs_json(ps: &[CanRef]) -> J {
     J::Arr(ps.iter().map(|p| J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256))])).collect())
 }
 
+/// A command's result: a project's own fields with the rest; or, in a workspace, a list of its
+/// members, each by its name with its fields, whether one or many.
+fn results<'a>(workspace: bool, each: impl Iterator<Item = (&'a String, Vec<(&'static str, J)>)>, rest: Vec<(&'static str, J)>) -> J {
+    let mut out = Vec::new();
+    if workspace {
+        out.push(("members", J::Arr(each.map(|(name, fields)| J::obj([("name", J::str(name))].into_iter().chain(fields))).collect())));
+    } else {
+        out.extend(each.flat_map(|(_, fields)| fields));
+    }
+    out.extend(rest);
+    J::obj(out)
+}
+
 /// Verifies an installed SDK for a new project: the one --sdk names, or the default.
 fn select_sdk(m: &Manager, given: Option<&String>) -> Result<Installed> {
     let id = match given.filter(|g| !g.is_empty()) {
@@ -94,35 +109,62 @@ pub(crate) fn init_command(ctx: &Context, inv: &Invocation) -> i32 {
         Ok(m) => m,
         Err(e) => return ctx.fail(inv.json, &e, ""),
     };
-    let installed = match select_sdk(&m, cl.values.get("--sdk")) {
-        Ok(i) => i,
-        Err(e) => return ctx.fail(inv.json, &e, INIT_USAGE),
-    };
     let name = &cl.args[0];
-    let result = installed.names().and_then(|names| match names.clash(name, true) {
-        Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", name)),
-        None => ctx.cwd().and_then(|cwd| rack_project::init(&cwd, name, &kind, &installed.manifest)),
+    let made = ctx.cwd().and_then(|cwd| {
+        // Below a workspace, the project becomes its member, and has its SDK.
+        let top = rack_project::workspace_above(&cwd)?;
+        let has_members = |top: &std::path::Path| rack_project::Place { top: top.into(), listed: true, here: None }.read();
+        let workspace = match &top {
+            Some(top) if !rack_project::lists_none(top)? => Some(has_members(top)?),
+            _ => None,
+        };
+        let mut sdk = cl.values.get("--sdk").cloned();
+        if let Some(w) = &workspace {
+            if let Some(m) = w.by_name(name) {
+                return Err(Error::new(Code::InvalidArgument, format!("the workspace has a member named {name}, in {}", m.folder)).with("name", name));
+            }
+            if sdk.as_ref().is_some_and(|id| id != w.sdk()) {
+                return Err(Error::new(Code::InvalidArgument, format!("--sdk is {}, and the workspace's members select SDK {}: they share one", sdk.unwrap_or_default(), w.sdk())));
+            }
+            sdk = Some(w.sdk().to_string());
+        }
+        let installed = select_sdk(&m, sdk.as_ref())?;
+        let made = installed.names().and_then(|names| match names.clash(name, true) {
+            Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", name)),
+            None => rack_project::init(&cwd, name, &kind, &installed.manifest),
+        });
+        installed.release()?;
+        let made = made?;
+        if let Some(top) = &top {
+            rack_project::add_member(top, &made.path, m.lock_wait)?;
+        }
+        Ok((made, top))
     });
-    let released = installed.release();
-    let res = match (result, released) {
-        (Ok(res), Ok(())) => res,
-        (Err(e), _) => return ctx.fail(inv.json, &e, INIT_USAGE),
-        (_, Err(e)) => return ctx.fail(inv.json, &e, ""),
+    let (res, top) = match made {
+        Ok(made) => made,
+        Err(e) => return ctx.fail(inv.json, &e, INIT_USAGE),
     };
     let path = res.path.to_string_lossy().into_owned();
     ctx.succeed(
         inv.json,
         J::obj([("path", J::str(&path)), ("name", J::str(&res.name)), ("sdk", J::str(&res.sdk))]),
-        &format!("made {kind} project {} at {path} for SDK {}\n", res.name, res.sdk),
+        &format!("made {kind} project {} at {path} for SDK {}{}\n", res.name, res.sdk, if top.is_some() { ", a member of the workspace" } else { "" }),
     )
 }
 
 pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
     let name = inv.words[0].as_str();
     let (nargs, offline_ok, flags) = project_spec(name).expect("a project command");
-    let cl = match split_command(&inv.words[1..], &[], flags) {
+    let valued: &[&str] = if name == "run" || flags.contains(&"--all") { &["--member"] } else { &[] };
+    let cl = match split_command(&inv.words[1..], valued, flags) {
         Ok(cl) => cl,
         Err(e) => return ctx.fail(inv.json, &e, PROJECT_USAGE),
+    };
+    let pick = match (cl.values.get("--member"), cl.set.contains("--all")) {
+        (Some(_), true) => return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "--member and --all exclude each other"), PROJECT_USAGE),
+        (Some(member), false) => Pick::Member(member.clone()),
+        (None, true) => Pick::All,
+        (None, false) => Pick::Here,
     };
     // rack check takes a function's name, or none.
     let nargs = if name == "check" { cl.args.len().min(1) } else { nargs };
@@ -169,6 +211,12 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
         }
         "deps" => rack_workflow::deps(&e, &dir).map(|r| {
             let mut text = format!("SDK {}\n", r.sdk);
+            for m in &r.members {
+                text.push_str(&format!("member     {}@{}  {}\n", m.name, m.version, m.folder));
+                for (d, v) in &m.dependencies {
+                    text.push_str(&format!("             requires {d}@{v}\n"));
+                }
+            }
             if r.cans.is_empty() {
                 text.push_str("no can\n");
             }
@@ -192,40 +240,51 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
                     })
                     .collect(),
             );
-            (J::obj([("sdk", J::str(&r.sdk)), ("cans", cans)]), text)
+            let members = J::Arr(r.members.iter().map(|m| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies))])).collect());
+            let mut j = vec![("sdk", J::str(&r.sdk)), ("cans", cans)];
+            if !r.members.is_empty() {
+                j.push(("members", members));
+            }
+            (J::obj(j), text)
         }),
         "fetch" => rack_workflow::fetch(&e, &dir).map(|r| {
             let text = format!("prepared SDK {} and {} can(s) for offline use\n", r.sdk, r.cans.len());
             (J::obj([("sdk", J::str(&r.sdk)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]), text)
         }),
-        "build" => rack_workflow::build(&e, &dir, inv.offline).map(|r| {
-            let path = r.artifact_path.to_string_lossy().into_owned();
-            let text = format!("built {} with every proof checked: {path}\n", r.target);
-            (J::obj([("target", J::str(&r.target)), ("artifactPath", J::str(&path)), ("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]), text)
+        "build" => rack_workflow::build(&e, &dir, &pick, inv.offline).map(|r| {
+            let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
+            let text = r.built.iter().map(|b| format!("built {} with every proof checked: {}\n", b.target, path(b))).collect();
+            let of = |b: &rack_workflow::Built| vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
+            (results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]), text)
         }),
-        "check" => rack_workflow::check(&e, &dir, inv.offline, cl.args.first().map(String::as_str)).map(|r| {
-            let what = match &r.only {
-                Some(name) => format!("the functions of {} whose names start with {name}", r.target),
-                None => format!("{} and its tests", r.target),
+        "check" => rack_workflow::check(&e, &dir, &pick, inv.offline, cl.args.first().map(String::as_str)).map(|r| {
+            let targets = r.checked.iter().map(|(_, target)| target.as_str()).collect::<Vec<_>>().join(", ");
+            let what = match (&r.only, r.checked.len()) {
+                (Some(name), _) => format!("the functions of {targets} whose names start with {name}"),
+                (None, 1) => format!("{targets} and its tests"),
+                (None, _) => format!("{targets} and their tests"),
             };
             let text = format!("no open goals in {what}. This is a quick check, not a build: `rack build` checks every proof\n");
-            (J::obj([("target", J::str(&r.target)), ("only", J::opt(&r.only)), ("sdk", J::str(&r.sdk)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))]), text)
+            let rest = vec![("only", J::opt(&r.only)), ("sdk", J::str(&r.sdk)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))];
+            (results(r.workspace, r.checked.iter().map(|(name, target)| (name, vec![("target", J::str(target))])), rest), text)
         }),
-        "test" => rack_workflow::test(&e, &dir, inv.offline)
-            .map(|r| {
-                let text = match r.tests.len() {
-                    1 => format!("{} passed, with every proof checked: 1 test\n", r.target),
-                    n => format!("{} passed, with every proof checked: {n} tests\n", r.target),
-                };
-                (J::obj([("target", J::str(&r.target)), ("passed", J::Bool(r.passed)), ("tests", J::strs(&r.tests))]), text)
-            }),
-        "verify" => rack_workflow::verify(&e, &dir, inv.offline).map(|r| {
+        "test" => rack_workflow::test(&e, &dir, &pick, inv.offline).map(|r| {
+            let text = r.tested.iter().map(|t| {
+                let n = t.tests.len();
+                format!("{} passed, with every proof checked: {n} test{}\n", t.target, if n == 1 { "" } else { "s" })
+            });
+            let of = |t: &rack_workflow::Tested| vec![("target", J::str(&t.target)), ("tests", J::strs(&t.tests))];
+            (results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed))]), text.collect())
+        }),
+        "verify" => rack_workflow::verify(&e, &dir, &pick, inv.offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();
-            let text = format!("every proof checked from scratch with SDK {}; trust report: {path}\n", r.sdk);
-            (J::obj([("sdk", J::str(&r.sdk)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))]), text)
+            let whose = if r.workspace { format!(" of {}", r.verified.join(", ")) } else { String::new() };
+            let text = format!("every proof{whose} checked from scratch with SDK {}; trust report: {path}\n", r.sdk);
+            let rest = vec![("sdk", J::str(&r.sdk)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))];
+            (results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest), text)
         }),
         _ => {
-            return match rack_workflow::run(&e, &dir, inv.offline, &inv.passthrough, ctx.stdout.clone(), ctx.stderr.clone()) {
+            return match rack_workflow::run(&e, &dir, &pick, inv.offline, &inv.passthrough, ctx.stdout.clone(), ctx.stderr.clone()) {
                 Err(err) => ctx.fail(false, &err, PROJECT_USAGE),
                 Ok(status) => {
                     if status != 0 {

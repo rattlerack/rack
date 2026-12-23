@@ -6,9 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::Project;
+use rack_project::{Project, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{Lock, Manifest, format_time};
+use rack_schema::{Lock, format_time};
 use rack_sdk::Installed;
 use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Use, locked_state};
@@ -16,13 +16,16 @@ use rack_trust::{Catalog, Use, locked_state};
 use crate::archive::{generation_sdk, temp_dir};
 use crate::consumer::{Env, CanRef, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
 use crate::quick::{Quick, Trial};
+use crate::pick::{Open, Pick};
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
 /// lock (F09, F10).
 pub(crate) struct Prepared {
     pub p: Project,
-    pub m: Manifest,
+    pub w: Workspace,
+    /// The members the operation is for, by name.
+    pub picked: Vec<String>,
     pub l: Lock,
     pub lock_bytes: Vec<u8>,
     pub inst: Option<Installed>,
@@ -53,33 +56,27 @@ impl Prepared {
 /// verifies and holds the locked records; the installed SDK is the locked archive with the locked
 /// Bazel and upstream inputs; and every locked archive is cached, fetched online, and checked
 /// against its record. Nothing is re-locked.
-pub(crate) fn prepare(e: &Env, dir: &Path, offline: bool) -> Result<Prepared> {
-    prepare_with(e, dir, offline, |id| e.manager.use_sdk(id))
+pub(crate) fn prepare(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
+    prepare_with(e, dir, offline, |o| o.picked(pick), |id| e.manager.use_sdk(id))
 }
 
-/// [`prepare`], with the installed SDK as `sdk` takes it.
-fn prepare_with(e: &Env, dir: &Path, offline: bool, sdk: impl FnOnce(&str) -> Result<Installed>) -> Result<Prepared> {
-    let p = Project::open(dir, e.lock_wait)?;
-    let m = match rack_project::read_manifest(&p.dir) {
-        Ok(m) => m,
+/// [`prepare`], with the members that `pick` names and the installed SDK as `sdk` takes it.
+fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> Result<Vec<String>>, sdk: impl FnOnce(&str) -> Result<Installed>) -> Result<Prepared> {
+    let o = Open::at(dir, e.lock_wait)?;
+    let checked = (|| {
+        let picked = pick(&o)?;
+        let lock = rack_project::read_lock(&o.p.dir)?;
+        o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_sdk(o.w.sdk()))?;
+        Ok((picked, lock.expect("a fresh project has a lock")))
+    })();
+    let (picked, (l, lock_bytes)) = match checked {
+        Ok(checked) => checked,
         Err(err) => {
-            p.close()?;
+            o.p.close()?;
             return Err(err);
         }
     };
-    let lock = match rack_project::read_lock(&p.dir) {
-        Ok(l) => l,
-        Err(err) => {
-            p.close()?;
-            return Err(err);
-        }
-    };
-    if let Err(err) = p.check_fresh(&m, lock.as_ref().map(|(l, _)| l), &generation_sdk(&m.sdk)) {
-        p.close()?;
-        return Err(err);
-    }
-    let (l, lock_bytes) = lock.expect("a fresh project has a lock");
-    let mut pr = Prepared { p, m, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None };
+    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None };
     match prepare_in(e, &mut pr, offline, sdk) {
         Ok(()) => Ok(pr),
         Err(err) => {
@@ -125,11 +122,12 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) 
     if rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest)? != l.upstream_inputs_sha256 {
         return Err(Error::new(Code::Integrity, format!("SDK {}'s upstream inputs are not the ones rack.lock pins", l.sdk_id)));
     }
-    let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.sdk_id, &pr.m.dependencies, Mode::ForFrozenLock)?;
+    let roots = e.staged(&pr.p, &pr.w, pr.picked.clone(), inst, vec![], BTreeMap::new()).roots();
+    let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.sdk_id, &roots, Mode::ForFrozenLock)?;
     for can in &l.cans {
         let key = rack_registry::key(&can.name, &can.version);
         let Some(r) = d.releases.get(&key) else {
-            return Err(Error::new(Code::StaleLock, format!("rack.lock pins {key}, which rack.toml's graph does not reach: run `rack lock`")));
+            return Err(Error::new(Code::StaleLock, format!("rack.lock pins {key}, which the graph does not reach: run `rack lock`")));
         };
         if r.dependencies != can.dependencies {
             return Err(Error::new(Code::Integrity, format!("rack.lock gives {key} dependencies its signed record does not")));
@@ -147,7 +145,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) 
 }
 
 pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
-    let mut st = e.staged(&pr.p, &pr.m, pr.inst(), pr.releases.clone(), BTreeMap::new());
+    let mut st = e.staged(&pr.p, &pr.w, pr.picked.clone(), pr.inst(), pr.releases.clone(), BTreeMap::new());
     st.cas_dir = pr.held.as_ref().map(|h| h.dir.clone());
     st.expect = Some(pr.l.cans.clone());
     st
@@ -161,27 +159,47 @@ pub struct FetchResult {
     pub prepared: bool,
 }
 
+/// What was built of one project: its program, or its library's interface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Built {
+    pub name: String,
+    pub target: String,
+    pub artifact_path: PathBuf,
+}
+
 /// rack build's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildResult {
-    pub target: String,
-    pub artifact_path: PathBuf,
+    /// Whether this is a workspace's, whose members are given as a list, one or many.
+    pub workspace: bool,
+    pub built: Vec<Built>,
     pub sdk: String,
     pub proofs_checked: bool,
+}
+
+/// One project's tests that ran and passed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tested {
+    pub name: String,
+    pub target: String,
+    /// By name, in the order they ran.
+    pub tests: Vec<String>,
 }
 
 /// rack test's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestResult {
-    pub target: String,
+    pub workspace: bool,
+    pub tested: Vec<Tested>,
     pub passed: bool,
-    /// The tests that ran, by name, in their order.
-    pub tests: Vec<String>,
 }
 
 /// rack verify's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifyResult {
+    pub workspace: bool,
+    /// The members verified, by name.
+    pub verified: Vec<String>,
     pub sdk: String,
     pub lock_sha256: String,
     pub proofs_checked: bool,
@@ -189,8 +207,8 @@ pub struct VerifyResult {
 }
 
 /// Runs `f` on a prepared project and closes it, whatever `f` gives.
-fn with_prepared<T>(e: &Env, dir: &Path, offline: bool, f: impl FnOnce(&Prepared) -> Result<T>) -> Result<T> {
-    let pr = prepare(e, dir, offline)?;
+fn with_prepared<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, f: impl FnOnce(&Prepared) -> Result<T>) -> Result<T> {
+    let pr = prepare(e, dir, pick, offline)?;
     let result = f(&pr);
     pr.close()?;
     result
@@ -198,9 +216,10 @@ fn with_prepared<T>(e: &Env, dir: &Path, offline: bool, f: impl FnOnce(&Prepared
 
 /// Prepares the frozen inputs (rack fetch): it checks the lock, the SDK and the catalog, caches
 /// and checks every locked archive, and writes the project's .rack/registry and .rack/sdk link
-/// for Bazel run by hand. A later offline build needs nothing more.
+/// for Bazel run by hand; for a workspace also .rack/bazel, the root module to run it in. A later
+/// offline build needs nothing more.
 pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
-    with_prepared(e, dir, false, |pr| {
+    with_prepared(e, dir, &Pick::Here, false, |pr| {
         let reg = pr.p.state("registry");
         if reg.exists() {
             rack_project::remove_tree(&reg).map_err(|err| Error::wrap(Code::Io, err, format!("cannot replace {}", reg.display())))?;
@@ -215,6 +234,14 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         }
         let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&pr.inst().dir, &link).map_err(|err| Error::wrap(Code::Io, err, format!("cannot link {}", link.display())))?;
+        if pr.w.listed {
+            let root = pr.p.state("bazel");
+            let module = rack_project::generate_root_module(&pr.w, &pr.inst().manifest, "../sdk", &|m| member_path(&m.folder, "").trim_end_matches('/').split('/').filter(|n| !n.is_empty()).fold("../..".to_string(), |at, n| at + "/" + n));
+            fs::create_dir_all(&root).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", root.display())))?;
+            for (name, data) in [(rack_project::MODULE_FILE, &module[..]), (rack_project::BUILD_FILE, b"")] {
+                rack_project::write_file_atomic(&root.join(name), data, 0o644)?;
+            }
+        }
         Ok(FetchResult { sdk: pr.l.sdk_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
 }
@@ -255,9 +282,14 @@ impl Reports {
     /// Writes the reports, and returns the log to read first: the tests', when they ran.
     fn write(&self, p: &Project, r: Option<&StagedRun>) -> Result<Option<PathBuf>> {
         let reports = p.dir.join(rack_project::REPORTS_DIR);
-        for name in [Some(self.events), Some(self.build), self.tests].into_iter().flatten() {
-            match fs::remove_file(reports.join(name)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", reports.join(name).display()))),
+        let mut old: Vec<PathBuf> = [Some(self.events), Some(self.build), self.tests].into_iter().flatten().map(|name| reports.join(name)).collect();
+        if let (Some(name), Ok(entries)) = (self.tests, fs::read_dir(&reports)) {
+            let stem = format!("{}-", name.trim_end_matches(".log"));
+            old.extend(entries.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&stem) && *e.path() != *reports.join("test-build.log")).filter(|e| e.path().extension().is_some_and(|x| x == "log")).map(|e| e.path()));
+        }
+        for path in old {
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", path.display()))),
                 _ => {}
             }
         }
@@ -271,70 +303,96 @@ impl Reports {
         }
         let mut log = reports.join(self.build);
         rack_project::write_file_atomic(&log, outcome.diagnostics.as_bytes(), 0o644)?;
-        // A project has one test target.
-        if let (Some(name), Some(tests)) = (self.tests, outcome.test_logs.values().next()) {
-            log = reports.join(name);
+        let Some(name) = self.tests else { return Ok(Some(log)) };
+        // A project alone has one test target; each member of a workspace has its own log.
+        for (target, tests) in &outcome.test_logs {
+            let to = match target.strip_prefix('@').and_then(|t| t.split_once("//")) {
+                Some((member, _)) => reports.join(format!("{}-{member}.log", name.trim_end_matches(".log"))),
+                None => reports.join(name),
+            };
+            // The one to read first is that of tests that failed.
+            if log.ends_with(self.build) || outcome.tests.get(target).is_some_and(|s| s != "PASSED") {
+                log = to.clone();
+            }
             // Bazel leaves its log executable.
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(tests, fs::Permissions::from_mode(0o644)).and_then(|()| fs::rename(tests, &log)).map_err(|e| failed(e, name))?;
+            fs::set_permissions(tests, fs::Permissions::from_mode(0o644)).and_then(|()| fs::rename(tests, &to)).map_err(|e| failed(e, name))?;
         }
         Ok(Some(log))
     }
 }
 
-/// Builds the project frozen from its lock (rack build), every proof checked, and exports the
-/// program to .rack/out/NAME, mode 0755, or the library's compiled crate to .rack/out/NAME.EXT.
-pub fn build(e: &Env, dir: &Path, offline: bool) -> Result<BuildResult> {
-    with_prepared(e, dir, offline, |pr| build_prepared(e, pr))
+/// The members an operation is for, as a line of progress names them.
+fn shown(st: &Staged, target: fn(&str) -> String) -> String {
+    st.targets.iter().map(|n| st.label(n, &target(n))).collect::<Vec<_>>().join(", ")
+}
+
+/// Builds the project, or the members picked, frozen from the lock (rack build), every proof
+/// checked, and exports each program to .rack/out/NAME, mode 0755, and each library's compiled
+/// crate to .rack/out/NAME.EXT.
+pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildResult> {
+    with_prepared(e, dir, pick, offline, |pr| build_prepared(e, pr))
 }
 
 fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let s = (e.sandbox)()?;
     let (out, parent) = export_dir(&pr.p)?;
+    let st = frozen_staged(e, pr);
     let result = (|| {
-        e.say(&format!("building //:{} with every proof checked", pr.m.name));
-        let (run, err) = build_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
+        e.say(&format!("building {} with every proof checked", shown(&st, str::to_string)));
+        let (run, err) = build_staged(e.cancel, &s, &st, &out);
         BUILD_REPORTS.keep(&pr.p, run.as_ref(), err)?;
         let run = run.expect("a finished build has its run");
         let dest = pr.p.state("out");
         fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
-        let mut artifact: Option<PathBuf> = None;
-        for a in &run.artifacts {
+        let mut built: Vec<Built> = Vec::new();
+        for (name, a) in &run.artifacts {
             let base = a.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let data = fs::read(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
-            let mode = if pr.m.kind == "bin" { 0o755 } else { 0o644 };
+            let mode = if st.member(name).manifest.kind == "bin" { 0o755 } else { 0o644 };
             let target = dest.join(&base);
             rack_project::write_file_atomic(&target, &data, mode)?;
-            if artifact.is_none() || base.ends_with(".rti") {
-                artifact = Some(target);
+            match built.last_mut().filter(|b| b.name == *name) {
+                None => built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target }),
+                Some(b) if base.ends_with(".rti") => b.artifact_path = target,
+                Some(_) => {}
             }
         }
-        Ok(BuildResult { target: rack_project::root_target(&pr.m.name), artifact_path: artifact.unwrap_or_default(), sdk: pr.l.sdk_id.clone(), proofs_checked: true })
+        Ok(BuildResult { workspace: pr.w.listed, built, sdk: pr.l.sdk_id.clone(), proofs_checked: true })
     })();
     let _ = rack_project::remove_tree(&parent);
     result
 }
 
-/// Runs the project's tests frozen from its lock (rack test), every proof checked.
-pub fn test(e: &Env, dir: &Path, offline: bool) -> Result<TestResult> {
-    with_prepared(e, dir, offline, |pr| {
+/// Runs the tests of the project, or of the members picked, frozen from the lock (rack test),
+/// every proof checked.
+pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResult> {
+    with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
-        e.say(&format!("testing //:{} with every proof checked", rack_project::test_target(&pr.m.name)));
-        let (run, err) = test_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
+        let st = frozen_staged(e, pr);
+        e.say(&format!("testing {} with every proof checked", shown(&st, rack_project::test_target)));
+        let (run, err) = test_staged(e.cancel, &s, &st, &out);
         // Before the logs become the project's.
-        let tests = run.as_ref().and_then(|r| r.outcome.as_ref()).map_or(Ok(vec![]), |o| o.passed_tests());
+        let passed = run.as_ref().and_then(|r| r.outcome.as_ref()).map_or(Ok(BTreeMap::new()), |o| o.passed_tests());
         let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
-        Ok(TestResult { target: rack_project::root_target(&rack_project::test_target(&pr.m.name)), passed: true, tests: tests? })
+        let mut passed = passed?;
+        let tested = pr.picked.iter().map(|name| {
+            let target = st.label(name, &rack_project::test_target(name));
+            Tested { name: name.clone(), tests: passed.remove(&target).unwrap_or_default(), target }
+        });
+        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true })
     })
 }
 
 /// rack check's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckResult {
-    pub target: String,
+    pub workspace: bool,
+    /// Each project checked, by name, with its target.
+    pub checked: Vec<(String, String)>,
     /// The name that the functions checked start with, or all of them.
     pub only: Option<String>,
     pub sdk: String,
@@ -345,8 +403,10 @@ pub struct CheckResult {
 /// what they use. It is no build: it links no proof, takes the contracts of the project's cans as
 /// they are, runs no test and gives no verdict. It uses the frozen inputs as a build does, but
 /// checks only those files of the SDK that it reads.
-pub fn check(e: &Env, dir: &Path, offline: bool, only: Option<&str>) -> Result<CheckResult> {
-    let pr = prepare_with(e, dir, offline, |id| e.manager.hold_sdk(id))?;
+/// Members are checked one after another, dependencies first, and the first that fails ends it.
+pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<CheckResult> {
+    let picked = |o: &Open| if only.is_some() { o.picked_one(pick, "a check of some functions").map(|n| vec![n]) } else { o.picked(pick) };
+    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.hold_sdk(id))?;
     let result = check_prepared(e, &pr, only);
     pr.close()?;
     result
@@ -356,7 +416,6 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
     let s = (e.sandbox)()?;
     let inst = pr.inst();
     let inventory = inst.inventory()?;
-    let st = frozen_staged(e, pr);
     // Whole before Bazel reads it, and once for a check.
     let whole = std::cell::OnceCell::new();
     let check_sdk = || {
@@ -366,12 +425,24 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
         }
         Ok(())
     };
+    let mut checked = Vec::new();
+    for name in &pr.picked {
+        let st = Staged { targets: vec![name.clone()], ..frozen_staged(e, pr) };
+        check_one(e, pr, &s, &st, &inventory, &check_sdk, only)?;
+        checked.push((name.clone(), st.label(name, name)));
+    }
+    Ok(CheckResult { workspace: pr.w.listed, checked, only: only.map(str::to_string), sdk: pr.l.sdk_id.clone() })
+}
+
+/// Checks the one target of `st`.
+fn check_one(e: &Env, pr: &Prepared, s: &rack_bazel::Sandbox, st: &Staged, inventory: &rack_sdk::Inventory, check_sdk: &dyn Fn() -> Result<()>, only: Option<&str>) -> Result<()> {
+    let name = &st.targets[0];
     let say = |line: &str| e.say(line);
-    let q = Quick::new(&st, &inventory, &check_sdk, &e.manager.dirs.prepared(), &inst.record.archive_sha256, &pr.lock_bytes, &say)?;
-    let _held = q.prepare(e.cancel, &s, &e.manager.dirs.prepared(), e.lock_wait)?;
+    let q = Quick::new(st, inventory, check_sdk, &e.manager.dirs.prepared(), &pr.inst().record.archive_sha256, &pr.lock_bytes, &say)?;
+    let _held = q.prepare(e.cancel, s, &e.manager.dirs.prepared(), e.lock_wait)?;
     e.say(&match only {
-        Some(name) => format!("checking the functions of {} whose names start with {name}, quickly", pr.m.name),
-        None => format!("checking {} and its tests, quickly", pr.m.name),
+        Some(only) => format!("checking the functions of {name} whose names start with {only}, quickly"),
+        None => format!("checking {name} and its tests, quickly"),
     });
     let reports = pr.p.dir.join(rack_project::REPORTS_DIR);
     let log = reports.join("check.log");
@@ -380,16 +451,16 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
         _ => {}
     }
     let failed = |code: Code, what: &str, report: String| {
-        let err = rack_bazel::compiler_error(Error::new(code, what), &report);
+        let err = st.with_folders(rack_bazel::compiler_error(Error::new(code, what), &report));
         let kept = fs::create_dir_all(&reports).and_then(|()| fs::write(&log, &report));
         Err(match kept {
             Ok(()) => err.with("log", log.to_string_lossy()),
             Err(why) => err.with("logNotKept", why.to_string()),
         })
     };
-    match q.trial(e.cancel, &s, only)? {
-        Trial::Passed => Ok(CheckResult { target: rack_project::root_target(&pr.m.name), only: only.map(str::to_string), sdk: pr.l.sdk_id.clone() }),
-        Trial::DoesNotCompile(report) => failed(Code::BuildFailed, &format!("{} does not compile", pr.m.name), report),
+    match q.trial(e.cancel, s, only)? {
+        Trial::Passed => Ok(()),
+        Trial::DoesNotCompile(report) => failed(Code::BuildFailed, &format!("{name} does not compile"), report),
         Trial::DoesNotProve(report) => failed(Code::ProofFailed, "a proof does not check", report),
     }
 }
@@ -397,11 +468,11 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
 /// Checks every proof of the graph, the root and its tests again from scratch (rack verify): a
 /// fresh, private Bazel output base, no proof cache but the SDK's own recorded results for its
 /// standard library and logic, which its proof report states. It writes the trust report.
-pub fn verify(e: &Env, dir: &Path, offline: bool) -> Result<VerifyResult> {
-    with_prepared(e, dir, offline, |pr| {
+pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyResult> {
+    with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
-        e.say(&format!("checking every proof of {}'s graph from scratch", pr.m.name));
+        e.say(&format!("checking every proof of the graph of {} from scratch", pr.picked.join(", ")));
         let (run, err) = check_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
         let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
@@ -414,20 +485,23 @@ pub fn verify(e: &Env, dir: &Path, offline: bool) -> Result<VerifyResult> {
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
             report.display()
         ));
-        Ok(VerifyResult { sdk: pr.l.sdk_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, trust_report_path: report })
+        Ok(VerifyResult { workspace: pr.w.listed, verified: pr.picked.clone(), sdk: pr.l.sdk_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, trust_report_path: report })
     })
 }
 
 /// What was checked and what it trusts. It holds no time or path, so the same inputs give the
 /// same report.
 fn trust_report(pr: &Prepared) -> String {
-    let (m, l, sdk) = (&pr.m, &pr.l, &pr.inst().manifest);
+    let (l, sdk) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
-    b.push_str(&format!("# Trust report: {} {}\n\n", m.name, m.version));
+    let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
+    let label = |name: &str, target: &str| if pr.w.listed { rack_project::member_target(name, target) } else { rack_project::root_target(target) };
+    b.push_str(&format!("# Trust report: {}\n\n", pr.picked.iter().map(|n| of(n)).collect::<Vec<_>>().join(", ")));
+    let built: Vec<String> = pr.picked.iter().map(|n| format!("`{}` and `{}`", label(n, n), label(n, &rack_project::test_target(n)))).collect();
     b.push_str(&format!(
-        "rack verify built `//:{}` and `//:{}` in a fresh, private Bazel output base, with every proof of the project and of each locked can checked by the SDK's compiler and AnTT. No proof result was imported but the SDK's own recorded results for its standard library and logic.\n\n",
-        m.name,
-        rack_project::test_target(&m.name)
+        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the SDK's compiler and AnTT. No proof result was imported but the SDK's own recorded results for its standard library and logic.\n\n",
+        built.join(", "),
+        if pr.w.listed { "these members, of those they depend on" } else { "the project" }
     ));
     b.push_str(&format!(
         "- rack.lock: sha256 `{}`, catalog {} (payload `{}`) of registry `{}`\n",
@@ -444,6 +518,12 @@ fn trust_report(pr: &Prepared) -> String {
         "- SDK proof report: `{}` in the SDK (sha256 `{}`): what the SDK's checked results mean and what they trust\n",
         sdk.proof_report, sdk.proof_report_sha256
     ));
+    if pr.w.listed {
+        b.push_str("\n## Members\n\n");
+        for m in pr.w.closure(&pr.picked) {
+            b.push_str(&format!("- {}, from `{}`\n", of(&m.manifest.name), m.folder));
+        }
+    }
     b.push_str("\n## Cans\n\n");
     if l.cans.is_empty() {
         b.push_str("None.\n");
@@ -461,21 +541,27 @@ fn trust_report(pr: &Prepared) -> String {
 /// Builds the program frozen from its lock and runs it in the sandbox with `args`, its output on
 /// stdout and stderr (rack run). It returns the program's exit status: its own from 0, or 128
 /// plus the signal that ended it. A library has nothing to run.
-pub fn run(e: &Env, dir: &Path, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
-    with_prepared(e, dir, offline, |pr| {
-        if pr.m.kind != "bin" {
-            return Err(Error::new(Code::InvalidArgument, format!("{} is a library: only a program runs", pr.m.name)));
+pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
+    let picked = |o: &Open| {
+        let name = o.picked_one(pick, "a run")?;
+        if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
+            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library: only a program runs")));
         }
+        Ok(vec![name])
+    };
+    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.use_sdk(id))?;
+    let ran = (|| {
+        let (pr, name) = (&pr, &pr.picked[0]);
         let built = build_prepared(e, pr)?;
         let s = (e.sandbox)()?;
         let input = temp_dir(&pr.p.state(""), "run-").map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
         let result = (|| {
-            let program = input.join(&pr.m.name);
-            copy_regular(&built.artifact_path, &program, true)?;
+            let program = input.join(name);
+            copy_regular(&built.built[0].artifact_path, &program, true)?;
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
-            e.say(&format!("running {}", pr.m.name));
-            let mut command = vec![format!("{}/{}", rack_bazel::WORKSPACE_PATH, pr.m.name)];
+            e.say(&format!("running {name}"));
+            let mut command = vec![format!("{}/{}", rack_bazel::WORKSPACE_PATH, name)];
             command.extend(args.iter().cloned());
             let spec = rack_bazel::Spec {
                 input: Some(input.clone()),
@@ -492,23 +578,36 @@ pub fn run(e: &Env, dir: &Path, offline: bool, args: &[String], stdout: rack_baz
                 return Ok(128 + 9);
             }
             if !res.started {
-                return Err(Error::new(Code::Internal, format!("the sandbox could not start {} (status {})", pr.m.name, res.exit_code)));
+                return Err(Error::new(Code::Internal, format!("the sandbox could not start {name} (status {})", res.exit_code)));
             }
             Ok(res.exit_code)
         })();
         let _ = rack_project::remove_tree(&input);
         result
-    })
+    })();
+    pr.close()?;
+    ran
 }
 
 /// rack deps's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsResult {
     pub sdk: String,
+    /// A workspace's members, dependencies first; none for a project alone.
+    pub members: Vec<DepsMember>,
     pub cans: Vec<DepsEntry>,
 }
 
-/// One locked can: direct when rack.toml names it, transitive otherwise.
+/// One member of a workspace, with what it asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepsMember {
+    pub name: String,
+    pub version: String,
+    pub folder: String,
+    pub dependencies: BTreeMap<String, String>,
+}
+
+/// One locked can: direct when a rack.toml names it, transitive otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsEntry {
     pub name: String,
@@ -518,15 +617,15 @@ pub struct DepsEntry {
     pub dependencies: BTreeMap<String, String>,
 }
 
-/// Shows the locked graph (rack deps). It reads only the project: no catalog, cache or network.
-/// A missing or stale lock fails with STALE_LOCK.
+/// Shows the locked graph (rack deps). It reads only the project or workspace: no catalog, cache or
+/// network. A missing or stale lock fails with STALE_LOCK.
 pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
-    let p = Project::open(dir, e.lock_wait)?;
+    let o = Open::at(dir, e.lock_wait)?;
     let result = (|| {
-        let m = rack_project::read_manifest(&p.dir)?;
-        let lock = rack_project::read_lock(&p.dir)?;
-        p.check_fresh(&m, lock.as_ref().map(|(l, _)| l), &generation_sdk(&m.sdk))?;
+        let lock = rack_project::read_lock(&o.p.dir)?;
+        o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_sdk(o.w.sdk()))?;
         let (l, _) = lock.expect("a fresh project has a lock");
+        let direct = |name: &String| o.w.members.iter().any(|m| m.manifest.dependencies.contains_key(name));
         let cans = l
             .cans
             .iter()
@@ -534,13 +633,15 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
                 name: can.name.clone(),
                 version: can.version.clone(),
                 sha256: can.archive_sha256.clone(),
-                label: if m.dependencies.contains_key(&can.name) { "direct" } else { "transitive" }.into(),
+                label: if direct(&can.name) { "direct" } else { "transitive" }.into(),
                 dependencies: can.dependencies.clone(),
             })
             .collect();
-        Ok(DepsResult { sdk: l.sdk_id, cans })
+        let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone() };
+        let members = if o.w.listed { o.w.ordered().map(member).collect() } else { vec![] };
+        Ok(DepsResult { sdk: l.sdk_id, members, cans })
     })();
-    p.close()?;
+    o.p.close()?;
     result
 }
 

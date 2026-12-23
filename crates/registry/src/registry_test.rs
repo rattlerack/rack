@@ -87,7 +87,7 @@ fn read_tree(root: &Path) -> BTreeMap<String, String> {
 #[test]
 fn materialize_is_deterministic_and_complete() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &deps(&[("left", "1.0.0"), ("right", "1.0.0")]), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), SDK_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0")])), Mode::ForNewLock).unwrap();
     let home = Home::new("materialize");
     let read = |n: &str| {
         let dir = home.path().join(n).join("registry");
@@ -134,7 +134,7 @@ fn discover_failures() {
         ("incompatible major direct", &[("base", "2.0.0"), ("left", "1.0.0")], Code::Resolution, "one major version"),
     ];
     for (name, direct, code, mention) in cases {
-        let err = discover(both(&c), SDK_ID, &deps(direct), Mode::ForNewLock).expect_err(name);
+        let err = discover(both(&c), SDK_ID, &Roots::Project(deps(direct)), Mode::ForNewLock).expect_err(name);
         assert!(err.code == code && err.to_string().contains(mention), "{name}: {err} ({}), want {code} mentioning {mention:?}", err.code);
     }
 }
@@ -142,7 +142,7 @@ fn discover_failures() {
 #[test]
 fn discover_walks_every_request() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &deps(&[("left", "1.0.0"), ("right", "1.0.0"), ("cycle_a", "1.0.0")]), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), SDK_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0"), ("cycle_a", "1.0.0")])), Mode::ForNewLock).unwrap();
     assert_eq!(d.releases.keys().cloned().collect::<Vec<_>>().join(" "), "base@1.0.0 base@1.1.0 cycle_a@1.0.0 cycle_b@1.0.0 left@1.0.0 right@1.0.0");
     let w = d.wanted();
     assert!(w["base"] == "1.1.0" && w["left"] == "1.0.0" && w.len() == 5, "wanted {w:?}");
@@ -167,7 +167,7 @@ fn discover_frozen() {
     }
     let now = fixture_catalog(&libs);
     let cats = Catalogs { snapshot: &locked.parsed, latest: &now };
-    discover(cats, SDK_ID, &deps(&[("right", "1.0.0")]), Mode::ForFrozenLock).expect("a release yanked since the lock");
-    assert_eq!(discover(cats, SDK_ID, &deps(&[("right", "1.0.0")]), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
-    assert_eq!(discover(cats, SDK_ID, &deps(&[("left", "1.0.0")]), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
+    discover(cats, SDK_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForFrozenLock).expect("a release yanked since the lock");
+    assert_eq!(discover(cats, SDK_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
+    assert_eq!(discover(cats, SDK_ID, &Roots::Project(deps(&[("left", "1.0.0")])), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
 }

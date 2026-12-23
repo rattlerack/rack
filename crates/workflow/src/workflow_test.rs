@@ -40,16 +40,16 @@ fn no_sandbox() -> rack_failure::Result<rack_bazel::Sandbox> {
 
 /// A registry serving the fixture libraries and the synthetic SDKs 0.1.0 and 0.9.0, and a user
 /// whose store has SDK 0.1.0 installed.
-struct Fixture {
+pub(crate) struct Fixture {
     _origin: Origin,
     home: Home,
-    manager: Manager,
-    cancel: Cancel,
+    pub manager: Manager,
+    pub cancel: Cancel,
     progress: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Fixture {
-    fn new() -> Fixture {
+    pub fn new() -> Fixture {
         Fixture::issued(Time::now().add(-60))
     }
 
@@ -89,7 +89,7 @@ impl Fixture {
         Fixture { _origin: origin, home, manager, cancel, progress }
     }
 
-    fn env(&self) -> Env<'_> {
+    pub fn env(&self) -> Env<'_> {
         Env {
             manager: &self.manager,
             sandbox: &no_sandbox,
@@ -103,7 +103,7 @@ impl Fixture {
         }
     }
 
-    fn temp(&self, stem: &str) -> PathBuf {
+    pub fn temp(&self, stem: &str) -> PathBuf {
         (0..).map(|n| self.home.path().join(format!("{stem}-{n}"))).find(|p| !p.exists()).unwrap()
     }
 
@@ -116,7 +116,7 @@ impl Fixture {
 }
 
 #[track_caller]
-fn want_code<T: std::fmt::Debug>(what: &str, res: rack_failure::Result<T>, code: Code, mention: &str) {
+pub(crate) fn want_code<T: std::fmt::Debug>(what: &str, res: rack_failure::Result<T>, code: Code, mention: &str) {
     match res {
         Ok(v) => panic!("{what}: accepted ({v:?}), want {code}"),
         Err(e) => assert!(code_of(&e) == code && e.to_string().contains(mention), "{what}: {e} ({}), want {code} mentioning {mention:?}", code_of(&e)),
@@ -212,7 +212,7 @@ fn test_no_lock_means_stale_lock() {
     let e = f.env();
     let dir = f.project("app", "bin");
     want_code("deps", deps(&e, &dir), Code::StaleLock, "rack lock");
-    want_code("build", build(&e, &dir, false), Code::StaleLock, "rack lock");
+    want_code("build", build(&e, &dir, &Pick::Here, false), Code::StaleLock, "rack lock");
     want_code("fetch", fetch(&e, &dir), Code::StaleLock, "rack lock");
     assert!(!dir.join(rack_project::LOCK_FILE).exists(), "a frozen command made a lock");
 }
@@ -297,9 +297,16 @@ fn lock_by_hand(f: &Fixture, dir: &Path) {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
     let inst = f.manager.use_sdk(&m.sdk).unwrap();
     let p = rack_project::Project::open(dir, Duration::from_secs(2)).unwrap();
-    let g = p.read_generated(&m, &generation_sdk(&m.sdk)).unwrap();
+    let w = rack_project::Workspace::alone(m.clone(), vec![]).unwrap();
+    let g = p.read_generated(&w, &generation_sdk(&m.sdk)).unwrap().remove(0);
     let l = rack_schema::Lock {
-        manifest_sha256: rack_project::manifest_sha256(&m).unwrap(),
+        members: vec![rack_schema::LockedMember {
+            folder: ".".into(),
+            name: m.name.clone(),
+            manifest_sha256: rack_project::manifest_sha256(&m).unwrap(),
+            generated_module_sha256: rack_project::sha256(&g.want_module),
+            generated_build_sha256: rack_project::sha256(&g.want_build),
+        }],
         registry_id: cat.parsed.registry_id.clone(),
         catalog_sequence: cat.parsed.sequence,
         catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
@@ -308,8 +315,6 @@ fn lock_by_hand(f: &Fixture, dir: &Path) {
         bazel_version: inst.manifest.bazel_version.clone(),
         cans: vec![],
         upstream_inputs_sha256: rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
-        generated_module_sha256: rack_project::sha256(&g.want_module),
-        generated_build_sha256: rack_project::sha256(&g.want_build),
     };
     p.commit(&[(rack_project::LOCK_FILE.to_string(), rack_project::encode_lock(&l).unwrap())].into()).unwrap();
     p.close().unwrap();
@@ -429,13 +434,13 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
                 want_code(what, go(), Code::UnsupportedHost, "no sandbox");
                 said(what);
             };
-            run("build", &|| build(&e, &lib, offline).map(drop));
-            run("test", &|| test(&e, &lib, offline).map(drop));
-            run("verify", &|| verify(&e, &lib, offline).map(drop));
-            run("check", &|| check(&e, &lib, offline, None).map(drop));
+            run("build", &|| build(&e, &lib, &Pick::Here, offline).map(drop));
+            run("test", &|| test(&e, &lib, &Pick::Here, offline).map(drop));
+            run("verify", &|| verify(&e, &lib, &Pick::Here, offline).map(drop));
+            run("check", &|| check(&e, &lib, &Pick::Here, offline, None).map(drop));
             run("run", &|| {
                 let sink: Arc<Mutex<Vec<u8>>> = Default::default();
-                crate::run(&e, &bin, offline, &[], sink.clone(), sink).map(drop)
+                crate::run(&e, &bin, &Pick::Here, offline, &[], sink.clone(), sink).map(drop)
             });
             if !offline {
                 run("lock", &|| lock(&e, &bin, &LockOptions::default()).map(drop));
@@ -472,11 +477,11 @@ fn test_only_the_quick_check_goes_on_past_a_changed_sdk_file() {
     let license = f.manager.dirs.sdk("0.1.0").join("LICENSE");
     std::fs::set_permissions(&license, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(&license, "changed\n").unwrap();
-    want_code("build", build(&e, &dir, false), Code::Integrity, "damaged");
-    want_code("test", test(&e, &dir, false), Code::Integrity, "damaged");
-    want_code("verify", verify(&e, &dir, false), Code::Integrity, "damaged");
+    want_code("build", build(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
+    want_code("test", test(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
+    want_code("verify", verify(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
     want_code("can prepare", can_prepare(&e, &dir, &f.temp("submission")), Code::Integrity, "damaged");
-    want_code("check", check(&e, &dir, false, None), Code::UnsupportedHost, "no sandbox in this test");
+    want_code("check", check(&e, &dir, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox in this test");
 }
 
 // A quick check uses the frozen inputs as a build does.
@@ -485,7 +490,7 @@ fn test_quick_check_needs_a_fresh_lock() {
     let f = Fixture::new();
     let e = f.env();
     let dir = f.project("demo_can", "lib");
-    want_code("no lock", check(&e, &dir, false, None), Code::StaleLock, "rack lock");
+    want_code("no lock", check(&e, &dir, &Pick::Here, false, None), Code::StaleLock, "rack lock");
 }
 
 // A can archive is checked against its signed record before Bazel reads it: its files, its
@@ -555,11 +560,13 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     std::fs::create_dir_all(dir.join(".rack/out")).unwrap();
     std::fs::write(dir.join(".rack/out/app"), "old").unwrap();
     std::fs::write(dir.join("notes.txt"), "mine").unwrap();
-    let d = rack_registry::walk(&records, &deps, None).unwrap();
+    let d = rack_registry::walk(&records, &rack_registry::Roots::Project(deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
     let st = Staged {
-        project: dir.clone(),
-        manifest: m,
+        top: dir.clone(),
+        state: dir.join(".rack"),
+        workspace: rack_project::Workspace::alone(m, vec![]).unwrap(),
+        targets: vec!["app".into()],
         sdk_dir: "/sdk".into(),
         sdk,
         releases,

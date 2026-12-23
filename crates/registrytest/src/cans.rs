@@ -54,7 +54,8 @@ fn generation_sdk(id: &str) -> SdkManifest {
 }
 
 impl Library {
-    fn new(name: &str, version: &str, deps: &[(&str, &str)], source: String, sdks: &[&str]) -> Library {
+    /// A library on these SDKs, with this src/lib.rt.
+    pub fn new(name: &str, version: &str, deps: &[(&str, &str)], source: String, sdks: &[&str]) -> Library {
         Library {
             name: name.into(),
             version: version.into(),

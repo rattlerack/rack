@@ -125,10 +125,12 @@ pub const INIT_USAGE: &str = r#"Usage: rack [--json] init NAME --kind bin|lib [-
 Makes the project NAME in a new folder NAME here: rack.toml, the kind's
 template (src/main.rt for bin, src/lib.rt with LICENSE for lib,
 specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
-.gitignore and a README. It overwrites nothing and makes no lock.
+.gitignore and a README. It overwrites nothing and makes no lock. Below a
+rack-workspace.toml, the project is added to the workspace's members.
 
   --kind   bin for a program, lib for a library
-  --sdk    the installed SDK to use; by default, the default SDK
+  --sdk    the installed SDK to use; by default, the workspace's, or else the
+           default SDK
 
 NAME is a-z, then up to 47 of a-z, 0-9 and _, the last not _. A name that is
 Rattle's, its library's, a Bazel module's in the SDK or rack's own is refused,
@@ -142,18 +144,25 @@ pub const PROJECT_USAGE: &str = r#"Usage: rack [--json] add NAME@MINIMUM
        rack [--json] lock [--regenerate]
        rack [--json] [--offline] deps
        rack [--json] fetch
-       rack [--json] [--offline] check [NAME]
-       rack [--json] [--offline] build | test | verify
-       rack [--offline] run [-- ARGUMENTS...]
+       rack [--json] [--offline] check [NAME] [--member MEMBER | --all]
+       rack [--json] [--offline] build | test | verify [--member MEMBER | --all]
+       rack [--offline] run [--member MEMBER] [-- ARGUMENTS...]
        rack [--json] cache prune
 
-Each runs in the project folder it is started in.
+Each runs in the project folder it is started in. A workspace is a folder with a
+rack-workspace.toml that lists the folders of its members, projects that use
+each other from source under one lock. In a member's folder, check, build, test
+and verify are for that member; at the workspace's top, for all of them.
+
+  --member  only for the member of this name
+  --all     for every member, each after those it depends on
 
   add       make NAME@MINIMUM a direct dependency in rack.toml; the release
             must be active and checked with the project's SDK; no resolution
   remove    remove a direct dependency from rack.toml
   update    change a direct dependency's minimum and lock, as one transaction
-  sdk use   select installed SDK ID for the project
+  sdk use   select installed SDK ID for the project, or for every member of
+            its workspace
   lock      resolve the graph with Bazel from the signed catalog and write
             rack.lock and the generated MODULE.bazel and BUILD.bazel;
             --regenerate replaces generated files edited by hand, keeping
@@ -210,6 +219,10 @@ DIR, which must not exist or be empty and must lie outside the project:
 Submit source/ and submission.json through the registry's pull request; the
 archive is not committed. Nothing is uploaded. The same reviewed source
 always gives the same archive bytes and SHA-256.
+
+A member of a workspace is prepared as if it were alone: other members that it
+uses must be published, and are taken from the registry. The lock made for that
+is written to DIR too, as rack.lock.
 "#;
 
 pub const SEARCH_USAGE: &str = r#"Usage: rack [--json] [--offline] search [QUERY]

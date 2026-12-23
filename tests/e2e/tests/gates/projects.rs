@@ -169,7 +169,7 @@ fn the_manifest(g: &Gate) {
     g.cli(&fresh, 0, &["can", "prepare", "--out", out.to_str().unwrap()]);
     assert!(read(&out.join("source/rack.toml")) == read(&manifest_file), "the can's rack.toml is not its author's");
     let s = Submission::parse(&read(&out.join("submission.json"))).unwrap();
-    assert_eq!(s.manifest_sha256, Lock::parse(&read(&fresh.join("rack.lock"))).unwrap().manifest_sha256);
+    assert_eq!(s.manifest_sha256, Lock::parse(&read(&fresh.join("rack.lock"))).unwrap().members[0].manifest_sha256);
 
     edit(&manifest_file, "homepage = ", "# homepage = ");
     g.cli(&fresh, 0, &["lock"]);

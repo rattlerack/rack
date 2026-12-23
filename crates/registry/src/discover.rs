@@ -17,12 +17,47 @@ pub const ROOT_REQUESTER: &str = "rack.toml";
 /// (section 7.4).
 pub const MAX_DISCOVERED: usize = rack_schema::MAX_CAN_RELEASES;
 
+/// One member of a workspace, as a resolution reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootMember {
+    /// Its rack.toml, which names it as a requester.
+    pub file: String,
+    pub version: String,
+    /// Its direct minimums, of members and cans alike.
+    pub dependencies: BTreeMap<String, String>,
+}
+
+/// What a resolution starts from: a project's direct minimums, or a workspace's members, by name.
+/// A member stands for its name throughout the graph: whoever asks for it gets its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Roots {
+    Project(BTreeMap<String, String>),
+    Members(BTreeMap<String, RootMember>),
+}
+
+impl Roots {
+    fn requests(&self) -> VecDeque<Request> {
+        let of = |by: &str, direct: &BTreeMap<String, String>| direct.iter().map(|(n, v)| Request { name: n.clone(), version: v.clone(), by: by.into() }).collect::<Vec<_>>();
+        match self {
+            Roots::Project(direct) => of(ROOT_REQUESTER, direct).into(),
+            Roots::Members(members) => members.values().flat_map(|m| of(&m.file, &m.dependencies)).collect(),
+        }
+    }
+
+    pub(crate) fn member(&self, name: &str) -> Option<&RootMember> {
+        match self {
+            Roots::Project(_) => None,
+            Roots::Members(members) => members.get(name),
+        }
+    }
+}
+
 /// One minimum version that a manifest or a release asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub name: String,
     pub version: String,
-    /// Who asks: [`ROOT_REQUESTER`] or a release's name@version.
+    /// Who asks: [`ROOT_REQUESTER`], a member's rack.toml or a release's name@version.
     pub by: String,
 }
 
@@ -39,7 +74,7 @@ impl fmt::Display for Request {
 pub struct Discovery {
     /// The requested releases by name@version.
     pub releases: BTreeMap<String, CanRecord>,
-    /// Every request, sorted.
+    /// Every request for a can, sorted.
     pub requests: Vec<Request>,
 }
 
@@ -62,29 +97,35 @@ pub struct Catalogs<'a> {
     pub latest: &'a Catalog,
 }
 
-/// Walks the requests from the manifest's direct minimums for SDK `sdk_id`. It fails with
+/// Walks the requests from the roots' direct minimums for SDK `sdk_id`. It fails with
 /// RESOLUTION when a requested release does not exist, was not checked with the SDK, or asks for
 /// another major version of a can than another request does; with YANKED or REVOKED when
 /// its state does not allow the use.
-pub fn discover(c: Catalogs, sdk_id: &str, direct: &BTreeMap<String, String>, mode: Mode) -> Result<Discovery> {
-    walk(&c.snapshot.cans, direct, Some(&|r: &CanRecord, by: &str| check_use(c, r, sdk_id, mode, by)))
+pub fn discover(c: Catalogs, sdk_id: &str, roots: &Roots, mode: Mode) -> Result<Discovery> {
+    walk(&c.snapshot.cans, roots, Some(&|r: &CanRecord, by: &str| check_use(c, r, sdk_id, mode, by)))
 }
 
 /// A requested release's check.
 pub type Check<'a> = &'a dyn Fn(&CanRecord, &str) -> Result<()>;
 
-/// Walks the requests from the direct minimums over the releases given, as [`discover`] does,
+/// Walks the requests from the roots' direct minimums over the releases given, as [`discover`] does,
 /// applying `check` to each requested release; a release the list lacks, or two majors of a
 /// can, fail with RESOLUTION. A caller with releases from elsewhere than a catalog, such as
 /// a maintainer's reviewed records, applies its own policy in `check`.
-pub fn walk(releases: &[CanRecord], direct: &BTreeMap<String, String>, check: Option<Check>) -> Result<Discovery> {
+pub fn walk(releases: &[CanRecord], roots: &Roots, check: Option<Check>) -> Result<Discovery> {
     let index: BTreeMap<String, &CanRecord> = releases.iter().map(|r| (key(&r.name, &r.version), r)).collect();
     let mut d = Discovery::default();
-    let mut queue: VecDeque<Request> = direct.iter().map(|(n, v)| Request { name: n.clone(), version: v.clone(), by: ROOT_REQUESTER.into() }).collect();
+    let mut queue = roots.requests();
     let mut majors: BTreeMap<String, Request> = BTreeMap::new();
     while let Some(req) = queue.pop_front() {
-        d.requests.push(req.clone());
         let k = key(&req.name, &req.version);
+        if let Some(m) = roots.member(&req.name) {
+            if major(&m.version) != major(&req.version) || compare_versions(&req.version, &m.version).is_gt() {
+                return Err(Error::new(Code::Resolution, format!("{} asks for {k}, and {} is {}: a graph has one {}, the workspace's", req.by, m.file, m.version, req.name)).with("can", &k));
+            }
+            continue;
+        }
+        d.requests.push(req.clone());
         match majors.get(&req.name) {
             None => {
                 majors.insert(req.name.clone(), req.clone());

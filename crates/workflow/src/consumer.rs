@@ -6,14 +6,15 @@ use std::time::Duration;
 
 use rack_bazel::{Limits, Sandbox};
 use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, GeneratedState, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Project};
+use rack_project::{BUILD_FILE, Generated, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, Project, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{Lock, LockedCan, Manifest, CanRecord, SdkRecord};
+use rack_schema::{Lock, LockedCan, LockedMember, Manifest, CanRecord, SdkRecord};
 use rack_sdk::{Installed, Manager, Progress};
 use rack_transport::{Cancel, Held};
 use rack_trust::{Catalog, Use};
 
 use crate::archive::check_can_archive;
+use crate::pick::Open;
 use crate::staged::{Staged, resolve, same_graph};
 
 /// What the consumer commands run with: the user's SDK store and trust state, the sandbox, and
@@ -44,10 +45,12 @@ impl Env<'_> {
         }
     }
 
-    pub(crate) fn staged(&self, p: &Project, m: &Manifest, inst: &Installed, releases: Vec<Release>, overrides: BTreeMap<String, Vec<u8>>) -> Staged {
+    pub(crate) fn staged(&self, p: &Project, w: &Workspace, targets: Vec<String>, inst: &Installed, releases: Vec<Release>, overrides: BTreeMap<String, Vec<u8>>) -> Staged {
         Staged {
-            project: p.dir.clone(),
-            manifest: m.clone(),
+            top: p.dir.clone(),
+            state: p.state(""),
+            workspace: w.clone(),
+            targets,
             sdk_dir: inst.dir.clone(),
             sdk: inst.manifest.clone(),
             releases,
@@ -60,7 +63,6 @@ impl Env<'_> {
         }
     }
 }
-
 
 /// One locked can in a result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,43 +131,63 @@ fn check_release(cat: &Catalog, name: &str, minimum: &str, sdk_id: &str) -> Resu
         .with("sdk", sdk_id))
 }
 
-/// Whether the project's lock no longer matches manifest `m`.
-fn lock_stale(p: &Project, m: &Manifest) -> Result<bool> {
+/// Whether the lock no longer matches the members' manifests.
+fn lock_stale(p: &Project, w: &Workspace) -> Result<bool> {
     let Ok(Some((l, _))) = rack_project::read_lock(&p.dir) else {
         return Ok(true);
     };
-    Ok(l.manifest_sha256 != rack_project::manifest_sha256(m)? || l.sdk_id != m.sdk)
+    for m in &w.members {
+        let locked = l.members.iter().find(|k| k.folder == m.folder && k.name == m.manifest.name);
+        if locked.is_none_or(|k| rack_project::manifest_sha256(&m.manifest).map_or(true, |sha| k.manifest_sha256 != sha)) {
+            return Ok(true);
+        }
+    }
+    Ok(l.members.len() != w.members.len() || l.sdk_id != w.sdk())
 }
 
-/// Changes the manifest under the project's lock and commits it alone; it resolves nothing.
-fn edit_manifest(e: &Env, dir: &Path, change: &mut dyn FnMut(&mut Manifest) -> Result<bool>) -> Result<(Manifest, bool)> {
-    let p = Project::open(dir, e.lock_wait)?;
-    let result = (|| {
-        let (mut m, data) = rack_project::read_manifest_file(&p.dir)?;
-        if change(&mut m)? {
-            p.commit(&[(MANIFEST_FILE.to_string(), rack_project::edit_manifest(&data, &m)?)].into())?;
+/// The members with those that `change` returns true for changed, decided on anew, and the files
+/// to write for them.
+fn changed(o: &Open, change: &mut dyn FnMut(&mut Manifest) -> Result<bool>, which: &dyn Fn(&Member) -> bool) -> Result<(Workspace, BTreeMap<String, Vec<u8>>)> {
+    let mut members = o.w.members.clone();
+    let mut files = BTreeMap::new();
+    for m in members.iter_mut().filter(|m| which(m)) {
+        if change(&mut m.manifest)? {
+            m.text = rack_project::edit_manifest(&m.text, &m.manifest)?;
+            files.insert(member_path(&m.folder, MANIFEST_FILE), m.text.clone());
         }
-        let stale = lock_stale(&p, &m)?;
-        Ok((m, stale))
+    }
+    Ok((Workspace::new(o.w.listed, members)?, files))
+}
+
+/// Changes the manifest of the project here under its lock, or every member's, and commits that
+/// alone; it resolves nothing. Returns whether the lock is stale.
+fn edit_manifests(e: &Env, dir: &Path, all: bool, change: &mut dyn FnMut(&Open, &mut Manifest) -> Result<bool>) -> Result<bool> {
+    let o = Open::at(dir, e.lock_wait)?;
+    let result = (|| {
+        let here = if all { None } else { Some(o.here()?.folder.clone()) };
+        let (w, files) = changed(&o, &mut |m| change(&o, m), &|m| here.as_ref().is_none_or(|h| *h == m.folder))?;
+        o.p.commit(&files)?;
+        lock_stale(&o.p, &w)
     })();
-    p.close()?;
+    o.p.close()?;
     result
 }
 
 /// Makes name@minimum a direct dependency (rack add): the release must exist, be active and have
-/// been checked with the project's SDK. The same minimum again changes nothing; another replaces
-/// it.
+/// been checked with the project's SDK, or `name` be another member of the workspace, whose
+/// version gives it. The same minimum again changes nothing; another replaces it.
 pub fn add(e: &Env, dir: &Path, requirement: &str) -> Result<AddResult> {
     let (name, minimum) = parse_requirement(requirement)?;
-    let cat = e.manager.catalog(e.cancel, false)?;
-    let (_, stale) = edit_manifest(e, dir, &mut |m| {
+    let stale = edit_manifests(e, dir, false, &mut |o, m| {
         if name == m.name {
             return Err(Error::new(Code::InvalidArgument, format!("{name} is the project itself")));
         }
         if m.dependencies.get(&name) == Some(&minimum) {
             return Ok(false);
         }
-        check_release(&cat, &name, &minimum, &m.sdk)?;
+        if o.w.by_name(&name).is_none() {
+            check_release(&e.manager.catalog(e.cancel, false)?, &name, &minimum, &m.sdk)?;
+        }
         m.dependencies.insert(name.clone(), minimum.clone());
         Ok(true)
     })?;
@@ -179,21 +201,21 @@ pub fn remove(e: &Env, dir: &Path, name: &str) -> Result<RemoveResult> {
         return Err(Error::new(Code::InvalidArgument, format!("{} is not a can's name", rack_publish::go_quote(name))));
     }
     let mut removed = false;
-    let (_, stale) = edit_manifest(e, dir, &mut |m| {
+    let stale = edit_manifests(e, dir, false, &mut |_, m| {
         removed = m.dependencies.remove(name).is_some();
         Ok(removed)
     })?;
     Ok(RemoveResult { name: name.into(), removed, lock_stale: stale })
 }
 
-/// Sets the project's SDK (rack sdk use): it must be installed and active in the latest catalog.
-/// Nothing else changes.
+/// Sets the project's SDK, or that of every member of its workspace, which share one (rack sdk
+/// use): it must be installed and active in the latest catalog. Nothing else changes.
 pub fn use_sdk(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
     rack_schema::check_version_string(id).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("{} is not an SDK id", rack_publish::go_quote(id))))?;
     let cat = e.manager.catalog(e.cancel, false)?;
     cat.use_sdk(id, Use::Fresh)?;
     e.manager.use_sdk(id)?.release()?;
-    let (_, stale) = edit_manifest(e, dir, &mut |m| {
+    let stale = edit_manifests(e, dir, true, &mut |_, m| {
         if m.sdk == id {
             return Ok(false);
         }
@@ -222,57 +244,76 @@ pub struct LockResult {
     pub lock_sha256: String,
 }
 
-/// Resolves the manifest's graph from the latest authenticated catalog through Bazel and writes
-/// rack.lock with the generated files (section 8.2): the requested releases are discovered and
-/// checked, Bazel's MVS selects, the selection is validated, the selected archives are fetched
-/// and checked, resolution runs again on the frozen inputs and must agree, and only then are the
-/// lock and generated files committed together. Any failure leaves the project's files as they
-/// were.
+/// Resolves the graph of the project, or of all the members of its workspace together, from the
+/// latest authenticated catalog through Bazel and writes rack.lock with the generated files
+/// (section 8.2): the requested releases are discovered and checked, Bazel's MVS selects, the
+/// selection is validated, the selected archives are fetched and checked, resolution runs again on
+/// the frozen inputs and must agree, and only then are the lock and generated files committed
+/// together. Any failure leaves the files as they were.
 pub fn lock(e: &Env, dir: &Path, opts: &LockOptions) -> Result<LockResult> {
-    let p = Project::open(dir, e.lock_wait)?;
-    let result = lock_in(e, &p, opts);
-    p.close()?;
+    let o = Open::at(dir, e.lock_wait)?;
+    let result = lock_in(e, &o, opts);
+    o.p.close()?;
     result
 }
 
-fn lock_in(e: &Env, p: &Project, opts: &LockOptions) -> Result<LockResult> {
-    let (mut m, data) = rack_project::read_manifest_file(&p.dir)?;
+fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
     let cat = e.manager.catalog(e.cancel, false)?;
-    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let (mut w, mut files) = (o.w.clone(), BTreeMap::new());
     if let Some(update) = &opts.update {
         let (name, minimum) = parse_requirement(update)?;
-        if !m.dependencies.contains_key(&name) {
-            return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {update}`")));
-        }
-        check_release(&cat, &name, &minimum, &m.sdk)?;
-        m.dependencies.insert(name, minimum);
-        files.insert(MANIFEST_FILE.into(), rack_project::edit_manifest(&data, &m)?);
+        let here = o.here()?.folder.clone();
+        (w, files) = changed(
+            o,
+            &mut |m| {
+                if !m.dependencies.contains_key(&name) {
+                    return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {update}`")));
+                }
+                if o.w.by_name(&name).is_none() {
+                    check_release(&cat, &name, &minimum, &m.sdk)?;
+                }
+                Ok(m.dependencies.insert(name.clone(), minimum.clone()) != Some(minimum.clone()))
+            },
+            &|m| m.folder == here,
+        )?;
     }
-    cat.use_sdk(&m.sdk, Use::Fresh)?;
-    let sdk_record = sdk_record_of(&cat, &m.sdk).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no SDK {}", m.sdk)))?;
-    let inst = e.manager.use_sdk(&m.sdk)?;
-    let result = lock_with(e, p, &m, &cat, &sdk_record, &inst, opts, files);
+    let (sdk_record, inst) = lockable_sdk(e, &cat, w.sdk())?;
+    let result = lock_with(e, &o.p, &w, &cat, &sdk_record, &inst, opts, files);
     inst.release()?;
     result
 }
 
-#[allow(clippy::too_many_arguments)]
-fn lock_with(e: &Env, p: &Project, m: &Manifest, cat: &Catalog, sdk_record: &SdkRecord, inst: &Installed, opts: &LockOptions, mut files: BTreeMap<String, Vec<u8>>) -> Result<LockResult> {
-    if inst.record.archive_sha256 != sdk_record.archive.sha256 {
-        return Err(Error::new(
+/// The SDK a new lock is made with: active in the catalog, and installed from its archive.
+pub(crate) fn lockable_sdk(e: &Env, cat: &Catalog, id: &str) -> Result<(SdkRecord, Installed)> {
+    cat.use_sdk(id, Use::Fresh)?;
+    let record = sdk_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no SDK {id}")))?;
+    let inst = e.manager.use_sdk(id)?;
+    if inst.record.archive_sha256 != record.archive.sha256 {
+        let why = Error::new(
             Code::Integrity,
-            format!("installed SDK {} came from archive {}, but the catalog's is {}: reinstall it", m.sdk, inst.record.archive_sha256, sdk_record.archive.sha256),
-        )
-        .with("sdk", m.sdk.clone()));
+            format!("installed SDK {id} came from archive {}, but the catalog's is {}: reinstall it", inst.record.archive_sha256, record.archive.sha256),
+        );
+        inst.release()?;
+        return Err(why.with("sdk", id));
     }
-    if let Some(why) = inst.names()?.clash(&m.name, false) {
-        return Err(Error::new(Code::InvalidManifest, format!("rack.toml: name: {:?} {why} {}: give the project another name", m.name, inst.id)));
+    Ok((record, inst))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, sdk_record: &SdkRecord, inst: &Installed, opts: &LockOptions, mut files: BTreeMap<String, Vec<u8>>) -> Result<LockResult> {
+    let names = inst.names()?;
+    for m in &w.members {
+        if let Some(why) = names.clash(&m.manifest.name, false) {
+            let file = member_path(&m.folder, MANIFEST_FILE);
+            return Err(Error::new(Code::InvalidManifest, format!("{file}: name: {:?} {why} {}: give the project another name", m.manifest.name, inst.id)));
+        }
     }
-    let g = p.read_generated(m, &inst.manifest)?;
-    let (module, build) = g.states();
-    match rack_project::decide_generated(module, build, opts.regenerate) {
+    let generated = p.read_generated(w, &inst.manifest)?;
+    let states: Vec<_> = generated.iter().flat_map(|g| <[_; 2]>::from(g.states())).collect();
+    let modified = rack_project::modified_files(&generated);
+    match rack_project::decide_generated(&states, opts.regenerate) {
         GeneratedVerdict::Refuse => {
-            let modified = g.modified();
+            let modified: Vec<String> = modified.into_iter().map(|(name, _)| name).collect();
             return Err(Error::new(
                 Code::InvalidManifest,
                 format!("{} was edited by hand: review the change, then run `rack lock --regenerate`, which keeps a copy in {}", modified.join(" and "), rack_project::REPORTS_DIR),
@@ -280,56 +321,74 @@ fn lock_with(e: &Env, p: &Project, m: &Manifest, cat: &Catalog, sdk_record: &Sdk
             .with("files", modified.join(",")));
         }
         GeneratedVerdict::WriteWithBackup => {
-            for (name, data, want) in [(BUILD_FILE, &g.build, &g.want_build), (MODULE_FILE, &g.module, &g.want_module)] {
-                if let Some(data) = data
-                    && rack_project::classify_generated(Some(data), want) == GeneratedState::Modified
-                {
-                    let backup = p.backup(name, data)?;
-                    e.say(&format!("replacing hand-edited {name}; its copy is {}", backup.display()));
-                }
+            for (name, data) in modified {
+                let backup = p.backup(&name, data)?;
+                e.say(&format!("replacing hand-edited {name}; its copy is {}", backup.display()));
             }
         }
         GeneratedVerdict::Write => {}
     }
-    files.insert(MODULE_FILE.into(), g.want_module.clone());
-    files.insert(BUILD_FILE.into(), g.want_build.clone());
+    for g in &generated {
+        files.insert(member_path(&g.folder, MODULE_FILE), g.want_module.clone());
+        files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
+    }
+    let what = if w.listed { "the workspace".to_string() } else { w.members[0].manifest.name.clone() };
+    e.say(&format!("resolving the graph of {what} with Bazel"));
+    let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
+    let (l, held) = resolve_lock(e, p, st, cat, sdk_record, inst, &generated)?;
+    held.release();
+    let data = rack_project::encode_lock(&l)?;
+    let sha = rack_project::sha256(&data);
+    files.insert(LOCK_FILE.into(), data);
+    p.commit(&files)?;
+    Ok(LockResult { sdk: l.sdk_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
+}
 
-    let d = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &m.sdk, &m.dependencies, Mode::ForNewLock)?;
+/// Resolves what `st` stages from the latest catalog, fetches and checks the archives selected,
+/// resolves again from the frozen inputs, as every later build does, and returns the lock with the
+/// archives held. `generated` are the members' generated files.
+pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, sdk_record: &SdkRecord, inst: &Installed, generated: &[Generated]) -> Result<(Lock, Held)> {
+    let (roots, sdk) = (st.roots(), st.workspace.sdk().to_string());
+    let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
+    st.releases = rack_registry::discover(catalogs, &sdk, &roots, Mode::ForNewLock)?.exposed(cat);
     let s = (e.sandbox)()?;
-    let mut st = e.staged(p, m, inst, d.exposed(cat), files.clone());
-    e.say(&format!("resolving the graph of {} with Bazel", m.name));
     let first = resolve(e.cancel, &s, &st)?;
     let held = fetch_and_check(e, p, cat, &first.graph, false)?;
-    let result = (|| {
-        // Again, from the frozen inputs, as every later build resolves.
-        let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &m.sdk, &m.dependencies, Mode::ForFrozenLock)?;
-        st.releases = frozen_releases(&frozen);
+    let locked = (|| {
+        st.releases = frozen_releases(&rack_registry::discover(catalogs, &sdk, &roots, Mode::ForFrozenLock)?);
         st.cas_dir = Some(held.dir.clone());
         let again = resolve(e.cancel, &s, &st)?;
         if !same_graph(&first.graph, &again.graph) {
             return Err(Error::new(Code::Resolution, "Bazel resolved the frozen inputs to another graph than the first resolution"));
         }
-        let l = Lock {
-            manifest_sha256: rack_project::manifest_sha256(m)?,
+        let members = st.workspace.members.iter().zip(generated).map(|(m, g)| {
+            Ok(LockedMember {
+                folder: m.folder.clone(),
+                name: m.manifest.name.clone(),
+                manifest_sha256: rack_project::manifest_sha256(&m.manifest)?,
+                generated_module_sha256: rack_project::sha256(&g.want_module),
+                generated_build_sha256: rack_project::sha256(&g.want_build),
+            })
+        });
+        Ok(Lock {
+            members: members.collect::<Result<_>>()?,
             registry_id: cat.parsed.registry_id.clone(),
             catalog_sequence: cat.parsed.sequence,
             catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
-            sdk_id: m.sdk.clone(),
+            sdk_id: sdk.clone(),
             sdk_archive_sha256: sdk_record.archive.sha256.clone(),
             bazel_version: inst.manifest.bazel_version.clone(),
             cans: first.graph.clone(),
             upstream_inputs_sha256: rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest)?,
-            generated_module_sha256: rack_project::sha256(&g.want_module),
-            generated_build_sha256: rack_project::sha256(&g.want_build),
-        };
-        let data = rack_project::encode_lock(&l)?;
-        let sha = rack_project::sha256(&data);
-        files.insert(LOCK_FILE.into(), data);
-        p.commit(&files)?;
-        Ok(LockResult { sdk: m.sdk.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
+        })
     })();
-    held.release();
-    result
+    match locked {
+        Ok(l) => Ok((l, held)),
+        Err(err) => {
+            held.release();
+            Err(err)
+        }
+    }
 }
 
 pub(crate) fn sdk_record_of<'a>(cat: &'a Catalog, id: &str) -> Option<&'a SdkRecord> {

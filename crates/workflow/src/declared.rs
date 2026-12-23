@@ -5,15 +5,18 @@ use std::path::Path;
 
 use rack_failure::{Failure, Place};
 
-/// Gives each failed test the place in `project`'s sources that declares it.
-pub(crate) fn place_tests(project: &Path, failures: &mut [Failure]) {
-    if !failures.iter().any(|f| matches!(f, Failure::Test { .. })) {
+/// Gives each failed test of the crate `name` the place in `project`'s sources that declares it.
+pub(crate) fn place_tests(project: &Path, name: &str, failures: &mut [Failure]) {
+    let of_crate = |test: &str| test.split("::").next() == Some(name);
+    if !failures.iter().any(|f| matches!(f, Failure::Test { name, .. } if of_crate(name))) {
         return;
     }
     let mut tests = Vec::new();
     collect(project, Path::new("src"), &mut tests);
     for f in failures {
-        if let Failure::Test { name, declared, .. } = f {
+        if let Failure::Test { name, declared, .. } = f
+            && of_crate(name)
+        {
             *declared = find(&tests, name);
         }
     }

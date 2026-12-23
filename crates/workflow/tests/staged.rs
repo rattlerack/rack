@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use rack_bazel::{BUILD_LIMITS, INIT_COMMAND, Limits, Sandbox};
 use rack_failure::{Code, Failure};
+use rack_project::Workspace;
+use rack_registry::Roots;
 use rack_registrytest::{Home, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, SdkManifest, Time};
 use rack_transport::Cancel;
@@ -90,8 +92,10 @@ fn new_project(home: &Home, sdk: &SdkManifest, name: &str, kind: &str, deps: &BT
 
 fn staged(dir: &Path, m: &Manifest, sdk_dir: &Path, sdk: &SdkManifest, releases: Vec<rack_registry::Release>, cas: Option<PathBuf>) -> Staged {
     Staged {
-        project: dir.into(),
-        manifest: m.clone(),
+        top: dir.into(),
+        state: dir.join(".rack"),
+        workspace: Workspace::alone(m.clone(), vec![]).unwrap(),
+        targets: vec![m.name.clone()],
         sdk_dir: sdk_dir.into(),
         sdk: sdk.clone(),
         releases,
@@ -119,7 +123,7 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
     let (cas, records) = fixture_cans(&home, &sdk.id);
     let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
     let (dir, m) = new_project(&home, &sdk, "app", "bin", &deps, DIAMOND_APP);
-    let d = rack_registry::walk(&records, &deps, None).unwrap();
+    let d = rack_registry::walk(&records, &Roots::Project(deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
     let st = staged(&dir, &m, &sdk_dir, &sdk, releases, Some(cas));
     let cancel = Cancel::new();
@@ -131,7 +135,7 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
     let graph: Vec<String> = run.graph.iter().map(|p| rack_registry::key(&p.name, &p.version)).collect();
     assert_eq!(graph.join(" "), "base@1.1.0 left@1.0.0 right@1.0.0");
     assert!(run.artifacts.len() == 1 && run.events_log.is_some(), "artifacts {:?}, events {:?}", run.artifacts, run.events_log);
-    let status = std::process::Command::new(&run.artifacts[0]).status().unwrap();
+    let status = std::process::Command::new(&run.artifacts[0].1).status().unwrap();
     assert_eq!(status.code(), Some(11), "the program exited with {status}, want status 11 (base 1.1.0)");
     let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-test"));
     if let Err(e) = err {
@@ -150,7 +154,7 @@ fn quick_check_of_a_program_with_cans() -> Outcome {
     let (cas, records) = fixture_cans(&home, &sdk.id);
     let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
     let (dir, m) = new_project(&home, &sdk, "app", "bin", &deps, DIAMOND_APP);
-    let d = rack_registry::walk(&records, &deps, None).unwrap();
+    let d = rack_registry::walk(&records, &Roots::Project(deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
     let st = staged(&dir, &m, &sdk_dir, &sdk, releases, Some(cas));
     let prepared = home.path().join("prepared");
@@ -185,7 +189,7 @@ fn library_proofs_and_tests() -> Outcome {
     }
     let artifacts = run.unwrap().artifacts;
     assert_eq!(artifacts.len(), LIBRARY_OUTPUTS.len(), "artifacts {artifacts:?}");
-    for a in &artifacts {
+    for (_, a) in &artifacts {
         assert!(fs::metadata(a).is_ok_and(|m| m.is_file()), "{}", a.display());
     }
     let source = fs::read_to_string(dir.join("src/lib.rt")).unwrap();

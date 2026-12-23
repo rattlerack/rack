@@ -5,11 +5,13 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::{MAX_MANIFEST_BYTES, Manifest, WorkspaceFile};
 
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
+use crate::txn::Project;
 use crate::members::{MemberInfo, Refusal, decide_workspace};
 
 /// The workspace's file, at its top.
@@ -73,10 +75,8 @@ fn read_list(top: &Path) -> Result<WorkspaceFile> {
 pub fn locate(dir: &Path) -> Result<Place> {
     let dir = std::path::absolute(dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the project folder"))?;
     let project = exists(&dir.join(MANIFEST_FILE))?;
-    for top in dir.ancestors() {
-        if !exists(&top.join(WORKSPACE_FILE))? {
-            continue;
-        }
+    if let Some(top) = workspace_above(&dir)? {
+        let top = top.as_path();
         let folder = dir.strip_prefix(top).expect("an ancestor is a prefix").to_string_lossy().into_owned();
         let folder = if folder.is_empty() { ".".to_string() } else { folder };
         let listed = read_list(top)?.members.contains(&folder);
@@ -95,6 +95,36 @@ pub fn locate(dir: &Path) -> Result<Place> {
         return Ok(Place { top: top.to_path_buf(), listed: true, here: listed.then_some(folder) });
     }
     Ok(Place { top: dir, listed: false, here: Some(".".into()) })
+}
+
+/// The top of the workspace that `dir` is in or below, if any.
+pub fn workspace_above(dir: &Path) -> Result<Option<PathBuf>> {
+    let dir = std::path::absolute(dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the project folder"))?;
+    for top in dir.ancestors() {
+        if exists(&top.join(WORKSPACE_FILE))? {
+            return Ok(Some(top.to_path_buf()));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the workspace at `top` lists no member yet.
+pub fn lists_none(top: &Path) -> Result<bool> {
+    Ok(read_list(top)?.members.is_empty())
+}
+
+/// Adds the project in `dir`, below `top`, to the workspace's members, last in its list. The rest
+/// of the file stays as its author wrote it.
+pub fn add_member(top: &Path, dir: &Path, wait: Duration) -> Result<()> {
+    let folder = dir.strip_prefix(top).map_err(|e| Error::wrap(Code::Internal, e, "a new member lies below its workspace"))?.to_string_lossy().into_owned();
+    let p = Project::open(top, wait)?;
+    let result = (|| {
+        let data = p.read_file(WORKSPACE_FILE)?.ok_or_else(|| Error::new(Code::Io, format!("{WORKSPACE_FILE} is gone")))?;
+        let data = WorkspaceFile::with_member(&data, &folder).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("cannot add {folder:?} to {WORKSPACE_FILE}")).with("file", WORKSPACE_FILE))?;
+        p.commit(&[(WORKSPACE_FILE.to_string(), data)].into())
+    })();
+    p.close()?;
+    result
 }
 
 /// Refuses a member's folder that is reached through a link, which could be another member's.

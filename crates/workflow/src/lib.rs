@@ -10,17 +10,21 @@ mod declared;
 mod frozen;
 mod can;
 mod kept;
+mod pick;
 mod quick;
 mod staged;
 
 pub use archive::{check_can_archive, generation_sdk};
 pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_sdk};
-pub use frozen::{BuildResult, CheckResult, DepsEntry, DepsResult, FetchResult, TestResult, VerifyResult, build, cache_prune, check, deps, fetch, run, test, verify};
+pub use pick::Pick;
+pub use frozen::{BuildResult, Built, CheckResult, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, cache_prune, check, deps, fetch, run, test, verify};
 pub use can::{CanList, can_list, can_prepare, registry_check};
 pub use quick::{Quick, Trial};
 pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, check_staged, resolve, test_staged};
 
 #[cfg(test)]
 mod kept_test;
+#[cfg(test)]
+mod members_test;
 #[cfg(test)]
 mod workflow_test;

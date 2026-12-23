@@ -9,6 +9,18 @@ use rack_schema::Manifest;
 use super::*;
 use crate::{BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_module, race_test::temp_dir as make_test_dir, remove_tree};
 
+#[test]
+fn a_new_member_is_listed_last() {
+    let top = workspace("add", &[("crates/a", "a", "lib", "1.0.0", &[])]);
+    fs::create_dir_all(top.join("crates/b")).unwrap();
+    assert_eq!(workspace_above(&top.join("crates/b")).unwrap(), Some(top.clone()));
+    fs::write(top.join("crates/b").join(MANIFEST_FILE), Manifest::new("b", "lib", "1.0.0", "0.1.0").text()).unwrap();
+    add_member(&top, &top.join("crates/b"), Duration::from_secs(1)).unwrap();
+    assert_eq!(read(&top).unwrap().order, ["a", "b"]);
+    assert_eq!(fs::read_to_string(top.join(WORKSPACE_FILE)).unwrap(), "schema = 1\nmembers = [\n    \"crates/a\",\n    \"crates/b\",\n]\n");
+    remove_tree(&top).unwrap();
+}
+
 /// A folder with a workspace of these members, each a folder, a name, a kind, a version and the
 /// names of its dependencies at 1.0.0.
 fn workspace(name: &str, members: &[(&str, &str, &str, &str, &[&str])]) -> PathBuf {

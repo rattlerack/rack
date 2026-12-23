@@ -123,3 +123,8 @@ check --help
 check one two
 check --only name
 --offline check one two
+build --member
+build --member a --all
+run --all
+lock --member a
+test one
