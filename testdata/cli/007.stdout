@@ -2,8 +2,9 @@ Usage: rack add NAME@MINIMUM...
 
 Add cans to rack.toml as direct dependencies.
 
-Each release must be active and checked with the project's SDK. Nothing is resolved: the
-lock is then stale.
+Each release must be active and checked with the project's SDK. Another member of the
+workspace is added by its name alone, in the version it has. Nothing is resolved: the lock
+is then stale.
 
   NAME@MINIMUM  a can and its least version, such as hexbite@1.0.0; several are changed
                 together or not at all
