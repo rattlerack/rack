@@ -188,6 +188,7 @@ impl Workspace {
         Spec { sdk: Some(self.sdk.clone()), input: Some(self.input.clone()), cas: self.cas.clone(), command, limits: self.limits, links: self.links.clone(), ..Spec::default() }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn invoke(&self, cancel: &Cancel, s: &Sandbox, command: &str, targets: &[String], results: &[String], trees: Vec<Tree>, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
         if let Err(e) = self.validate(targets) {
             return (None, Err(e));
