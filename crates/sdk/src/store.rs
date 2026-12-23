@@ -365,7 +365,7 @@ impl Manager {
             return Err(Error::new(
                 Code::Integrity,
                 format!(
-                    "the registry's catalog lists another SDK {id} than the one this rack ships with: archive {listed}, not {shipped}. A published SDK never changes, so either the catalog or this rack is not genuine, and rack fetched no SDK. Check this rack against its release's signed manifest, as the install guide says; if it is the released one, report this to the registry's maintainers"
+                    "the registry's catalog lists another SDK {id} than the one this rack ships with: archive {listed}, not {shipped}. A published SDK never changes, so either the catalog or this rack is not genuine, and rack fetched no SDK. Install rack again; if that changes nothing, report this to the registry's maintainers"
                 ),
             )
             .with("sdk", id)

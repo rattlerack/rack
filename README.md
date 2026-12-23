@@ -25,14 +25,14 @@ before it publishes one, and rack checks them again when you build with it.
 [docs/](docs/README.md) is the documentation: start there.
 
 - Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
-- How-to guides: [install rack and the SDK](docs/how-to/install-rack.md),
+- How-to guides: [install rack and the Rattle SDK](docs/how-to/install-rack.md),
   [work on a project day by day](docs/how-to/everyday-work.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [publish a rattle can](docs/how-to/publish-a-can.md),
   [troubleshoot](docs/how-to/troubleshoot.md)
-- Reference: [rack commands](docs/reference/cli.md), [the release](docs/reference/release.md),
+- Reference: [rack commands](docs/reference/cli.md), [platform, contents and limits](docs/reference/release.md),
   [the registry](docs/reference/registry.md)
-- Explanation: [trust, signatures and proofs](docs/explanation/trust-and-proofs.md)
+- Explanation: [trust and proofs](docs/explanation/trust-and-proofs.md)
 
 ## Layout
 
