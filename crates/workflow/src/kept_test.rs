@@ -137,3 +137,15 @@ fn an_unfinished_part_is_never_used() {
     p.workshop().unwrap();
     assert!(!left.exists(), "what an ended put left is still there");
 }
+
+// The clock that marks changes moves in ticks: a change in the tick in which the part was made leaves
+// the stamps as they were.
+#[test]
+fn a_change_is_found_however_soon_it_comes() {
+    let home = Home::new("kept-tick");
+    for round in 0..20 {
+        let p = put(&home, "k");
+        change_in_place(&p.files().join("tool"));
+        assert_eq!(decide_part(p.look()), PartAction::Remake(Reason::Damaged), "round {round}");
+    }
+}

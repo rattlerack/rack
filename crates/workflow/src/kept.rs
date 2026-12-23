@@ -7,7 +7,9 @@
 //! Nothing here waits for the disk: a check runs at every edit, and what it keeps can be made again.
 //! A crash of the host may so lose what a file held and keep its stamp, so stamps count only until
 //! the host starts again: the record names the boot it was written in, and in another every file is
-//! hashed.
+//! hashed. And a file system marks changes by a clock that moves in ticks of some milliseconds, so a
+//! file changed twice within one keeps its stamp: a stamp counts only when it was taken later than
+//! that.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -35,6 +37,13 @@ impl Stamp {
     fn of(m: &fs::Metadata) -> Stamp {
         Stamp { size: m.size(), inode: m.ino(), modified: (m.mtime(), m.mtime_nsec()), changed: (m.ctime(), m.ctime_nsec()) }
     }
+
+    /// Whether a change of the file from now on would show in its stamp: its last one was not within
+    /// the present tick of the clock that marks them, which is at most 10 ms long.
+    fn settled(&self) -> bool {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128);
+        now - (i128::from(self.changed.0) * 1_000_000_000 + i128::from(self.changed.1)) > 20_000_000
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +56,7 @@ struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
     key: String,
-    /// The boot of the host in which the stamps were taken.
+    /// The boot of the host in which the stamps were taken, or nothing when they do not count.
     boot: String,
     files: BTreeMap<String, Entry>,
     links: BTreeMap<String, String>,
@@ -136,6 +145,8 @@ impl Part {
             return false;
         }
         let boot = boot();
+        // Taken before the files are read, so that a change while they are is one from now on.
+        let settled = files.values().all(Stamp::settled);
         if !boot.is_empty() && record.boot == boot && files.values().eq(record.files.values().map(|e| &e.stamp)) {
             return true;
         }
@@ -145,7 +156,7 @@ impl Part {
         for (rel, stamp) in files {
             record.files.get_mut(&rel).expect("the same files").stamp = stamp;
         }
-        record.boot = boot;
+        record.boot = if settled { boot } else { String::new() };
         // Not written, the next check hashes the files again.
         let _ = self.seal(&self.dir, &record);
         true
@@ -179,14 +190,25 @@ impl Part {
             fs::create_dir_all(at.parent().expect("a link lies in a folder")).map_err(io_err("cannot make the folder of", &at))?;
             symlink(to, &at).map_err(io_err("cannot make the link", &at))?;
         }
-        let (stamps, links) = walk(&root).map_err(io_err("cannot read", &root))?;
+        // Until the clock's present tick is over, no stamp would count, and the next check would hash
+        // every file again. A clock that was set back would keep it so for long: then they do not.
+        let mut walked = walk(&root).map_err(io_err("cannot read", &root))?;
+        for _ in 0..10 {
+            if walked.0.values().all(Stamp::settled) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            walked = walk(&root).map_err(io_err("cannot read", &root))?;
+        }
+        let (stamps, links) = walked;
+        let boot = if stamps.values().all(Stamp::settled) { boot() } else { String::new() };
         let mut files = BTreeMap::new();
         for (rel, stamp) in stamps {
             let path = root.join(&rel);
             let sha256 = hash(&path).map_err(io_err("cannot read", &path))?;
             files.insert(rel, Entry { sha256, stamp });
         }
-        self.seal(temp, &Record { key: self.key.clone(), boot: boot(), files, links })?;
+        self.seal(temp, &Record { key: self.key.clone(), boot, files, links })?;
         rack_project::remove_tree(&self.dir).map_err(io_err("cannot replace", &self.dir))?;
         fs::rename(temp, &self.dir).map_err(io_err("cannot put in place", &self.dir))
     }
