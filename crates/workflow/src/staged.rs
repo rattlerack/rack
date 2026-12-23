@@ -56,8 +56,9 @@ fn registry_in() -> String {
     format!("{}/{REGISTRY_REL}", rack_bazel::WORKSPACE_PATH)
 }
 
-/// Holds a workspace's members in the stage, each by its name.
-const MEMBERS: &str = "members";
+/// Holds a workspace's members in the stage, each by its name: in rack's own folder, where no
+/// project has a source file, so that a path there is never an author's.
+const MEMBERS: &str = ".rack/members";
 
 /// The project files a build reads.
 const MANAGED_FILES: [&str; 4] = [MANIFEST_FILE, LOCK_FILE, MODULE_FILE, BUILD_FILE];
@@ -110,7 +111,7 @@ impl Staged {
     }
 
     /// A member's folder in the stage: each has one of its own, whatever its folder on the host.
-    fn staged_folder(&self, name: &str) -> String {
+    pub(crate) fn staged_folder(&self, name: &str) -> String {
         if self.workspace.listed { format!("{MEMBERS}/{name}") } else { ".".into() }
     }
 
@@ -157,7 +158,7 @@ impl Staged {
                 self.copy_sources(m, &to)?;
             }
         }
-        fs::create_dir(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
+        fs::create_dir_all(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
         rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.sdk, rack_bazel::CAS_PATH)
     }
 
@@ -304,19 +305,45 @@ impl Staged {
     }
 }
 
+/// `text` with each path that starts with one of `places` starting with what stands for it instead.
+/// The text is read once, so that nothing put in is changed again, and a place inside a longer
+/// path is left alone.
+fn named_from_top(text: &str, places: &[(String, String)]) -> String {
+    let path_char = |c: char| c.is_alphanumeric() || "_-.+~/".contains(c);
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut inside) = (text, false);
+    while let Some(c) = rest.chars().next() {
+        if !inside && let Some((place, shown)) = places.iter().find(|(place, _)| rest.starts_with(place)) {
+            out.push_str(shown);
+            rest = &rest[place.len()..];
+            inside = true;
+            continue;
+        }
+        inside = path_char(c);
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
 impl Staged {
+    /// Where each member lies in what Bazel and the compiler write, with its folder from the top.
+    fn member_places(&self) -> Vec<(String, String)> {
+        let of = |m: &Member| {
+            let (name, folder) = (&m.manifest.name, member_path(&m.folder, ""));
+            let repo = can_repo(name);
+            [format!("external/{repo}/"), format!("../{repo}/"), format!("{}/", self.staged_folder(name))].map(|place| (place, folder.clone()))
+        };
+        self.workspace.members.iter().flat_map(of).collect()
+    }
+
     /// `e` with each file of a member named from the workspace's top, as its author knows it.
     pub(crate) fn with_folders(&self, mut e: Error) -> Error {
         if !self.workspace.listed {
             return e;
         }
-        let fix = |text: &mut String| {
-            for m in &self.workspace.members {
-                for place in member_places(&m.manifest.name) {
-                    *text = text.replace(&place, &member_path(&m.folder, ""));
-                }
-            }
-        };
+        let places = self.member_places();
+        let fix = |text: &mut String| *text = named_from_top(text, &places);
         let fix_place = |p: &mut Option<Place>| p.iter_mut().for_each(|p| fix(&mut p.file));
         fix(&mut e.message);
         e.details.values_mut().for_each(fix);
@@ -379,12 +406,6 @@ pub struct StagedRun {
 /// The files of a compiled library crate that rack build exports: its interface, codegen
 /// interface, bodies, objects, dev objects and exports, as upstream's rattle_library makes them.
 pub const LIBRARY_OUTPUTS: [&str; 6] = [".rti", ".rtg", ".rtb", ".rto", ".rtc", ".rts"];
-
-/// Where each of a workspace's members lies in what Bazel and the compiler write.
-fn member_places(name: &str) -> [String; 3] {
-    let repo = can_repo(name);
-    [format!("external/{repo}/"), format!("../{repo}/"), format!("{MEMBERS}/{name}/")]
-}
 
 #[derive(Debug, Clone, Copy)]
 enum RunKind {

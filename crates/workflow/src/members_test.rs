@@ -187,10 +187,10 @@ fn a_stage_holds_the_sources_of_a_member_and_those_below() {
     let top = workspace(home.path());
     let stage = staged(&top, &["mid"]).stage().unwrap();
     let has = |p: &str| stage.join(p).exists();
-    for p in ["MODULE.bazel", "BUILD.bazel", ".rack/registry/bazel_registry.json", "members/app/MODULE.bazel", "members/floor/src/lib.rt", "members/mid/proofs/Lib.antt", "members/mid/rack.toml"] {
+    for p in ["MODULE.bazel", "BUILD.bazel", ".rack/registry/bazel_registry.json", ".rack/members/app/MODULE.bazel", ".rack/members/floor/src/lib.rt", ".rack/members/mid/proofs/Lib.antt", ".rack/members/mid/rack.toml"] {
         assert!(has(p), "the stage lacks {p}");
     }
-    for p in ["rack.lock", "members/app/src", "crates", "members/mid/LICENSE"] {
+    for p in ["rack.lock", ".rack/members/app/src", "crates", ".rack/members/mid/LICENSE"] {
         assert!(!has(p), "the stage has {p}");
     }
     assert!(!top.join("crates/b/.rack").exists() && !top.join("MODULE.bazel").exists(), "staging wrote into the workspace");
@@ -201,7 +201,7 @@ fn an_error_names_files_from_the_top() {
     let home = Home::new("places");
     let st = staged(&workspace(home.path()), &["mid"]);
     let place = |file: &str| Some(Place { file: file.into(), line: 3, column: None });
-    let mut e = Error::new(Code::ProofFailed, "x").with("diagnostics", "--> ../can.floor+/src/lib.rt:3 and members/mid/src/lib.rt");
+    let mut e = Error::new(Code::ProofFailed, "x").with("diagnostics", "--> ../can.floor+/src/lib.rt:3 and .rack/members/mid/src/lib.rt");
     e.failures = vec![
         Failure::Compiler { message: "m".into(), place: place("external/can.mid+/src/lib.rt"), goals: vec![], text: "see external/can.floor+/specs/Lib.antt".into() },
         Failure::Test { name: "mid::t".into(), reason: "panicked".into(), message: None, place: None, output: None, declared: place("src/lib.rt") },
@@ -240,4 +240,26 @@ fn each_member_has_its_own_test_log() {
     keep(&run(&[("wire", "PASSED")]), Ok(())).unwrap();
     assert!(read("test.build.log").is_none() && read("test.wire.log").is_some() && read("test-build.log").is_some());
     p.close().unwrap();
+}
+
+// A path is changed once, and only where it is one of Bazel's own: a folder may have another
+// member's name, and an author's path may look like the stage's.
+#[test]
+fn a_path_is_named_from_the_top_once() {
+    let home = Home::new("paths");
+    let top = workspace(home.path());
+    std::fs::create_dir_all(top.join("members")).unwrap();
+    std::fs::rename(top.join("crates/a"), top.join("members/mid")).unwrap();
+    std::fs::write(top.join(rack_project::WORKSPACE_FILE), "schema = 1\nmembers = [\"app\", \"members/mid\", \"crates/b\"]\n").unwrap();
+    let st = staged(&top, &["mid"]);
+    let named = |text: &str| st.with_folders(Error::new(Code::ProofFailed, text)).message;
+    assert_eq!(named("--> external/can.floor+/src/lib.rt:3, ../can.mid+/src/lib.rt"), "--> members/mid/src/lib.rt:3, crates/b/src/lib.rt");
+    for own in ["left members/mid/src/lib.rt alone", "docs/external/can.mid+/x", "a/../can.mid+/x", "bazel-out/bin/external/can.mid+/mid.rti", "can.mid+/x"] {
+        assert_eq!(named(own), own);
+    }
+    // The stage's own folder of a member, as a message that leads through it gives it.
+    let stage = st.stage().unwrap();
+    let in_stage = |name: &str| st.staged_folder(name);
+    assert!(stage.join(in_stage("mid")).join("src/lib.rt").exists());
+    assert_eq!(named(&format!("({}/src/lib.rt)", in_stage("mid"))), "(crates/b/src/lib.rt)");
 }
