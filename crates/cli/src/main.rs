@@ -77,6 +77,7 @@ fn main() {
         cwd: std::env::current_dir().map_err(|e| e.to_string()),
         program: std::env::current_exe().map_err(|e| e.to_string()),
         releases,
+        sdk: rack_cli::SDK,
         terminal: std::io::stderr().is_terminal(),
         background: &rack_cli::start_background_check,
     };

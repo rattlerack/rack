@@ -52,6 +52,8 @@ pub struct Context<'a> {
     pub program: std::result::Result<PathBuf, String>,
     /// Where this rack's own releases are read from; `None` for a rack built from source.
     pub releases: Option<ReleaseSource>,
+    /// The SDK rack setup installs: [`SDK`] but in a test, whose registry publishes a synthetic one.
+    pub sdk: ShippedSdk<'a>,
     /// Whether stderr is a terminal: a newer release is told to a person, not to a script.
     pub terminal: bool,
     /// Starts `rack self check --background`, detached, writing to the log it is given.
@@ -72,8 +74,15 @@ const REGISTRY_REVIEW: Option<&str> = option_env!("RACK_REGISTRY_REVIEW");
 /// This rack's version: the one its commit was given, which version.txt and the workspace's Cargo.toml hold.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The SDK this rack ships with, which rack setup installs: the id release/versions/sdk.txt holds.
-pub const SDK: &str = env!("RACK_SDK_ID");
+/// A published SDK, by its id and its archive's SHA-256.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShippedSdk<'a> {
+    pub id: &'a str,
+    pub sha256: &'a str,
+}
+
+/// The SDK this rack ships with, which rack setup installs: the published archive sdk.txt names.
+pub const SDK: ShippedSdk<'static> = ShippedSdk { id: env!("RACK_SDK_ID"), sha256: env!("RACK_SDK_SHA256") };
 
 /// A parsed command line: the global flags, the command's words (its name, arguments and own
 /// flags, in order), and what follows "--".

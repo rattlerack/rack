@@ -20,7 +20,10 @@ pub fn rack_updates_itself_over_https() -> Outcome {
     let a = site.place("a");
     let state = a.home.join("cache/rattlerack/self-update.json");
 
-    let done = a.rack(&rack, 0, &["setup"]);
+    // This registry lists a synthetic SDK under the version rack ships with: setup refuses it, and takes it named.
+    let refused = a.rack(&rack, 4, &["setup"]);
+    assert!(refused["code"] == "INTEGRITY" && text(&refused["message"]).contains("than the one this rack ships with"), "{refused}");
+    let done = a.rack(&rack, 0, &["setup", "--sdk", &shipped_sdk()]);
     let installed = a.home.join("data/rattlerack/bin/rack");
     assert!(done["program"] == installed.to_str().unwrap() && done["sdk"] == shipped_sdk().as_str(), "setup: {done}");
     assert_eq!(file_sha256(&installed), file_sha256(&rack), "setup installed another executable");

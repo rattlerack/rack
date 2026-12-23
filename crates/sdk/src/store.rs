@@ -343,12 +343,34 @@ impl Manager {
     /// at any step leaves the store as it was. An SDK already installed from the same archive is
     /// checked again; one installed from another archive is refused.
     pub fn install(&self, cancel: &Cancel, id: &str) -> Result<InstallResult> {
+        self.install_from(cancel, id, None)
+    }
+
+    /// Installs the SDK a rack ships with, as [`Manager::install`] does, from the one archive that rack
+    /// was built for: a catalog that lists another archive for `id` is refused before anything is fetched.
+    pub fn install_shipped(&self, cancel: &Cancel, id: &str, sha256: &str) -> Result<InstallResult> {
+        self.install_from(cancel, id, Some(sha256))
+    }
+
+    fn install_from(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<InstallResult> {
         rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not an SDK id")))?;
         self.host.check_cpu()?;
         let _lock = self.lock_store()?;
         let cat = self.catalog(cancel, false)?;
         cat.use_sdk(id, Use::Fresh)?;
         let record = cat.parsed.sdks.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed SDK").clone();
+        if let Some(shipped) = shipped.filter(|s| *s != record.archive.sha256) {
+            let listed = &record.archive.sha256;
+            return Err(Error::new(
+                Code::Integrity,
+                format!(
+                    "the registry's catalog lists another SDK {id} than the one this rack ships with: archive {listed}, not {shipped}. A published SDK never changes, so either the catalog or this rack is not genuine, and rack fetched no SDK. Check this rack against its release's signed manifest, as the install guide says; if it is the released one, report this to the registry's maintainers"
+                ),
+            )
+            .with("sdk", id)
+            .with("shipped", shipped)
+            .with("catalog", listed));
+        }
         let s = self.store()?;
         match decide_install(&s, id, &record.archive.sha256) {
             InstallVerdict::Revalidate => {

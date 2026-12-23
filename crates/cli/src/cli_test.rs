@@ -33,6 +33,8 @@ fn refused_sandbox() -> rack_failure::Result<rack_bazel::Sandbox> {
 #[derive(Default)]
 struct Rack {
     releases: Option<ReleaseSource>,
+    /// The SDK it ships with, by id and archive digest; `None` for the one this build names.
+    sdk: Option<(String, String)>,
     env: std::collections::BTreeMap<&'static str, OsString>,
     terminal: bool,
     program: PathBuf,
@@ -63,6 +65,7 @@ fn invoke_as(rack: &Rack, environment: Environment, cwd: &Path, args: &[&str]) -
         cwd: Ok(cwd.to_path_buf()),
         program: Ok(rack.program.clone()),
         releases: rack.releases.clone(),
+        sdk: rack.sdk.as_ref().map_or(SDK, |(id, sha256)| ShippedSdk { id, sha256 }),
         terminal: rack.terminal,
         background: &background,
     };
@@ -182,6 +185,7 @@ fn test_no_trust_root_fails_closed() {
         cwd: Ok(home.path().to_path_buf()),
         program: Err("not run".into()),
         releases: None,
+        sdk: SDK,
         terminal: false,
         background: &|_| Ok(()),
     };
@@ -695,11 +699,66 @@ fn test_a_later_command_tells_a_newer_release_once() {
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "told twice in one day");
 }
 
+// rack setup installs the one archive this rack was built for: a catalog that lists its version with another
+// digest is refused, with nothing fetched or installed. An SDK the user names goes by the catalog.
+#[test]
+fn test_setup_refuses_a_catalog_with_another_archive_for_the_shipped_sdk() {
+    let f = Fixture::new("cli-setup-sdk");
+    let served = f.serve(&[("0.1.0", Status::Active)]);
+    let listed = &served.sdks[0].archive.sha256;
+    let shipped = "5".repeat(64);
+    std::fs::create_dir_all(f.home.path().join("home")).unwrap();
+    let rack = Rack { sdk: Some(("0.1.0".into(), shipped.clone())), ..released(&f) };
+    let ran = |code: i32, args: &[&str]| -> serde_json::Value {
+        let r = run_as(&f, &rack, &[&["--json"], args].concat());
+        assert_eq!(r.code, code, "{args:?}: {} {}", r.stdout, r.stderr);
+        serde_json::from_str(&r.stdout).unwrap()
+    };
+    let installed = || !ran(0, &["sdk", "list"])["result"]["installed"].as_array().unwrap().is_empty();
+
+    let error = &ran(4, &["setup"])["error"];
+    assert_eq!(error["code"], "INTEGRITY");
+    assert_eq!(error["details"], serde_json::json!({ "sdk": "0.1.0", "shipped": shipped, "catalog": listed }));
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("another SDK 0.1.0 than the one this rack ships with") && message.contains("report this to the registry's maintainers"), "{message}");
+    assert!(!installed(), "a refused SDK was installed");
+
+    assert_eq!(ran(0, &["setup", "--sdk", "0.1.0"])["result"]["sdk"], "0.1.0");
+    assert!(installed());
+    assert_eq!(ran(4, &["setup"])["error"]["code"], "INTEGRITY", "an installed SDK of another archive passed for the shipped one");
+}
+
+mod sdk_name {
+    include!("sdk_name.rs");
+
+    // The build takes the SDK's version and digest from the published archive's name, and from no other form.
+    #[test]
+    fn test_only_a_published_sdks_file_name_names_an_sdk() {
+        let digest = "0123456789abcdef".repeat(4);
+        let name = |id: &str, digest: &str| format!("sdk-{id}-linux-x86_64-avx2-{digest}.tar.gz");
+        assert_eq!(parse(&name("0.12.345", &digest)), Some(("0.12.345", digest.as_str())));
+        for bad in [
+            "0.1.0".to_string(),
+            name("0.1", &digest),
+            name("0.1.0.0", &digest),
+            name("0.01.0", &digest),
+            name("0.1.x", &digest),
+            name("0.1.0", &digest[1..]),
+            name("0.1.0", &digest.to_uppercase()),
+            name("0.1.0", &digest).replace("avx2", "avx512"),
+            name("0.1.0", &digest).replace(".tar.gz", ".zip"),
+            format!("{} ", name("0.1.0", &digest)),
+        ] {
+            assert_eq!(parse(&bad), None, "{bad:?}");
+        }
+    }
+}
+
 #[test]
 fn test_setup_update_and_uninstall_commands() {
     let f = Fixture::new("cli-setup");
-    f.serve(&[(SDK, Status::Active)]);
-    let rack = released(&f);
+    let served = f.serve(&[("0.1.0", Status::Active)]);
+    let rack = Rack { sdk: Some(("0.1.0".into(), served.sdks[0].archive.sha256.clone())), ..released(&f) };
     let home = f.home.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let installed = home.join(".local/share/rattlerack/bin/rack");
@@ -709,7 +768,7 @@ fn test_setup_update_and_uninstall_commands() {
         serde_json::from_str(&r.stdout).unwrap()
     };
     let done = ran(&rack, 0, &["setup"]);
-    assert_eq!(done["result"], serde_json::json!({ "version": VERSION, "program": installed, "manager": null, "pathEdits": done["result"]["pathEdits"], "sdk": SDK }));
+    assert_eq!(done["result"], serde_json::json!({ "version": VERSION, "program": installed, "manager": null, "pathEdits": done["result"]["pathEdits"], "sdk": "0.1.0" }));
     assert_eq!(done["result"]["pathEdits"][0], home.join(".profile").to_str().unwrap());
     assert_eq!(std::fs::read_to_string(&installed).unwrap(), "this rack");
     assert!(f.cli(0, &["sdk", "list"]).contains("\"default\":true"), "the SDK rack ships with is not the default");

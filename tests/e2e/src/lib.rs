@@ -80,9 +80,9 @@ pub fn rack_version() -> String {
     recorded("version.txt")
 }
 
-/// The id of the SDK the release ships with, which release/versions/sdk.txt holds.
+/// The id of the SDK the checkout's rack ships with.
 pub fn shipped_sdk() -> String {
-    recorded("release/versions/sdk.txt")
+    rack_cli::SDK.id.into()
 }
 
 fn recorded(name: &str) -> String {

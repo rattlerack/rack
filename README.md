@@ -56,7 +56,6 @@ before it publishes one, and rack checks them again when you build with it.
 | `docs/` | The documentation |
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
 | `registry/` | The seed cans and their submissions |
-| `release/versions/` | The id of the SDK rack ships with, and when that SDK was first released |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real SDK on a supported host |
@@ -82,7 +81,10 @@ qrust build
 
 on the Rust release `rust-toolchain.toml` names. `rack --version` prints the version
 that `version.txt` holds, which every commit raises: a released rack has the version of the commit it was
-built from. `release/versions/sdk.txt` holds the id of the SDK the release ships with.
+built from. `crates/cli/sdk.txt` names the SDK it ships with, by the file name of the published
+archive, which holds the SDK's version and SHA-256. A build reads that line and fetches nothing, so it needs no
+network for it; `rack setup` installs that archive and no other. The line changes when a new SDK has been published,
+to that SDK's file name: neither part of it is ever made up.
 
 The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its

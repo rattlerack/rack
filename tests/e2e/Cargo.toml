@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+rack-cli.workspace = true
 rack-schema.workspace = true
 rack-project.workspace = true
 rack-registrytest.workspace = true

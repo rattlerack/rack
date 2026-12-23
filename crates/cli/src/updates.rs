@@ -10,7 +10,7 @@ use rack_schema::Time;
 use rack_sdk::Dirs;
 
 use crate::json::J;
-use crate::{Context, Getenv, Invocation, SDK, SELF_USAGE, SETUP_USAGE, VERSION, split_command};
+use crate::{Context, Getenv, Invocation, SELF_USAGE, SETUP_USAGE, ShippedSdk, VERSION, split_command};
 
 pub use rack_release::Source as ReleaseSource;
 
@@ -100,26 +100,44 @@ pub(crate) fn setup_command(ctx: &Context, inv: &Invocation) -> i32 {
         if !cl.args.is_empty() {
             return Err(Error::new(Code::InvalidArgument, "setup takes options only"));
         }
-        let sdk = cl.values.get("--sdk").cloned().unwrap_or_else(|| SDK.into());
-        if sdk != "none" {
-            rack_schema::check_version_string(&sdk).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--sdk {sdk:?} is neither an SDK id nor none")))?;
-        }
-        Ok((Some(sdk).filter(|s| s != "none"), !cl.set.contains("--no-modify-path")))
+        let sdk = match cl.values.get("--sdk").map(String::as_str) {
+            None => SetupSdk::Shipped(ctx.sdk),
+            Some("none") => SetupSdk::None,
+            Some(id) => {
+                rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--sdk {id:?} is neither an SDK id nor none")))?;
+                SetupSdk::Named(id.into())
+            }
+        };
+        Ok((sdk, !cl.set.contains("--no-modify-path")))
     });
     let (sdk, modify_path) = match parsed {
         Ok(p) => p,
         Err(e) => return ctx.fail(inv.json, &e, SETUP_USAGE),
     };
-    match set_up(ctx, inv.json, sdk.as_deref(), modify_path) {
+    match set_up(ctx, inv.json, &sdk, modify_path) {
         Ok((result, text)) => ctx.succeed(inv.json, result, &text),
         Err(e) => ctx.fail(inv.json, &e, ""),
     }
 }
 
-fn set_up(ctx: &Context, json: bool, sdk: Option<&str>, modify_path: bool) -> Result<(J, String)> {
+/// The SDK rack setup installs.
+enum SetupSdk<'a> {
+    /// The one this rack ships with, from its archive alone.
+    Shipped(ShippedSdk<'a>),
+    /// The one --sdk names, from the archive the catalog lists.
+    Named(String),
+    None,
+}
+
+fn set_up(ctx: &Context, json: bool, sdk: &SetupSdk, modify_path: bool) -> Result<(J, String)> {
     let rack = installation(ctx)?;
+    let id = match sdk {
+        SetupSdk::Shipped(s) => Some(s.id),
+        SetupSdk::Named(id) => Some(id.as_str()),
+        SetupSdk::None => None,
+    };
     // A rack that can reach no registry says so before it changes anything.
-    let manager = sdk.map(|id| ctx.manager(json).map(|m| (m, id))).transpose()?;
+    let manager = id.map(|id| ctx.manager(json).map(|m| (m, id))).transpose()?;
     let done = rack.setup(VERSION, modify_path, Time::now())?;
     let program = done.program.display().to_string();
     let mut text = match &done.package {
@@ -130,8 +148,15 @@ fn set_up(ctx: &Context, json: bool, sdk: Option<&str>, modify_path: bool) -> Re
         text.push_str(&format!("put {} first on PATH, in {}\n", rack.dirs.bin().display(), paths(&done.path_edits).join(", ")));
     }
     if let Some((m, id)) = &manager {
-        if m.store()?.lookup(id).is_none() {
-            m.install(ctx.cancel, id)?;
+        let store = m.store()?;
+        match (sdk, store.lookup(id)) {
+            (SetupSdk::Shipped(s), installed) if installed != Some(s.sha256) => {
+                m.install_shipped(ctx.cancel, id, s.sha256)?;
+            }
+            (SetupSdk::Named(_), None) => {
+                m.install(ctx.cancel, id)?;
+            }
+            _ => {}
         }
         if m.default_sdk()?.is_none() {
             m.set_default(ctx.cancel, id)?;
@@ -147,7 +172,7 @@ fn set_up(ctx: &Context, json: bool, sdk: Option<&str>, modify_path: bool) -> Re
         ("program", J::str(&program)),
         ("manager", J::opt(&done.package.map(|p| p.manager))),
         ("pathEdits", J::strs(&paths(&done.path_edits))),
-        ("sdk", J::opt(&sdk.map(str::to_string))),
+        ("sdk", J::opt(&id.map(str::to_string))),
     ]);
     Ok((result, text))
 }
