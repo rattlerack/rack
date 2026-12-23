@@ -112,6 +112,7 @@ fn check(req: &CheckRequest) -> rack_failure::Result<CheckResult> {
         tests: [(test, "PASSED".to_string())].into(),
         graph,
         evidence: [("build/events.json".to_string(), events)].into(),
+        results: None,
     })
 }
 

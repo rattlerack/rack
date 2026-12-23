@@ -1,0 +1,2 @@
+error: proofs needs a command: export, import, remove
+hint: `rack proofs --help` says what each does

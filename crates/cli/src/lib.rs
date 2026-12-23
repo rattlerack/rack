@@ -200,6 +200,7 @@ fn dispatch(s: &Session) -> Result<Ended> {
             Some(("self", sub)) => updates::self_command(s, sub),
             Some(("can", "list")) => project::can_list(s),
             Some(("can", _)) => project::can_prepare(s),
+            Some(("proofs", sub)) => project::proofs(s, sub),
             Some(_) => project::cache_prune(s),
             None => match name {
                 "init" => project::init(s),

@@ -25,6 +25,11 @@ pub fn report_name(name: &str, version: &str, sdk: &str, digest: &str) -> String
     format!("proof-{name}-{version}-sdk-{sdk}-{digest}.json")
 }
 
+/// The published file name of a release's proof results with an SDK.
+pub fn results_name(name: &str, version: &str, sdk: &str, digest: &str) -> String {
+    format!("results-{name}-{version}-sdk-{sdk}-{digest}.tar.gz")
+}
+
 /// The URL a release registry publishes a file of a product's version at.
 pub fn asset_url(registry: &str, product: &str, version: &str, file: &str) -> String {
     format!("{registry}/{product}/{CHANNEL}/{version}/{file}")

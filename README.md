@@ -6,7 +6,7 @@ of signed rattle cans; and a reproducible, proof-enabled Bazel build workflow.
 
 A **rattle can** (a **can**, for short) is a Rattle library published in rack's registry: its source,
 specifications and proofs, in one archive that never changes. The registry checks every proof
-before it publishes one, and rack checks them again when you build with it.
+before it publishes one, and `rack verify` checks them all again on your machine.
 
 > **Warning: experimental research software.** Rattle is an experimental
 > research language and toolchain. Its upstream is a research preview that is

@@ -120,7 +120,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "cache", "can", "search", "info", "registry", "setup", "self",
+        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -170,6 +170,7 @@ fn test_help_lists_commands() {
         ("doctor --help", "delegated"),
         ("lock --help", "--regenerate"),
         ("cache --help", "prune"),
+        ("proofs import --help", "cannot tell whether it is true"),
         ("run --help", "128 plus the signal"),
         ("can prepare --help", "version.toml"),
         ("can --help", "can list"),
@@ -377,6 +378,16 @@ fn test_project_commands_reject_invalid_invocations() {
         &["cache"],
         &["cache", "clean"],
         &["--offline", "cache", "prune"],
+        &["proofs"],
+        &["proofs", "list"],
+        &["proofs", "export"],
+        &["proofs", "export", "x", "--out", "y"],
+        &["proofs", "import"],
+        &["proofs", "import", "x", "--out", "y"],
+        &["proofs", "import", "x", "--sha256", "abc"],
+        &["proofs", "remove"],
+        &["proofs", "remove", "--imported", "--all"],
+        &["--offline", "proofs", "remove", "--all"],
         &["sdk", "use"],
         &["--offline", "sdk", "use", "0.1.0"],
         &["can"],
@@ -595,6 +606,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         tests: [("//:hexbite_test".to_string(), "PASSED".to_string())].into(),
         assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
         checked_at: Time::now(),
+        results: None,
     };
     let report = rack_schema::canonical(&report.value()).unwrap();
     let build = f.home.path().join("build");

@@ -8,8 +8,8 @@ Start:
 
 Work on a project:
   check   check the code quickly while you edit it
-  test    run the tests from the lock, every proof checked
-  build   build from the lock, every proof checked
+  test    run the tests from the lock
+  build   build from the lock
   run     build the program and run it confined
   verify  check every proof again from scratch
 
@@ -40,6 +40,9 @@ rack itself:
   self update     replace rack by its newest release
   self uninstall  remove rack and everything it keeps
   cache prune     remove cached archives nothing needs
+  proofs export   write the last build's proof results to a file, for another machine
+  proofs import   take the proof results in a file, all or none
+  proofs remove   forget kept proof results
 
 The registry maintainer's commands are under `rack registry --help`.
 

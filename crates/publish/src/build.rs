@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use rack_failure::{Code, Error, Result};
 use rack_project::{MANIFEST_FILE, MODULE_FILE};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{LockedCan, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, SdkManifest, Time};
+use rack_schema::{Archive, LockedCan, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, SdkManifest, Time};
 use rack_transport::{Cancel, Cas, Policy};
 use rack_trust::Catalog;
 
 use crate::policy::RULE_DEPENDENCY;
 use crate::publication::{EVIDENCE_DIR, make_temp_dir, write_built};
-use crate::review::Candidate;
+use crate::review::{Candidate, asset_url, results_name};
 use crate::snapshot::{prepare_out, write_new};
 use crate::state::State;
 
@@ -39,6 +39,9 @@ pub struct CheckResult {
     pub tests: BTreeMap<String, String>,
     pub graph: Vec<LockedCan>,
     pub evidence: BTreeMap<String, PathBuf>,
+    /// The archive of what the build's proof steps of the library itself gave, under the request's folder;
+    /// none when the SDK's rules cannot record them.
+    pub results: Option<PathBuf>,
 }
 
 /// Runs a checked build: the project's proof-enabled build and its tests in the sandbox, as rack
@@ -96,6 +99,16 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
     result
 }
 
+/// Copies a release's proof results to the build's output, under their published name, and returns what
+/// the proof report says of them.
+fn keep_results(s: &State, c: &Candidate, path: &Path, out: &Path) -> Result<Archive> {
+    let data = fs::read(path).map_err(|e| Error::wrap(Code::Io, e, "cannot read the build's proof results"))?;
+    let sha256 = rack_project::sha256(&data);
+    let name = results_name(&c.record.name, &c.record.version, &c.sdk.id, &sha256);
+    write_new(&out.join(&name), &data)?;
+    Ok(Archive { url: asset_url(&s.config.release_registry, &c.record.name, &c.record.version, &name), sha256, size_bytes: data.len() as i64 })
+}
+
 fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<CanRecord> {
     let work = make_temp_dir(out, "project-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a project folder in {}", out.display())))?;
     let result = check_staged(s, c, check, releases, view, &work, out, now);
@@ -111,6 +124,7 @@ fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], 
     stage(c, &dir)?;
     let res = check(&CheckRequest { dir, sdk: c.sdk.clone(), releases: releases.to_vec(), cas: view.to_path_buf() })?;
     let sdk_record = s.ledger.sdk(&c.sdk.id).ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", c.sdk.id)))?;
+    let results = res.results.as_deref().map(|path| keep_results(s, c, path, out)).transpose()?;
     let report = ProofReport {
         name: c.record.name.clone(),
         version: c.record.version.clone(),
@@ -130,6 +144,7 @@ fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], 
         tests: res.tests,
         assumptions: rack_schema::PROOF_TRUST_STATEMENT.to_string(),
         checked_at: now,
+        results,
     };
     let data = rack_schema::canonical(&report.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the proof report"))?;
     ProofReport::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, "the checked build gave an invalid proof report"))?;

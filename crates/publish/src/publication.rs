@@ -13,7 +13,7 @@ use rack_transport::{Cancel, Cas, Policy};
 use crate::archive::archive_name;
 use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_NAME, RULE_REPORT, RULE_REVIEW, RULE_SDK, RULE_STATUS, RULE_UPLOAD};
 use crate::index::Index;
-use crate::review::{Candidate, Listed, SdkSource, asset_url, check_review, report_name, review};
+use crate::review::{Candidate, Listed, SdkSource, asset_url, check_review, report_name, results_name, review};
 use crate::state::{State, create_file};
 use crate::tree::read_regular;
 
@@ -37,6 +37,8 @@ pub struct Built {
     pub archive: Vec<u8>,
     pub report: Vec<u8>,
     pub parsed: ProofReport,
+    /// The archive of the release's proof results, when the report names one.
+    pub results: Option<Vec<u8>>,
 }
 
 /// Reads a checked build's output folder.
@@ -58,8 +60,19 @@ pub fn read_built(dir: &Path) -> Result<Built> {
         return Err(policy_error(RULE_REPORT, &report_name(&r.name, &r.version, &sdk, &report_sha), format!("the proof report is not the one {RELEASE_FILE} names")));
     }
     let parsed = ProofReport::parse(&report).map_err(|e| Error::wrap(Code::Policy, e, "the proof report is invalid").with("rule", RULE_REPORT))?;
+    let results = match &parsed.results {
+        None => None,
+        Some(a) => {
+            let name = results_name(&r.name, &r.version, &sdk, &a.sha256);
+            let data = read_asset(dir, &name, rack_schema::MAX_PROOF_RESULTS_BYTES as u64)?;
+            if rack_project::sha256(&data) != a.sha256 || data.len() as i64 != a.size_bytes {
+                return Err(policy_error(RULE_REPORT, &name, "the proof results are not the ones the proof report names"));
+            }
+            Some(data)
+        }
+    };
     let entry = read_asset(dir, ENTRY_FILE, rack_schema::MAX_ENTRY_BYTES as u64)?;
-    Ok(Built { record: r, entry, archive, report, parsed })
+    Ok(Built { record: r, entry, archive, report, parsed, results })
 }
 
 fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
@@ -122,9 +135,10 @@ impl Uploads<'_> {
 /// Catalogues a checked build (section 8.5, F14) of a version that the index lists: it reviews
 /// the version again from its repository's `clone`, checks that the entry is byte for byte the one
 /// the build was made from, and that the build's record, archive and proof report are exactly what
-/// that review and the ledger's SDK give, fetches the archive and report from their public
-/// release URLs and compares them byte for byte, and appends the publication, or the SDK's
-/// attestation of a published version, to the ledger with the record of who reviewed it.
+/// that review and the ledger's SDK give, fetches the archive, the report and the proof results
+/// that the report names from their public release URLs and compares them byte for byte, and
+/// appends the publication, or the SDK's attestation of a published version, to the ledger with
+/// the record of who reviewed it.
 #[allow(clippy::too_many_arguments)]
 pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, reviewed: &Review, sdks: SdkSource, u: &Uploads, now: Time) -> Result<LedgerEvent> {
     let b = read_built(build_dir)?;
@@ -156,8 +170,17 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
     }
     let ledger_sdk = s.ledger.sdk(&sdk.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", sdk.id)))?;
     check_report(&b.parsed, rec, &ledger_sdk, sdk)?;
+    if let Some(a) = &b.parsed.results {
+        let want = asset_url(&s.config.release_registry, &rec.name, &rec.version, &results_name(&rec.name, &rec.version, &sdk.id, &a.sha256));
+        if a.url != want {
+            return Err(policy_error(RULE_REPORT, "", format!("the proof results' URL is {}, not {want}", a.url)));
+        }
+    }
     u.fetch(&rec.archive.url, &b.archive)?;
     u.fetch(&report_url, &b.report)?;
+    if let (Some(a), Some(data)) = (&b.parsed.results, &b.results) {
+        u.fetch(&a.url, data)?;
+    }
     let digest = rec.proof_report_sha256_by_sdk.get(&sdk.id).cloned().unwrap_or_default();
     s.append(c.change(reviewed, &digest, &report_url), now)
 }

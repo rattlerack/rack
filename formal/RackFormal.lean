@@ -16,3 +16,5 @@ import RackFormal.Terminal
 import RackFormal.TerminalLaws
 import RackFormal.Index
 import RackFormal.IndexLaws
+import RackFormal.Proofs
+import RackFormal.ProofsLaws

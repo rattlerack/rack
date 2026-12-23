@@ -5,7 +5,7 @@ Search the catalog's cans by name and description.
 Lists each can by its newest active release, sorted by name, at most 100. A rattle can (a
 can, for short) is a Rattle library published in rack's registry: its source,
 specifications and proofs in one archive that never changes, every proof checked before
-it is published and again when you build.
+it is published. A build takes the results of that check; rack verify checks all again.
 
   QUERY  what a can's name or description has, in any case; every can without it
 

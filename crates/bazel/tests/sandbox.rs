@@ -25,7 +25,7 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(init(&args[2..]));
     }
-    let tests: [Test; 19] = [
+    let tests: [Test; 20] = [
         ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
         ("unsupported_host_fails_closed", unsupported_host_fails_closed),
         ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -38,6 +38,7 @@ fn main() {
         ("limits_hold", limits_hold),
         ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
         ("export_of_a_folder", export_of_a_folder),
+        ("gathered_folders_come_out_of_a_failure_too", gathered_folders_come_out_of_a_failure_too),
         ("exported_links_are_checked", exported_links_are_checked),
         ("operation_bounds_swap", operation_bounds_swap),
         ("build_checks_proofs_and_tests_run", build_checks_proofs_and_tests_run),
@@ -462,6 +463,37 @@ fn export_of_a_folder() -> Outcome {
     Ok(())
 }
 
+// The folders with a suffix are exported wherever they lie, by a command that fails too; no link is
+// followed to one, and a folder given to the sandbox cannot be written.
+fn gathered_folders_come_out_of_a_failure_too() -> Outcome {
+    let s = supported_host()?;
+    let dir = Scratch::new("gather");
+    let kept = input(&dir, "kept", &[("a.tar", "kept")]);
+    let spec = |script: &str, out: &str| Spec {
+        command: cmd(script),
+        given: BTreeMap::from([("own".to_string(), kept.clone())]),
+        gather: Some(Gather { under: "link".into(), suffix: ".record".into() }),
+        export_dir: Some(dir.path().join(out)),
+        limits: test_limits(),
+        ..Spec::default()
+    };
+    let make = "mkdir -p /scratch/bin/x/a.record /scratch/bin/b.record /scratch/else/c.record && ln -s bin /scratch/link && printf a > /scratch/bin/x/a.record/a && printf b > /scratch/bin/b.record/b && printf c > /scratch/else/c.record/c && ln -s /scratch/else /scratch/bin/else && printf n > /scratch/bin/plain";
+    let (res, _, stderr) = run(&s, spec(&format!("{make}; echo forged > /given/own/a.tar; echo forged > /given/own/b.tar; rm -f /given/own/a.tar; exit 3"), "out"));
+    assert_eq!(res.exit_code, 3, "{stderr}");
+    let out = dir.path().join("out").join(GATHERED);
+    let read = |file: &str| fs::read_to_string(out.join(file)).ok();
+    assert_eq!((read("x/a.record/a"), read("b.record/b")), (Some("a".into()), Some("b".into())));
+    assert!(!out.join("else").exists() && !out.join("plain").exists(), "more was exported than the folders with the suffix");
+    assert!(fs::read_to_string(kept.join("a.tar")).unwrap() == "kept" && !kept.join("b.tar").exists(), "a folder given to the sandbox was written");
+    // With nothing to look in, nothing is there.
+    let (res, _, stderr) = run(&s, spec("true", "none"));
+    assert!(res.exit_code == 0 && !dir.path().join("none").join(GATHERED).exists(), "{stderr}");
+    // A link in such a folder is refused, and nothing is exported.
+    let (res, _, stderr) = run(&s, spec(&format!("{make}; ln -s /given/own/a.tar /scratch/bin/b.record/l"), "linked"));
+    assert!(res.exit_code == 125 && stderr.contains("is not a regular file") && !dir.path().join("linked").exists(), "exit {}, {stderr}", res.exit_code);
+    Ok(())
+}
+
 // What the sandbox says of links is checked on the host before a path of it is used.
 fn exported_links_are_checked() -> Outcome {
     let dir = Scratch::new("links");
@@ -521,7 +553,7 @@ fn build_limits() -> Limits {
 }
 
 fn workspace(sdk: &Path, m: &rack_schema::SdkManifest, input: &Path) -> Workspace {
-    Workspace { sdk: sdk.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default() }
+    Workspace { sdk: sdk.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default(), results: None }
 }
 
 /// Copies a fixture folder.

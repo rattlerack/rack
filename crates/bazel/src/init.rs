@@ -14,7 +14,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::{HOME_PATH, INPUT_PATH, InitConfig, MAX_EXPORTED, SANDBOX_HOSTNAME, SCRATCH_PATH, SDK_PATH, STARTED_BYTE, WORKSPACE_PATH, valid_link};
+use crate::sandbox::{GATHERED, Gather, HOME_PATH, INPUT_PATH, InitConfig, MAX_EXPORTED, SANDBOX_HOSTNAME, SCRATCH_PATH, SDK_PATH, STARTED_BYTE, WORKSPACE_PATH, valid_link};
 
 /// The init's own status when it, and not the command, fails.
 pub(crate) const FAILED: i32 = 125;
@@ -122,7 +122,7 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
     if cfg.export {
         let results: &[String] = if status == 0 { &cfg.results } else { &[] };
         let trees: Vec<&str> = cfg.trees.iter().filter(|t| status == 0 || t.always).map(|t| t.path.as_str()).collect();
-        if let Err(e) = export(results, &cfg.logs, &trees) {
+        if let Err(e) = export(results, &cfg.logs, &trees, cfg.gather.as_ref()) {
             let _ = writeln!(stderr, "rack sandbox: cannot export: {e}");
             return FAILED;
         }
@@ -187,15 +187,15 @@ fn stage(from: &Path, to: &Path) -> io::Result<()> {
 /// Writes the results, the logs that exist and the folders as a tar.gz on the export descriptor:
 /// results/PATH, logs/PATH, and trees/PATH with links/PATH.json. A result and a folder must exist;
 /// a log is sent when the command wrote it.
-fn export(results: &[String], logs: &[String], trees: &[&str]) -> io::Result<()> {
+fn export(results: &[String], logs: &[String], trees: &[&str], gather: Option<&Gather>) -> io::Result<()> {
     // SAFETY: the sandbox gives the init descriptor 3, which nothing else here owns.
     let out = unsafe { File::from_raw_fd(EXPORT_FD) };
     // The stream never leaves this host. A folder may hold a gigabyte, which would take longer to
     // compress than to make.
-    let level = if trees.is_empty() { flate2::Compression::default() } else { flate2::Compression::none() };
+    let level = if trees.is_empty() && gather.is_none() { flate2::Compression::default() } else { flate2::Compression::none() };
     let gz = flate2::write::GzEncoder::new(out, level);
     let mut tw = tar::Builder::new(gz);
-    if let Err(e) = write_exports(&mut tw, results, logs, trees) {
+    if let Err(e) = write_exports(&mut tw, results, logs, trees, gather) {
         // Dropped, the writers would end the stream as if it were whole. Left as it is, it is cut
         // short, and the host takes nothing from it.
         std::mem::forget(tw);
@@ -204,7 +204,7 @@ fn export(results: &[String], logs: &[String], trees: &[&str]) -> io::Result<()>
     tw.into_inner()?.finish()?.flush()
 }
 
-fn write_exports<W: Write>(tw: &mut tar::Builder<W>, results: &[String], logs: &[String], trees: &[&str]) -> io::Result<()> {
+fn write_exports<W: Write>(tw: &mut tar::Builder<W>, results: &[String], logs: &[String], trees: &[&str], gather: Option<&Gather>) -> io::Result<()> {
     for (prefix, paths, required) in [("results", results, true), ("logs", logs, false)] {
         for p in paths {
             match export_file(tw, prefix, p) {
@@ -224,6 +224,43 @@ fn write_exports<W: Write>(tw: &mut tar::Builder<W>, results: &[String], logs: &
         h.set_mode(0o644);
         h.set_mtime(0);
         tw.append_data(&mut h, format!("links/{tree}.json"), data.as_slice())?;
+    }
+    if let Some(g) = gather {
+        match fs::canonicalize(Path::new(SCRATCH_PATH).join(&g.under)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            under => gather_folders(tw, &under?, "", &g.suffix, &mut count)?,
+        }
+    }
+    Ok(())
+}
+
+/// Exports the files of each folder below `dir`, at `rel` in it, whose name ends with `suffix`.
+fn gather_folders<W: Write>(tw: &mut tar::Builder<W>, dir: &Path, rel: &str, suffix: &str, count: &mut usize) -> io::Result<()> {
+    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        // Of the entry itself: a link to a folder is none.
+        if !e.file_type()?.is_dir() {
+            continue;
+        }
+        let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
+        let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        if !at.ends_with(suffix) {
+            gather_folders(tw, &e.path(), &at, suffix, count)?;
+            continue;
+        }
+        for file in fs::read_dir(e.path())? {
+            let file = file?;
+            *count += 1;
+            if *count > MAX_EXPORTED {
+                return Err(io::Error::other(format!("there are more than {MAX_EXPORTED} files to gather")));
+            }
+            let name = file.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
+            if !file.file_type()?.is_file() {
+                return Err(io::Error::other(format!("{at}/{name} is not a regular file")));
+            }
+            append_file(tw, &format!("{GATHERED}/{at}/{name}"), &file.path())?;
+        }
     }
     Ok(())
 }

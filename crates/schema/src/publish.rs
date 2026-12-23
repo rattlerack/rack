@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::base64;
-use crate::documents::{LockedCan, MAX_LOCKED_CANS, decode_base64, parse_document};
+use crate::documents::{Archive, LockedCan, MAX_LOCKED_CANS, decode_base64, parse_document};
 use crate::encode::{m, nullable, string_map, strings};
 use crate::entry::check_source_folder;
 use crate::fields::*;
@@ -16,6 +16,8 @@ use crate::Error;
 pub const MAX_REVIEW_BYTES: usize = 16 << 10;
 pub const MAX_REGISTRY_CONFIG_BYTES: usize = 16 << 10;
 pub const MAX_PROOF_REPORT_BYTES: usize = 1 << 20;
+/// The largest archive of a release's proof results.
+pub const MAX_PROOF_RESULTS_BYTES: i64 = 256 << 20;
 pub const MAX_CAN_FILES: usize = 2000;
 pub const MAX_DESCRIPTION: usize = 256;
 
@@ -242,6 +244,9 @@ pub struct ProofReport {
     pub tests: BTreeMap<String, String>,
     pub assumptions: String,
     pub checked_at: Time,
+    /// The published archive of what each proof step of the release gave, for a build to take; none when
+    /// the SDK's rules could not record them.
+    pub results: Option<Archive>,
 }
 
 /// The SDK a release was checked with.
@@ -324,13 +329,19 @@ impl ProofReport {
         }
         let assumptions = o.string("assumptions", &one_of(&[PROOF_TRUST_STATEMENT]))?;
         let checked_at = o.time("checkedAt")?;
+        let results = if o.has("results") {
+            let (v, path) = o.field("results")?;
+            Some(Archive::read(v, &path, MAX_PROOF_RESULTS_BYTES)?)
+        } else {
+            None
+        };
         o.done()?;
-        Ok(ProofReport { name, version, archive_sha256, source_repo, source_commit, source_path, sdk, graph, build, test, tests, assumptions, checked_at })
+        Ok(ProofReport { name, version, archive_sha256, source_repo, source_commit, source_path, sdk, graph, build, test, tests, assumptions, checked_at, results })
     }
 
     /// The report as a JSON value.
     pub fn value(&self) -> Value {
-        Value::obj(vec![
+        let mut members = vec![
             m("schema", Value::int(1)),
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
@@ -353,7 +364,11 @@ impl ProofReport {
             m("tests", string_map(&self.tests)),
             m("assumptions", Value::str(&self.assumptions)),
             m("checkedAt", Value::str(format_time(self.checked_at))),
-        ])
+        ];
+        if let Some(results) = &self.results {
+            members.push(m("results", results.value()));
+        }
+        Value::obj(members)
     }
 }
 

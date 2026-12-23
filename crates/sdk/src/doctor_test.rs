@@ -141,6 +141,26 @@ fn doctor_disk_counts_what_rack_holds() {
     }
 }
 
+// Kept proof results are no part of what rack needs. Where the disk is short, doctor says what they
+// take and how to free it.
+#[test]
+fn doctor_disk_says_what_kept_results_take() {
+    let mut f = Fixture::new("doctor-kept");
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+    let disk = |f: &mut Fixture, free: u64| {
+        f.m.host.free_bytes = Box::new(move |_| Ok(free));
+        check_of(&f.m.doctor(&Cancel::new()), "disk")
+    };
+    let none = disk(&mut f, MIN_FREE_BYTES - 1);
+    assert!(none.status == FAIL && !none.message.contains("proof results"), "{none:?}");
+    let kept = f.m.dirs.proofs().join("sdk/own/key.tar");
+    fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    fs::File::create(&kept).unwrap().set_len(3 << 30).unwrap();
+    let short = disk(&mut f, MIN_FREE_BYTES - 1);
+    assert!(short.status == FAIL && short.message.contains("3.0 GiB more") && short.message.contains("rack proofs remove --all"), "{short:?}");
+    assert_eq!(disk(&mut f, MIN_FREE_BYTES).status, PASS);
+}
+
 /// Whether a trust-state message names the trust root the build embeds: its registry id, its
 /// origin and its key's fingerprint, which a user compares with the fingerprint published with
 /// the release (S02), and whether its registry asks for a second person's review.

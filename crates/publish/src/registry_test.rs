@@ -33,6 +33,7 @@ pub(crate) fn report_for(c: &Candidate, sdk: &FixtureSdk, edit: Option<&dyn Fn(&
         tests: [(format!("//:{}_test", c.record.name), "PASSED".to_string())].into(),
         assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
         checked_at: T0,
+        results: None,
     };
     if let Some(edit) = edit {
         edit(&mut r);

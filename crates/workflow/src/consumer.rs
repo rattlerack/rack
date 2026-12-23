@@ -59,6 +59,7 @@ impl Env<'_> {
             progress: self.progress.clone(),
             overrides,
             expect: None,
+            results: None,
         }
     }
 }

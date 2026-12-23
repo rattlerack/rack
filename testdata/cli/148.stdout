@@ -1,0 +1,11 @@
+Usage: rack proofs export --out FILE
+
+Write the last build's proof results to a file, for another machine.
+
+Writes the results that the last build of the project here used and made. rack keeps the
+result of each proof step that a build proves, and a later build of any project of yours
+takes it where the compiler, the step's arguments and all that it reads are the same.
+
+  --out FILE  a new file
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.

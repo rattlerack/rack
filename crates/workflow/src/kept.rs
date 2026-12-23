@@ -26,7 +26,7 @@ const RECORD: &str = "record.json";
 const FILES: &str = "files";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct Stamp {
+pub(crate) struct Stamp {
     size: u64,
     inode: u64,
     modified: (i64, i64),
@@ -34,15 +34,19 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(m: &fs::Metadata) -> Stamp {
+    pub(crate) fn of(m: &fs::Metadata) -> Stamp {
         Stamp { size: m.size(), inode: m.ino(), modified: (m.mtime(), m.mtime_nsec()), changed: (m.ctime(), m.ctime_nsec()) }
     }
 
     /// Whether a change of the file from now on would show in its stamp: its last one was not within
     /// the present tick of the clock that marks them, which is at most 10 ms long.
-    fn settled(&self) -> bool {
+    pub(crate) fn settled(&self) -> bool {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128);
         now - (i128::from(self.changed.0) * 1_000_000_000 + i128::from(self.changed.1)) > 20_000_000
+    }
+
+    pub(crate) fn size(&self) -> u64 {
+        self.size
     }
 }
 
@@ -70,18 +74,18 @@ pub(crate) struct Part {
     pub key: String,
 }
 
-fn io_err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> Error {
+pub(crate) fn io_err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> Error {
     let what = format!("{what} {}", path.display());
     move |e| Error::wrap(Code::Io, e, what)
 }
 
 /// The host's present boot. A stamp is taken for good only with one, so a host that names none has
 /// its files hashed each time.
-fn boot() -> String {
+pub(crate) fn boot() -> String {
     fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default()
 }
 
-fn hash(path: &Path) -> io::Result<String> {
+pub(crate) fn hash(path: &Path) -> io::Result<String> {
     rack_transport::sha256_of(File::open(path)?)
 }
 

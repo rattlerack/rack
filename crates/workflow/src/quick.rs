@@ -16,6 +16,7 @@ use rack_sdk::Inventory;
 use rack_transport::Cancel;
 
 use crate::kept::{Part, why};
+use crate::proofs::Reusing;
 use crate::staged::{Staged, graph_text, same_graph};
 
 /// The folder of a project that is the root module in the sandbox, beside the folders of the modules that its trial reads, as
@@ -48,7 +49,12 @@ pub struct Quick<'a> {
     project: Part,
     cache: Part,
     say: &'a dyn Fn(&str),
+    /// Gives the kept proof results to what prepares the project's part.
+    reusing: Option<StartReusing<'a>>,
 }
+
+/// Starts a reuse of kept proof results, where the SDK and the run allow one.
+pub type StartReusing<'a> = &'a dyn Fn() -> Result<Option<Reusing<'a>>>;
 
 /// How a trial ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,7 +251,14 @@ impl<'a> Quick<'a> {
             cache: Part { dir: kept.join("cache"), key: rack_project::sha256(format!("{sdk_key}\n{}", rack_project::sha256(lock)).as_bytes()) },
             shared: Part { dir: prepared.join(sdk_sha256), key: sdk_key },
             say,
+            reusing: None,
         })
+    }
+
+    /// The check, with what it prepares of the project taking kept proof results.
+    pub fn with_results(mut self, reusing: StartReusing<'a>) -> Quick<'a> {
+        self.reusing = Some(reusing);
+        self
     }
 
     /// Makes what is missing or cannot be used, saying so, and holds the shared part: until the lock
@@ -301,7 +314,7 @@ impl<'a> Quick<'a> {
             let seed = rack_project::init(&temp, "seed", "lib", &self.st.sdk)?.path;
             let workspace = rack_project::Workspace::alone(rack_project::read_manifest(&seed)?, vec![])?;
             let (state, targets) = (seed.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
-            let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides: BTreeMap::new(), expect: None, ..self.st.clone() };
+            let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides: BTreeMap::new(), expect: None, results: None, ..self.st.clone() };
             let made = prepare(cancel, s, &st, &st.stage()?, &temp.join("out"))?;
             self.shared.put(&made.modules, &made.links)
         })();
@@ -323,7 +336,13 @@ impl<'a> Quick<'a> {
                 }
                 let sources = temp.join("sources");
                 self.st.copy_sources(self.st.member(&self.st.targets[0]), &sources)?;
-                Ok((prepare(cancel, s, self.st, &input, &temp.join("out"))?, proof_files(&sources)?))
+                let reusing = self.reusing.map_or(Ok(None), |start| start())?;
+                let st = Staged { results: reusing.as_ref().map(Reusing::given), ..self.st.clone() };
+                let prepared = prepare(cancel, s, &st, &input, &temp.join("out"))?;
+                if let Some(r) = reusing {
+                    r.finish(&temp.join("out"))?;
+                }
+                Ok((prepared, proof_files(&sources)?))
             })();
             let _ = rack_project::remove_tree(&input);
             let (made, files) = made?;

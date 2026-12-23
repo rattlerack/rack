@@ -106,6 +106,7 @@ fn staged(dir: &Path, m: &Manifest, sdk_dir: &Path, sdk: &SdkManifest, releases:
         overrides: BTreeMap::new(),
         expect: None,
         progress: Default::default(),
+        results: None,
     }
 }
 

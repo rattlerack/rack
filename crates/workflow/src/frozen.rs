@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Project, Workspace, member_path};
+use rack_project::{Project, Purpose, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{Lock, format_time};
 use rack_sdk::Installed;
@@ -17,6 +17,7 @@ use crate::archive::{generation_sdk, temp_dir};
 use crate::consumer::{Env, CanRef, count_of, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
+use crate::proofs::{Counts, Reusing};
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
@@ -32,6 +33,9 @@ pub(crate) struct Prepared {
     pub snapshot: Option<Catalog>,
     pub releases: Vec<Release>,
     pub held: Option<Held>,
+    pub offline: bool,
+    /// The registry was asked for its proof results: once in an operation, however many it runs.
+    pub asked: std::cell::Cell<bool>,
 }
 
 impl Prepared {
@@ -80,7 +84,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
             return Err(err);
         }
     };
-    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None };
+    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None, offline, asked: Default::default() };
     match prepare_in(e, &mut pr, offline, sdk) {
         Ok(()) => {
             step.done(format!("{}, SDK {} and {} checked", rack_project::LOCK_FILE, pr.l.sdk_id, count_of(pr.l.cans.len(), "can")));
@@ -182,6 +186,9 @@ pub struct BuildResult {
     pub built: Vec<Built>,
     pub sdk: String,
     pub proofs_checked: bool,
+    /// How many proof steps ran, and how many results were taken from earlier builds or an import; none
+    /// when the SDK cannot take any, and every step ran.
+    pub results: Option<Counts>,
 }
 
 /// One project's tests that ran and passed.
@@ -199,6 +206,8 @@ pub struct TestResult {
     pub workspace: bool,
     pub tested: Vec<Tested>,
     pub passed: bool,
+    /// Whether proof results may have been taken, and not every proof checked by this run.
+    pub took_results: bool,
 }
 
 /// rack verify's result.
@@ -251,6 +260,11 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
             }
         }
         step.done("what Bazel run by hand reads");
+        if crate::proofs::takes_results(&pr.inst().manifest) {
+            let step = e.progress.begin("proof results");
+            fetch_results(e, pr)?;
+            step.done("what the registry publishes with the cans");
+        }
         Ok(FetchResult { sdk: pr.l.sdk_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
 }
@@ -337,6 +351,54 @@ fn shown(st: &Staged, target: fn(&str) -> String) -> String {
     st.targets.iter().map(|n| st.label(n, &target(n))).collect::<Vec<_>>().join(", ")
 }
 
+/// What came of a build's proofs, for the end of its step.
+fn proved(results: Option<&Counts>) -> String {
+    match results.filter(|c| c.taken > 0) {
+        Some(c) => format!("{} proved, {} taken", count_of(c.proved, "proof step"), count_of(c.taken, "result")),
+        None => "every proof checked".into(),
+    }
+}
+
+/// Fetches the proof results that the registry publishes with the project's cans.
+fn fetch_results(e: &Env, pr: &Prepared) -> Result<()> {
+    if pr.asked.replace(true) {
+        return Ok(());
+    }
+    let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
+    let cans = pr.l.cans.iter().filter_map(|can| record_of(snapshot, &can.name, &can.version));
+    crate::proofs::fetch_published(e, &pr.inst().manifest, &pr.inst().record.archive_sha256, cans)
+}
+
+/// The user's kept proof results, for a run of this project that may take them.
+fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option<Reusing<'a>>> {
+    let (sdk, archive) = (&pr.inst().manifest, &pr.inst().record.archive_sha256);
+    if !crate::proofs::takes_results(sdk) || !rack_project::reuse(true, purpose).takes {
+        return Reusing::start(e, sdk, archive, purpose);
+    }
+    let step = e.progress.begin("proof results");
+    if !pr.offline {
+        fetch_results(e, pr)?;
+    }
+    let reusing = Reusing::start(e, sdk, archive, purpose)?;
+    step.done(format!("{} at hand", count_of(reusing.as_ref().map_or(0, Reusing::at_hand), "result")));
+    Ok(reusing)
+}
+
+/// Keeps what a build proved, and leaves the report of it in place of the last build's.
+fn keep_results(p: &Project, reusing: Option<Reusing>, export_dir: &Path) -> Result<Option<Counts>> {
+    let reports = p.dir.join(rack_project::REPORTS_DIR);
+    let at = reports.join(crate::proofs::REPORT);
+    match fs::remove_file(&at) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", at.display()))),
+        _ => {}
+    }
+    let Some(report) = reusing.map(|r| r.finish(export_dir)).transpose()?.flatten() else { return Ok(None) };
+    fs::create_dir_all(&reports).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", reports.display())))?;
+    let data = serde_json::to_vec_pretty(&report).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the report of the proof results"))?;
+    rack_project::write_file_atomic(&at, &data, 0o644)?;
+    Ok(Some(report.counts()))
+}
+
 /// Builds the project, or the members picked, frozen from the lock (rack build), every proof
 /// checked, and exports each program to .rack/out/NAME, mode 0755, and each library's compiled
 /// crate to .rack/out/NAME.EXT.
@@ -347,13 +409,22 @@ pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildRes
 fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let s = (e.sandbox)()?;
     let (out, parent) = export_dir(&pr.p)?;
-    let st = frozen_staged(e, pr);
+    let mut st = frozen_staged(e, pr);
     let result = (|| {
+        let reusing = reusing(e, pr, Purpose::Build)?;
+        st.results = reusing.as_ref().map(Reusing::given);
         let step = e.progress.begin("build");
         e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = build_staged(e.cancel, &*s, &st, &out);
-        BUILD_REPORTS.keep(&pr.p, run.as_ref(), err)?;
-        step.done("every proof checked");
+        // What a build that failed did prove is kept too.
+        let results = keep_results(&pr.p, reusing, &out);
+        let built = BUILD_REPORTS.keep(&pr.p, run.as_ref(), err);
+        if let (Err(_), Err(why)) = (&built, &results) {
+            e.progress.warning(format!("the build's proof results are not kept: {why}"));
+        }
+        built?;
+        let results = results?;
+        step.done(proved(results.as_ref()));
         let step = e.progress.begin("result");
         let run = run.expect("a finished build has its run");
         let dest = pr.p.state("out");
@@ -372,7 +443,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
             }
         }
         step.done(rack_project::STATE_DIR.to_string() + "/out");
-        Ok(BuildResult { workspace: pr.w.listed, built, sdk: pr.l.sdk_id.clone(), proofs_checked: true })
+        Ok(BuildResult { workspace: pr.w.listed, built, sdk: pr.l.sdk_id.clone(), proofs_checked: true, results })
     })();
     let _ = rack_project::remove_tree(&parent);
     result
@@ -384,7 +455,10 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
     with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
-        let st = frozen_staged(e, pr);
+        let mut st = frozen_staged(e, pr);
+        // Read-only, and nothing is taken out: the project's own code runs beside them.
+        let reusing = reusing(e, pr, Purpose::Test)?;
+        st.results = reusing.as_ref().map(Reusing::given);
         let step = e.progress.begin("build and tests");
         e.progress.working_on(shown(&st, rack_project::test_target));
         let (run, err) = test_staged(e.cancel, &*s, &st, &out);
@@ -394,12 +468,13 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
         let _ = rack_project::remove_tree(&parent);
         result?;
         let mut passed = passed?;
-        step.done(format!("every proof checked, {} passed", count_of(passed.values().map(Vec::len).sum(), "test")));
+        let how = if st.results.is_some() { "each proof checked or its result taken" } else { "every proof checked" };
+        step.done(format!("{how}, {} passed", count_of(passed.values().map(Vec::len).sum(), "test")));
         let tested = pr.picked.iter().map(|name| {
             let target = st.label(name, &rack_project::test_target(name));
             Tested { name: name.clone(), tests: passed.remove(&target).unwrap_or_default(), target }
         });
-        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true })
+        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true, took_results: st.results.is_some() })
     })
 }
 
@@ -457,6 +532,8 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
     let name = &st.targets[0];
     let say = |line: &str| e.progress.note(line);
     let q = Quick::new(st, inventory, check_sdk, &e.manager.dirs.prepared(), &pr.inst().record.archive_sha256, &pr.lock_bytes, &say)?;
+    let start = || reusing(e, pr, Purpose::Check);
+    let q = q.with_results(&start);
     let _held = q.prepare(e.cancel, s, &e.manager.dirs.prepared(), rack_project::Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
     e.progress.working_on(match only {
         Some(only) => format!("the functions of {name} whose names start with {only}"),
@@ -484,15 +561,17 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
 }
 
 /// Checks every proof of the graph, the root and its tests again from scratch (rack verify): a
-/// fresh, private Bazel output base, no proof cache but the SDK's own recorded results for its
-/// standard library and logic, which its proof report states. It writes the trust report.
+/// fresh, private Bazel output base, no proof result kept or imported for reuse, and none but the
+/// SDK's own for its standard library and logic, which its proof report states. It writes the trust report.
 pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyResult> {
     with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
+        let mut st = frozen_staged(e, pr);
+        st.results = reusing(e, pr, Purpose::Verify)?.as_ref().map(Reusing::given);
         let step = e.progress.begin("proofs");
         e.progress.working_on(pr.picked.join(", "));
-        let (run, err) = check_staged(e.cancel, &*s, &frozen_staged(e, pr), &out);
+        let (run, err) = check_staged(e.cancel, &*s, &st, &out);
         let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
@@ -521,7 +600,7 @@ fn trust_report(pr: &Prepared) -> String {
     b.push_str(&format!("# Trust report: {}\n\n", pr.picked.iter().map(|n| of(n)).collect::<Vec<_>>().join(", ")));
     let built: Vec<String> = pr.picked.iter().map(|n| format!("`{}` and `{}`", label(n, n), label(n, &rack_project::test_target(n)))).collect();
     b.push_str(&format!(
-        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the SDK's compiler and AnTT. No proof result was imported but the SDK's own recorded results for its standard library and logic.\n\n",
+        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the SDK's compiler and AnTT. No proof result was taken, kept from an earlier build or imported, but the SDK's own recorded results for its standard library and logic.\n\n",
         built.join(", "),
         if pr.w.listed { "these members, of those they depend on" } else { "the project" }
     ));
@@ -671,7 +750,8 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
 }
 
 /// Removes the cached archives that no operation holds and no installed SDK came from, and what
-/// quick checks prepared of each SDK that none is using (rack cache prune). A later offline build
+/// quick checks prepared of each SDK that none is using, and the proof results kept for SDKs that
+/// are not installed (rack cache prune). A later offline build
 /// may need rack fetch again, and the next check prepares its SDK again.
 pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let kept: std::collections::BTreeSet<String> = e.manager.installed_archives()?.into_iter().collect();
@@ -680,5 +760,8 @@ pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let (removed, retained) = crate::quick::prune(&e.manager.dirs.prepared())?;
     result.removed_bytes += removed;
     result.retained_bytes += retained;
+    let proofs = crate::proofs::prune(e, &kept)?;
+    result.removed_bytes += proofs.removed_bytes;
+    result.retained_bytes += proofs.retained_bytes;
     Ok(result)
 }

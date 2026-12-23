@@ -2,8 +2,8 @@ Usage: rack verify [--member MEMBER] [--all]
 
 Check every proof again from scratch.
 
-Checks every proof of the graph with no recorded result taken, and writes
-.rack/reports/trust-report.md: what was checked, and what that trusts.
+Checks every proof of the graph, taking no result that was kept, imported or published,
+and writes .rack/reports/trust-report.md: what was checked, and what that trusts.
 
   --member MEMBER  only the workspace's member of this name
   --all            every member of the workspace, each after those it depends on

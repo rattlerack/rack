@@ -48,7 +48,9 @@ fn check_library(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (C
     }
     step.done("every proof checked");
     let step = e.progress.begin("tests");
-    let (test, err) = test_staged(e.cancel, s, st, &export_dir.join("test"));
+    // Nothing is taken out of a run of the library's own tests.
+    let tests = Staged { results: None, ..st.clone() };
+    let (test, err) = test_staged(e.cancel, s, &tests, &export_dir.join("test"));
     c.test = test;
     if let Err(err) = err {
         return (c, Err(err));
@@ -107,10 +109,13 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         overrides: Default::default(),
         expect: None,
         progress: e.progress.clone(),
+        results: crate::proofs::recording(&req.sdk, &state)?,
     };
     let (c, err) = check_library(e, &*s, &st, &exports.join("out"));
     err?;
     let (b, t) = (c.build.expect("a finished build"), c.test.expect("finished tests"));
+    let packed = state.join("proof-results.tar.gz");
+    let results = st.results.is_some() && crate::proofs::pack_release(&inst.record.archive_sha256, &exports.join("out/build"), &packed, &e.progress)?;
     let log = |r: &StagedRun| r.events_log.clone().unwrap_or_default();
     Ok(CheckResult {
         graph: b.graph.clone(),
@@ -118,6 +123,7 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         evidence: [(format!("build/{}", rack_bazel::EVENTS_LOG), log(&b)), (format!("test/{}", rack_bazel::EVENTS_LOG), log(&t))].into(),
         build: step(&rack_project::root_target(&m.name), &b)?,
         test: step(&rack_project::root_target(&rack_project::test_target(&m.name)), &t)?,
+        results: results.then_some(packed),
     })
 }
 

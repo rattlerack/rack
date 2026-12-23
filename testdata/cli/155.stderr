@@ -1,0 +1,2 @@
+error: proofs import needs FILE
+hint: usage: rack proofs import FILE [--sha256 DIGEST]

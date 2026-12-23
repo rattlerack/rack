@@ -41,7 +41,7 @@ fn no_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
 /// A registry serving the fixture libraries and the synthetic SDKs 0.1.0 and 0.9.0, and a user
 /// whose store has SDK 0.1.0 installed.
 pub(crate) struct Fixture {
-    _origin: Origin,
+    pub origin: Origin,
     home: Home,
     pub manager: Manager,
     pub cancel: Cancel,
@@ -91,7 +91,7 @@ impl Fixture {
         };
         let cancel = Cancel::new();
         manager.install(&cancel, "0.1.0").unwrap();
-        Fixture { _origin: origin, home, manager, cancel, progress }
+        Fixture { origin, home, manager, cancel, progress }
     }
 
     pub fn env(&self) -> Env<'_> {
@@ -106,6 +106,11 @@ impl Fixture {
             lock_wait: Duration::from_secs(2),
             cancel: &self.cancel,
         }
+    }
+
+    /// All that rack has said.
+    pub fn said(&self) -> String {
+        String::from_utf8(self.progress.lock().unwrap().clone()).unwrap()
     }
 
     pub fn temp(&self, stem: &str) -> PathBuf {
@@ -582,6 +587,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         overrides: BTreeMap::new(),
         expect: None,
         progress: Default::default(),
+        results: None,
     };
     let staged = st.stage().unwrap();
     let mut files = Vec::new();

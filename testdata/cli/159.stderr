@@ -1,0 +1,2 @@
+error: --offline is not allowed with proofs remove
+hint: usage: rack proofs remove [--imported] [--all]

@@ -95,7 +95,13 @@ impl Manager {
             (Err(e), _) => add(&mut r, "disk", FAIL, format!("cannot measure the free space at {}: {e}", data.display())),
             (_, Err(e)) => add(&mut r, "disk", FAIL, format!("cannot measure what rack holds: {e}")),
             (Ok(free), Ok(held)) if free + held < MIN_FREE_BYTES => {
-                add(&mut r, "disk", FAIL, format!("{} is free at {} and rack holds {}; rack needs {HOST_FREE_GIB} GiB in all", gib(free), data.display(), gib(held)))
+                // Kept proof results are not what rack needs, and may be what is in its way.
+                let kept = match self.dirs.proof_bytes() {
+                    Ok(0) => String::new(),
+                    Ok(kept) => format!(". The proof results it keeps for reuse take {} more, and `rack proofs remove --all` frees that", gib(kept)),
+                    Err(e) => format!(". The proof results it keeps for reuse cannot be measured: {e}"),
+                };
+                add(&mut r, "disk", FAIL, format!("{} is free at {} and rack holds {}; rack needs {HOST_FREE_GIB} GiB in all{kept}", gib(free), data.display(), gib(held)))
             }
             (Ok(free), Ok(held)) => add(&mut r, "disk", PASS, format!("{} free at {}, and rack holds {}", gib(free), data.display(), gib(held))),
         }

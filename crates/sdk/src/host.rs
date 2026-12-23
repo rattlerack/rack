@@ -301,6 +301,11 @@ impl Dirs {
         self.cache.join("prepared")
     }
 
+    /// The proof results kept for reuse (section 7.6).
+    pub fn proofs(&self) -> PathBuf {
+        self.cache.join("proofs")
+    }
+
     pub fn cas(&self) -> PathBuf {
         self.cache.join("cas")
     }
@@ -310,30 +315,36 @@ impl Dirs {
     }
 
     /// What rack holds on disk: the bytes of every file of its installed SDKs, of its cache and of
-    /// what quick checks prepared.
+    /// what quick checks prepared. The proof results kept for reuse are left out: they are the first
+    /// to go when room is short, and [`Dirs::proof_bytes`] counts them.
     /// A folder that does not exist holds none.
     pub fn held_bytes(&self) -> io::Result<u64> {
-        fn walk(dir: &Path) -> io::Result<u64> {
-            let mut total = 0;
-            for e in fs::read_dir(dir)? {
-                let e = e?;
-                let t = e.file_type()?;
-                if t.is_dir() {
-                    total += walk(&e.path())?;
-                } else if t.is_file() {
-                    total += e.metadata()?.len();
-                }
-            }
-            Ok(total)
-        }
+        [self.sdks(), self.cas(), self.prepared()].iter().map(|root| bytes_under(root)).sum()
+    }
+
+    /// The bytes of the proof results kept for reuse.
+    pub fn proof_bytes(&self) -> io::Result<u64> {
+        bytes_under(&self.proofs())
+    }
+}
+
+/// The bytes of every file under `root`; none when it does not exist.
+fn bytes_under(root: &Path) -> io::Result<u64> {
+    fn walk(dir: &Path) -> io::Result<u64> {
         let mut total = 0;
-        for root in [self.sdks(), self.cas(), self.prepared()] {
-            match walk(&root) {
-                Ok(n) => total += n,
-                Err(e) if e.kind() == io::ErrorKind::NotFound && !root.exists() => {}
-                Err(e) => return Err(e),
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            let t = e.file_type()?;
+            if t.is_dir() {
+                total += walk(&e.path())?;
+            } else if t.is_file() {
+                total += e.metadata()?.len();
             }
         }
         Ok(total)
+    }
+    match walk(root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !root.exists() => Ok(0),
+        n => n,
     }
 }

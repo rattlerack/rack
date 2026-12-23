@@ -210,8 +210,10 @@ pub struct Spec {
     pub logs: Vec<String>,
     /// Folders exported whole.
     pub trees: Vec<Tree>,
-    /// Receives results under results/, logs under logs/, and a folder's files under trees/PATH
-    /// with its links in links/PATH.json; it must not exist. `None` when nothing is exported.
+    /// Folders exported wherever they lie.
+    pub gather: Option<Gather>,
+    /// Receives results under results/, logs under logs/, a folder's files under trees/PATH with its
+    /// links in links/PATH.json, and what was gathered under gathered/; it must not exist. `None` when nothing is exported.
     pub export_dir: Option<PathBuf>,
     /// Receive the command's output, bounded by `limits.output_bytes` together.
     pub stdout: Option<Sink>,
@@ -235,6 +237,18 @@ pub struct Tree {
     /// Whether it is exported when the command fails too.
     pub always: bool,
 }
+
+/// The folders under one whose names end with a suffix, each exported whenever the command ends by
+/// itself, by its path there. No link is followed, and such a folder holds only regular files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gather {
+    /// The path under /scratch of the folder to look in, which may be a link or not be there.
+    pub under: String,
+    pub suffix: String,
+}
+
+/// Where an export holds what was gathered.
+pub const GATHERED: &str = "gathered";
 
 /// The most files and folders one export may hold.
 pub(crate) const MAX_EXPORTED: usize = 16384;
@@ -311,6 +325,8 @@ pub(crate) struct InitConfig {
     pub logs: Vec<String>,
     #[serde(default)]
     pub trees: Vec<Tree>,
+    #[serde(default)]
+    pub gather: Option<Gather>,
     #[serde(rename = "fileBytes", default)]
     pub file_bytes: i64,
     #[serde(default)]
@@ -461,7 +477,7 @@ impl Sandbox {
                 return Err(Error::new(Code::Internal, format!("{from:?} to {to:?} is not a copy into the scratch")));
             }
         }
-        for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)) {
+        for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)) {
             check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
         }
         if let Some(dir) = &spec.export_dir
@@ -474,6 +490,7 @@ impl Sandbox {
             results: spec.results.clone(),
             logs: spec.logs.clone(),
             trees: spec.trees.clone(),
+            gather: spec.gather.clone(),
             file_bytes: limits.file_bytes,
             export: spec.export_dir.is_some(),
             probe,

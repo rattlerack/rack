@@ -169,6 +169,38 @@ pub fn read_member(archive: impl Read, path: &str, limit: u64) -> Result<Option<
     Ok(None)
 }
 
+/// Reads through a plain tar and returns what its regular file `path` holds, of at most `limit`
+/// bytes; `None` when it has none. It refuses what [`extract`] refuses of a member: any kind but
+/// regular files and folders, a name that could leave its folder, and a file that comes twice.
+pub fn read_plain_tar(tar: impl Read, path: &str, limit: u64) -> Result<(Option<Vec<u8>>, Vec<String>)> {
+    let malformed = |e: io::Error| refuse(format!("malformed tar data: {e}"));
+    let (mut held, mut names) = (None, std::collections::BTreeSet::new());
+    for entry in tar::Archive::new(tar).entries().map_err(malformed)? {
+        let mut entry = entry.map_err(malformed)?;
+        let raw = entry.path_bytes().into_owned();
+        let flag = entry.header().entry_type().as_byte();
+        if flag != b'5' && flag != b'0' && flag != 0 {
+            return Err(refuse(format!("entry {:?} is a {}, and only regular files and directories are allowed", String::from_utf8_lossy(&raw), type_name(flag))));
+        }
+        let name = entry_name(&raw, flag == b'5')?;
+        if flag == b'5' {
+            continue;
+        }
+        if name == path {
+            if entry.size() > limit {
+                return Err(refuse(format!("{path} has {} bytes, more than {limit}", entry.size())));
+            }
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).map_err(malformed)?;
+            held = Some(data);
+        }
+        if let Some(name) = names.replace(name) {
+            return Err(refuse(format!("entry {name:?} comes twice")));
+        }
+    }
+    Ok((held, names.into_iter().collect()))
+}
+
 fn extract_into(archive: impl Read, root: &Path, limits: Limits, strip: &str) -> Result<Vec<File>> {
     // One gzip member is read, no further than its end, so that what follows it can be seen:
     // a second member, which Bazel and GNU tar would read on into, is refused like any other

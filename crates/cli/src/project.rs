@@ -255,9 +255,14 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| {
             let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
             let of = |b: &rack_workflow::Built| vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
-            let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]);
+            let count = |n: usize| J::Int(n as i64);
+            let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
+            let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts)]);
             let built = r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
-            Answer::did(result, format!("built {built}, every proof checked")).made(r.built.iter().map(path).collect())
+            let taken = r.results.as_ref().and_then(taken);
+            let did = if taken.is_some() { format!("built {built}") } else { format!("built {built}, every proof checked") };
+            let a = Answer::did(result, did).made(r.built.iter().map(path).collect());
+            taken.into_iter().fold(a, Answer::more)
         }),
         "check" => check(s, &e, &dir, &pick),
         "test" => rack_workflow::test(&e, &dir, &pick, offline).map(|r| {
@@ -360,10 +365,58 @@ fn check(s: &Session, e: &Env, dir: &Path, pick: &Pick) -> Result<Answer> {
     Ok(Answer::did(result, format!("no open goals in {what}")).more("a quick check is not a build: `rack build` checks every proof"))
 }
 
+/// What a build's summary says of the proof results that it took, when it took any.
+fn taken(c: &rack_workflow::Counts) -> Option<String> {
+    let from = [(c.taken - c.imported - c.published, "of your earlier builds"), (c.imported, "you imported"), (c.published, "the registry publishes")];
+    let from: Vec<String> = from.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+    let steps = |n: usize| format!("{n} proof step{}", if n == 1 { "" } else { "s" });
+    (c.taken > 0).then(|| format!("proved {} and took the results of {}: {}; `rack verify` proves everything itself", steps(c.proved), steps(c.taken), from.join(", ")))
+}
+
+pub(crate) fn proofs(s: &Session, sub: &str) -> Result<Answer> {
+    let bad = |m: String| Error::new(Code::InvalidArgument, m);
+    let digest = s.line.one("sha256");
+    if let Some(d) = digest.filter(|d| !rack_transport::is_digest(d)) {
+        return Err(bad(format!("--sha256 {} is not a SHA-256 digest: 64 of 0-9 and a-f", rack_publish::go_quote(d))));
+    }
+    if sub == "remove" && s.line.on("imported") == s.line.on("all") {
+        return Err(bad("proofs remove needs one of --imported and --all".into()));
+    }
+    // What the line leaves out comes first: it needs less of the host than the command does.
+    let named = match sub {
+        "export" => s.typed("out", "The file for the proof results", "a new file")?,
+        "import" => s.typed("file", "The file with the proof results", "one that rack proofs export wrote")?,
+        _ => String::new(),
+    };
+    let path = s.ctx.cwd()?.join(named);
+    let m = s.manager()?;
+    let env = workflow_env(s.ctx, m);
+    let moved = |r: &rack_workflow::Moved| J::obj([("sha256", J::str(&r.sha256)), ("sdkArchiveSha256", J::str(&r.sdk_archive_sha256)), ("records", J::Int(r.records as i64)), ("bytes", J::Int(r.bytes as i64))]);
+    Ok(match sub {
+        "export" => {
+            let r = rack_workflow::proofs_export(&env, &s.ctx.cwd()?, &path)?;
+            Answer::did(moved(&r), format!("exported {} proof results", r.records)).made(vec![path.to_string_lossy().into_owned()]).more(format!("the file's SHA-256 is {}", r.sha256))
+        }
+        "import" => {
+            let r = rack_workflow::proofs_import(&env, &path, digest)?;
+            Answer::did(moved(&r), format!("imported {} proof results", r.records)).more("a build takes them where they fit, and `rack verify` never does")
+        }
+        _ => {
+            let r = rack_workflow::proofs_remove(&env, s.line.on("imported"))?;
+            let result = J::obj([("removedBytes", J::Int(r.removed_bytes as i64)), ("retainedBytes", J::Int(r.retained_bytes as i64))]);
+            Answer::did(result, format!("removed {} of proof results; {} are kept", size(r.removed_bytes), size(r.retained_bytes)))
+        }
+    })
+}
+
+/// A size for a person.
+fn size(bytes: u64) -> String {
+    if bytes < 1_000_000 { format!("{bytes} bytes") } else { format!("{:.1} MB", bytes as f64 / 1e6) }
+}
+
 pub(crate) fn cache_prune(s: &Session) -> Result<Answer> {
     let m = s.manager()?;
     let r = rack_workflow::cache_prune(&workflow_env(s.ctx, m))?;
-    let size = |bytes: u64| if bytes < 1_000_000 { format!("{bytes} bytes") } else { format!("{:.1} MB", bytes as f64 / 1e6) };
     let result = J::obj([("removedBytes", J::Int(r.removed_bytes as i64)), ("retainedBytes", J::Int(r.retained_bytes as i64))]);
     Ok(Answer::did(result, format!("removed {}; the cache keeps {}", size(r.removed_bytes), size(r.retained_bytes))))
 }
@@ -428,4 +481,19 @@ fn can_list_text(list: &CanList, differences: &[Difference]) -> String {
         }
     }
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_summary_tells_only_of_results_that_were_taken() {
+        let c = rack_workflow::Counts { proved: 3, taken: 0, imported: 0, published: 0 };
+        assert_eq!(taken(&c), None);
+        let c = rack_workflow::Counts { proved: 1, taken: 6, imported: 2, published: 3 };
+        assert_eq!(taken(&c).unwrap(), "proved 1 proof step and took the results of 6 proof steps: 1 of your earlier builds, 2 you imported, 3 the registry publishes; `rack verify` proves everything itself");
+        let c = rack_workflow::Counts { proved: 0, taken: 4, imported: 0, published: 4 };
+        assert!(taken(&c).unwrap().contains("results of 4 proof steps: 4 the registry publishes;"));
+    }
 }

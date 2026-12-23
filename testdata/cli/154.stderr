@@ -1,0 +1,2 @@
+error: proofs export needs --out
+hint: usage: rack proofs export --out FILE

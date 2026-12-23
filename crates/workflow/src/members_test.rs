@@ -182,6 +182,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         overrides: BTreeMap::new(),
         expect: None,
         progress: Default::default(),
+        results: None,
     }
 }
 

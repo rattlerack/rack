@@ -1,0 +1,10 @@
+Usage: rack proofs remove [--imported] [--all]
+
+Forget kept proof results.
+
+The next build proves those steps again.
+
+  --imported  the results that were imported
+  --all       every result that is kept
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.

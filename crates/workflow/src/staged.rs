@@ -50,6 +50,8 @@ pub struct Staged {
     pub expect: Option<Vec<LockedCan>>,
     /// Where a build reports how far it is.
     pub progress: Progress,
+    /// The kept proof results that a build may take: none, unless the caller asked for them.
+    pub results: Option<rack_bazel::KeptResults>,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -210,6 +212,7 @@ impl Staged {
             limits: self.limits,
             links: [(rack_project::SDK_LINK.to_string(), rack_bazel::SDK_PATH.to_string())].into(),
             progress: self.progress.clone(),
+            results: self.results.clone(),
         }
     }
 

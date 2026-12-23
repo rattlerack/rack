@@ -253,7 +253,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, sdks: &SdkSo
                 ("out".into(), J::str(opt("out"))),
             ]);
             let did = format!("checked {}@{} with SDK {}, every proof and test passing", rec.name, rec.version, c.sdk.id);
-            let next = format!("publish its archive and proof report as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, opt("out"));
+            let next = format!("publish its archive, its proof report and, where there are any, its proof results as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, opt("out"));
             Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![opt("out")]).more(next))))
         }
         "publish" => {

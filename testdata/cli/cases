@@ -145,3 +145,16 @@ test one
 --no-input remove
 --no-input info
 --no-input can prepare
+proofs export --help
+proofs import --help
+proofs remove --help
+--json proofs import --help
+proofs
+proofs list
+proofs export
+proofs import
+proofs import x --sha256 abc
+proofs remove
+proofs remove --imported --all
+--offline proofs remove --all
+--json proofs export

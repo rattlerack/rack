@@ -107,6 +107,9 @@ impl Registry {
     pub fn publish(&self, place: &Place, origin: &Origin, v: &Listed, sdk: &str, out: &Path, b: &Built) {
         origin.put(&b.record.archive.url, b.archive.clone());
         origin.put(&b.record.proof_report_url_by_sdk[sdk], b.report.clone());
+        if let (Some(a), Some(data)) = (&b.parsed.results, &b.results) {
+            origin.put(&a.url, data.clone());
+        }
         let review = Review {
             name: v.name.clone(),
             version: v.version.clone(),
@@ -200,8 +203,30 @@ pub fn t07_publication() -> Outcome {
 
     // Uploaded and catalogued; the next snapshot lists it as active.
     registry.publish(&a, &origin, &listed, &manifest.id, &out, &b);
-    let payload = rack_schema::Payload::parse(&fs::read(registry.snapshot(&a, 1).join(PAYLOAD_FILE)).unwrap()).unwrap();
+    registry.deploy(&a, &origin, 1);
+    let payload = rack_schema::Payload::parse(&fs::read(registry.root.join("snapshot-1").join(PAYLOAD_FILE)).unwrap()).unwrap();
     let cans: Vec<_> = payload.cans.iter().map(|p| (p.name.as_str(), p.state, p.archive.sha256.as_str())).collect();
     assert_eq!(cans, [("demo_can", Status::Active, b.record.archive.sha256.as_str())], "snapshot 1's cans");
+
+    // With an SDK whose rules record proof results, the release has them, and a user who never built
+    // the can takes them and proves none of it; rack verify proves it all.
+    let able = manifest.bazel.build_flags.iter().any(|f| f == "--define=reuse=off");
+    assert_eq!(b.results.is_some(), able, "the release's proof results");
+    if !able {
+        return Ok(());
+    }
+    let user = site.place("user");
+    user.rack(&rack, 0, &["sdk", "install", &manifest.id]);
+    user.rack(&rack, 0, &["sdk", "default", &manifest.id]);
+    user.cli(&rack, &user.work(), 0, &["init", "takes_it", "--kind", "lib"]);
+    let project = user.work().join("takes_it");
+    user.cli(&rack, &project, 0, &["add", "demo_can@0.1.0"]);
+    user.cli(&rack, &project, 0, &["lock"]);
+    let built = user.cli(&rack, &project, 0, &["build"]);
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(project.join(".rack/reports/proof-results.json")).unwrap()).unwrap();
+    let of_can: Vec<_> = report["steps"].as_array().unwrap().iter().filter(|s| text(&s["step"]).starts_with("@demo_can//")).collect();
+    assert!(of_can.len() >= 3 && of_can.iter().all(|s| s["taken"] == "published"), "{report}");
+    assert_eq!(built["proofResults"]["published"], of_can.len(), "{built}");
+    assert_eq!(user.cli(&rack, &project, 0, &["verify"])["proofsChecked"], true);
     Ok(())
 }

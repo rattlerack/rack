@@ -1,0 +1,12 @@
+Usage: rack proofs import FILE [--sha256 DIGEST]
+
+Take the proof results in a file, all or none.
+
+They must be for an installed SDK. A file or a record whose digest or key does not match is
+refused, and named. Import only what you or someone you trust made: rack checks that a
+result is the one that was exported, and cannot tell whether it is true. rack verify can.
+
+  FILE             a file that rack proofs export wrote
+  --sha256 DIGEST  refuse FILE unless this is its SHA-256
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.

@@ -15,7 +15,7 @@ use rack_transport::Cancel;
 use serde::Deserialize;
 
 use crate::report;
-use crate::sandbox::{Limits, RunResult, SCRATCH_PATH, SDK_PATH, Confine, Sink, Spec, Tree};
+use crate::sandbox::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, SDK_PATH, Confine, Sink, Spec, Tree};
 
 /// A Bazel workspace that an installed SDK builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -39,7 +39,28 @@ pub struct Workspace {
     pub links: BTreeMap<String, String>,
     /// Where a build reports how far it is.
     pub progress: Progress,
+    /// The proof results that a build may take, or none: then every step runs but the SDK's own.
+    pub results: Option<KeptResults>,
 }
+
+/// Proof results kept from earlier builds, for a build to take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptResults {
+    /// Folders of records, each by the name it has at /given, in the order that a step looks in them.
+    pub folders: Vec<(String, PathBuf)>,
+    /// Whether the build's own are exported, for the host to keep. Never where a project's code runs.
+    pub gather: bool,
+}
+
+impl KeptResults {
+    /// Where a build finds the folder of this name.
+    pub fn inside(name: &str) -> String {
+        format!("{GIVEN_PATH}/{name}")
+    }
+}
+
+/// What ends the name of the folder in which each proof step leaves its record, beside its output.
+pub const RECORD_SUFFIX: &str = ".record";
 
 // Paths, under /scratch, of what Bazel writes besides the workspace.
 const BAZEL_ROOT: &str = "/scratch/bazel";
@@ -170,6 +191,10 @@ impl Workspace {
             format!("--experimental_ui_max_stdouterr_bytes={}", (self.limits.output_bytes / 2).min((1 << 30) - 1024)),
         ]);
         argv.extend(self.manifest.bazel.build_flags.iter().cloned());
+        if let Some(r) = &self.results {
+            // After the SDK's flags, which turn it off: the last one counts.
+            argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| KeptResults::inside(name)).collect::<Vec<_>>().join(":")));
+        }
         argv.push("--".into());
         argv.extend(targets.iter().cloned());
         argv
@@ -205,6 +230,10 @@ impl Workspace {
         let test_logs: BTreeMap<String, String> = if command == "test" { targets.iter().map(|t| (t.clone(), test_log(t))).collect() } else { BTreeMap::new() };
         spec.logs.extend(test_logs.values().cloned());
         spec.trees = trees;
+        if let Some(r) = &self.results {
+            spec.given = r.folders.iter().cloned().collect();
+            spec.gather = r.gather.then(|| Gather { under: "workspace/bazel-bin".into(), suffix: RECORD_SUFFIX.into() });
+        }
         spec.export_dir = Some(export_dir.to_path_buf());
         spec.stdout = Some(diagnostics.clone() as Sink);
         spec.stderr = Some(diagnostics.clone() as Sink);
@@ -459,6 +488,13 @@ pub(crate) fn read_events(file: &Path) -> Result<Events> {
     }
 }
 
+/// A proof step as rack names it, by its output's path in the outputs of a module, whose folder is
+/// `repo`, or of the root module, which has none: @wire//:wire.theorem for can.wire+'s wire.theorem.
+pub fn step_name(repo: &str, output: &str) -> String {
+    let (package, name) = output.rsplit_once('/').unwrap_or(("", output));
+    main_label(&if repo.is_empty() { format!("//{package}:{name}") } else { format!("@@{repo}//{package}:{name}") })
+}
+
 /// Writes a label of the main repository as rack names it: Bazel may spell //package:name as
 /// @@//package:name or @//package:name.
 /// And a can's or a member's label by its name: @name//package:name for @@can.name+//package:name.
@@ -663,6 +699,31 @@ mod tests {
         for t in ["bounds", "//a b", "//a:", "@r b//x", ":x", "//a:b:c", "@@//x:y"] {
             assert!(!target_label(t), "{t}");
         }
+    }
+
+    /// The option comes after the SDK's own flags, which turn it off, and only where results are given.
+    #[test]
+    fn a_build_takes_results_only_where_it_is_given_them() {
+        let sdk = include_bytes!("../../../testdata/init/sdk.json");
+        let mut manifest = SdkManifest::parse(sdk).unwrap();
+        manifest.bazel.build_flags.push("--define=reuse=off".into());
+        let mut w = Workspace {
+            sdk: "/x".into(),
+            manifest,
+            input: "/y".into(),
+            cas: None,
+            registries: vec![],
+            jobs: 1,
+            memory_mb: 1,
+            limits: crate::sandbox::BUILD_LIMITS,
+            links: BTreeMap::new(),
+            progress: Default::default(),
+            results: None,
+        };
+        let last = |w: &Workspace| w.argv("build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
+        assert_eq!(last(&w).unwrap(), "--define=reuse=off");
+        w.results = Some(KeptResults { folders: vec![("own".into(), "/a".into()), ("imported".into(), "/b".into())], gather: true });
+        assert_eq!(last(&w).unwrap(), "--define=reuse=/given/own:/given/imported");
     }
 
     #[test]

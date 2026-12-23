@@ -34,6 +34,10 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     let log_file = log_dir.join("events.json");
     write_file(&log_file, br#"{"id":{}}"#);
     let hex_sha = hex.archive.sha256.clone();
+    // Whether the SDK's rules record proof results, and what they gave.
+    let results = RefCell::new(true);
+    let results_file = log_dir.join("results.tar.gz");
+    write_file(&results_file, b"proof results");
     let check = |req: &CheckRequest| -> rack_failure::Result<CheckResult> {
         *seen.borrow_mut() = Some(req.clone());
         for name in [rack_project::MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "src/lib.rt", LICENSE_FILE] {
@@ -54,6 +58,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
             tests: [("//:tincan_test".to_string(), "PASSED".to_string())].into(),
             graph: vec![LockedCan { name: "hexbite".into(), version: "1.0.0".into(), archive_sha256: hex_sha.clone(), dependencies: Default::default() }],
             evidence: [("build/events.json".to_string(), log_file.clone())].into(),
+            results: results.borrow().then(|| results_file.clone()),
         })
     };
     let policy = f.server.policies().1;
@@ -79,5 +84,28 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     let b = read_built(&out).unwrap();
     assert!(b.parsed.graph[0].name == "hexbite" && b.parsed.source_commit == c.record.source_commit && rec.archive.sha256 == c.record.archive.sha256, "the report: {:?}", b.parsed);
     f.upload(&rec, &b.archive, &b.report);
+    // The report names the build's proof results by digest and URL; they are published with it, and
+    // only once they are uploaded as they were made.
+    let named = b.parsed.results.clone().expect("the report names no proof results");
+    assert_eq!((named.sha256.clone(), named.size_bytes), (rack_project::sha256(b"proof results"), 13));
+    let name = named.url.rsplit('/').next().unwrap();
+    assert!(name == format!("results-tincan-1.0.0-sdk-0.1.0-{}.tar.gz", named.sha256) && std::fs::read(out.join(name)).unwrap() == b"proof results", "{}", named.url);
+    let missing = f.publish_build(&rel, &out).unwrap_err();
+    assert!(code_of(&missing) == Code::Policy && missing.to_string().contains(&named.url), "publishing with no uploaded results: {missing}");
+    f.server.put(&named.url, b"other results".to_vec());
+    let other = f.publish_build(&rel, &out).unwrap_err();
+    assert!(code_of(&other) == Code::Policy && other.to_string().contains(&named.url), "publishing with other uploaded results: {other}");
+    f.server.put(&named.url, b"proof results".to_vec());
+    let kept = out.join(name);
+    std::fs::write(&kept, b"proof resultz").unwrap();
+    assert_eq!(code_of(&f.publish_build(&rel, &out).unwrap_err()), Code::Policy, "publishing with results changed in the build's output");
+    std::fs::write(&kept, b"proof results").unwrap();
     f.publish_build(&rel, &out).expect("publishing the build");
+
+    // An SDK whose rules record none: the report says nothing of them.
+    results.replace(false);
+    let out = f.temp("build-none");
+    let now = f.tick();
+    build(&f.state, &c, &check, &cas, &f.cancel, &policy, &out, now).unwrap();
+    assert!(read_built(&out).unwrap().parsed.results.is_none());
 }

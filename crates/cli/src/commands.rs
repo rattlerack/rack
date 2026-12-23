@@ -100,7 +100,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Publish a library", &["can list", "can prepare"]),
     ("SDKs", &["sdk list", "sdk install", "sdk default", "sdk remove", "sdk use"]),
-    ("rack itself", &["self check", "self update", "self uninstall", "cache prune"]),
+    ("rack itself", &["self check", "self update", "self uninstall", "cache prune", "proofs export", "proofs import", "proofs remove"]),
 ];
 
 pub const COMMANDS: &[Command] = &[
@@ -163,10 +163,10 @@ nothing and runs no test, and its pass is not a build's.",
         name: "test",
         flags: &[MEMBER, ALL],
         offline: true,
-        steps: &["inputs", "build and tests"],
-        what: "run the tests from the lock, every proof checked",
-        more: "In a member's folder of a workspace it is for that member, and at the workspace's top for
-all of them.",
+        steps: &["inputs", "proof results", "build and tests"],
+        what: "run the tests from the lock",
+        more: "Every proof is checked, or its result taken as rack build takes it. In a member's folder of a
+workspace it is for that member, and at the workspace's top for all of them.",
         result: "{target, passed, tests}; in a workspace, members: [{name, target, tests}]",
         ..PLAIN
     },
@@ -174,11 +174,14 @@ all of them.",
         name: "build",
         flags: &[MEMBER, ALL],
         offline: true,
-        steps: &["inputs", "build", "result"],
-        what: "build from the lock, every proof checked",
-        more: "A program is written to .rack/out/NAME, and a library to .rack/out/NAME.EXT. rack never
+        steps: &["inputs", "proof results", "build", "result"],
+        what: "build from the lock",
+        more: "Every proof is checked, or its result taken where the compiler, the step's arguments and
+all that it reads are the same: the result of an earlier build of yours, one you
+imported, or the one the registry publishes with a can. rack says how many it took. A
+program is written to .rack/out/NAME, and a library to .rack/out/NAME.EXT. rack never
 locks again on its own: a stale lock fails with status 5.",
-        result: "{target, artifactPath, sdk, proofsChecked}; in a workspace, members: [{name, target, artifactPath}]",
+        result: "{target, artifactPath, sdk, proofsChecked, proofResults: {proved, taken, imported, published}}; in a workspace, members: [{name, target, artifactPath}]",
         ..PLAIN
     },
     Command {
@@ -187,7 +190,7 @@ locks again on its own: a stale lock fails with status 5.",
         offline: true,
         json: false,
         rest: true,
-        steps: &["inputs", "build", "result"],
+        steps: &["inputs", "proof results", "build", "result"],
         what: "build the program and run it confined",
         more: "Its output is the program's, and so are Ctrl-C and the exit status once it has started:
 rack exits with its status, or 128 plus the signal that ended it.",
@@ -199,8 +202,8 @@ rack exits with its status, or 128 plus the signal that ended it.",
         offline: true,
         steps: &["inputs", "proofs", "trust report"],
         what: "check every proof again from scratch",
-        more: "Checks every proof of the graph with no recorded result taken, and writes
-.rack/reports/trust-report.md: what was checked, and what that trusts.",
+        more: "Checks every proof of the graph, taking no result that was kept, imported or published,
+and writes .rack/reports/trust-report.md: what was checked, and what that trusts.",
         result: "{sdk, lockSha256, proofsChecked, trustReportPath}; in a workspace, members: [{name}]",
         ..PLAIN
     },
@@ -212,7 +215,7 @@ rack exits with its status, or 128 plus the signal that ended it.",
         more: "Lists each can by its newest active release, sorted by name, at most 100. A rattle can (a
 can, for short) is a Rattle library published in rack's registry: its source,
 specifications and proofs in one archive that never changes, every proof checked before
-it is published and again when you build.",
+it is published. A build takes the results of that check; rack verify checks all again.",
         result: "{catalogSequence, cans: [{name, description, latest, supportedSdks}], truncated}",
         ..PLAIN
     },
@@ -273,7 +276,7 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
     },
     Command {
         name: "fetch",
-        steps: &["inputs", "write"],
+        steps: &["inputs", "write", "proof results"],
         what: "cache and check every locked input for offline use",
         result: "{sdk, cans: [{name, version, sha256}], prepared}",
         ..PLAIN
@@ -377,9 +380,38 @@ shell's startup files. Projects stay.",
         name: "cache prune",
         what: "remove cached archives nothing needs",
         more: "Removes the cached can and SDK archives that no running operation holds and no installed
-SDK came from, and what quick checks prepared of each SDK that none is using, which the
-next check prepares again. The catalog and trust state stay. A later offline build may
-need rack fetch again.",
+SDK came from; what quick checks prepared of each SDK that none is using, which the next
+check prepares again; and the kept proof results of SDKs that are not installed. The
+catalog and trust state stay. A later offline build may need rack fetch again.",
+        result: "{removedBytes, retainedBytes}",
+        ..PLAIN
+    },
+    Command {
+        name: "proofs export",
+        flags: &[flag("out", "FILE", true, "a new file")],
+        what: "write the last build's proof results to a file, for another machine",
+        more: "Writes the results that the last build of the project here used and made. rack keeps the
+result of each proof step that a build proves, and a later build of any project of yours
+takes it where the compiler, the step's arguments and all that it reads are the same.",
+        result: "{sha256, sdkArchiveSha256, records, bytes}",
+        ..PLAIN
+    },
+    Command {
+        name: "proofs import",
+        params: &[needed("file", "FILE", "a file that rack proofs export wrote")],
+        flags: &[flag("sha256", "DIGEST", false, "refuse FILE unless this is its SHA-256")],
+        what: "take the proof results in a file, all or none",
+        more: "They must be for an installed SDK. A file or a record whose digest or key does not match is
+refused, and named. Import only what you or someone you trust made: rack checks that a
+result is the one that was exported, and cannot tell whether it is true. rack verify can.",
+        result: "{sha256, sdkArchiveSha256, records, bytes}",
+        ..PLAIN
+    },
+    Command {
+        name: "proofs remove",
+        flags: &[switch("imported", "the results that were imported"), switch("all", "every result that is kept")],
+        what: "forget kept proof results",
+        more: "The next build proves those steps again.",
         result: "{removedBytes, retainedBytes}",
         ..PLAIN
     },
@@ -437,7 +469,8 @@ ready or refused.",
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("sdk", "ID", true, "the installed SDK to check it with"), flag("out", "DIR", true, "where the build output goes")],
         steps: &["build", "tests"],
         what: "review a version again, build it with every proof checked and test it",
-        more: "Writes its archive, proof report, release record and build evidence to DIR for upload.",
+        more: "Writes its archive, proof report, proof results where the SDK's rules can record them,
+release record and build evidence to DIR for upload.",
         result: "{name, version, sdk, change, archiveSha256, proofReportSha256, out}",
         ..PLAIN
     },
@@ -445,8 +478,8 @@ ready or refused.",
         name: "registry publish",
         flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the build output"), flag("review", "FILE", true, "the record of its review")],
         what: "catalogue a checked build with the record of its review",
-        more: "Fetches its uploaded archive and proof report first, and compares them byte for byte. The
-index's entry must be the one the build was made from.",
+        more: "Fetches its uploaded archive, proof report and proof results first, and compares them
+byte for byte. The index's entry must be the one the build was made from.",
         result: AN_EVENT,
         ..PLAIN
     },
@@ -496,6 +529,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("can", "prepare a library to be published as a can"),
     ("self", "keep rack itself current, or remove it"),
     ("cache", "tidy what rack keeps"),
+    ("proofs", "move kept proof results between your machines, or forget them"),
     ("registry", "the registry maintainer's commands"),
 ];
 

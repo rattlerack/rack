@@ -89,7 +89,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn read(v: &Value, path: &str, max_size: i64) -> Result<Archive, Error> {
+    pub(crate) fn read(v: &Value, path: &str, max_size: i64) -> Result<Archive, Error> {
         let mut o = as_object(v, path)?;
         let url = o.string("url", &check_release_url)?;
         let sha256 = o.string("sha256", &check_digest)?;
@@ -98,7 +98,7 @@ impl Archive {
         Ok(Archive { url, sha256, size_bytes })
     }
 
-    fn value(&self) -> Value {
+    pub(crate) fn value(&self) -> Value {
         Value::obj(vec![m("url", Value::str(&self.url)), m("sha256", Value::str(&self.sha256)), m("sizeBytes", Value::int(self.size_bytes))])
     }
 }

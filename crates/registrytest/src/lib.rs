@@ -289,7 +289,7 @@ impl SyntheticSdk {
 /// A fresh home folder for a test that installs SDKs, removed with everything under it when
 /// dropped. Installed SDKs are read-only, which only root may remove as they are: the removal
 /// makes every folder writable first.
-pub struct Home(PathBuf);
+pub struct Home(pub PathBuf);
 
 impl Home {
     pub fn new(name: &str) -> Home {
