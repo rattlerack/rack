@@ -17,7 +17,7 @@ pub use decide::{INTERVAL, Setting, State as CheckState, UpdateVerdict, Version,
 pub use line::{INPUTS, Line, bake, parse_baked};
 pub use package::{MARKER, Package};
 pub use published::{APP_ID, ARCHIVE_ROOT, PLATFORM, Release, Source, latest};
-pub use setup::{Done, Installation, Updated};
+pub use setup::{Done, Installation, Uninstalled, Updated};
 
 /// This build's release line, or `None` for a rack built from source.
 pub fn baked() -> Option<Line> {

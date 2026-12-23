@@ -90,7 +90,7 @@ fn setup_installs_rack_first_on_path_and_uninstall_leaves_nothing() {
     held.release().unwrap();
     fs::create_dir_all(&u.dirs.cache).unwrap();
     let removed = u.uninstall().unwrap();
-    assert_eq!(removed.len(), 5, "{removed:?}");
+    assert!(removed.removed.len() == 5 && removed.package.is_none(), "{removed:?}");
     assert!(!u.dirs.data.exists() && !u.dirs.cache.exists() && !u.home.join(".config/fish/conf.d/rack.fish").exists());
     assert_eq!(fs::read_to_string(u.home.join(".profile")).unwrap(), "");
     assert_eq!(fs::read_to_string(&dotfiles).unwrap(), "export A=1\n");
@@ -159,7 +159,6 @@ fn a_packages_rack_is_left_to_its_manager() {
     for u in [&packaged, &downloaded] {
         let update = u.update(&source(&origin), version("1.0.0"), &Cancel::new(), Time::now()).unwrap_err();
         assert!(update.to_string().contains("installed with apt, which updates it: `sudo apt install --only-upgrade rack`"), "{update}");
-        assert!(u.uninstall().unwrap_err().to_string().contains("`sudo apt remove rack`"));
         assert_eq!(u.update_command().unwrap(), "sudo apt install --only-upgrade rack");
     }
     assert!(downloaded.setup("1.0.0", false, Time::now()).unwrap_err().to_string().contains("is the rack apt installed"));
@@ -172,4 +171,31 @@ fn a_packages_rack_is_left_to_its_manager() {
     fs::remove_dir_all(home.path().join("opt")).unwrap();
     let done = downloaded.setup("1.0.0", false, Time::now()).unwrap();
     assert!(fs::symlink_metadata(done.program).unwrap().is_file());
+}
+
+#[test]
+fn an_uninstall_under_a_package_manager_removes_what_is_the_users_and_leaves_the_package() {
+    let _one = one_at_a_time();
+    let home = Home::new("package-uninstall");
+    let program = executable(&home.path().join("opt/rack/rack"), &stand_in("1.0.0"));
+    let m = serde_json::json!({ "format": 1, "manager": "apt", "program": program, "update": "sudo apt install --only-upgrade rack", "uninstall": "sudo apt remove rack" });
+    fs::write(program.with_file_name(MARKER), m.to_string()).unwrap();
+    let u = Installation { running: program.clone(), ..user(&home) };
+    let link = u.setup("1.0.0", true, Time::now()).unwrap().program;
+    let sdk = executable(&u.dirs.data.join("sdks/0.1.0/bin/rattle"), b"sdk");
+    let cached = executable(&u.dirs.cache.join("cas/sha256/0"), b"archive");
+    let project = executable(&u.home.join("demo/src/main.rt"), b"fn main() {}");
+
+    let done = u.uninstall().unwrap();
+    assert_eq!(done.package.map(|p| p.uninstall).as_deref(), Some("sudo apt remove rack"));
+    for gone in [&link, &sdk, &cached, &u.dirs.data, &u.dirs.cache] {
+        assert!(fs::symlink_metadata(gone).is_err(), "{} is left", gone.display());
+    }
+    assert_eq!(fs::read_to_string(u.home.join(".profile")).unwrap(), "", "the PATH lines are left");
+    assert!(done.removed.iter().any(|r| r.starts_with("the PATH lines in ")), "{:?}", done.removed);
+    assert!(program.is_file() && program.with_file_name(MARKER).is_file(), "the package's own files were removed");
+    assert!(project.is_file(), "a project was removed");
+    // Again: nothing is left to remove, and the package is still named.
+    let again = u.uninstall().unwrap();
+    assert!(again.removed.is_empty() && again.package.is_some(), "{again:?}");
 }

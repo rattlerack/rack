@@ -383,8 +383,9 @@ and the archive's digest verify against the roots rack was built with.",
         flags: &[switch("yes", "remove without asking")],
         what: "remove rack and everything it keeps",
         more: "Removes rack, its SDKs, cache and settings, and the lines rack setup added to your
-shell's startup files. Projects stay.",
-        result: "{removed}",
+shell's startup files. Projects stay. So does a rack that a package manager installed: rack
+says the command that removes it.",
+        result: "{removed, uninstall}",
         ..PLAIN
     },
     Command {

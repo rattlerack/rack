@@ -64,6 +64,15 @@ pub struct Done {
     pub package: Option<Package>,
 }
 
+/// What an uninstall did.
+#[derive(Debug)]
+pub struct Uninstalled {
+    /// What was removed, each in words.
+    pub removed: Vec<String>,
+    /// The package manager's install that is left, for its manager to remove.
+    pub package: Option<Package>,
+}
+
 /// What an update did: the version before and the one now, equal when rack was current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Updated {
@@ -270,12 +279,12 @@ impl Installation {
         Ok(Updated { from: current, to: release.version })
     }
 
-    /// Removes what setup added to the startup files, then rack's folders with everything in them.
-    /// Returns what was removed. Refused while another rack operation runs.
-    pub fn uninstall(&self) -> Result<Vec<String>> {
-        if let Some(p) = self.package()? {
-            return Err(Error::new(Code::InvalidArgument, format!("rack was installed with {}, which removes it: `{}`", p.manager, p.uninstall)));
-        }
+    /// Removes what setup added to the startup files, then rack's folders with everything in them. A
+    /// rack that a package manager installed stays, since only its manager removes that. Refused
+    /// while another rack operation runs.
+    pub fn uninstall(&self) -> Result<Uninstalled> {
+        // The link that tells whose rack this is goes with the folders.
+        let package = self.package()?;
         let _held = self.hold_everything()?;
         let mut removed = vec![];
         let line = self.source_line(&self.dirs.data.join("env"));
@@ -302,7 +311,7 @@ impl Installation {
                 removed.push(dir.display().to_string());
             }
         }
-        Ok(removed)
+        Ok(Uninstalled { removed, package })
     }
 
     /// Takes every lock an operation on this user's SDKs or on rack itself holds.
