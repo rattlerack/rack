@@ -18,6 +18,8 @@ rack-registry.workspace = true
 rack-bazel.workspace = true
 rack-sdk.workspace = true
 rack-publish.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 rack-registrytest.workspace = true

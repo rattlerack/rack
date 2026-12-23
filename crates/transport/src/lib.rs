@@ -6,7 +6,7 @@ mod extract;
 mod fetch;
 mod hold;
 
-pub use cas::{Cas, DEFAULT_CACHE_CAP, DEFAULT_LOCK_WAIT, free_bytes, is_digest, sha256_hex};
+pub use cas::{Cas, DEFAULT_CACHE_CAP, DEFAULT_LOCK_WAIT, free_bytes, is_digest, sha256_hex, sha256_of};
 pub use extract::{CAN_LIMITS, File, Limits, SDK_LIMITS, extract, read_member};
 pub use fetch::{Cancel, MAX_REDIRECTS, Policy, Transport, archive_policy, catalog_policy, fetch_bytes};
 pub use hold::{Held, PruneResult, VIEW_PREFIX};

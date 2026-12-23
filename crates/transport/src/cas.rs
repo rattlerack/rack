@@ -43,6 +43,13 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
 }
 
+/// The SHA-256 of everything `r` gives, in hexadecimal.
+pub fn sha256_of(mut r: impl io::Read) -> io::Result<String> {
+    let mut h = Sha256::new();
+    io::copy(&mut r, &mut h)?;
+    Ok(hex(&h.finalize()))
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

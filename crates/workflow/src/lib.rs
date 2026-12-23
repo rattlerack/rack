@@ -9,6 +9,7 @@ mod consumer;
 mod declared;
 mod frozen;
 mod can;
+mod kept;
 mod staged;
 
 pub use archive::{check_can_archive, generation_sdk};
@@ -17,5 +18,7 @@ pub use frozen::{BuildResult, DepsEntry, DepsResult, FetchResult, TestResult, Ve
 pub use can::{CanList, can_list, can_prepare, registry_check};
 pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, check_staged, resolve, test_staged};
 
+#[cfg(test)]
+mod kept_test;
 #[cfg(test)]
 mod workflow_test;
