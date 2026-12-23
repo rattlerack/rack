@@ -2,8 +2,7 @@
 
 RattleRack is a developer distribution for the Rattle language: `rack`, a toolchain,
 project CLI written in Rust; a prebuilt, pinned Rattle SDK; a curated registry
-of signed rattle cans; and a reproducible, proof-enabled Bazel build workflow. Its
-home page is <https://rattlerack.com>.
+of signed rattle cans; and a reproducible, proof-enabled Bazel build workflow.
 
 A **rattle can** (a **can**, for short) is a Rattle library published in rack's registry: its source,
 specifications and proofs, in one archive that never changes. The registry checks every proof
