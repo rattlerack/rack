@@ -23,7 +23,7 @@ pub fn a_failure_says_what_failed_and_where() -> Outcome {
     a.rack(&rack, 0, &["sdk", "default", &manifest.id]);
     let work = a.work();
 
-    for (kind, root, commands) in [("bin", "src/main.rt", &[("run", "build.log")][..]), ("lib", "src/lib.rt", &[("build", "build.log"), ("test", "test-build.log"), ("verify", "verify.log")])] {
+    for (kind, root, commands) in [("bin", "src/main.rt", &[("check", "check.log"), ("run", "build.log")][..]), ("lib", "src/lib.rt", &[("check", "check.log"), ("build", "build.log"), ("test", "test-build.log"), ("verify", "verify.log")])] {
         let name = format!("wrong_{kind}");
         a.cli(&rack, &work, 0, &["init", &name, "--kind", kind]);
         let project = work.join(&name);

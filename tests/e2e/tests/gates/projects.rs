@@ -322,7 +322,7 @@ fn t06(g: &Gate, lock: &[u8]) {
     let lib = g.work.join("example");
     g.cli(&lib, 0, &["lock"]);
     let tested = g.cli(&lib, 0, &["test"]);
-    assert!(tested["passed"] == true && tested["target"] == "//:example_test", "library test: {tested}");
+    assert!(tested["passed"] == true && tested["target"] == "//:example_test" && tested["tests"] == serde_json::json!(["example::clamps_into_the_range"]), "library test: {tested}");
     g.refused(&lib, 2, "INVALID_ARGUMENT", &["run"]);
 }
 
