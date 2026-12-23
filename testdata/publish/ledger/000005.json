@@ -1,1 +1,1 @@
-{"at":"2026-12-26T08:20:00Z","change":{"kind":"set-release","name":"hexbite","reason":"a bug in decode","status":"yanked","version":"1.0.0"},"index":5,"previousSha256":"56942bb6c3698a9e064e2a4fc22528fbbbcec92ab2aa620dde3001a81f063614","schema":1}
+{"at":"2026-12-26T08:20:00Z","change":{"kind":"set-release","name":"hexbite","reason":"a bug in decode","status":"yanked","version":"1.0.0"},"index":5,"previousSha256":"ddfdf11bbac2b9fc0c47ed5b4e790770be08d7b81846a5da431be3a9235a7c7c","schema":1}
