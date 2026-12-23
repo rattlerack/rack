@@ -1,0 +1,66 @@
+---
+title: Build a Rattle project offline and on another host
+description: Build a Rattle project from its lock with no network, and get the same build on another computer.
+order: 4
+---
+
+This guide is for building a project from its lock with no network, and for reproducing a build on
+another machine or in another folder. It assumes [rack and its SDK](install-rack.md).
+
+## Keep what a build needs under version control
+
+Commit `rack.toml`, `rack.lock`, `MODULE.bazel`, `BUILD.bazel` and the project's `src/`, `specs/`,
+`proofs/` and `lemmas/`. Leave `.rack/` out: the project's `.gitignore` already does. The lock pins the
+catalog, the SDK and every can of the graph by SHA-256, so the same files build the same
+graph anywhere.
+
+Change the graph only on purpose: `rack add`, `rack remove` and `rack update` change the manifest, and
+`rack lock` resolves again. A build never re-locks: a manifest that no longer matches its lock fails
+with `STALE_LOCK`.
+
+## Prepare for offline work
+
+While online, in the project:
+
+```sh
+rack fetch
+```
+
+rack refreshes the catalog, checks the lock against it and the SDK, and caches every locked
+archive, checked. Nothing else is needed to build offline later, for as long as you like, unless
+`rack cache prune` removes the archives: run `rack fetch` again if it has.
+
+## Build offline
+
+```sh
+rack --offline build
+rack --offline test
+rack --offline verify
+rack --offline run
+```
+
+Each refuses to use the network and fails with `CACHE_MISS` (exit 3) if an input is missing. Offline, rack
+cannot learn of a yank or a revocation issued since the catalog it has, and says so; it still
+refuses anything that catalog revokes. Once the catalog was issued more than 90 days ago, rack also says
+[how old it is](../explanation/trust-and-proofs.md#an-old-catalog); go online now and then to refresh it. `rack lock`, `rack fetch` and `rack sdk install` refuse `--offline`.
+
+## Reproduce a build on another host
+
+On the other host, install rack and the same SDK (the lock names its id), then from a clone of the
+project:
+
+```sh
+rack fetch
+rack build
+cmp rack.lock ORIGINAL/rack.lock
+```
+
+`rack build` builds exactly the locked graph, and `cmp` shows the lock is the same bytes. Every build
+runs in the sandbox at the same internal paths, whatever folder the project is in; to compare the
+results, compare the executables' SHA-256 (`sha256sum .rack/out/NAME` on each host).
+
+## Check that nothing reached the network
+
+`--offline` already forbids downloads. To see it for yourself, unplug the host's network cable and turn
+its Wi-Fi off, at the host and not over SSH, and run the offline build again: it passes the same way.
+The sandbox never has a network of its own: builds and tests always run without one.

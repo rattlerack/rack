@@ -1,0 +1,125 @@
+---
+title: The registry of cans
+description: How to search the registry of Rattle libraries, and what a library must be to be in it.
+order: 3
+---
+
+How to search the registry of Rattle libraries, how an author prepares one for it, and what the registry takes.
+
+## Discovery commands
+
+| Command | `result` with `--json` |
+|---|---|
+| `rack search [QUERY]` | `{catalogSequence, cans: [{name, description, latest, supportedSdks}], truncated}`: each can by its newest active release, whose name or description contains QUERY ignoring case; every can when QUERY is absent; sorted by name; at most 100. A can with no active release is not listed. |
+| `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, owner, publisher, description, homepage, license, dependencies, supportedSdks, proofReports: [{sdk, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], proofScope}`. |
+
+Both refresh the catalog first. With `--offline` they read the cached
+catalog, and say that later yanks and revocations are unknown. An unknown can or version, or a can with no
+active release when `--version` is absent, fails with `RESOLUTION` (exit 5).
+
+## Author commands
+
+| Command | `result` with `--json` |
+|---|---|
+| `rack can list` | `{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, repository, commit, notAsCommitted: [{path, state}]}`: run in a library project. The [files of its can](#files-of-a-can), and in `leftOut` the files and folders beside `rack.toml` that are not in it, a folder with `/` at its end; `.git` and `.rack` are not named. `noticeOutside` is the `NOTICE` at the repository's root when the can, in a folder below, has none; otherwise null. `repository` says whether the project is in a git repository, and `commit` is its HEAD, null when it has none. `notAsCommitted` names each can file that is not what that commit has, with state `not-committed`, `changed`, `mode` (committed as an executable, a link or a submodule) or `missing` (committed, but not in the folder). It needs no lock, SDK or network, builds nothing and writes nothing. A file that a can may not hold, or a missing one that it needs, fails with `POLICY`. |
+| `rack can prepare --out DIR` | `{archivePath, versionPath, sha256}`: run in a library project. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, builds the library with every proof checked and runs its tests from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#failure-reports) are kept in `.rack/reports/`. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace). |
+
+### A member of a workspace
+
+A member's can is used without the workspace, so `can prepare` treats the member as a project of its own. Every member
+that its `dependencies` name must be published in the version they give: otherwise it is refused (`unpublished`),
+with those members' names in `details.members`. rack then resolves the member from the latest catalog, builds it
+against the published cans, never against the other members' folders, and writes the lock it made for that to
+`DIR/rack.lock`. The workspace's lock may be stale, and does not change.
+
+### Files of a can
+
+A project's can is these files, by their path from `rack.toml`'s folder, which may be a repository's root or any
+folder in it:
+
+- `rack.toml`, `MODULE.bazel`, `BUILD.bazel` and `LICENSE`, which it must have, and `README.md` and `NOTICE`, if
+  they are there;
+- every file under `src/`, which must be `.rt` or `.rs` and include `src/lib.rt` or `src/lib.rs`, not both;
+- every file under `specs/`, `proofs/` and `lemmas/`, which must be `.antt`.
+
+Nothing else is packed, and no setting changes that. A subfolder with a `rack.toml` of its own is another project,
+and not in this one's can. When the can has no `NOTICE` and the root of its repository, a folder above, has one,
+both commands say so, and do not pack it. A root file or folder whose name differs only in case from
+one of these is refused (`files`), since some filesystems would take it for that one.
+
+In a git repository, `can prepare` compares each file with HEAD: its bytes, and that it is committed as a regular
+file that is not executable. It reads git's objects, so neither git's index nor its settings hide a difference. A
+file that differs, is not committed, or is committed but missing is refused (`uncommitted`), and so is a
+repository with no commit. A repository when git is not installed fails with `UNSUPPORTED_HOST` (exit 3). A
+project in no repository is packed as it is, and rack says so.
+
+A program, or a `--out` inside the project, fails with `INVALID_ARGUMENT`
+(exit 2); a can the policy refuses with `POLICY` (exit 8); a proof or test
+failure with `PROOF_FAILED` or `TEST_FAILED` (exit 6).
+
+## The index of cans
+
+The index lists every can and version. A pull request that is merged there makes a can available in the registry.
+`cans/NAME.toml` in [github.com/rattlerack/cans](https://github.com/rattlerack/cans) is the entry of the can NAME, and the folder holds nothing else. An entry is
+TOML 1.1, at most 256 KiB:
+
+| Field | |
+|---|---|
+| `schema` | 1 |
+| `owner` | the owner's GitHub login |
+| `owner-id` | the owner's numeric GitHub id, which stays theirs when a login is given up and taken by someone else |
+| `[[version]]` | a table for each version, at least one |
+
+| Field of a version | |
+|---|---|
+| `version` | `MAJOR.MINOR.PATCH` |
+| `repository` | `https://github.com/OWNER/REPO`, with no `.git` |
+| `folder` | the can's folder from the repository's root, or `.` for the root |
+| `commit` | the full commit, 40 hexadecimal digits, which must be on a branch or tag of that repository |
+| `sha256` | the SHA-256 of the can's archive |
+| `yanked` or `revoked` | why the version is withdrawn, 1 to 512 characters; absent for an active version |
+
+A commit on no branch or tag is refused because GitHub serves the commits of a repository's forks, and of pull requests
+nobody merged, as the repository's own.
+
+A pull request may not list a version twice, take a published version away, give one another repository, folder, commit or digest, or
+take back a revocation. A version withdrawn before it was published never is.
+
+## The publication policy
+
+A can keeps to these rules, and `rack can prepare` checks them before you submit it. One that breaks a rule is
+refused with `POLICY` (exit 8), whose `details.rule` names it:
+
+| Rule (`details.rule`) | Refused |
+|---|---|
+| `name` | a name that is not one, or [already taken](cli.md#names-already-taken); a name owned by another login; an SDK whose Rattle library has a crate named like a published can |
+| `license` | a `LICENSE` that is not the text of the licence `rack.toml` declares, apart from case, white space and copyright lines |
+| `generated-file` | a `MODULE.bazel` or `BUILD.bazel` that is not exactly what rack generates from `rack.toml` and the SDK |
+| `foreign-code` | `extern` in a source file, outside comments and literals |
+| `files` | a link, an executable, a device; a hidden, absolute or traversing path; a path outside the allowed ones; two paths that differ only in case, or a root name that differs only in case from a can's; a file that is not UTF-8 text; a missing required file; two library roots |
+| `limits` | more than 2,000 files, 64 MiB in all, 4 MiB in one, 240 bytes in a path, or 16 MiB compressed |
+| `manifest` | an invalid `rack.toml`, or one with no `description`, `homepage` or `license`; a program |
+| `source` | a version's commit that its repository does not have, or not on a branch or tag, or that has no can in the folder; a clone of another repository |
+| `source-mutation` | a source whose archive is not the one the index names |
+| `index` | an entry that is not one; an index that cannot be followed |
+| `owner` | a can whose name another owner holds |
+| `unpublished` | a member of a workspace that depends on another member the registry has not published in that version |
+| `uncommitted` | in a git repository, a can file that is not what the commit has, or no commit |
+| `sdk`, `dependency` | an SDK that is not active; a dependency whose minimum version is not an active release checked with the SDK |
+
+The can archive is a gzip-compressed tar of `NAME-VERSION/` and everything
+below it, in lexical order of path, folders 0755 and files 0644, uid and gid 0
+with no names, every time 0, and a gzip header with no time or name.
+
+## A can's page
+
+Each can has a page on [rattlerack.com](https://rattlerack.com):
+
+| Address | Contents |
+|---|---|
+| `/cans` | every can by its newest active version, with its description, licence, SDKs and status, and a search of names and descriptions |
+| `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, and its repository at the published commit, versions, status and reason, owner, licence, dependencies, dependents, SDKs, archive and proof reports |
+| `/cans/NAME/VERSION/docs` | the can's public interface with its contracts, read from its source |
+| `/cans/NAME/VERSION/source` | the files of its archive |
+
+HTML in a README or a description is shown as text.

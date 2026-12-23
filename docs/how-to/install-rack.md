@@ -1,0 +1,44 @@
+---
+title: Install rack and the Rattle SDK
+description: What rack, the package manager for the Rattle language, needs of your computer, and what it installs.
+order: 1
+---
+
+rack is the package manager and build tool for the Rattle language. It installs the Rattle SDK for you.
+
+## What you need
+
+- Linux on x86-64 with AVX2, such as Ubuntu 24.04;
+- 12 GiB of memory, and 10 GiB of free disk;
+- a systemd user session: you have one when you log in on the console, over SSH or in a desktop session;
+- bubblewrap, GCC and the C library's headers. apt installs them with rack. For the download, install them yourself:
+
+  ```sh
+  sudo apt-get update
+  sudo apt-get install -y bubblewrap gcc libc6-dev
+  ```
+
+[Supported platform](../reference/release.md#supported-platform) has the whole list.
+
+## What is installed
+
+rack is one program. The Rattle SDK is the compiler, the AnTT proof checker, the standard library
+and Bazel, all prebuilt, so nothing is compiled on your computer. The SDK is a download of about 0.9 GB and takes about
+4.4 GiB of disk. rack checks everything it downloads before it uses it.
+
+Both go in your home folder, for you alone. [Files](../reference/cli.md#files) says where.
+
+## Update and remove
+
+rack looks for a newer release about once a day and tells you of it. It installs one only when you say so: with
+`sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. Your SDKs and projects
+stay as they are.
+
+To remove rack, run `rack self uninstall`, which removes its SDKs, cache and settings from your home folder. If apt installed rack, run
+`sudo apt remove rack` after it. Your projects stay.
+
+The [command reference](../reference/cli.md#commands) has the other commands, under `self`.
+
+## Next
+
+[Your first Rattle program with rack](../tutorials/first-program.md) shows how a project is made, proved, tested and run.

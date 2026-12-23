@@ -7,9 +7,9 @@
     "file": "version.txt",
     "detect_manifests": true,
     "carried": {
-      "commit": "7c1503f0b14a82bb7de13e26e6a05c94bf042b37",
-      "version": "0.37.2709",
-      "counted": "0.26.1882"
+      "commit": "d5e14a35fa9f5b3fa37e41aecd93636d347ce51d",
+      "version": "0.106.4830",
+      "counted": "0.82.4376"
     }
   }
 }

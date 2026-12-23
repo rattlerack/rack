@@ -1,0 +1,178 @@
+---
+title: Troubleshoot rack
+description: What each error code of rack means, and what to do about it.
+order: 6
+---
+
+Every failure names its error code, says what is wrong and, where it can, what to do. With `--json`
+the code is `error.code` and the details are in `error.details`. Find the code below. The full list of
+codes and exit statuses is in [the command reference](../reference/cli.md#exit-statuses-and-error-codes).
+
+Start with `rack doctor`: it checks the host, rack itself, its catalog and the default SDK, and names
+each check that fails.
+
+## UNSUPPORTED_HOST (exit 3)
+
+The host cannot confine a build, so rack refuses it rather than build unconfined.
+
+- **"could not start a scope of its own"**: rack starts itself in a scope of your systemd user session, and there is none, or no
+  `systemd-run`. Log in on the console, over SSH or in a desktop session, rather than through `su` or `sudo`.
+- **"the cpu/memory/pids controller"**: your user manager is not delegated that controller. Ubuntu
+  24.04's `user@.service` delegates all three; check that nothing overrides it
+  (`systemctl cat user@.service`).
+- **bubblewrap missing**: `sudo apt-get update && sudo apt-get install -y bubblewrap`.
+- **the sandbox probe fails to make namespaces**: the kernel does not let unprivileged users make user
+  namespaces. On Ubuntu, AppArmor can restrict them (`sysctl kernel.apparmor_restrict_unprivileged_userns`);
+  bubblewrap needs them allowed. Allowing them is your host's security decision, not rack's.
+- **os, cpu, memory, disk**: rack supports Ubuntu 24.04 on x86-64 with AVX2, with 12 GiB of memory
+  for complete checked builds and 10 GiB of disk for rack: free, or already holding its SDKs and cache.
+  `doctor` reports what this host has. Its memory check fails below 11 GiB, since a machine with 12 GiB
+  reports somewhat less.
+
+- **setup**: another `rack` comes before the installed one on `PATH`, or the installed one is gone. Remove
+  the other, or run `rack setup` again.
+
+## SDK_MISSING (exit 3)
+
+The project's SDK is not installed, or no default SDK is set for `rack init`. Install it with
+`rack sdk install ID` (the id is in `rack.toml`), or choose a default with `rack sdk default ID`.
+
+## CACHE_MISS (exit 3)
+
+An input is not in the cache, or the cache is full.
+
+- **offline**: an offline build needs every locked input cached. Go online and run `rack fetch`.
+- **"would pass its cap" or "bytes free"**: the cache holds 12 GiB of archives at most, and rack does
+  not fill the disk. Run `rack cache prune`, which removes archives that no installed SDK and no
+  running operation needs, or free disk space. Pruned archives are fetched again when needed.
+
+## NETWORK (exit 4)
+
+A download failed after its retries. rack downloads over HTTPS only, directly from the registry's
+origin and from its release registry (`rack doctor` names both): it uses no proxy, and follows redirects only to
+those hosts.
+Check the connection and try again; nothing partial was kept.
+
+## SIGNATURE, INTEGRITY (exit 4)
+
+What rack fetched or found cached is not what the registry published: a catalog that is not the
+registry's, one that rolls back or rewrites an earlier one, an archive with another
+SHA-256, an archive with a link or a path outside its folder, or an installed SDK whose files changed.
+rack used none of it. Do not work around it: if it persists, report it to the registry's maintainers
+with the command's `--json` output. A damaged installed SDK is fixed by removing and installing it
+again.
+
+**"another SDK ID than the one this rack ships with"**, from `rack setup`: each rack is built for one archive of
+its SDK, by its SHA-256, and the registry's catalog lists another archive under the same version. A
+published SDK never changes, so either the catalog or your rack is not genuine. rack itself is
+set up, and no SDK was fetched. [Install rack](install-rack.md) again. If the message stays, report it to the registry's
+maintainers, and wait for their answer before you install that SDK.
+
+## "catalog N is D days old"
+
+A warning, not a failure: the catalog rack uses was issued more than 90 days ago, and rack went on. If you
+are offline, go online: any command that reads the registry fetches the newest one. If you are online, the
+registry serves this one as its newest, most likely because nothing in it has changed.
+[An old catalog](../explanation/trust-and-proofs.md#an-old-catalog) says what it can mean otherwise.
+
+## "no room to keep N of M new proof results"
+
+The build passed. The disk is short, so rack kept fewer results, and proves those steps again next time. Free disk space.
+`rack proofs remove --all` frees what the kept results take.
+
+## REVOKED (exit 4), YANKED (exit 5)
+
+A revoked release or SDK is never used, whatever lock names it; `rack info NAME --version V` shows the
+reason. Move to another version: `rack update NAME@MINIMUM`. A yanked release is not selected by a new
+lock; a lock made while it was active still builds, with a warning.
+
+## STALE_LOCK (exit 5)
+
+`rack.toml` (but for the project's own `version`), the generated Bazel files or the SDK no longer match `rack.lock`. Run `rack lock`, and
+review and commit the new lock. If you edited `MODULE.bazel` or `BUILD.bazel` by hand, `rack lock`
+refuses: undo the edit, or run `rack lock --regenerate`, which replaces only those two files and keeps
+your versions in `.rack/reports/`.
+
+## RESOLUTION (exit 5)
+
+The graph cannot be resolved: a can or version does not exist, a minimum version is yanked or
+not checked with your SDK, two cans need different major versions of a third, or the graph has a
+cycle or passes 256 cans. The message names the can. Change the minimum (`rack update`), or
+choose a version `rack info NAME` lists as active for your SDK.
+
+## BUILD_FAILED, PROOF_FAILED, TEST_FAILED (exit 6)
+
+Your code does not compile, a contract or proof does not check, or a test fails. rack prints what failed
+and where, and `log`, the file in the project's `.rack/reports/` that holds the whole message.
+[Failure reports](../reference/cli.md#failure-reports) lists the fields and files.
+
+**A proof or the compiler**: each error comes first with its file and line, then each goal that is not
+proved, with the line of the code that has to meet it and why it does not hold:
+
+```text
+error: a proof does not check: //:wire.tests (RattleTheorem)
+  error: `frame-body_length` has goals that its tactic doesn't prove
+    --> src/frame.rt:19:1
+    goal returns-clause-fits, line 28 : ⟦(n : ℕ) → result ≡ Some n → (0 < n) × (n ≤ 16777216) × …
+      -- The hypotheses hold, and the goal fails, where it asks for `n ≤ 16777216`, at `n` = `16777217`
+  exitCode: 1
+  log: /home/you/wire/.rack/reports/build.log
+```
+
+If the goal is false, fix the code or its contract. If it is true, answer it in `proofs/`: the log has the
+facts the goal may use and the lines to start from.
+
+**A test**: each test that failed is named, with the runner's reason, what the test printed and where the
+project declares it:
+
+```text
+error: tests failed: //:wire_test failed
+  FAILED wire::tests::counters_are_canonical: panicked
+    the test is at src/tests.rt:119
+    it gave no message: Rattle's assertions print one only in an unconfined crate
+  exitCode: 3
+  log: /home/you/wire/.rack/reports/test.log
+```
+
+Outside an unconfined crate, Rattle's `assert!`, `assert_eq!` and `panic!` print neither a message nor their
+line, so rack can name only the test. To have a test say more:
+
+- mark it `#[unconfined]` and print the values before the assertion, with `eprintln!`: rack shows what a failed
+  test wrote;
+- or, in such a test, fail with `std::panic!` and a message, which rack shows;
+- in any test, give `expect` a message in place of an assertion that a value is there.
+
+```rattle
+#[test]
+#[unconfined]
+fn clamps_into_the_range() {
+    let got = clamp(42, 10, 100);
+    eprintln!("got {got}, want 42");
+    assert!(got == 42);
+}
+```
+
+While you edit, `rack check` finds the same errors in your code, contracts and proofs in seconds, and
+`rack check NAME` shows only the goals of the functions whose names start with NAME. Only a build gives the
+verdict.
+
+A build that passes 30 minutes, 24 GiB of memory, 256 processes or 10 GiB of output is stopped, and
+fails too.
+
+## IO, LOCKED (exit 7)
+
+A file could not be read or written (check permissions and free space), or another rack command
+holds the project's or the SDK store's lock. Wait for it to finish; locks are released when their
+command ends, even if it was killed.
+
+## POLICY (exit 8)
+
+`rack can prepare` refused the library: the message names the rule. `name` means that the name is taken,
+by Rattle, the SDK, rack or another author, and the message says by which: give the library another.
+`uncommitted` means that a file of the can is not what the git commit has, or that the repository has no
+commit: commit the files it names, or restore them. See
+[Publish a rattle can](publish-a-can.md).
+
+## INTERNAL (exit 9)
+
+A defect in rack. Report it with the command, its `--json` output and `rack --version`.

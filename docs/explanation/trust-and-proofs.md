@@ -1,0 +1,100 @@
+---
+title: Trust and proofs
+description: What a checked Rattle proof means, what it does not mean, and what you trust when you use rack.
+order: 1
+---
+
+What you trust when you use rack, what a proof it reports means, and what it does not mean.
+
+## What you trust
+
+Using rack, you trust your own project, your computer and its operating system, the SDK you installed, and the
+rattle cans you add. A can is in the registry because the community merged
+[its pull request](../how-to/publish-a-can.md#submit-it). `rack info NAME` says who owns a
+can and where its source is.
+
+rack checks what it downloads, and refuses anything that was changed on the way or that the registry has withdrawn.
+That says where a file came from. It does not say that the code in it is safe.
+
+## An old catalog
+
+The catalog is the registry's list of SDKs and cans. It does not expire: a new one is issued when something changes, so
+an old one may well be the newest there is, and what it lists stays usable, online and offline. When the catalog rack uses
+was issued more than 90 days ago, rack says so in one line and goes on, and `rack doctor` shows a warning.
+
+The line is there because rack cannot tell the two reasons for an old catalog apart. Either nothing has changed, or newer
+catalogs do not reach you: your machine has long been offline, or something on the network holds them back. In that case
+a release revoked since is still allowed. If you did not expect an old catalog, compare its number with the one that rack
+gets on another network before you rely on it. rack still refuses everything that a catalog it has seen revokes, whatever its age.
+
+Offline, rack uses the catalog it has, and cannot know of a revocation issued since; it says so.
+
+## What a proof means
+
+When rack says a build passed with every proof checked, it means that the pinned Rattle compiler and
+AnTT, the research toolchain the SDK carries, checked each contract and proof of your project and of
+every can it locks, under the trust assumptions the SDK's `PROOF-REPORT.md` states, and that the
+tests passed. Some of those checks may have been made earlier, or by someone else: the next section says whose. `rack verify` checks them all again from scratch and writes a trust report naming the
+SDK and the lock it checked.
+
+It does not mean:
+
+- that the compiler, AnTT or Rattle's logic are correct: Rattle is a research preview that has not
+  been externally audited, and a defect in the toolchain can let a false proof pass;
+- that a contract says everything you would want: a proof shows the code meets its contract, not
+  that the contract is complete;
+- that a can is free of malicious behaviour: proof checking a malicious can is not a security
+  review. The registry builds each can itself before it publishes it, and never accepts a proof result from an author;
+- anything about the native executable outside rack's sandbox. `rack run` runs a program confined;
+  the executable `rack build` leaves in `.rack/out/` is yours to run as you would any other program.
+
+## Whose checks you take
+
+Checking a proof can take minutes, and its answer does not change while the compiler, the step's arguments and
+everything it reads stay the same. So a build takes a result that was made before, under a key that is the digest of
+all of those. The key makes a stale result impossible to find. It does not make a result true: **whoever made it is
+trusted to have checked the proof.** Who that is depends on where the result came from.
+
+| Results | Made by | Taken by | What you trust |
+|---|---|---|---|
+| The standard library's and logic's | the SDK's builder | every command, `rack verify` too | that the SDK was built as its proof report says |
+| Your own, from earlier builds | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the SDK's compiler and rules, as in any build |
+| Published with a can | the registry, when it checked the can before it published it | the same commands, by default | that the registry really checked the can |
+| Imported | whoever wrote the file | the same commands, once you run `rack proofs import` | the maker of the file, and how it reached you |
+
+**`rack verify` takes none but the SDK's.** It proves the project and all its cans itself. Run it before you rely on a
+build whose results came from elsewhere.
+
+**Your own results** are for your account alone, and one project of yours cannot make a false one for another. A
+result is added only by a run in which no code of a project runs. `rack test` runs such code, so it may take results and
+adds none. A defect in the compiler that let a source run code would break this, as it would break the build itself; the difference
+is that the false result could then reach your other projects. `rack verify` would still find it.
+
+**Published results** mean that your first build of a can does not prove it: you take the registry's word that it did.
+Without these results your own machine would catch a can whose proofs do not hold; with them, `rack build` does not, and
+`rack verify` still does. `rack build` says how many results it took from the registry, and
+`.rack/reports/proof-results.json` names each. The catalog names the can's proof report by its digest, and the report names the
+results by theirs, so nobody between the registry and you can change them, and rack refuses, by the can's name, any that do not match.
+
+**Imported results** are checked for damage, not for truth. rack refuses a file or a record whose digest or key does not match,
+and names it. `--sha256` ties the file to the digest that the export printed, so that it is the file you were promised. None of
+that helps if its maker lied. Import from your own machines, or from someone you would let build for you;
+`rack proofs remove --imported` takes them all back.
+
+With an SDK whose rules cannot take results, such as 0.2.50, every build proves everything but the standard library.
+
+## Why builds are confined
+
+Building a project runs code: Bazel rules, the compiler, and in tests and `rack run` the program
+itself. rack runs all of it in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
+namespaces, a read-only view of the SDK, the project's inputs and the downloaded archives, one bounded
+scratch space, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
+own with bounded memory, processes, CPU, output and time. A host where rack cannot set that up is
+refused rather than used unconfined.
+
+## The research status
+
+RattleRack distributes Rattle as its upstream publishes it, adapting only where tools and paths are
+found, and where a proof step's result may be taken from, never what a proof means. Rattle's maintainers caution against production use and against
+running untrusted code. RattleRack inherits that caution and adds no guarantee to it: use it for
+research and controlled development.

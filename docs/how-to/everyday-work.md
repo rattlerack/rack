@@ -1,0 +1,161 @@
+---
+title: Developing Rattle projects with rack
+description: Check an edit in seconds, read a proof that fails, find a bug, and build, measure and release a Rattle program.
+order: 2
+---
+
+This guide is for writing Rattle with rack once you have made a project: checking an edit, reading what failed,
+finding a bug, building, measuring and releasing. It assumes [rack and its SDK](install-rack.md). Run every command in the project's folder.
+
+In short: edit and `rack check` until nothing is open, `rack test` when the code does something new, and
+`rack build` or `rack verify` before you rely on it.
+
+## Check an edit
+
+```sh
+rack check
+```
+
+`rack check` finds errors in the code, its contracts and its proofs, its tests' included, and does again only what
+your edit changed, so it answers in seconds. The first check with an SDK prepares it, and so does the first with a
+new `rack.lock`: those take a minute or so.
+
+Say that a library `ranges`, made by `rack init ranges --kind lib`, gets this function in `src/lib.rt`:
+
+```rattle
+/// How far `value` is above `low`, or 0 below it.
+#[total]
+pub fn above(value: u8, low: u8) -> u8
+    ensures { result ≡ value - low }
+{
+    if value <= low { 0 } else { value - low - 1 }
+}
+```
+
+To see only its goals, name it. A name stands for every function that starts with it, and for what they use:
+
+```sh
+rack check above
+```
+
+```text
+error: a proof does not check
+  error: `above` has goals that its tactic doesn't prove
+    --> src/lib.rt:27:1
+    goal returns, line 30 : ⟦result ≡ value - low⟧ where value = args.value, low = args.low, result = if-value-low.value
+      -- …
+      -- at … `known.args.value` = `1`, `known.args.low` = `0`, `known.if-value-low.value` = `0`, …
+  log: /home/you/ranges/.rack/reports/check.log
+```
+
+Read it in this order:
+
+1. **Where**: the function at line 27, and the contract at line 30 that it does not meet.
+2. **What was expected**: the goal, `result ≡ value - low`.
+3. **Why it fails**: when the goal is false, values that break it. Here `value` is 1, `low` is 0 and the result is 0.
+
+So the code is wrong: take the `- 1` out, and `rack check above` passes.
+
+If the goal is true and its tactic cannot prove it, answer it in `proofs/`. The file that `log` names has all that the
+goal may use, and the lines to start a proof from.
+
+A check that passes is not a build: it links no proof and runs no test, and it takes the contracts of the project's
+cans as they are ([the quick check](../reference/cli.md#the-quick-check)).
+
+## Find a bug that no contract states
+
+Write a test that shows it, next to the code or in a module of its own, and run the tests:
+
+```sh
+rack test
+```
+
+It checks every proof first, then runs each test, and says how many ran. A test that fails is named, with where it is
+declared and what it printed. To have it print more, see
+[a test that fails](troubleshoot.md#build_failed-proof_failed-test_failed-exit-6).
+
+For a program, run it as a user would, in rack's sandbox, with its arguments after `--`:
+
+```sh
+rack run -- ARGUMENTS
+```
+
+## Build and measure
+
+```sh
+rack build
+```
+
+A program's executable is `.rack/out/NAME`, built with every optimization. It is an ordinary program, so measure that
+file with the tools you know:
+
+```sh
+time .rack/out/NAME
+```
+
+`rack run` builds before it runs, so its time is not the program's.
+
+## Take proof results to another machine
+
+A build keeps what it proved, and your other projects on this machine take it by themselves. To take it to
+another machine that has the same SDK installed:
+
+```sh
+rack proofs export --out results.tar.gz          # in the project, after rack build; prints the SHA-256
+rack proofs import results.tar.gz --sha256 DIGEST   # on the other machine
+```
+
+Import only [what you trust the maker of](../explanation/trust-and-proofs.md#whose-checks-you-take).
+
+## Change what the project uses
+
+```sh
+rack search WORDS
+rack add NAME@MINIMUM
+rack lock
+```
+
+Commit `rack.toml`, `rack.lock` and the generated `MODULE.bazel` and `BUILD.bazel` together. After you edit
+anything but `version` in `rack.toml` by hand, run `rack lock` too: until then every command that uses the lock fails
+with `STALE_LOCK`.
+
+## Release a version
+
+1. Raise `version` in `rack.toml`. The lock and the generated files stay as they are.
+2. Check everything again from scratch, and run the tests:
+
+   ```sh
+   rack verify
+   rack test
+   ```
+
+   `rack verify` writes `.rack/reports/trust-report.md`: what was checked, and what that trusts.
+3. Commit, and tag the commit.
+4. Give a program's users the file in `.rack/out/` that `rack build` made. To publish a library, see
+   [Publish a rattle can](publish-a-can.md).
+
+## Use rack from a script or an agent
+
+Give `--json`. rack then prints one JSON object a line on stdout, never asks anything, and exits with a
+[status that says what kind of failure it was](../reference/cli.md#exit-statuses-and-error-codes):
+
+```sh
+rack --json check
+```
+
+The lines before the last tell its progress, and the last, with `"type":"result"`, is the answer, whether the command
+succeeded or failed. To read the answer alone, add `--progress none`:
+
+```sh
+rack --json --progress none check
+```
+
+In the answer, `error.details.failures` has the `file`, `line`, `column` and `message` of each error, and the `goals` it
+leaves open, each with its `line` and `text`. [Failure reports](../reference/cli.md#failure-reports) lists every field. A
+pass of `check` has `"proofsChecked":false`; only `build` and `verify` give `true`. A build's `proofResults` counts the proof
+steps that ran and those whose [result was taken](../explanation/trust-and-proofs.md#whose-checks-you-take); `verify` takes none.
+
+`rack --json COMMAND --help` describes a command's arguments, flags and result. To give those as JSON too, instead of a
+command line, see [Input as JSON](../reference/cli.md#input-as-json).
+
+In CI rack tells its progress as lines and asks nothing, with no flag.

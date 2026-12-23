@@ -1,0 +1,169 @@
+---
+title: Submit a rattle can
+description: Name a Rattle library, prepare it, and open a pull request to have it in the registry.
+order: 5
+---
+
+This guide is for a library's author: naming a library, getting it ready for the registry, submitting it, and withdrawing a version.
+Published there, it is a **rattle can** (a **can**, for short): its source, specifications and proofs, in one
+archive that never changes, which anyone adds to a project with `rack add NAME`.
+
+You need rack with its SDK, on the host it supports, Ubuntu 24.04:
+[Install rack and the Rattle SDK](install-rack.md). `rack search` and `rack can list` work elsewhere too;
+`rack lock` and `rack can prepare` do not.
+
+A library can be published when:
+
+- its name is free: not [already taken](../reference/cli.md#names-already-taken) by Rattle, the SDK or rack, and
+  nobody else owns it;
+- it uses one of the licences Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause,
+  ISC or Zlib, and its `LICENSE` file is that licence's text;
+- its Bazel files are the ones rack generates: no hand-written rule, hook,
+  foreign dependency, unproved module or axiom, and no `extern` in its source;
+- its can holds only [the files a can may have](#know-what-the-can-holds), every
+  one regular, not executable, not hidden and text;
+- every dependency's minimum version is published and checked with the SDK
+  the library selects.
+
+## Name it
+
+Give the can a word of its own. A name that plays on snakes, rattles or cans fits well where there is one:
+`hexbite` writes bytes in hexadecimal, `buzztail` warns when bytes have changed, and `tincan` carries a message,
+as a tin-can telephone does. It need not say what the can does, since the description says that.
+
+- Use a lowercase letter, then lowercase letters, digits and `_`, at most 48 in all, the last not `_`.
+- Choose a word people can say and spell. It is what they type in `rack add`, and in code, as in
+  `hexbite::encode`.
+- Look for it first with `rack search`, and avoid one that a reader could take for another can's.
+
+A can keeps its name for good. To see whether a name is taken, make a project with it: `rack init NAME --kind lib`
+refuses one that Rattle, the SDK or rack has, and says whose it is.
+
+## Describe it
+
+In `rack.toml`, fill in a description of one to 256 characters, the
+library's HTTPS homepage and its licence's SPDX identifier:
+
+```toml
+description = "Hexadecimal encoding and decoding of bytes"
+homepage = "https://example.org/snakebyte"
+license = "Apache-2.0"
+```
+
+Say plainly in the description what the can does, in the words someone would search for. `rack search` looks in
+names and descriptions, so `rack search hexadecimal` finds this one, whatever it is called.
+
+A project that is not published may leave the three out. They are part of the
+manifest the lock names, so run `rack lock` after you change one.
+
+Make sure `LICENSE` is the full text of that licence, and add `NOTICE` if the
+licence requires one, or if the can holds something made from another's work, such as tables made from Unicode's
+files. It goes beside `rack.toml`: one at the root of a repository that holds the can in a subfolder is not in
+the can, and rack reminds you of it.
+
+## Know what the can holds
+
+The library's folder can be the root of its repository, with other files beside it. rack decides by name what
+is the can's:
+
+| In the can | |
+|---|---|
+| `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, `LICENSE` | always |
+| `README.md`, `NOTICE` | if they are there |
+| `src/` | Rattle source: only `.rt` and `.rs` files |
+| `specs/`, `proofs/`, `lemmas/` | AnTT: only `.antt` files |
+
+Nothing else beside `rack.toml` is in it: not `rack.lock`, and not folders such as `conformance/`, `examples/`
+or `tools/`. There is no setting that adds or removes a file. `rack build` and `rack test` read no other file
+either, so a library that builds has all its source in its can.
+
+See what goes in and what does not:
+
+```sh
+rack can list
+```
+
+```text
+snakebyte@1.0.0 holds:
+  BUILD.bazel
+  LICENSE
+  MODULE.bazel
+  README.md
+  proofs/Lib.antt
+  rack.toml
+  specs/Lib.antt
+  src/lib.rt
+not in the can:
+  .gitignore
+  conformance/
+  rack.lock
+```
+
+It fails, naming the file, when one that the can needs is missing, or when one in the can's folders is of a
+kind that a can may not hold.
+
+In a git repository, commit the can's files before you prepare it. rack packs them only if each is byte for
+byte what the commit has, so that the commit gives the same can on every machine; `rack can list` names those
+that are not. If line endings are the difference, git converted them: set `core.autocrlf` to `false` and check
+the files out again. The files beside the can may have changes.
+
+## Prepare it
+
+The library must be in a public repository on GitHub, at its root or in a folder. Commit its files and push the commit to a
+branch or tag of that repository. Then, from the library's folder:
+
+```sh
+rack lock
+rack can prepare --out ~/prepared
+```
+
+`rack lock` writes `rack.lock`, which a fresh clone of a repository that does not keep it lacks. Commit it, though it is not in
+the can: whoever clones the repository then builds with the versions you did.
+
+rack checks the lock as `rack build` does, checks the can against the publication policy and the commit, says what it
+leaves out, builds it with every proof checked and runs its tests from the lock, and only then writes:
+
+- `~/prepared/version.toml`: the version's table for your pull request;
+- `~/prepared/can-NAME-VERSION-SHA256.tar.gz`: the can's archive, to look into. It is not submitted.
+
+The output folder must be new or empty, and outside the library's folder. Choose one outside the repository too, or its files
+turn up there as untracked.
+
+The same source always gives the same archive, byte for byte.
+
+## Submit it
+
+Open a pull request on [github.com/rattlerack/cans](https://github.com/rattlerack/cans), using its template. It adds or changes
+one file, `cans/NAME.toml`. Your source stays in your own repository.
+
+- **A new can**: add the file, with your GitHub login and its numeric id
+  (`gh api user --jq .id` prints yours), then the table from `version.toml`:
+
+  ```toml
+  schema = 1
+  owner = "alice"
+  owner-id = 583231
+
+  [[version]]
+  version = "1.0.0"
+  repository = "https://github.com/alice/snakebyte"
+  folder = "."
+  commit = "0123456789abcdef0123456789abcdef01234567"
+  sha256 = "4b52f8c5625efd35df9eccce8522303420645ad77da94f168db847c5a6f9cf10"
+  ```
+
+- **A new version**: add its table at the end of the file.
+
+Once it is merged by the community, the can is available in the rattle can registry: anyone adds it with `rack add NAME`.
+
+## Withdraw a version, or hand the can over
+
+Each of these is a pull request on the same repository, which the can's owner opens or agrees to:
+
+| To | Change |
+|---|---|
+| stop new projects from selecting a version | add `yanked = "why"` to its table; take the line away to restore it |
+| forbid every use of a version | add `revoked = "why"`; this is final |
+| give the can to someone else | change `owner` and `owner-id`; the new owner agrees to it in the pull request too |
+
+Nothing else in a published version's table may change, and it is never removed.
