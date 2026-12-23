@@ -9,15 +9,93 @@ use rack_schema::Manifest;
 use super::*;
 use crate::{crash, BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_module, race_test::temp_dir as make_test_dir, remove_tree};
 
+/// rack init of a library below the workspace at `top`, in `parent`.
+fn init_below(top: &Path, parent: &str, name: &str) -> Result<()> {
+    init_member(top, &top.join(parent), name, "lib", &crate::generate_test::test_sdk(), Duration::from_secs(1)).map(drop)
+}
+
+/// Every file and folder below `dir`, with each file's content.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut out = BTreeMap::new();
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        if e.path().is_dir() {
+            out.extend(tree(&e.path()));
+            out.insert(e.path(), None);
+        } else {
+            out.insert(e.path(), Some(fs::read(e.path()).unwrap()));
+        }
+    }
+    out
+}
+
 #[test]
 fn a_new_member_is_listed_last() {
     let top = workspace("add", &[("crates/a", "a", "lib", "1.0.0", &[])]);
-    fs::create_dir_all(top.join("crates/b")).unwrap();
-    assert_eq!(workspace_above(&top.join("crates/b")).unwrap(), Some(top.clone()));
-    fs::write(top.join("crates/b").join(MANIFEST_FILE), Manifest::new("b", "lib", "1.0.0", "0.1.0").text()).unwrap();
-    add_member(&top, &top.join("crates/b"), Duration::from_secs(1)).unwrap();
+    assert_eq!(workspace_above(&top.join("crates")).unwrap(), Some(top.clone()));
+    init_below(&top, "crates", "b").unwrap();
     assert_eq!(read(&top).unwrap().order, ["a", "b"]);
     assert_eq!(fs::read_to_string(top.join(WORKSPACE_FILE)).unwrap(), "schema = 1\nmembers = [\n    \"crates/a\",\n    \"crates/b\",\n]\n");
+    remove_tree(&top).unwrap();
+
+    // The first member of a workspace that lists none yet, at its top.
+    let top = workspace("first", &[]);
+    init_below(&top, ".", "b").unwrap();
+    assert_eq!(read(&top).unwrap().members[0].folder, "b");
+    remove_tree(&top).unwrap();
+}
+
+// The new member is decided on with the others before anything is made: one in another's sources
+// would have every command refuse the whole workspace.
+#[test]
+fn a_new_member_that_makes_no_workspace_is_refused_with_nothing_made() {
+    let top = workspace("init-inside", &[("a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[])]);
+    for folder in ["src/deep", "specs", "proofs", "lemmas"] {
+        fs::create_dir_all(top.join("a").join(folder)).unwrap();
+    }
+    fs::create_dir_all(top.join("other")).unwrap();
+    let before = tree(&top);
+    for (parent, name, mention) in [
+        ("a/src", "c", "a/src/c lies in the sources of a,"),
+        ("a/src/deep", "c", "a/src/deep/c lies in the sources of a,"),
+        ("a/specs", "c", "a/specs/c lies in the sources of a,"),
+        ("a/proofs", "c", "a/proofs/c lies in the sources of a,"),
+        ("a/lemmas", "c", "a/lemmas/c lies in the sources of a,"),
+        ("other", "b", "b and other/b are both named b"),
+    ] {
+        let e = init_below(&top, parent, name).expect_err(parent);
+        assert!(e.code == Code::InvalidManifest && e.to_string().contains(mention), "{parent}: {e}");
+        assert!(tree(&top) == before, "{parent}: a refused init changed the workspace");
+    }
+    // A name that is none is refused as one, before it is taken for a folder's.
+    for name in ["../c", "/c", "a/src/c", "C"] {
+        let e = init_below(&top, "other", name).unwrap_err();
+        assert!(e.code == Code::InvalidArgument && e.to_string().contains("not a valid project name"), "{name}: {e}");
+        assert!(tree(&top) == before, "{name}: a refused init changed the workspace");
+    }
+    assert_eq!(read(&top).unwrap().order, ["a", "b"]);
+    remove_tree(&top).unwrap();
+}
+
+// So is a folder that the list cannot take.
+#[test]
+fn a_new_member_the_list_cannot_take_is_refused_with_nothing_made() {
+    let top = workspace("init-list", &[("a", "a", "lib", "1.0.0", &[])]);
+    fs::create_dir_all(top.join("odd[1]")).unwrap();
+    let before = tree(&top);
+    for _ in 0..2 {
+        let e = init_below(&top, "odd[1]", "c").unwrap_err();
+        assert!(e.code == Code::InvalidManifest && e.to_string().contains("with no pattern"), "{e}");
+        assert!(tree(&top) == before, "a refused init changed the workspace");
+    }
+    remove_tree(&top).unwrap();
+
+    let names: Vec<String> = (0..rack_schema::MAX_MEMBERS).map(|i| format!("m{i}")).collect();
+    let full: Vec<_> = names.iter().map(|n| (n.as_str(), n.as_str(), "lib", "1.0.0", &[][..])).collect();
+    let top = workspace("init-full", &full);
+    let before = tree(&top);
+    let e = init_below(&top, ".", "one_more").unwrap_err();
+    assert!(e.code == Code::InvalidManifest && e.to_string().contains("257 members, more than 256"), "{e}");
+    assert!(tree(&top) == before, "a refused init changed the workspace");
     remove_tree(&top).unwrap();
 }
 

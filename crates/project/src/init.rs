@@ -96,17 +96,23 @@ fn sync_tree(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What every new project's manifest says, of a valid name and kind.
+pub(crate) fn new_manifest(name: &str, kind: &str, sdk: &SdkManifest) -> Result<Manifest> {
+    if kind != "bin" && kind != "lib" {
+        return Err(Error::new(Code::InvalidArgument, format!("--kind is {kind:?}: it must be bin or lib")).with("kind", kind));
+    }
+    let m = Manifest::new(name, kind, INITIAL_VERSION, &sdk.id);
+    m.check().map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a valid project name")).with("name", name))?;
+    Ok(m)
+}
+
 /// Makes the project `name` of kind bin or lib in a new folder of that name under `parent`, for
 /// the installed SDK whose sdk.json is `sdk` (section 8.2): its rack.toml, the kind's
 /// template, the generated MODULE.bazel and BUILD.bazel, a .gitignore and a README. It makes no
 /// lock. The project is assembled in a temporary folder and renamed into place only when
 /// complete, and never over anything that exists.
 pub fn init(parent: &Path, name: &str, kind: &str, sdk: &SdkManifest) -> Result<InitResult> {
-    if kind != "bin" && kind != "lib" {
-        return Err(Error::new(Code::InvalidArgument, format!("--kind is {kind:?}: it must be bin or lib")).with("kind", kind));
-    }
-    let mut m = Manifest::new(name, kind, INITIAL_VERSION, &sdk.id);
-    m.check().map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a valid project name")).with("name", name))?;
+    let mut m = new_manifest(name, kind, sdk)?;
     if kind == "lib" {
         // What publishing needs: its author replaces the description and the homepage, and the
         // licence is that of the template's LICENSE.

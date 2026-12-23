@@ -37,7 +37,7 @@ pub use generate::{
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, init, rename_no_replace};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
-pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, add_member, lists_none, locate, member_path, workspace_above};
+pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
 pub use txn::{DEFAULT_PROJECT_WAIT, OUT_DIR, Project, REPORTS_DIR, STATE_DIR, TRANSACTED};
 
 /// The start of the name of every temporary file or directory rack makes. Whatever carries it

@@ -8,9 +8,8 @@ use rack_workflow::{Pick, CanList, CanRef, Env, LockOptions};
 use crate::json::J;
 use crate::{CACHE_USAGE, Context, INIT_USAGE, Invocation, CAN_USAGE, PROJECT_USAGE, split_command};
 
-/// The commands that work on the project in the current folder: the arguments each takes,
+/// The commands that work on the project in the current folder: how many arguments each takes,
 /// whether --offline is allowed, and its flags.
-/// How many arguments a project command takes, whether it may be offline, and its flags.
 fn project_spec(name: &str) -> Option<(usize, bool, &'static [&'static str])> {
     Some(match name {
         "add" | "remove" | "update" => (1, false, &[]),
@@ -113,32 +112,22 @@ pub(crate) fn init_command(ctx: &Context, inv: &Invocation) -> i32 {
     let made = ctx.cwd().and_then(|cwd| {
         // Below a workspace, the project becomes its member, and has its SDK.
         let top = rack_project::workspace_above(&cwd)?;
-        let has_members = |top: &std::path::Path| rack_project::Place { top: top.into(), listed: true, here: None }.read();
-        let workspace = match &top {
-            Some(top) if !rack_project::lists_none(top)? => Some(has_members(top)?),
-            _ => None,
-        };
         let mut sdk = cl.values.get("--sdk").cloned();
-        if let Some(w) = &workspace {
-            if let Some(m) = w.by_name(name) {
-                return Err(Error::new(Code::InvalidArgument, format!("the workspace has a member named {name}, in {}", m.folder)).with("name", name));
-            }
-            if sdk.as_ref().is_some_and(|id| id != w.sdk()) {
-                return Err(Error::new(Code::InvalidArgument, format!("--sdk is {}, and the workspace's members select SDK {}: they share one", sdk.unwrap_or_default(), w.sdk())));
-            }
-            sdk = Some(w.sdk().to_string());
+        if let (None, Some(top)) = (&sdk, &top)
+            && !rack_project::lists_none(top)?
+        {
+            sdk = Some(rack_project::Place { top: top.clone(), listed: true, here: None }.read()?.sdk().to_string());
         }
         let installed = select_sdk(&m, sdk.as_ref())?;
         let made = installed.names().and_then(|names| match names.clash(name, true) {
             Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", name)),
-            None => rack_project::init(&cwd, name, &kind, &installed.manifest),
+            None => match &top {
+                Some(top) => rack_project::init_member(top, &cwd, name, &kind, &installed.manifest, m.lock_wait),
+                None => rack_project::init(&cwd, name, &kind, &installed.manifest),
+            },
         });
         installed.release()?;
-        let made = made?;
-        if let Some(top) = &top {
-            rack_project::add_member(top, &made.path, m.lock_wait)?;
-        }
-        Ok((made, top))
+        Ok((made?, top))
     });
     let (res, top) = match made {
         Ok(made) => made,

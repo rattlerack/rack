@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{MAX_MANIFEST_BYTES, Manifest, WorkspaceFile};
+use rack_schema::{MAX_MANIFEST_BYTES, Manifest, SdkManifest, WorkspaceFile};
 
+use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
 use crate::members::{MemberInfo, Refusal, decide_workspace};
@@ -113,15 +114,41 @@ pub fn lists_none(top: &Path) -> Result<bool> {
     Ok(read_list(top)?.members.is_empty())
 }
 
-/// Adds the project in `dir`, below `top`, to the workspace's members, last in its list. The rest
-/// of the file stays as its author wrote it.
-pub fn add_member(top: &Path, dir: &Path, wait: Duration) -> Result<()> {
-    let folder = dir.strip_prefix(top).map_err(|e| Error::wrap(Code::Internal, e, "a new member lies below its workspace"))?.to_string_lossy().into_owned();
+/// The workspace's file at `top` with the new project `m` in `parent` listed last, once the
+/// members are found to be a workspace with it; the rest of the file stays as its author wrote it.
+fn listing(top: &Path, parent: &Path, m: &Manifest) -> Result<Vec<u8>> {
+    let dir = parent.join(&m.name);
+    let folder = dir.strip_prefix(top).map_err(|e| Error::wrap(Code::Internal, e, "a new member lies below its workspace"))?;
+    let shown = folder.display();
+    let cannot = |e: &str| Error::new(Code::InvalidManifest, format!("cannot add {shown} to {WORKSPACE_FILE}: {e}")).with("file", WORKSPACE_FILE);
+    let folder = folder.to_str().ok_or_else(|| cannot("its path is not UTF-8"))?;
+    let path = top.join(WORKSPACE_FILE);
+    let data = read_bounded(&path, MAX_MANIFEST_BYTES as u64)?.ok_or_else(|| Error::new(Code::Io, format!("{} is gone", path.display())))?;
+    let listed = WorkspaceFile::with_member(&data, folder).map_err(|e| cannot(&e.to_string()))?;
+    check_no_link(top, folder)?;
+    let mut members = read_members(top)?;
+    members.push(Member { folder: folder.into(), manifest: m.clone(), text: vec![] });
+    Workspace::new(true, members)?;
+    Ok(listed)
+}
+
+/// Makes the project `name` in a new folder in `parent`, as [`init`] does, as a member of the
+/// workspace at `top`. The members are decided on with it first, and the list written with it: what
+/// is refused leaves the workspace as it was, with nothing made.
+pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, sdk: &SdkManifest, wait: Duration) -> Result<InitResult> {
+    let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
+    let m = new_manifest(name, kind, sdk)?;
+    listing(top, &parent, &m)?;
     let p = Project::open(top, wait)?;
     let result = (|| {
-        let data = p.read_file(WORKSPACE_FILE)?.ok_or_else(|| Error::new(Code::Io, format!("{WORKSPACE_FILE} is gone")))?;
-        let data = WorkspaceFile::with_member(&data, &folder).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("cannot add {folder:?} to {WORKSPACE_FILE}")).with("file", WORKSPACE_FILE))?;
-        p.commit(&[(WORKSPACE_FILE.to_string(), data)].into())
+        // Again, now that no other operation changes the workspace.
+        let listed = listing(top, &parent, &m)?;
+        let made = init(&parent, name, kind, sdk)?;
+        p.commit(&[(WORKSPACE_FILE.to_string(), listed)].into()).map_err(|e| {
+            let code = e.code;
+            Error::wrap(code, e, format!("made {}, and could not list it: add its folder to {WORKSPACE_FILE}", made.path.display()))
+        })?;
+        Ok(made)
     })();
     p.close()?;
     result
@@ -140,6 +167,21 @@ fn check_no_link(top: &Path, folder: &str) -> Result<()> {
     Ok(())
 }
 
+/// Reads the members that the workspace at `top` lists, in its order.
+fn read_members(top: &Path) -> Result<Vec<Member>> {
+    let mut members: Vec<Member> = Vec::new();
+    for folder in read_list(top)?.members {
+        check_no_link(top, &folder)?;
+        let dir = top.join(&folder);
+        if !exists(&dir.join(MANIFEST_FILE))? {
+            return Err(Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} lists {folder}, which has no {MANIFEST_FILE}")).with("folder", folder));
+        }
+        let (manifest, text) = read_manifest_file(&dir)?;
+        members.push(Member { folder, manifest, text });
+    }
+    Ok(members)
+}
+
 impl Place {
     /// Reads the members and decides whether they are a workspace.
     pub fn read(&self) -> Result<Workspace> {
@@ -147,17 +189,7 @@ impl Place {
             let (manifest, text) = read_manifest_file(&self.top)?;
             return Workspace::alone(manifest, text);
         }
-        let mut members: Vec<Member> = Vec::new();
-        for folder in read_list(&self.top)?.members {
-            check_no_link(&self.top, &folder)?;
-            let dir = self.top.join(&folder);
-            if !exists(&dir.join(MANIFEST_FILE))? {
-                return Err(Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} lists {folder}, which has no {MANIFEST_FILE}")).with("folder", folder));
-            }
-            let (manifest, text) = read_manifest_file(&dir)?;
-            members.push(Member { folder, manifest, text });
-        }
-        Workspace::new(true, members)
+        Workspace::new(true, read_members(&self.top)?)
     }
 }
 
