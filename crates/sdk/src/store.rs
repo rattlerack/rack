@@ -111,6 +111,16 @@ impl Installed {
         Ok(SdkNames::read(&inventory, &self.manifest.bazel))
     }
 
+    /// Its files.sha256.
+    pub fn inventory(&self) -> Result<Inventory> {
+        read_sdk(&self.dir).map(|(_, inv)| inv).map_err(|e| broken(&self.id, e))
+    }
+
+    /// Checks every file of the SDK, as [`Manager::use_sdk`] does.
+    pub fn verify(&self) -> Result<()> {
+        verify_tree(&self.inventory()?, &self.dir).map_err(|e| broken(&self.id, e))
+    }
+
     /// Lets the SDK be removed again.
     pub fn release(self) -> Result<()> {
         self.lock.release()
@@ -402,6 +412,14 @@ impl Manager {
     /// Checks an installed SDK in full: its record, its sdk.json against the record's id and
     /// target, and every file against files.sha256.
     fn verify_installed(&self, id: &str) -> Result<SdkManifest> {
+        let (manifest, inv) = self.read_installed(id)?;
+        verify_tree(&inv, &self.dirs.sdk(id)).map_err(|e| broken(id, e))?;
+        Ok(manifest)
+    }
+
+    /// Reads an installed SDK's manifest and inventory and checks them against each other and its
+    /// record, but no other file.
+    fn read_installed(&self, id: &str) -> Result<(SdkManifest, Inventory)> {
         let Some(rec) = self.read_record(id)? else {
             return Err(Error::new(Code::SdkMissing, format!("SDK {id} is not installed: run `rack sdk install {id}`")).with("sdk", id));
         };
@@ -411,16 +429,25 @@ impl Manager {
             return Err(broken(id, integrity(format!("its sdk.json names SDK {} for {}", manifest.id, manifest.target))));
         }
         check_manifest(&manifest, &inv).map_err(|e| broken(id, e))?;
-        verify_tree(&inv, &dir).map_err(|e| broken(id, e))?;
-        Ok(manifest)
+        Ok((manifest, inv))
     }
 
     /// Verifies an installed SDK in full and holds it for an operation: while held, it cannot
     /// be removed.
     pub fn use_sdk(&self, id: &str) -> Result<Installed> {
+        self.hold(id, |id| self.verify_installed(id))
+    }
+
+    /// Holds an installed SDK as [`Manager::use_sdk`] does, without checking its files: only rack
+    /// check takes one so, and checks each file that it reads (S04).
+    pub fn hold_sdk(&self, id: &str) -> Result<Installed> {
+        self.hold(id, |id| self.read_installed(id).map(|(manifest, _)| manifest))
+    }
+
+    fn hold(&self, id: &str, check: impl FnOnce(&str) -> Result<SdkManifest>) -> Result<Installed> {
         rack_project::ensure_private_dir(&self.dirs.locks())?;
         let lock = rack_project::acquire_shared(&self.dirs.use_lock(id), Some(self.wait()))?;
-        let manifest = self.verify_installed(id)?;
+        let manifest = check(id)?;
         let record = self.read_record(id)?.ok_or_else(|| Error::new(Code::SdkMissing, format!("SDK {id} is not installed: run `rack sdk install {id}`")).with("sdk", id))?;
         Ok(Installed { id: id.into(), dir: self.dirs.sdk(id), manifest, record, lock })
     }

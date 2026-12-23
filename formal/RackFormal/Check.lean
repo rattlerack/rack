@@ -20,7 +20,7 @@ structure PartFacts where
   /-- It has the record that is written last, once all else is there. -/
   sealed : Bool
   /-- The record names what this check needs: the SDK, and for the project's
-  parts the lock, the generated files and the names of the proof files. -/
+  parts the lock and the generated files too. -/
   fits : Bool
   /-- Every file is as the record says. -/
   intact : Bool

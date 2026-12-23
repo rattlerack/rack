@@ -147,7 +147,6 @@ impl Part {
     pub fn put(&self, made: &Path, links: &BTreeMap<String, String>) -> Result<()> {
         let parent = self.dir.parent().expect("a part lies in a folder");
         rack_project::ensure_private_dir(parent)?;
-        self.sweep()?;
         let temp = crate::archive::temp_dir(parent, &self.temp_stem())?;
         let result = self.put_through(&temp, made, links);
         if result.is_err() {
@@ -178,11 +177,19 @@ impl Part {
         rack_project::sync_dir(self.dir.parent().expect("a part lies in a folder"))
     }
 
+    /// A new folder beside the part to make it in. What an ended making or [`Part::put`] left is
+    /// removed first. The caller holds the part's lock.
+    pub fn workshop(&self) -> Result<PathBuf> {
+        let parent = self.dir.parent().expect("a part lies in a folder");
+        rack_project::ensure_private_dir(parent)?;
+        self.sweep()?;
+        crate::archive::temp_dir(parent, &self.temp_stem())
+    }
+
     fn temp_stem(&self) -> String {
         format!("{}-", self.dir.file_name().unwrap_or_default().to_string_lossy())
     }
 
-    /// Removes what an ended [`Part::put`] left. The caller holds the part's lock.
     fn sweep(&self) -> Result<()> {
         let parent = self.dir.parent().expect("a part lies in a folder");
         let prefix = format!("{TEMP_PREFIX}{}", self.temp_stem());

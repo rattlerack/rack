@@ -16,7 +16,7 @@ fn project_spec(name: &str) -> Option<(usize, bool, &'static [&'static str])> {
         "lock" => (0, false, &["--regenerate"]),
         "deps" => (0, true, &[]),
         "fetch" => (0, false, &[]),
-        "build" | "test" | "verify" | "run" => (0, true, &[]),
+        "build" | "test" | "verify" | "run" | "check" => (0, true, &[]),
         _ => return None,
     })
 }
@@ -124,6 +124,8 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
         Ok(cl) => cl,
         Err(e) => return ctx.fail(inv.json, &e, PROJECT_USAGE),
     };
+    // rack check takes a function's name, or none.
+    let nargs = if name == "check" { cl.args.len().min(1) } else { nargs };
     let err = if cl.args.len() != nargs {
         Some(Error::new(Code::InvalidArgument, format!("{name} takes {nargs} argument(s), got {}", cl.args.len())))
     } else if inv.offline && !offline_ok {
@@ -200,6 +202,11 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
             let path = r.artifact_path.to_string_lossy().into_owned();
             let text = format!("built {} with every proof checked: {path}\n", r.target);
             (J::obj([("target", J::str(&r.target)), ("artifactPath", J::str(&path)), ("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]), text)
+        }),
+        "check" => rack_workflow::check(&e, &dir, inv.offline, cl.args.first().map(String::as_str)).map(|r| {
+            let what = r.only.as_ref().map(|name| format!("the functions {name}...")).unwrap_or_else(|| "its tests".into());
+            let text = format!("no open goals in {} and {what}. This is a quick check, not a build: `rack build` checks every proof\n", r.target);
+            (J::obj([("target", J::str(&r.target)), ("only", J::opt(&r.only)), ("sdk", J::str(&r.sdk)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))]), text)
         }),
         "test" => rack_workflow::test(&e, &dir, inv.offline)
             .map(|r| (J::obj([("target", J::str(&r.target)), ("passed", J::Bool(r.passed))]), format!("{} passed, with every proof checked\n", r.target))),

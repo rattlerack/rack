@@ -109,7 +109,7 @@ impl Staged {
         rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.sdk, rack_bazel::CAS_PATH)
     }
 
-    fn copy_tree(&self, p: &Path, dir: &Path) -> Result<()> {
+    pub(crate) fn copy_tree(&self, p: &Path, dir: &Path) -> Result<()> {
         let rel = p.strip_prefix(&self.project).unwrap_or(p).to_path_buf();
         let meta = fs::symlink_metadata(p).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", p.display())))?;
         if meta.is_dir() {
@@ -131,7 +131,7 @@ impl Staged {
     }
 
     /// The Bazel workspace of a staged folder.
-    fn workspace(&self, input: &Path) -> Workspace {
+    pub(crate) fn workspace(&self, input: &Path) -> Workspace {
         Workspace {
             sdk: self.sdk_dir.clone(),
             manifest: self.sdk.clone(),
@@ -145,7 +145,7 @@ impl Staged {
         }
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.sdk_dir.as_os_str().is_empty() || self.project.as_os_str().is_empty() {
             return Err(Error::new(Code::Internal, "a staged project needs its folder, manifest and SDK"));
         }
@@ -155,7 +155,7 @@ impl Staged {
         Ok(())
     }
 
-    fn resolve_staged(&self, cancel: &Cancel, s: &Sandbox, input: &Path) -> Result<Resolution> {
+    pub(crate) fn resolve_staged(&self, cancel: &Cancel, s: &Sandbox, input: &Path) -> Result<Resolution> {
         let records: Vec<_> = self.releases.iter().map(|r| r.record.clone()).collect();
         let d = rack_registry::walk(&records, &self.manifest.dependencies, None)?;
         let mut w = self.workspace(input);

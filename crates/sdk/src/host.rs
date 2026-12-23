@@ -295,6 +295,11 @@ impl Dirs {
         self.cache.join("self-update.log")
     }
 
+    /// What quick checks read of each SDK, made from it (section 7.6).
+    pub fn prepared(&self) -> PathBuf {
+        self.cache.join("prepared")
+    }
+
     pub fn cas(&self) -> PathBuf {
         self.cache.join("cas")
     }
@@ -303,7 +308,8 @@ impl Dirs {
         self.config.join("config.json")
     }
 
-    /// What rack holds on disk: the bytes of every file of its installed SDKs and of its cache.
+    /// What rack holds on disk: the bytes of every file of its installed SDKs, of its cache and of
+    /// what quick checks prepared.
     /// A folder that does not exist holds none.
     pub fn held_bytes(&self) -> io::Result<u64> {
         fn walk(dir: &Path) -> io::Result<u64> {
@@ -320,7 +326,7 @@ impl Dirs {
             Ok(total)
         }
         let mut total = 0;
-        for root in [self.sdks(), self.cas()] {
+        for root in [self.sdks(), self.cas(), self.prepared()] {
             match walk(&root) {
                 Ok(n) => total += n,
                 Err(e) if e.kind() == io::ErrorKind::NotFound && !root.exists() => {}

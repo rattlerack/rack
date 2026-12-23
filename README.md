@@ -48,7 +48,7 @@ before it publishes one, and rack checks them again when you build with it.
 | `crates/sdk` | The SDK store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
 | `crates/publish` | A can's canonical archive and submission, the publication policy, the registry's ledger and catalog state, review, the checked build, publication, signed catalog snapshots and the static site |
-| `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; can prepare; and the registry build's check |
+| `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/cli` | The `rack` command: every command, its help, flags and `--json` results, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |

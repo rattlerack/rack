@@ -119,3 +119,7 @@ self upgrade
 self update now
 --offline self check
 self uninstall --force
+check --help
+check one two
+check --only name
+--offline check one two

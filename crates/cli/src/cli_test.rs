@@ -102,7 +102,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "build", "test", "verify", "run", "cache", "can", "search", "info", "registry", "setup", "self",
+        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "cache", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }

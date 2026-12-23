@@ -15,6 +15,7 @@ use rack_trust::{Catalog, Use, locked_state};
 
 use crate::archive::{generation_sdk, temp_dir};
 use crate::consumer::{Env, CanRef, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
+use crate::quick::{Quick, Trial};
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
@@ -53,6 +54,11 @@ impl Prepared {
 /// Bazel and upstream inputs; and every locked archive is cached, fetched online, and checked
 /// against its record. Nothing is re-locked.
 pub(crate) fn prepare(e: &Env, dir: &Path, offline: bool) -> Result<Prepared> {
+    prepare_with(e, dir, offline, |id| e.manager.use_sdk(id))
+}
+
+/// [`prepare`], with the installed SDK as `sdk` takes it.
+fn prepare_with(e: &Env, dir: &Path, offline: bool, sdk: impl FnOnce(&str) -> Result<Installed>) -> Result<Prepared> {
     let p = Project::open(dir, e.lock_wait)?;
     let m = match rack_project::read_manifest(&p.dir) {
         Ok(m) => m,
@@ -74,7 +80,7 @@ pub(crate) fn prepare(e: &Env, dir: &Path, offline: bool) -> Result<Prepared> {
     }
     let (l, lock_bytes) = lock.expect("a fresh project has a lock");
     let mut pr = Prepared { p, m, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None };
-    match prepare_in(e, &mut pr, offline) {
+    match prepare_in(e, &mut pr, offline, sdk) {
         Ok(()) => Ok(pr),
         Err(err) => {
             pr.close()?;
@@ -83,7 +89,7 @@ pub(crate) fn prepare(e: &Env, dir: &Path, offline: bool) -> Result<Prepared> {
     }
 }
 
-fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool) -> Result<()> {
+fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, sdk: impl FnOnce(&str) -> Result<Installed>) -> Result<()> {
     let l = pr.l.clone();
     if l.registry_id != e.manager.root.registry_id {
         return Err(Error::new(Code::Integrity, format!("rack.lock was made from registry {}, not this rack's {}", l.registry_id, e.manager.root.registry_id)));
@@ -107,7 +113,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool) -> Result<()> {
     if let Some(warning) = latest.use_sdk(&l.sdk_id, Use::Locked(locked_state(locked.status)))? {
         e.say(&format!("warning: {warning}"));
     }
-    pr.inst = Some(e.manager.use_sdk(&l.sdk_id)?);
+    pr.inst = Some(sdk(&l.sdk_id)?);
     let inst = pr.inst();
     if inst.record.archive_sha256 != l.sdk_archive_sha256 {
         return Err(Error::new(Code::Integrity, format!("installed SDK {} came from archive {}, not the locked {}: reinstall it", l.sdk_id, inst.record.archive_sha256, l.sdk_archive_sha256))
@@ -321,6 +327,54 @@ pub fn test(e: &Env, dir: &Path, offline: bool) -> Result<TestResult> {
     })
 }
 
+/// rack check's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckResult {
+    pub target: String,
+    /// The name that the functions checked start with, or all of them.
+    pub only: Option<String>,
+    pub sdk: String,
+}
+
+/// Checks the project's crate and its tests quickly (rack check): their syntax, types and contracts
+/// and every function's goals, or those of the functions whose names start with `only`, and of
+/// what they use. It is no build: it links no proof, takes the contracts of the project's cans as
+/// they are, runs no test and gives no verdict. It uses the frozen inputs as a build does, but
+/// checks only those files of the SDK that it reads.
+pub fn check(e: &Env, dir: &Path, offline: bool, only: Option<&str>) -> Result<CheckResult> {
+    let pr = prepare_with(e, dir, offline, |id| e.manager.hold_sdk(id))?;
+    let result = check_prepared(e, &pr, only);
+    pr.close()?;
+    result
+}
+
+fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckResult> {
+    let s = (e.sandbox)()?;
+    let inst = pr.inst();
+    let inventory = inst.inventory()?;
+    let st = frozen_staged(e, pr);
+    // Whole before Bazel reads it, and once for a check.
+    let whole = std::cell::OnceCell::new();
+    let check_sdk = || {
+        if whole.get().is_none() {
+            inst.verify()?;
+            let _ = whole.set(());
+        }
+        Ok(())
+    };
+    let say = |line: &str| e.say(line);
+    let q = Quick::new(&st, &inventory, &check_sdk, &e.manager.dirs.prepared(), &inst.record.archive_sha256, &pr.lock_bytes, &say)?;
+    let _held = q.prepare(e.cancel, &s, &e.manager.dirs.prepared(), e.lock_wait)?;
+    let shown = only.map(|name| format!("the functions {name}...")).unwrap_or_else(|| "its tests".into());
+    e.say(&format!("checking {} and {shown}, quickly", pr.m.name));
+    let failed = |code: Code, what: &str, report: String| Err(Error::new(code, what).with("diagnostics", report.trim_end()));
+    match q.trial(e.cancel, &s, only)? {
+        Trial::Passed => Ok(CheckResult { target: rack_project::root_target(&pr.m.name), only: only.map(str::to_string), sdk: pr.l.sdk_id.clone() }),
+        Trial::DoesNotCompile(report) => failed(Code::BuildFailed, &format!("{} does not compile", pr.m.name), report),
+        Trial::DoesNotProve(report) => failed(Code::ProofFailed, "a proof does not check", report),
+    }
+}
+
 /// Checks every proof of the graph, the root and its tests again from scratch (rack verify): a
 /// fresh, private Bazel output base, no proof cache but the SDK's own recorded results for its
 /// standard library and logic, which its proof report states. It writes the trust report.
@@ -471,13 +525,15 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
     result
 }
 
-/// Removes the cached archives that no operation holds and no installed SDK came from (rack
-/// cache prune). A later offline build may need rack fetch again.
+/// Removes the cached archives that no operation holds and no installed SDK came from, and what
+/// quick checks prepared of each SDK that none is using (rack cache prune). A later offline build
+/// may need rack fetch again, and the next check prepares its SDK again.
 pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let kept: std::collections::BTreeSet<String> = e.manager.installed_archives()?.into_iter().collect();
     let cas = e.manager.cache();
-    if !cas.dir.exists() {
-        return Ok(PruneResult { removed_bytes: 0, retained_bytes: 0 });
-    }
-    cas.prune(|d| kept.contains(d))
+    let mut result = if cas.dir.exists() { cas.prune(|d| kept.contains(d))? } else { PruneResult { removed_bytes: 0, retained_bytes: 0 } };
+    let (removed, retained) = crate::quick::prune(&e.manager.dirs.prepared())?;
+    result.removed_bytes += removed;
+    result.retained_bytes += retained;
+    Ok(result)
 }

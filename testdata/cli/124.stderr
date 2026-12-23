@@ -1,0 +1,43 @@
+rack: unknown flag "--only"
+
+Usage: rack [--json] add NAME@MINIMUM
+       rack [--json] remove NAME
+       rack [--json] update NAME@MINIMUM
+       rack [--json] sdk use ID
+       rack [--json] lock [--regenerate]
+       rack [--json] [--offline] deps
+       rack [--json] fetch
+       rack [--json] [--offline] check [NAME]
+       rack [--json] [--offline] build | test | verify
+       rack [--offline] run [-- ARGUMENTS...]
+       rack [--json] cache prune
+
+Each runs in the project folder it is started in.
+
+  add       make NAME@MINIMUM a direct dependency in rack.toml; the release
+            must be active and checked with the project's SDK; no resolution
+  remove    remove a direct dependency from rack.toml
+  update    change a direct dependency's minimum and lock, as one transaction
+  sdk use   select installed SDK ID for the project
+  lock      resolve the graph with Bazel from the signed catalog and write
+            rack.lock and the generated MODULE.bazel and BUILD.bazel;
+            --regenerate replaces generated files edited by hand, keeping
+            a copy in .rack/reports/
+  deps      show the locked graph, each can direct or transitive
+  fetch     cache and check every locked input, for later offline use
+  check     check the code quickly while you edit it: its types, contracts
+            and every open goal, or only those of the functions whose
+            names start with NAME and of what they use; it builds nothing
+            and runs no test, and its pass is not a build's
+  build     build from the lock, every proof checked: a program to
+            .rack/out/NAME, a library to .rack/out/NAME.EXT
+  test      run the tests from the lock, every proof checked
+  verify    check every proof of the graph again from scratch, and write
+            .rack/reports/trust-report.md
+  run       build the program and run it confined with ARGUMENTS; rack exits
+            with its status, or 128 plus the signal that ended it
+  cache prune
+            remove cached archives that no operation or installed SDK needs,
+            and what quick checks prepared of SDKs
+
+rack never re-locks on its own: a stale lock fails with status 5.

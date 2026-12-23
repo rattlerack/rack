@@ -13,7 +13,7 @@ use rack_transport::Cancel;
 use serde::Deserialize;
 
 use crate::report;
-use crate::sandbox::{Limits, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec};
+use crate::sandbox::{Limits, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec, Tree};
 
 /// A Bazel workspace that an installed SDK builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -188,7 +188,7 @@ impl Workspace {
         Spec { sdk: Some(self.sdk.clone()), input: Some(self.input.clone()), cas: self.cas.clone(), command, limits: self.limits, links: self.links.clone(), ..Spec::default() }
     }
 
-    fn invoke(&self, cancel: &Cancel, s: &Sandbox, command: &str, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    fn invoke(&self, cancel: &Cancel, s: &Sandbox, command: &str, targets: &[String], results: &[String], trees: Vec<Tree>, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
         if let Err(e) = self.validate(targets) {
             return (None, Err(e));
         }
@@ -199,6 +199,7 @@ impl Workspace {
         spec.logs = vec![EVENTS_LOG.into()];
         let test_logs: BTreeMap<String, String> = if command == "test" { targets.iter().map(|t| (t.clone(), test_log(t))).collect() } else { BTreeMap::new() };
         spec.logs.extend(test_logs.values().cloned());
+        spec.trees = trees;
         spec.export_dir = Some(export_dir.to_path_buf());
         spec.stdout = Some(diagnostics.clone() as Sink);
         spec.stderr = Some(diagnostics.clone() as Sink);
@@ -264,14 +265,19 @@ impl std::fmt::Display for FailedAction {
 /// to `export_dir`. It fails with PROOF_FAILED when a proof does not check, BUILD_FAILED for any
 /// other failure. The outcome is given whenever the sandbox ran, with or without the failure.
 pub fn build(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
-    w.invoke(cancel, s, "build", targets, results, export_dir)
+    w.invoke(cancel, s, "build", targets, results, vec![], export_dir)
+}
+
+/// Builds targets as [`build`] does, and exports a folder of what it made, a path under /scratch.
+pub fn build_tree(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], tree: &str, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    w.invoke(cancel, s, "build", targets, &[], vec![Tree { path: tree.into(), always: false }], export_dir)
 }
 
 /// Runs test targets with proofs checked: rattle_test's harness on the crate's tests. It fails
 /// with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
 /// tests did not all run and pass, and BUILD_FAILED for any other failure.
 pub fn test(cancel: &Cancel, s: &Sandbox, w: &Workspace, targets: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
-    w.invoke(cancel, s, "test", targets, &[], export_dir)
+    w.invoke(cancel, s, "test", targets, &[], vec![], export_dir)
 }
 
 impl Outcome {

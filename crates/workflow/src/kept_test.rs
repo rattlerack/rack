@@ -100,7 +100,7 @@ fn a_copied_part_is_used_once_its_files_are_hashed() {
     assert_eq!(decide_part(bad.look()), PartAction::Remake(Reason::Damaged));
 }
 
-// What an ended put leaves is not a part, and the next put removes it.
+// What an ended put leaves is not a part, and the next making removes it.
 #[test]
 fn an_unfinished_part_is_never_used() {
     let home = Home::new("kept-unfinished");
@@ -114,6 +114,6 @@ fn an_unfinished_part_is_never_used() {
     copy_tree(&p.dir, &left);
     fs::remove_dir_all(&p.dir).unwrap();
     assert_eq!(decide_part(p.look()), PartAction::Make);
-    put(&home, "k");
+    p.workshop().unwrap();
     assert!(!left.exists(), "what an ended put left is still there");
 }

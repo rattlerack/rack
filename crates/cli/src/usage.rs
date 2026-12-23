@@ -26,6 +26,7 @@ Commands:
                      resolve the graph with Bazel and write rack.lock
   deps               show the locked graph
   fetch              cache every locked input for offline use
+  check [NAME]       check the code quickly while you edit it
   build              build from the lock, every proof checked
   test               run the tests from the lock, every proof checked
   verify             check every proof again from scratch
@@ -47,9 +48,9 @@ changes, every proof checked before it is published and again when you build.
 Flags:
   --json      print one JSON result on stdout: {"ok":true,"result":...} or
               {"ok":false,"error":{"code","message","details"}}
-  --offline   use no network (doctor, sdk list, search, info, deps, build,
-              test, verify and run only); needs a cached catalog and the
-              inputs
+  --offline   use no network (doctor, sdk list, search, info, deps, check,
+              build, test, verify and run only); needs a cached catalog and
+              the inputs
   --version   print the rack version and exit
   --help      print this help and exit
 
@@ -141,6 +142,7 @@ pub const PROJECT_USAGE: &str = r#"Usage: rack [--json] add NAME@MINIMUM
        rack [--json] lock [--regenerate]
        rack [--json] [--offline] deps
        rack [--json] fetch
+       rack [--json] [--offline] check [NAME]
        rack [--json] [--offline] build | test | verify
        rack [--offline] run [-- ARGUMENTS...]
        rack [--json] cache prune
@@ -158,6 +160,10 @@ Each runs in the project folder it is started in.
             a copy in .rack/reports/
   deps      show the locked graph, each can direct or transitive
   fetch     cache and check every locked input, for later offline use
+  check     check the code quickly while you edit it: its types, contracts
+            and every open goal, or only those of the functions whose
+            names start with NAME and of what they use; it builds nothing
+            and runs no test, and its pass is not a build's
   build     build from the lock, every proof checked: a program to
             .rack/out/NAME, a library to .rack/out/NAME.EXT
   test      run the tests from the lock, every proof checked
@@ -166,7 +172,8 @@ Each runs in the project folder it is started in.
   run       build the program and run it confined with ARGUMENTS; rack exits
             with its status, or 128 plus the signal that ended it
   cache prune
-            remove cached archives that no operation or installed SDK needs
+            remove cached archives that no operation or installed SDK needs,
+            and what quick checks prepared of SDKs
 
 rack never re-locks on its own: a stale lock fails with status 5.
 "#;
@@ -174,8 +181,9 @@ rack never re-locks on its own: a stale lock fails with status 5.
 pub const CACHE_USAGE: &str = r#"Usage: rack [--json] cache prune
 
 Removes the cached can and SDK archives that no running operation holds
-and no installed SDK came from. The catalog and trust state stay. A later
-offline build may need rack fetch again.
+and no installed SDK came from, and what quick checks prepared of each SDK
+that none is using, which the next check prepares again. The catalog and
+trust state stay. A later offline build may need rack fetch again.
 "#;
 
 pub const CAN_USAGE: &str = r#"Usage: rack [--json] can list

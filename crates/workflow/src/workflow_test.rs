@@ -432,6 +432,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
             run("build", &|| build(&e, &lib, offline).map(drop));
             run("test", &|| test(&e, &lib, offline).map(drop));
             run("verify", &|| verify(&e, &lib, offline).map(drop));
+            run("check", &|| check(&e, &lib, offline, None).map(drop));
             run("run", &|| {
                 let sink: Arc<Mutex<Vec<u8>>> = Default::default();
                 crate::run(&e, &bin, offline, &[], sink.clone(), sink).map(drop)
@@ -457,6 +458,34 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
             said("sdk list");
         }
     }
+}
+
+// S04: every command that gives a verdict or packs a can refuses an SDK with any file changed. The
+// quick check alone goes on past one that it does not read, here to the sandbox this host lacks.
+#[test]
+fn test_only_the_quick_check_goes_on_past_a_changed_sdk_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("demo_can", "lib");
+    lock_by_hand(&f, &dir);
+    let license = f.manager.dirs.sdk("0.1.0").join("LICENSE");
+    std::fs::set_permissions(&license, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(&license, "changed\n").unwrap();
+    want_code("build", build(&e, &dir, false), Code::Integrity, "damaged");
+    want_code("test", test(&e, &dir, false), Code::Integrity, "damaged");
+    want_code("verify", verify(&e, &dir, false), Code::Integrity, "damaged");
+    want_code("can prepare", can_prepare(&e, &dir, &f.temp("submission")), Code::Integrity, "damaged");
+    want_code("check", check(&e, &dir, false, None), Code::UnsupportedHost, "no sandbox in this test");
+}
+
+// A quick check uses the frozen inputs as a build does.
+#[test]
+fn test_quick_check_needs_a_fresh_lock() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("demo_can", "lib");
+    want_code("no lock", check(&e, &dir, false, None), Code::StaleLock, "rack lock");
 }
 
 // A can archive is checked against its signed record before Bazel reads it: its files, its

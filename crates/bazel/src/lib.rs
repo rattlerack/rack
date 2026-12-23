@@ -13,12 +13,12 @@ mod report;
 mod sandbox;
 mod seccomp;
 
-pub use bazel::{EVENTS_LOG, FailedAction, Outcome, PROOF_MNEMONICS, Workspace, build, mod_graph, test};
+pub use bazel::{EVENTS_LOG, FailedAction, Outcome, PROOF_MNEMONICS, Workspace, build, build_tree, mod_graph, test};
 pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, prepare};
 pub use init::{Facts, init, init_with};
 pub use probe::PROBE_LIMITS;
 pub use sandbox::{
-    BUILD_LIMITS, CAS_PATH, HOME_PATH, INIT_COMMAND, INPUT_PATH, Limits, RUN_LIMITS, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, find_bwrap,
+    BUILD_LIMITS, CAS_PATH, GIVEN_PATH, HOME_PATH, INIT_COMMAND, INPUT_PATH, Limits, RUN_LIMITS, RunResult, SCRATCH_PATH, SDK_PATH, Sandbox, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, find_bwrap,
     look_path, read_links,
 };
 pub use seccomp::user_namespace_filter;

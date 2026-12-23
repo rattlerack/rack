@@ -71,6 +71,7 @@ impl Limits {
 pub const SDK_PATH: &str = "/sdk";
 pub const INPUT_PATH: &str = "/input";
 pub const CAS_PATH: &str = "/cas";
+pub const GIVEN_PATH: &str = "/given";
 pub const SCRATCH_PATH: &str = "/scratch";
 pub const WORKSPACE_PATH: &str = "/scratch/workspace";
 pub const HOME_PATH: &str = "/scratch/home";
@@ -132,6 +133,11 @@ pub struct Spec {
     pub sdk: Option<PathBuf>,
     pub input: Option<PathBuf>,
     pub cas: Option<PathBuf>,
+    /// More host folders, by name, each bound read-only at /given/NAME.
+    pub given: BTreeMap<String, PathBuf>,
+    /// Folders of regular files the init copies into the scratch, where the command may write:
+    /// by path under /scratch, the absolute path inside the sandbox that each is copied from.
+    pub copies: BTreeMap<String, String>,
     /// The program and its arguments, run with no shell.
     pub command: Vec<String>,
     /// Adds variables to the sandbox's fixed environment.
@@ -171,7 +177,7 @@ pub struct Tree {
 }
 
 /// The most files and folders one export may hold.
-pub(crate) const MAX_EXPORTED: usize = 4096;
+pub(crate) const MAX_EXPORTED: usize = 16384;
 
 /// How a sandboxed command ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -254,6 +260,8 @@ pub(crate) struct InitConfig {
     #[serde(default)]
     pub links: BTreeMap<String, String>,
     #[serde(default)]
+    pub copies: BTreeMap<String, String>,
+    #[serde(default)]
     pub announce: bool,
 }
 
@@ -334,12 +342,13 @@ impl Sandbox {
         ] {
             push(&s.iter().map(|x| OsStr::new(*x)).collect::<Vec<_>>());
         }
-        for (host, inside) in [(&spec.sdk, SDK_PATH), (&spec.input, INPUT_PATH), (&spec.cas, CAS_PATH)] {
+        let given = spec.given.iter().map(|(name, host)| (Some(host), format!("{GIVEN_PATH}/{name}")));
+        for (host, inside) in [(&spec.sdk, SDK_PATH), (&spec.input, INPUT_PATH), (&spec.cas, CAS_PATH)].map(|(h, i)| (h.as_ref(), i.to_string())).into_iter().chain(given) {
             let Some(host) = host else { continue };
             if !host.is_absolute() || !fs::metadata(host).is_ok_and(|m| m.is_dir()) {
                 return Err(Error::new(Code::Internal, format!("sandbox input {} is not an absolute folder", host.display())));
             }
-            push(&["--ro-bind".as_ref(), host.as_os_str(), inside.as_ref()]);
+            push(&["--ro-bind".as_ref(), host.as_os_str(), OsStr::new(&inside)]);
         }
         // Only the scratch tmpfs is writable: bubblewrap's own root is made read-only.
         push(&[
@@ -388,6 +397,16 @@ impl Sandbox {
                 return Err(Error::new(Code::Internal, format!("{rel:?} to {target:?} is not a workspace link")));
             }
         }
+        for name in spec.given.keys() {
+            if check_scratch_path(name).is_err() || name.contains('/') {
+                return Err(Error::new(Code::Internal, format!("{name:?} cannot name a folder given to the sandbox")));
+            }
+        }
+        for (to, from) in &spec.copies {
+            if !valid_link(to, from) {
+                return Err(Error::new(Code::Internal, format!("{from:?} to {to:?} is not a copy into the scratch")));
+            }
+        }
         for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)) {
             check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
         }
@@ -405,6 +424,7 @@ impl Sandbox {
             export: spec.export_dir.is_some(),
             probe,
             links: spec.links.clone(),
+            copies: spec.copies.clone(),
             announce: spec.announce,
         })
         .map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the sandbox's configuration"))?;

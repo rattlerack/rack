@@ -67,6 +67,12 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
             let _ = writeln!(stderr, "rack sandbox: cannot stage the input: {e}");
             return FAILED;
         }
+    for (to, from) in &cfg.copies {
+        if let Err(e) = stage(Path::new(from), &Path::new(SCRATCH_PATH).join(to)) {
+            let _ = writeln!(stderr, "rack sandbox: cannot copy {from}: {e}");
+            return FAILED;
+        }
+    }
     for (link, target) in &cfg.links {
         if let Err(e) = make_link(link, target) {
             let _ = writeln!(stderr, "rack sandbox: cannot link {link}: {e}");

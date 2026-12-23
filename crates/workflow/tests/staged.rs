@@ -16,14 +16,25 @@ use rack_failure::{Code, Failure};
 use rack_registrytest::{Home, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, SdkManifest, Time};
 use rack_transport::Cancel;
-use rack_workflow::{LIBRARY_OUTPUTS, Staged, StagedRun, build_staged, test_staged};
+use rack_workflow::{LIBRARY_OUTPUTS, Quick, Staged, Trial, StagedRun, build_staged, test_staged};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
-    let tests: [Test; 2] = [("diamond_resolves_builds_and_tests", diamond_resolves_builds_and_tests), ("library_proofs_and_tests", library_proofs_and_tests)];
+    if args.get(1).map(String::as_str) == Some(PREPARE_HERE) {
+        let (s, sdk_dir, sdk) = real_sdk().unwrap();
+        let dir = PathBuf::from(&args[2]);
+        let m = rack_project::read_manifest(&dir).unwrap();
+        quick(&s, &staged(&dir, &m, &sdk_dir, &sdk, vec![], None), Path::new(&args[3]), None).0.unwrap();
+        return;
+    }
+    let tests: [Test; 5] = [
+        ("quick_check_survives_a_kill", quick_check_survives_a_kill),
+        ("quick_check_finds_what_a_build_would", quick_check_finds_what_a_build_would),
+        ("quick_check_reads_only_what_it_checked", quick_check_reads_only_what_it_checked),
+       ("diamond_resolves_builds_and_tests", diamond_resolves_builds_and_tests), ("library_proofs_and_tests", library_proofs_and_tests)];
     run_tests(&tests);
 }
 
@@ -171,5 +182,152 @@ fn library_proofs_and_tests() -> Outcome {
     assert!(declared.file == "src/lib.rt" && declared.line == line_of("fn clamps_into_the_range"), "{failures:?}");
     let log = fs::read_to_string(&run.unwrap().outcome.unwrap().test_logs["//:example_test"]).unwrap();
     assert!(log.contains("FAILED  example::clamps_into_the_range: panicked") && log.contains("0 passed, 1 failed"), "the tests' log:\n{log}");
+    Ok(())
+}
+
+/// Runs the quick check of a staged project as rack check does, with its lines.
+fn quick(s: &Sandbox, st: &Staged, prepared: &Path, only: Option<&str>) -> (Result<Trial, rack_failure::Error>, Vec<String>) {
+    let inventory = rack_sdk::parse_inventory(&fs::read(st.sdk_dir.join(rack_schema::SDK_INVENTORY_NAME)).unwrap()).unwrap();
+    let said = std::cell::RefCell::new(Vec::new());
+    let say = |line: &str| said.borrow_mut().push(line.to_string());
+    let cancel = Cancel::new();
+    let result = (|| {
+        let q = Quick::new(st, &inventory, &|| Ok(()), prepared, "the-sdk", b"the lock", &say)?;
+        let _held = q.prepare(&cancel, s, prepared, Duration::from_secs(60))?;
+        q.trial(&cancel, s, only)
+    })();
+    (result, said.into_inner())
+}
+
+fn edit(file: &Path, old: &str, new: &str) {
+    let text = fs::read_to_string(file).unwrap();
+    assert_eq!(text.matches(old).count(), 1, "{} does not hold {old:?} exactly once", file.display());
+    fs::write(file, text.replacen(old, new, 1)).unwrap();
+}
+
+const PROVED: &str = "ensures { result ≡ specs.clamped value low high }";
+
+// The edit loop on the real SDK: a crate and its tests pass; a false contract is an open goal, by
+// file and line, and only of the function named; an error in the source or in a test does not
+// compile; a new source file and a new proof file need no new preparation.
+fn quick_check_finds_what_a_build_would() -> Outcome {
+    let (s, sdk_dir, sdk) = real_sdk()?;
+    let home = Home::new("quick");
+    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
+    let st = staged(&dir, &m, &sdk_dir, &sdk, vec![], None);
+    let prepared = home.path().join("prepared");
+    let check = |only: Option<&str>| quick(&s, &st, &prepared, only);
+
+    let (first, said) = check(None);
+    assert_eq!(first.unwrap(), Trial::Passed);
+    assert!(said.len() == 2 && said[0].starts_with("preparing SDK ") && said[1].starts_with("preparing example "), "{said:?}");
+    let (again, said) = check(None);
+    assert_eq!((again.unwrap(), said), (Trial::Passed, vec![]), "a second check prepared something");
+
+    let lib = dir.join("src/lib.rt");
+    let good = fs::read_to_string(&lib).unwrap();
+    edit(&lib, PROVED, "ensures { result ≡ value }");
+    match check(None).0.unwrap() {
+        Trial::DoesNotProve(report) => assert!(report.contains("`clamp` has goals") && report.contains("--> src/lib.rt:"), "{report}"),
+        other => panic!("a false contract: {other:?}"),
+    }
+    assert!(matches!(check(Some("clamp")).0.unwrap(), Trial::DoesNotProve(_)));
+    let e = check(Some("no_such_function")).0.unwrap_err();
+    assert_eq!(e.code, Code::InvalidArgument, "{e}");
+    fs::write(&lib, &good).unwrap();
+
+    fs::write(&lib, format!("{good}\nfn broken(x: u8) -> u8 {{ \"no\" }}\n")).unwrap();
+    match check(None).0.unwrap() {
+        Trial::DoesNotCompile(report) => assert!(report.contains("expected `u8`, found `&str`") && report.contains("--> src/lib.rt:"), "{report}"),
+        other => panic!("a type error: {other:?}"),
+    }
+    fs::write(&lib, format!("{good}\n#[test]\nfn wrong() {{ let x: u8 = \"no\"; }}\n")).unwrap();
+    assert!(matches!(check(None).0.unwrap(), Trial::DoesNotCompile(_)), "a type error in a test");
+
+    fs::write(&lib, format!("mod more;\n{good}")).unwrap();
+    fs::write(dir.join("src/more.rt"), "#[total]\npub fn id(value: u8) -> u8\n    ensures { result ≡ value }\n{ value }\n").unwrap();
+    fs::write(dir.join("proofs/More.antt"), "nonsense\n").unwrap();
+    let (broken, said) = check(None);
+    match broken.unwrap() {
+        Trial::DoesNotProve(report) => assert!(report.contains("proofs/More.antt"), "{report}"),
+        other => panic!("a broken proof file: {other:?}"),
+    }
+    assert_eq!(said, Vec::<String>::new(), "a new file prepared something");
+    fs::remove_file(dir.join("proofs/More.antt")).unwrap();
+    assert_eq!(check(None).0.unwrap(), Trial::Passed);
+    Ok(())
+}
+
+// A check takes none of the SDK's files that changed, says when it makes a damaged part again, and
+// goes on.
+fn quick_check_reads_only_what_it_checked() -> Outcome {
+    let (s, sdk_dir, sdk) = real_sdk()?;
+    let home = Home::new("quick-harm");
+    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
+    let prepared = home.path().join("prepared");
+    let st = staged(&dir, &m, &sdk_dir, &sdk, vec![], None);
+    assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
+
+    // The same SDK with one file changed, of links to the installed one.
+    let changed = home.path().join("sdk");
+    let out = std::process::Command::new("cp").args(["-Rs", "--no-preserve=mode"]).arg(&sdk_dir).arg(&changed).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let read = "rattle/logic/specs/src/Lib.antt";
+    let text = fs::read_to_string(sdk_dir.join(read)).unwrap();
+    fs::remove_file(changed.join(read)).unwrap();
+    fs::write(changed.join(read), format!("{text}\n")).unwrap();
+    let e = quick(&s, &staged(&dir, &m, &changed, &sdk, vec![], None), &prepared, None).0.unwrap_err();
+    assert!(e.code == Code::Integrity && e.to_string().contains(read), "{e}");
+
+    let cache = dir.join(".rack/check/cache/files/logic");
+    fs::write(&cache, "x").unwrap();
+    let (got, said) = quick(&s, &st, &prepared, None);
+    assert_eq!(got.unwrap(), Trial::Passed);
+    assert_eq!(said, ["starting the quick check's cache again: what is there is damaged"]);
+    let script = dir.join(".rack/check/project/files/trial.sh");
+    fs::write(&script, "exit 0\n").unwrap();
+    let (got, said) = quick(&s, &st, &prepared, None);
+    assert_eq!(got.unwrap(), Trial::Passed);
+    assert_eq!(said, ["preparing example for quick checks: what is there is damaged"]);
+    Ok(())
+}
+
+/// The argument that makes this test binary check the project of its second argument, with the
+/// shared parts in its third: a check that a test can kill.
+const PREPARE_HERE: &str = "check-here";
+
+// A check killed while the shared part is made, and again while it is put in place, leaves no part
+// at its place, and the next check makes it as if none had run.
+fn quick_check_survives_a_kill() -> Outcome {
+    let (s, sdk_dir, sdk) = real_sdk()?;
+    let home = Home::new("quick-kill");
+    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
+    let prepared = home.path().join("prepared");
+    let temps = || -> Vec<PathBuf> { fs::read_dir(&prepared).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(".rack-tmp-")).collect()).unwrap_or_default() };
+    // Bazel is at work; then the files are in the new part, which has no record yet.
+    let making = || temps().iter().any(|t| t.join("seed/.rack").exists());
+    let putting = || temps().iter().any(|t| t.join("files").exists());
+    for (at, reached) in [("making", &making as &dyn Fn() -> bool), ("putting", &putting)] {
+        let mut check = std::process::Command::new("systemd-run")
+            .args(["--user", "--scope", "--quiet", "-p", "Delegate=yes", "--"])
+            .arg(std::env::current_exe().unwrap())
+            .arg(PREPARE_HERE)
+            .args([&dir, &prepared])
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        while !reached() {
+            assert!(check.try_wait().unwrap().is_none() && started.elapsed() < Duration::from_secs(120), "the check never came to {at}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        check.kill().unwrap();
+        check.wait().unwrap();
+        assert!(!prepared.join("the-sdk").exists(), "killed while {at}, the check left a part");
+        assert!(!temps().is_empty(), "killed while {at}, the check left nothing to clear, so it was not {at}");
+    }
+    let (got, said) = quick(&s, &staged(&dir, &m, &sdk_dir, &sdk, vec![], None), &prepared, None);
+    assert_eq!(got.unwrap(), Trial::Passed);
+    assert_eq!(said, [format!("preparing SDK {} for quick checks, once for all projects", sdk.id), "preparing example for quick checks".into()]);
+    assert_eq!(temps(), Vec::<PathBuf>::new(), "what the killed checks left is still there");
     Ok(())
 }
