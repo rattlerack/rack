@@ -16,6 +16,7 @@ A Rattle library, made with `rack init {{name}} --kind lib` for RattleRack SDK {
 
 ```sh
 rack lock      # resolve and lock the dependencies
+rack check     # while you edit: find open goals and errors quickly
 rack test      # run the tests, with every proof checked
 rack verify    # check every proof again from scratch
 rack can list  # show what the can holds, and what it does not

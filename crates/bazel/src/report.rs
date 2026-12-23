@@ -17,6 +17,8 @@ const MAX_LINE_CHARS: usize = 400;
 /// The failures found in an output.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Found {
+    /// The tests that passed, by name.
+    pub passed: Vec<String>,
     pub failures: Vec<Failure>,
     /// How many more there are.
     pub more: usize,
@@ -41,6 +43,7 @@ impl Found {
         for f in other.failures {
             self.push(f);
         }
+        self.passed.extend(other.passed);
         self.more += other.more;
         if !other.rest.is_empty() {
             self.rest = other.rest;
@@ -215,6 +218,13 @@ fn compiler_failure(message: &str, body: &[&str]) -> Failure {
     Failure::Compiler { message: clip(message), place, goals, text }
 }
 
+/// `err` with what the compiler reports in `output`, or, when it reports nothing there, the start of
+/// what went wrong.
+pub fn compiler_error(err: Error, output: &str) -> Error {
+    let found = compiler_failures(output);
+    if found.failures.is_empty() { err.with("diagnostics", excerpt(output)) } else { found.into_error(err) }
+}
+
 /// Reads one line, without its end, keeping no more of it than a line may show.
 fn read_line(r: &mut impl BufRead) -> io::Result<Option<String>> {
     const KEPT: u64 = 16 << 10;
@@ -241,7 +251,10 @@ pub(crate) fn test_failures(mut log: impl BufRead) -> io::Result<Found> {
             wrote.clear();
             continue;
         }
-        if line.starts_with("ok      ") || line.starts_with("ignored ") {
+        if let Some(name) = line.strip_prefix("ok      ") {
+            found.passed.push(plain(name));
+            wrote.clear();
+        } else if line.starts_with("ignored ") {
             wrote.clear();
         } else if let Some((name, reason)) = line.strip_prefix("FAILED  ").and_then(|l| l.split_once(": ")) {
             found.push(test_failure(&plain(name), &plain(reason), wrote.make_contiguous()));
@@ -362,6 +375,7 @@ mod tests {
             test("ends", "returned an error", None, None, Some("left 4, right 5")),
         ];
         assert_eq!(found.failures, want);
+        assert_eq!(found.passed, ["wire::tests::json_accepts_values"]);
     }
 
     #[test]

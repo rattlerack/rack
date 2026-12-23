@@ -10,6 +10,7 @@ A Rattle program, made with `rack init demo --kind bin` for RattleRack SDK 0.1.0
 
 ```sh
 rack lock      # resolve and lock the dependencies
+rack check     # while you edit: find open goals and errors quickly
 rack test      # run the tests, with every proof checked
 rack build     # build .rack/out/demo, with every proof checked
 rack run       # build and run it

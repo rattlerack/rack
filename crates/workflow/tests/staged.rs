@@ -235,6 +235,16 @@ fn edit(file: &Path, old: &str, new: &str) {
     fs::write(file, text.replacen(old, new, 1)).unwrap();
 }
 
+/// The one error that rack reads in a check's report: its message, its line in src/lib.rt and what
+/// its goals state.
+fn one_error(report: &str) -> (String, usize, Vec<String>) {
+    let err = rack_bazel::compiler_error(rack_failure::Error::new(Code::BuildFailed, "x"), report);
+    match &err.failures[..] {
+        [rack_failure::Failure::Compiler { message, place: Some(p), goals, .. }] if p.file == "src/lib.rt" => (message.clone(), p.line as usize, goals.iter().map(|g| g.text.clone()).collect()),
+        other => panic!("{other:?} in {report}"),
+    }
+}
+
 const PROVED: &str = "ensures { result ≡ specs.clamped value low high }";
 
 // The edit loop on the real SDK: a crate and its tests pass; a false contract is an open goal, by
@@ -258,7 +268,11 @@ fn quick_check_finds_what_a_build_would() -> Outcome {
     let good = fs::read_to_string(&lib).unwrap();
     edit(&lib, PROVED, "ensures { result ≡ value }");
     match check(None).0.unwrap() {
-        Trial::DoesNotProve(report) => assert!(report.contains("`clamp` has goals") && report.contains("--> src/lib.rt:"), "{report}"),
+        Trial::DoesNotProve(report) => {
+            let (message, line, goals) = one_error(&report);
+            assert!(message.contains("`clamp` has goals") && good.lines().nth(line - 1).is_some_and(|l| l.contains("fn clamp")), "line {line}: {report}");
+            assert!(goals.iter().any(|g| g.contains("result ≡ value")), "{goals:?}");
+        }
         other => panic!("a false contract: {other:?}"),
     }
     assert!(matches!(check(Some("clamp")).0.unwrap(), Trial::DoesNotProve(_)));
@@ -268,7 +282,10 @@ fn quick_check_finds_what_a_build_would() -> Outcome {
 
     fs::write(&lib, format!("{good}\nfn broken(x: u8) -> u8 {{ \"no\" }}\n")).unwrap();
     match check(None).0.unwrap() {
-        Trial::DoesNotCompile(report) => assert!(report.contains("expected `u8`, found `&str`") && report.contains("--> src/lib.rt:"), "{report}"),
+        Trial::DoesNotCompile(report) => {
+            let (message, line, _) = one_error(&report);
+            assert_eq!((message.as_str(), line), ("expected `u8`, found `&str`", good.lines().count() + 2), "{report}");
+        }
         other => panic!("a type error: {other:?}"),
     }
     fs::write(&lib, format!("{good}\n#[test]\nfn wrong() {{ let x: u8 = \"no\"; }}\n")).unwrap();

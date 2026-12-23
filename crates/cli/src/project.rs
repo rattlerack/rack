@@ -204,12 +204,21 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
             (J::obj([("target", J::str(&r.target)), ("artifactPath", J::str(&path)), ("sdk", J::str(&r.sdk)), ("proofsChecked", J::Bool(r.proofs_checked))]), text)
         }),
         "check" => rack_workflow::check(&e, &dir, inv.offline, cl.args.first().map(String::as_str)).map(|r| {
-            let what = r.only.as_ref().map(|name| format!("the functions {name}...")).unwrap_or_else(|| "its tests".into());
-            let text = format!("no open goals in {} and {what}. This is a quick check, not a build: `rack build` checks every proof\n", r.target);
+            let what = match &r.only {
+                Some(name) => format!("the functions of {} whose names start with {name}", r.target),
+                None => format!("{} and its tests", r.target),
+            };
+            let text = format!("no open goals in {what}. This is a quick check, not a build: `rack build` checks every proof\n");
             (J::obj([("target", J::str(&r.target)), ("only", J::opt(&r.only)), ("sdk", J::str(&r.sdk)), ("openGoals", J::Int(0)), ("proofsChecked", J::Bool(false))]), text)
         }),
         "test" => rack_workflow::test(&e, &dir, inv.offline)
-            .map(|r| (J::obj([("target", J::str(&r.target)), ("passed", J::Bool(r.passed))]), format!("{} passed, with every proof checked\n", r.target))),
+            .map(|r| {
+                let text = match r.tests.len() {
+                    1 => format!("{} passed, with every proof checked: 1 test\n", r.target),
+                    n => format!("{} passed, with every proof checked: {n} tests\n", r.target),
+                };
+                (J::obj([("target", J::str(&r.target)), ("passed", J::Bool(r.passed)), ("tests", J::strs(&r.tests))]), text)
+            }),
         "verify" => rack_workflow::verify(&e, &dir, inv.offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();
             let text = format!("every proof checked from scratch with SDK {}; trust report: {path}\n", r.sdk);

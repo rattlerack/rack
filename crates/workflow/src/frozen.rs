@@ -175,6 +175,8 @@ pub struct BuildResult {
 pub struct TestResult {
     pub target: String,
     pub passed: bool,
+    /// The tests that ran, by name, in their order.
+    pub tests: Vec<String>,
 }
 
 /// rack verify's result.
@@ -320,10 +322,12 @@ pub fn test(e: &Env, dir: &Path, offline: bool) -> Result<TestResult> {
         let (out, parent) = export_dir(&pr.p)?;
         e.say(&format!("testing //:{} with every proof checked", rack_project::test_target(&pr.m.name)));
         let (run, err) = test_staged(e.cancel, &s, &frozen_staged(e, pr), &out);
+        // Before the logs become the project's.
+        let tests = run.as_ref().and_then(|r| r.outcome.as_ref()).map_or(Ok(vec![]), |o| o.passed_tests());
         let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
-        Ok(TestResult { target: rack_project::root_target(&rack_project::test_target(&pr.m.name)), passed: true })
+        Ok(TestResult { target: rack_project::root_target(&rack_project::test_target(&pr.m.name)), passed: true, tests: tests? })
     })
 }
 
@@ -365,9 +369,24 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
     let say = |line: &str| e.say(line);
     let q = Quick::new(&st, &inventory, &check_sdk, &e.manager.dirs.prepared(), &inst.record.archive_sha256, &pr.lock_bytes, &say)?;
     let _held = q.prepare(e.cancel, &s, &e.manager.dirs.prepared(), e.lock_wait)?;
-    let shown = only.map(|name| format!("the functions {name}...")).unwrap_or_else(|| "its tests".into());
-    e.say(&format!("checking {} and {shown}, quickly", pr.m.name));
-    let failed = |code: Code, what: &str, report: String| Err(Error::new(code, what).with("diagnostics", report.trim_end()));
+    e.say(&match only {
+        Some(name) => format!("checking the functions of {} whose names start with {name}, quickly", pr.m.name),
+        None => format!("checking {} and its tests, quickly", pr.m.name),
+    });
+    let reports = pr.p.dir.join(rack_project::REPORTS_DIR);
+    let log = reports.join("check.log");
+    match fs::remove_file(&log) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, err, format!("cannot replace {}", log.display()))),
+        _ => {}
+    }
+    let failed = |code: Code, what: &str, report: String| {
+        let err = rack_bazel::compiler_error(Error::new(code, what), &report);
+        let kept = fs::create_dir_all(&reports).and_then(|()| fs::write(&log, &report));
+        Err(match kept {
+            Ok(()) => err.with("log", log.to_string_lossy()),
+            Err(why) => err.with("logNotKept", why.to_string()),
+        })
+    };
     match q.trial(e.cancel, &s, only)? {
         Trial::Passed => Ok(CheckResult { target: rack_project::root_target(&pr.m.name), only: only.map(str::to_string), sdk: pr.l.sdk_id.clone() }),
         Trial::DoesNotCompile(report) => failed(Code::BuildFailed, &format!("{} does not compile", pr.m.name), report),

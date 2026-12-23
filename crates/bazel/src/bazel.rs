@@ -286,8 +286,7 @@ impl Outcome {
         // What the compiler reports, or, when it reports nothing, the start of what Bazel does.
         let detail = |err: Error| {
             let err = err.with("exitCode", res.exit_code.to_string());
-            let found = report::compiler_failures(&self.diagnostics);
-            if found.failures.is_empty() { err.with("diagnostics", report::excerpt(&self.diagnostics)) } else { found.into_error(err) }
+            report::compiler_error(err, &self.diagnostics)
         };
         // One target may have two actions of a kind.
         let mut proofs: Vec<String> = self.failed_actions.iter().filter(|a| PROOF_MNEMONICS.contains(&a.mnemonic.as_str())).map(|a| a.to_string()).collect();
@@ -329,14 +328,24 @@ impl Outcome {
 }
 
 impl Outcome {
-    /// A failure of the tests with each test that failed, from the tests' logs, or, when no log
-    /// names one, the end of what they wrote.
-    fn test_detail(&self, err: Error) -> Result<Error> {
+    /// The names of the tests that passed, in the order they ran, from the tests' logs.
+    pub fn passed_tests(&self) -> Result<Vec<String>> {
+        Ok(self.read_tests()?.passed)
+    }
+
+    fn read_tests(&self) -> Result<report::Found> {
         let mut found = report::Found::default();
         for log in self.test_logs.values() {
             let f = File::open(log).map_err(|e| Error::wrap(Code::Io, e, "cannot read the tests' log"))?;
             found.extend(report::test_failures(BufReader::new(f)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the tests' log"))?);
         }
+        Ok(found)
+    }
+
+    /// A failure of the tests with each test that failed, from the tests' logs, or, when no log
+    /// names one, the end of what they wrote.
+    fn test_detail(&self, err: Error) -> Result<Error> {
+        let found = self.read_tests()?;
         let err = err.with("exitCode", self.result.exit_code.to_string());
         if !found.failures.is_empty() {
             return Ok(found.into_error(err));
