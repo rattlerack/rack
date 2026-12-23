@@ -112,7 +112,7 @@ fn t03(g: &Gate) {
     for bad in [
         "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\nregistry = \"https://elsewhere.test\"\n",
         "schema = 1\nname = \"demo\"\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n",
-        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n\n[dependencies]\nhex = \"1.0.0\"\n",
+        "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n\n[dependencies]\nhex_ = \"1.0.0\"\n",
     ] {
         fs::write(&manifest_file, bad).unwrap();
         g.refused(&demo, 2, "INVALID_MANIFEST", &["lock"]);

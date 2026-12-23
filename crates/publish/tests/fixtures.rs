@@ -80,6 +80,11 @@ fn publishes_the_seeds_as_recorded() {
         let listed = rack_schema::canonical(&record.value()).unwrap();
         assert!(releases[&record.name] == listed, "{}'s release.json is not the record the recorded catalog lists", record.name);
     }
+    // A can's name need not say what it does, so a search for the plain word finds it by its description.
+    for (word, want) in [("hexadecimal", &["hexbite"][..]), ("crc", &["buzztail", "tincan"]), ("packet", &["tincan"])] {
+        let found: Vec<String> = rack_registry::search(&recorded_catalog, word).unwrap().cans.into_iter().map(|c| c.name).collect();
+        assert_eq!(found, want, "rack search {word}");
+    }
     yank(home.path());
     ledger_is_the_recorded_one(home.path(), 5);
     snapshot_as_recorded(home.path(), 2);
