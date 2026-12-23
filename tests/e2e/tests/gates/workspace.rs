@@ -8,8 +8,8 @@ use std::path::Path;
 use std::process::Command;
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Library, Outcome, digest, fixtures, publish};
-use rack_schema::{Lock, Submission};
+use rack_registrytest::{Catalog, Library, Outcome, SyntheticSdk, digest, fixtures, publish, record};
+use rack_schema::{Lock, Status, Submission};
 use serde_json::Value;
 
 /// Not published: no can of the registry, and nothing in its manifest that publishing needs.
@@ -35,8 +35,11 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let sdk = publish_sdk(&origin, &manifest, &archive, issued);
+    // An SDK that one of the cans supports, so the catalog lists it, and no place installs.
+    let other = SyntheticSdk::new("0.9.0");
+    let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let libraries = fixtures(&manifest.id, "0.9.0");
-    let first = Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], cans: publish(Some(&origin), &libraries, issued).unwrap() };
+    let first = Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk, other], cans: publish(Some(&origin), &libraries, issued).unwrap() };
     deploy(&origin, &first);
     let site = Site::new("e2e-workspace", &origin);
     let a = site.place("a");
