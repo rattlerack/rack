@@ -831,8 +831,19 @@ fn test_setup_update_and_uninstall_commands() {
     let asked = ran(&rack, 2, &["self", "uninstall"]);
     assert!(asked["error"]["message"].as_str().unwrap().contains("rack self uninstall --yes"), "{asked}");
     assert!(installed.is_file(), "removed without --yes");
-    ran(&rack, 0, &["self", "uninstall", "--yes"]);
+    assert_eq!(ran(&rack, 0, &["self", "uninstall", "--yes"])["result"]["uninstall"], serde_json::Value::Null);
     assert!(!home.join(".local/share/rattlerack").exists() && !home.join(".cache/rattlerack").exists());
+
+    // Of a rack that apt installed, only apt removes the rest: the question, the answer and its last line say how.
+    let marker = serde_json::json!({ "format": 1, "manager": "apt", "program": rack.program, "update": "sudo apt install --only-upgrade rack", "uninstall": "sudo apt remove rack" });
+    std::fs::write(rack.program.with_file_name(rack_release::MARKER), marker.to_string()).unwrap();
+    ran(&rack, 0, &["setup", "--sdk", "none"]);
+    let asked = ran(&rack, 2, &["self", "uninstall"]);
+    assert!(asked["error"]["message"].as_str().unwrap().contains("the rack apt installed stays until `sudo apt remove rack`"), "{asked}");
+    let r = run_as(&f, &rack, &["self", "uninstall", "--yes"]);
+    assert!(r.code == 0 && r.stderr.trim_end().ends_with("rack itself is still installed: remove it with `sudo apt remove rack`"), "{} {}", r.stdout, r.stderr);
+    assert!(rack.program.is_file() && !home.join(".local/share/rattlerack").exists());
+    assert_eq!(ran(&rack, 0, &["self", "uninstall", "--yes"])["result"], serde_json::json!({ "removed": [], "uninstall": "sudo apt remove rack" }));
 }
 
 // can list shows a new library's can and what it leaves out, with no lock, SDK or catalog, and
