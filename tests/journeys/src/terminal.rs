@@ -238,6 +238,21 @@ impl Session {
         }
     }
 
+    /// Waits until the command wrote `text` to a stdout or stderr that is a pipe.
+    #[track_caller]
+    pub fn tells(&mut self, text: &str) -> &mut Session {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let told = [&self.stdout.0, &self.stderr.0].map(|t| String::from_utf8_lossy(&t.lock().unwrap()).into_owned());
+            if told.iter().any(|t| t.contains(text)) {
+                return self;
+            }
+            let ended = self.child.try_wait().unwrap();
+            assert!(ended.is_none() && Instant::now() < deadline, "the command never wrote {text:?} ({ended:?}): {told:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Types this, as the terminal sends it.
     pub fn types(&mut self, keys: &str) -> &mut Session {
         self.far.write_all(keys.as_bytes()).unwrap();

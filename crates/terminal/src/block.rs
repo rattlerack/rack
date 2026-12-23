@@ -6,13 +6,17 @@
 //! command ends, by an error, a panic or a second Ctrl-C, the terminal is given back as it was.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
+use std::time::Duration;
 
 use crate::lines::Out;
 use crate::style::{Row, Style};
 
 /// The terminal's settings before a block changed them, while one is open.
 static SAVED: Mutex<Option<libc::termios>> = Mutex::new(None);
+/// Whether the terminal was given back with a block open: nothing is drawn any more.
+static GIVEN_BACK: AtomicBool = AtomicBool::new(false);
 /// The open block.
 static OPEN: Mutex<Option<Arc<Mutex<Drawn>>>> = Mutex::new(None);
 
@@ -88,6 +92,9 @@ impl Drawn {
     }
 
     fn draw(&mut self) -> io::Result<()> {
+        if GIVEN_BACK.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let (columns, lines) = size();
         // One row stays free, so that the block never scrolls itself away.
         let first = self.rows.len().saturating_sub(lines.saturating_sub(1).max(1));
@@ -123,6 +130,7 @@ impl Block {
             t
         };
         *lock(&SAVED) = Some(before);
+        GIVEN_BACK.store(false, Ordering::SeqCst);
         let drawn = Arc::new(Mutex::new(Drawn { out, style, rows: vec![], shown: 0 }));
         *lock(&OPEN) = Some(drawn.clone());
         let block = Block(drawn);
@@ -158,12 +166,19 @@ impl Drop for Block {
 /// Gives the terminal back as it was before a block was opened, if one is open: for a command that
 /// ends without closing it.
 pub fn give_back() {
-    // A thread that panics or ends the command may hold either lock already.
+    // A thread that panics or ends the command may hold any of the locks already.
     let Ok(Some(before)) = SAVED.try_lock().map(|mut s| s.take()) else { return };
-    if let Ok(Some(open)) = OPEN.try_lock().as_deref()
-        && let Ok(mut d) = open.try_lock()
-    {
-        let _ = d.clear();
+    GIVEN_BACK.store(true, Ordering::SeqCst);
+    let open = OPEN.try_lock().ok().and_then(|o| o.clone());
+    if let Some(open) = open {
+        // Another thread that is drawing is done in a moment; this one, if it is what draws, never.
+        for _ in 0..50 {
+            if let Ok(mut d) = open.try_lock() {
+                let _ = d.clear();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
     let show = b"\x1b[?25h";
     // SAFETY: the bytes outlive the call.

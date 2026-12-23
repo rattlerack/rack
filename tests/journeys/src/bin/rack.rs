@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rack_cli::{Attached, Context, ShippedSdk};
-use rack_journeys::{Registry, Scripted, manager};
+use rack_journeys::{Build, Registry, Scripted, manager};
 use rack_transport::Cancel;
 
 fn main() {
@@ -14,6 +14,14 @@ fn main() {
     let (at, issued) = (PathBuf::from(var("RACK_WORLD")), rack_schema::parse_time(&var("RACK_WORLD_ISSUED")).expect("a time"));
     let pace = std::env::var("RACK_WORLD_PACE_MS").ok().map(|ms| Duration::from_millis(ms.parse().expect("milliseconds")));
     let (registry, script) = (Registry::new(issued, pace), Scripted::from_env());
+    if script.build == Build::Panics {
+        // A report that takes a moment to be read: nothing may be drawn over it meanwhile.
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            report(info);
+            std::thread::sleep(Duration::from_millis(400));
+        }));
+    }
     let cancel = Cancel::new();
     rack_cli::signals::watch(&cancel);
     let ctx = Context {

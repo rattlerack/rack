@@ -8,6 +8,6 @@ mod scripted;
 mod terminal;
 mod world;
 
-pub use scripted::Scripted;
+pub use scripted::{Build, Scripted};
 pub use terminal::{Cmd, Ended, Session};
 pub use world::{Registry, World, host, manager};

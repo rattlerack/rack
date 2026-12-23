@@ -12,7 +12,7 @@ fn world(name: &str) -> World {
 }
 
 fn building(w: &World) -> Session {
-    let mut s = w.rack("app", &["build"]).slow(30).start();
+    let mut s = w.rack("app", &["build"]).slow(50).start();
     s.sees("of 100");
     s
 }
@@ -43,12 +43,9 @@ fn ctrl_c_cancels_and_leaves_all_as_it_was() {
 fn a_program_is_told_that_its_command_was_cancelled() {
     let w = world("cancel-json");
     let answer = |stdout: &str| -> serde_json::Value { serde_json::from_str(stdout.lines().last().unwrap()).unwrap() };
-    let start = |how: &str| {
-        let s = w.rack("app", &["--json", "build"]).slow(20).build(how).start();
-        std::thread::sleep(Duration::from_millis(1500));
-        s
-    };
-    let mut s = start("stubborn");
+    const BUILDING: &str = "\"unit\":\"actions\"";
+    let mut s = w.rack("app", &["--json", "build"]).slow(20).build("stubborn").start();
+    s.tells(BUILDING);
     // The first interrupt cancels; this build does not hear it, so the second ends rack itself.
     s.types(CTRL_C).waits(300).types(CTRL_C);
     let e = s.end();
@@ -56,7 +53,7 @@ fn a_program_is_told_that_its_command_was_cancelled() {
     assert!(e.code == 130 && last["type"] == "result" && last["ok"] == false && last["error"]["code"] == "CANCELLED", "{e:?}");
 
     let mut s = w.rack("app", &["--json", "build"]).slow(20).start();
-    s.waits(1500).types(CTRL_C);
+    s.tells(BUILDING).types(CTRL_C);
     let e = s.end();
     assert!(e.code == 130 && answer(&e.stdout)["error"]["code"] == "CANCELLED", "{e:?}");
 }
@@ -83,12 +80,12 @@ fn a_second_ctrl_c_ends_rack_at_once_and_the_next_command_goes_on() {
 fn a_lock_is_free_once_its_rack_is_ended() {
     let w = world("lock");
     let s = building(&w);
-    let waiting = w.rack("app", &["build"]).terminals(false, false, false).start();
-    std::thread::sleep(Duration::from_millis(500));
+    let mut waiting = w.rack("app", &["build"]).terminals(false, false, false).start();
+    waiting.tells("waiting for another rack, which holds ");
     // SAFETY: the process is the one this test started, and is not waited for yet.
     unsafe { libc::kill(s.pid(), libc::SIGKILL) };
     let e = waiting.end();
-    assert!(e.code == 0 && e.stderr.contains("waiting for another rack, which holds "), "{e:?}");
+    assert_eq!(e.code, 0, "{e:?}");
     drop(s.end());
     builds(&w);
 }
@@ -96,8 +93,8 @@ fn a_lock_is_free_once_its_rack_is_ended() {
 #[test]
 fn a_wait_for_another_rack_is_shown_and_can_be_cancelled() {
     let w = world("wait");
-    let first = w.rack("app", &["build"]).slow(60).start();
-    std::thread::sleep(Duration::from_millis(700));
+    let mut first = w.rack("app", &["build"]).slow(60).start();
+    first.sees("of 100");
     let mut second = w.rack("app", &["build"]).start();
     second.sees("◐ waiting     another rack, which holds ").types(CTRL_C);
     let e = second.end();
