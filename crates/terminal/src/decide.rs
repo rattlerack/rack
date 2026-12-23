@@ -124,7 +124,8 @@ pub enum Settled {
     Nothing,
 }
 
-/// `takes`: the only way may be taken unasked. It may not be where the command removes something.
+/// `takes`: the only way may be taken unasked. It may not be where the command removes something
+/// or changes a setting.
 pub fn settle(asks: bool, takes: bool, w: Ways) -> Settled {
     match w {
         Ways::None => Settled::Nothing,

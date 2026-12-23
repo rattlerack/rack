@@ -251,12 +251,16 @@ fn sdk_command(s: &Session, sub: &str) -> Result<Answer> {
             Ok(Answer::did(J::obj([("id", J::str(&res.id)), ("sha256", J::str(&res.sha256)), ("installed", J::Bool(res.installed))]), format!("installed SDK {}", res.id)).digest(s, &res.sha256))
         }
         "default" => {
-            let id = s.choose("id", "the default SDK", true, NONE, || installed(s.manager()?, true))?;
+            let none = match s.manager().and_then(|m| installed(m, false)) {
+                Ok(all) if !all.is_empty() => "no SDK but the default is installed: run `rack sdk install` for another",
+                _ => NONE,
+            };
+            let id = s.choose("id", "the default SDK", false, none, || installed(s.manager()?, true))?;
             let res = s.manager()?.set_default(ctx.cancel, &id)?;
             Ok(Answer::did(J::obj([("id", J::str(&res.id))]), format!("SDK {} is the default for new projects", res.id)))
         }
         "use" => {
-            let id = s.choose("id", "the project's SDK", true, NONE, || installed(s.manager()?, false))?;
+            let id = s.choose("id", "the project's SDK", false, NONE, || installed(s.manager()?, false))?;
             let env = project::workflow_env(ctx, s.manager()?);
             let res = rack_workflow::use_sdk(&env, &ctx.cwd()?, &id)?;
             Ok(project::stale_note(Answer::did(J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale))]), format!("the project now uses SDK {}", res.id)), res.lock_stale))

@@ -249,6 +249,7 @@ fn each_long_command_reports_the_steps_it_declares() {
         ("app", &["build"][..]),
         ("site", &["build", "--all"]),
         ("app", &["test"]),
+        ("app", &["check"]),
         ("app", &["verify"]),
         ("frames", &["lock"]),
         ("app", &["fetch"]),
@@ -258,6 +259,16 @@ fn each_long_command_reports_the_steps_it_declares() {
     ] {
         let (declared, done) = steps(&w, dir, args);
         assert!(!declared.is_empty() && declared == done, "{args:?} declares {declared:?} and reports {done:?}");
+        // As lines, those that do the same when they are run again.
+        if !dir.is_empty() {
+            let e = w.rack(dir, args).terminals(false, false, false).run();
+            let told: Vec<&str> = e.stderr.lines().filter(|l| l.starts_with('[')).collect();
+            for (n, step) in declared.iter().enumerate() {
+                let at = format!("[{}/{}] {step}  ", n + 1, declared.len());
+                let of_it: Vec<&str> = told.iter().filter_map(|l| l.strip_prefix(&at)).collect();
+                assert!(of_it.first() == Some(&"started") && of_it.last().is_some_and(|l| l.starts_with("done")), "{args:?} tells {told:#?}");
+            }
+        }
     }
 }
 

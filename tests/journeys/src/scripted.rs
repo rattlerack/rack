@@ -219,10 +219,18 @@ impl Scripted {
     }
 }
 
+/// The script that Rattle's rules write for the quick check of a project of its own with a
+/// template's proof files.
+const TRIAL: &str = "#!/bin/bash\n./../rattle+/rattle theorem '--trial' '--crate-name' 'it' '--logic-hashes' 'h' '--spec' 'Lib.antt=specs/Lib.antt' '--antt' 'Lib.antt=proofs/Lib.antt' 'src/it.rt'\n";
+
 impl Confine for Scripted {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
         if spec.announce {
             return self.program(cancel, spec);
+        }
+        // The trial of a quick check, which passes.
+        if spec.command[0] == "bash" {
+            return Ok(RunResult::default());
         }
         let has = |word: &str| spec.command.iter().any(|w| w == word);
         if has("mod") {
@@ -262,6 +270,12 @@ impl Confine for Scripted {
         if !refuted {
             for r in &spec.results {
                 write(format!("results/{r}"), PROGRAM.into());
+            }
+            // What a quick check reads: its script, and no link into the SDK.
+            for t in &spec.trees {
+                let script = t.path.rsplit('/').next().unwrap().strip_suffix(".runfiles").unwrap();
+                write(format!("trees/{}/_main/{script}", t.path), TRIAL.into());
+                write(format!("links/{}.json", t.path), "{}".into());
             }
         }
         Ok(RunResult { exit_code: i32::from(refuted), ..RunResult::default() })

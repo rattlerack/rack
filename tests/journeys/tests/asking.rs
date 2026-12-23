@@ -89,8 +89,18 @@ fn a_workspaces_program_and_an_sdk_are_chosen() {
     let e = s.end();
     assert!(e.code == 0 && e.stdout == "hello there\n", "{e:?}");
 
-    // The one SDK that can be removed is asked about too: taking something away is never assumed.
+    // The one SDK there is to use is asked about too: a setting is never changed unasked.
+    let mut s = ask(&w, "app", &["sdk", "use"]);
+    s.sees("Choose the project's SDK:").sees("› 0.1.0  the default SDK").types("\r");
+    assert_eq!(s.end().code, 0);
+    let e = w.rack("", &["sdk", "default"]).run();
+    assert!(e.code == 2 && e.screen[0] == "error: no SDK but the default is installed: run `rack sdk install` for another", "{e:?}");
     assert_eq!(w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
+    let mut s = ask(&w, "", &["sdk", "default"]);
+    s.sees("Choose the default SDK:").sees("› 0.2.0").types("\x1b");
+    assert_eq!(s.end().code, 130);
+
+    // So is the one that can be removed.
     let mut s = ask(&w, "", &["sdk", "remove"]);
     s.sees("Choose an SDK to remove:").sees("› 0.2.0").types("\r");
     assert_eq!(s.end().screen[1], "✓ removed SDK 0.2.0");
@@ -109,15 +119,18 @@ fn rack_and_all_it_keeps_go_only_when_the_user_says_so() {
 }
 
 /// Every command line that can ask, and what gives the answer instead.
-const ASKS: [(&str, &[&str], &str); 13] = [
+const ASKS: [(&str, &[&str], &str); 16] = [
     ("", &["init"], "NAME"),
     ("", &["init", "new"], "--kind"),
     ("", &["sdk", "install"], "ID"),
+    ("app", &["sdk", "use"], "ID"),
     ("", &["sdk", "remove"], "ID"),
+    ("", &["sdk", "default"], "ID"),
     ("app", &["add"], "NAME@MINIMUM"),
     ("app", &["add", "base"], "NAME@MINIMUM"),
     ("app", &["remove"], "NAME"),
     ("app", &["update"], "NAME@MINIMUM"),
+    ("app", &["update", "base"], "NAME@MINIMUM"),
     ("app", &["info"], "NAME"),
     ("site", &["run"], "--member"),
     ("frames", &["can", "prepare"], "--out"),
@@ -134,7 +147,8 @@ fn nobody_is_asked_where_nobody_can_answer() {
     std::fs::write(&build, std::fs::read_to_string(&build).unwrap() + "# mine\n").unwrap();
     let (app, site) = (w.files("app"), w.files("site"));
     for (dir, args, gives) in ASKS {
-        // The one before asks for an SDK that is not installed yet, and this for one that is.
+        // The ones before ask for an SDK that is not installed yet, and for the only one that is. From
+        // here on there are two, of which one is not the default.
         if args == ["sdk", "remove"] {
             assert_eq!(w.rack("", &["sdk", "install", "0.2.0"]).terminals(false, false, false).run().code, 0);
         }

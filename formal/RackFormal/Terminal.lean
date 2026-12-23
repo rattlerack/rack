@@ -118,7 +118,7 @@ inductive Settled where
   deriving DecidableEq, Repr
 
 /-- `takes`: the only way may be taken unasked. It may not be where the command
-removes something. -/
+removes something or changes a setting. -/
 def settle (asks takes : Bool) (w : Ways) : Settled :=
   match w with
   | .none => .nothing
