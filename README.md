@@ -27,6 +27,7 @@ before it publishes one, and rack checks them again when you build with it.
 
 - Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
 - How-to guides: [install rack and the SDK](docs/how-to/install-rack.md),
+  [work on a project day by day](docs/how-to/everyday-work.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [publish a rattle can](docs/how-to/publish-a-can.md),
   [troubleshoot](docs/how-to/troubleshoot.md)
