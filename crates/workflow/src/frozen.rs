@@ -284,8 +284,9 @@ impl Reports {
         let reports = p.dir.join(rack_project::REPORTS_DIR);
         let mut old: Vec<PathBuf> = [Some(self.events), Some(self.build), self.tests].into_iter().flatten().map(|name| reports.join(name)).collect();
         if let (Some(name), Ok(entries)) = (self.tests, fs::read_dir(&reports)) {
-            let stem = format!("{}-", name.trim_end_matches(".log"));
-            old.extend(entries.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&stem) && *e.path() != *reports.join("test-build.log")).filter(|e| e.path().extension().is_some_and(|x| x == "log")).map(|e| e.path()));
+            // Each member's, of a run before: test.NAME.log.
+            let of_member = |e: &fs::DirEntry| e.file_name().to_string_lossy().strip_prefix(name.trim_end_matches("log")).is_some_and(|rest| rest.ends_with(".log"));
+            old.extend(entries.flatten().filter(of_member).map(|e| e.path()));
         }
         for path in old {
             match fs::remove_file(&path) {
@@ -307,7 +308,7 @@ impl Reports {
         // A project alone has one test target; each member of a workspace has its own log.
         for (target, tests) in &outcome.test_logs {
             let to = match target.strip_prefix('@').and_then(|t| t.split_once("//")) {
-                Some((member, _)) => reports.join(format!("{}-{member}.log", name.trim_end_matches(".log"))),
+                Some((member, _)) => reports.join(format!("{}{member}.log", name.trim_end_matches("log"))),
                 None => reports.join(name),
             };
             // The one to read first is that of tests that failed.

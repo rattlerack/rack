@@ -213,3 +213,31 @@ fn an_error_names_files_from_the_top() {
     let Failure::Test { declared: Some(p), .. } = &e.failures[1] else { panic!() };
     assert_eq!(p.file, "crates/b/src/lib.rt");
 }
+
+// Each member's test log has a name of its own, that of a member called build too, and a run
+// clears those of the run before.
+#[test]
+fn each_member_has_its_own_test_log() {
+    let home = Home::new("logs");
+    let p = rack_project::Project::open(home.path(), Duration::from_secs(1)).unwrap();
+    let out = home.path().join("exports");
+    std::fs::create_dir_all(&out).unwrap();
+    let run = |members: &[(&str, &str)]| {
+        let mut o = rack_bazel::Outcome { result: Default::default(), failed_actions: vec![], tests: BTreeMap::new(), diagnostics: "all that Bazel wrote".into(), test_logs: BTreeMap::new(), export_dir: None };
+        for (name, status) in members {
+            let (target, log) = (format!("@{name}//:{name}_test"), out.join(name));
+            std::fs::write(&log, format!("{name}'s tests")).unwrap();
+            o.tests.insert(target.clone(), status.to_string());
+            o.test_logs.insert(target, log);
+        }
+        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![] }
+    };
+    let keep = |r: &StagedRun, result| crate::frozen::TEST_REPORTS.keep(&p, Some(r), result);
+    let read = |name: &str| std::fs::read_to_string(home.path().join(".rack/reports").join(name)).ok();
+    let e = keep(&run(&[("build", "PASSED"), ("wire", "FAILED")]), Err(Error::new(Code::TestFailed, "x"))).unwrap_err();
+    assert!(e.details["log"].ends_with(".rack/reports/test.wire.log"), "{e:?}");
+    assert_eq!((read("test-build.log").as_deref(), read("test.build.log").as_deref()), (Some("all that Bazel wrote"), Some("build's tests")));
+    keep(&run(&[("wire", "PASSED")]), Ok(())).unwrap();
+    assert!(read("test.build.log").is_none() && read("test.wire.log").is_some() && read("test-build.log").is_some());
+    p.close().unwrap();
+}
