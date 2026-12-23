@@ -579,8 +579,11 @@ fn want_failure(o: &Option<rack_bazel::Outcome>, err: Result<(), Error>, code: C
     }
 }
 
-fn fixture() -> PathBuf {
-    repository_file("tests/toolchain/w02_crates")
+/// The library and program of tests/toolchain, copied, with the toolchain's own version of its module, which is its id.
+fn fixture(s: &Scratch, m: &rack_schema::ToolchainManifest) -> PathBuf {
+    let to = copy_tree(s, &repository_file("tests/toolchain/w02_crates"));
+    edit(&to.join("MODULE.bazel"), "version = \"0.1.0\"", &format!("version = \"{}\"", m.toolchain_module_version));
+    to
 }
 
 fn targets(t: &[&str]) -> Vec<String> {
@@ -592,7 +595,7 @@ fn targets(t: &[&str]) -> Vec<String> {
 fn build_checks_proofs_and_tests_run() -> Outcome {
     let (s, toolchain, m) = installed_toolchain()?;
     let dir = Scratch::new("build");
-    let w = workspace(&toolchain, &m, &copy_tree(&dir, &fixture()));
+    let w = workspace(&toolchain, &m, &fixture(&dir, &m));
     let out = dir.path().join("out");
     let (o, err) = build(&Cancel::new(), &s, &w, &targets(&["//bounds", "//app"]), &targets(&["workspace/bazel-bin/app/app"]), &out);
     if let Err(e) = err {
@@ -612,7 +615,7 @@ fn build_checks_proofs_and_tests_run() -> Outcome {
 fn false_proof_fails_as_proof_failure() -> Outcome {
     let (s, toolchain, m) = installed_toolchain()?;
     let dir = Scratch::new("false-proof");
-    let input = copy_tree(&dir, &fixture());
+    let input = fixture(&dir, &m);
     // The false contract: clamp returns its value unchanged.
     edit(&input.join("bounds/src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
     let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
@@ -623,7 +626,7 @@ fn false_proof_fails_as_proof_failure() -> Outcome {
 fn failing_test_fails_as_test_failure() -> Outcome {
     let (s, toolchain, m) = installed_toolchain()?;
     let dir = Scratch::new("failing-test");
-    let input = copy_tree(&dir, &fixture());
+    let input = fixture(&dir, &m);
     edit(&input.join("bounds/src/lib.rt"), "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
     let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
     want_failure(&o, err, Code::TestFailed, "//bounds:bounds_test");

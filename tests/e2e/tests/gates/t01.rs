@@ -19,11 +19,13 @@ fn targets(t: &[&str]) -> Vec<String> {
     t.iter().map(|s| s.to_string()).collect()
 }
 
-/// The library and program of tests/toolchain, copied to a folder of their own.
-fn crates(site: &Site, name: &str) -> PathBuf {
+/// The library and program of tests/toolchain, copied to a folder of their own, with the toolchain's `version` of its module.
+fn crates(site: &Site, name: &str, version: &str) -> PathBuf {
     let to = site.path().join(name);
     copy_into(&[repository().join("tests/toolchain/w02_crates")], &to);
-    to.join("w02_crates")
+    let crates = to.join("w02_crates");
+    edit(&crates.join("MODULE.bazel"), "version = \"0.1.0\"", &format!("version = \"{version}\""));
+    crates
 }
 
 /// The CLI installs the verified toolchain at two places, with no bootstrap, Rust, Cargo or network
@@ -72,7 +74,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
         let mut w = Workspace {
             toolchain: toolchain.dir.clone(),
             manifest: toolchain.manifest.clone(),
-            input: crates(&site, &format!("crates-{i}")),
+            input: crates(&site, &format!("crates-{i}"), &manifest.toolchain_module_version),
             cas: None,
             registries: vec![],
             jobs: 3,
@@ -90,7 +92,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
         let (o, ended) = test(&Cancel::new(), &sandbox, &w, &targets(&["//bounds:bounds_test"]), &out("test"));
         ended.unwrap_or_else(|e| panic!("test from place {}: {e}\n{}", i + 1, o.map(|o| o.diagnostics).unwrap_or_default()));
         if i == 1 {
-            w.input = crates(&site, "broken");
+            w.input = crates(&site, "broken", &manifest.toolchain_module_version);
             edit(&w.input.join("bounds/src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
             let (_, ended) = test(&Cancel::new(), &sandbox, &w, &targets(&["//bounds:bounds_test"]), &out("false-proof"));
             assert_eq!(ended.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "a false proof from place {}: {ended:?}", i + 1);
