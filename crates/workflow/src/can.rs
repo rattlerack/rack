@@ -165,11 +165,9 @@ struct Candidate {
 pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Submission> {
     if !rack_project::locate(dir)?.listed {
         let pr = prepare(e, dir, &Pick::Here, false)?;
-        let result = (|| {
-            let c = Candidate { st: frozen_staged(e, &pr), lock_bytes: pr.lock_bytes.clone(), held: None };
-            let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
-            can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, out, false, || Ok(c))
-        })();
+        let c = Candidate { st: frozen_staged(e, &pr), lock_bytes: pr.lock_bytes.clone(), held: None };
+        let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
+        let result = can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, out, false, || Ok(c));
         pr.close()?;
         return result;
     }
