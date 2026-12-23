@@ -114,7 +114,10 @@ pub fn write_file_atomic(path: &Path, data: &[u8], perm: u32) -> Result<()> {
 pub fn sync_dir(dir: &Path) -> Result<()> {
     let shown = dir.display();
     let d = File::open(dir).map_err(|e| Error::wrap(Code::Io, e, format!("cannot sync {shown}")))?;
-    d.sync_all().map_err(|e| Error::wrap(Code::Io, e, format!("cannot sync {shown}")))
+    d.sync_all().map_err(|e| Error::wrap(Code::Io, e, format!("cannot sync {shown}")))?;
+    #[cfg(test)]
+    crash::tell(crash::Event::Synced(dir));
+    Ok(())
 }
 
 /// Removes every temporary file and directory rack left directly in `dir`, as an interrupted
@@ -226,6 +229,36 @@ impl Lock {
             return Err(Error::wrap(Code::Io, io::Error::last_os_error(), format!("cannot unlock {}", self.path.display())));
         }
         Ok(())
+    }
+}
+
+/// What a transaction has done, told to a test that asks what a crash or a power cut at that moment
+/// would leave.
+#[cfg(test)]
+pub(crate) mod crash {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    pub enum Event<'a> {
+        /// A change of the files on disk.
+        Changed,
+        /// The folder's entries are on disk.
+        Synced(&'a Path),
+    }
+
+    type Listener = Box<dyn FnMut(Event)>;
+    thread_local!(static LISTENER: RefCell<Option<Listener>> = const { RefCell::new(None) });
+
+    pub fn listen(to: Option<Listener>) {
+        LISTENER.with(|l| *l.borrow_mut() = to);
+    }
+
+    pub fn tell(event: Event) {
+        // Out of its place while it runs, so that what it does itself is not told.
+        if let Some(mut listener) = LISTENER.with(|l| l.borrow_mut().take()) {
+            listener(event);
+            LISTENER.with(|l| *l.borrow_mut() = Some(listener));
+        }
     }
 }
 

@@ -103,6 +103,23 @@ fn read_journal(data: &[u8]) -> std::result::Result<Vec<(String, String)>, Strin
         .collect()
 }
 
+/// Puts the entries of a staging folder and of every folder below it that holds one of these files
+/// on disk, the deepest first: the rename that commits them must lead to all of them after a power
+/// cut too.
+fn sync_staged(staging: &Path, entries: &[(String, String)]) -> Result<()> {
+    let mut folders: Vec<&Path> = entries.iter().flat_map(|(name, _)| Path::new(name).ancestors().skip(1)).collect();
+    folders.sort_by_key(|f| (std::cmp::Reverse(f.components().count()), *f));
+    folders.dedup();
+    folders.into_iter().try_for_each(|f| if f.as_os_str().is_empty() { Ok(()) } else { sync_dir(&staging.join(f)) })?;
+    sync_dir(staging)
+}
+
+/// Marks a change of the files on disk, for the tests of what a crash after it leaves.
+fn changed() {
+    #[cfg(test)]
+    crate::crash::tell(crate::crash::Event::Changed);
+}
+
 impl Project {
     /// Takes the project's transaction lock, waiting up to `wait` for another operation that
     /// holds it (then failing with LOCKED), and finishes or discards what an interrupted
@@ -155,10 +172,14 @@ impl Project {
         let committed = (|| {
             for (name, _) in &entries {
                 write_new(&staging.join(name), &files[name])?;
+                changed();
             }
             write_new(&staging.join(JOURNAL_NAME), &journal(&entries))?;
-            sync_dir(&staging)?;
-            fs::rename(&staging, self.state(TXN_NAME)).map_err(|e| Error::wrap(Code::Io, e, "cannot commit the project's files"))
+            changed();
+            sync_staged(&staging, &entries)?;
+            fs::rename(&staging, self.state(TXN_NAME)).map_err(|e| Error::wrap(Code::Io, e, "cannot commit the project's files"))?;
+            changed();
+            Ok(())
         })();
         if let Err(e) = committed {
             let _ = crate::remove_tree(&staging);
@@ -191,6 +212,7 @@ impl Project {
             let target = self.dir.join(name);
             if fs::symlink_metadata(&staged).is_ok() {
                 fs::rename(&staged, &target).map_err(|e| Error::wrap(Code::Io, e, format!("cannot replace {}", target.display())))?;
+                changed();
                 sync_dir(target.parent().expect("a project's file lies in a folder"))?;
                 continue;
             }
@@ -200,10 +222,14 @@ impl Project {
             }
         }
         sync_dir(&self.dir)?;
-        fs::remove_file(txn.join(JOURNAL_NAME)).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
-        // What is left of the staged files are the folders of members.
-        crate::remove_tree(&txn).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
-        sync_dir(&self.state(""))
+        // The transaction ends whole, its journal and the members' empty folders at once: what a
+        // crash leaves of it from here on is a temporary folder, which the next operation clears.
+        let state = self.state("");
+        let done = state.join(format!("{TEMP_PREFIX}{TXN_NAME}-{}", random_suffix()));
+        fs::rename(&txn, &done).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
+        changed();
+        sync_dir(&state)?;
+        crate::remove_tree(&done).map_err(|e| Error::wrap(Code::Io, e, "cannot clear the finished transaction"))
     }
 
     /// Reads a project file; `None` when it does not exist.

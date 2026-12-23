@@ -7,7 +7,7 @@ use rack_failure::Code;
 use rack_schema::Manifest;
 
 use super::*;
-use crate::{BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_module, race_test::temp_dir as make_test_dir, remove_tree};
+use crate::{crash, BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_module, race_test::temp_dir as make_test_dir, remove_tree};
 
 #[test]
 fn a_new_member_is_listed_last() {
@@ -139,5 +139,82 @@ fn the_root_module_reads_each_member_from_its_folder() {
     let text = String::from_utf8(generate_root_module(&w, &crate::generate_test::test_sdk(), ".rack/sdk", &|m| format!("members/{}", m.manifest.name))).unwrap();
     let want = "\nbazel_dep(name = \"can.a\", version = \"1.0.0\", repo_name = \"a\")\nlocal_path_override(module_name = \"can.a\", path = \"members/a\")\n\nbazel_dep(name = \"can.b\", version = \"1.0.0\", repo_name = \"b\")\nlocal_path_override(module_name = \"can.b\", path = \"members/b\")\n";
     assert!(text.ends_with(want) && text.contains("path = \".rack/sdk/rattle\""), "{text}");
+    remove_tree(&top).unwrap();
+}
+
+/// Commits new files for three members and the top over old ones, telling `listener` each step.
+fn commit_over(top: &Path, listener: impl FnMut(crash::Event) + 'static) -> Vec<String> {
+    let names = [LOCK_FILE.to_string(), member_path("crates/a", MODULE_FILE), member_path("crates/deep/c", MODULE_FILE), member_path("b", BUILD_FILE)];
+    for n in &names {
+        fs::write(top.join(n), "old").unwrap();
+    }
+    let p = Project::open(top, Duration::from_secs(1)).unwrap();
+    crash::listen(Some(Box::new(listener)));
+    let done = p.commit(&names.iter().map(|n| (n.clone(), b"new".to_vec())).collect());
+    crash::listen(None);
+    done.unwrap();
+    p.close().unwrap();
+    names.to_vec()
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap().flatten() {
+        let to = to.join(e.file_name());
+        if e.path().is_dir() { copy(&e.path(), &to) } else { fs::copy(e.path(), to).map(drop).unwrap() }
+    }
+}
+
+// Whenever a transaction is cut off, the next operation finds every file old or every file new,
+// and leaves nothing of the transaction behind.
+#[test]
+fn a_crash_at_any_step_leaves_all_old_or_all_new() {
+    let top = workspace("crash", &[("crates/a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[]), ("crates/deep/c", "c", "lib", "1.0.0", &[])]);
+    let copies = make_test_dir("crash-copies");
+    let steps = std::rc::Rc::new(std::cell::Cell::new(0));
+    let names = commit_over(&top, {
+        let (top, copies, steps) = (top.clone(), copies.clone(), steps.clone());
+        move |event| {
+            if matches!(event, crash::Event::Changed) {
+                copy(&top, &copies.join(steps.get().to_string()));
+                steps.set(steps.get() + 1);
+            }
+        }
+    });
+    let mut seen = std::collections::BTreeSet::new();
+    for step in 0..steps.get() {
+        let cut = copies.join(step.to_string());
+        Project::open(&cut, Duration::from_secs(1)).unwrap_or_else(|e| panic!("cut off after step {step}: {e}")).close().unwrap();
+        let found: std::collections::BTreeSet<String> = names.iter().map(|n| fs::read_to_string(cut.join(n)).unwrap()).collect();
+        assert_eq!(found.len(), 1, "cut off after step {step}: some files are old and some new");
+        seen.extend(found);
+        let left: Vec<_> = fs::read_dir(cut.join(".rack")).unwrap().flatten().map(|e| e.file_name()).filter(|n| n != "project.lock").collect();
+        assert!(left.is_empty(), "cut off after step {step}: {left:?} is left");
+    }
+    assert!(steps.get() >= 10 && seen.len() == 2, "{} steps, {seen:?}", steps.get());
+    for dir in [top, copies] {
+        remove_tree(&dir).unwrap();
+    }
+}
+
+// The commit is the rename of the staged files' folder: a power cut after it must find in that
+// folder all that it held, so each folder in it is on disk before.
+#[test]
+fn every_staged_folder_is_on_disk_before_the_commit() {
+    let top = workspace("power", &[("crates/a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[]), ("crates/deep/c", "c", "lib", "1.0.0", &[])]);
+    let synced = std::rc::Rc::new(std::cell::RefCell::new(None::<Vec<PathBuf>>));
+    commit_over(&top, {
+        let (txn, synced, mut so_far) = (top.join(".rack/txn"), synced.clone(), Vec::new());
+        move |event| match event {
+            crash::Event::Synced(dir) => so_far.push(dir.to_path_buf()),
+            crash::Event::Changed if txn.exists() && synced.borrow().is_none() => *synced.borrow_mut() = Some(so_far.clone()),
+            crash::Event::Changed => {}
+        }
+    });
+    let synced = synced.borrow().clone().expect("the commit was seen");
+    let staging = synced.last().expect("the staging folder is synced last").clone();
+    let at = |folder: &str| synced.iter().position(|d| *d == staging.join(folder)).unwrap_or_else(|| panic!("{folder} was not on disk: {synced:?}"));
+    assert!(at("crates/deep/c") < at("crates/deep") && at("crates/deep") < at("crates") && at("crates/a") < at("crates"), "a folder came before those in it: {synced:?}");
+    at("b");
     remove_tree(&top).unwrap();
 }
