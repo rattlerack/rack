@@ -248,6 +248,7 @@ impl Fixture {
             host: fake_host(&self.home.path().join("host")),
             now: None,
             lock_wait: Duration::from_secs(5),
+            told_old: Default::default(),
             progress: Some(stderr.clone()),
         })
     }
@@ -722,4 +723,34 @@ fn test_can_list() {
     std::fs::write(home.path().join("NOTICE"), "Notice\n").unwrap();
     let ran = invoke_in(&no_env, &dir, &["can", "list"]);
     assert!(ran.code == 0 && ran.stdout.contains("the can has no NOTICE, and its repository has") && ran.stdout.contains("no commit yet"), "{} {}", ran.stdout, ran.stderr);
+}
+
+// On a catalog a year old the commands that read it succeed, and say on stderr, once and with --json
+// too, how old it is; stdout stays the result alone.
+#[test]
+fn test_an_old_catalog_warns_and_succeeds() {
+    let f = Fixture::new("cli-old-catalog");
+    f.serve(&[("0.1.0", Status::Active)]);
+    let year_on = |_: Getenv, stderr: &Out, _: bool| {
+        let mut m = f.manager(stderr)?;
+        m.now = Some(Box::new(|| Time::now().add(365 * 24 * 60 * 60)));
+        Ok(m)
+    };
+    for args in [
+        &["--json", "sdk", "install", "0.1.0"][..],
+        &["--json", "sdk", "default", "0.1.0"],
+        &["sdk", "list"],
+        &["--offline", "sdk", "list"],
+        &["search"],
+        &["--json", "--offline", "search"],
+    ] {
+        let ran = invoke_in(&year_on, f.home.path(), args);
+        assert_eq!(ran.code, 0, "{args:?}: {} {}", ran.stdout, ran.stderr);
+        assert_eq!(ran.stderr.matches("rack: warning: catalog 1 is 365 days old").count(), 1, "{args:?}: {}", ran.stderr);
+        assert!(!ran.stdout.contains("days old"), "{args:?}: {}", ran.stdout);
+    }
+    let ran = invoke_in(&year_on, f.home.path(), &["doctor"]);
+    let trust = ran.stdout.lines().find(|l| l.starts_with("trust-state")).unwrap_or_else(|| panic!("doctor names no trust state: {}", ran.stdout));
+    assert!(trust.split_whitespace().nth(1) == Some("warning") && trust.contains("catalog 1 is 365 days old"), "{trust}");
+    assert!(!ran.stderr.contains("trust-state"), "doctor failed for the catalog's age: {}", ran.stderr);
 }

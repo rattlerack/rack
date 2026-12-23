@@ -42,18 +42,18 @@ fn root() -> Root {
 /// Each signed catalog, with the SHA-256 of its envelope and of its payload as testdata/README.md
 /// says they were made.
 const SIGNED: &[(&str, &str, &str)] = &[
-    ("1", "d105cc7a31d5c0071a8f8d8683165d390a59a106299d9668273cd260fdbe1503", "eee657f3170d2a2fd949060b567d7cc849fef6dfb372aa8e4f0e2dffd5cd7ed9"),
-    ("2", "31f357080354d86685d62a925037d95b1904f01f93560d748b8332010bfb0175", "4ce11f1c7af13b2d1b45648fcdd169d257de72a4fc6e9980a9a26e3e41e594e5"),
-    ("3", "b772f183993943b8fe7ed6bc7987e9d0b39a9ed86e6718d461503417282a37bf", "7c625f444f81f388be6baa4f46dedce6272e0cb8a313164fb959dc75671edc65"),
-    ("1-equivocating", "30878c4a3cf72d88a5af10462ffec73d7d0adbd74ff376871a35611303e988db", "9198b1d4c47142e830cf1bc32982815f063e25afdc577e92c5cc687da33d2dc6"),
-    ("1-other-registry", "d9ba6b8c4ae40304e77d2a97778390174c80ce2a0506a937d69e98c12320a9f8", "929d53a7a274e93260868215616a7f74e653b6d16d02ad12ffa075ebf3fe511b"),
+    ("1", "5c4b5e3a25dad364689b774d138ab88305cd82d547a2e3c31d2b30ff6bfc4196", "3b790161ee535c8ba6f43904e061ab743f55b1e2ee0f9dc116834e46526a28c5"),
+    ("2", "97cd96a24c3e17b57fd708fb98134f0d5565e68ca5b233c77066c23870a408bc", "9145053643b0694a3accc0d842a8c99a15f2d20216211576a19cacaaba7916cd"),
+    ("3", "99ca761536ffac1990de36204ad55e658427460998ed650ab30c194b0af95a3a", "44a957801b1bb88872b09bec10b91179d8d76c397a30d9bf9cedd362c708680b"),
+    ("1-equivocating", "0a742ef2b128d274a357d1959bee3dcbc408aa34a64e12019b9b5d72195d1202", "0c6da7fb3a7a3641550d4e41a6790772414d5453ad857b852be9e15822a8ef89"),
+    ("1-other-registry", "719ce5001da871e6f234f85fe418c075ab5110b3e04072753db9f77c24da810b", "fbdd8efcf3b3c90811619bead4858a7eb80046cd5e104105b1dad8ad8501cc54"),
 ];
 
 fn signed(name: &str) -> Vec<u8> {
     read(&format!("signed/{name}.json"))
 }
 
-/// An hour after the last of the catalogs was issued, well within their lifetime.
+/// An hour after the last of the catalogs was issued.
 const NOW: Time = Time::from_unix(1797830400); // 2026-12-21T05:20:00Z
 
 #[test]
@@ -118,7 +118,7 @@ fn signed_catalogs_get_their_verdicts() {
     assert_eq!((code, code.exit_status()), (Code::Integrity, 4));
     assert_eq!(msg, "catalog refused: the catalog's sequence is lower than the trusted one (a rollback)");
     // The use policy on the yanked release of 3, whose reason is not ASCII.
-    let cat = s.0.current(NOW).unwrap();
+    let cat = s.0.current().unwrap();
     assert_eq!(cat.use_can("hexbite", "1.0.0", Use::Fresh).unwrap_err().code, Code::Yanked);
     assert_eq!(
         cat.use_can("hexbite", "1.0.0", Use::Locked(Status::Active)).unwrap(),
@@ -152,11 +152,11 @@ fn signed_catalogs_get_their_verdicts() {
     assert_eq!(code, Code::Signature);
     assert!(msg.ends_with(&Reason::WrongKey.to_string()), "{msg}");
 
-    // At the moment 1 expires.
-    let s = store("expired", root());
-    let (code, msg) = refusal(&s.0, &signed("1"), Time::from_unix(1797830400 - 80 * 60 + schema::CATALOG_LIFETIME));
-    assert_eq!(code, Code::ExpiredCatalog);
-    assert!(msg.ends_with(&Reason::Expired.to_string()), "{msg}");
+    // A year after its issue, 1 is accepted, and said to be old.
+    let s = store("old", root());
+    let cat = s.0.accept(&signed("1"), NOW.add(365 * 24 * 60 * 60)).unwrap();
+    assert!(cat.age_warning(NOW.add(365 * 24 * 60 * 60)).unwrap().contains("catalog 1 is 365 days old"));
+    assert_eq!(cat.age_warning(NOW), None);
 
     // One byte of the payload changed: the signature no longer holds.
     let mut env = Envelope::parse(&signed("1")).unwrap();

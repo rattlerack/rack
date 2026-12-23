@@ -52,7 +52,6 @@ fn model_candidate(c: &Candidate) -> formal::Candidate {
         signature_valid: c.signature_valid,
         registry_matches: c.registry_matches,
         issued_at: nat(c.issued_at),
-        expires_at: nat(c.expires_at),
         snapshot: model_snapshot(&c.snapshot),
     }
 }
@@ -64,8 +63,6 @@ fn reason_of(r: &formal::Reason) -> Reason {
         formal::Reason::BadSignature => Reason::BadSignature,
         formal::Reason::WrongRegistry => Reason::WrongRegistry,
         formal::Reason::IssuedInFuture => Reason::IssuedInFuture,
-        formal::Reason::BadLifetime => Reason::BadLifetime,
-        formal::Reason::Expired => Reason::Expired,
         formal::Reason::Rollback => Reason::Rollback,
         formal::Reason::Equivocation => Reason::Equivocation,
         formal::Reason::BrokenChain => Reason::BrokenChain,
@@ -120,7 +117,7 @@ fn base() -> Snapshot {
 }
 
 fn good(s: Snapshot) -> Candidate {
-    Candidate { key_matches: true, signature_valid: true, registry_matches: true, issued_at: ISSUED, expires_at: ISSUED + trust::LIFETIME, snapshot: s }
+    Candidate { key_matches: true, signature_valid: true, registry_matches: true, issued_at: ISSUED, snapshot: s }
 }
 
 /// `s` one sequence ahead, chained to it.
@@ -154,15 +151,12 @@ fn model_agrees_on_t02_cases() {
         (
             "issued in the future",
             trusted,
-            modified(&|c| {
-                c.issued_at = NOW + 301;
-                c.expires_at = c.issued_at + trust::LIFETIME;
-            }),
+            modified(&|c| c.issued_at = NOW + 301),
             NOW,
             Verdict::Reject(Reason::IssuedInFuture),
         ),
-        ("bad lifetime", trusted, modified(&|c| c.expires_at += 1), NOW, Verdict::Reject(Reason::BadLifetime)),
-        ("expired latest", trusted, good(next(&first)), ISSUED + trust::LIFETIME, Verdict::Reject(Reason::Expired)),
+        ("ten years old", trusted, good(next(&first)), ISSUED + 10 * 365 * 86400, Verdict::Accept),
+        ("ten years old, and lower", Some(&ahead), good(first.clone()), ISSUED + 10 * 365 * 86400, Verdict::Reject(Reason::Rollback)),
         ("lower sequence", Some(&ahead), good(first.clone()), NOW, Verdict::Reject(Reason::Rollback)),
         (
             "same sequence, changed payload",
@@ -319,11 +313,7 @@ impl Gen {
         let signature_valid = self.0.int_n(12) > 0;
         let registry_matches = self.0.int_n(12) > 0;
         let issued_at = NOW + self.0.int_n(1000) as i64 - 600;
-        let mut expires_at = issued_at + trust::LIFETIME;
-        if self.0.int_n(12) == 0 {
-            expires_at += self.0.int_n(3) as i64 - 1;
-        }
-        Candidate { key_matches, signature_valid, registry_matches, issued_at, expires_at, snapshot }
+        Candidate { key_matches, signature_valid, registry_matches, issued_at, snapshot }
     }
 }
 
@@ -337,7 +327,7 @@ fn model_agrees_on_generated_cases() {
         let c = g.candidate(prior.as_ref());
         let mut at = NOW;
         if g.0.int_n(15) == 0 {
-            at = c.expires_at + g.0.int_n(3) as i64 - 1;
+            at = c.issued_at + trust::OLD_AFTER * g.0.int_n(8) as i64;
         }
         match agree(&format!("generated case {i}"), prior.as_ref(), &c, at) {
             Verdict::Accept => accepted += 1,
@@ -350,6 +340,17 @@ fn model_agrees_on_generated_cases() {
         assert!(reasons.contains_key(&r), "no generated case was refused for {r:?}");
     }
     println!("accepted {accepted}; refused by reason {reasons:?}");
+}
+
+// Whether a catalog is old, around the ninety days, ahead of the clock and long after.
+#[test]
+fn model_agrees_on_old() {
+    for issued in [0, 1, ISSUED, NOW, NOW + trust::FUTURE_SKEW] {
+        for now in [0, ISSUED, NOW, issued, issued + trust::OLD_AFTER - 1, issued + trust::OLD_AFTER, issued + trust::OLD_AFTER + 1, issued + 100 * trust::OLD_AFTER] {
+            assert_eq!(formal::old(nat(issued), nat(now)), trust::old(issued, now), "issued {issued}, now {now}");
+        }
+    }
+    assert!(!trust::old(ISSUED, ISSUED + trust::OLD_AFTER) && trust::old(ISSUED, ISSUED + trust::OLD_AFTER + 1));
 }
 
 #[test]
@@ -383,15 +384,16 @@ fn model_claims_are_proved() {
     for c in a.claims {
         assert_eq!(c.status, ClaimStatus::Proved, "claim {} is not proved", c.name);
     }
-    for (prefix, want) in [("Rack.Catalog.", 10), ("Rack.Ledger.", 4), ("Rack.Project.", 6), ("Rack.SdkStore.", 9), ("Rack.SelfUpdate.", 7)] {
+    for (prefix, want) in [("Rack.Catalog.", 12), ("Rack.Ledger.", 4), ("Rack.Project.", 6), ("Rack.SdkStore.", 9), ("Rack.SelfUpdate.", 7)] {
         let got = a.claims.iter().filter(|c| c.name.starts_with(prefix)).count();
         assert_eq!(got, want, "claims under {prefix}, want the model's {want} laws");
     }
-    assert_eq!(a.claims.len(), 36, "claims, want the model's 36 laws");
+    assert_eq!(a.claims.len(), 38, "claims, want the model's 38 laws");
     for export in [
         "Rack.Catalog.decide",
         "Rack.Catalog.step",
         "Rack.Catalog.usable",
+        "Rack.Catalog.old",
         "Rack.Ledger.apply",
         "Rack.Project.decideFresh",
         "Rack.Project.decideGenerated",

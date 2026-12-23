@@ -485,6 +485,7 @@ pub fn system_manager(getenv: Getenv, stderr: &Out, _json: bool) -> Result<Manag
         now: None,
         lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
         progress: Some(stderr.clone()),
+        told_old: Default::default(),
     })
 }
 

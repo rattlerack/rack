@@ -33,9 +33,9 @@ pub(crate) fn discover_command(ctx: &Context, inv: &Invocation) -> i32 {
     };
     if inv.offline {
         ctx.err(&format!(
-            "rack: from cached catalog {}, which expires at {}; offline, rack cannot learn of later yanks or revocations\n",
+            "rack: from cached catalog {}, issued {}; offline, rack cannot learn of later yanks or revocations\n",
             cat.parsed.sequence,
-            rack_schema::format_time(cat.parsed.expires_at)
+            rack_schema::format_time(cat.parsed.issued_at)
         ));
     }
     if command == "search" {

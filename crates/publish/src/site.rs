@@ -145,7 +145,6 @@ struct Page<'a> {
     root: &'a str,
     payload: &'a Payload,
     issued: String,
-    expires: String,
     key_id: String,
 }
 
@@ -161,10 +160,9 @@ fn head(p: &Page, out: &mut String) {
 
 fn foot(p: &Page, out: &mut String) {
     out.push_str(&format!(
-        "</main>\n<footer>Catalog sequence {}, issued {}, expires {}. Signed with key {}.</footer>\n</body>\n</html>\n",
+        "</main>\n<footer>Catalog sequence {}, issued {}. Signed with key {}.</footer>\n</body>\n</html>\n",
         p.payload.sequence,
         html(&p.issued),
-        html(&p.expires),
         html(&p.key_id)
     ));
 }
@@ -274,7 +272,7 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
         site.files.insert(snapshot_path(snap.parsed.sequence), snap.envelope.clone());
     }
     let key_id = s.root().key_id();
-    let page = |title: &'static str, root: &'static str| Page { title, root, payload: p, issued: format_time(p.issued_at), expires: format_time(p.expires_at), key_id: key_id.clone() };
+    let page = |title: &'static str, root: &'static str| Page { title, root, payload: p, issued: format_time(p.issued_at), key_id: key_id.clone() };
 
     let mut groups: BTreeMap<&str, Vec<&CanRecord>> = BTreeMap::new();
     for r in &p.cans {

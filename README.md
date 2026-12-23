@@ -65,7 +65,7 @@ before it publishes one, and rack checks them again when you build with it.
 | `tests/sdk`, `tests/sandbox` | The crates and the malicious build step that the sandbox's tests and the end-to-end gates build |
 | `testdata/` | Documents, signed catalogs and project files, with the bytes and outcomes rack's tests expect of them; its README describes them |
 
-`crates/trust` follows the model's `Rack.Catalog.decide`, `step` and `usable`,
+`crates/trust` follows the model's `Rack.Catalog.decide`, `step`, `usable` and `old`,
 `crates/publish` its `Rack.Ledger.apply`, `crates/sdk` its `Rack.SdkStore`
 decisions, `crates/project` its `Rack.Project.decideFresh` and
 `decideGenerated`, `crates/release` its `Rack.SelfUpdate` decisions, and `crates/registry` its `Rack.Project.wanted`, definition

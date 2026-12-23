@@ -34,7 +34,6 @@ fn payload(releases: Vec<CanRecord>) -> Payload {
         registry_id: String::new(),
         sequence: 7,
         issued_at: Time::from_unix(0),
-        expires_at: Time::from_unix(0),
         sdks: vec![],
         cans: releases,
         owners,

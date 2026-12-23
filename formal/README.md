@@ -5,7 +5,7 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 
 | Module | Contents |
 |---|---|
-| `RackFormal/Catalog.lean` | The catalog-acceptance decision of specification sections 7.4 and 12 (S03), `decide` and `step`, and the use policy for yanked and revoked records (F15), `usable`. |
+| `RackFormal/Catalog.lean` | The catalog-acceptance decision of specification sections 7.4 and 12 (S03), `decide` and `step`, the use policy for yanked and revoked records (F15), `usable`; and `old`, whether a catalog is old enough to tell its user, which decides nothing. |
 | `RackFormal/CatalogLaws.lean` | Their laws, proved and registered as lungo claims. Its namesake section lists each. |
 | `RackFormal/Ledger.lean` | The registry's catalog state of sections 7.3, 7.4, 8.5 and 9 (F14, F15): the ledger of SDKs, releases and owners, and `apply`, the step each maintainer's event takes: add, yank, restore or revoke an SDK or release, publish, add a checked SDK to a release, and transfer an owner. |
 | `RackFormal/LedgerLaws.lean` | Its laws, proved and registered as lungo claims: every accepted event keeps the ledger well formed and breaks nothing a client checks of a newer catalog (`Rack.Catalog.preservationBreak`), no version is published twice, only a can's owner publishes it, a publication needs an active SDK and usable dependencies, and the ledger stays within 500 releases. |
@@ -17,7 +17,7 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/SelfUpdateLaws.lean` | Their laws, proved and registered as lungo claims: a check starts, and a newer release is told, at most once a day, and only by a released rack outside CI with the check on; what is told is newer than the rack that runs; and an update installs exactly the newer releases. |
 
 rack follows the model by hand, definition by definition, in the same order of
-checks: `crates/trust` mirrors `decide`, `step` and `usable`, `crates/publish`'s
+checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, `crates/publish`'s
 `step` the ledger's `apply`, `crates/sdk` the store's steps, `crates/project`
 `decideFresh` and `decideGenerated`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
 `decideUpdate`. A defect is

@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What the catalog-acceptance decision guarantees, proved, and registered with
-lungo as claims about `decide`, `step` and `usable`.
+lungo as claims about `decide`, `step`, `usable` and `old`.
 -/
 import Lungo
 import RackFormal.Catalog
@@ -24,8 +24,7 @@ def AcceptsAgainst : Option Snapshot → Candidate → Prop
 theorem decide_eq_accept (p : Option Snapshot) (c : Candidate) (now : Nat) :
     decide p c now = .accept ↔
       c.keyMatches = true ∧ c.signatureValid = true ∧ c.registryMatches = true ∧
-      c.issuedAt ≤ now + futureSkew ∧ c.expiresAt = c.issuedAt + lifetime ∧ now < c.expiresAt ∧
-      AcceptsAgainst p c := by
+      c.issuedAt ≤ now + futureSkew ∧ AcceptsAgainst p c := by
   unfold decide
   cases hk : c.keyMatches <;> simp
   cases hs : c.signatureValid <;> simp
@@ -33,32 +32,26 @@ theorem decide_eq_accept (p : Option Snapshot) (c : Candidate) (now : Nat) :
   by_cases hf : c.issuedAt > now + futureSkew
   · simp [hf]; omega
   simp only [hf, ite_false]
-  by_cases hl : c.expiresAt = c.issuedAt + lifetime
-  · simp only [hl]
-    by_cases he : now ≥ c.issuedAt + lifetime
-    · simp [he]; omega
-    simp only [he, ite_false]
-    cases p with
-    | none => simp [AcceptsAgainst]; omega
-    | some t =>
-      simp only [AcceptsAgainst]
-      by_cases hlt : c.snapshot.sequence < t.sequence
-      · simp [hlt]; omega
-      simp only [hlt, ite_false]
-      by_cases heq : c.snapshot.sequence = t.sequence
-      · simp only [heq, ite_true]
-        by_cases hh : c.snapshot.payloadHash = t.payloadHash
-        · simp [hh]; omega
-        · simp [hh]
-      simp only [heq, ite_false]
-      by_cases hc : c.snapshot.sequence = t.sequence + 1 ∧ c.snapshot.previousHash ≠ some t.payloadHash
-      · simp only [hc, ite_true]
-        simp [hc.2]
-      simp only [hc, ite_false]
-      cases hb : preservationBreak t c.snapshot with
-      | some r => simp
-      | none => simp; omega
-  · simp [hl]
+  cases p with
+  | none => simp [AcceptsAgainst]; omega
+  | some t =>
+    simp only [AcceptsAgainst]
+    by_cases hlt : c.snapshot.sequence < t.sequence
+    · simp [hlt]; omega
+    simp only [hlt, ite_false]
+    by_cases heq : c.snapshot.sequence = t.sequence
+    · simp only [heq, ite_true]
+      by_cases hh : c.snapshot.payloadHash = t.payloadHash
+      · simp [hh]; omega
+      · simp [hh]
+    simp only [heq, ite_false]
+    by_cases hc : c.snapshot.sequence = t.sequence + 1 ∧ c.snapshot.previousHash ≠ some t.payloadHash
+    · simp only [hc, ite_true]
+      simp [hc.2]
+    simp only [hc, ite_false]
+    cases hb : preservationBreak t c.snapshot with
+    | some r => simp
+    | none => simp; omega
 
 /-! ## Lemmas -/
 
@@ -152,12 +145,25 @@ the embedded registry's id. -/
 def Authentic (f : Decision) : Prop :=
   ∀ p c now, f p c now = .accept → c.keyMatches = true ∧ c.signatureValid = true ∧ c.registryMatches = true
 
-/-- An accepted catalog was issued no more than five minutes ahead, lives exactly
-fourteen days, and has not expired. -/
+/-- An accepted catalog was issued no more than five minutes ahead. -/
 @[lungo_spec "lungo.property"]
-def Fresh (f : Decision) : Prop :=
-  ∀ p c now, f p c now = .accept →
-    c.issuedAt ≤ now + futureSkew ∧ c.expiresAt = c.issuedAt + lifetime ∧ now < c.expiresAt
+def NotFromTheFuture (f : Decision) : Prop :=
+  ∀ p c now, f p c now = .accept → c.issuedAt ≤ now + futureSkew
+
+/-- A catalog's age refuses nothing: one accepted at some time is accepted, against the
+same trusted snapshot, at every later time. This does not say that it is the newest: a
+later catalog may exist that rack has not been given, and what that one revokes is then
+still allowed. `old` is what tells the user so. -/
+@[lungo_spec "lungo.property"]
+def NeverExpires (f : Decision) : Prop :=
+  ∀ p c now later, f p c now = .accept → now ≤ later → f p c later = .accept
+
+/-- A catalog is old exactly when more than ninety days have passed since its issue, so
+one issued ahead of the clock is not, and an old one stays old. -/
+@[lungo_spec "lungo.property"]
+def OldAfterNinetyDays (o : Nat → Nat → Bool) : Prop :=
+  (∀ issued now, o issued now = true ↔ issued + 90 * 86400 < now) ∧
+  (∀ issued now later, o issued now = true → now ≤ later → o issued later = true)
 
 /-- An accepted catalog's sequence is never below the trusted one. -/
 @[lungo_spec "lungo.property"]
@@ -221,23 +227,37 @@ theorem decide_authentic : Authentic decide := by
   have := (decide_eq_accept p c now).mp h
   exact ⟨this.1, this.2.1, this.2.2.1⟩
 
-@[lungo_claim "lungo.law" subject decide spec Fresh]
-theorem decide_fresh : Fresh decide := by
+@[lungo_claim "lungo.law" subject decide spec NotFromTheFuture]
+theorem decide_not_from_the_future : NotFromTheFuture decide := by
   intro p c now h
-  have := (decide_eq_accept p c now).mp h
-  exact ⟨this.2.2.2.1, this.2.2.2.2.1, this.2.2.2.2.2.1⟩
+  exact ((decide_eq_accept p c now).mp h).2.2.2.1
+
+@[lungo_claim "lungo.law" subject decide spec NeverExpires]
+theorem decide_never_expires : NeverExpires decide := by
+  intro p c now later h hle
+  have ⟨hk, hs, hr, hi, ha⟩ := (decide_eq_accept p c now).mp h
+  exact (decide_eq_accept p c later).mpr ⟨hk, hs, hr, by omega, ha⟩
+
+@[lungo_claim "lungo.law" subject old spec OldAfterNinetyDays]
+theorem old_after_ninety_days : OldAfterNinetyDays old := by
+  constructor
+  · intro issued now
+    simp [old, oldAfter]
+  · intro issued now later h hle
+    simp [old, oldAfter] at h ⊢
+    omega
 
 @[lungo_claim "lungo.law" subject decide spec NoRollback]
 theorem decide_no_rollback : NoRollback decide := by
   intro t c now h
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
   simp only [AcceptsAgainst] at this
   omega
 
 @[lungo_claim "lungo.law" subject decide spec NoEquivocation]
 theorem decide_no_equivocation : NoEquivocation decide := by
   intro t c now h heq
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
   simp only [AcceptsAgainst] at this
   rcases this with ⟨_, hh⟩ | ⟨hlt, _, _⟩
   · exact hh
@@ -246,7 +266,7 @@ theorem decide_no_equivocation : NoEquivocation decide := by
 @[lungo_claim "lungo.law" subject decide spec Chained]
 theorem decide_chained : Chained decide := by
   intro t c now h hnext
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
   simp only [AcceptsAgainst] at this
   rcases this with ⟨heq, _⟩ | ⟨_, hc, _⟩
   · omega
@@ -257,7 +277,7 @@ theorem decide_chained : Chained decide := by
 theorem accept_ahead_preserves {t : Snapshot} {c : Candidate} {now : Nat}
     (h : decide (some t) c now = .accept) (hlt : t.sequence < c.snapshot.sequence) :
     preservationBreak t c.snapshot = none := by
-  have := ((decide_eq_accept _ c now).mp h).2.2.2.2.2.2
+  have := ((decide_eq_accept _ c now).mp h).2.2.2.2
   simp only [AcceptsAgainst] at this
   rcases this with ⟨heq, _⟩ | ⟨_, _, hb⟩
   · omega

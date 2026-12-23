@@ -24,8 +24,6 @@ pub const MAX_SDK_ARCHIVE_BYTES: i64 = 3 << 29;
 pub const MAX_CAN_ARCHIVE: i64 = 16 << 20;
 pub const MAX_SDK_NOTES_BYTES: usize = 2 << 10;
 pub const MAX_REASON_CHARACTERS: usize = 512;
-/// A catalog's lifetime: exactly fourteen days, in seconds.
-pub const CATALOG_LIFETIME: i64 = 14 * 24 * 60 * 60;
 
 /// Licences a can may use (specification section 5).
 pub const LICENSES: &[&str] = &["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib"];
@@ -367,7 +365,6 @@ pub struct Payload {
     pub registry_id: String,
     pub sequence: i64,
     pub issued_at: Time,
-    pub expires_at: Time,
     pub sdks: Vec<SdkRecord>,
     pub cans: Vec<CanRecord>,
     pub owners: BTreeMap<String, String>,
@@ -389,10 +386,6 @@ impl Payload {
         let registry_id = o.string("registryId", &check_uuid)?;
         let sequence = o.integer("sequence", 1, MAX_SAFE_INTEGER)?;
         let issued_at = o.time("issuedAt")?;
-        let expires_at = o.time("expiresAt")?;
-        if expires_at != issued_at.add(CATALOG_LIFETIME) {
-            return Err(field_error("expiresAt", "must be exactly 14 days after issuedAt"));
-        }
         let (sdk_values, sdks_path) = o.array("sdks", 1024)?;
         let mut seen_sdk = BTreeSet::new();
         let mut sdks = Vec::new();
@@ -439,7 +432,7 @@ impl Payload {
             _ => {}
         }
         o.done()?;
-        Ok(Payload { registry_id, sequence, issued_at, expires_at, sdks, cans, owners, previous_payload_sha256 })
+        Ok(Payload { registry_id, sequence, issued_at, sdks, cans, owners, previous_payload_sha256 })
     }
 
     /// The payload as a JSON value.
@@ -449,7 +442,6 @@ impl Payload {
             m("registryId", Value::str(&self.registry_id)),
             m("sequence", Value::int(self.sequence)),
             m("issuedAt", Value::str(format_time(self.issued_at))),
-            m("expiresAt", Value::str(format_time(self.expires_at))),
             m("sdks", Value::arr(self.sdks.iter().map(SdkRecord::value).collect())),
             m("cans", Value::arr(self.cans.iter().map(CanRecord::value).collect())),
             m("owners", string_map(&self.owners)),

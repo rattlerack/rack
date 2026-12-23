@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{Archive, Envelope, CanRecord, Payload, SdkRecord, Time, CATALOG_LIFETIME, SDK_TARGET};
+use rack_schema::{Archive, Envelope, CanRecord, Payload, SdkRecord, Time, SDK_TARGET};
 
 use super::*;
 
@@ -104,7 +104,6 @@ impl Draft {
             registry_id: self.registry.clone(),
             sequence: self.seq,
             issued_at: self.issued,
-            expires_at: self.issued.add(CATALOG_LIFETIME),
             sdks: self.sdks.clone(),
             cans: self.cans.clone(),
             owners,
@@ -194,7 +193,7 @@ fn accept_records_catalog_and_state() {
     let c = first_catalog();
     accept(&s, &c.envelope(), NOW);
     assert_eq!(fs::read(s.dir.join("catalog/1.json")).unwrap(), c.envelope());
-    assert_eq!(s.current(NOW).unwrap().parsed.sequence, 1);
+    assert_eq!(s.current().unwrap().parsed.sequence, 1);
     assert_eq!(fs::metadata(s.dir.join("trust-state.json")).unwrap().permissions().mode() & 0o777, 0o600);
     // The same catalog again is accepted and changes nothing.
     let before = tree(&s.dir);
@@ -202,7 +201,7 @@ fn accept_records_catalog_and_state() {
     assert_eq!(tree(&s.dir), before, "accepting the trusted catalog again changed the state");
     // Its successor, chained, is accepted and becomes the trusted catalog.
     accept(&s, &c.next().envelope(), NOW);
-    assert_eq!(s.current(NOW).unwrap().parsed.sequence, 2);
+    assert_eq!(s.current().unwrap().parsed.sequence, 2);
 }
 
 // T02: each refusal exits with its code and status and changes nothing.
@@ -258,9 +257,8 @@ fn t02_refusals() {
     n.previous = Some(DIGEST_A.into());
     refused("chain to another payload", &s, &n.envelope(), NOW, Code::Integrity, 4, Some(Reason::BrokenChain));
 
-    // An expired latest catalog, and one issued in the future.
+    // One issued in the future.
     let s = new_store();
-    refused("expired", &s, &first.envelope(), ISSUED.add(CATALOG_LIFETIME), Code::ExpiredCatalog, 4, Some(Reason::Expired));
     let mut future = first_catalog();
     future.issued = NOW.add(10 * 60);
     refused("issued in the future", &s, &future.envelope(), NOW, Code::Integrity, 4, Some(Reason::IssuedInFuture));
@@ -354,11 +352,34 @@ fn t02_yanked_and_revoked_records() {
 }
 
 #[test]
-fn current_refuses_expired_and_missing() {
+fn current_refuses_a_missing_catalog() {
     let s = new_store();
-    assert_eq!(s.current(NOW).unwrap_err().code, Code::CacheMiss);
-    accept(&s, &first_catalog().envelope(), NOW);
-    assert_eq!(s.current(ISSUED.add(CATALOG_LIFETIME)).unwrap_err().code, Code::ExpiredCatalog);
+    assert_eq!(s.current().unwrap_err().code, Code::CacheMiss);
+}
+
+// A catalog is accepted and used however long ago it was issued. Past ninety days it is said to be
+// old, with its age; to the second at ninety it is not. What it revokes stays refused.
+#[test]
+fn an_old_catalog_is_used_and_said_to_be_old() {
+    const DAY: i64 = 24 * 60 * 60;
+    let mut c = first_catalog();
+    c.sdks[0].status = rack_schema::Status::Revoked;
+    let revoked = c.sdks[0].id.clone();
+    for (after, days) in [(0, None), (90 * DAY, None), (90 * DAY + 1, Some(90)), (365 * DAY, Some(365)), (20 * 365 * DAY, Some(7300))] {
+        let now = ISSUED.add(after);
+        let s = new_store();
+        accept(&s, &c.envelope(), now);
+        let cat = s.current().unwrap();
+        let warning = cat.age_warning(now);
+        assert_eq!(warning.is_some(), days.is_some(), "{after} seconds after its issue: {warning:?}");
+        if let (Some(w), Some(days)) = (&warning, days) {
+            assert!(w.contains(&format!("catalog 1 is {days} days old")) && w.contains(&rack_schema::format_time(ISSUED)), "{w}");
+        }
+        assert_eq!(cat.use_sdk(&revoked, Use::Fresh).unwrap_err().code, Code::Revoked);
+        // An older catalog than the one trusted is refused at any age.
+        accept(&s, &c.next().envelope(), now);
+        refused("a rollback", &s, &c.envelope(), now, Code::Integrity, 4, Some(Reason::Rollback));
+    }
 }
 
 // A lock's historical snapshot: verified by its signature, registry, sequence and payload
@@ -382,7 +403,7 @@ fn snapshot_of_a_lock() {
         assert_eq!(s.record_snapshot(&envelope, seq, &digest).unwrap_err().code, code, "{name}");
     }
     assert!(!s.catalog_path(1).exists(), "a refused snapshot was cached");
-    // Long expired, it still verifies: the latest catalog's freshness is what applies.
+    // It verifies whatever its age: the latest catalog's states are what apply.
     assert_eq!(s.record_snapshot(&envelope, 1, &digest).unwrap().parsed.sequence, 1);
     assert_eq!(s.snapshot(1, &digest).unwrap().envelope, envelope);
     assert_eq!(s.snapshot(1, &payload_hash(b"x")).unwrap_err().code, Code::Integrity, "the cached snapshot under another digest");
@@ -403,7 +424,7 @@ fn envelope_seeds() {
     for data in seeds {
         let s = new_store();
         match s.accept(&data, NOW) {
-            Err(_) => assert!(s.current(NOW).is_err(), "a refused envelope left a trusted catalog"),
+            Err(_) => assert!(s.current().is_err(), "a refused envelope left a trusted catalog"),
             Ok(cat) => {
                 let env = Envelope::parse(&data).unwrap();
                 assert!(verify_signature(&root().public_key, &env.payload, &env.signature) && env.key_id == root().key_id());

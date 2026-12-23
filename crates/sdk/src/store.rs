@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -41,6 +42,8 @@ pub struct Manager {
     /// Bounds how long an operation waits for another's lock; zero means [`DEFAULT_LOCK_WAIT`].
     pub lock_wait: Duration,
     pub progress: Option<Progress>,
+    /// Whether this run has told its user that the catalog is old, which it does once.
+    pub told_old: AtomicBool,
 }
 
 /// rack sdk install's result.
@@ -199,17 +202,24 @@ impl Manager {
     }
 
     /// The catalog an operation decides by: online, the latest one, fetched from the registry and
-    /// accepted (S03); offline, the trusted cached one, which must not have expired.
+    /// accepted (S03); offline, the trusted cached one. An old one is used like any other, and the
+    /// user is told so once.
     pub fn catalog(&self, cancel: &Cancel, offline: bool) -> Result<Catalog> {
-        let store = self.trust_store();
-        if offline {
-            return store.current(self.now());
+        let cat = if offline { self.trust_store().current()? } else { self.latest_catalog(cancel)? };
+        if let Some(warning) = cat.age_warning(self.now())
+            && !self.told_old.swap(true, Ordering::Relaxed)
+        {
+            self.say(format!("warning: {warning}"));
         }
+        Ok(cat)
+    }
+
+    fn latest_catalog(&self, cancel: &Cancel) -> Result<Catalog> {
         self.root.validate().map_err(|e| Error::wrap(Code::Signature, io::Error::other(e), "this rack's registry trust root is invalid"))?;
         let url = format!("{}/catalog/latest.json", self.root.origin.trim_end_matches('/'));
         self.say(format!("refreshing the catalog from {url}"));
         let envelope = rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64)?;
-        store.accept(&envelope, self.now())
+        self.trust_store().accept(&envelope, self.now())
     }
 
     /// The signed catalog snapshot of sequence `seq` whose payload has the digest

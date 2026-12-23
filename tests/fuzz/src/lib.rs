@@ -104,7 +104,7 @@ pub fn envelope(data: &[u8]) {
     let scratch = Scratch::new();
     let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
     match store.accept(data, NOW) {
-        Err(_) => assert!(store.current(NOW).is_err(), "a refused envelope left a trusted catalog"),
+        Err(_) => assert!(store.current().is_err(), "a refused envelope left a trusted catalog"),
         Ok(catalog) => {
             let e = Envelope::parse(data).expect("an accepted envelope parses");
             assert!(

@@ -195,7 +195,6 @@ impl State {
             signature_valid: true,
             registry_matches: p.registry_id == self.config.registry_id,
             issued_at: p.issued_at.unix(),
-            expires_at: p.expires_at.unix(),
             snapshot: facts.clone(),
         };
         if let Some(prior) = prior

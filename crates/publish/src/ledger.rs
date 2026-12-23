@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Change, CanRecord, Payload, SdkRecord, Status as RecordStatus, Time, CATALOG_LIFETIME};
+use rack_schema::{Change, CanRecord, Payload, SdkRecord, Status as RecordStatus, Time};
 use rack_trust::{CanFact, Report, SdkFact, Status, locked_state, can_fact_of, sdk_fact_of};
 
 use crate::policy::{policy_error, RULE_CAPACITY, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_NAME, RULE_OWNER, RULE_REVIEW, RULE_SDK, RULE_STATUS};
@@ -370,7 +370,6 @@ impl Ledger {
             registry_id: registry_id.to_string(),
             sequence,
             issued_at: issued,
-            expires_at: issued.add(CATALOG_LIFETIME),
             sdks,
             cans: releases,
             owners,

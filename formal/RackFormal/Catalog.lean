@@ -54,7 +54,6 @@ structure Candidate where
   signatureValid : Bool
   registryMatches : Bool
   issuedAt : Nat
-  expiresAt : Nat
   snapshot : Snapshot
   deriving DecidableEq, Repr
 
@@ -64,8 +63,6 @@ inductive Reason where
   | badSignature
   | wrongRegistry
   | issuedInFuture
-  | badLifetime
-  | expired
   | rollback
   | equivocation
   | brokenChain
@@ -87,8 +84,12 @@ inductive Verdict where
 /-- How far in the future a catalog's issue time may be: five minutes. -/
 def futureSkew : Nat := 300
 
-/-- A catalog's lifetime: exactly fourteen days. -/
-def lifetime : Nat := 14 * 24 * 60 * 60
+/-- How long after its issue a catalog is old: ninety days. -/
+def oldAfter : Nat := 90 * 24 * 60 * 60
+
+/-- Whether a catalog issued at `issuedAt` is old at `now`, which its user is told. It decides
+nothing: `decide` and `usable` do not read it. -/
+def old (issuedAt now : Nat) : Bool := now > issuedAt + oldAfter
 
 /-- The first reason in a list, if any. -/
 def firstReason : List (Option Reason) → Option Reason
@@ -127,8 +128,6 @@ def decide (prior : Option Snapshot) (c : Candidate) (now : Nat) : Verdict :=
   else if !c.signatureValid then .reject .badSignature
   else if !c.registryMatches then .reject .wrongRegistry
   else if c.issuedAt > now + futureSkew then .reject .issuedInFuture
-  else if c.expiresAt ≠ c.issuedAt + lifetime then .reject .badLifetime
-  else if now ≥ c.expiresAt then .reject .expired
   else match prior with
     | none => .accept
     | some t =>

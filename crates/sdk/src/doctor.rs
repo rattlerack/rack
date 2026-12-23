@@ -10,6 +10,8 @@ use crate::store::Manager;
 
 /// A check passed.
 pub const PASS: &str = "pass";
+/// A check found something the user should know, which is no failure.
+pub const WARNING: &str = "warning";
 /// A check failed.
 pub const FAIL: &str = "fail";
 /// A check that does not apply yet, which is no failure.
@@ -132,19 +134,22 @@ impl Manager {
         // The trust state, under the trust root this build embeds, which the user compares with
         // the key fingerprint published with the release (S02).
         let root = format!("registry {} at {}, key {}", self.root.registry_id, self.root.origin, self.root.key_id());
-        match self.trust_store().current(self.now()) {
+        match self.trust_store().current() {
             Err(e) if e.code == Code::CacheMiss => add(&mut r, "trust-state", NOT_APPLICABLE, format!("{root}; no catalog has been fetched yet")),
             Err(e) => add(&mut r, "trust-state", FAIL, format!("{root}; {e}")),
-            Ok(cat) => add(
-                &mut r,
-                "trust-state",
-                PASS,
-                format!(
-                    "{root}; catalog {}, valid until {}; rack learns of later revocations only when it fetches a newer catalog",
-                    cat.parsed.sequence,
-                    rack_schema::format_time(cat.parsed.expires_at)
+            Ok(cat) => match cat.age_warning(self.now()) {
+                Some(warning) => add(&mut r, "trust-state", WARNING, format!("{root}; {warning}")),
+                None => add(
+                    &mut r,
+                    "trust-state",
+                    PASS,
+                    format!(
+                        "{root}; catalog {}, issued {}; rack learns of later revocations only when it fetches a newer catalog",
+                        cat.parsed.sequence,
+                        rack_schema::format_time(cat.parsed.issued_at)
+                    ),
                 ),
-            ),
+            },
         }
         // The selected SDK, and its tools.
         match self.default_sdk() {

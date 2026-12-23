@@ -50,9 +50,14 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Fixture {
+        Fixture::issued(Time::now().add(-60))
+    }
+
+    /// The fixture with a catalog issued at this time.
+    fn issued(issued: Time) -> Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
-        let issued = Time::now().add(-60);
+        let progress = Arc::new(Mutex::new(Vec::new()));
         let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], cans: vec![] };
         for id in ["0.1.0", "0.9.0"] {
             let syn = SyntheticSdk::new(id);
@@ -76,11 +81,12 @@ impl Fixture {
             host: fake_host(&home.path().join("host")),
             now: None,
             lock_wait: Duration::from_secs(2),
-            progress: None,
+            progress: Some(progress.clone()),
+            told_old: Default::default(),
         };
         let cancel = Cancel::new();
         manager.install(&cancel, "0.1.0").unwrap();
-        Fixture { _origin: origin, home, manager, cancel, progress: Arc::new(Mutex::new(Vec::new())) }
+        Fixture { _origin: origin, home, manager, cancel, progress }
     }
 
     fn env(&self) -> Env<'_> {
@@ -391,6 +397,65 @@ fn test_a_new_library_is_a_can_at_its_root() {
         std::fs::remove_file(dir.join(path)).unwrap();
         want_code(path, can_list(&dir), Code::Policy, mention);
         std::fs::write(dir.join(path), data).unwrap();
+    }
+}
+
+// A catalog's age stops nothing (S03): on one a year old, every command that reads it goes as far as
+// it does on a new one, online and offline, and says once how old it is. The builds stop at this
+// test's missing sandbox, past every check of the catalog; tests/e2e runs them whole.
+#[test]
+fn test_an_old_catalog_warns_and_stops_nothing() {
+    const DAY: i64 = 24 * 60 * 60;
+    for (days, warns) in [(89, false), (365, true)] {
+        let f = Fixture::issued(Time::now().add(-days * DAY - 60));
+        let e = f.env();
+        let (lib, bin) = (f.project("demo_lib", "lib"), f.project("app", "bin"));
+        lock_by_hand(&f, &lib);
+        lock_by_hand(&f, &bin);
+        let out = f.temp("submission");
+        let said = |what: &str| {
+            let said = String::from_utf8(std::mem::take(&mut *f.progress.lock().unwrap())).unwrap();
+            let lines: Vec<&str> = said.lines().filter(|l| l.contains(" days old")).collect();
+            assert_eq!(lines.len(), usize::from(warns), "{what} on a catalog {days} days old said {said:?}");
+            if warns {
+                assert!(lines[0].starts_with("rack: warning: catalog 1 is 365 days old") && lines[0].contains("revoked or yanked since"), "{what}: {lines:?}");
+            }
+        };
+        said("sdk install, and reading the catalog twice more");
+        for offline in [false, true] {
+            // Each of these is a rack run of its own.
+            let run = |what: &str, go: &dyn Fn() -> rack_failure::Result<()>| {
+                f.manager.told_old.store(false, std::sync::atomic::Ordering::Relaxed);
+                want_code(what, go(), Code::UnsupportedHost, "no sandbox");
+                said(what);
+            };
+            run("build", &|| build(&e, &lib, offline).map(drop));
+            run("test", &|| test(&e, &lib, offline).map(drop));
+            run("verify", &|| verify(&e, &lib, offline).map(drop));
+            run("run", &|| {
+                let sink: Arc<Mutex<Vec<u8>>> = Default::default();
+                crate::run(&e, &bin, offline, &[], sink.clone(), sink).map(drop)
+            });
+            if !offline {
+                run("lock", &|| lock(&e, &bin, &LockOptions::default()).map(drop));
+                run("can prepare", &|| can_prepare(&e, &lib, &out).map(drop));
+            }
+        }
+        let fresh = || f.manager.told_old.store(false, std::sync::atomic::Ordering::Relaxed);
+        fresh();
+        fetch(&e, &bin).unwrap();
+        said("fetch");
+        fresh();
+        use_sdk(&e, &bin, "0.1.0").unwrap();
+        said("sdk use");
+        fresh();
+        add(&e, &bin, "left@1.0.0").unwrap();
+        said("add");
+        for offline in [false, true] {
+            fresh();
+            f.manager.list(&f.cancel, offline).unwrap();
+            said("sdk list");
+        }
     }
 }
 

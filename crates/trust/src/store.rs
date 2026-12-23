@@ -137,7 +137,7 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
     let empty = Snapshot { sequence: 0, payload_hash: String::new(), previous_hash: None, sdks: vec![], cans: vec![] };
     if !key_matches || !signature_valid {
         // The model refuses on these facts alone, whatever the payload says.
-        let c = Candidate { key_matches, signature_valid, registry_matches: false, issued_at: 0, expires_at: 0, snapshot: empty };
+        let c = Candidate { key_matches, signature_valid, registry_matches: false, issued_at: 0, snapshot: empty };
         return Ok((c, None));
     }
     let p = Payload::parse(&env.payload).map_err(|e| Error::wrap(Code::Integrity, e, "the signed catalog payload is malformed"))?;
@@ -147,23 +147,35 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
         signature_valid,
         registry_matches: p.registry_id == root.registry_id,
         issued_at: p.issued_at.unix(),
-        expires_at: p.expires_at.unix(),
         snapshot,
     };
     Ok((c, Some(Catalog { envelope: envelope.to_vec(), payload: env.payload, parsed: p })))
 }
 
-/// The failure code of a refusal (section 8.1): authenticity failures are SIGNATURE, expiry
-/// EXPIRED_CATALOG, and the rest INTEGRITY. All exit with status 4.
+/// The failure code of a refusal (section 8.1): authenticity failures are SIGNATURE, and the rest
+/// INTEGRITY. Both exit with status 4.
 pub fn code_of(r: Reason) -> Code {
     match r {
         Reason::WrongKey | Reason::BadSignature | Reason::WrongRegistry => Code::Signature,
-        Reason::Expired => Code::ExpiredCatalog,
         _ => Code::Integrity,
     }
 }
 
 impl Catalog {
+    /// What a user is told of a catalog that is old at `now` ([`old`]): its age, and what rack
+    /// cannot know by it. Nothing is refused for it. `None` when it is not old.
+    pub fn age_warning(&self, now: Time) -> Option<String> {
+        let issued = self.parsed.issued_at;
+        old(issued.unix(), now.unix()).then(|| {
+            format!(
+                "catalog {} is {} days old (issued {}), and rack has seen no newer one: it cannot refuse what was revoked or yanked since",
+                self.parsed.sequence,
+                (now.unix() - issued.unix()) / (24 * 60 * 60),
+                schema::format_time(issued)
+            )
+        })
+    }
+
     /// Applies the use policy ([`usable`]) to an SDK of the catalog. It returns a warning when
     /// a yanked SDK is used from a lock made while it was active, and a failure when the SDK
     /// may not be used: REVOKED, YANKED, or SDK_MISSING when the catalog does not list it.
@@ -322,26 +334,19 @@ impl Store {
         rack_project::write_file_atomic(&self.state_path(), &data, 0o600)
     }
 
-    /// The trusted catalog for an explicitly offline operation: it must exist and not have
-    /// expired at `now` (S03). Offline, rack cannot learn of revocations newer than this
-    /// catalog.
-    pub fn current(&self, now: Time) -> Result<Catalog> {
+    /// The trusted catalog for an explicitly offline operation, which must exist (S03), whatever
+    /// its age. Offline, rack cannot learn of revocations newer than this catalog.
+    pub fn current(&self) -> Result<Catalog> {
         let _lock = self.lock()?;
         let Some((cat, _)) = self.trusted()? else {
             return Err(Error::new(Code::CacheMiss, "no trusted catalog is cached: run online once to fetch one"));
         };
-        if now >= cat.parsed.expires_at {
-            return Err(Error::new(
-                Code::ExpiredCatalog,
-                format!("the cached catalog expired at {}: go online to refresh it", schema::format_time(cat.parsed.expires_at)),
-            ));
-        }
         Ok(cat)
     }
 
     /// The cached signed snapshot of sequence `seq` that a lock names by its payload's digest
     /// (sections 7.5 and S03): its envelope must be signed with the root's key for its
-    /// registry, and its payload must have that digest. Its freshness does not matter; the
+    /// registry, and its payload must have that digest. Its age does not matter; the
     /// latest catalog's states apply to what it lists. It fails with CACHE_MISS when the
     /// snapshot is not cached.
     pub fn snapshot(&self, seq: i64, payload_sha256: &str) -> Result<Catalog> {

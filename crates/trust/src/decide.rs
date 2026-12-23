@@ -57,7 +57,6 @@ pub struct Candidate {
     pub signature_valid: bool,
     pub registry_matches: bool,
     pub issued_at: i64,
-    pub expires_at: i64,
     pub snapshot: Snapshot,
 }
 
@@ -68,8 +67,6 @@ pub enum Reason {
     BadSignature,
     WrongRegistry,
     IssuedInFuture,
-    BadLifetime,
-    Expired,
     Rollback,
     Equivocation,
     BrokenChain,
@@ -84,13 +81,11 @@ pub enum Reason {
 
 impl Reason {
     /// Every reason, in the model's order.
-    pub const ALL: [Reason; 16] = [
+    pub const ALL: [Reason; 14] = [
         Reason::WrongKey,
         Reason::BadSignature,
         Reason::WrongRegistry,
         Reason::IssuedInFuture,
-        Reason::BadLifetime,
-        Reason::Expired,
         Reason::Rollback,
         Reason::Equivocation,
         Reason::BrokenChain,
@@ -111,8 +106,6 @@ impl fmt::Display for Reason {
             Reason::BadSignature => "the catalog's signature does not verify",
             Reason::WrongRegistry => "the catalog is for another registry",
             Reason::IssuedInFuture => "the catalog was issued more than five minutes in the future",
-            Reason::BadLifetime => "the catalog does not expire exactly fourteen days after it was issued",
-            Reason::Expired => "the latest catalog has expired",
             Reason::Rollback => "the catalog's sequence is lower than the trusted one (a rollback)",
             Reason::Equivocation => "the catalog has the trusted sequence with another payload (equivocation)",
             Reason::BrokenChain => "the catalog does not chain to the trusted payload",
@@ -137,8 +130,14 @@ pub enum Verdict {
 /// How far in the future a catalog's issue time may be: five minutes, in seconds.
 pub const FUTURE_SKEW: i64 = 300;
 
-/// A catalog's lifetime: exactly fourteen days, in seconds.
-pub const LIFETIME: i64 = 14 * 24 * 60 * 60;
+/// How long after its issue a catalog is old: ninety days, in seconds.
+pub const OLD_AFTER: i64 = 90 * 24 * 60 * 60;
+
+/// The model's `old`: whether a catalog issued at `issued_at` is old at `now`, which its user is
+/// told. It decides nothing.
+pub fn old(issued_at: i64, now: i64) -> bool {
+    now > issued_at + OLD_AFTER
+}
 
 /// The model's `firstReason`.
 fn first_reason(reasons: impl IntoIterator<Item = Option<Reason>>) -> Option<Reason> {
@@ -191,12 +190,6 @@ pub fn decide(prior: Option<&Snapshot>, c: &Candidate, now: i64) -> Verdict {
     }
     if c.issued_at > now + FUTURE_SKEW {
         return Verdict::Reject(Reason::IssuedInFuture);
-    }
-    if c.expires_at != c.issued_at + LIFETIME {
-        return Verdict::Reject(Reason::BadLifetime);
-    }
-    if now >= c.expires_at {
-        return Verdict::Reject(Reason::Expired);
     }
     let Some(t) = prior else {
         return Verdict::Accept;

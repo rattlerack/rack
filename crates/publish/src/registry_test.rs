@@ -528,8 +528,8 @@ fn test_sign_refuses() {
     let err = sign(&good, &f.key, Some(&first), issued.add(-(rack_trust::FUTURE_SKEW + 1))).unwrap_err();
     assert_eq!(code_of(&err), Code::InvalidArgument, "{err}");
     sign(&good, &f.key, Some(&first), issued.add(-rack_trust::FUTURE_SKEW)).expect("a payload issued within the allowed skew");
-    let err = sign(&good, &f.key, Some(&first), issued.add(rack_schema::CATALOG_LIFETIME)).unwrap_err();
-    assert_eq!(code_of(&err), Code::ExpiredCatalog, "{err}");
+    // A payload made long ago is signed all the same: it says when it was issued.
+    sign(&good, &f.key, Some(&first), issued.add(365 * 24 * 60 * 60)).expect("a payload made a year ago");
 
     let dir = f.temp("keys");
     std::fs::create_dir_all(&dir).unwrap();

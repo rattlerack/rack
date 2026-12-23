@@ -172,6 +172,14 @@ fn doctor_sdk_and_trust_state() {
     assert!(sdk.status == NOT_APPLICABLE && sdk.message.contains("no default"), "sdk with no default: {sdk:?}");
     let trust = check_of(&r, "trust-state");
     assert!(trust.status == PASS && names_root(&trust.message, &f.m.root), "trust-state: {trust:?}");
+    // An old catalog is a warning, with its age, and no failure.
+    let year = 365 * 24 * 60 * 60;
+    f.m.now = Some(Box::new(move || rack_schema::Time::now().add(year)));
+    let r = f.m.doctor(&c);
+    let trust = check_of(&r, "trust-state");
+    assert!(trust.status == WARNING && names_root(&trust.message, &f.m.root) && trust.message.contains("catalog 1 is 365 days old"), "an old catalog: {trust:?}");
+    assert!(r.failed().iter().all(|c| c.name != "trust-state"), "an old catalog failed doctor: {:?}", r.failed());
+    f.m.now = None;
     f.m.host = fake_host(&f.home.path().join("host-b"), "avx avx2");
     f.m.set_default(&c, "0.1.0").unwrap();
     f.m.host = doctor_host(&doctor_root, &ALL_PROGRAMS, "no sandbox here");

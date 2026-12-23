@@ -9,7 +9,7 @@ mod smoke;
 mod store;
 
 pub use decide::{DefaultVerdict, InstallVerdict, InstalledSdk, RemoveVerdict, Store, decide_default, decide_install, decide_remove, install, remove, set_default};
-pub use doctor::{Check, FAIL, HostInfo, NOT_APPLICABLE, PASS, Report};
+pub use doctor::{Check, FAIL, HostInfo, NOT_APPLICABLE, PASS, Report, WARNING};
 pub use host::{Dirs, FreeBytes, HOST_FREE_GIB, HOST_MEMORY_GIB, HOST_OS, HOST_OS_VERSION, Host, LookPath, MIN_FREE_BYTES, MIN_MEMORY_BYTES, free_bytes};
 pub use inventory::{Inventory, check_extracted, parse_inventory, verify_tree};
 pub use smoke::smoke;

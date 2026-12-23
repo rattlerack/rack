@@ -325,7 +325,7 @@ fn can_list_command(ctx: &Context, inv: &Invocation) -> i32 {
         ("name", J::str(&list.name)),
         ("version", J::str(&list.version)),
         ("files", J::Arr(list.tree.files.iter().map(|f| J::obj([("path", J::str(&f.path)), ("sizeBytes", J::Int(f.data.len() as i64))])).collect())),
-        ("leftOut", J::Arr(list.left_out.iter().map(|p| J::str(p)).collect())),
+        ("leftOut", J::strs(&list.left_out)),
         ("noticeOutside", list.notice_outside.as_ref().map_or(J::Null, |p| J::str(p.to_string_lossy()))),
         ("repository", J::Bool(repository)),
         ("commit", commit),

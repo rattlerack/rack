@@ -42,7 +42,6 @@ fn candidate(s: &State, p: &Payload, payload: &[u8]) -> Result<Candidate> {
         signature_valid: true,
         registry_matches: p.registry_id == s.config.registry_id,
         issued_at: p.issued_at.unix(),
-        expires_at: p.expires_at.unix(),
         snapshot: f,
     })
 }
@@ -136,7 +135,7 @@ pub fn read_signing_key(path: &Path) -> Result<SigningKey> {
 /// its schema, and, after the first, that it follows the previous signed snapshot as a client
 /// that trusts that one would accept (same registry and key, the next sequence, chained to its
 /// payload, nothing dropped or changed). The first snapshot has no previous one. It refuses a
-/// payload that has expired by `now`. It returns the envelope's bytes.
+/// payload issued further after `now` than clients accept. It returns the envelope's bytes.
 pub fn sign(payload: &[u8], key: &SigningKey, previous: Option<&[u8]>, now: Time) -> Result<Vec<u8>> {
     let p = Payload::parse(payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the payload is invalid"))?;
     let public = key.verifying_key().to_bytes();
@@ -167,12 +166,9 @@ pub fn sign(payload: &[u8], key: &SigningKey, previous: Option<&[u8]>, now: Time
         _ => {}
     }
     let facts = snapshot_of(&p, payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the payload's facts"))?;
-    let c = Candidate { key_matches: true, signature_valid: true, registry_matches: true, issued_at: p.issued_at.unix(), expires_at: p.expires_at.unix(), snapshot: facts };
+    let c = Candidate { key_matches: true, signature_valid: true, registry_matches: true, issued_at: p.issued_at.unix(), snapshot: facts };
     if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, c.issued_at) {
         return Err(Error::new(Code::Integrity, format!("a client that trusts the previous snapshot would refuse this one: {reason}")));
-    }
-    if now >= p.expires_at {
-        return Err(Error::new(Code::ExpiredCatalog, format!("the payload expired at {}: make a new snapshot", format_time(p.expires_at))));
     }
     // Clients refuse a catalog issued more than FUTURE_SKEW ahead of their clock.
     if p.issued_at > now.add(FUTURE_SKEW) {

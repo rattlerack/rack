@@ -48,14 +48,14 @@ Flags:
   --json      print one JSON result on stdout: {"ok":true,"result":...} or
               {"ok":false,"error":{"code","message","details"}}
   --offline   use no network (doctor, sdk list, search, info, deps, build,
-              test, verify and run only); needs a cached, unexpired catalog
-              and the inputs
+              test, verify and run only); needs a cached catalog and the
+              inputs
   --version   print the rack version and exit
   --help      print this help and exit
 
 Exit status: 0 success, 2 invalid invocation, 3 missing SDK, host or cache
-prerequisite, 4 network, authenticity, expiry or revocation, 5 resolution, 6
-build, test or proof, 7 I/O or concurrent operation, 8 policy, 9 internal.
+prerequisite, 4 network, authenticity or revocation, 5 resolution, 6 build,
+test or proof, 7 I/O or concurrent operation, 8 policy, 9 internal.
 
 Rattle is experimental research software; a proof rack reports is checked by
 that research toolchain, not a production-safety guarantee.
@@ -209,7 +209,7 @@ pub const SEARCH_USAGE: &str = r#"Usage: rack [--json] [--offline] search [QUERY
 Lists the cans of the verified catalog whose name or description contains
 QUERY, ignoring case (every can without one), each by its newest active
 release, sorted by name, at most 100. Online it refreshes the signed catalog
-first; --offline uses the cached one, which must not have expired.
+first; --offline uses the cached one.
 "#;
 
 pub const INFO_USAGE: &str = r#"Usage: rack [--json] [--offline] info NAME [--version VERSION]

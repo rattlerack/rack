@@ -16,7 +16,6 @@ pub enum Code {
     Network,
     Signature,
     Integrity,
-    ExpiredCatalog,
     Revoked,
     Yanked,
     StaleLock,
@@ -32,7 +31,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, in section 8.1's order.
-    pub const ALL: [Code; 20] = [
+    pub const ALL: [Code; 19] = [
         Code::InvalidArgument,
         Code::InvalidManifest,
         Code::UnsupportedHost,
@@ -41,7 +40,6 @@ impl Code {
         Code::Network,
         Code::Signature,
         Code::Integrity,
-        Code::ExpiredCatalog,
         Code::Revoked,
         Code::Yanked,
         Code::StaleLock,
@@ -66,7 +64,6 @@ impl Code {
             Code::Network => "NETWORK",
             Code::Signature => "SIGNATURE",
             Code::Integrity => "INTEGRITY",
-            Code::ExpiredCatalog => "EXPIRED_CATALOG",
             Code::Revoked => "REVOKED",
             Code::Yanked => "YANKED",
             Code::StaleLock => "STALE_LOCK",
@@ -82,14 +79,14 @@ impl Code {
     }
 
     /// The exit status of a failure with this code: 2 invalid invocation or manifest, 3 missing
-    /// prerequisite, 4 network, authenticity, expiry or revocation, 5 resolution or stale lock, 6
+    /// prerequisite, 4 network, authenticity or revocation, 5 resolution or stale lock, 6
     /// build, test or proof, 7 I/O, state integrity or concurrent operation, 8 publication
     /// policy, 9 internal. A yanked release fails resolution: yanking stops new locks.
     pub fn exit_status(self) -> i32 {
         match self {
             Code::InvalidArgument | Code::InvalidManifest => 2,
             Code::UnsupportedHost | Code::SdkMissing | Code::CacheMiss => 3,
-            Code::Network | Code::Signature | Code::Integrity | Code::ExpiredCatalog | Code::Revoked => 4,
+            Code::Network | Code::Signature | Code::Integrity | Code::Revoked => 4,
             Code::Yanked | Code::StaleLock | Code::Resolution => 5,
             Code::BuildFailed | Code::ProofFailed | Code::TestFailed => 6,
             Code::Io | Code::Locked => 7,
@@ -237,7 +234,6 @@ mod tests {
             (Code::Network, 4, "NETWORK"),
             (Code::Signature, 4, "SIGNATURE"),
             (Code::Integrity, 4, "INTEGRITY"),
-            (Code::ExpiredCatalog, 4, "EXPIRED_CATALOG"),
             (Code::Revoked, 4, "REVOKED"),
             (Code::Yanked, 5, "YANKED"),
             (Code::StaleLock, 5, "STALE_LOCK"),

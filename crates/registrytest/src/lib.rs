@@ -66,7 +66,6 @@ impl Catalog {
             registry_id: REGISTRY_ID.into(),
             sequence: self.sequence,
             issued_at: self.issued,
-            expires_at: self.issued.add(rack_schema::CATALOG_LIFETIME),
             sdks: self.sdks.clone(),
             cans: self.cans.clone(),
             owners,

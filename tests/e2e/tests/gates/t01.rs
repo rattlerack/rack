@@ -64,6 +64,7 @@ pub fn t01_sdk_at_two_places() -> Outcome {
             archive_policy: archive_policy(&[REGISTRY_HOST]),
             now: None,
             lock_wait: rack_sdk::DEFAULT_LOCK_WAIT,
+            told_old: Default::default(),
             progress: None,
         };
         let sdk = manager.use_sdk(&manifest.id).unwrap_or_else(|e| panic!("use: {e}"));

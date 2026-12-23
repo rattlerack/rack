@@ -64,6 +64,7 @@ impl Fixture {
             host: fake_host(&host_root, "avx avx2"),
             now: None,
             lock_wait: Duration::from_secs(5),
+            told_old: Default::default(),
             progress: None,
         };
         Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, sdks: vec![], cans: vec![] }, m, home }

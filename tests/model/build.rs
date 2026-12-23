@@ -11,6 +11,7 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Catalog.decide",
         "Rack.Catalog.step",
         "Rack.Catalog.usable",
+        "Rack.Catalog.old",
         "Rack.Ledger.apply",
         "Rack.SdkStore.install",
         "Rack.SdkStore.remove",
