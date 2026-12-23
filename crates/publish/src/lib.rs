@@ -20,7 +20,7 @@ mod tree;
 pub use archive::{archive_name, archive_root, file_hashes, pack};
 pub use build::{CheckRequest, CheckResult, Checker, build};
 pub use flate::Deflater;
-pub use index::{CANS_DIR, Change as IndexChange, Index, Indexed, Listing, Next, Permission, Progress, Proposed, Refusal as IndexRefusal, Release as IndexRelease, Run, Step, check_change, follow, next, permit, plan};
+pub use index::{CANS_DIR, Index, Indexed, Listing, Refusal as IndexRefusal, Release as IndexRelease, Step, follow, plan};
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};
 pub use policy::*;
 pub use prepare::{Prepared, Source, VERSION_FILE, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, require_committed, source_of};

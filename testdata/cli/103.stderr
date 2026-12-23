@@ -1,2 +1,2 @@
-error: registry change needs --build
-hint: usage: rack registry change --repo DIR --before INDEX --index INDEX --agreed IDS --maintainers IDS --entry RUN --build RUN
+error: unknown command "registry change"
+hint: registry has init, plan, validate, build, publish, update, add-sdk, snapshot, sign, yank-sdk, unyank-sdk, revoke-sdk

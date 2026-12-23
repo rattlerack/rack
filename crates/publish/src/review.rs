@@ -62,7 +62,7 @@ pub struct Candidate {
     pub sdk: SdkManifest,
     /// The release record, with no proof report: its state active, its one SDK the target, and
     /// publishedAt the published record's for an attestation or the review's time otherwise.
-    /// Whether a second person reviewed it is not known before its pull request is merged, and
+    /// Whether a second person reviewed it is not known before its review is recorded, and
     /// the record says until then that nobody did.
     pub record: CanRecord,
 }
@@ -91,8 +91,7 @@ impl Candidate {
             name: self.record.name.clone(),
             version: self.record.version.clone(),
             submitter: self.record.owner.clone(),
-            pull_request: String::new(),
-            maintainer: String::new(),
+            index_commit: String::new(),
             reviewer: Some(String::new()),
         }
     }

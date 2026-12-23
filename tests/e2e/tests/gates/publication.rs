@@ -12,7 +12,6 @@ use rack_schema::{ProofReportStep, Review, SdkRecord, Status};
 /// The login of the fixture cans' owner, and its id.
 const OWNER: &str = "test-author";
 const OWNER_ID: &str = "11";
-const MAINTAINER_ID: &str = "12";
 
 /// Commits a project in a repository of its own, which its owner has on GitHub, but for what rack
 /// keeps there.
@@ -38,7 +37,7 @@ pub struct Registry {
     index: PathBuf,
     rack: PathBuf,
     root: PathBuf,
-    pulls: u32,
+    listed: u32,
 }
 
 impl Registry {
@@ -48,7 +47,7 @@ impl Registry {
         let repo = root.join("registry");
         let index = root.join("index");
         fs::create_dir_all(index.join(CANS_DIR)).unwrap();
-        let r = Registry { repo, index, rack: rack.into(), root, pulls: 0 };
+        let r = Registry { repo, index, rack: rack.into(), root, listed: 0 };
         let public = rack_schema::base64::encode(&key().verifying_key().to_bytes());
         r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--public-key", &public, "--review", "required"]);
         let record = r.root.join("sdk.json");
@@ -63,17 +62,13 @@ impl Registry {
     }
 
     /// Lists a new can in the index, by the version's table that rack can prepare wrote for the
-    /// project `clone`, as a pull request of its owner would; and checks and validates it.
+    /// project `clone`, as a pull request of its owner would; and validates it.
     pub fn list(&mut self, place: &Place, clone: &Path, version: &str, table: &str) -> Listed {
-        self.pulls += 1;
+        self.listed += 1;
         let name = clone.file_name().unwrap().to_str().unwrap();
-        let before = self.root.join(format!("index-{}", self.pulls));
-        copy_into(&[self.index.join(CANS_DIR)], &before);
         fs::write(self.index.join(CANS_DIR).join(format!("{name}.toml")), format!("schema = 1\nowner = \"{OWNER}\"\nowner-id = {OWNER_ID}\n\n{table}")).unwrap();
         let listed = Listed { name: name.into(), version: version.into(), clone: clone.into() };
         let index = self.index.to_str().unwrap();
-        let allowed = self.run(place, "change", &["--before", before.to_str().unwrap(), "--index", index, "--agreed", OWNER_ID, "--maintainers", MAINTAINER_ID, "--entry", "none", "--build", "none"]);
-        assert_eq!(allowed["versions"], serde_json::json!([version]), "change: {allowed}");
         self.run(place, "validate", &["--index", index, "--name", name, "--version", version, "--source", clone.to_str().unwrap()]);
         listed
     }
@@ -114,11 +109,10 @@ impl Registry {
             name: v.name.clone(),
             version: v.version.clone(),
             submitter: OWNER.into(),
-            pull_request: format!("https://github.com/rattlerack-test/cans/pull/{}", self.pulls),
-            maintainer: "test-maintainer".into(),
+            index_commit: format!("{:040x}", self.listed),
             reviewer: Some("test-reviewer".into()),
         };
-        let file = self.root.join(format!("review-{}.json", self.pulls));
+        let file = self.root.join(format!("review-{}.json", self.listed));
         fs::write(&file, rack_schema::canonical(&review.value()).unwrap()).unwrap();
         assert_eq!(self.to_publish(place), [format!("publish {}@{}", v.name, v.version)]);
         self.run(place, "publish", &["--index", self.index.to_str().unwrap(), "--source", v.clone.to_str().unwrap(), "--build", out.to_str().unwrap(), "--review", file.to_str().unwrap()]);

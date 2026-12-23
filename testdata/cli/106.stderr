@@ -1,2 +1,2 @@
 error: unknown command "registry yank"
-hint: registry has init, plan, change, validate, build, publish, update, add-sdk, snapshot, sign, yank-sdk, unyank-sdk, revoke-sdk
+hint: registry has init, plan, validate, build, publish, update, add-sdk, snapshot, sign, yank-sdk, unyank-sdk, revoke-sdk

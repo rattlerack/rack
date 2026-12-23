@@ -109,14 +109,13 @@ impl Fixture {
         std::fs::read(out.join(archive_name(&rec.name, &rec.version, &rec.archive.sha256))).unwrap()
     }
 
-    /// The record of the review a pull request on the index gives.
+    /// The record of the version's review.
     pub fn review_of(&self, s: &Submitted) -> Review {
         Review {
             name: s.name.clone(),
             version: s.version.clone(),
             submitter: self.index().entries[&s.name].entry.owner.clone(),
-            pull_request: "https://github.com/rattlerack-test/cans/pull/1".into(),
-            maintainer: "maintainer".into(),
+            index_commit: "1111111111111111111111111111111111111111".into(),
             reviewer: self.reviewer.clone(),
         }
     }
@@ -306,7 +305,7 @@ fn test_an_unreviewed_can_is_published_where_review_is_optional() {
 }
 
 // Where review is required, as production's is, the same can is refused at publication, and
-// passes every check before it, since its pull request may yet be reviewed; and a ledger
+// passes every check before it, since it may yet be reviewed; and a ledger
 // that took one while its registry's review was optional does not open once it is required.
 #[test]
 fn test_an_unreviewed_can_is_refused_where_review_is_required() {
@@ -752,8 +751,7 @@ fn test_release_capacity() {
             name: r.name.clone(),
             version: r.version.clone(),
             submitter: "alice".into(),
-            pull_request: "https://github.com/o/r/pull/1".into(),
-            maintainer: "m".into(),
+            index_commit: "1111111111111111111111111111111111111111".into(),
             reviewer: Some("r".into()),
         };
         l.apply(&rack_schema::Change::Publish { release: r, review })

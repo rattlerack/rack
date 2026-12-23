@@ -1,13 +1,12 @@
-//! rack's decisions about the index of cans (`rack_publish::plan` and `permit`) against the Lean
-//! model they follow (`formal/RackFormal/Index.lean`), run through the Rust package lungo
+//! rack's decisions about the index of cans (`rack_publish::plan`) against the Lean
+//! model it follows (`formal/RackFormal/Index.lean`), run through the Rust package lungo
 //! generates from it: on 20,000 random pairs of an index and a registry, half of them near
-//! agreement, and on every combination of a pull request's facts.
+//! agreement.
 
 use std::collections::BTreeMap;
 
-use lungo::Nat;
 use rack_model::{catalog, index as formal};
-use rack_publish::{IndexChange, IndexRefusal, IndexRelease, Listing, Next, Owner, Permission, Progress, Run, Step, next, permit, plan};
+use rack_publish::{IndexRefusal, IndexRelease, Listing, Owner, Step, plan};
 use rack_schema::Status;
 
 mod go_rand;
@@ -136,55 +135,5 @@ fn index_plan_agrees_with_model() {
     }
     for kind in ["nothing", "owner", "state", "publish", "repeated", "ownerless", "dropped", "changed", "restored"] {
         assert!(seen.get(kind).copied().unwrap_or(0) > 20, "{kind} came up {:?} times: the cases do not exercise it", seen.get(kind));
-    }
-}
-
-#[test]
-fn index_permission_agrees_with_model() {
-    let people = [None, Some(1u64), Some(2)];
-    for before in people {
-        for after in people {
-            for bits in 0..32u32 {
-                let bit = |n: u32| bits & (1 << n) != 0;
-                let agreed: Vec<u64> = [(0, 1), (1, 2)].into_iter().filter(|(n, _)| bit(*n)).map(|(_, id)| id).collect();
-                let c = IndexChange { before, after, agreed, maintainer: bit(2), only_withdraws: bit(3), published: bit(4) };
-                let want = match permit(&c) {
-                    Permission::Allowed => formal::Permission::Allowed,
-                    Permission::Nothing => formal::Permission::Nothing,
-                    Permission::Removed => formal::Permission::Removed,
-                    Permission::Silent(owner) => formal::Permission::Silent { owner: Nat::from(owner) },
-                };
-                let model = formal::Change {
-                    before: before.map(Nat::from),
-                    after: after.map(Nat::from),
-                    agreed: c.agreed.iter().map(|id| Nat::from(*id)).collect(),
-                    maintainer: c.maintainer,
-                    only_withdraws: c.only_withdraws,
-                    published: c.published,
-                };
-                assert_eq!(formal::permit(model), want, "{c:?}");
-            }
-        }
-    }
-}
-
-#[test]
-fn index_next_agrees_with_model() {
-    let runs = [(Run::None, formal::Run::None), (Run::Going, formal::Run::Going), (Run::Passed, formal::Run::Passed), (Run::Failed, formal::Run::Failed)];
-    for (entry, model_entry) in &runs {
-        for (build, model_build) in &runs {
-            for bits in 0..4u32 {
-                let p = Progress { entry: *entry, approved: bits & 1 != 0, publishes: bits & 2 != 0, build: *build };
-                let want = match next(p) {
-                    Next::CheckEntry => formal::Next::CheckEntry,
-                    Next::Wait => formal::Next::Wait,
-                    Next::AwaitApproval => formal::Next::AwaitApproval,
-                    Next::Build => formal::Next::Build,
-                    Next::Ready => formal::Next::Ready,
-                    Next::Refused => formal::Next::Refused,
-                };
-                assert_eq!(formal::next(formal::Progress { entry: model_entry.clone(), approved: p.approved, publishes: p.publishes, build: model_build.clone() }), want, "{p:?}");
-            }
-        }
     }
 }

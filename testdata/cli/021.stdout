@@ -4,7 +4,6 @@ The registry maintainer's commands.
 
   registry init        start the catalog state of a new registry
   registry plan        show what the registry lacks of what the index says
-  registry change      check a pull request on the index, and say what is next for it
   registry validate    review a version against the publication policy and ledger
   registry build       review a version again, build it with every proof checked and
                        test it

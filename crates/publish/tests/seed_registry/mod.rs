@@ -163,8 +163,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             name: name.into(),
             version: "1.0.0".into(),
             submitter: owner.into(),
-            pull_request: format!("https://github.com/rattlerack-test/cans/pull/{step}"),
-            maintainer: "maintainer".into(),
+            index_commit: format!("{step:040x}"),
             reviewer: Some("reviewer".into()),
         };
 

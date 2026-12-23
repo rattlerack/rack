@@ -34,8 +34,6 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Terminal.interrupt",
         "Rack.Terminal.outcome",
         "Rack.Index.plan",
-        "Rack.Index.permit",
-        "Rack.Index.next",
         "Rack.Proofs.reuse",
         "Rack.Proofs.decideRecord",
         "Rack.Proofs.decideImport",

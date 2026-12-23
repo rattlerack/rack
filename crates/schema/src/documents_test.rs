@@ -332,30 +332,31 @@ fn parse_release_url_cases() {
     }
 }
 
-// A review names a reviewer who is neither the maintainer nor the submitter: the separate
-// recorded review of S06 is never the author's own.
+// A review names a reviewer who is not the submitter: the separate recorded review of S06 is never
+// the author's own. It names the commit of the index that lists the version, whole.
 #[test]
 fn review_needs_an_independent_reviewer() {
-    let review = |submitter: &str, maintainer: &str, reviewer: &str| {
-        format!(
-            r#"{{"maintainer":"{maintainer}","name":"hexbite","pullRequest":"https://github.com/o/r/pull/1","reviewer":"{reviewer}","schema":1,"submitter":"{submitter}","version":"1.0.0"}}"#
-        )
+    let review = |submitter: &str, commit: &str, reviewer: &str| {
+        format!(r#"{{"indexCommit":"{commit}","name":"hexbite","reviewer":"{reviewer}","schema":1,"submitter":"{submitter}","version":"1.0.0"}}"#)
     };
-    Review::parse(review("alice", "bob", "carol").as_bytes()).expect("a review by a third person");
-    Review::parse(review("alice", "alice", "carol").as_bytes()).expect("a maintainer publishing their own library, with an independent reviewer");
-    for (s, mt, r) in [("alice", "bob", "alice"), ("alice", "bob", "ALICE"), ("alice", "bob", "bob"), ("alice", "bob", "Bob")] {
-        assert!(Review::parse(review(s, mt, r).as_bytes()).is_err(), "submitter {s}, maintainer {mt}, reviewer {r}: accepted");
+    let commit = "6439b5810c2131cd0c5399f5dbbbc4973835e8ef";
+    Review::parse(review("alice", commit, "carol").as_bytes()).expect("a review by a second person");
+    for reviewer in ["alice", "ALICE"] {
+        assert!(Review::parse(review("alice", commit, reviewer).as_bytes()).is_err(), "reviewer {reviewer}: accepted");
+    }
+    for bad in ["", "main", &commit[..12], &commit.to_uppercase()] {
+        assert!(Review::parse(review("alice", bad, "carol").as_bytes()).is_err(), "index commit {bad:?}: accepted");
     }
 }
 
 // A review that nobody else gave says so with a null reviewer, never by leaving it out.
 #[test]
 fn review_without_a_reviewer_says_so() {
-    let review = |members: &str| format!(r#"{{"maintainer":"alice","name":"hexbite","pullRequest":"https://github.com/o/r/pull/1","schema":1,"submitter":"alice","version":"1.0.0"{members}}}"#);
+    let review = |members: &str| format!(r#"{{"indexCommit":"6439b5810c2131cd0c5399f5dbbbc4973835e8ef","name":"hexbite","schema":1,"submitter":"alice","version":"1.0.0"{members}}}"#);
     let r = Review::parse(review(r#","reviewer":null"#).as_bytes()).unwrap();
     assert_eq!(r.reviewer, None);
     assert_eq!(Review::parse(&canon(&r.value())).unwrap(), r);
-    for bad in ["", r#","reviewer":"""#, r#","reviewer":null,"approval":"yes""#] {
+    for bad in ["", r#","reviewer":"""#, r#","reviewer":null,"approval":"yes""#, r#","reviewer":null,"pullRequest":"https://github.com/o/r/pull/1""#] {
         assert!(Review::parse(review(bad).as_bytes()).is_err(), "accepted {bad}");
     }
 }

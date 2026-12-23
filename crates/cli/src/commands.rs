@@ -440,23 +440,6 @@ root says so.",
         ..PLAIN
     },
     Command {
-        name: "registry change",
-        flags: &[
-            REPO,
-            flag("before", "INDEX", true, "the index before the pull request"),
-            flag("index", "INDEX", true, "the index as the pull request makes it"),
-            flag("agreed", "IDS", true, "the GitHub ids of who opened it or approved it as it stands"),
-            flag("maintainers", "IDS", true, "the GitHub ids of the maintainers"),
-            flag("entry", "RUN", true, "how the check of this very entry stands: none, going, passed or failed"),
-            flag("build", "RUN", true, "how the build of this very entry stands, the same way"),
-        ],
-        what: "check a pull request on the index, and say what is next for it",
-        more: "IDS are separated by commas. What is next is check-entry, wait, await-approval, build,
-ready or refused.",
-        result: "{name, versions, approved, next}",
-        ..PLAIN
-    },
-    Command {
         name: "registry validate",
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE],
         what: "review a version against the publication policy and ledger",

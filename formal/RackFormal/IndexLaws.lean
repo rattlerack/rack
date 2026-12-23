@@ -3,12 +3,10 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What following the index of cans guarantees, proved, and registered with lungo
-as claims about `plan`, `permit` and `next`: doing the plan makes the registry agree
-with the index, a registry that agrees has nothing done to it, a published
-version keeps its source and stays revoked once it is, only what is new is
-published and only as its owner's, and nobody changes another's entry except a
-maintainer who withdraws a version; and a can is built only once its entry
-passed and a maintainer approved it, and may be merged only once it was built.
+as claims about `plan`: doing the plan makes the registry agree with the index,
+a registry that agrees has nothing done to it, a published version keeps its
+source and stays revoked once it is, and only what is new is published and only
+as its owner's.
 -/
 import Lungo
 import RackFormal.Catalog
@@ -449,114 +447,5 @@ theorem plan_publishes_only_what_is_new : PublishesOnlyWhatIsNew plan := by
     injection e with e1 e2
     subst e1; subst e2
     exact ⟨hxm, ha, hn, ho'⟩
-
-/-! ## The laws of who may change an entry -/
-
-/-- The type of the permission. -/
-abbrev Permitter := Change → Permission
-
-/-- A can's entry changes only when its owner opened the pull request or
-approved it as it stands, except that a maintainer may withdraw a version. -/
-@[lungo_spec "lungo.state"]
-def OwnerAgrees (d : Permitter) : Prop :=
-  ∀ c o, d c = .allowed → c.before = some o →
-    o ∈ c.agreed ∨ (c.after = some o ∧ c.maintainer = true ∧ c.onlyWithdraws = true)
-
-/-- Nobody is made an owner without agreeing to it. -/
-@[lungo_spec "lungo.state"]
-def NewOwnerAgrees (d : Permitter) : Prop :=
-  ∀ c n, d c = .allowed → c.after = some n → c.before ≠ some n → n ∈ c.agreed
-
-/-- A published can keeps its entry. -/
-@[lungo_spec "lungo.state"]
-def PublishedKeepsItsEntry (d : Permitter) : Prop :=
-  ∀ c, d c = .allowed → c.before.isSome = true → c.published = true → c.after.isSome = true
-
-@[lungo_claim "lungo.law" subject permit spec OwnerAgrees]
-theorem permit_owner_agrees : OwnerAgrees permit := by
-  intro c o h hb
-  unfold permit at h
-  rw [hb] at h
-  cases ha : c.after with
-  | none =>
-    simp only [ha] at h
-    repeat' split at h
-    all_goals first | (left; assumption) | cases h
-  | some n =>
-    simp only [ha] at h
-    split at h
-    next hc => right; exact ⟨by rw [hc.1], hc.2⟩
-    split at h
-    · cases h
-    next ho => left; simpa using ho
-
-@[lungo_claim "lungo.law" subject permit spec NewOwnerAgrees]
-theorem permit_new_owner_agrees : NewOwnerAgrees permit := by
-  intro c n h ha hb
-  unfold permit at h
-  rw [ha] at h
-  cases hx : c.before with
-  | none =>
-    simp only [hx] at h
-    split at h
-    · assumption
-    · cases h
-  | some o =>
-    simp only [hx] at h
-    split at h
-    next hc => exact absurd (by rw [hx, hc.1]) hb
-    split at h
-    · cases h
-    split at h
-    · cases h
-    next hn => simpa using hn
-
-@[lungo_claim "lungo.law" subject permit spec PublishedKeepsItsEntry]
-theorem permit_published_keeps_its_entry : PublishedKeepsItsEntry permit := by
-  intro c h hb hp
-  unfold permit at h
-  cases hx : c.before with
-  | none => simp [hx] at hb
-  | some o =>
-    cases ha : c.after with
-    | none => simp [hx, ha, hp] at h
-    | some n => rfl
-
-/-! ## The laws of what is done next -/
-
-/-- The type of the decision. -/
-abbrev Stepper := Progress → Next
-
-/-- A can's code runs only when its entry passed, a maintainer approved it as
-it stands, and it was not built already. -/
-@[lungo_spec "lungo.state"]
-def BuiltOnlyOnceApproved (d : Stepper) : Prop :=
-  ∀ p, d p = .build ↔ (p.publishes = true ∧ p.entry = .passed ∧ p.approved = true ∧ p.build = .none)
-
-/-- What would publish a version is ready to merge exactly when its entry and
-its build passed. -/
-@[lungo_spec "lungo.state"]
-def ReadyOnlyOnceBuilt (d : Stepper) : Prop :=
-  ∀ p, p.publishes = true → (d p = .ready ↔ (p.entry = .passed ∧ p.build = .passed))
-
-/-- Nothing is started while a run is going. -/
-@[lungo_spec "lungo.state"]
-def OneRunAtATime (d : Stepper) : Prop :=
-  ∀ p, (p.entry = .going ∨ (p.entry = .passed ∧ p.build = .going)) → d p ≠ .checkEntry ∧ d p ≠ .build
-
-@[lungo_claim "lungo.law" subject next spec BuiltOnlyOnceApproved]
-theorem next_built_only_once_approved : BuiltOnlyOnceApproved next := by
-  intro ⟨e, a, p, b⟩
-  cases e <;> cases a <;> cases p <;> cases b <;> simp [next]
-
-@[lungo_claim "lungo.law" subject next spec ReadyOnlyOnceBuilt]
-theorem next_ready_only_once_built : ReadyOnlyOnceBuilt next := by
-  intro ⟨e, a, p, b⟩
-  cases e <;> cases a <;> cases p <;> cases b <;> simp [next]
-
-@[lungo_claim "lungo.law" subject next spec OneRunAtATime]
-theorem next_one_run_at_a_time : OneRunAtATime next := by
-  intro ⟨e, a, p, b⟩
-  cases e <;> cases a <;> cases p <;> cases b <;> simp [next]
 
 end Rack.Index

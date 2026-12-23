@@ -54,17 +54,6 @@ fn github_url(s: &str, rest: impl Fn(&str) -> bool) -> bool {
     is_repo_name(repo) && rest(rest_part)
 }
 
-/// `^https://github\.com/LOGIN/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$`
-fn check_pull_request(s: &str, path: &str) -> Result<(), Error> {
-    let ok = github_url(s, |rest| {
-        rest.strip_prefix("/pull/").is_some_and(|n| {
-            let b = n.as_bytes();
-            !b.is_empty() && b.len() <= 10 && (b'1'..=b'9').contains(&b[0]) && b.iter().all(u8::is_ascii_digit)
-        })
-    });
-    if ok { Ok(()) } else { Err(field_error(path, format!("{s:?} is not a GitHub pull request URL (https://github.com/OWNER/REPO/pull/N)"))) }
-}
-
 /// `^https://github\.com/LOGIN/[A-Za-z0-9._-]{1,100}$`
 pub(crate) fn check_repo(s: &str, path: &str) -> Result<(), Error> {
     if github_url(s, str::is_empty) {
@@ -83,18 +72,18 @@ fn check_anchor(s: &str, path: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The record of a version's review (sections 8.4, 8.5 and S06), as its pull request on the index
-/// gives it: the owner who submitted it, the maintainer who merged it, having approved its licence
-/// and ownership, and the separate reviewer of its source. A registry whose review is optional
+/// The record of a version's review (sections 8.4, 8.5 and S06): the owner whose it is, and the
+/// commit of the index's main branch that lists it, since what is on that branch is what its
+/// maintainers took; and the separate reviewer of its source. A registry whose review is optional
 /// also takes one that nobody else reviewed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     pub name: String,
     pub version: String,
     pub submitter: String,
-    pub pull_request: String,
-    pub maintainer: String,
-    /// Someone other than the maintainer and the submitter, or none when nobody else reviewed it.
+    /// The commit of the index that lists the version.
+    pub index_commit: String,
+    /// Someone other than the submitter, or none when nobody else reviewed it.
     pub reviewer: Option<String>,
 }
 
@@ -113,22 +102,17 @@ impl Review {
         let name = o.string("name", &check_can_name)?;
         let version = o.string("version", &check_version)?;
         let submitter = o.string("submitter", &check_login)?;
-        let pull_request = o.string("pullRequest", &check_pull_request)?;
-        let maintainer = o.string("maintainer", &check_login)?;
+        let index_commit = o.string("indexCommit", &check_commit)?;
         let reviewer = o.nullable_string("reviewer", &check_login)?;
         let Some(reviewer) = reviewer else {
-            return Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: None });
+            return Ok(Review { name, version, submitter, index_commit, reviewer: None });
         };
-        // Logins are ASCII, so case folding them is ASCII's.
-        if maintainer.eq_ignore_ascii_case(&reviewer) {
-            return Err(field_error(&join(&o.path, "reviewer"), format!("must be someone other than the maintainer {maintainer:?}")));
-        }
-        // The separate review is never the author's own. A maintainer may submit a library of
-        // their own: someone else then reviews it.
+        // The separate review is never the author's own. Logins are ASCII, so case folding them is
+        // ASCII's.
         if submitter.eq_ignore_ascii_case(&reviewer) {
             return Err(field_error(&join(&o.path, "reviewer"), format!("must be someone other than the submitter {submitter:?}")));
         }
-        Ok(Review { name, version, submitter, pull_request, maintainer, reviewer: Some(reviewer) })
+        Ok(Review { name, version, submitter, index_commit, reviewer: Some(reviewer) })
     }
 
     /// The review as a JSON value.
@@ -138,8 +122,7 @@ impl Review {
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
             m("submitter", Value::str(&self.submitter)),
-            m("pullRequest", Value::str(&self.pull_request)),
-            m("maintainer", Value::str(&self.maintainer)),
+            m("indexCommit", Value::str(&self.index_commit)),
             m("reviewer", nullable(&self.reviewer)),
         ])
     }

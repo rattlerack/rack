@@ -55,17 +55,6 @@ pub(crate) fn registry_command(s: &Session, sub: &str) -> Result<Answer> {
     run_registry(s, sub, &opts)
 }
 
-/// GitHub ids, as `--agreed` and `--maintainers` give them.
-fn ids(flag: &str, given: &str) -> Result<Vec<u64>> {
-    let id = |s: &str| s.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(|| Error::new(Code::InvalidArgument, format!("--{flag} must be GitHub ids separated by commas, not {}", rack_publish::go_quote(given))));
-    given.split(',').map(id).collect()
-}
-
-/// How a run about an entry stands, as `--entry` and `--build` give it.
-fn run_of(flag: &str, given: &str) -> Result<rack_publish::Run> {
-    rack_publish::Run::of(given).ok_or_else(|| Error::new(Code::InvalidArgument, format!("--{flag} must be none, going, passed or failed, not {}", rack_publish::go_quote(given))))
-}
-
 fn index_at(dir: &str) -> Result<Index> {
     Index::read(Path::new(dir))
 }
@@ -161,21 +150,6 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
                 0 => Answer::did(res, "recorded nothing: the registry has every yank, revocation and owner of the index"),
                 n => Answer::did(res, format!("recorded {n} ledger event{}", if n == 1 { "" } else { "s" })).made(paths).more("review and commit them"),
             });
-        }
-        "change" => {
-            let (agreed, maintainers) = (ids("agreed", &opt("agreed"))?, ids("maintainers", &opt("maintainers"))?);
-            let (entry, build) = (run_of("entry", &opt("entry"))?, run_of("build", &opt("build"))?);
-            let c = rack_publish::check_change(&s.ledger, &index_at(&opt("before"))?, &index_at(&opt("index"))?, &agreed, &maintainers)?;
-            let next = rack_publish::next(rack_publish::Progress { entry, approved: c.approved, publishes: !c.versions.is_empty(), build });
-            let res = J::sorted(vec![
-                ("name".into(), J::str(&c.name)),
-                ("approved".into(), J::Bool(c.approved)),
-                ("next".into(), J::str(next.as_str())),
-                ("versions".into(), J::Arr(c.versions.iter().map(J::str).collect())),
-            ]);
-            let a = Answer::did(res, format!("the change to {} is allowed", c.name));
-            let a = if c.versions.is_empty() { a } else { a.more(format!("to publish: {}", c.versions.join(", "))) };
-            return Ok(a.more(format!("next: {}", next.as_str())));
         }
         "snapshot" => {
             let seq = opt("sequence").parse::<i64>().ok().filter(|n| *n >= 1).ok_or_else(|| {

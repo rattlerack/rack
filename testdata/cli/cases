@@ -100,7 +100,7 @@ registry init --repo r
 registry build --repo r --index i --name hexbite --version 1.0.0 --source c --out o
 --json registry publish --repo r
 registry snapshot --repo r --sequence 1
-registry change --repo r --before b --index i --agreed 1 --maintainers 2 --entry none
+registry change --repo r --index i
 registry add-sdk --record x
 registry validate --index i
 registry yank --repo r --name hexbite --version 1.0.0 --reason x

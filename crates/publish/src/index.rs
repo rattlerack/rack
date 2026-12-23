@@ -1,7 +1,7 @@
 //! The index of cans (specification sections 8.4 and 8.5): the folder of entries that says which
-//! cans and versions the registry should have, what a run does so that it has them, and who may
-//! change an entry. The two decisions follow formal/RackFormal/Index.lean, definition by
-//! definition; a defect is fixed there first.
+//! cans and versions the registry should have, and what a run does so that it has them. That
+//! decision follows formal/RackFormal/Index.lean, definition by definition; a defect is fixed
+//! there first.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,7 +12,7 @@ use rack_failure::{Code, Error, Result};
 use rack_schema::{CanRecord, Entry, EntryVersion, LedgerEvent, MAX_ENTRY_BYTES, Status, Time};
 
 use crate::ledger::{Ledger, Owner};
-use crate::policy::{RULE_INDEX, RULE_OWNER, policy_error};
+use crate::policy::{RULE_INDEX, policy_error};
 use crate::publication::{set_owner, set_release};
 use crate::state::State;
 use crate::tree::read_regular;
@@ -131,126 +131,6 @@ pub fn plan(index: &Listing, registry: &Listing) -> std::result::Result<Vec<Step
     Ok(owners.chain(states).chain(publications).collect())
 }
 
-/// What is known of a pull request that changes one can's entry. People are GitHub's numeric ids.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Change {
-    /// The owner the entry names now, if the can has one.
-    pub before: Option<u64>,
-    /// The owner it would name, if the entry stays.
-    pub after: Option<u64>,
-    /// Who opened the pull request, and who approved the very commit it now stands at.
-    pub agreed: Vec<u64>,
-    /// One of them is a maintainer of the registry.
-    pub maintainer: bool,
-    /// All it does is yank or revoke versions.
-    pub only_withdraws: bool,
-    /// A version of the can is published.
-    pub published: bool,
-}
-
-/// Whether a pull request may change the entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Permission {
-    Allowed,
-    /// The entry is neither there nor added.
-    Nothing,
-    /// A published can's entry stays.
-    Removed,
-    /// This owner neither opened the pull request nor approved it.
-    Silent(u64),
-}
-
-pub fn permit(c: &Change) -> Permission {
-    match (c.before, c.after) {
-        (None, None) => Permission::Nothing,
-        (None, Some(n)) if c.agreed.contains(&n) => Permission::Allowed,
-        (None, Some(n)) => Permission::Silent(n),
-        (Some(_), None) if c.published => Permission::Removed,
-        (Some(o), None) if c.agreed.contains(&o) => Permission::Allowed,
-        (Some(o), None) => Permission::Silent(o),
-        (Some(o), Some(n)) if o == n && c.maintainer && c.only_withdraws => Permission::Allowed,
-        (Some(o), Some(_)) if !c.agreed.contains(&o) => Permission::Silent(o),
-        (Some(_), Some(n)) if !c.agreed.contains(&n) => Permission::Silent(n),
-        (Some(_), Some(_)) => Permission::Allowed,
-    }
-}
-
-/// A run on a guest about one exact entry, as it stands. A run about another entry, such as the
-/// one before a push, is no run about this one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Run {
-    None,
-    Going,
-    Passed,
-    Failed,
-}
-
-impl Run {
-    /// The run a name gives: `none`, `going`, `passed` or `failed`.
-    pub fn of(s: &str) -> Option<Run> {
-        match s {
-            "none" => Some(Run::None),
-            "going" => Some(Run::Going),
-            "passed" => Some(Run::Passed),
-            "failed" => Some(Run::Failed),
-            _ => None,
-        }
-    }
-}
-
-/// What is known of a pull request that [`permit`] allows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Progress {
-    /// The check of the entry, which runs nothing of the can's.
-    pub entry: Run,
-    /// A maintainer opened the pull request, or approved the very commit it stands at.
-    pub approved: bool,
-    /// It adds or changes a version to publish.
-    pub publishes: bool,
-    /// The build, with every proof checked and every test run.
-    pub build: Run,
-}
-
-/// What is done next about a pull request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Next {
-    CheckEntry,
-    Wait,
-    AwaitApproval,
-    Build,
-    Ready,
-    Refused,
-}
-
-impl Next {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Next::CheckEntry => "check-entry",
-            Next::Wait => "wait",
-            Next::AwaitApproval => "await-approval",
-            Next::Build => "build",
-            Next::Ready => "ready",
-            Next::Refused => "refused",
-        }
-    }
-}
-
-pub fn next(p: Progress) -> Next {
-    if !p.publishes {
-        return Next::Ready;
-    }
-    match (p.entry, p.build) {
-        (Run::None, _) => Next::CheckEntry,
-        (Run::Going, _) => Next::Wait,
-        (Run::Failed, _) => Next::Refused,
-        (Run::Passed, Run::Going) => Next::Wait,
-        (Run::Passed, Run::Passed) => Next::Ready,
-        (Run::Passed, Run::Failed) => Next::Refused,
-        (Run::Passed, Run::None) if p.approved => Next::Build,
-        (Run::Passed, Run::None) => Next::AwaitApproval,
-    }
-}
-
 // --- The index's files --------------------------------------------------------------------
 
 /// A version's source as the plan compares it.
@@ -335,77 +215,6 @@ impl Ledger {
     pub fn plan(&self, index: &Index) -> Result<Vec<Step>> {
         plan(&index.listing(), &self.listing()).map_err(|r| policy_error(RULE_INDEX, &format!("{CANS_DIR}/{}{ENTRY_SUFFIX}", r.name()), r.to_string()))
     }
-}
-
-/// What a pull request that passed [`check_change`] would do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Proposed {
-    /// The can whose entry it changes.
-    pub name: String,
-    /// The versions it adds, or changes before they are published, that a run would publish.
-    pub versions: Vec<String>,
-    /// A maintainer opened it, or approved the commit it stands at.
-    pub approved: bool,
-}
-
-/// Whether the change from one entry to another does nothing but yank or revoke versions.
-fn only_withdraws(before: &Entry, after: &Entry) -> bool {
-    let kept = |b: &EntryVersion, a: &EntryVersion| {
-        let source = |v: &EntryVersion| (v.version.clone(), source(&v.repository, &v.folder, &v.commit, &v.sha256));
-        let withdrawn = matches!((b.state, a.state), (Status::Active, Status::Yanked) | (Status::Active | Status::Yanked, Status::Revoked));
-        source(b) == source(a) && ((b.state, &b.reason) == (a.state, &a.reason) || withdrawn)
-    };
-    (&before.owner, before.owner_id, before.versions.len()) == (&after.owner, after.owner_id, after.versions.len())
-        && before.versions.iter().zip(&after.versions).all(|(b, a)| kept(b, a))
-}
-
-/// Checks a pull request on the index, from the index it would change to the one it would make:
-/// that it changes one can's entry, that the registry can follow the index it makes, and that
-/// those who must agree do. `agreed` are the GitHub ids of who opened it and who approved the
-/// very commit it stands at, and `maintainers` those of the registry's maintainers.
-pub fn check_change(ledger: &Ledger, before: &Index, after: &Index, agreed: &[u64], maintainers: &[u64]) -> Result<Proposed> {
-    let mut names: Vec<&String> = before.entries.keys().chain(after.entries.keys()).filter(|n| before.entries.get(*n) != after.entries.get(*n)).collect();
-    names.sort();
-    names.dedup();
-    let name = match names.as_slice() {
-        [name] => name.to_string(),
-        [] => return Err(policy_error(RULE_INDEX, "", "the pull request changes no can's entry")),
-        names => {
-            let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
-            return Err(policy_error(RULE_INDEX, "", format!("the pull request changes the entries of {}: change one can's in each pull request", names.join(", "))));
-        }
-    };
-    let steps = ledger.plan(after)?;
-    let file = format!("{CANS_DIR}/{name}{ENTRY_SUFFIX}");
-    let of = |i: &Index| i.entries.get(&name).map(|e| e.entry.clone());
-    let (old, new) = (of(before), of(after));
-    let change = Change {
-        before: old.as_ref().map(|e| e.owner_id),
-        after: new.as_ref().map(|e| e.owner_id),
-        agreed: agreed.to_vec(),
-        maintainer: agreed.iter().any(|a| maintainers.contains(a)),
-        only_withdraws: matches!((&old, &new), (Some(b), Some(a)) if only_withdraws(b, a)),
-        published: ledger.releases.iter().any(|r| r.name == name),
-    };
-    match permit(&change) {
-        Permission::Allowed => {}
-        Permission::Nothing => return Err(Error::new(Code::Internal, format!("{name} is in neither index"))),
-        Permission::Removed => return Err(policy_error(RULE_INDEX, &file, format!("{name} is published: its entry stays, and its versions are yanked or revoked"))),
-        Permission::Silent(id) => {
-            let login = [&old, &new].into_iter().flatten().find(|e| e.owner_id == id).map(|e| e.owner.clone()).unwrap_or_default();
-            return Err(policy_error(RULE_OWNER, &file, format!("{login} (GitHub id {id}) must open this pull request or approve it as it now stands: {name} is, or would be, theirs")));
-        }
-    }
-    let was = |version: &str| old.as_ref().and_then(|e| e.version(version).cloned());
-    let versions = steps
-        .into_iter()
-        .filter_map(|s| match s {
-            Step::Publish { release, .. } if release.name == name => Some(release.version),
-            _ => None,
-        })
-        .filter(|v| was(v).as_ref() != new.as_ref().and_then(|e| e.version(v)))
-        .collect();
-    Ok(Proposed { name, versions, approved: change.maintainer })
 }
 
 /// Does what the plan asks beside publication: gives cans the owners the index names, and yanks,

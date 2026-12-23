@@ -551,23 +551,15 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     git(&clone, &["commit", "-q", "-m", "hexbite 1.0.0"]);
     let source = rack_publish::source_of(&clone, &rack_publish::compare_with_commit(&clone, &tree).unwrap()).unwrap().unwrap();
     let prepared = rack_publish::prepare(&tree, &syn.manifest, Some(&source), &f.home.path().join("prepared")).unwrap();
-    let (before, index) = (f.home.path().join("before"), f.home.path().join("index"));
-    for dir in [&before, &index] {
-        std::fs::create_dir_all(dir.join(rack_publish::CANS_DIR)).unwrap();
-    }
+    let index = f.home.path().join("index");
+    std::fs::create_dir_all(index.join(rack_publish::CANS_DIR)).unwrap();
     let entry_file = index.join(rack_publish::CANS_DIR).join("hexbite.toml");
     let entry = format!("schema = 1\nowner = \"alice\"\nowner-id = 11\n\n{}", prepared.version.unwrap().1);
     std::fs::write(&entry_file, &entry).unwrap();
-    let (before_s, index_s, clone_s) = (before.to_string_lossy().into_owned(), index.to_string_lossy().into_owned(), clone.to_string_lossy().into_owned());
+    let (index_s, clone_s) = (index.to_string_lossy().into_owned(), clone.to_string_lossy().into_owned());
     let registry = |f: &Fixture, want: i32, sub: &str, rest: &[&str]| f.cli(want, &[&["registry", sub, "--repo", &repo_s, "--index", &index_s], rest].concat());
     let version = ["--name", "hexbite", "--version", "1.0.0", "--source", &clone_s];
     assert!(registry(&f, 0, "plan", &[]).contains("\"step\":\"publish\""), "plan");
-    assert!(registry(&f, 0, "change", &["--before", &before_s, "--agreed", "11", "--maintainers", "7", "--entry", "none", "--build", "none"]).contains("\"next\":\"check-entry\",\"versions\":[\"1.0.0\"]"), "change");
-    let next = |f: &Fixture, agreed: &str, entry: &str, build: &str| registry(f, 0, "change", &["--before", &before_s, "--agreed", agreed, "--maintainers", "7", "--entry", entry, "--build", build]);
-    assert!(next(&f, "11", "passed", "none").contains("\"next\":\"await-approval\""), "a build nobody approved");
-    assert!(next(&f, "11,7", "passed", "none").contains("\"next\":\"build\""), "an approved build");
-    assert!(registry(&f, 8, "change", &["--before", &before_s, "--agreed", "12,7", "--maintainers", "7", "--entry", "none", "--build", "none"]).contains("\"rule\":\"owner\""), "another's can");
-    registry(&f, 2, "change", &["--before", &before_s, "--agreed", "alice", "--maintainers", "7", "--entry", "none", "--build", "none"]);
     assert!(registry(&f, 0, "validate", &version).contains("\"change\":\"publish\""), "validate");
 
     // rack registry build reviews the version again, for the SDK it names, then runs the check
@@ -619,8 +611,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         name: "hexbite".into(),
         version: "1.0.0".into(),
         submitter: "alice".into(),
-        pull_request: "https://github.com/rattlerack-test/cans/pull/3".into(),
-        maintainer: "maintainer".into(),
+        index_commit: "3333333333333333333333333333333333333333".into(),
         reviewer: (review == ReviewPolicy::Required).then(|| "reviewer".into()),
     };
     let review_file = f.home.path().join("review.json");

@@ -24,13 +24,13 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/Proofs.lean` | rack's decisions about reusing proof results, of sections 7.6 and 12 (S05, F24): `reuse`, which runs may take kept results and which may add to them; `decideRecord`, what becomes of a record in the store; `decideImport`, whether a file's results are taken; and `budget` and `kept`, how much the store holds and what gives way. |
 | `RackFormal/ProofsLaws.lean` | Their laws, proved and registered as lungo claims: `rack verify` and the check of a release take no result; a run in which a project's code runs adds none; a run is given only records that are whole, unharmed and under their own key; an import is taken only when every record in it is good, and a refusal names one that is not; and the store leaves the room that rack needs, and drops nothing that had room. |
 
-| `RackFormal/Index.lean` | The index of cans of sections 8.4 and 8.5: `plan`, what a run does so that the registry has what the index says; `permit`, whether a pull request may change a can's entry; and `next`, what is done next about one. |
-| `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source and stays revoked once it is, only what is new is published and as its owner's, and nobody changes another's entry except a maintainer who withdraws a version; a can is built only once its entry passed and a maintainer approved it as it stands, and is ready to merge only once built. |
+| `RackFormal/Index.lean` | The index of cans of sections 8.4 and 8.5: `plan`, what a run does so that the registry has what the index says. |
+| `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source and stays revoked once it is, and only what is new is published and as its owner's. |
 
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, `crates/publish`'s
-`step` the ledger's `apply` and its `plan`, `permit` and `next` the index's, `crates/sdk` the store's steps, `crates/project`
+`step` the ledger's `apply` and its `plan` the index's, `crates/sdk` the store's steps, `crates/project`
 `decideFresh`, `decideGenerated`, the check's `decide`, the decisions about proof results and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
 `decideUpdate`, and `crates/terminal` the decisions about showing a command. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
