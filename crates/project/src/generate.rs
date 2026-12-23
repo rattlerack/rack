@@ -10,6 +10,7 @@
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
+use rack_schema::names::{TEST_SUFFIX, module_name};
 use rack_schema::{Manifest, SdkManifest};
 
 use crate::manifest::sha256;
@@ -36,8 +37,9 @@ pub const STD_LABEL: &str = "@rattle//library/std";
 /// installed SDK, and in the sandbox /sdk.
 pub const SDK_LINK: &str = ".rack/sdk";
 
-/// The crate of a registry package: its module's root target, named after the package.
-pub fn package_label(name: &str) -> String {
+/// The crate of a can: its module's root target, named after the can. The project's MODULE.bazel
+/// gives the module that name with repo_name.
+pub fn can_label(name: &str) -> String {
     format!("@{name}//:{name}")
 }
 
@@ -48,7 +50,7 @@ pub fn root_target(name: &str) -> String {
 
 /// The name of the project's test target.
 pub fn test_target(name: &str) -> String {
-    format!("{name}_test")
+    format!("{name}{TEST_SUFFIX}")
 }
 
 /// `body` with its seal appended.
@@ -128,7 +130,7 @@ pub fn generate_module(m: &Manifest, sdk: &SdkManifest) -> Result<Vec<u8>> {
         return Err(Error::new(Code::Internal, format!("rack.toml selects SDK {}, not {}", m.sdk, sdk.id)));
     }
     let mut b = String::from(HEADER);
-    b.push_str(&format!("\nmodule(\n    name = {},\n    version = {},\n)\n", starlark(&m.name), starlark(&m.version)));
+    b.push_str(&format!("\nmodule(\n    name = {},\n    version = {},\n)\n", starlark(&module_name(&m.name)), starlark(&m.version)));
     b.push_str(&format!("\nbazel_dep(name = {}, version = {})\n", starlark(&sdk.bazel.module), starlark(&sdk.sdk_module_version)));
     b.push_str(&format!(
         "local_path_override(\n    module_name = {},\n    path = {},\n)\n",
@@ -138,7 +140,7 @@ pub fn generate_module(m: &Manifest, sdk: &SdkManifest) -> Result<Vec<u8>> {
     if !m.dependencies.is_empty() {
         b.push('\n');
         for (name, version) in &m.dependencies {
-            b.push_str(&format!("bazel_dep(name = {}, version = {})\n", starlark(name), starlark(version)));
+            b.push_str(&format!("bazel_dep(name = {}, version = {}, repo_name = {})\n", starlark(&module_name(name)), starlark(version), starlark(name)));
         }
     }
     Ok(seal(b))
@@ -151,7 +153,7 @@ pub fn generate_build(m: &Manifest) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
-    deps.extend(m.dependencies.keys().map(|name| package_label(name)));
+    deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
     b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {}, \"rattle_test\")\n", starlark(rule)));
     b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(&m.name)));

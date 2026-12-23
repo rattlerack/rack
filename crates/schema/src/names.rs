@@ -1,0 +1,115 @@
+//! Names (specification section 7.1, D04): what a can and a project may be called. A name is a crate
+//! to Rattle, a namespace to AnTT, a folder of the release registry and, behind [`MODULE_PREFIX`],
+//! a Bazel module, so one that any of them already has is refused where it is given.
+
+use std::collections::BTreeSet;
+
+use crate::sdk::SdkBazel;
+
+/// Starts the name of every can's and project's Bazel module. A name has no dot, and no module of
+/// an SDK starts with this, so a can's module is never an SDK's, whatever a later SDK bundles.
+pub const MODULE_PREFIX: &str = "can.";
+
+/// The most characters of a name.
+pub const MAX_NAME: usize = 48;
+
+/// What a name is, for messages.
+pub(crate) const NAME_RULE: &str = "a-z, then up to 47 of a-z, 0-9 and _, the last not _";
+
+/// The keywords of Rattle's syntax that are names in lower case.
+const KEYWORDS: [&str; 54] = [
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "ensures", "enum", "extern", "false", "final", "fn", "for", "gen", "ghost",
+    "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref", "requires", "return", "self", "static", "struct", "super", "trait", "true", "try",
+    "type", "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+];
+
+/// Rattle's module and the crates of its library, in every SDK so far.
+const RATTLE: [&str; 11] = ["access", "alloc", "arena", "bump", "core", "global", "heap", "os", "rattle", "std", "third_party"];
+
+/// Addresses of a release registry that are not a can's, and the words rack uses for its own.
+const RACK: [&str; 5] = ["antt", "can", "cans", "catalog", "rack"];
+
+/// What rack adds to a project's name to name its tests.
+pub const TEST_SUFFIX: &str = "_test";
+
+/// The Bazel module of a can or a project.
+pub fn module_name(name: &str) -> String {
+    format!("{MODULE_PREFIX}{name}")
+}
+
+/// The can whose Bazel module this is, if it is one's.
+pub fn can_of_module(module: &str) -> Option<&str> {
+    module.strip_prefix(MODULE_PREFIX)
+}
+
+/// `^[a-z](?:[a-z0-9_]{0,46}[a-z0-9])?$`
+pub fn is_name(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= MAX_NAME
+        && b[0].is_ascii_lowercase()
+        && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+        && b[b.len() - 1] != b'_'
+}
+
+/// What already has a name in every SDK, if anything does. A name that a can was published under
+/// is never added here.
+pub fn reserved(name: &str) -> Option<&'static str> {
+    if KEYWORDS.contains(&name) {
+        return Some("is a keyword of Rattle");
+    }
+    if name == "rattle" {
+        return Some("is Rattle's own Bazel module");
+    }
+    if RATTLE.contains(&name) {
+        return Some("is a crate of Rattle's library");
+    }
+    if RACK.contains(&name) {
+        return Some("is a name rack and its registries use themselves");
+    }
+    if name == "bazel_tools" {
+        return Some("is Bazel's own module");
+    }
+    if name.ends_with(TEST_SUFFIX) {
+        return Some("ends in _test, which names a project's tests");
+    }
+    None
+}
+
+/// The names an SDK takes: the crates of its Rattle library and the Bazel modules it bundles.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SdkNames {
+    pub crates: BTreeSet<String>,
+    pub modules: BTreeSet<String>,
+}
+
+impl SdkNames {
+    /// Reads them from the SDK's inventory, files.sha256, which lists every file it has.
+    pub fn read(inventory: &[u8], bazel: &SdkBazel) -> SdkNames {
+        let library = format!("{}/library/", bazel.module);
+        let modules = format!("{}/modules/", bazel.registry);
+        let mut names = SdkNames::default();
+        for line in String::from_utf8_lossy(inventory).lines() {
+            let Some((_, path)) = line.split_once("  ") else { continue };
+            for (folder, into) in [(&library, &mut names.crates), (&modules, &mut names.modules)] {
+                if let Some((name, _)) = path.strip_prefix(folder.as_str()).and_then(|rest| rest.split_once('/')) {
+                    into.insert(name.to_string());
+                }
+            }
+        }
+        names
+    }
+
+    /// What of the SDK has the name, if anything does, to be followed by the SDK's id. A can already published keeps its name when
+    /// a later SDK bundles a module called that, since its own module is another ([`MODULE_PREFIX`]);
+    /// `new` says that the name is only now being given.
+    pub fn clash(&self, name: &str, new: bool) -> Option<&'static str> {
+        if self.crates.contains(name) {
+            return Some("is a crate of the Rattle library in SDK");
+        }
+        if new && self.modules.contains(name) {
+            return Some("is a Bazel module bundled in SDK");
+        }
+        None
+    }
+}

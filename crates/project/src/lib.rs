@@ -27,7 +27,7 @@ pub(crate) mod txn;
 
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, decide_fresh, decide_generated};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, SDK_LINK, STD_LABEL, classify_generated, generate_build, generate_module, package_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, SDK_LINK, STD_LABEL, classify_generated, generate_build, generate_module, can_label, root_target, sealed,
     test_target,
 };
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, init, rename_no_replace};

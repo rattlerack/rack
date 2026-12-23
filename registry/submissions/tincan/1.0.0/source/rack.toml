@@ -1,0 +1,12 @@
+schema = 1
+name = "tincan"
+kind = "lib"
+version = "1.0.0"
+sdk = "0.1.0"
+description = "Frames for byte payloads: lowercase hex, ':' and an eight-digit CRC-32, proved to round-trip and to refuse any other checksum"
+homepage = "https://github.com/rattlerack/rack/tree/main/registry/seeds/tincan"
+license = "Apache-2.0"
+
+[dependencies]
+buzztail = "1.0.0"
+hexbite = "1.0.0"

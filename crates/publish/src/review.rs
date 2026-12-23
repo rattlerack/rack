@@ -5,10 +5,11 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::MANIFEST_FILE;
-use rack_schema::{Archive, Change, PackageRecord, Review, SdkManifest, Status, Submission, Time};
+use rack_schema::names::SdkNames;
+use rack_schema::{Archive, Change, CanRecord, Review, SdkManifest, Status, Submission, Time};
 
 use crate::archive::{archive_name, file_hashes, pack};
-use crate::policy::{Package, check_package, policy_error, RULE_MANIFEST, RULE_MUTATION, RULE_REVIEW, RULE_SDK};
+use crate::policy::{Can, check_can, policy_error, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_SDK};
 use crate::state::State;
 use crate::tree::{Git, clean_path};
 
@@ -19,10 +20,10 @@ pub const SUBMISSION_FILE: &str = "submission.json";
 pub const REVIEW_FILE: &str = "review.json";
 pub const SOURCE_DIR: &str = "source";
 
-/// The product the release registry publishes SDKs as. A package is published as a product of its
+/// The product the release registry publishes SDKs as. A can is published as a product of its
 /// own name.
 pub const SDK_PRODUCT: &str = "rattlerack-sdk";
-/// The channel SDKs and packages are published on.
+/// The channel SDKs and cans are published on.
 pub const CHANNEL: &str = "release";
 
 /// The published file name of a proof report.
@@ -36,7 +37,7 @@ pub fn asset_url(registry: &str, product: &str, version: &str, file: &str) -> St
 }
 
 /// Gives the sdk.json of an installed SDK.
-pub type SdkSource<'a> = &'a dyn Fn(&str) -> Result<SdkManifest>;
+pub type SdkSource<'a> = &'a dyn Fn(&str) -> Result<(SdkManifest, SdkNames)>;
 
 /// A submission that passed review: its reviewed source, the documents that describe it, and the
 /// release record it would be published as, all but its proof report.
@@ -46,8 +47,8 @@ pub struct Candidate {
     pub rel: String,
     /// The reviewed commit that last changed it.
     pub commit: String,
-    pub package: Package,
-    /// The package's canonical archive, rebuilt from the reviewed source.
+    pub can: Can,
+    /// The can's canonical archive, rebuilt from the reviewed source.
     pub archive: Vec<u8>,
     pub submission: Submission,
     pub review: Review,
@@ -57,7 +58,7 @@ pub struct Candidate {
     pub sdk: SdkManifest,
     /// The release record, with no proof report: its state active, its one SDK the target, and
     /// publishedAt the published record's for an attestation or the review's time otherwise.
-    pub record: PackageRecord,
+    pub record: CanRecord,
 }
 
 impl Candidate {
@@ -112,13 +113,21 @@ pub fn submission_rel(repo: &Path, submission: &Path) -> Result<String> {
 
 impl State {
     /// An installed SDK's sdk.json, after checking that it is the ledger's SDK of that id.
-    fn ledger_sdk(&self, sdks: SdkSource, id: &str) -> Result<SdkManifest> {
+    fn ledger_sdk(&self, sdks: SdkSource, id: &str) -> Result<(SdkManifest, SdkNames)> {
         let Some(record) = self.ledger.sdk(id) else {
             return Err(policy_error(RULE_SDK, "", format!("the ledger has no SDK {id}")));
         };
-        let m = sdks(id)?;
+        let (m, names) = sdks(id)?;
         m.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the installed SDK {id} is not the ledger's")))?;
-        Ok(m)
+        Ok((m, names))
+    }
+
+    /// Refuses a can whose name the SDK it is checked with has for something of its own.
+    fn check_name(&self, name: &str, sdk: &SdkManifest, names: &SdkNames) -> Result<()> {
+        match names.clash(name, self.ledger.owner(name).is_none()) {
+            Some(why) => Err(policy_error(RULE_NAME, MANIFEST_FILE, format!("{name} {why} {}: a can needs a name of its own", sdk.id))),
+            None => Ok(()),
+        }
     }
 
     /// Asks the ledger whether it would take the candidate's change with the given proof report.
@@ -128,11 +137,11 @@ impl State {
 }
 
 /// Reviews a submission against the publication policy and the ledger (sections 8.4 and 8.5):
-/// the review record, the package's files, licence and generated Bazel files, that the author's
+/// the review record, the can's files, licence and generated Bazel files, that the author's
 /// submission.json describes exactly the reviewed source and the archive rebuilt from it, and
 /// that the ledger lets the submitter publish this version checked against the target SDK. It
 /// reads only the reviewed commit, never the working tree. The target is the SDK of the
-/// package's rack.toml for a new version (an empty `target`); another one adds that SDK to a
+/// can's rack.toml for a new version (an empty `target`); another one adds that SDK to a
 /// published version. Each SDK must be installed and be the ledger's.
 pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) -> Result<Candidate> {
     let g = Git { dir: s.repo.clone() };
@@ -147,15 +156,17 @@ pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) ->
             format!("review.json reviews {}@{}, but the submission is {}@{}", review.name, review.version, sub.name, sub.version),
         ));
     }
-    let own = s.ledger_sdk(sdks, &sub.sdk_id)?;
-    let target_sdk = if target != sub.sdk_id { s.ledger_sdk(sdks, &target)? } else { own.clone() };
+    let (own, own_names) = s.ledger_sdk(sdks, &sub.sdk_id)?;
+    let (target_sdk, target_names) = if target != sub.sdk_id { s.ledger_sdk(sdks, &target)? } else { (own.clone(), own_names.clone()) };
     let tree = g.read_tree(&commit, &format!("{rel}/{SOURCE_DIR}"))?;
-    let pkg = check_package(&tree, &own)?;
-    let m = &pkg.manifest;
+    let can = check_can(&tree, &own)?;
+    let m = &can.manifest;
     if m.name != sub.name || m.version != sub.version {
         return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.toml is {}@{}, but the submission is {}@{}", m.name, m.version, sub.name, sub.version)));
     }
-    check_submission(&pkg, &sub)?;
+    s.check_name(&m.name, &own, &own_names)?;
+    s.check_name(&m.name, &target_sdk, &target_names)?;
+    check_submission(&can, &sub)?;
     let archive = pack(&m.name, &m.version, &tree)?;
     let digest = rack_project::sha256(&archive);
     if digest != sub.archive_sha256 || archive.len() as i64 != sub.size_bytes {
@@ -170,13 +181,13 @@ pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) ->
             ),
         ));
     }
-    let mut record = PackageRecord {
+    let mut record = CanRecord {
         name: m.name.clone(),
         version: m.version.clone(),
         owner: review.submitter.clone(),
-        description: pkg.metadata.description.clone(),
-        homepage: pkg.metadata.homepage.clone(),
-        license: pkg.metadata.license.clone(),
+        description: can.metadata.description.clone(),
+        homepage: can.metadata.homepage.clone(),
+        license: can.metadata.license.clone(),
         dependencies: m.dependencies.clone(),
         archive: Archive {
             url: asset_url(&s.config.release_registry, &m.name, &m.version, &archive_name(&m.name, &m.version, &digest)),
@@ -197,16 +208,16 @@ pub fn review(s: &State, rel: &str, target: &str, sdks: SdkSource, now: Time) ->
         attest = true;
         record.published_at = published.published_at;
     }
-    let c = Candidate { rel: rel.to_string(), commit, package: pkg, archive, submission: sub, review, attest, sdk: target_sdk, record };
+    let c = Candidate { rel: rel.to_string(), commit, can, archive, submission: sub, review, attest, sdk: target_sdk, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
     // checked build has yet to write.
     s.admit(&c, "", "")?;
     Ok(c)
 }
 
-/// Checks that the author's submission.json describes the reviewed package exactly.
-fn check_submission(pkg: &Package, sub: &Submission) -> Result<()> {
-    let hashes = file_hashes(&pkg.tree);
+/// Checks that the author's submission.json describes the reviewed can exactly.
+fn check_submission(can: &Can, sub: &Submission) -> Result<()> {
+    let hashes = file_hashes(&can.tree);
     if hashes != sub.source_file_hashes {
         for (p, h) in &hashes {
             if sub.source_file_hashes.get(p) != Some(h) {
@@ -219,10 +230,10 @@ fn check_submission(pkg: &Package, sub: &Submission) -> Result<()> {
             }
         }
     }
-    if rack_project::manifest_sha256(&pkg.manifest)? != sub.manifest_sha256 {
+    if rack_project::manifest_sha256(&can.manifest)? != sub.manifest_sha256 {
         return Err(policy_error(RULE_MUTATION, MANIFEST_FILE, "rack.toml is not the manifest the author prepared"));
     }
-    if sub.author_metadata != pkg.metadata {
+    if sub.author_metadata != can.metadata {
         return Err(policy_error(RULE_MUTATION, SUBMISSION_FILE, "submission.json's authorMetadata is not rack.toml's"));
     }
     Ok(())

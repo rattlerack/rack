@@ -21,7 +21,7 @@ pub(crate) fn discover_command(ctx: &Context, inv: &Invocation) -> i32 {
         return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "search takes at most one query; quote a query with spaces"), help);
     }
     if command == "info" && line.args.len() != 1 {
-        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "info takes one package name"), help);
+        return ctx.fail(inv.json, &Error::new(Code::InvalidArgument, "info takes one can's name"), help);
     }
     let m = match ctx.manager(inv.json) {
         Ok(m) => m,
@@ -53,25 +53,25 @@ pub(crate) fn discover_command(ctx: &Context, inv: &Invocation) -> i32 {
 }
 
 fn search_json(res: &SearchResult) -> J {
-    let packages = J::Arr(
-        res.packages
+    let cans = J::Arr(
+        res.cans
             .iter()
             .map(|p| J::obj([("name", J::str(&p.name)), ("description", J::str(&p.description)), ("latest", J::str(&p.latest)), ("supportedSdks", J::strs(&p.supported_sdks))]))
             .collect(),
     );
-    J::obj([("catalogSequence", J::Int(res.catalog_sequence)), ("packages", packages), ("truncated", J::Bool(res.truncated))])
+    J::obj([("catalogSequence", J::Int(res.catalog_sequence)), ("cans", cans), ("truncated", J::Bool(res.truncated))])
 }
 
 fn search_text(res: &SearchResult) -> String {
     let mut b = String::new();
-    if res.packages.is_empty() {
-        b.push_str("no package matches\n");
+    if res.cans.is_empty() {
+        b.push_str("no can matches\n");
     }
-    for p in &res.packages {
+    for p in &res.cans {
         b.push_str(&format!("{} {}  {}  (SDK {})\n", p.name, p.latest, p.description, p.supported_sdks.join(", ")));
     }
     if res.truncated {
-        b.push_str(&format!("more than {} packages match: narrow the query\n", rack_registry::MAX_SEARCH_RESULTS));
+        b.push_str(&format!("more than {} cans match: narrow the query\n", rack_registry::MAX_SEARCH_RESULTS));
     }
     b
 }

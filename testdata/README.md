@@ -16,8 +16,8 @@ does not hold, and it is kept as that refusal's case.
 
 ## graphs/
 
-The module graphs the SDK's Bazel 9.3.1 wrote for the fixture projects: diamond asks for rt_left and
-rt_right, cycle for rt_cycle_a, and major for rt_left and rt_major.
+Module graphs of the fixture projects, as the SDK's Bazel 9.3.1 writes them, each can's module as
+`can.NAME`: diamond asks for left and right, cycle for cycle_a, and major for left and major.
 
 ## release/
 
@@ -28,7 +28,7 @@ The SDK record of a release candidate, and the trust root of the registry it was
 
 Five catalogs of registry `3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42`: `N.payload.json` is a payload in
 RFC 8785 canonical form, and `N.json` its signed envelope. `1`, `2` and `3` are a chain: 1 lists the
-SDK alone, 2 adds rt_hex 1.0.0, and 3 yanks it with a reason that is not ASCII. `1-equivocating` is
+SDK alone, 2 adds hexbite 1.0.0, and 3 yanks it with a reason that is not ASCII. `1-equivocating` is
 another sequence 1; `1-other-registry` is 1 for registry `00000000-0000-4000-8000-000000000000`.
 The test holds each to its SHA-256. An envelope is what this writes:
 
@@ -39,11 +39,11 @@ rack registry sign --payload 2.payload.json --key seed --previous 1.json --out 2
 
 ## init/
 
-`demo/` and `rt_example/` are the projects `rack init` makes with SDK 0.1.0:
+`demo/` and `example/` are the projects `rack init` makes with SDK 0.1.0:
 
 ```sh
 rack init demo --kind bin --sdk 0.1.0
-rack init rt_example --kind lib --sdk 0.1.0
+rack init example --kind lib --sdk 0.1.0
 ```
 
 `sdk.json` is the manifest of the SDK they were made with, the synthetic SDK 0.1.0 of
@@ -65,10 +65,10 @@ empty folder. `crates/cli`'s tests require the same three for each line, byte fo
 
 ## publish/
 
-A registry of the seed libraries: `ledger/` holds its five events, `snapshot-N/` the payload and the
+A registry of the seed cans: `ledger/` holds its five events, `snapshot-N/` the payload and the
 static site of its snapshot N, and `N.json` that snapshot's signed envelope. The ledger adds SDK 0.1.0
 (`release/`) and publishes the three seed submissions of `registry/submissions/` at fixed commits and
-times; snapshot 1 is taken; rt_hex 1.0.0 is yanked; and snapshot 2 is taken. With `$S` a scratch folder:
+times; snapshot 1 is taken; hexbite 1.0.0 is yanked; and snapshot 2 is taken. With `$S` a scratch folder:
 
 ```sh
 cargo run -p rack-publish --example seed_registry $S publish

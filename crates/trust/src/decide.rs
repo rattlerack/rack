@@ -29,9 +29,9 @@ pub struct Report {
     pub value: String,
 }
 
-/// The model's `PkgRec`.
+/// The model's `CanRec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageFact {
+pub struct CanFact {
     pub name: String,
     pub version: String,
     pub immutable: String,
@@ -47,7 +47,7 @@ pub struct Snapshot {
     pub payload_hash: String,
     pub previous_hash: Option<String>,
     pub sdks: Vec<SdkFact>,
-    pub packages: Vec<PackageFact>,
+    pub cans: Vec<CanFact>,
 }
 
 /// The model's `Candidate`: facts about a fetched envelope. Times are seconds since 1970.
@@ -76,9 +76,9 @@ pub enum Reason {
     SdkRemoved,
     SdkMutated,
     SdkUnrevoked,
-    PackageRemoved,
-    PackageMutated,
-    PackageUnrevoked,
+    CanRemoved,
+    CanMutated,
+    CanUnrevoked,
     SupportWithdrawn,
 }
 
@@ -97,9 +97,9 @@ impl Reason {
         Reason::SdkRemoved,
         Reason::SdkMutated,
         Reason::SdkUnrevoked,
-        Reason::PackageRemoved,
-        Reason::PackageMutated,
-        Reason::PackageUnrevoked,
+        Reason::CanRemoved,
+        Reason::CanMutated,
+        Reason::CanUnrevoked,
         Reason::SupportWithdrawn,
     ];
 }
@@ -119,9 +119,9 @@ impl fmt::Display for Reason {
             Reason::SdkRemoved => "the catalog drops an SDK record that the trusted one has",
             Reason::SdkMutated => "the catalog changes an immutable field of an SDK record",
             Reason::SdkUnrevoked => "the catalog returns a revoked SDK to use",
-            Reason::PackageRemoved => "the catalog drops a package release that the trusted one has",
-            Reason::PackageMutated => "the catalog changes an immutable field of a package release",
-            Reason::PackageUnrevoked => "the catalog returns a revoked package release to use",
+            Reason::CanRemoved => "the catalog drops a can release that the trusted one has",
+            Reason::CanMutated => "the catalog changes an immutable field of a can release",
+            Reason::CanUnrevoked => "the catalog returns a revoked can release to use",
             Reason::SupportWithdrawn => "the catalog withdraws a supported SDK or proof report of a release",
         })
     }
@@ -155,16 +155,16 @@ fn sdk_break(old: &SdkFact, news: &[SdkFact]) -> Option<Reason> {
     }
 }
 
-/// The model's `pkgBreak`.
-fn pkg_break(old: &PackageFact, news: &[PackageFact]) -> Option<Reason> {
+/// The model's `canBreak`.
+fn can_break(old: &CanFact, news: &[CanFact]) -> Option<Reason> {
     let Some(n) = news.iter().find(|n| n.name == old.name && n.version == old.version) else {
-        return Some(Reason::PackageRemoved);
+        return Some(Reason::CanRemoved);
     };
     if n.immutable != old.immutable {
-        return Some(Reason::PackageMutated);
+        return Some(Reason::CanMutated);
     }
     if old.state == Status::Revoked && n.state != Status::Revoked {
-        return Some(Reason::PackageUnrevoked);
+        return Some(Reason::CanUnrevoked);
     }
     if !old.supported.iter().all(|s| n.supported.contains(s)) || !old.reports.iter().all(|r| n.reports.contains(r)) {
         return Some(Reason::SupportWithdrawn);
@@ -174,7 +174,7 @@ fn pkg_break(old: &PackageFact, news: &[PackageFact]) -> Option<Reason> {
 
 /// The model's `preservationBreak`.
 pub fn preservation_break(old: &Snapshot, new: &Snapshot) -> Option<Reason> {
-    first_reason(old.sdks.iter().map(|o| sdk_break(o, &new.sdks)).chain(old.packages.iter().map(|o| pkg_break(o, &new.packages))))
+    first_reason(old.sdks.iter().map(|o| sdk_break(o, &new.sdks)).chain(old.cans.iter().map(|o| can_break(o, &new.cans))))
 }
 
 /// The model's `decide`: acceptance against the highest trusted snapshot, if any. Checks run

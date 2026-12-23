@@ -119,7 +119,7 @@ pub fn envelope(data: &[u8]) {
 fn envelope_seeds() -> Vec<Vec<u8>> {
     let sdk = SyntheticSdk::new("0.1.0");
     let sdks = vec![record(&sdk.manifest, &sdk.archive(), Status::Active, ISSUED)];
-    let valid = Catalog { sequence: 1, issued: ISSUED, previous: None, sdks, packages: vec![] }.envelope();
+    let valid = Catalog { sequence: 1, issued: ISSUED, previous: None, sdks, cans: vec![] }.envelope();
     let unsigned = format!(r#"{{"schema":1,"keyId":"{}","payload":"e30=","signature":""}}"#, root().key_id());
     vec![valid, unsigned.into_bytes(), b"{}".to_vec()]
 }
@@ -157,8 +157,8 @@ pub fn manifest(data: &[u8]) {
     let Ok(m) = Manifest::parse(data) else { return };
     assert!(Manifest::parse(m.text().as_bytes()).as_ref() == Ok(&m), "a manifest's round trip differs");
     let mut more = m.clone();
-    more.dependencies.insert("rt_fuzz".into(), "9.9.9".into());
-    // A manifest named rt_fuzz cannot depend on itself, and one at the size limit cannot grow.
+    more.dependencies.insert("fuzz".into(), "9.9.9".into());
+    // A manifest named fuzz cannot depend on itself, and one at the size limit cannot grow.
     if more.check().is_err() || data.len() + 256 > rack_schema::MAX_MANIFEST_BYTES {
         return;
     }
@@ -169,10 +169,10 @@ pub fn manifest(data: &[u8]) {
 fn manifest_seeds() -> Vec<Vec<u8>> {
     let head = "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\nsdk = \"0.1.0\"\n";
     [
-        format!("{head}\n[dependencies]\nrt_packet = \"1.0.0\"\n"),
+        format!("{head}\n[dependencies]\ntincan = \"1.0.0\"\n"),
         format!("{head}description = 'Hex' # mine\nhomepage = \"https://example.test/x\"\nlicense = \"MIT\"\n"),
-        format!("{head}dependencies = {{ rt_hex = \"1.0.0\", rt_packet = \"1.0.0\" }}\n"),
-        format!("{head}dependencies.rt_hex = \"1.0.0\"\n"),
+        format!("{head}dependencies = {{ hexbite = \"1.0.0\", tincan = \"1.0.0\" }}\n"),
+        format!("{head}dependencies.hexbite = \"1.0.0\"\n"),
         head.replace("demo", "rattle"),
     ]
     .map(String::into_bytes)

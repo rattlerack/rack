@@ -1,9 +1,13 @@
 # rack
 
 RattleRack is a developer distribution for the Rattle language: `rack`, a toolchain,
-project and package CLI written in Rust; a prebuilt, pinned Rattle SDK; a curated registry
-of signed source packages; and a reproducible, proof-enabled Bazel build workflow. Its
+project CLI written in Rust; a prebuilt, pinned Rattle SDK; a curated registry
+of signed rattle cans; and a reproducible, proof-enabled Bazel build workflow. Its
 home page is <https://rattlerack.com>.
+
+A **rattle can** (a **can**, for short) is a Rattle library published in rack's registry: its source,
+specifications and proofs, in one archive that never changes. The registry checks every proof
+before it publishes one, and rack checks them again when you build with it.
 
 > **Warning: experimental research software.** Rattle is an experimental
 > research language and toolchain. Its upstream is a research preview that is
@@ -24,7 +28,7 @@ home page is <https://rattlerack.com>.
 - Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
 - How-to guides: [install rack and the SDK](docs/how-to/install-rack.md),
   [build offline and on another host](docs/how-to/build-offline.md),
-  [publish a library](docs/how-to/publish-a-library.md),
+  [publish a rattle can](docs/how-to/publish-a-can.md),
   [troubleshoot](docs/how-to/troubleshoot.md)
 - Reference: [rack commands](docs/reference/cli.md), [the release](docs/reference/release.md),
   [the registry](docs/reference/registry.md)
@@ -42,16 +46,16 @@ home page is <https://rattlerack.com>.
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
 | `crates/bazel` | The confined bubblewrap sandbox in a delegated cgroup, its init and probe, and Bazel's build, test and module graph run in it |
 | `crates/sdk` | The SDK store: install, use, default, remove and list, and rack doctor |
-| `crates/licenses` | The texts of the licences a published library may use, and whether a LICENSE file is one of them |
-| `crates/publish` | A package's canonical archive and submission, the publication policy, the registry's ledger and catalog state, review, the checked build, publication, signed catalog snapshots and the static site |
-| `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; package prepare; and the registry build's check |
+| `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
+| `crates/publish` | A can's canonical archive and submission, the publication policy, the registry's ledger and catalog state, review, the checked build, publication, signed catalog snapshots and the static site |
+| `crates/workflow` | add, remove, sdk use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/cli` | The `rack` command: every command, its help, flags and `--json` results, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic SDK |
 | `templates/` | The project templates rack init copies |
 | `docs/` | The documentation |
-| `examples/demo` | A program that uses the seed libraries, with the files rack generated for it |
-| `registry/` | The seed libraries and their submissions |
+| `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
+| `registry/` | The seed cans and their submissions |
 | `release/versions/` | The id of the SDK rack ships with, and when that SDK was first released |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
@@ -86,7 +90,7 @@ UUID) and `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
 raw 32 bytes) at build time; a build without them refuses to reach a registry. A release also
 carries its release line, from the variables `crates/release/src/line.rs` describes; a build
 without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none: it never looks for a
-newer rack, and fetches no SDK or library, which come from the line's release registry. A release's
+newer rack, and fetches no SDK or can, which come from the line's release registry. A release's
 is static, linked with musl.
 
 `qrust test` runs everywhere. The tests that need more are skipped where it is missing, and say

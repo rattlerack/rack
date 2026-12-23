@@ -3,12 +3,12 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 The registry's catalog state (specification sections 7.3, 7.4, 8.5 and 9,
-"Package state", F14 and F15): the ledger of SDK records, package releases and
+"Can state", F14 and F15): the ledger of SDK records, can releases and
 owners that the maintainer's commands change, one event at a time, and from
 which every catalog snapshot is generated. rack's crates/publish
 follows these definitions; a defect is fixed here first.
 
-The records are the catalog model's (`Rack.Catalog.SdkRec` and `PkgRec`), so
+The records are the catalog model's (`Rack.Catalog.SdkRec` and `CanRec`), so
 that the laws can say, in the client's own terms, that no event breaks what a
 client checks of a newer catalog. Whether a submission's bytes, licence, files,
 proof report and uploaded assets pass review is decided before an event is
@@ -21,14 +21,14 @@ namespace Rack.Ledger
 
 open Rack.Catalog
 
-/-- The most package releases a catalog may list (section 7.4). -/
+/-- The most can releases a catalog may list (section 7.4). -/
 def maxReleases : Nat := 500
 
-/-- The registry's records: SDKs, package releases, and each package's owner
-as (package, GitHub login). -/
+/-- The registry's records: SDKs, can releases, and each can's owner
+as (can, GitHub login). -/
 structure Ledger where
   sdks : List SdkRec
-  packages : List PkgRec
+  cans : List CanRec
   owners : List (String × String)
   deriving DecidableEq, Repr
 
@@ -40,13 +40,13 @@ inductive Event where
   | setSdk (id : String) (status : Status)
   /-- Catalogue a release checked against one SDK, with that SDK's proof
   report, submitted by `submitter`, whose release depends on `deps` as
-  (package, minimum version). -/
+  (can, minimum version). -/
   | publish (name version immutable sdk report submitter : String) (deps : List (String × String))
   /-- Add a checked SDK and its proof report to a release. -/
   | attest (name version immutable sdk report : String) (deps : List (String × String))
   /-- Yank, restore or revoke a release. -/
   | setRelease (name version : String) (state : Status)
-  /-- Give a package another owner. -/
+  /-- Give a can another owner. -/
   | setOwner (name owner : String)
   deriving DecidableEq, Repr
 
@@ -78,11 +78,11 @@ inductive Outcome where
 def findSdk (l : Ledger) (id : String) : Option SdkRec :=
   l.sdks.find? (fun s => s.id == id)
 
-/-- The release of a package at a version. -/
-def findRelease (l : Ledger) (name version : String) : Option PkgRec :=
-  l.packages.find? (fun p => p.name == name && p.version == version)
+/-- The release of a can at a version. -/
+def findRelease (l : Ledger) (name version : String) : Option CanRec :=
+  l.cans.find? (fun p => p.name == name && p.version == version)
 
-/-- A package's owner. -/
+/-- A can's owner. -/
 def ownerOf (l : Ledger) (name : String) : Option String :=
   (l.owners.find? (fun o => o.1 == name)).map (·.2)
 
@@ -106,18 +106,18 @@ def depUsable (l : Ledger) (sdk : String) (d : String × String) : Bool :=
   | some r => r.state == .active && r.supported.contains sdk
   | none => false
 
-/-- Whether someone other than `submitter` owns the package. -/
+/-- Whether someone other than `submitter` owns the can. -/
 def ownedByOther (l : Ledger) (name submitter : String) : Bool :=
   match ownerOf l name with
   | some o => o != submitter
   | none => false
 
 /-- The new release a publication adds. -/
-def newRelease (name version immutable sdk report : String) : PkgRec :=
+def newRelease (name version immutable sdk report : String) : CanRec :=
   ⟨name, version, immutable, .active, [sdk], [(sdk, report)]⟩
 
 /-- Whether a release is the one at `name` and `version`. -/
-def isRelease (name version : String) (p : PkgRec) : Bool :=
+def isRelease (name version : String) (p : CanRec) : Bool :=
   p.name == name && p.version == version
 
 /-- The ledger after an event, or why the event is refused. Checks run in this
@@ -139,10 +139,10 @@ def apply (l : Ledger) : Event → Outcome
     else if ownedByOther l name submitter then .refused .unauthorized
     else if !sdkUsable l sdk then .refused .sdkUnusable
     else if !deps.all (depUsable l sdk) then .refused .dependencyUnusable
-    else if l.packages.length ≥ maxReleases then .refused .capacity
+    else if l.cans.length ≥ maxReleases then .refused .capacity
     else .ok {
       sdks := l.sdks,
-      packages := l.packages ++ [newRelease name version immutable sdk report],
+      cans := l.cans ++ [newRelease name version immutable sdk report],
       owners := if (ownerOf l name).isSome then l.owners else l.owners ++ [(name, submitter)] }
   | .attest name version immutable sdk report deps =>
     match findRelease l name version with
@@ -153,7 +153,7 @@ def apply (l : Ledger) : Event → Outcome
       else if r.supported.contains sdk then .refused .alreadySupported
       else if !sdkUsable l sdk then .refused .sdkUnusable
       else if !deps.all (depUsable l sdk) then .refused .dependencyUnusable
-      else .ok { l with packages := l.packages.map (fun x =>
+      else .ok { l with cans := l.cans.map (fun x =>
         if isRelease name version x then
           { x with supported := x.supported ++ [sdk], reports := x.reports ++ [(sdk, report)] }
         else x) }
@@ -163,7 +163,7 @@ def apply (l : Ledger) : Event → Outcome
     | some r =>
       match transition r.state st with
       | some e => .refused e
-      | none => .ok { l with packages := l.packages.map (fun x =>
+      | none => .ok { l with cans := l.cans.map (fun x =>
         if isRelease name version x then { x with state := st } else x) }
   | .setOwner name owner =>
     match ownerOf l name with

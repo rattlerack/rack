@@ -190,8 +190,8 @@ theorem decideGenerated_unedited_written : UneditedAreWritten decideGenerated :=
 /-- The type of minimal version selection's choice. -/
 abbrev Selection := List Request → String → Option Version
 
-/-- The version picked for a package is one that was requested, and is no
-smaller than any request for it; a package that is requested gets a version
+/-- The version picked for a can is one that was requested, and is no
+smaller than any request for it; a can that is requested gets a version
 (section 8.3: the largest requested minimum, not the newest release). -/
 @[lungo_spec "lungo.state"]
 def PicksTheLargestRequest (f : Selection) : Prop :=

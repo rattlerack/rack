@@ -6,7 +6,7 @@ What the ledger's events guarantee, proved, and registered with lungo as
 claims about `apply`: every accepted event keeps the ledger well formed and
 breaks nothing a client checks of a newer catalog (no record dropped or
 changed, no revoked record restored, no support withdrawn), no version is
-published twice, only a package's owner publishes it, a publication needs an
+published twice, only a can's owner publishes it, a publication needs an
 active SDK and usable dependencies, and the ledger never passes its capacity.
 -/
 import Lungo
@@ -68,7 +68,7 @@ theorem firstReason_of_all_none : ∀ {l : List (Option Reason)}, (∀ x ∈ l, 
     exact firstReason_of_all_none (fun y hy => h y (List.mem_cons_of_mem _ hy))
 
 theorem preservationBreak_of {t s : Snapshot}
-    (hs : ∀ o ∈ t.sdks, sdkBreak o s.sdks = none) (hp : ∀ o ∈ t.packages, pkgBreak o s.packages = none) :
+    (hs : ∀ o ∈ t.sdks, sdkBreak o s.sdks = none) (hp : ∀ o ∈ t.cans, canBreak o s.cans = none) :
     preservationBreak t s = none := by
   unfold preservationBreak
   apply firstReason_of_all_none
@@ -91,12 +91,12 @@ theorem sdkBreak_of {o n : SdkRec} {news : List SdkRec}
   · simp [h, hr h]
   · simp [h]
 
-theorem pkgBreak_of {o n : PkgRec} {news : List PkgRec}
+theorem canBreak_of {o n : CanRec} {news : List CanRec}
     (hf : news.find? (fun x => x.name == o.name && x.version == o.version) = some n)
     (hi : n.immutable = o.immutable) (hr : o.state = .revoked → n.state = .revoked)
     (hs : ∀ s ∈ o.supported, s ∈ n.supported) (hp : ∀ r ∈ o.reports, r ∈ n.reports) :
-    pkgBreak o news = none := by
-  unfold pkgBreak
+    canBreak o news = none := by
+  unfold canBreak
   rw [hf]
   simp only [hi, ne_eq, not_true_eq_false, ite_false]
   have hsx : ¬ ∃ x, x ∈ o.supported ∧ ¬ x ∈ n.supported := fun ⟨x, hx, hn⟩ => hn (hs x hx)
@@ -108,37 +108,37 @@ theorem pkgBreak_of {o n : PkgRec} {news : List PkgRec}
 /-! ## Lemmas about the ledger -/
 
 /-- The parts of a ledger a client's check of a newer catalog reads. -/
-def snap (l : Ledger) : Snapshot := ⟨0, "", none, l.sdks, l.packages⟩
+def snap (l : Ledger) : Snapshot := ⟨0, "", none, l.sdks, l.cans⟩
 
 /-- A release's identity. -/
-def key (p : PkgRec) : String × String := (p.name, p.version)
+def key (p : CanRec) : String × String := (p.name, p.version)
 
 /-- A ledger is well formed when its SDK ids and release identities are
-distinct, it is within its capacity, and every package with a release has an
+distinct, it is within its capacity, and every can with a release has an
 owner. -/
 def WellFormed (l : Ledger) : Prop :=
-  (l.sdks.map (·.id)).Nodup ∧ (l.packages.map key).Nodup ∧ l.packages.length ≤ maxReleases ∧
-    ∀ p ∈ l.packages, (ownerOf l p.name).isSome
+  (l.sdks.map (·.id)).Nodup ∧ (l.cans.map key).Nodup ∧ l.cans.length ≤ maxReleases ∧
+    ∀ p ∈ l.cans, (ownerOf l p.name).isSome
 
 theorem sdk_find_self {l : List SdkRec} (hn : (l.map (·.id)).Nodup) {o : SdkRec} (ho : o ∈ l) :
     l.find? (fun x => x.id == o.id) = some o :=
   find?_self (·.id) _ (fun n => by simp) hn ho
 
-theorem pkg_find_self {l : List PkgRec} (hn : (l.map key).Nodup) {o : PkgRec} (ho : o ∈ l) :
+theorem can_find_self {l : List CanRec} (hn : (l.map key).Nodup) {o : CanRec} (ho : o ∈ l) :
     l.find? (fun x => x.name == o.name && x.version == o.version) = some o :=
   find?_self key _ (fun n => by simp [key]) hn ho
 
 theorem sdks_kept (l : List SdkRec) (hn : (l.map (·.id)).Nodup) : ∀ o ∈ l, sdkBreak o l = none :=
   fun _ ho => sdkBreak_of (sdk_find_self hn ho) rfl id
 
-theorem packages_kept (l : List PkgRec) (hn : (l.map key).Nodup) : ∀ o ∈ l, pkgBreak o l = none :=
-  fun _ ho => pkgBreak_of (pkg_find_self hn ho) rfl id (fun _ h => h) (fun _ h => h)
+theorem cans_kept (l : List CanRec) (hn : (l.map key).Nodup) : ∀ o ∈ l, canBreak o l = none :=
+  fun _ ho => canBreak_of (can_find_self hn ho) rfl id (fun _ h => h) (fun _ h => h)
 
 theorem findSdk_self {l : Ledger} (hn : (l.sdks.map (·.id)).Nodup) {o : SdkRec} (ho : o ∈ l.sdks) :
     findSdk l o.id = some o := sdk_find_self hn ho
 
-theorem findRelease_self {l : Ledger} (hn : (l.packages.map key).Nodup) {o : PkgRec} (ho : o ∈ l.packages) :
-    findRelease l o.name o.version = some o := pkg_find_self hn ho
+theorem findRelease_self {l : Ledger} (hn : (l.cans.map key).Nodup) {o : CanRec} (ho : o ∈ l.cans) :
+    findRelease l o.name o.version = some o := can_find_self hn ho
 
 theorem find?_append_some {α : Type} {p : α → Bool} {l₁ : List α} {o : α} (l₂ : List α)
     (h : l₁.find? p = some o) : (l₁ ++ l₂).find? p = some o := by
@@ -148,7 +148,7 @@ theorem not_mem_sdk_ids {l : Ledger} {id : String} (h : findSdk l id = none) : i
   not_mem_keys_of_find?_none (·.id) _ (fun n => by simp) h
 
 theorem not_mem_keys {l : Ledger} {name version : String} (h : findRelease l name version = none) :
-    (name, version) ∉ l.packages.map key :=
+    (name, version) ∉ l.cans.map key :=
   not_mem_keys_of_find?_none key _ (fun n => by simp [key]) h
 
 theorem nodup_append_single {α : Type} {l : List α} {x : α} (hn : l.Nodup) (hx : x ∉ l) : (l ++ [x]).Nodup := by
@@ -158,8 +158,8 @@ theorem nodup_append_single {α : Type} {l : List α} {x : α} (hn : l.Nodup) (h
   rw [List.mem_singleton] at hb
   subst hb; subst e; exact hx ha
 
-/-- An owner list mapped by a function that keeps each entry's package keeps
-every package's owner present or absent. -/
+/-- An owner list mapped by a function that keeps each entry's can keeps
+every can's owner present or absent. -/
 theorem ownerOf_isSome_map {l : Ledger} (g : String × String → String × String) (hg : ∀ x, (g x).1 = x.1)
     (name : String) : ((l.owners.map g).find? (fun o => o.1 == name)).isSome = (ownerOf l name).isSome := by
   rw [find?_map_keep _ g (fun x => by simp [hg x])]
@@ -191,7 +191,7 @@ def NoOverwrite (f : Step) : Prop :=
   ∀ l name version immutable sdk report submitter deps, (findRelease l name version).isSome →
     f l (.publish name version immutable sdk report submitter deps) = .refused .duplicateVersion
 
-/-- Only a package's owner publishes it, and the first publisher of a package
+/-- Only a can's owner publishes it, and the first publisher of a can
 becomes its owner. -/
 @[lungo_spec "lungo.state"]
 def OwnerPublishes (f : Step) : Prop :=
@@ -229,7 +229,7 @@ theorem addSdk_ok {l l' : Ledger} {s : SdkRec} (hw : WellFormed l) (h : apply l 
   · apply preservationBreak_of
     · intro o hm
       exact sdkBreak_of (find?_append_some _ (sdk_find_self hn hm)) rfl id
-    · exact packages_kept _ hk
+    · exact cans_kept _ hk
 
 theorem setSdk_ok {l l' : Ledger} {id : String} {st : Status} (hw : WellFormed l)
     (h : apply l (.setSdk id st) = .ok l') : WellFormed l' ∧ preservationBreak (snap l) (snap l') = none := by
@@ -262,7 +262,7 @@ theorem setSdk_ok {l l' : Ledger} {id : String} {st : Status} (hw : WellFormed l
         cases hs
         simp [transition, hrev] at ht
       · simp only [f]; simp [hio, hrev]
-    · exact packages_kept _ hk
+    · exact cans_kept _ hk
 
 theorem publish_ok {l l' : Ledger} {name version immutable sdk report submitter : String}
     {deps : List (String × String)} (hw : WellFormed l)
@@ -285,15 +285,15 @@ theorem publish_ok {l l' : Ledger} {name version immutable sdk report submitter 
   have e := ok_inj h; subst e
   have hnone : findRelease l name version = none := by simpa using hdup
   refine ⟨⟨hn, ?_, ?_, ?_⟩, ?_⟩
-  · show ((l.packages ++ [newRelease name version immutable sdk report]).map key).Nodup
+  · show ((l.cans ++ [newRelease name version immutable sdk report]).map key).Nodup
     rw [List.map_append]
     exact nodup_append_single hk (not_mem_keys hnone)
-  · show (l.packages ++ [newRelease name version immutable sdk report]).length ≤ maxReleases
+  · show (l.cans ++ [newRelease name version immutable sdk report]).length ≤ maxReleases
     simp only [List.length_append, List.length_singleton]; omega
   · intro p hp
     show ((((if (ownerOf l name).isSome then l.owners else l.owners ++ [(name, submitter)])).find?
       (fun o => o.1 == p.name)).map (·.2)).isSome
-    have hnew : p ∈ l.packages ∨ p = newRelease name version immutable sdk report := by
+    have hnew : p ∈ l.cans ∨ p = newRelease name version immutable sdk report := by
       cases List.mem_append.mp hp with
       | inl h => exact Or.inl h
       | inr h => exact Or.inr (List.mem_singleton.mp h)
@@ -314,25 +314,25 @@ theorem publish_ok {l l' : Ledger} {name version immutable sdk report submitter 
   · apply preservationBreak_of
     · exact sdks_kept _ hn
     · intro o hm
-      exact pkgBreak_of (find?_append_some _ (pkg_find_self hk hm)) rfl id (fun _ h => h) (fun _ h => h)
+      exact canBreak_of (find?_append_some _ (can_find_self hk hm)) rfl id (fun _ h => h) (fun _ h => h)
 
 /-- A change to the releases that keeps each one's identity, immutable digest
-and owner's package, takes no SDK or proof report away, and leaves a revoked
+and owner's can, takes no SDK or proof report away, and leaves a revoked
 release revoked, keeps the ledger well formed and append-only. -/
-theorem map_packages_ok {l : Ledger} (f : PkgRec → PkgRec) (hw : WellFormed l)
+theorem map_cans_ok {l : Ledger} (f : CanRec → CanRec) (hw : WellFormed l)
     (hkey : ∀ x, key (f x) = key x) (himm : ∀ x, (f x).immutable = x.immutable)
     (hsup : ∀ x, ∀ s ∈ x.supported, s ∈ (f x).supported) (hrep : ∀ x, ∀ r ∈ x.reports, r ∈ (f x).reports)
-    (hrev : ∀ x ∈ l.packages, x.state = .revoked → (f x).state = .revoked) :
-    WellFormed { l with packages := l.packages.map f } ∧
-      preservationBreak (snap l) (snap { l with packages := l.packages.map f }) = none := by
+    (hrev : ∀ x ∈ l.cans, x.state = .revoked → (f x).state = .revoked) :
+    WellFormed { l with cans := l.cans.map f } ∧
+      preservationBreak (snap l) (snap { l with cans := l.cans.map f }) = none := by
   obtain ⟨hn, hk, hc, ho⟩ := hw
   have hname : ∀ x, (f x).name = x.name := fun x => congrArg Prod.fst (hkey x)
-  have hkeys : (l.packages.map f).map key = l.packages.map key := by
+  have hkeys : (l.cans.map f).map key = l.cans.map key := by
     rw [List.map_map]; congr 1; funext x; exact hkey x
   refine ⟨⟨hn, ?_, ?_, ?_⟩, ?_⟩
-  · show ((l.packages.map f).map key).Nodup
+  · show ((l.cans.map f).map key).Nodup
     rw [hkeys]; exact hk
-  · show (l.packages.map f).length ≤ maxReleases
+  · show (l.cans.map f).length ≤ maxReleases
     rw [List.length_map]; exact hc
   · intro p hp
     obtain ⟨q, hq, e⟩ := List.mem_map.mp hp
@@ -342,15 +342,15 @@ theorem map_packages_ok {l : Ledger} (f : PkgRec → PkgRec) (hw : WellFormed l)
   · apply preservationBreak_of
     · exact sdks_kept _ hn
     · intro o hm
-      have hp : ∀ x, ((fun x : PkgRec => x.name == o.name && x.version == o.version) (f x)) =
-          (fun x : PkgRec => x.name == o.name && x.version == o.version) x := by
+      have hp : ∀ x, ((fun x : CanRec => x.name == o.name && x.version == o.version) (f x)) =
+          (fun x : CanRec => x.name == o.name && x.version == o.version) x := by
         intro x
         have e := hkey x
         simp only [key, Prod.mk.injEq] at e
         simp [e.1, e.2]
-      have hfind : (l.packages.map f).find? (fun x => x.name == o.name && x.version == o.version) = some (f o) := by
-        rw [find?_map_keep _ f hp, pkg_find_self hk hm]; rfl
-      exact pkgBreak_of hfind (himm o) (hrev o hm) (hsup o) (hrep o)
+      have hfind : (l.cans.map f).find? (fun x => x.name == o.name && x.version == o.version) = some (f o) := by
+        rw [find?_map_keep _ f hp, can_find_self hk hm]; rfl
+      exact canBreak_of hfind (himm o) (hrev o hm) (hsup o) (hrep o)
 
 theorem attest_ok {l l' : Ledger} {name version immutable sdk report : String} {deps : List (String × String)}
     (hw : WellFormed l) (h : apply l (.attest name version immutable sdk report deps) = .ok l') :
@@ -369,7 +369,7 @@ theorem attest_ok {l l' : Ledger} {name version immutable sdk report : String} {
   split at h
   · cases h
   have e := ok_inj h; subst e
-  apply map_packages_ok _ hw
+  apply map_cans_ok _ hw
   · intro x; simp only [key]; split <;> rfl
   · intro x; split <;> rfl
   · intro x s hs; split
@@ -394,7 +394,7 @@ theorem setRelease_ok {l l' : Ledger} {name version : String} {st : Status} (hw 
   · cases h
   next ht =>
   have e := ok_inj h; subst e
-  apply map_packages_ok _ hw
+  apply map_cans_ok _ hw
   · intro x; simp only [key]; split <;> rfl
   · intro x; split <;> rfl
   · intro x s hs; split
@@ -433,7 +433,7 @@ theorem setOwner_ok {l l' : Ledger} {name owner : String} (hw : WellFormed l)
     show (((l.owners.map g).find? (fun o => o.1 == p.name)).map (·.2)).isSome
     rw [Option.isSome_map, ownerOf_isSome_map g hg]
     exact ho p hp
-  · exact preservationBreak_of (sdks_kept _ hn) (packages_kept _ hk)
+  · exact preservationBreak_of (sdks_kept _ hn) (cans_kept _ hk)
 
 @[lungo_claim "lungo.law" subject apply spec AppendOnly]
 theorem apply_append_only : AppendOnly apply := by

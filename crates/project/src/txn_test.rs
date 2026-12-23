@@ -5,7 +5,7 @@ use std::fs;
 use std::time::Duration;
 
 use rack_failure::Code;
-use rack_schema::{Lock, LockedPackage};
+use rack_schema::{Lock, LockedCan};
 
 use super::*;
 use crate::generate_test::{demo, test_sdk};
@@ -122,7 +122,7 @@ fn check_fresh_verdicts() {
         sdk_id: "0.1.0".into(),
         sdk_archive_sha256: String::new(),
         bazel_version: String::new(),
-        packages: vec![],
+        cans: vec![],
         upstream_inputs_sha256: String::new(),
         generated_module_sha256: sha256(&module),
         generated_build_sha256: sha256(&build),
@@ -134,7 +134,7 @@ fn check_fresh_verdicts() {
     write(&module, &build);
     p.check_fresh(&m, Some(&lock()), &test_sdk()).expect("fresh");
     let mut older = demo();
-    older.dependencies.remove("rt_hex");
+    older.dependencies.remove("hexbite");
     let old_module = generate_module(&older, &test_sdk()).unwrap();
     let mut edited = module.clone();
     edited.extend_from_slice(b"# mine\n");
@@ -191,7 +191,7 @@ fn lock_round_trip() {
         sdk_id: "0.1.0".into(),
         sdk_archive_sha256: sha256(b"s"),
         bazel_version: "9.3.1".into(),
-        packages: vec![LockedPackage { name: "rt_a".into(), version: "1.0.0".into(), archive_sha256: sha256(b"a"), dependencies: BTreeMap::new() }],
+        cans: vec![LockedCan { name: "a".into(), version: "1.0.0".into(), archive_sha256: sha256(b"a"), dependencies: BTreeMap::new() }],
         upstream_inputs_sha256: sha256(b"u"),
         generated_module_sha256: sha256(b"g"),
         generated_build_sha256: sha256(b"b"),

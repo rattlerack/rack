@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{Archive, Envelope, PackageRecord, Payload, SdkRecord, Time, CATALOG_LIFETIME, SDK_TARGET};
+use rack_schema::{Archive, Envelope, CanRecord, Payload, SdkRecord, Time, CATALOG_LIFETIME, SDK_TARGET};
 
 use super::*;
 
@@ -56,8 +56,8 @@ fn sdk(id: &str) -> SdkRecord {
     }
 }
 
-fn release(name: &str, version: &str) -> PackageRecord {
-    PackageRecord {
+fn release(name: &str, version: &str) -> CanRecord {
+    CanRecord {
         name: name.into(),
         version: version.into(),
         owner: "octo-cat".into(),
@@ -65,12 +65,12 @@ fn release(name: &str, version: &str) -> PackageRecord {
         homepage: "https://example.org".into(),
         license: "MIT".into(),
         dependencies: BTreeMap::new(),
-        archive: Archive { url: format!("https://registry.rattlerack.test/releases/rt_hex/release/1.0.0/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 100 },
+        archive: Archive { url: format!("https://registry.rattlerack.test/releases/hexbite/release/1.0.0/{DIGEST_A}.tar.gz"), sha256: DIGEST_A.into(), size_bytes: 100 },
         source_commit: COMMIT_A.into(),
-        source_path: format!("packages/{name}"),
+        source_path: format!("cans/{name}"),
         supported_sdks: vec!["0.1.0".into()],
         proof_report_sha256_by_sdk: [("0.1.0".to_string(), DIGEST_B.to_string())].into(),
-        proof_report_url_by_sdk: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/rt_hex/release/1.0.0/report.json".to_string())].into(),
+        proof_report_url_by_sdk: [("0.1.0".to_string(), "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json".to_string())].into(),
         state: rack_schema::Status::Active,
         reason: None,
         published_at: ISSUED,
@@ -85,11 +85,11 @@ struct Draft {
     issued: Time,
     previous: Option<String>,
     sdks: Vec<SdkRecord>,
-    packages: Vec<PackageRecord>,
+    cans: Vec<CanRecord>,
 }
 
 fn first_catalog() -> Draft {
-    Draft { registry: REGISTRY_ID.into(), seq: 1, issued: ISSUED, previous: None, sdks: vec![sdk("0.1.0")], packages: vec![release("rt_hex", "1.0.0")] }
+    Draft { registry: REGISTRY_ID.into(), seq: 1, issued: ISSUED, previous: None, sdks: vec![sdk("0.1.0")], cans: vec![release("hexbite", "1.0.0")] }
 }
 
 impl Draft {
@@ -99,14 +99,14 @@ impl Draft {
     }
 
     fn payload(&self) -> Vec<u8> {
-        let owners = self.packages.iter().map(|p| (p.name.clone(), p.owner.clone())).collect();
+        let owners = self.cans.iter().map(|p| (p.name.clone(), p.owner.clone())).collect();
         let p = Payload {
             registry_id: self.registry.clone(),
             sequence: self.seq,
             issued_at: self.issued,
             expires_at: self.issued.add(CATALOG_LIFETIME),
             sdks: self.sdks.clone(),
-            packages: self.packages.clone(),
+            cans: self.cans.clone(),
             owners,
             previous_payload_sha256: self.previous.clone(),
         };
@@ -223,7 +223,7 @@ fn t02_refusals() {
     let s = new_store();
     let good = first.payload();
     let mut altered = first.clone();
-    altered.packages = vec![release("rt_evil", "1.0.0")];
+    altered.cans = vec![release("evil", "1.0.0")];
     let e = Envelope { key_id: key_id(&signing_key()), payload: altered.payload(), signature: signing_key().sign(&good).to_bytes().to_vec() };
     refused("altered payload", &s, &rack_schema::canonical(&e.value()).unwrap(), NOW, Code::Signature, 4, Some(Reason::BadSignature));
 
@@ -248,7 +248,7 @@ fn t02_refusals() {
     let s = new_store();
     accept(&s, &first.envelope(), NOW);
     let mut other = first_catalog();
-    other.packages.push(release("rt_crc32", "1.0.0"));
+    other.cans.push(release("buzztail", "1.0.0"));
     refused("equivocation", &s, &other.envelope(), NOW, Code::Integrity, 4, Some(Reason::Equivocation));
 
     // A missing chain.
@@ -271,31 +271,31 @@ fn t02_refusals() {
     // Two sequences ahead: no chain to check, the records are compared.
     let mut n = first.next().next();
     n.previous = Some(DIGEST_B.into());
-    let mut mutated = release("rt_hex", "1.0.0");
+    let mut mutated = release("hexbite", "1.0.0");
     mutated.archive.sha256 = DIGEST_B.into();
-    n.packages = vec![mutated];
-    refused("release archive changed", &s, &n.envelope(), NOW, Code::Integrity, 4, Some(Reason::PackageMutated));
+    n.cans = vec![mutated];
+    refused("release archive changed", &s, &n.envelope(), NOW, Code::Integrity, 4, Some(Reason::CanMutated));
     let mut sdk_changed = first.next();
     let mut changed = sdk("0.1.0");
     changed.compiler_sha256 = DIGEST_A.into();
     sdk_changed.sdks = vec![changed];
     refused("SDK compiler changed", &s, &sdk_changed.envelope(), NOW, Code::Integrity, 4, Some(Reason::SdkMutated));
     let mut dropped = first.next();
-    dropped.packages = vec![];
-    refused("release removed", &s, &dropped.envelope(), NOW, Code::Integrity, 4, Some(Reason::PackageRemoved));
+    dropped.cans = vec![];
+    refused("release removed", &s, &dropped.envelope(), NOW, Code::Integrity, 4, Some(Reason::CanRemoved));
 
     // A revoked record returned to use.
     let s = new_store();
     let mut second = first.next();
-    let mut revoked = release("rt_hex", "1.0.0");
+    let mut revoked = release("hexbite", "1.0.0");
     revoked.state = rack_schema::Status::Revoked;
     revoked.reason = Some("key compromise".into());
-    second.packages = vec![revoked];
+    second.cans = vec![revoked];
     accept(&s, &first.envelope(), NOW);
     accept(&s, &second.envelope(), NOW);
     let mut third = second.next();
-    third.packages = vec![release("rt_hex", "1.0.0")];
-    refused("unrevoked release", &s, &third.envelope(), NOW, Code::Integrity, 4, Some(Reason::PackageUnrevoked));
+    third.cans = vec![release("hexbite", "1.0.0")];
+    refused("unrevoked release", &s, &third.envelope(), NOW, Code::Integrity, 4, Some(Reason::CanUnrevoked));
 
     // A malformed envelope.
     let s = new_store();
@@ -323,13 +323,13 @@ fn t02_yanked_and_revoked_records() {
     let mut revoked_sdk = sdk("0.3.0");
     revoked_sdk.status = rack_schema::Status::Revoked;
     c.sdks.extend([yanked_sdk, revoked_sdk]);
-    let mut yanked = release("rt_crc32", "1.0.0");
+    let mut yanked = release("buzztail", "1.0.0");
     yanked.state = rack_schema::Status::Yanked;
     yanked.reason = Some("wrong polynomial".into());
-    let mut revoked = release("rt_packet", "1.0.0");
+    let mut revoked = release("tincan", "1.0.0");
     revoked.state = rack_schema::Status::Revoked;
     revoked.reason = Some("malicious upload".into());
-    c.packages.extend([yanked, revoked]);
+    c.cans.extend([yanked, revoked]);
     let s = new_store();
     let cat = s.accept(&c.envelope(), NOW).unwrap();
     let check = |name: &str, got: rack_failure::Result<Option<String>>, code: Option<Code>, exit: i32, warns: bool| match (got, code) {
@@ -340,12 +340,12 @@ fn t02_yanked_and_revoked_records() {
         }
         (got, code) => panic!("{name}: {got:?}, want {code:?}"),
     };
-    check("active release", cat.use_package("rt_hex", "1.0.0", Use::Fresh), None, 0, false);
-    check("yanked release, new lock", cat.use_package("rt_crc32", "1.0.0", Use::Fresh), Some(Code::Yanked), 5, false);
-    check("yanked release, locked while active", cat.use_package("rt_crc32", "1.0.0", Use::Locked(Status::Active)), None, 0, true);
-    check("yanked release, locked while yanked", cat.use_package("rt_crc32", "1.0.0", Use::Locked(Status::Yanked)), Some(Code::Yanked), 5, false);
-    check("revoked release, locked", cat.use_package("rt_packet", "1.0.0", Use::Locked(Status::Active)), Some(Code::Revoked), 4, false);
-    check("unknown release", cat.use_package("rt_none", "1.0.0", Use::Fresh), Some(Code::Resolution), 5, false);
+    check("active release", cat.use_can("hexbite", "1.0.0", Use::Fresh), None, 0, false);
+    check("yanked release, new lock", cat.use_can("buzztail", "1.0.0", Use::Fresh), Some(Code::Yanked), 5, false);
+    check("yanked release, locked while active", cat.use_can("buzztail", "1.0.0", Use::Locked(Status::Active)), None, 0, true);
+    check("yanked release, locked while yanked", cat.use_can("buzztail", "1.0.0", Use::Locked(Status::Yanked)), Some(Code::Yanked), 5, false);
+    check("revoked release, locked", cat.use_can("tincan", "1.0.0", Use::Locked(Status::Active)), Some(Code::Revoked), 4, false);
+    check("unknown release", cat.use_can("none", "1.0.0", Use::Fresh), Some(Code::Resolution), 5, false);
     check("active SDK", cat.use_sdk("0.1.0", Use::Fresh), None, 0, false);
     check("yanked SDK, new install", cat.use_sdk("0.2.0", Use::Fresh), Some(Code::Yanked), 5, false);
     check("yanked SDK, locked while active", cat.use_sdk("0.2.0", Use::Locked(Status::Active)), None, 0, true);

@@ -1,6 +1,6 @@
 [package]
 name = "rack-registrytest"
-description = "A registry for rack's tests: a fixture signing key no release trusts, signed catalogs, packed SDK and package archives, and a local HTTPS origin"
+description = "A registry for rack's tests: a fixture signing key no release trusts, signed catalogs, packed SDK and can archives, and a local HTTPS origin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

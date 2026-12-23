@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rack_failure::{Code, Error, Result};
 use rack_project::{MANIFEST_FILE, MODULE_FILE};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{LockedPackage, PackageRecord, ProofReport, ProofReportSdk, ProofReportStep, SdkManifest, Time};
+use rack_schema::{LockedCan, CanRecord, ProofReport, ProofReportSdk, ProofReportStep, SdkManifest, Time};
 use rack_transport::{Cancel, Cas, Policy};
 use rack_trust::Catalog;
 
@@ -37,7 +37,7 @@ pub struct CheckResult {
     pub build: ProofReportStep,
     pub test: ProofReportStep,
     pub tests: BTreeMap<String, String>,
-    pub graph: Vec<LockedPackage>,
+    pub graph: Vec<LockedCan>,
     pub evidence: BTreeMap<String, PathBuf>,
 }
 
@@ -45,22 +45,22 @@ pub struct CheckResult {
 /// build and rack test run them. It fails unless every proof checks and every test passes.
 pub type Checker<'a> = &'a dyn Fn(&CheckRequest) -> Result<CheckResult>;
 
-/// Writes a candidate's package as a project in `dir`, selecting the SDK it is checked against:
+/// Writes a candidate's can as a project in `dir`, selecting the SDK it is checked against:
 /// for another SDK than its own, rack.toml and MODULE.bazel are written for that SDK, as a
 /// consumer's registry module is.
 fn stage(c: &Candidate, dir: &Path) -> Result<()> {
-    for f in &c.package.tree.files {
+    for f in &c.can.tree.files {
         let target = dir.join(&f.path);
         let parent = target.parent().unwrap_or(dir);
         fs::create_dir_all(parent).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", parent.display())))?;
         fs::write(&target, &f.data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", target.display())))?;
     }
-    if c.sdk.id == c.package.manifest.sdk {
+    if c.sdk.id == c.can.manifest.sdk {
         return Ok(());
     }
-    let mut m = c.package.manifest.clone();
+    let mut m = c.can.manifest.clone();
     m.sdk = c.sdk.id.clone();
-    let manifest = rack_project::edit_manifest(c.package.tree.get(MANIFEST_FILE).unwrap_or_default(), &m)?;
+    let manifest = rack_project::edit_manifest(c.can.tree.get(MANIFEST_FILE).unwrap_or_default(), &m)?;
     let module = rack_project::generate_module(&m, &c.sdk)?;
     for (name, data) in [(MANIFEST_FILE, manifest), (MODULE_FILE, module)] {
         fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {name}")))?;
@@ -76,11 +76,11 @@ fn stage(c: &Candidate, dir: &Path) -> Result<()> {
 /// the check sees only them. Nothing an author wrote is taken as evidence: the report records
 /// what the build found.
 #[allow(clippy::too_many_arguments)]
-pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<PackageRecord> {
+pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<CanRecord> {
     prepare_out(out)?;
     let payload = s.ledger.payload(&s.config.registry_id, 1, now, None);
     let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload };
-    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.sdk.id, &c.package.manifest.dependencies, Mode::ForNewLock).map_err(|e| {
+    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.sdk.id, &c.can.manifest.dependencies, Mode::ForNewLock).map_err(|e| {
         Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", c.record.name, c.record.version)).with("rule", RULE_DEPENDENCY)
     })?;
     let releases = found.exposed(&cat);
@@ -96,7 +96,7 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
     result
 }
 
-fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<PackageRecord> {
+fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<CanRecord> {
     let work = make_temp_dir(out, "project-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a project folder in {}", out.display())))?;
     let result = check_staged(s, c, check, releases, view, &work, out, now);
     let removed = rack_project::remove_tree(&work).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", work.display())));

@@ -283,9 +283,9 @@ pub fn last_lines(s: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// A result's packages as NAME@VERSION, in its order.
-pub fn packages(result: &Value) -> Vec<String> {
-    let list = result["packages"].as_array().unwrap_or_else(|| panic!("no packages in {result}"));
+/// A result's cans as NAME@VERSION, in its order.
+pub fn cans(result: &Value) -> Vec<String> {
+    let list = result["cans"].as_array().unwrap_or_else(|| panic!("no cans in {result}"));
     list.iter().map(|p| format!("{}@{}", text(&p["name"]), text(&p["version"]))).collect()
 }
 
@@ -358,21 +358,21 @@ pub fn percentile95(times: &[Duration]) -> Duration {
     sorted[(95 * sorted.len()).div_ceil(100) - 1]
 }
 
-/// Section 11's synthetic catalog: 100 packages of five releases each, rt_scale_000 to
-/// rt_scale_099 at 1.0.0 to 1.0.4. Every release of rt_scale_N, for N from 1 to 49, needs
-/// rt_scale_N-1 at 1.0.4, so that the graph of rt_scale_049 is 50 packages.
+/// Section 11's synthetic catalog: 100 cans of five releases each, scale_000 to
+/// scale_099 at 1.0.0 to 1.0.4. Every release of scale_N, for N from 1 to 49, needs
+/// scale_N-1 at 1.0.4, so that the graph of scale_049 is 50 cans.
 pub fn scale_libraries(sdk: &str) -> Vec<Library> {
     let mut libraries = Vec::new();
     for n in 0..100 {
         for patch in 0..5 {
             let (deps, body) = if (1..=49).contains(&n) {
-                let dep = format!("rt_scale_{:03}", n - 1);
+                let dep = format!("scale_{:03}", n - 1);
                 (BTreeMap::from([(dep.clone(), "1.0.4".to_string())]), format!("{dep}::level()"))
             } else {
                 (BTreeMap::new(), patch.to_string())
             };
             libraries.push(Library {
-                name: format!("rt_scale_{n:03}"),
+                name: format!("scale_{n:03}"),
                 version: format!("1.0.{patch}"),
                 deps,
                 source: format!("//! A library of section 11's synthetic catalog.\n\n/// Its level.\n#[total]\npub fn level() -> u8 {{\n    {body}\n}}\n"),
@@ -399,14 +399,14 @@ mod tests {
         assert_eq!(percentile95(&[ms(7)]), ms(7));
     }
 
-    // Section 11's envelope: 100 packages, 500 releases, and a graph of 50 packages.
+    // Section 11's envelope: 100 cans, 500 releases, and a graph of 50 cans.
     #[test]
     fn scale_catalog_has_section_11s_size() {
         let libraries = scale_libraries("0.1.0");
         let names: std::collections::BTreeSet<&str> = libraries.iter().map(|l| l.name.as_str()).collect();
         assert_eq!((names.len(), libraries.len()), (100, 500));
         let release = |name: &str, version: &str| libraries.iter().find(|l| l.name == name && l.version == version).unwrap_or_else(|| panic!("no {name}@{version}"));
-        let (mut graph, mut next) = (1, release("rt_scale_049", "1.0.4"));
+        let (mut graph, mut next) = (1, release("scale_049", "1.0.4"));
         while let Some((name, version)) = next.deps.iter().next() {
             assert_eq!(next.deps.len(), 1);
             next = release(name, version);

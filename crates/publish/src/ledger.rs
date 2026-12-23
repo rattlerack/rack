@@ -1,6 +1,6 @@
 //! The registry ledger's decision. It follows the Lean model in `formal/RackFormal/Ledger.lean`
 //! definition by definition, in the same order of checks: [`step`] is its `apply`, on the same
-//! facts the catalog decision reads ([`SdkFact`] and [`PackageFact`]), and
+//! facts the catalog decision reads ([`SdkFact`] and [`CanFact`]), and
 //! `formal/RackFormal/LedgerLaws.lean` proves its laws. `tests/model` checks the two against each
 //! other. A defect is fixed in the model first.
 
@@ -8,13 +8,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Change, PackageRecord, Payload, SdkRecord, Status as RecordStatus, Time, CATALOG_LIFETIME};
-use rack_trust::{PackageFact, Report, SdkFact, Status, locked_state, package_fact_of, sdk_fact_of};
+use rack_schema::{Change, CanRecord, Payload, SdkRecord, Status as RecordStatus, Time, CATALOG_LIFETIME};
+use rack_trust::{CanFact, Report, SdkFact, Status, locked_state, can_fact_of, sdk_fact_of};
 
-use crate::policy::{policy_error, RULE_CAPACITY, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_NAMESPACE, RULE_OWNER, RULE_REVIEW, RULE_SDK, RULE_STATUS};
+use crate::policy::{policy_error, RULE_CAPACITY, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_NAME, RULE_OWNER, RULE_REVIEW, RULE_SDK, RULE_STATUS};
 
-/// The most package releases a catalog may list (section 7.4).
-pub const MAX_RELEASES: usize = rack_schema::MAX_PACKAGE_RELEASES;
+/// The most can releases a catalog may list (section 7.4).
+pub const MAX_RELEASES: usize = rack_schema::MAX_CAN_RELEASES;
 
 /// Why the ledger refuses an event, as the model's `Refusal`, in its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +40,7 @@ impl Refusal {
     pub fn rule(self) -> &'static str {
         match self {
             Refusal::DuplicateVersion | Refusal::RecordMismatch | Refusal::AlreadySupported => RULE_DUPLICATE,
-            Refusal::Unauthorized => RULE_NAMESPACE,
+            Refusal::Unauthorized => RULE_NAME,
             Refusal::SdkUnusable | Refusal::SdkExists | Refusal::SdkNotActive | Refusal::SdkUnknown => RULE_SDK,
             Refusal::DependencyUnusable => RULE_DEPENDENCY,
             Refusal::Capacity => RULE_CAPACITY,
@@ -58,14 +58,14 @@ impl fmt::Display for Refusal {
             Refusal::RevokedIsFinal => "the record is revoked, and a revoked record never changes",
             Refusal::Unchanged => "the record already has this status or owner",
             Refusal::DuplicateVersion => "this version is already published, and a published version is never replaced",
-            Refusal::Unauthorized => "the package belongs to another owner",
+            Refusal::Unauthorized => "the can belongs to another owner",
             Refusal::SdkUnusable => "the SDK is not an active SDK of the ledger",
             Refusal::DependencyUnusable => "a dependency's minimum version is not an active release checked against the SDK",
-            Refusal::Capacity => "the catalog would list more than 500 package releases",
+            Refusal::Capacity => "the catalog would list more than 500 can releases",
             Refusal::ReleaseUnknown => "the ledger has no such release",
             Refusal::RecordMismatch => "the release's immutable fields differ from the published record's",
             Refusal::AlreadySupported => "the release is already checked against this SDK",
-            Refusal::OwnerUnknown => "the ledger has no release of this package, so it has no owner",
+            Refusal::OwnerUnknown => "the ledger has no release of this can, so it has no owner",
         })
     }
 }
@@ -85,14 +85,14 @@ pub fn refusal_of(err: &(dyn std::error::Error + 'static)) -> Option<Refusal> {
     None
 }
 
-/// A package's owner, as the model's (package, login).
+/// A can's owner, as the model's (can, login).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {
     pub name: String,
     pub login: String,
 }
 
-/// A dependency's minimum version, as the model's (package, version).
+/// A dependency's minimum version, as the model's (can, version).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dep {
     pub name: String,
@@ -103,7 +103,7 @@ pub struct Dep {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
     pub sdks: Vec<SdkFact>,
-    pub packages: Vec<PackageFact>,
+    pub cans: Vec<CanFact>,
     pub owners: Vec<Owner>,
 }
 
@@ -136,8 +136,8 @@ fn find_sdk<'a>(f: &'a Facts, id: &str) -> Option<&'a SdkFact> {
     f.sdks.iter().find(|s| s.id == id)
 }
 
-fn find_release<'a>(f: &'a Facts, name: &str, version: &str) -> Option<&'a PackageFact> {
-    f.packages.iter().find(|p| p.name == name && p.version == version)
+fn find_release<'a>(f: &'a Facts, name: &str, version: &str) -> Option<&'a CanFact> {
+    f.cans.iter().find(|p| p.name == name && p.version == version)
 }
 
 fn owner_of<'a>(f: &'a Facts, name: &str) -> Option<&'a str> {
@@ -205,11 +205,11 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
             if !deps.iter().all(|d| dep_usable(f, sdk, d)) {
                 return Err(Refusal::DependencyUnusable);
             }
-            if f.packages.len() >= MAX_RELEASES {
+            if f.cans.len() >= MAX_RELEASES {
                 return Err(Refusal::Capacity);
             }
             let mut n = f.clone();
-            n.packages.push(PackageFact {
+            n.cans.push(CanFact {
                 name: name.clone(),
                 version: version.clone(),
                 immutable: immutable.clone(),
@@ -240,7 +240,7 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
                 return Err(Refusal::DependencyUnusable);
             }
             let mut n = f.clone();
-            for p in n.packages.iter_mut().filter(|p| &p.name == name && &p.version == version) {
+            for p in n.cans.iter_mut().filter(|p| &p.name == name && &p.version == version) {
                 p.supported.push(sdk.clone());
                 p.reports.push(Report { sdk: sdk.clone(), value: report.clone() });
             }
@@ -252,7 +252,7 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
                 return Err(why);
             }
             let mut n = f.clone();
-            for p in n.packages.iter_mut().filter(|p| &p.name == name && &p.version == version) {
+            for p in n.cans.iter_mut().filter(|p| &p.name == name && &p.version == version) {
                 p.state = *status;
             }
             Ok(n)
@@ -275,7 +275,7 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ledger {
     pub sdks: Vec<SdkRecord>,
-    pub releases: Vec<PackageRecord>,
+    pub releases: Vec<CanRecord>,
     pub owners: Vec<Owner>,
 }
 
@@ -287,7 +287,7 @@ impl Ledger {
             f.sdks.push(sdk_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute SDK {}'s facts", r.id)))?);
         }
         for r in &self.releases {
-            f.packages.push(package_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute {}@{}'s facts", r.name, r.version)))?);
+            f.cans.push(can_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute {}@{}'s facts", r.name, r.version)))?);
         }
         Ok(f)
     }
@@ -298,11 +298,11 @@ impl Ledger {
     }
 
     /// The ledger's record of a release.
-    pub fn release(&self, name: &str, version: &str) -> Option<&PackageRecord> {
+    pub fn release(&self, name: &str, version: &str) -> Option<&CanRecord> {
         self.releases.iter().find(|r| r.name == name && r.version == version)
     }
 
-    /// A package's owner.
+    /// A can's owner.
     pub fn owner(&self, name: &str) -> Option<&str> {
         self.owners.iter().find(|o| o.name == name).map(|o| o.login.as_str())
     }
@@ -372,7 +372,7 @@ impl Ledger {
             issued_at: issued,
             expires_at: issued.add(CATALOG_LIFETIME),
             sdks,
-            packages: releases,
+            cans: releases,
             owners,
             previous_payload_sha256: previous,
         }
@@ -393,7 +393,7 @@ fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
 fn facts_equal(a: &Facts, b: &Facts) -> bool {
     let norm = |f: &Facts| {
         let mut f = f.clone();
-        for p in &mut f.packages {
+        for p in &mut f.cans {
             p.reports.sort_by(|x, y| x.sdk.cmp(&y.sdk));
         }
         f
@@ -408,7 +408,7 @@ fn deps_of(m: &BTreeMap<String, String>) -> Vec<Dep> {
 /// Checks what the model takes as given of a publication or attestation: a release record that
 /// is active, checked against exactly one SDK with its proof report, and published by the
 /// submitter its review names.
-fn check_release_change(kind: &str, r: &PackageRecord, v: &rack_schema::Review) -> Result<()> {
+fn check_release_change(kind: &str, r: &CanRecord, v: &rack_schema::Review) -> Result<()> {
     if r.state != RecordStatus::Active || r.reason.is_some() {
         return Err(policy_error(RULE_STATUS, "", format!("{}@{} must be {kind} as active, with no reason", r.name, r.version)));
     }
@@ -431,7 +431,7 @@ pub fn event_of(c: &Change) -> Result<Event> {
         Change::SetSdk { id, status, .. } => Event::SetSdk { id: id.clone(), status: locked_state(*status) },
         Change::Publish { release, review } | Change::Attest { release, review } => {
             check_release_change(c.kind(), release, review)?;
-            let f = package_fact_of(release).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute {}@{}'s facts", release.name, release.version)))?;
+            let f = can_fact_of(release).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute {}@{}'s facts", release.name, release.version)))?;
             let sdk = release.supported_sdks[0].clone();
             let report = f.reports.iter().find(|r| r.sdk == sdk).map(|r| r.value.clone()).unwrap_or_default();
             let (name, version, immutable, deps) = (release.name.clone(), release.version.clone(), f.immutable, deps_of(&release.dependencies));

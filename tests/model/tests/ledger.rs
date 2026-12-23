@@ -6,7 +6,7 @@
 use lungo::List;
 use rack_model::{catalog, ledger as formal};
 use rack_publish::{Dep, Event, Facts, MAX_RELEASES, Owner, Refusal, step};
-use rack_trust::{PackageFact, Report, SdkFact, Status};
+use rack_trust::{CanFact, Report, SdkFact, Status};
 
 mod go_rand;
 use go_rand::Pcg;
@@ -34,10 +34,10 @@ fn pairs(deps: &[Dep]) -> List<(String, String)> {
 fn model_ledger(f: &Facts) -> formal::Ledger {
     formal::Ledger {
         sdks: f.sdks.iter().map(|s| catalog::SdkRec { id: s.id.clone(), immutable: s.immutable.clone(), status: model_status(s.status) }).collect(),
-        packages: f
-            .packages
+        cans: f
+            .cans
             .iter()
-            .map(|p| catalog::PkgRec {
+            .map(|p| catalog::CanRec {
                 name: p.name.clone(),
                 version: p.version.clone(),
                 immutable: p.immutable.clone(),
@@ -53,11 +53,11 @@ fn model_ledger(f: &Facts) -> formal::Ledger {
 fn rack_facts(l: &formal::Ledger) -> Facts {
     Facts {
         sdks: l.sdks.0.iter().map(|s| SdkFact { id: s.id.clone(), immutable: s.immutable.clone(), status: rack_status(&s.status) }).collect(),
-        packages: l
-            .packages
+        cans: l
+            .cans
             .0
             .iter()
-            .map(|p| PackageFact {
+            .map(|p| CanFact {
                 name: p.name.clone(),
                 version: p.version.clone(),
                 immutable: p.immutable.clone(),
@@ -119,7 +119,7 @@ fn agree_step(name: &str, f: &Facts, e: &Event) -> Result<Facts, Refusal> {
 }
 
 const SDKS: [&str; 3] = ["0.1.0", "0.2.0", "0.3.0"];
-const NAMES: [&str; 3] = ["rt_a", "rt_b", "rt_c"];
+const NAMES: [&str; 3] = ["a", "b", "c"];
 const VERSIONS: [&str; 2] = ["1.0.0", "1.1.0"];
 const LOGINS: [&str; 2] = ["alice", "bob"];
 const STATUSES: [Status; 3] = [Status::Active, Status::Yanked, Status::Revoked];
@@ -223,8 +223,8 @@ fn publish_event(name: &str, version: &str, submitter: &str, deps: Vec<Dep>) -> 
 fn ledger_agrees_with_model_at_capacity() {
     let mut f = Facts { sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "s".into(), status: Status::Active }], ..Facts::default() };
     for i in 0..MAX_RELEASES - 1 {
-        f.packages.push(PackageFact {
-            name: "rt_bulk".into(),
+        f.cans.push(CanFact {
+            name: "bulk".into(),
             version: format!("1.0.{i}"),
             immutable: "i".into(),
             state: Status::Active,
@@ -232,9 +232,9 @@ fn ledger_agrees_with_model_at_capacity() {
             reports: vec![Report { sdk: "0.1.0".into(), value: "r".into() }],
         });
     }
-    f.owners = vec![Owner { name: "rt_bulk".into(), login: "alice".into() }];
-    let full = agree_step("publish 2.0.0", &f, &publish_event("rt_bulk", "2.0.0", "alice", vec![])).expect("the 500th release is refused");
-    assert_eq!(agree_step("publish 2.0.1", &full, &publish_event("rt_bulk", "2.0.1", "alice", vec![])).err(), Some(Refusal::Capacity), "the 501st release");
+    f.owners = vec![Owner { name: "bulk".into(), login: "alice".into() }];
+    let full = agree_step("publish 2.0.0", &f, &publish_event("bulk", "2.0.0", "alice", vec![])).expect("the 500th release is refused");
+    assert_eq!(agree_step("publish 2.0.1", &full, &publish_event("bulk", "2.0.1", "alice", vec![])).err(), Some(Refusal::Capacity), "the 501st release");
 }
 
 // Each refusal, reached on purpose, is the model's.
@@ -242,21 +242,21 @@ fn ledger_agrees_with_model_at_capacity() {
 fn ledger_agrees_with_model_on_each_refusal() {
     let active = SdkFact { id: "0.1.0".into(), immutable: "s".into(), status: Status::Active };
     let base = step(&Facts::default(), &Event::AddSdk(active.clone())).unwrap();
-    let with_hex = step(&base, &publish_event("rt_hex", "1.0.0", "alice", vec![])).unwrap();
-    let revoked = step(&with_hex, &Event::SetRelease { name: "rt_hex".into(), version: "1.0.0".into(), status: Status::Revoked }).unwrap();
-    let attest = |immutable: &str| Event::Attest { name: "rt_hex".into(), version: "1.0.0".into(), immutable: immutable.into(), sdk: "0.1.0".into(), report: String::new(), deps: vec![] };
+    let with_hex = step(&base, &publish_event("hexbite", "1.0.0", "alice", vec![])).unwrap();
+    let revoked = step(&with_hex, &Event::SetRelease { name: "hexbite".into(), version: "1.0.0".into(), status: Status::Revoked }).unwrap();
+    let attest = |immutable: &str| Event::Attest { name: "hexbite".into(), version: "1.0.0".into(), immutable: immutable.into(), sdk: "0.1.0".into(), report: String::new(), deps: vec![] };
     let cases: Vec<(&str, &Facts, Event, Refusal)> = vec![
         ("sdk exists", &base, Event::AddSdk(active.clone()), Refusal::SdkExists),
         ("sdk not active", &base, Event::AddSdk(SdkFact { id: "0.2.0".into(), immutable: String::new(), status: Status::Yanked }), Refusal::SdkNotActive),
         ("sdk unknown", &base, Event::SetSdk { id: "9.9.9".into(), status: Status::Yanked }, Refusal::SdkUnknown),
         ("sdk unchanged", &base, Event::SetSdk { id: "0.1.0".into(), status: Status::Active }, Refusal::Unchanged),
-        ("duplicate version", &with_hex, publish_event("rt_hex", "1.0.0", "alice", vec![]), Refusal::DuplicateVersion),
-        ("unauthorized", &with_hex, publish_event("rt_hex", "1.1.0", "mallory", vec![]), Refusal::Unauthorized),
+        ("duplicate version", &with_hex, publish_event("hexbite", "1.0.0", "alice", vec![]), Refusal::DuplicateVersion),
+        ("unauthorized", &with_hex, publish_event("hexbite", "1.1.0", "mallory", vec![]), Refusal::Unauthorized),
         (
             "sdk unusable",
             &with_hex,
             Event::Publish {
-                name: "rt_new".into(),
+                name: "newcomer".into(),
                 version: "1.0.0".into(),
                 immutable: String::new(),
                 sdk: "0.2.0".into(),
@@ -269,15 +269,15 @@ fn ledger_agrees_with_model_on_each_refusal() {
         (
             "dependency unusable",
             &revoked,
-            publish_event("rt_packet", "1.0.0", "bob", vec![Dep { name: "rt_hex".into(), version: "1.0.0".into() }]),
+            publish_event("tincan", "1.0.0", "bob", vec![Dep { name: "hexbite".into(), version: "1.0.0".into() }]),
             Refusal::DependencyUnusable,
         ),
-        ("release unknown", &base, Event::SetRelease { name: "rt_x".into(), version: "1.0.0".into(), status: Status::Yanked }, Refusal::ReleaseUnknown),
-        ("revoked is final", &revoked, Event::SetRelease { name: "rt_hex".into(), version: "1.0.0".into(), status: Status::Active }, Refusal::RevokedIsFinal),
+        ("release unknown", &base, Event::SetRelease { name: "x".into(), version: "1.0.0".into(), status: Status::Yanked }, Refusal::ReleaseUnknown),
+        ("revoked is final", &revoked, Event::SetRelease { name: "hexbite".into(), version: "1.0.0".into(), status: Status::Active }, Refusal::RevokedIsFinal),
         ("record mismatch", &with_hex, attest("other"), Refusal::RecordMismatch),
         ("already supported", &with_hex, attest("i"), Refusal::AlreadySupported),
-        ("owner unknown", &base, Event::SetOwner { name: "rt_x".into(), owner: "bob".into() }, Refusal::OwnerUnknown),
-        ("owner unchanged", &with_hex, Event::SetOwner { name: "rt_hex".into(), owner: "alice".into() }, Refusal::Unchanged),
+        ("owner unknown", &base, Event::SetOwner { name: "x".into(), owner: "bob".into() }, Refusal::OwnerUnknown),
+        ("owner unchanged", &with_hex, Event::SetOwner { name: "hexbite".into(), owner: "alice".into() }, Refusal::Unchanged),
     ];
     for (name, f, e, want) in cases {
         assert_eq!(agree_step(name, f, &e).err(), Some(want), "{name}");

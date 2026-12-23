@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use rack_failure::{Code, Error, Result};
 use rack_publish::State;
+use rack_schema::names::SdkNames;
 use rack_schema::{LedgerEvent, SdkManifest, SdkRecord, Status, Time};
 use rack_sdk::{Installed, Manager};
 
@@ -30,22 +31,22 @@ fn options_of(sub: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Installed SDKs' sdk.json, each verified and held against removal until released.
+/// Installed SDKs' sdk.json and the names each takes, each verified and held against removal until released.
 struct SdkSource<'a> {
     m: &'a Manager,
     held: Mutex<Vec<Installed>>,
 }
 
 impl SdkSource<'_> {
-    fn get(&self, id: &str) -> Result<SdkManifest> {
+    fn get(&self, id: &str) -> Result<(SdkManifest, SdkNames)> {
         let mut held = self.held.lock().expect("the held SDKs");
         if let Some(h) = held.iter().find(|h| h.id == id) {
-            return Ok(h.manifest.clone());
+            return Ok((h.manifest.clone(), h.names()?));
         }
         let installed = self.m.use_sdk(id)?;
-        let manifest = installed.manifest.clone();
+        let found = (installed.manifest.clone(), installed.names()?);
         held.push(installed);
-        Ok(manifest)
+        Ok(found)
     }
 
     fn release(self) {

@@ -1,0 +1,38 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The register stays below 2^32, so the checksum of bytes is a 32-bit value.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], bit_xor, ℕ, ◌∷◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌
+from Rattle.buzztail.specs.Crc32 use AreBytes, checksum, fold, polynomial, shift, update
+from native.Bits use bit_xor-lt-two-pow
+
+pub shift-bound : (register : ℕ) → register < 2 ^ 32 → shift register < 2 ^ 32
+shift-bound register below =
+  let half : register / 2 < 2 ^ 32 = omega in
+  let folded : bit_xor (register / 2) polynomial < 2 ^ 32 = bit_xor-lt-two-pow 32 (register / 2) polynomial half omega in
+  grind (folded, half)
+
+pub update-bound : (register byte : ℕ) → register < 2 ^ 32 → byte < 256 → update register byte < 2 ^ 32
+update-bound register byte below small =
+  let m : ℕ = bit_xor register byte in
+  let b0 : m < 2 ^ 32 = bit_xor-lt-two-pow 32 register byte below omega in
+  let b1 : shift m < 2 ^ 32 = shift-bound m b0 in
+  let b2 : shift (shift m) < 2 ^ 32 = shift-bound (shift m) b1 in
+  let b3 : shift (shift (shift m)) < 2 ^ 32 = shift-bound (shift (shift m)) b2 in
+  let b4 : shift (shift (shift (shift m))) < 2 ^ 32 = shift-bound (shift (shift (shift m))) b3 in
+  let b5 : shift (shift (shift (shift (shift m)))) < 2 ^ 32 = shift-bound (shift (shift (shift (shift m)))) b4 in
+  let b6 : shift (shift (shift (shift (shift (shift m))))) < 2 ^ 32 =
+    shift-bound (shift (shift (shift (shift (shift m))))) b5 in
+  let b7 : shift (shift (shift (shift (shift (shift (shift m)))))) < 2 ^ 32 =
+    shift-bound (shift (shift (shift (shift (shift (shift m)))))) b6 in
+  shift-bound (shift (shift (shift (shift (shift (shift (shift m))))))) b7
+
+pub fold-bound : (register : ℕ) (bytes : List ℕ) → register < 2 ^ 32 → AreBytes bytes → fold register bytes < 2 ^ 32
+fold-bound register [] below _ = below
+fold-bound register (byte ∷ rest) below fits =
+  fold-bound (update register byte) rest (update-bound register byte below fits.0) fits.1
+
+pub checksum-bound : (bytes : List ℕ) → AreBytes bytes → checksum bytes < 2 ^ 32
+checksum-bound bytes fits =
+  bit_xor-lt-two-pow 32 (fold 0xffffffff bytes) 0xffffffff (fold-bound 0xffffffff bytes omega fits) omega

@@ -14,6 +14,7 @@ pub mod gourl;
 mod json;
 mod ledger;
 mod manifest;
+pub mod names;
 mod publish;
 mod sdk;
 mod time;
@@ -80,3 +81,5 @@ mod canonical_test;
 mod documents_test;
 #[cfg(test)]
 mod manifest_test;
+#[cfg(test)]
+mod names_test;

@@ -1,5 +1,5 @@
 //! rack's registry client (specification sections 8.3 and D05): a verified signed catalog
-//! turned into what Bazel resolves from, a standard Bzlmod index registry of the package
+//! turned into what Bazel resolves from, a standard Bzlmod index registry of the can
 //! releases a resolution may read, served from local files; the policy checks around Bazel's
 //! own resolution; and search. Bazel's minimal version selection chooses the versions; rack only
 //! decides which signed releases Bazel may see, and validates what Bazel chose.
@@ -11,21 +11,22 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{PackageRecord, SdkManifest, Value, m};
+use rack_schema::names::module_name;
+use rack_schema::{CanRecord, SdkManifest, Value, m};
 
 mod discover;
 mod graph;
 mod search;
 
 pub use discover::{Catalogs, Discovery, MAX_DISCOVERED, Mode, ROOT_REQUESTER, Request, discover, walk, wanted_of};
-pub use graph::{Graph, ROOT_KEY, Upstream, bundled_upstream, check_graph, is_package, parse_graph};
+pub use graph::{Graph, ROOT_KEY, Upstream, bundled_upstream, check_graph, parse_graph};
 pub use search::{Hit, InfoArchive, InfoResult, InfoVersion, MAX_QUERY_BYTES, MAX_SEARCH_RESULTS, ProofReport, SearchResult, check_query, info, search};
 
-/// A package release the registry exposes, with the state Bazel is told it has: a yanked
+/// A can release the registry exposes, with the state Bazel is told it has: a yanked
 /// release is listed among metadata.json's yanked_versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
-    pub record: PackageRecord,
+    pub record: CanRecord,
     pub yanked: bool,
 }
 
@@ -69,18 +70,18 @@ fn go_quote(s: &str) -> String {
 }
 
 /// A release's MODULE.bazel in the registry, generated from its signed record and never taken
-/// from the package (section 8.3): its name, version and compatibility level (its major
+/// from the can (section 8.3): its name, version and compatibility level (its major
 /// version), the SDK's rattle module, and its declared minimum versions, sorted.
-pub fn module_file(r: &PackageRecord, sdk: &SdkManifest) -> Vec<u8> {
+pub fn module_file(r: &CanRecord, sdk: &SdkManifest) -> Vec<u8> {
     let mut b = format!(
         "module(\n    name = {},\n    version = {},\n    compatibility_level = {},\n)\n\n",
-        go_quote(&r.name),
+        go_quote(&module_name(&r.name)),
         go_quote(&r.version),
         major(&r.version)
     );
     b.push_str(&format!("bazel_dep(name = {}, version = {})\n", go_quote(&sdk.bazel.module), go_quote(&sdk.sdk_module_version)));
     for (name, version) in &r.dependencies {
-        b.push_str(&format!("bazel_dep(name = {}, version = {})\n", go_quote(name), go_quote(version)));
+        b.push_str(&format!("bazel_dep(name = {}, version = {}, repo_name = {})\n", go_quote(&module_name(name)), go_quote(version), go_quote(name)));
     }
     b.into_bytes()
 }
@@ -103,7 +104,7 @@ pub fn archive_url(cas_dir: &str, digest: &str) -> String {
 
 /// A release's source.json: an archive whose integrity is its signed digest, read from the
 /// cache, with the root folder NAME-VERSION stripped. No overlay, patch or repository rule.
-pub fn source_file(r: &PackageRecord, cas_dir: &str) -> Result<Vec<u8>> {
+pub fn source_file(r: &CanRecord, cas_dir: &str) -> Result<Vec<u8>> {
     let integrity = sri(&r.archive.sha256).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), format!("release {} has no valid digest", key(&r.name, &r.version))))?;
     let v = Value::obj(vec![
         m("type", Value::str("archive")),
@@ -133,7 +134,7 @@ fn metadata_file(homepage: &str, releases: &mut [&Release]) -> Result<Vec<u8>> {
 }
 
 fn module_path(name: &str, version: &str, file: &str) -> String {
-    format!("modules/{name}/{version}/{file}")
+    format!("modules/{}/{version}/{file}", module_name(name))
 }
 
 /// A registry's files, by slash path relative to its root.
@@ -150,12 +151,12 @@ pub fn files(releases: &[Release], sdk: &SdkManifest, cas_dir: &str) -> Result<B
         by_name.entry(&r.record.name).or_default().push(r);
     }
     for (name, mut rs) in by_name {
-        // Every release of a package names the same homepage only if its author kept it; the
+        // Every release of a can names the same homepage only if its author kept it; the
         // newest one's stands for the module.
-        let newest = rs.iter().map(|r| &r.record).max_by(|a, b| compare_versions(&a.version, &b.version)).expect("a package listed has a release");
+        let newest = rs.iter().map(|r| &r.record).max_by(|a, b| compare_versions(&a.version, &b.version)).expect("a can listed has a release");
         let homepage = newest.homepage.clone();
         let meta = metadata_file(&homepage, &mut rs).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot write {name}'s metadata")))?;
-        files.insert(format!("modules/{name}/metadata.json"), meta);
+        files.insert(format!("modules/{}/metadata.json", module_name(name)), meta);
     }
     Ok(files)
 }

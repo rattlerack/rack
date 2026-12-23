@@ -42,11 +42,11 @@ fn root() -> Root {
 /// Each signed catalog, with the SHA-256 of its envelope and of its payload as testdata/README.md
 /// says they were made.
 const SIGNED: &[(&str, &str, &str)] = &[
-    ("1", "82a6b139254980a39c4abb779943534108fbefb914da7455d228504c3e7f0298", "55123d0f3da1cc5e31288c469c8777dc39f34f2b772591e1f2d50da8e0a1bc73"),
-    ("2", "08f9668764d073d35bd039d7bab3afb18ceec91f991a3d243a0ce397de088b6e", "ae0598f20e4167a4579cb08d8841f1f5b11f331a2f0fcaecea48683bf859c026"),
-    ("3", "d94f1326d8aa3db85bfc295c8c668549e1e3e3ef73033536bc303e04e89c50ef", "e99d74764ab2075adf79a59dc0789dfb932f1ab0dd3e6760239cff72f2b75ed6"),
-    ("1-equivocating", "3a5b61d59e0ca1ff8e74e6c3ddfcb7ccb5e251e95c3c6cdb8ee80699af99a171", "1f2e0d881027cc28960cbb5e51c3c9828f190e5f04f75612732282dee032557a"),
-    ("1-other-registry", "bd0652c640afbca525d6696e680cf078bb3cc5c893ad615f4c3b2cd48aa73b99", "0ffce13f3b80c152e4b27d289d3fd19c706b09fcf0598e2d7d56a0b30e2fe7c9"),
+    ("1", "d105cc7a31d5c0071a8f8d8683165d390a59a106299d9668273cd260fdbe1503", "eee657f3170d2a2fd949060b567d7cc849fef6dfb372aa8e4f0e2dffd5cd7ed9"),
+    ("2", "31f357080354d86685d62a925037d95b1904f01f93560d748b8332010bfb0175", "4ce11f1c7af13b2d1b45648fcdd169d257de72a4fc6e9980a9a26e3e41e594e5"),
+    ("3", "b772f183993943b8fe7ed6bc7987e9d0b39a9ed86e6718d461503417282a37bf", "7c625f444f81f388be6baa4f46dedce6272e0cb8a313164fb959dc75671edc65"),
+    ("1-equivocating", "30878c4a3cf72d88a5af10462ffec73d7d0adbd74ff376871a35611303e988db", "9198b1d4c47142e830cf1bc32982815f063e25afdc577e92c5cc687da33d2dc6"),
+    ("1-other-registry", "d9ba6b8c4ae40304e77d2a97778390174c80ce2a0506a937d69e98c12320a9f8", "929d53a7a274e93260868215616a7f74e653b6d16d02ad12ffa075ebf3fe511b"),
 ];
 
 fn signed(name: &str) -> Vec<u8> {
@@ -119,10 +119,10 @@ fn signed_catalogs_get_their_verdicts() {
     assert_eq!(msg, "catalog refused: the catalog's sequence is lower than the trusted one (a rollback)");
     // The use policy on the yanked release of 3, whose reason is not ASCII.
     let cat = s.0.current(NOW).unwrap();
-    assert_eq!(cat.use_package("rt_hex", "1.0.0", Use::Fresh).unwrap_err().code, Code::Yanked);
+    assert_eq!(cat.use_can("hexbite", "1.0.0", Use::Fresh).unwrap_err().code, Code::Yanked);
     assert_eq!(
-        cat.use_package("rt_hex", "1.0.0", Use::Locked(Status::Active)).unwrap(),
-        Some("rt_hex@1.0.0 is yanked: decodes «Ab» wrongly → use 1.0.1".to_string())
+        cat.use_can("hexbite", "1.0.0", Use::Locked(Status::Active)).unwrap(),
+        Some("hexbite@1.0.0 is yanked: decodes «Ab» wrongly → use 1.0.1".to_string())
     );
     assert_eq!(cat.use_sdk("0.1.0", Use::Fresh).unwrap(), None);
 
@@ -198,7 +198,7 @@ fn rewritten_rehearsal_snapshot_is_refused_for_its_signature() {
 // source's rack.toml's.
 #[test]
 fn submissions_are_reproduced() {
-    for name in ["rt_crc32", "rt_hex", "rt_packet"] {
+    for name in ["buzztail", "hexbite", "tincan"] {
         let dir = format!("../registry/submissions/{name}/1.0.0");
         let doc = read(&format!("{dir}/submission.json"));
         let s = Submission::parse(&doc).unwrap();

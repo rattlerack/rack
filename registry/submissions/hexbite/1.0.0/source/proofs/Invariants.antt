@@ -1,0 +1,22 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.hexbite.crate.given use decode_digits-given, encode-given
+from Rattle.hexbite.specs.Hex use hex, prepend, unhex
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌, ◌≤◌
+
+-- The text so far, followed by the digits of the bytes left, is the text of all of them.
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  loop-byte = λ now. now.text ++ hex now.byte-iterator ≡ hex now.bytes.now;
+}
+
+-- The bytes so far, before those the rest of the text spells, are those all of it spells.
+abbrev pub decode_digits {𝓁} : decode_digits-given {𝓁, _}
+decode_digits = record {
+  loop-rest = λ now. (prepend now.bytes (unhex now.rest.now) ≡ unhex now.digits.now) × (length now.rest.now ≤ 131072);
+  loop-rest-measure = λ now. length now.rest;
+}

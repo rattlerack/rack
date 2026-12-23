@@ -1,5 +1,5 @@
 //! DEFLATE (RFC 1951) at Go's `compress/flate` BestCompression, ported line for line so that a
-//! package archive's bytes, and so its SHA-256, are the ones that package writes: the same hash
+//! can archive's bytes, and so its SHA-256, are the ones that can writes: the same hash
 //! chains, lazy matching, block splitting and Huffman code construction. Only the level rack uses
 //! is here. Derived from the Go standard library (BSD-3-Clause, Copyright 2009 The Go Authors;
 //! see NOTICE).

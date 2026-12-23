@@ -1,0 +1,15 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.buzztail.crate.given use checksum-given
+from Rattle.buzztail.specs.Crc32 use fold
+from RattleGenerated.Prelude use ◌≡◌
+
+-- What is left of the input, folded into the register, gives the fold of all of it.
+abbrev pub checksum {𝓁} : checksum-given {𝓁, _}
+checksum = record {
+  loop-byte = λ now. fold now.register now.byte-iterator ≡ fold 0xffffffff now.bytes.now;
+}

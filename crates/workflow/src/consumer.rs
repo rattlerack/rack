@@ -8,12 +8,12 @@ use rack_bazel::{Limits, Sandbox};
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, GeneratedState, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Project};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{Lock, LockedPackage, Manifest, PackageRecord, SdkRecord};
+use rack_schema::{Lock, LockedCan, Manifest, CanRecord, SdkRecord};
 use rack_sdk::{Installed, Manager, Progress};
 use rack_transport::{Cancel, Held};
 use rack_trust::{Catalog, Use};
 
-use crate::archive::check_package_archive;
+use crate::archive::check_can_archive;
 use crate::staged::{Staged, resolve, same_graph};
 
 /// What the consumer commands run with: the user's SDK store and trust state, the sandbox, and
@@ -62,16 +62,16 @@ impl Env<'_> {
 }
 
 
-/// One locked package in a result.
+/// One locked can in a result.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageRef {
+pub struct CanRef {
     pub name: String,
     pub version: String,
     pub sha256: String,
 }
 
-pub(crate) fn refs(ps: &[LockedPackage]) -> Vec<PackageRef> {
-    ps.iter().map(|p| PackageRef { name: p.name.clone(), version: p.version.clone(), sha256: p.archive_sha256.clone() }).collect()
+pub(crate) fn refs(ps: &[LockedCan]) -> Vec<CanRef> {
+    ps.iter().map(|p| CanRef { name: p.name.clone(), version: p.version.clone(), sha256: p.archive_sha256.clone() }).collect()
 }
 
 /// rack add's result.
@@ -99,7 +99,7 @@ pub struct UseResult {
 
 /// Reads NAME@MINIMUM.
 pub fn parse_requirement(s: &str) -> Result<(String, String)> {
-    let bad = || Error::new(Code::InvalidArgument, format!("{} is not NAME@MINIMUM, a package name (rt_...) and a canonical version", rack_publish::go_quote(s)));
+    let bad = || Error::new(Code::InvalidArgument, format!("{} is not NAME@MINIMUM, a can's name and a canonical version", rack_publish::go_quote(s)));
     let Some((name, minimum)) = s.split_once('@') else {
         return Err(bad());
     };
@@ -117,7 +117,7 @@ pub(crate) fn go_list(items: &[String]) -> String {
 /// Checks that the release name@minimum exists, is active and was checked with the SDK (rack add
 /// and rack update).
 fn check_release(cat: &Catalog, name: &str, minimum: &str, sdk_id: &str) -> Result<()> {
-    cat.use_package(name, minimum, Use::Fresh)?;
+    cat.use_can(name, minimum, Use::Fresh)?;
     let Some(r) = record_of(cat, name, minimum) else {
         return Err(Error::new(Code::Internal, format!("the catalog lists {name}@{minimum} twice over")));
     };
@@ -125,7 +125,7 @@ fn check_release(cat: &Catalog, name: &str, minimum: &str, sdk_id: &str) -> Resu
         return Ok(());
     }
     Err(Error::new(Code::Resolution, format!("{name}@{minimum} was not checked with SDK {sdk_id} (it supports {})", go_list(&r.supported_sdks)))
-        .with("package", format!("{name}@{minimum}"))
+        .with("can", format!("{name}@{minimum}"))
         .with("sdk", sdk_id))
 }
 
@@ -172,11 +172,11 @@ pub fn add(e: &Env, dir: &Path, requirement: &str) -> Result<AddResult> {
     Ok(AddResult { name, minimum, lock_stale: stale })
 }
 
-/// Removes a direct dependency (rack remove); a missing one changes nothing. Transitive packages
+/// Removes a direct dependency (rack remove); a missing one changes nothing. Transitive cans
 /// leave the graph at the next lock.
 pub fn remove(e: &Env, dir: &Path, name: &str) -> Result<RemoveResult> {
     if parse_requirement(&format!("{name}@0.0.0")).is_err() {
-        return Err(Error::new(Code::InvalidArgument, format!("{} is not a package name", rack_publish::go_quote(name))));
+        return Err(Error::new(Code::InvalidArgument, format!("{} is not a can's name", rack_publish::go_quote(name))));
     }
     let mut removed = false;
     let (_, stale) = edit_manifest(e, dir, &mut |m| {
@@ -218,7 +218,7 @@ pub struct LockOptions {
 pub struct LockResult {
     pub sdk: String,
     pub catalog_sequence: i64,
-    pub packages: Vec<PackageRef>,
+    pub cans: Vec<CanRef>,
     pub lock_sha256: String,
 }
 
@@ -264,6 +264,9 @@ fn lock_with(e: &Env, p: &Project, m: &Manifest, cat: &Catalog, sdk_record: &Sdk
             format!("installed SDK {} came from archive {}, but the catalog's is {}: reinstall it", m.sdk, inst.record.archive_sha256, sdk_record.archive.sha256),
         )
         .with("sdk", m.sdk.clone()));
+    }
+    if let Some(why) = inst.names()?.clash(&m.name, false) {
+        return Err(Error::new(Code::InvalidManifest, format!("rack.toml: name: {:?} {why} {}: give the project another name", m.name, inst.id)));
     }
     let g = p.read_generated(m, &inst.manifest)?;
     let (module, build) = g.states();
@@ -314,7 +317,7 @@ fn lock_with(e: &Env, p: &Project, m: &Manifest, cat: &Catalog, sdk_record: &Sdk
             sdk_id: m.sdk.clone(),
             sdk_archive_sha256: sdk_record.archive.sha256.clone(),
             bazel_version: inst.manifest.bazel_version.clone(),
-            packages: first.graph.clone(),
+            cans: first.graph.clone(),
             upstream_inputs_sha256: rack_sdk::upstream_inputs_sha256(&inst.dir, &inst.manifest)?,
             generated_module_sha256: rack_project::sha256(&g.want_module),
             generated_build_sha256: rack_project::sha256(&g.want_build),
@@ -323,7 +326,7 @@ fn lock_with(e: &Env, p: &Project, m: &Manifest, cat: &Catalog, sdk_record: &Sdk
         let sha = rack_project::sha256(&data);
         files.insert(LOCK_FILE.into(), data);
         p.commit(&files)?;
-        Ok(LockResult { sdk: m.sdk.clone(), catalog_sequence: l.catalog_sequence, packages: refs(&l.packages), lock_sha256: sha })
+        Ok(LockResult { sdk: m.sdk.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
     })();
     held.release();
     result
@@ -333,8 +336,8 @@ pub(crate) fn sdk_record_of<'a>(cat: &'a Catalog, id: &str) -> Option<&'a SdkRec
     cat.parsed.sdks.iter().find(|r| r.id == id)
 }
 
-pub(crate) fn record_of<'a>(cat: &'a Catalog, name: &str, version: &str) -> Option<&'a PackageRecord> {
-    cat.parsed.packages.iter().find(|r| r.name == name && r.version == version)
+pub(crate) fn record_of<'a>(cat: &'a Catalog, name: &str, version: &str) -> Option<&'a CanRecord> {
+    cat.parsed.cans.iter().find(|r| r.name == name && r.version == version)
 }
 
 /// A frozen discovery's releases, none marked yanked: a release yanked since the lock stays
@@ -343,26 +346,26 @@ pub(crate) fn frozen_releases(d: &rack_registry::Discovery) -> Vec<Release> {
     d.releases.values().map(|r| Release { record: r.clone(), yanked: false }).collect()
 }
 
-/// Makes sure each package of the graph is cached, fetching it unless offline, checks each
+/// Makes sure each can of the graph is cached, fetching it unless offline, checks each
 /// archive against its signed record, and holds them for the operation.
-pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[LockedPackage], offline: bool) -> Result<Held> {
+pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[LockedCan], offline: bool) -> Result<Held> {
     let cas = e.manager.cache();
     let mut sizes = BTreeMap::new();
-    for pkg in graph {
-        let key = rack_registry::key(&pkg.name, &pkg.version);
-        let Some(r) = record_of(cat, &pkg.name, &pkg.version) else {
+    for can in graph {
+        let key = rack_registry::key(&can.name, &can.version);
+        let Some(r) = record_of(cat, &can.name, &can.version) else {
             return Err(Error::new(Code::Integrity, format!("the catalog lists no {key}")));
         };
-        if r.archive.sha256 != pkg.archive_sha256 {
-            return Err(Error::new(Code::Integrity, format!("rack.lock gives {key} the archive {}, but its signed record says {}", pkg.archive_sha256, r.archive.sha256))
-                .with("package", key.clone()));
+        if r.archive.sha256 != can.archive_sha256 {
+            return Err(Error::new(Code::Integrity, format!("rack.lock gives {key} the archive {}, but its signed record says {}", can.archive_sha256, r.archive.sha256))
+                .with("can", key.clone()));
         }
         let size = r.archive.size_bytes as u64;
         match cas.open(&r.archive.sha256, size) {
             Ok(_) => {} // Already cached, and checked by open: nothing to fetch.
             Err(err) if offline => {
                 if err.code == Code::CacheMiss {
-                    return Err(Error::new(Code::CacheMiss, format!("{key} is not cached: run `rack fetch` online first")).with("package", key.clone()));
+                    return Err(Error::new(Code::CacheMiss, format!("{key} is not cached: run `rack fetch` online first")).with("can", key.clone()));
                 }
                 return Err(err);
             }
@@ -373,7 +376,7 @@ pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[Lock
             }
         }
         let f = cas.open(&r.archive.sha256, size)?;
-        check_package_archive(f, r, &p.state(""))?;
+        check_can_archive(f, r, &p.state(""))?;
         sizes.insert(r.archive.sha256.clone(), size);
     }
     cas.hold(&sizes)

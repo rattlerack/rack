@@ -1,4 +1,4 @@
-//! rack's publication against the recorded one (testdata/publish): the seed libraries' submissions,
+//! rack's publication against the recorded one (testdata/publish): the seed cans' submissions,
 //! published at the recorded times and signed with the recorded key, give the recorded ledger,
 //! snapshots, sites, signatures and release records, byte for byte.
 
@@ -65,7 +65,7 @@ fn ledger_is_the_recorded_one(dir: &Path, events: usize) {
     }
 }
 
-// The seed libraries' submissions, published, give the recorded ledger; the two snapshots of it, their
+// The seed cans' submissions, published, give the recorded ledger; the two snapshots of it, their
 // sites and their signatures, the second after a yank and chained to the first, are the recorded ones; and
 // each release.json a checked build wrote is the record the catalog lists.
 #[test]
@@ -75,8 +75,8 @@ fn publishes_the_seeds_as_recorded() {
     ledger_is_the_recorded_one(home.path(), 4);
     snapshot_as_recorded(home.path(), 1);
     let recorded_catalog = Payload::parse(&std::fs::read(fixture().join("snapshot-1").join(PAYLOAD_FILE)).unwrap()).unwrap();
-    assert_eq!(recorded_catalog.packages.len(), SEEDS.len());
-    for record in &recorded_catalog.packages {
+    assert_eq!(recorded_catalog.cans.len(), SEEDS.len());
+    for record in &recorded_catalog.cans {
         let listed = rack_schema::canonical(&record.value()).unwrap();
         assert!(releases[&record.name] == listed, "{}'s release.json is not the record the recorded catalog lists", record.name);
     }

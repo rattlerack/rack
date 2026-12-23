@@ -2,10 +2,10 @@
 
 use rack_failure::{Code, Error, Result};
 use rack_sdk::{Installed, Manager};
-use rack_workflow::{Env, LockOptions, PackageRef};
+use rack_workflow::{Env, LockOptions, CanRef};
 
 use crate::json::J;
-use crate::{CACHE_USAGE, Context, INIT_USAGE, Invocation, PACKAGE_USAGE, PROJECT_USAGE, split_command};
+use crate::{CACHE_USAGE, Context, INIT_USAGE, Invocation, CAN_USAGE, PROJECT_USAGE, split_command};
 
 /// The commands that work on the project in the current folder: the arguments each takes,
 /// whether --offline is allowed, and its flags.
@@ -55,7 +55,7 @@ pub(crate) fn stale_note(stale: bool) -> &'static str {
     if stale { "; rack.lock is stale: run `rack lock`" } else { "" }
 }
 
-fn refs_json(ps: &[PackageRef]) -> J {
+fn refs_json(ps: &[CanRef]) -> J {
     J::Arr(ps.iter().map(|p| J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256))])).collect())
 }
 
@@ -97,7 +97,11 @@ pub(crate) fn init_command(ctx: &Context, inv: &Invocation) -> i32 {
         Ok(i) => i,
         Err(e) => return ctx.fail(inv.json, &e, INIT_USAGE),
     };
-    let result = ctx.cwd().and_then(|cwd| rack_project::init(&cwd, &cl.args[0], &kind, &installed.manifest));
+    let name = &cl.args[0];
+    let result = installed.names().and_then(|names| match names.clash(name, true) {
+        Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", name)),
+        None => ctx.cwd().and_then(|cwd| rack_project::init(&cwd, name, &kind, &installed.manifest)),
+    });
     let released = installed.release();
     let res = match (result, released) {
         (Ok(res), Ok(())) => res,
@@ -152,27 +156,27 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
         "update" | "lock" => {
             let opts = LockOptions { regenerate: cl.set.contains("--regenerate"), update: (name == "update").then(|| cl.args[0].clone()) };
             rack_workflow::lock(&e, &dir, &opts).map(|r| {
-                let mut text = format!("locked {} package(s) from catalog {} for SDK {} (rack.lock sha256 {})\n", r.packages.len(), r.catalog_sequence, r.sdk, r.lock_sha256);
-                for p in &r.packages {
+                let mut text = format!("locked {} can(s) from catalog {} for SDK {} (rack.lock sha256 {})\n", r.cans.len(), r.catalog_sequence, r.sdk, r.lock_sha256);
+                for p in &r.cans {
                     text.push_str(&format!("  {}@{}  {}\n", p.name, p.version, p.sha256));
                 }
-                let j = J::obj([("sdk", J::str(&r.sdk)), ("catalogSequence", J::Int(r.catalog_sequence)), ("packages", refs_json(&r.packages)), ("lockSha256", J::str(&r.lock_sha256))]);
+                let j = J::obj([("sdk", J::str(&r.sdk)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256))]);
                 (j, text)
             })
         }
         "deps" => rack_workflow::deps(&e, &dir).map(|r| {
             let mut text = format!("SDK {}\n", r.sdk);
-            if r.packages.is_empty() {
-                text.push_str("no package\n");
+            if r.cans.is_empty() {
+                text.push_str("no can\n");
             }
-            for p in &r.packages {
+            for p in &r.cans {
                 text.push_str(&format!("{:<10} {}@{}  {}\n", p.label, p.name, p.version, p.sha256));
                 for (d, v) in &p.dependencies {
                     text.push_str(&format!("             requires {d}@{v}\n"));
                 }
             }
-            let packages = J::Arr(
-                r.packages
+            let cans = J::Arr(
+                r.cans
                     .iter()
                     .map(|p| {
                         J::obj([
@@ -185,11 +189,11 @@ pub(crate) fn project_command(ctx: &Context, inv: &Invocation) -> i32 {
                     })
                     .collect(),
             );
-            (J::obj([("sdk", J::str(&r.sdk)), ("packages", packages)]), text)
+            (J::obj([("sdk", J::str(&r.sdk)), ("cans", cans)]), text)
         }),
         "fetch" => rack_workflow::fetch(&e, &dir).map(|r| {
-            let text = format!("prepared SDK {} and {} package(s) for offline use\n", r.sdk, r.packages.len());
-            (J::obj([("sdk", J::str(&r.sdk)), ("packages", refs_json(&r.packages)), ("prepared", J::Bool(r.prepared))]), text)
+            let text = format!("prepared SDK {} and {} can(s) for offline use\n", r.sdk, r.cans.len());
+            (J::obj([("sdk", J::str(&r.sdk)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]), text)
         }),
         "build" => rack_workflow::build(&e, &dir, inv.offline).map(|r| {
             let path = r.artifact_path.to_string_lossy().into_owned();
@@ -248,23 +252,23 @@ pub(crate) fn cache_command(ctx: &Context, inv: &Invocation) -> i32 {
     }
 }
 
-pub(crate) fn package_command(ctx: &Context, inv: &Invocation) -> i32 {
+pub(crate) fn can_command(ctx: &Context, inv: &Invocation) -> i32 {
     let checked = split_command(&inv.words[1..], &["--out"], &[]).and_then(|cl| {
         if cl.args.len() != 1 || cl.args[0] != "prepare" {
-            return Err(Error::new(Code::InvalidArgument, "package takes one subcommand, prepare"));
+            return Err(Error::new(Code::InvalidArgument, "can takes one subcommand, prepare"));
         }
         let out = cl.values.get("--out").cloned().unwrap_or_default();
         if out.is_empty() {
-            return Err(Error::new(Code::InvalidArgument, "package prepare needs --out DIR"));
+            return Err(Error::new(Code::InvalidArgument, "can prepare needs --out DIR"));
         }
         if inv.offline {
-            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with package prepare"));
+            return Err(Error::new(Code::InvalidArgument, "--offline is not allowed with can prepare"));
         }
         Ok(out)
     });
     let out = match checked {
         Ok(out) => out,
-        Err(e) => return ctx.fail(inv.json, &e, PACKAGE_USAGE),
+        Err(e) => return ctx.fail(inv.json, &e, CAN_USAGE),
     };
     let m = match ctx.manager(inv.json) {
         Ok(m) => m,
@@ -274,7 +278,7 @@ pub(crate) fn package_command(ctx: &Context, inv: &Invocation) -> i32 {
         Ok(d) => d,
         Err(e) => return ctx.fail(inv.json, &e, ""),
     };
-    match rack_workflow::package_prepare(&workflow_env(ctx, &m), &dir, std::path::Path::new(&out)) {
+    match rack_workflow::can_prepare(&workflow_env(ctx, &m), &dir, std::path::Path::new(&out)) {
         Ok(r) => {
             let (archive, manifest) = (r.archive_path.to_string_lossy().into_owned(), r.manifest_path.to_string_lossy().into_owned());
             ctx.succeed(
@@ -287,6 +291,6 @@ pub(crate) fn package_command(ctx: &Context, inv: &Invocation) -> i32 {
                 ),
             )
         }
-        Err(e) => ctx.fail(inv.json, &e, PACKAGE_USAGE),
+        Err(e) => ctx.fail(inv.json, &e, CAN_USAGE),
     }
 }

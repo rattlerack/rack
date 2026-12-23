@@ -27,7 +27,7 @@ deploys or signs on its own.
   yank-sdk|unyank-sdk|revoke-sdk --repo DIR --id ID --reason TEXT
       the same for an SDK
   owner --repo DIR --name NAME --owner LOGIN --reason TEXT
-      give a package another owner, after the transfer's own review
+      give a can another owner, after the transfer's own review
 
 A revoked release or SDK never changes again. Every change is a new event in
 the ledger; nothing is ever removed or replaced.

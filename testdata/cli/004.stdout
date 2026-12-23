@@ -8,5 +8,6 @@ specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a
   --kind   bin for a program, lib for a library
   --sdk    the installed SDK to use; by default, the default SDK
 
-NAME is a-z, then up to 47 of a-z, 0-9 and _; a library to publish needs the
-rt_ prefix.
+NAME is a-z, then up to 47 of a-z, 0-9 and _, the last not _. A name that is
+Rattle's, its library's, a Bazel module's in the SDK or rack's own is refused,
+so that a library can be published as a can under the name it has.

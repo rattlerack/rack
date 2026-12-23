@@ -1,1 +1,1 @@
-{"error":{"code":"INVALID_ARGUMENT","details":{},"message":"package prepare needs --out DIR"},"ok":false}
+{"error":{"code":"INVALID_ARGUMENT","details":{},"message":"can prepare needs --out DIR"},"ok":false}

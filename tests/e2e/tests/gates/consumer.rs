@@ -30,17 +30,17 @@ pub fn consumer_over_https() -> Outcome {
     let issued = a_minute_ago();
     let sdks: Vec<SyntheticSdk> = ["0.1.0", "0.2.0"].iter().map(|id| SyntheticSdk::new(id)).collect();
     let records: Vec<_> = sdks.iter().map(|s| publish_sdk(&origin, &s.manifest, &s.archive(), issued)).collect();
-    let packages = publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
-    let catalog = Catalog { sequence: 1, issued, previous: None, sdks: records.clone(), packages };
+    let cans = publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
+    let catalog = Catalog { sequence: 1, issued, previous: None, sdks: records.clone(), cans };
     deploy(&origin, &catalog);
     let site = Site::new("e2e-consumer", &origin);
     let a = site.place("a");
 
-    let found = a.rack(&rack, 0, &["search", "rt_base"]);
-    assert!(found["packages"].as_array().unwrap().iter().any(|p| p["name"] == "rt_base"), "search: {found}");
-    let info = a.rack(&rack, 0, &["info", "rt_base", "--version", "1.1.0"]);
+    let found = a.rack(&rack, 0, &["search", "base"]);
+    assert!(found["cans"].as_array().unwrap().iter().any(|p| p["name"] == "base"), "search: {found}");
+    let info = a.rack(&rack, 0, &["info", "base", "--version", "1.1.0"]);
     assert!(info["version"] == "1.1.0" && info["state"] == "active", "info: {info}");
-    assert_eq!(a.rack(&rack, 5, &["info", "rt_ghost"])["code"], "RESOLUTION");
+    assert_eq!(a.rack(&rack, 5, &["info", "phantom"])["code"], "RESOLUTION");
 
     for r in &records {
         let installed = a.rack(&rack, 0, &["sdk", "install", &r.id]);
@@ -54,7 +54,7 @@ pub fn consumer_over_https() -> Outcome {
     let list = a.rack(&rack, 0, &["--offline", "sdk", "list"]);
     let installed = list["installed"].as_array().unwrap();
     assert!(installed.len() == 1 && installed[0]["id"] == "0.1.0" && installed[0]["default"] == true, "list: {list}");
-    assert_eq!(a.rack(&rack, 4, &["search", "rt_base"])["code"], "NETWORK");
+    assert_eq!(a.rack(&rack, 4, &["search", "base"])["code"], "NETWORK");
     origin.server.resume().unwrap();
 
     // The next catalog with its signature changed is refused, and the trusted one stands.
@@ -62,8 +62,8 @@ pub fn consumer_over_https() -> Outcome {
     let mut forged = rack_schema::Envelope::parse(&next.envelope()).unwrap();
     forged.signature[0] ^= 1;
     deploy_envelope(&origin, 2, rack_schema::canonical(&forged.value()).unwrap());
-    assert_eq!(a.rack(&rack, 4, &["search", "rt_base"])["code"], "SIGNATURE");
+    assert_eq!(a.rack(&rack, 4, &["search", "base"])["code"], "SIGNATURE");
     deploy(&origin, &next);
-    a.rack(&rack, 0, &["search", "rt_base"]);
+    a.rack(&rack, 0, &["search", "base"]);
     Ok(())
 }

@@ -40,14 +40,14 @@ crates/publish/src/flate.rs ports the DEFLATE compressor of Go's compress/flate
 at its best compression (deflate.go, huffman_bit_writer.go, huffman_code.go and
 token.go at go1.26.12), and crates/publish/src/archive.rs writes tar headers and
 gzip streams as Go's archive/tar (writer.go, format.go and strconv.go) and
-compress/gzip (gzip.go) write them, so that a package's archive is the same
+compress/gzip (gzip.go) write them, so that a can's archive is the same
 bytes; crates/publish/src/site.rs escapes the site's pages as Go's html/template
 escapes element text and URL attributes (html.go and url.go), and
 crates/cli/src/json.rs escapes --json strings as Go's encoding/json does
 (encode.go), all at go1.26.12. These are Copyright 2009 The Go Authors, licensed
 under the BSD 3-Clause License, which notices/go/LICENSE carries.
 
-crates/licenses/texts/ holds the texts of the licences a published library may
+crates/licenses/texts/ holds the texts of the licences a can may
 use, from the SPDX License List.
 
 crates/registrytest/src/https.rs: its test server's reading of requests is

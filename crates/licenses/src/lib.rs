@@ -1,4 +1,4 @@
-//! The texts of the licences a published library may use (specification section 5), and whether
+//! The texts of the licences a can may use (specification section 5), and whether
 //! a LICENSE file is one of them.
 //!
 //! Each identifier of `rack_schema::LICENSES` has its text, from the SPDX licence list. In a

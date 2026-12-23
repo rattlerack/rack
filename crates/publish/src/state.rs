@@ -96,7 +96,7 @@ fn numbered(dir: &Path, number: fn(&str) -> Option<&str>) -> Result<Vec<String>>
 /// sequence, times or chain.
 fn records_digest(p: &Payload) -> Result<String> {
     let Value::Object(members) = p.value() else { unreachable!("a payload is an object") };
-    let kept = Value::Object(members.into_iter().filter(|m| matches!(m.name.as_str(), "sdks" | "packages" | "owners")).collect());
+    let kept = Value::Object(members.into_iter().filter(|m| matches!(m.name.as_str(), "sdks" | "cans" | "owners")).collect());
     let data = rack_schema::canonical(&kept).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the records"))?;
     Ok(rack_project::sha256(&data))
 }
@@ -240,7 +240,7 @@ impl State {
 /// Writes a new file whole: its bytes go to a temporary file, synced, which is then linked to
 /// `path`; it fails if `path` exists.
 pub fn create_file(path: &Path, data: &[u8], perm: u32) -> Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let (tmp, name) = temp_file(dir)?;
     let result = (|| {
         let mut f = tmp;

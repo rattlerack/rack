@@ -14,7 +14,7 @@ use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Use, locked_state};
 
 use crate::archive::{generation_sdk, temp_dir};
-use crate::consumer::{Env, PackageRef, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
+use crate::consumer::{Env, CanRef, fetch_and_check, frozen_releases, record_of, refs, sdk_record_of};
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
@@ -120,22 +120,22 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool) -> Result<()> {
         return Err(Error::new(Code::Integrity, format!("SDK {}'s upstream inputs are not the ones rack.lock pins", l.sdk_id)));
     }
     let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.sdk_id, &pr.m.dependencies, Mode::ForFrozenLock)?;
-    for pkg in &l.packages {
-        let key = rack_registry::key(&pkg.name, &pkg.version);
+    for can in &l.cans {
+        let key = rack_registry::key(&can.name, &can.version);
         let Some(r) = d.releases.get(&key) else {
             return Err(Error::new(Code::StaleLock, format!("rack.lock pins {key}, which rack.toml's graph does not reach: run `rack lock`")));
         };
-        if r.dependencies != pkg.dependencies {
+        if r.dependencies != can.dependencies {
             return Err(Error::new(Code::Integrity, format!("rack.lock gives {key} dependencies its signed record does not")));
         }
         // Discovery already refused a release the latest catalog forbids; the policy's answer is
         // taken whole here all the same, its warning shown.
-        if let Some(w) = latest.use_package(&pkg.name, &pkg.version, Use::Locked(locked_state(r.state)))? {
+        if let Some(w) = latest.use_can(&can.name, &can.version, Use::Locked(locked_state(r.state)))? {
             e.say(&format!("warning: {w}; the lock keeps it"));
         }
     }
     pr.releases = frozen_releases(&d);
-    pr.held = Some(fetch_and_check(e, &pr.p, &snapshot, &l.packages, offline)?);
+    pr.held = Some(fetch_and_check(e, &pr.p, &snapshot, &l.cans, offline)?);
     pr.snapshot = Some(snapshot);
     Ok(())
 }
@@ -143,7 +143,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool) -> Result<()> {
 pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
     let mut st = e.staged(&pr.p, &pr.m, pr.inst(), pr.releases.clone(), BTreeMap::new());
     st.cas_dir = pr.held.as_ref().map(|h| h.dir.clone());
-    st.expect = Some(pr.l.packages.clone());
+    st.expect = Some(pr.l.cans.clone());
     st
 }
 
@@ -151,7 +151,7 @@ pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchResult {
     pub sdk: String,
-    pub packages: Vec<PackageRef>,
+    pub cans: Vec<CanRef>,
     pub prepared: bool,
 }
 
@@ -207,7 +207,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         }
         let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&pr.inst().dir, &link).map_err(|err| Error::wrap(Code::Io, err, format!("cannot link {}", link.display())))?;
-        Ok(FetchResult { sdk: pr.l.sdk_id.clone(), packages: refs(&pr.l.packages), prepared: true })
+        Ok(FetchResult { sdk: pr.l.sdk_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
 }
 
@@ -309,7 +309,7 @@ fn trust_report(pr: &Prepared) -> String {
     let mut b = String::new();
     b.push_str(&format!("# Trust report: {} {}\n\n", m.name, m.version));
     b.push_str(&format!(
-        "rack verify built `//:{}` and `//:{}` in a fresh, private Bazel output base, with every proof of the project and of each locked package checked by the SDK's compiler and AnTT. No proof result was imported but the SDK's own recorded results for its standard library and logic.\n\n",
+        "rack verify built `//:{}` and `//:{}` in a fresh, private Bazel output base, with every proof of the project and of each locked can checked by the SDK's compiler and AnTT. No proof result was imported but the SDK's own recorded results for its standard library and logic.\n\n",
         m.name,
         rack_project::test_target(&m.name)
     ));
@@ -328,14 +328,14 @@ fn trust_report(pr: &Prepared) -> String {
         "- SDK proof report: `{}` in the SDK (sha256 `{}`): what the SDK's checked results mean and what they trust\n",
         sdk.proof_report, sdk.proof_report_sha256
     ));
-    b.push_str("\n## Packages\n\n");
-    if l.packages.is_empty() {
+    b.push_str("\n## Cans\n\n");
+    if l.cans.is_empty() {
         b.push_str("None.\n");
     }
     let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
-    for pkg in &l.packages {
-        let report = record_of(snapshot, &pkg.name, &pkg.version).and_then(|r| r.proof_report_sha256_by_sdk.get(&l.sdk_id).cloned()).unwrap_or_default();
-        b.push_str(&format!("- {}@{}: archive `{}`; publication proof report for SDK {}: `{report}`\n", pkg.name, pkg.version, pkg.archive_sha256, l.sdk_id));
+    for can in &l.cans {
+        let report = record_of(snapshot, &can.name, &can.version).and_then(|r| r.proof_report_sha256_by_sdk.get(&l.sdk_id).cloned()).unwrap_or_default();
+        b.push_str(&format!("- {}@{}: archive `{}`; publication proof report for SDK {}: `{report}`\n", can.name, can.version, can.archive_sha256, l.sdk_id));
     }
     b.push_str("\n## Assumptions\n\n");
     b.push_str("A proof here holds under the trust assumptions the SDK's proof report states: the compiler, AnTT and their logic, the x86-64 and Linux models, and the axioms the standard library declares. Rattle is experimental research software, from a research preview that its maintainers caution against using in production or with untrusted code. This report is not a production-safety guarantee, and rack has not audited Rattle.\n");
@@ -389,10 +389,10 @@ pub fn run(e: &Env, dir: &Path, offline: bool, args: &[String], stdout: rack_baz
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsResult {
     pub sdk: String,
-    pub packages: Vec<DepsEntry>,
+    pub cans: Vec<DepsEntry>,
 }
 
-/// One locked package: direct when rack.toml names it, transitive otherwise.
+/// One locked can: direct when rack.toml names it, transitive otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsEntry {
     pub name: String,
@@ -411,18 +411,18 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
         let lock = rack_project::read_lock(&p.dir)?;
         p.check_fresh(&m, lock.as_ref().map(|(l, _)| l), &generation_sdk(&m.sdk))?;
         let (l, _) = lock.expect("a fresh project has a lock");
-        let packages = l
-            .packages
+        let cans = l
+            .cans
             .iter()
-            .map(|pkg| DepsEntry {
-                name: pkg.name.clone(),
-                version: pkg.version.clone(),
-                sha256: pkg.archive_sha256.clone(),
-                label: if m.dependencies.contains_key(&pkg.name) { "direct" } else { "transitive" }.into(),
-                dependencies: pkg.dependencies.clone(),
+            .map(|can| DepsEntry {
+                name: can.name.clone(),
+                version: can.version.clone(),
+                sha256: can.archive_sha256.clone(),
+                label: if m.dependencies.contains_key(&can.name) { "direct" } else { "transitive" }.into(),
+                dependencies: can.dependencies.clone(),
             })
             .collect();
-        Ok(DepsResult { sdk: l.sdk_id, packages })
+        Ok(DepsResult { sdk: l.sdk_id, cans })
     })();
     p.close()?;
     result

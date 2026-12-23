@@ -1,4 +1,4 @@
-//! The publication policy a package must pass (section 8.4): its paths, sizes and contents, its
+//! The publication policy a can must pass (section 8.4): its paths, sizes and contents, its
 //! manifest and metadata, its licence, its generated Bazel files and its source.
 
 use std::collections::BTreeMap;
@@ -9,20 +9,20 @@ use rack_schema::{AuthorMetadata, Manifest, SdkManifest};
 
 use crate::tree::{File, Tree};
 
-/// The limits on a package (section 8.4).
-pub const MAX_FILES: usize = rack_schema::MAX_PACKAGE_FILES;
+/// The limits on a can (section 8.4).
+pub const MAX_FILES: usize = rack_schema::MAX_CAN_FILES;
 pub const MAX_FILE_BYTES: usize = 4 << 20;
 pub const MAX_TREE_BYTES: usize = 64 << 20;
-pub const MAX_ARCHIVE_BYTES: i64 = rack_schema::MAX_PACKAGE_ARCHIVE;
+pub const MAX_ARCHIVE_BYTES: i64 = rack_schema::MAX_CAN_ARCHIVE;
 pub const MAX_PATH_BYTES: usize = 240;
 
-/// Names of a package's own files besides the generated ones.
+/// Names of a can's own files besides the generated ones.
 pub const LICENSE_FILE: &str = "LICENSE";
 pub const NOTICE_FILE: &str = "NOTICE";
 pub const README_FILE: &str = "README.md";
 
-/// The rules a package can break, as a policy failure's "rule" detail names them.
-pub const RULE_NAMESPACE: &str = "namespace";
+/// The rules a can can break, as a policy failure's "rule" detail names them.
+pub const RULE_NAME: &str = "name";
 pub const RULE_OWNER: &str = "owner";
 pub const RULE_LICENSE: &str = "license";
 pub const RULE_FILES: &str = "files";
@@ -54,13 +54,13 @@ pub fn policy_wrap(rule: &str, file: &str, err: impl Into<Box<dyn std::error::Er
     if file.is_empty() { e } else { e.with("file", file) }
 }
 
-/// The files a package may have at its root.
+/// The files a can may have at its root.
 const ROOT_FILES: [&str; 6] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE, NOTICE_FILE, README_FILE];
 
-/// The files every package has.
+/// The files every can has.
 const REQUIRED_FILES: [&str; 4] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE];
 
-/// One segment of a package path: ASCII letters, digits, '.', '_' and '-', not starting with
+/// One segment of a can path: ASCII letters, digits, '.', '_' and '-', not starting with
 /// '.', at most 128 bytes, so that no file is hidden and no name is spelled two ways.
 fn plain_segment(s: &str) -> bool {
     let b = s.as_bytes();
@@ -70,7 +70,7 @@ fn plain_segment(s: &str) -> bool {
         && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
-/// Checks that a path is one a package may hold (section 8.4): a root file, Rattle or
+/// Checks that a path is one a can may hold (section 8.4): a root file, Rattle or
 /// Rust-dialect source under src/, or AnTT specifications, proofs and lemmas under specs/,
 /// proofs/ and lemmas/. Tests are the crates' own #[test] functions, in src/.
 fn check_path(p: &str) -> Result<()> {
@@ -82,7 +82,7 @@ fn check_path(p: &str) -> Result<()> {
         return Err(policy_error(
             RULE_FILES,
             p,
-            format!("{} is not a plain package path: each part must be ASCII letters, digits, '.', '_' or '-', not starting with '.'", go_quote(p)),
+            format!("{} is not a plain can path: each part must be ASCII letters, digits, '.', '_' or '-', not starting with '.'", go_quote(p)),
         ));
     }
     if segments.len() == 1 {
@@ -90,7 +90,7 @@ fn check_path(p: &str) -> Result<()> {
             return Err(policy_error(
                 RULE_FILES,
                 p,
-                format!("{p} is not a file a package may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE, NOTICE, README.md)"),
+                format!("{p} is not a file a can may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE, NOTICE, README.md)"),
             ));
         }
         return Ok(());
@@ -100,7 +100,7 @@ fn check_path(p: &str) -> Result<()> {
         "src" => Err(policy_error(RULE_FILES, p, format!("{p} is not Rattle source: src/ holds only .rt and .rs files"))),
         "specs" | "proofs" | "lemmas" if p.ends_with(".antt") => Ok(()),
         "specs" | "proofs" | "lemmas" => Err(policy_error(RULE_FILES, p, format!("{p} is not AnTT: {}/ holds only .antt files", segments[0]))),
-        _ => Err(policy_error(RULE_FILES, p, format!("{p} is outside src/, specs/, proofs/ and lemmas/, the folders a package may have"))),
+        _ => Err(policy_error(RULE_FILES, p, format!("{p} is outside src/, specs/, proofs/ and lemmas/, the folders a can may have"))),
     }
 }
 
@@ -167,26 +167,26 @@ fn check_case(t: &Tree) -> Result<()> {
 /// Refuses a file that is not text: a binary object or an archive.
 fn check_text(f: &File) -> Result<()> {
     if f.data.contains(&0) || std::str::from_utf8(&f.data).is_err() {
-        return Err(policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text: a package holds no binary object or archive", f.path)));
+        return Err(policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text: a can holds no binary object or archive", f.path)));
     }
     Ok(())
 }
 
-/// A package tree that passed the policy, with its documents.
+/// A can tree that passed the policy, with its documents.
 #[derive(Debug, Clone)]
-pub struct Package {
+pub struct Can {
     pub tree: Tree,
     pub manifest: Manifest,
     pub metadata: AuthorMetadata,
 }
 
-/// Checks a package tree against the publication policy of section 8.4, for the SDK it is built
+/// Checks a can tree against the publication policy of section 8.4, for the SDK it is built
 /// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
 /// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
 /// dependency, unproved module or axiom), and its source, which may declare no foreign code.
-pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
+pub fn check_can(t: &Tree, sdk: &SdkManifest) -> Result<Can> {
     if t.files.len() > MAX_FILES {
-        return Err(policy_error(RULE_LIMITS, "", format!("the package has {} files, more than {MAX_FILES}", t.files.len())));
+        return Err(policy_error(RULE_LIMITS, "", format!("the can has {} files, more than {MAX_FILES}", t.files.len())));
     }
     let mut total = 0usize;
     for f in &t.files {
@@ -198,12 +198,12 @@ pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
         check_text(f)?;
     }
     if total > MAX_TREE_BYTES {
-        return Err(policy_error(RULE_LIMITS, "", format!("the package has {total} bytes, more than {MAX_TREE_BYTES}")));
+        return Err(policy_error(RULE_LIMITS, "", format!("the can has {total} bytes, more than {MAX_TREE_BYTES}")));
     }
     check_case(t)?;
     for name in REQUIRED_FILES {
         if t.get(name).is_none() {
-            return Err(policy_error(RULE_FILES, name, format!("the package has no {name}")));
+            return Err(policy_error(RULE_FILES, name, format!("the can has no {name}")));
         }
     }
     if t.get("src/lib.rt").is_some() == t.get("src/lib.rs").is_some() {
@@ -211,19 +211,15 @@ pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
     }
 
     let data = t.get(MANIFEST_FILE).unwrap_or_default();
-    let m = Manifest::parse(data).map_err(|e| Error::wrap(Code::Policy, e, "rack.toml is invalid").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
-    if rack_schema::check_package_name_string(&m.name).is_err() {
-        return Err(policy_error(
-            RULE_NAMESPACE,
-            MANIFEST_FILE,
-            format!("{} is not in the registry's namespace: a published package's name is rt_ and up to 48 of a-z, 0-9 and _", go_quote(&m.name)),
-        ));
-    }
+    let m = Manifest::parse(data).map_err(|e| {
+        let rule = if matches!(&e, rack_schema::Error::Field(f) if f.path == "name") { RULE_NAME } else { RULE_MANIFEST };
+        Error::wrap(Code::Policy, e, "rack.toml is invalid").with("rule", rule).with("file", MANIFEST_FILE)
+    })?;
     if m.kind != "lib" {
         return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("{} is a {}: only a library is published", m.name, m.kind)));
     }
     if sdk.id != m.sdk {
-        return Err(policy_error(RULE_SDK, MANIFEST_FILE, format!("rack.toml selects SDK {}, but the package is checked with SDK {}", m.sdk, sdk.id)));
+        return Err(policy_error(RULE_SDK, MANIFEST_FILE, format!("rack.toml selects SDK {}, but the can is checked with SDK {}", m.sdk, sdk.id)));
     }
 
     let meta = m.author_metadata().map_err(|e| Error::wrap(Code::Policy, e, "rack.toml lacks what publishing needs").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
@@ -240,7 +236,7 @@ pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
             return Err(policy_error(
                 RULE_GENERATED,
                 name,
-                format!("{name} is not the file rack generates from rack.toml: a package has no hand-written Bazel rule, hook, foreign dependency, unproved module or axiom"),
+                format!("{name} is not the file rack generates from rack.toml: a can has no hand-written Bazel rule, hook, foreign dependency, unproved module or axiom"),
             ));
         }
     }
@@ -249,10 +245,10 @@ pub fn check_package(t: &Tree, sdk: &SdkManifest) -> Result<Package> {
         if f.path.starts_with("src/")
             && let Some(line) = find_extern(&f.data)
         {
-            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} declares foreign code (extern) at line {line}: a package holds no native FFI", f.path)).with("line", line.to_string()));
+            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} declares foreign code (extern) at line {line}: a can holds no native FFI", f.path)).with("line", line.to_string()));
         }
     }
-    Ok(Package { tree: t.clone(), manifest: m, metadata: meta })
+    Ok(Can { tree: t.clone(), manifest: m, metadata: meta })
 }
 
 /// Scans Rattle or Rust-dialect source for the keyword extern outside comments and literals, the

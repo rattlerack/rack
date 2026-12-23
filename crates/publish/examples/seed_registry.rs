@@ -1,6 +1,6 @@
 //! Makes the registry testdata/publish records snapshots of:
-//! `seed_registry DIR publish` publishes the seed libraries in DIR/repo, and
-//! `seed_registry DIR yank` then yanks rt_hex 1.0.0 there. testdata/README.md says how.
+//! `seed_registry DIR publish` publishes the seed cans in DIR/repo, and
+//! `seed_registry DIR yank` then yanks hexbite 1.0.0 there. testdata/README.md says how.
 
 #[path = "../tests/seed_registry/mod.rs"]
 mod seed_registry;

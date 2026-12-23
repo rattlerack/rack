@@ -1,4 +1,4 @@
-//! The static site (sections 8.6 and 13.3): the registry's index, a page per package, the
+//! The static site (sections 8.6 and 13.3): the registry's index, a page per can, the
 //! search index, a stylesheet and every signed snapshot. Its pages are escaped as Go's
 //! html/template escapes each place a value goes: element text,
 //! and a URL attribute, filtered at its start and normalized.
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{PackageRecord, Payload, Status, Value, format_time, m};
+use rack_schema::{CanRecord, Payload, Status, Value, format_time, m};
 
 use crate::policy::{policy_error, RULE_CAPACITY};
 use crate::snapshot::{envelope_size, prepare_out};
@@ -61,8 +61,8 @@ impl Site {
     }
 }
 
-/// A package's newest active release, if it has one.
-pub fn latest_active(releases: &[&PackageRecord]) -> Option<usize> {
+/// A can's newest active release, if it has one.
+pub fn latest_active(releases: &[&CanRecord]) -> Option<usize> {
     let mut latest: Option<usize> = None;
     for (i, r) in releases.iter().enumerate() {
         if r.state == Status::Active && latest.is_none_or(|l| rack_schema::version_less(&releases[l].version, &r.version)) {
@@ -130,7 +130,7 @@ fn url_part(s: &str) -> String {
 
 // --- the pages ----------------------------------------------------------------------------
 
-struct PackageRow {
+struct CanRow {
     name: String,
     latest: String,
     description: String,
@@ -169,7 +169,7 @@ fn foot(p: &Page, out: &mut String) {
     ));
 }
 
-fn index_page(p: &Page, install: &str, rows: &[PackageRow]) -> String {
+fn index_page(p: &Page, install: &str, rows: &[CanRow]) -> String {
     let mut out = String::new();
     head(p, &mut out);
     out.push_str("<h1>RattleRack registry</h1>\n");
@@ -190,15 +190,15 @@ fn index_page(p: &Page, install: &str, rows: &[PackageRow]) -> String {
             html(&s.notes)
         ));
     }
-    out.push_str("</tbody>\n</table>\n<h2>Packages</h2>\n");
+    out.push_str("</tbody>\n</table>\n<h2>Cans</h2>\n<p>A rattle can (a can, for short) is a Rattle library published here: its source, specifications and proofs, in one archive that never changes, every proof checked before it is published and again when you build with it.</p>\n");
     if rows.is_empty() {
-        out.push_str("<p>No package is published yet.</p>");
+        out.push_str("<p>No can is published yet.</p>");
     } else {
-        out.push_str("<table>\n<thead><tr><th>Package</th><th>Latest</th><th>Description</th><th>Licence</th><th>SDKs</th><th>Status</th></tr></thead>\n<tbody>\n");
+        out.push_str("<table>\n<thead><tr><th>Can</th><th>Latest</th><th>Description</th><th>Licence</th><th>SDKs</th><th>Status</th></tr></thead>\n<tbody>\n");
         for r in rows {
             let sdks = r.sdks.iter().map(|s| html(s)).collect::<Vec<_>>().join(", ");
             out.push_str(&format!(
-                "<tr><td><a href=\"packages/{}/index.html\">{}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{sdks}</td><td>{}</td></tr>\n",
+                "<tr><td><a href=\"cans/{}/index.html\">{}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{sdks}</td><td>{}</td></tr>\n",
                 url_part(&r.name),
                 html(&r.name),
                 html(&r.latest),
@@ -214,7 +214,7 @@ fn index_page(p: &Page, install: &str, rows: &[PackageRow]) -> String {
     out
 }
 
-fn package_page(p: &Page, row: &PackageRow, homepage: &str, source_repo: &str, releases: &[&PackageRecord]) -> String {
+fn can_page(p: &Page, row: &CanRow, homepage: &str, source_repo: &str, releases: &[&CanRecord]) -> String {
     let mut out = String::new();
     head(p, &mut out);
     out.push_str(&format!("<h1>{}</h1>\n<p>{}</p>\n<dl>\n", html(&row.name), html(&row.description)));
@@ -265,7 +265,7 @@ footer { margin-top: 2rem; font-size: 0.85em; color: #555; }
 ";
 
 /// Generates the static site for a payload (sections 8.6 and 13.3): an escaped HTML index of
-/// SDKs and packages, a page per package with every version, its status, licence, dependencies,
+/// SDKs and cans, a page per can with every version, its status, licence, dependencies,
 /// archive, source and proof reports, the search index, a stylesheet, and every earlier signed
 /// snapshot. It fails when the site, with the payload's two envelope files, would pass 900 MiB.
 pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
@@ -276,8 +276,8 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
     let key_id = s.root().key_id();
     let page = |title: &'static str, root: &'static str| Page { title, root, payload: p, issued: format_time(p.issued_at), expires: format_time(p.expires_at), key_id: key_id.clone() };
 
-    let mut groups: BTreeMap<&str, Vec<&PackageRecord>> = BTreeMap::new();
-    for r in &p.packages {
+    let mut groups: BTreeMap<&str, Vec<&CanRecord>> = BTreeMap::new();
+    for r in &p.cans {
         groups.entry(&r.name).or_default().push(r);
     }
     let mut rows = Vec::new();
@@ -300,7 +300,7 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
                 (last, "none active".to_string(), format!("{} {}", last.version, last.state.as_str()))
             }
         };
-        let row = PackageRow {
+        let row = CanRow {
             name: name.to_string(),
             latest: latest_text,
             description: shown.description.clone(),
@@ -312,8 +312,8 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
         let title = format!("{name} — RattleRack registry");
         let mut pg = page("", "../../");
         pg.title = &title;
-        let html = package_page(&pg, &row, &shown.homepage, &s.config.source_repo, releases);
-        site.files.insert(format!("packages/{name}/index.html"), html.into_bytes());
+        let html = can_page(&pg, &row, &shown.homepage, &s.config.source_repo, releases);
+        site.files.insert(format!("cans/{name}/index.html"), html.into_bytes());
         rows.push(row);
 
         if let Some(i) = latest {
@@ -330,7 +330,7 @@ pub fn build_site(s: &State, p: &Payload, payload: &[u8]) -> Result<Site> {
     let install = format!("{}#readme", s.config.source_repo);
     site.files.insert("index.html".into(), index_page(&page("RattleRack registry", ""), &install, &rows).into_bytes());
     site.files.insert("style.css".into(), STYLESHEET.as_bytes().to_vec());
-    let search = rack_schema::canonical(&Value::obj(vec![m("schema", Value::int(1)), m("catalogSequence", Value::int(p.sequence)), m("packages", Value::arr(index))]))
+    let search = rack_schema::canonical(&Value::obj(vec![m("schema", Value::int(1)), m("catalogSequence", Value::int(p.sequence)), m("cans", Value::arr(index))]))
         .map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the search index"))?;
     site.files.insert(SEARCH_INDEX_PATH.into(), search);
     let size = site.size();

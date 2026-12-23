@@ -123,7 +123,7 @@ pub fn t07_publication() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk.clone()], packages: vec![] });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk.clone()], cans: vec![] });
     let site = Site::new("e2e-publication", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["sdk", "install", &manifest.id]);
@@ -131,10 +131,10 @@ pub fn t07_publication() -> Outcome {
     let work = a.work();
 
     // The author: the same locked library prepared twice gives the same bytes.
-    a.cli(&rack, &work, 0, &["init", "rt_demo", "--kind", "lib"]);
-    let lib = work.join("rt_demo");
+    a.cli(&rack, &work, 0, &["init", "demo_can", "--kind", "lib"]);
+    let lib = work.join("demo_can");
     a.cli(&rack, &lib, 0, &["lock"]);
-    let prepare = |out: &str| a.cli(&rack, &lib, 0, &["package", "prepare", "--out", work.join(out).to_str().unwrap()]);
+    let prepare = |out: &str| a.cli(&rack, &lib, 0, &["can", "prepare", "--out", work.join(out).to_str().unwrap()]);
     let (first, second) = (prepare("submission"), prepare("again"));
     let prepared = text(&first["sha256"]);
     for p in [&first, &second] {
@@ -144,16 +144,16 @@ pub fn t07_publication() -> Outcome {
     for report in ["build-events.json", "test-events.json"] {
         assert!(lib.join(".rack/reports").join(report).is_file(), "prepare kept no {report}");
     }
-    let inside = a.cli(&rack, &lib, 2, &["package", "prepare", "--out", lib.join("out").to_str().unwrap()]);
+    let inside = a.cli(&rack, &lib, 2, &["can", "prepare", "--out", lib.join("out").to_str().unwrap()]);
     assert_eq!(inside["code"], "INVALID_ARGUMENT", "a submission inside the project: {inside}");
 
     // The maintainer: the submission reviewed and committed, then its checked build.
     let mut registry = Registry::start(&rack, &site, &a, &sdk);
-    let submission = registry.submit(&a, "rt_demo", "0.1.0", Path::new(text(&first["manifestPath"])).parent().unwrap());
+    let submission = registry.submit(&a, "demo_can", "0.1.0", Path::new(text(&first["manifestPath"])).parent().unwrap());
     let out = site.path().join("build");
     let b = registry.build(&a, &submission, &manifest.id, &out, prepared);
     let r = &b.parsed;
-    assert!(r.graph.is_empty() && r.build.targets[0] == "//:rt_demo" && r.test.targets[0] == "//:rt_demo_test", "the proof report: {r:?}");
+    assert!(r.graph.is_empty() && r.build.targets[0] == "//:demo_can" && r.test.targets[0] == "//:demo_can_test", "the proof report: {r:?}");
     let evidence = |name: &str, step: &ProofReportStep| {
         let events = out.join(EVIDENCE_DIR).join(name).join("events.json");
         assert_eq!(file_sha256(events), step.events_sha256, "the {name} evidence is not the report's");
@@ -164,7 +164,7 @@ pub fn t07_publication() -> Outcome {
     // Uploaded and catalogued; the next snapshot lists it as active.
     registry.publish(&a, &origin, &manifest.id, &out, &b);
     let payload = rack_schema::Payload::parse(&fs::read(registry.snapshot(&a, 1).join(PAYLOAD_FILE)).unwrap()).unwrap();
-    let listed: Vec<_> = payload.packages.iter().map(|p| (p.name.as_str(), p.state, p.archive.sha256.as_str())).collect();
-    assert_eq!(listed, [("rt_demo", Status::Active, b.record.archive.sha256.as_str())], "snapshot 1's packages");
+    let listed: Vec<_> = payload.cans.iter().map(|p| (p.name.as_str(), p.state, p.archive.sha256.as_str())).collect();
+    assert_eq!(listed, [("demo_can", Status::Active, b.record.archive.sha256.as_str())], "snapshot 1's cans");
     Ok(())
 }

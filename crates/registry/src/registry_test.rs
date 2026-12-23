@@ -28,7 +28,7 @@ pub(crate) fn published() -> Time {
 /// A parsed catalog of the fixture libraries, with both SDKs listed.
 pub(crate) fn fixture_catalog(libs: &[Library]) -> rack_trust::Catalog {
     let records = publish(None, libs, published()).unwrap();
-    let mut cat = Catalog { sequence: 1, issued: published(), previous: None, sdks: vec![], packages: records };
+    let mut cat = Catalog { sequence: 1, issued: published(), previous: None, sdks: vec![], cans: records };
     for id in [SDK_ID, OTHER] {
         let syn = SyntheticSdk::new(id);
         cat.sdks.push(record(&syn.manifest, &syn.archive(), Status::Active, published()));
@@ -53,13 +53,13 @@ fn both(c: &rack_trust::Catalog) -> Catalogs<'_> {
 #[test]
 fn module_and_source_files() {
     let c = latest();
-    let right = c.parsed.packages.iter().find(|r| r.name == "rt_right").unwrap();
-    let want = "module(\n    name = \"rt_right\",\n    version = \"1.0.0\",\n    compatibility_level = 1,\n)\n\nbazel_dep(name = \"rattle\", version = \"0.1.0\")\nbazel_dep(name = \"rt_base\", version = \"1.1.0\")\n";
+    let right = c.parsed.cans.iter().find(|r| r.name == "right").unwrap();
+    let want = "module(\n    name = \"can.right\",\n    version = \"1.0.0\",\n    compatibility_level = 1,\n)\n\nbazel_dep(name = \"rattle\", version = \"0.1.0\")\nbazel_dep(name = \"can.base\", version = \"1.1.0\", repo_name = \"base\")\n";
     assert_eq!(String::from_utf8(module_file(right, &test_sdk())).unwrap(), want);
     let source = source_file(right, "/cas").unwrap();
     let integrity = sri(&right.archive.sha256).unwrap();
     let want_source = format!(
-        r#"{{"archive_type":"tar.gz","integrity":"{integrity}","strip_prefix":"rt_right-1.0.0","type":"archive","url":"file:///cas/sha256/{}"}}"#,
+        r#"{{"archive_type":"tar.gz","integrity":"{integrity}","strip_prefix":"right-1.0.0","type":"archive","url":"file:///cas/sha256/{}"}}"#,
         right.archive.sha256
     );
     assert_eq!(String::from_utf8(source).unwrap(), want_source);
@@ -87,7 +87,7 @@ fn read_tree(root: &Path) -> BTreeMap<String, String> {
 #[test]
 fn materialize_is_deterministic_and_complete() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &deps(&[("rt_left", "1.0.0"), ("rt_right", "1.0.0")]), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), SDK_ID, &deps(&[("left", "1.0.0"), ("right", "1.0.0")]), Mode::ForNewLock).unwrap();
     let home = Home::new("materialize");
     let read = |n: &str| {
         let dir = home.path().join(n).join("registry");
@@ -99,20 +99,20 @@ fn materialize_is_deterministic_and_complete() {
     assert_eq!(a, b, "two materializations differ");
     let want = [
         "bazel_registry.json",
-        "modules/rt_base/1.0.0/MODULE.bazel",
-        "modules/rt_base/1.0.0/source.json",
-        "modules/rt_base/1.1.0/MODULE.bazel",
-        "modules/rt_base/1.1.0/source.json",
-        "modules/rt_base/metadata.json",
-        "modules/rt_left/1.0.0/MODULE.bazel",
-        "modules/rt_left/1.0.0/source.json",
-        "modules/rt_left/metadata.json",
-        "modules/rt_right/1.0.0/MODULE.bazel",
-        "modules/rt_right/1.0.0/source.json",
-        "modules/rt_right/metadata.json",
+        "modules/can.base/1.0.0/MODULE.bazel",
+        "modules/can.base/1.0.0/source.json",
+        "modules/can.base/1.1.0/MODULE.bazel",
+        "modules/can.base/1.1.0/source.json",
+        "modules/can.base/metadata.json",
+        "modules/can.left/1.0.0/MODULE.bazel",
+        "modules/can.left/1.0.0/source.json",
+        "modules/can.left/metadata.json",
+        "modules/can.right/1.0.0/MODULE.bazel",
+        "modules/can.right/1.0.0/source.json",
+        "modules/can.right/metadata.json",
     ];
     assert_eq!(a.keys().collect::<Vec<_>>(), want.iter().collect::<Vec<_>>());
-    assert_eq!(a["modules/rt_base/metadata.json"], r#"{"homepage":"https://example.test/rt_base","maintainers":[],"versions":["1.0.0","1.1.0"],"yanked_versions":{}}"#);
+    assert_eq!(a["modules/can.base/metadata.json"], r#"{"homepage":"https://example.test/base","maintainers":[],"versions":["1.0.0","1.1.0"],"yanked_versions":{}}"#);
     assert_eq!(materialize(home.path(), &[], &test_sdk(), "/cas").unwrap_err().code, Code::Io, "over an existing folder");
 }
 
@@ -122,16 +122,16 @@ fn discover_failures() {
     let c = latest();
     type Case = (&'static str, &'static [(&'static str, &'static str)], Code, &'static str);
     let cases: [Case; 9] = [
-        ("missing release", &[("rt_base", "1.3.0")], Code::Resolution, "rt_base@1.3.0, which the catalog does not list"),
-        ("missing package", &[("rt_nothing", "1.0.0")], Code::Resolution, "does not list"),
-        ("missing transitively", &[("rt_on_missing", "1.0.0")], Code::Resolution, "rt_on_missing@1.0.0 asks for rt_ghost@1.0.0"),
-        ("yanked minimum", &[("rt_yanked", "1.0.0")], Code::Yanked, "superseded by 1.1.0"),
+        ("missing release", &[("base", "1.3.0")], Code::Resolution, "base@1.3.0, which the catalog does not list"),
+        ("missing can", &[("nothing", "1.0.0")], Code::Resolution, "does not list"),
+        ("missing transitively", &[("on_missing", "1.0.0")], Code::Resolution, "on_missing@1.0.0 asks for phantom@1.0.0"),
+        ("yanked minimum", &[("yanked", "1.0.0")], Code::Yanked, "superseded by 1.1.0"),
         // A higher version elsewhere does not excuse a yanked minimum.
-        ("yanked minimum transitively", &[("rt_yanked", "1.1.0"), ("rt_on_yanked", "1.0.0")], Code::Yanked, "rt_yanked@1.0.0"),
-        ("revoked", &[("rt_revoked", "1.0.0")], Code::Revoked, "a defect"),
-        ("wrong SDK", &[("rt_other_sdk", "1.0.0")], Code::Resolution, "not checked with SDK 0.1.0"),
-        ("incompatible major", &[("rt_left", "1.0.0"), ("rt_major", "1.0.0")], Code::Resolution, "one major version"),
-        ("incompatible major direct", &[("rt_base", "2.0.0"), ("rt_left", "1.0.0")], Code::Resolution, "one major version"),
+        ("yanked minimum transitively", &[("yanked", "1.1.0"), ("on_yanked", "1.0.0")], Code::Yanked, "yanked@1.0.0"),
+        ("revoked", &[("revoked", "1.0.0")], Code::Revoked, "a defect"),
+        ("wrong SDK", &[("other_sdk", "1.0.0")], Code::Resolution, "not checked with SDK 0.1.0"),
+        ("incompatible major", &[("left", "1.0.0"), ("major", "1.0.0")], Code::Resolution, "one major version"),
+        ("incompatible major direct", &[("base", "2.0.0"), ("left", "1.0.0")], Code::Resolution, "one major version"),
     ];
     for (name, direct, code, mention) in cases {
         let err = discover(both(&c), SDK_ID, &deps(direct), Mode::ForNewLock).expect_err(name);
@@ -142,12 +142,12 @@ fn discover_failures() {
 #[test]
 fn discover_walks_every_request() {
     let c = latest();
-    let d = discover(both(&c), SDK_ID, &deps(&[("rt_left", "1.0.0"), ("rt_right", "1.0.0"), ("rt_cycle_a", "1.0.0")]), Mode::ForNewLock).unwrap();
-    assert_eq!(d.releases.keys().cloned().collect::<Vec<_>>().join(" "), "rt_base@1.0.0 rt_base@1.1.0 rt_cycle_a@1.0.0 rt_cycle_b@1.0.0 rt_left@1.0.0 rt_right@1.0.0");
+    let d = discover(both(&c), SDK_ID, &deps(&[("left", "1.0.0"), ("right", "1.0.0"), ("cycle_a", "1.0.0")]), Mode::ForNewLock).unwrap();
+    assert_eq!(d.releases.keys().cloned().collect::<Vec<_>>().join(" "), "base@1.0.0 base@1.1.0 cycle_a@1.0.0 cycle_b@1.0.0 left@1.0.0 right@1.0.0");
     let w = d.wanted();
-    assert!(w["rt_base"] == "1.1.0" && w["rt_left"] == "1.0.0" && w.len() == 5, "wanted {w:?}");
+    assert!(w["base"] == "1.1.0" && w["left"] == "1.0.0" && w.len() == 5, "wanted {w:?}");
     let first = &d.requests[0];
-    assert_eq!((first.name.as_str(), first.version.as_str(), first.by.as_str()), ("rt_base", "1.0.0", "rt_left@1.0.0"), "requests {:?}", d.requests);
+    assert_eq!((first.name.as_str(), first.version.as_str(), first.by.as_str()), ("base", "1.0.0", "left@1.0.0"), "requests {:?}", d.requests);
 }
 
 // A frozen lock may use a release yanked since it was locked, never a revoked one.
@@ -156,18 +156,18 @@ fn discover_frozen() {
     let locked = fixture_catalog(&fixtures(SDK_ID, OTHER));
     let mut libs = fixtures(SDK_ID, OTHER);
     for l in &mut libs {
-        if l.name == "rt_base" && l.version == "1.1.0" {
+        if l.name == "base" && l.version == "1.1.0" {
             l.state = Status::Yanked;
             l.reason = "a mistake".into();
         }
-        if l.name == "rt_base" && l.version == "1.0.0" {
+        if l.name == "base" && l.version == "1.0.0" {
             l.state = Status::Revoked;
             l.reason = "compromised".into();
         }
     }
     let now = fixture_catalog(&libs);
     let cats = Catalogs { snapshot: &locked.parsed, latest: &now };
-    discover(cats, SDK_ID, &deps(&[("rt_right", "1.0.0")]), Mode::ForFrozenLock).expect("a release yanked since the lock");
-    assert_eq!(discover(cats, SDK_ID, &deps(&[("rt_right", "1.0.0")]), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
-    assert_eq!(discover(cats, SDK_ID, &deps(&[("rt_left", "1.0.0")]), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
+    discover(cats, SDK_ID, &deps(&[("right", "1.0.0")]), Mode::ForFrozenLock).expect("a release yanked since the lock");
+    assert_eq!(discover(cats, SDK_ID, &deps(&[("right", "1.0.0")]), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
+    assert_eq!(discover(cats, SDK_ID, &deps(&[("left", "1.0.0")]), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
 }

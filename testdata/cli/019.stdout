@@ -1,6 +1,6 @@
 Usage: rack [--json] [--offline] search [QUERY]
 
-Lists the packages of the verified catalog whose name or description contains
-QUERY, ignoring case (every package without one), each by its newest active
+Lists the cans of the verified catalog whose name or description contains
+QUERY, ignoring case (every can without one), each by its newest active
 release, sorted by name, at most 100. Online it refreshes the signed catalog
 first; --offline uses the cached one, which must not have expired.

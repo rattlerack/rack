@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{Lock, TEMP_PREFIX};
+use rack_schema::names::SdkNames;
 use rack_schema::{Config, Install, SdkManifest, SdkRecord, Time};
 use rack_transport::{Cancel, Cas, Policy};
 use rack_trust::{Catalog, Root, Use};
@@ -101,6 +102,12 @@ pub struct Installed {
 }
 
 impl Installed {
+    /// The names the SDK takes, which no can or project may have.
+    pub fn names(&self) -> Result<SdkNames> {
+        let inventory = fs::read(self.dir.join(rack_schema::SDK_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the SDK has no readable files.sha256"))?;
+        Ok(SdkNames::read(&inventory, &self.manifest.bazel))
+    }
+
     /// Lets the SDK be removed again.
     pub fn release(self) -> Result<()> {
         self.lock.release()

@@ -1,4 +1,4 @@
-//! A package's canonical archive (section 8.4): a gzip-compressed tar written exactly as Go's
+//! A can's canonical archive (section 8.4): a gzip-compressed tar written exactly as Go's
 //! `archive/tar` (PAX format) and `compress/gzip` (BestCompression) write it, call for call, so
 //! that the same tree always packs to the same bytes. Derived from the Go standard library
 //! (BSD-3-Clause, Copyright The Go Authors; see NOTICE).
@@ -10,15 +10,15 @@ use crate::policy::{policy_error, RULE_LIMITS, MAX_ARCHIVE_BYTES};
 use crate::tree::Tree;
 use rack_failure::Result;
 
-/// The one folder a package archive holds: NAME-VERSION, the strip_prefix of its source.json
+/// The one folder a can archive holds: NAME-VERSION, the strip_prefix of its source.json
 /// (section 8.3).
 pub fn archive_root(name: &str, version: &str) -> String {
     format!("{name}-{version}")
 }
 
-/// The release asset name of a package archive (section 13.3).
+/// The release asset name of a can archive (section 13.3).
 pub fn archive_name(name: &str, version: &str, digest: &str) -> String {
-    format!("pkg-{name}-{version}-{digest}.tar.gz")
+    format!("can-{name}-{version}-{digest}.tar.gz")
 }
 
 // --- gzip (compress/gzip) ------------------------------------------------------------------
@@ -243,7 +243,7 @@ impl TarWriter {
     }
 }
 
-/// Packs a package tree into its canonical archive (section 8.4): a gzip-compressed tar of
+/// Packs a can tree into its canonical archive (section 8.4): a gzip-compressed tar of
 /// NAME-VERSION/ and every file and folder below it, in lexical order of their paths, folders
 /// 0755 and files 0644, owned by uid and gid 0 with no names, every time 0, and a gzip header
 /// with no time or name. The same tree always packs to the same bytes.
@@ -277,7 +277,7 @@ pub fn pack(name: &str, version: &str, t: &Tree) -> Result<Vec<u8>> {
     }
     let out = tw.finish();
     if out.len() as i64 > MAX_ARCHIVE_BYTES {
-        return Err(policy_error(RULE_LIMITS, "", format!("the package's archive has {} bytes, more than {}", out.len(), MAX_ARCHIVE_BYTES)));
+        return Err(policy_error(RULE_LIMITS, "", format!("the can's archive has {} bytes, more than {}", out.len(), MAX_ARCHIVE_BYTES)));
     }
     Ok(out)
 }

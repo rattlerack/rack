@@ -1,10 +1,10 @@
-//! The seed libraries' gate on the real SDK (F16, T06, T07), through the CLI. A maintainer's
+//! The seed cans' gate on the real SDK (F16, T06, T07), through the CLI. A maintainer's
 //! registry, signed with the test key and served as the fixture origin, starts with the SDK; each
-//! seed library of registry/seeds is locked and prepared by its author, matches its committed
+//! seed can of registry/seeds is locked and prepared by its author, matches its committed
 //! submission in registry/submissions, is reviewed (by test identities: the real review records
 //! belong to the real registry), built with every proof checked and its tests run, uploaded,
-//! published and served in a new signed snapshot. A package whose proof is false is refused by the
-//! checked build and never catalogued. The example of examples/demo then adds rt_packet, locks the
+//! published and served in a new signed snapshot. A can whose proof is false is refused by the
+//! checked build and never catalogued. The example of examples/demo then adds tincan, locks the
 //! graph, is tested, built, run and verified, and prints exactly "Rattle".
 
 use std::fs;
@@ -19,8 +19,8 @@ use rack_schema::Submission;
 
 use crate::publication::Registry;
 
-/// The order the seed libraries are published in: each after the libraries it depends on.
-const SEEDS: [&str; 3] = ["rt_crc32", "rt_hex", "rt_packet"];
+/// The order the seed cans are published in: each after the cans it depends on.
+const SEEDS: [&str; 3] = ["buzztail", "hexbite", "tincan"];
 
 pub fn seeds_and_the_example() -> Outcome {
     let (rack, archive) = real_sdk()?;
@@ -44,7 +44,7 @@ pub fn seeds_and_the_example() -> Outcome {
         let lib = work.join("seeds").join(name);
         a.cli(&rack, &lib, 0, &["lock"]);
         let prepared = work.join(format!("{name}-submission"));
-        let p = a.cli(&rack, &lib, 0, &["package", "prepare", "--out", prepared.to_str().unwrap()]);
+        let p = a.cli(&rack, &lib, 0, &["can", "prepare", "--out", prepared.to_str().unwrap()]);
         let committed = match &update {
             None => repository().join("registry/submissions").join(name).join("1.0.0"),
             Some(folder) => {
@@ -75,34 +75,34 @@ pub fn seeds_and_the_example() -> Outcome {
     Ok(())
 }
 
-/// A package whose proof is false: its author's prepare refuses it, and a submission made without
+/// A can whose proof is false: its author's prepare refuses it, and a submission made without
 /// that check is refused by the checked build and never catalogued.
 fn false_proof_is_never_published(rack: &Path, a: &Place, registry: &mut Registry, site: &Site, sdk: &rack_schema::SdkManifest) {
     let work = a.work();
-    a.cli(rack, &work, 0, &["init", "rt_badproof", "--kind", "lib"]);
-    let bad = work.join("rt_badproof");
+    a.cli(rack, &work, 0, &["init", "badproof", "--kind", "lib"]);
+    let bad = work.join("badproof");
     edit(&bad.join("src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ low }");
     a.cli(rack, &bad, 0, &["lock"]);
-    let refused = a.cli(rack, &bad, 6, &["package", "prepare", "--out", work.join("bad-submission").to_str().unwrap()]);
+    let refused = a.cli(rack, &bad, 6, &["can", "prepare", "--out", work.join("bad-submission").to_str().unwrap()]);
     assert_eq!(refused["code"], "PROOF_FAILED", "prepare of a false proof: {refused}");
     let unchecked = work.join("bad-unchecked");
     prepare(&read_project(&bad).unwrap(), sdk, &digest(&fs::read(bad.join(LOCK_FILE)).unwrap()), &unchecked).unwrap();
-    let submission = registry.submit(a, "rt_badproof", INITIAL_VERSION, &unchecked);
+    let submission = registry.submit(a, "badproof", INITIAL_VERSION, &unchecked);
     let refused = a.cli(rack, site.path(), 6, &registry.build_args(&submission, &sdk.id, &site.path().join("bad-build")));
     assert_eq!(refused["code"], "PROOF_FAILED", "the checked build of a false proof: {refused}");
-    assert_eq!(a.rack(rack, 5, &["info", "rt_badproof"])["code"], "RESOLUTION", "a package that was never published has info");
+    assert_eq!(a.rack(rack, 5, &["info", "badproof"])["code"], "RESOLUTION", "a can that was never published has info");
 }
 
-/// The example program: rt_packet added and locked with its graph, then tested, built, run and
+/// The example program: tincan added and locked with its graph, then tested, built, run and
 /// verified with the example's source.
 fn example_runs(rack: &Path, a: &Place) {
     let work = a.work();
     a.cli(rack, &work, 0, &["init", "demo", "--kind", "bin"]);
     let demo = work.join("demo");
     let found = a.rack(rack, 0, &["search", "packet"]);
-    assert!(found["packages"].as_array().unwrap().iter().any(|p| p["name"] == "rt_packet"), "search packet: {found}");
-    a.cli(rack, &demo, 0, &["add", "rt_packet@1.0.0"]);
-    assert_eq!(packages(&a.cli(rack, &demo, 0, &["lock"])), ["rt_crc32@1.0.0", "rt_hex@1.0.0", "rt_packet@1.0.0"]);
+    assert!(found["cans"].as_array().unwrap().iter().any(|p| p["name"] == "tincan"), "search packet: {found}");
+    a.cli(rack, &demo, 0, &["add", "tincan@1.0.0"]);
+    assert_eq!(cans(&a.cli(rack, &demo, 0, &["lock"])), ["buzztail@1.0.0", "hexbite@1.0.0", "tincan@1.0.0"]);
     let example = repository().join("examples/demo");
     for name in [MANIFEST_FILE, MODULE_FILE, BUILD_FILE] {
         assert_eq!(fs::read_to_string(demo.join(name)).unwrap(), fs::read_to_string(example.join(name)).unwrap(), "the demo's {name} is not the example's");

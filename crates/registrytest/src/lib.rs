@@ -1,5 +1,5 @@
 //! A registry for tests: a fixture signing key that no release trusts, signed catalogs built
-//! with rack's own schema and canonical encoding, SDK and package archives packed as the
+//! with rack's own schema and canonical encoding, SDK and can archives packed as the
 //! release packs them, and a local HTTPS origin that serves both the registry's
 //! catalogs and its release registry (specification section 14); and the harness of the test binaries that run
 //! the sandbox. Only tests use it.
@@ -9,19 +9,20 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
+use rack_schema::names::SdkNames;
 use rack_schema::{Archive, Envelope, Payload, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
 use rack_trust::Root;
 
 mod harness;
 pub mod https;
 mod origin;
-mod packages;
+mod cans;
 mod releases;
 
 pub use harness::{Outcome, Test, run_tests};
 pub use origin::{Origin, REGISTRY_HOST};
 pub use releases::{RELEASES, ReleaseKey, ReleaseLine, stand_in};
-pub use packages::{Library, OWNER, PROOF, fixtures, package_asset_url, publish};
+pub use cans::{Library, OWNER, PROOF, fixtures, can_asset_url, publish};
 
 /// The fixture registry's UUID.
 pub const REGISTRY_ID: &str = "7d4f9a2e-3c1b-4e8a-9f60-1b2c3d4e5f60";
@@ -53,21 +54,21 @@ pub struct Catalog {
     pub issued: Time,
     pub previous: Option<String>,
     pub sdks: Vec<SdkRecord>,
-    /// The package releases; each package's owner is its releases' owner.
-    pub packages: Vec<rack_schema::PackageRecord>,
+    /// The can releases; each can's owner is its releases' owner.
+    pub cans: Vec<rack_schema::CanRecord>,
 }
 
 impl Catalog {
     /// The catalog's canonical payload.
     pub fn payload(&self) -> Vec<u8> {
-        let owners: BTreeMap<String, String> = self.packages.iter().map(|r| (r.name.clone(), r.owner.clone())).collect();
+        let owners: BTreeMap<String, String> = self.cans.iter().map(|r| (r.name.clone(), r.owner.clone())).collect();
         let p = Payload {
             registry_id: REGISTRY_ID.into(),
             sequence: self.sequence,
             issued_at: self.issued,
             expires_at: self.issued.add(rack_schema::CATALOG_LIFETIME),
             sdks: self.sdks.clone(),
-            packages: self.packages.clone(),
+            cans: self.cans.clone(),
             owners,
             previous_payload_sha256: self.previous.clone(),
         };
@@ -89,7 +90,7 @@ impl Catalog {
             issued: self.issued.add(1),
             previous: Some(digest(&self.payload())),
             sdks: self.sdks.clone(),
-            packages: self.packages.clone(),
+            cans: self.cans.clone(),
         }
     }
 }
@@ -234,6 +235,8 @@ impl SyntheticSdk {
             ("bin/rattle", Entry::exe("#!/bin/sh\necho 'usage: rattle STEP --crate-name NAME --output FILE [OPTION]... INPUT...'\n")),
             ("bin/antt", Entry::exe("#!/bin/sh\necho 'antt 0.0.0 (fixture)'\n")),
             ("rattle/MODULE.bazel", Entry::file("module(name = \"rattle\")\n")),
+            ("rattle/library/json/BUILD.bazel", Entry::file("")),
+            ("bootstrap-registry/modules/zlib/1.3.1/MODULE.bazel", Entry::file("module(name = \"zlib\")\n")),
             ("bootstrap-registry/bazel_registry.json", Entry::file("{\"module_base_path\": \"..\"}\n")),
             ("distfiles/rules.tar.gz", Entry::file("not really an archive")),
             ("PROOF-REPORT.md", Entry::file(format!("# Proof trust report: fixture SDK {id}\n"))),
@@ -271,6 +274,11 @@ impl SyntheticSdk {
         let inv = inventory(&entries);
         entries.insert(rack_schema::SDK_INVENTORY_NAME.into(), Entry::file(inv));
         entries
+    }
+
+    /// The names the SDK takes, as its files.sha256 gives them.
+    pub fn names(&self) -> SdkNames {
+        SdkNames::read(&self.files()[rack_schema::SDK_INVENTORY_NAME].body, &self.manifest.bazel)
     }
 
     /// The SDK packed under rattlerack-sdk-ID.

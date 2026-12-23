@@ -3,14 +3,14 @@
 use std::cell::RefCell;
 
 use rack_failure::{Code, code_of};
-use rack_schema::{LockedPackage, ProofReportStep};
+use rack_schema::{LockedCan, ProofReportStep};
 use rack_transport::Cas;
 
 use crate::fixture_test::*;
 use crate::registry_test::Fixture;
 use crate::*;
 
-// Build stages the reviewed package, gives the checker the ledger's releases its minimum
+// Build stages the reviewed can, gives the checker the ledger's releases its minimum
 // versions reach with their archives fetched and verified, and writes an output that
 // publication accepts. The check sees a view of the cache with those archives alone (S05),
 // never the cache itself. The checker stands for the sandboxed Bazel run, which the end-to-end
@@ -18,10 +18,10 @@ use crate::*;
 #[test]
 fn test_build_runs_the_check_on_the_ledgers_graph() {
     let mut f = Fixture::new();
-    let rel = f.submit_tree("rt_hex", "1.0.0", &[], "alice");
+    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
     let hex = f.publish(&rel);
     f.reopen();
-    let rel = f.submit_tree("rt_packet", "1.0.0", &[("rt_hex", "1.0.0")], "bob");
+    let rel = f.submit_tree("tincan", "1.0.0", &[("hexbite", "1.0.0")], "bob");
     let c = f.review(&rel, "").unwrap();
     let cas = Cas::new(f.temp("cas"));
     // An archive the cache holds for something else, which the check must not see.
@@ -49,10 +49,10 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
         have.sort();
         assert_eq!(have, want, "the check's cache holds more than the releases' archives");
         Ok(CheckResult {
-            build: ProofReportStep { targets: vec!["//:rt_packet".into()], exit_code: 0, events_sha256: rack_project::sha256(b"b") },
-            test: ProofReportStep { targets: vec!["//:rt_packet_test".into()], exit_code: 0, events_sha256: rack_project::sha256(b"t") },
-            tests: [("//:rt_packet_test".to_string(), "PASSED".to_string())].into(),
-            graph: vec![LockedPackage { name: "rt_hex".into(), version: "1.0.0".into(), archive_sha256: hex_sha.clone(), dependencies: Default::default() }],
+            build: ProofReportStep { targets: vec!["//:tincan".into()], exit_code: 0, events_sha256: rack_project::sha256(b"b") },
+            test: ProofReportStep { targets: vec!["//:tincan_test".into()], exit_code: 0, events_sha256: rack_project::sha256(b"t") },
+            tests: [("//:tincan_test".to_string(), "PASSED".to_string())].into(),
+            graph: vec![LockedCan { name: "hexbite".into(), version: "1.0.0".into(), archive_sha256: hex_sha.clone(), dependencies: Default::default() }],
             evidence: [("build/events.json".to_string(), log_file.clone())].into(),
         })
     };
@@ -66,18 +66,18 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     assert_eq!(code_of(&err), Code::Integrity, "a dependency archive with other bytes: {err}");
     assert!(seen.borrow().is_none(), "the check ran with an unverified dependency");
 
-    let hex_archive = pack("rt_hex", "1.0.0", &lib_tree(&f.sdk.manifest, "rt_hex", "1.0.0", &[])).unwrap();
+    let hex_archive = pack("hexbite", "1.0.0", &lib_tree(&f.sdk.manifest, "hexbite", "1.0.0", &[])).unwrap();
     f.server.put(&hex.archive.url, hex_archive);
     let out = f.temp("build");
     let now = f.tick();
     let rec = build(&f.state, &c, &check, &cas, &f.cancel, &policy, &out, now).unwrap();
     let req = seen.borrow().clone().unwrap();
-    assert!(req.releases.len() == 1 && req.releases[0].record.name == "rt_hex" && req.sdk.id == "0.1.0" && req.cas != cas.dir, "the check got {req:?}");
+    assert!(req.releases.len() == 1 && req.releases[0].record.name == "hexbite" && req.sdk.id == "0.1.0" && req.cas != cas.dir, "the check got {req:?}");
     assert!(!req.dir.exists(), "the staged project was left behind");
     assert!(!req.cas.exists(), "the check's view of the cache was left behind");
     assert!(out.join(EVIDENCE_DIR).join("build/events.json").exists(), "the evidence was not kept");
     let b = read_built(&out).unwrap();
-    assert!(b.parsed.graph[0].name == "rt_hex" && b.parsed.source_commit == c.commit && rec.archive.sha256 == c.record.archive.sha256, "the report: {:?}", b.parsed);
+    assert!(b.parsed.graph[0].name == "hexbite" && b.parsed.source_commit == c.commit && rec.archive.sha256 == c.record.archive.sha256, "the report: {:?}", b.parsed);
     f.upload(&rec, &b.archive, &b.report);
     f.publish_build(&out).expect("publishing the build");
 }

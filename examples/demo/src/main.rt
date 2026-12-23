@@ -1,22 +1,22 @@
 // Copyright 2026 RattleRack contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Frames the ASCII text "Rattle" with rt_packet, reads the frame back, and prints what it read.
-//! `round_trip`'s contract, that it gives back exactly those bytes, is proved from rt_packet's,
-//! rt_hex's and rt_crc32's contracts and models.
+//! Frames the ASCII text "Rattle" with tincan, reads the frame back, and prints what it read.
+//! `round_trip`'s contract, that it gives back exactly those bytes, is proved from tincan's,
+//! hexbite's and buzztail's contracts and models.
 
 #![targets("x86_64-linux")]
 
 /// The bytes of "Rattle", framed with their checksum and read back.
 #[total]
-fn round_trip() -> Result<Vec<u8>, rt_packet::PacketError>
+fn round_trip() -> Result<Vec<u8>, tincan::PacketError>
     ensures { result ≡ Ok [ 82, 97, 116, 116, 108, 101 ] }
 {
-    let frame = match rt_packet::encode(b"Rattle") {
+    let frame = match tincan::encode(b"Rattle") {
         Ok(frame) => frame,
         Err(error) => return Err(error),
     };
-    rt_packet::decode(frame.as_str())
+    tincan::decode(frame.as_str())
 }
 
 #[unconfined]
@@ -37,5 +37,5 @@ fn main() -> u8 {
 #[test]
 fn reads_back_rattle() {
     assert!(round_trip().unwrap() == b"Rattle".to_vec());
-    assert!(rt_packet::encode(b"Rattle").unwrap().as_bytes() == b"526174746c65:17e31099");
+    assert!(tincan::encode(b"Rattle").unwrap().as_bytes() == b"526174746c65:17e31099");
 }

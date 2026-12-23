@@ -1,6 +1,6 @@
-//! Prepares, reviews and publishes registry packages (specification sections 7.3, 7.4, 8.4,
+//! Prepares, reviews and publishes registry cans (specification sections 7.3, 7.4, 8.4,
 //! 8.5, 8.6 and 13.3; F06, F13–F15): the deterministic source archive and submission of rack
-//! package prepare, the registry's append-only ledger of SDKs, releases and owners in
+//! can prepare, the registry's append-only ledger of SDKs, releases and owners in
 //! release/catalog-state, the maintainer's review, checked build, publication and status
 //! changes, and the signed catalog snapshots and static site generated from that ledger.
 
@@ -35,7 +35,7 @@ mod fixture_test;
 #[cfg(test)]
 mod build_test;
 #[cfg(test)]
-mod package_test;
+mod can_test;
 #[cfg(test)]
 mod registry_test;
 #[cfg(test)]

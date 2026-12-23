@@ -1,0 +1,63 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The model of hexadecimal text. `hex` spells each byte as its high and its low digit, lowercase;
+-- `unhex` reads pairs of digits of either case, and is `None` for an odd count or any other
+-- character. Text and bytes are lists of numbers: characters are their ASCII codes.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, leb, length, ltb, ℕ, ⊤,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.hexbite.types use HexError, InvalidHex, TooLarge
+
+-- The most bytes that text spells.
+abbrev pub max_bytes : ℕ
+max_bytes = 65536
+
+-- The lowercase digit of a value below 16: '0' is 48 and 'a' is 97.
+abbrev pub digit : ℕ → ℕ
+digit nibble = cond (ltb nibble 10) (48 + nibble) (97 + (nibble - 10))
+
+abbrev pub hex : List ℕ → List ℕ
+hex [] = []
+hex (byte ∷ rest) = digit (byte / 16) ∷ digit (byte % 16) ∷ hex rest
+
+abbrev pub encoded : List ℕ → Result (List ℕ) HexError
+encoded bytes = cond (ltb max_bytes (length bytes)) (Err TooLarge) (Ok (hex bytes))
+
+-- The value of a digit of either case: '0' to '9', 'a' to 'f' (97) and 'A' to 'F' (65).
+abbrev pub value : ℕ → Option ℕ
+value c =
+  cond (leb 48 c && leb c 57) (Some (c - 48))
+    (cond (leb 97 c && leb c 102) (Some (c - 97 + 10))
+      (cond (leb 65 c && leb c 70) (Some (c - 65 + 10)) None))
+
+-- A byte from its two digits' values, before the bytes that the rest of the text spells.
+abbrev pub pair : Option ℕ → Option ℕ → Option (List ℕ) → Option (List ℕ)
+pair None _ _ = None
+pair (Some _) None _ = None
+pair (Some _) (Some _) None = None
+pair (Some high) (Some low) (Some rest) = Some ((high * 16 + low) ∷ rest)
+
+abbrev pub unhex : List ℕ → Option (List ℕ)
+unhex [] = Some []
+unhex (_ ∷ []) = None
+unhex (high ∷ low ∷ rest) = pair (value high) (value low) (unhex rest)
+
+abbrev pub found : Option (List ℕ) → Result (List ℕ) HexError
+found None = Err InvalidHex
+found (Some bytes) = Ok bytes
+
+abbrev pub decoded : List ℕ → Result (List ℕ) HexError
+decoded text = cond (ltb (2 * max_bytes) (length text)) (Err TooLarge) (found (unhex text))
+
+-- The bytes decoded so far, before those the rest of the text spells.
+abbrev pub prepend : List ℕ → Option (List ℕ) → Option (List ℕ)
+prepend _ None = None
+prepend front (Some rest) = Some (front ++ rest)
+
+-- Each number is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest

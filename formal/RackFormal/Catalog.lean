@@ -28,9 +28,9 @@ structure SdkRec where
   status : Status
   deriving DecidableEq, Repr
 
-/-- A package release: its identity, the digest of its immutable fields, its
+/-- A can release: its identity, the digest of its immutable fields, its
 state, the SDKs it supports, and its proof reports as (SDK, digest and URL). -/
-structure PkgRec where
+structure CanRec where
   name : String
   version : String
   immutable : String
@@ -45,7 +45,7 @@ structure Snapshot where
   payloadHash : String
   previousHash : Option String
   sdks : List SdkRec
-  packages : List PkgRec
+  cans : List CanRec
   deriving DecidableEq, Repr
 
 /-- A fetched catalog, as facts about its envelope and payload. Times are seconds. -/
@@ -72,9 +72,9 @@ inductive Reason where
   | sdkRemoved
   | sdkMutated
   | sdkUnrevoked
-  | packageRemoved
-  | packageMutated
-  | packageUnrevoked
+  | canRemoved
+  | canMutated
+  | canUnrevoked
   | supportWithdrawn
   deriving DecidableEq, Repr
 
@@ -105,20 +105,20 @@ def sdkBreak (old : SdkRec) (news : List SdkRec) : Option Reason :=
     else if old.status = .revoked ∧ n.status ≠ .revoked then some .sdkUnrevoked
     else none
 
-/-- What, if anything, a newer snapshot breaks of an older package release. -/
-def pkgBreak (old : PkgRec) (news : List PkgRec) : Option Reason :=
+/-- What, if anything, a newer snapshot breaks of an older can release. -/
+def canBreak (old : CanRec) (news : List CanRec) : Option Reason :=
   match news.find? (fun n => n.name == old.name && n.version == old.version) with
-  | none => some .packageRemoved
+  | none => some .canRemoved
   | some n =>
-    if n.immutable ≠ old.immutable then some .packageMutated
-    else if old.state = .revoked ∧ n.state ≠ .revoked then some .packageUnrevoked
+    if n.immutable ≠ old.immutable then some .canMutated
+    else if old.state = .revoked ∧ n.state ≠ .revoked then some .canUnrevoked
     else if ¬ (old.supported.all (fun s => n.supported.contains s)) then some .supportWithdrawn
     else if ¬ (old.reports.all (fun r => n.reports.contains r)) then some .supportWithdrawn
     else none
 
 /-- The first record of `old` that `new` breaks. -/
 def preservationBreak (old new : Snapshot) : Option Reason :=
-  firstReason (old.sdks.map (fun o => sdkBreak o new.sdks) ++ old.packages.map (fun o => pkgBreak o new.packages))
+  firstReason (old.sdks.map (fun o => sdkBreak o new.sdks) ++ old.cans.map (fun o => canBreak o new.cans))
 
 /-- Acceptance against the highest trusted snapshot, if any (S03). Checks run in
 this order, and the first that fails is the reason. -/

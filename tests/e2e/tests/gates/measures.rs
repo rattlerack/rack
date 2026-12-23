@@ -1,11 +1,11 @@
 //! Section 11's measurements N03, N04 and N05 with the real SDK, each held to its budget:
 //!
 //! - N03: rack --version and --help start in at most 250 ms, and a search of a warm cached catalog
-//!   of 100 packages and 500 releases takes at most 500 ms, online (the catalog refreshed from the
+//!   of 100 cans and 500 releases takes at most 500 ms, online (the catalog refreshed from the
 //!   local origin) and offline;
 //! - N04: installing the SDK from an archive already verified in the local cache, with its smoke
 //!   check, takes at most 5 minutes;
-//! - N05: locking a program whose graph is 50 packages, with their metadata and archives prepared,
+//! - N05: locking a program whose graph is 50 cans, with their metadata and archives prepared,
 //!   takes at most 60 seconds, and gives the same lock every time.
 //!
 //! Each is the 95th percentile, by nearest rank, of ten repetitions. When RACK_MEASURES_OUT names a
@@ -47,9 +47,9 @@ pub fn measures() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let sdk = publish_sdk(&origin, &manifest, &archive, issued);
-    let packages_500 = publish(Some(&origin), &scale_libraries(&manifest.id), issued).unwrap();
-    assert_eq!(packages_500.len(), 500, "the catalog's releases");
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], packages: packages_500 });
+    let cans_500 = publish(Some(&origin), &scale_libraries(&manifest.id), issued).unwrap();
+    assert_eq!(cans_500.len(), 500, "the catalog's releases");
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![sdk], cans: cans_500 });
     let site = Site::new("e2e-measures", &origin);
     let a = site.place("a");
     let mut m = Measures::default();
@@ -67,7 +67,7 @@ pub fn measures() -> Outcome {
     m.take("N03 rack --version", startup, || timed(&["--version"]));
     m.take("N03 rack --help", startup, || timed(&["--help"]));
     let found = a.rack(&rack, 0, &["search", "scale"]);
-    assert_eq!(found["packages"].as_array().unwrap().len(), 100, "search found other than the catalog's 100 packages");
+    assert_eq!(found["cans"].as_array().unwrap().len(), 100, "search found other than the catalog's 100 cans");
     m.take("N03 rack search (online, warm cache)", search, || timed(&["search", "scale"]));
     m.take("N03 rack --offline search", search, || timed(&["--offline", "search", "scale"]));
 
@@ -91,13 +91,13 @@ pub fn measures() -> Outcome {
     let work = a.work();
     a.cli(&rack, &work, 0, &["init", "graph", "--kind", "bin"]);
     let program = work.join("graph");
-    a.cli(&rack, &program, 0, &["add", "rt_scale_049@1.0.4"]);
+    a.cli(&rack, &program, 0, &["add", "scale_049@1.0.4"]);
     let mut lock_sha256 = None;
-    m.take("N05 rack lock, 50-package graph", Duration::from_secs(60), || {
+    m.take("N05 rack lock, 50-can graph", Duration::from_secs(60), || {
         let started = Instant::now();
         let r = a.cli(&rack, &program, 0, &["lock"]);
         let took = started.elapsed();
-        assert_eq!(packages(&r).len(), 50, "the graph's packages");
+        assert_eq!(cans(&r).len(), 50, "the graph's cans");
         let sha256 = text(&r["lockSha256"]).to_string();
         assert_eq!(*lock_sha256.get_or_insert(sha256.clone()), sha256, "two locks of the same graph differ");
         took

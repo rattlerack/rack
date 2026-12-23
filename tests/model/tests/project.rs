@@ -90,7 +90,7 @@ fn model_version(s: &str) -> formal::Version {
 #[test]
 fn wanted_model_agrees() {
     let mut r = Pcg::new(5, 11);
-    let names = ["rt_a", "rt_b", "rt_c"];
+    let names = ["a", "b", "c"];
     let parts = ["0", "1", "2", "9", "10"];
     for run in 0..3000 {
         let mut reqs = Vec::new();
@@ -102,7 +102,7 @@ fn wanted_model_agrees() {
             reqs.push(Request { name, version: v, by: "x".into() });
         }
         let got = rack_registry::wanted_of(&reqs);
-        for name in names.iter().chain(&["rt_none"]) {
+        for name in names.iter().chain(&["none"]) {
             let want = formal::wanted(List(model.clone()), name.to_string());
             let at = format!("run {run}, {reqs:?}, {name}");
             assert_eq!(got.get(*name).map(|v| model_version(v)), want, "{at}");

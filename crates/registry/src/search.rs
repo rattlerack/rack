@@ -1,18 +1,18 @@
-//! Search and show the packages of the verified catalog (rack search and rack info, section
+//! Search and show the cans of the verified catalog (rack search and rack info, section
 //! 8.2, F06).
 
 use std::collections::BTreeMap;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{PackageRecord, Payload, Status};
+use rack_schema::{CanRecord, Payload, Status};
 
-/// The most packages rack search lists.
+/// The most cans rack search lists.
 pub const MAX_SEARCH_RESULTS: usize = 100;
 
 /// The bound on a search query.
 pub const MAX_QUERY_BYTES: usize = 256;
 
-/// One package rack search lists: its newest active release.
+/// One can rack search lists: its newest active release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
     pub name: String,
@@ -25,15 +25,15 @@ pub struct Hit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchResult {
     pub catalog_sequence: i64,
-    pub packages: Vec<Hit>,
-    /// More than [`MAX_SEARCH_RESULTS`] packages matched.
+    pub cans: Vec<Hit>,
+    /// More than [`MAX_SEARCH_RESULTS`] cans matched.
     pub truncated: bool,
 }
 
-/// Each package's newest active release, by numeric version, keyed by name.
-fn latest_active(p: &Payload) -> BTreeMap<&str, &PackageRecord> {
-    let mut latest: BTreeMap<&str, &PackageRecord> = BTreeMap::new();
-    for r in &p.packages {
+/// Each can's newest active release, by numeric version, keyed by name.
+fn latest_active(p: &Payload) -> BTreeMap<&str, &CanRecord> {
+    let mut latest: BTreeMap<&str, &CanRecord> = BTreeMap::new();
+    for r in &p.cans {
         if r.state != Status::Active {
             continue;
         }
@@ -58,22 +58,22 @@ pub fn check_query(query: &str) -> Result<()> {
     Ok(())
 }
 
-/// Lists the packages whose name or description contains the query, as a literal ignoring
-/// case; an empty query lists every package. Each is listed by its newest active release, by
-/// name, at most 100; a package with no active release is not listed.
+/// Lists the cans whose name or description contains the query, as a literal ignoring
+/// case; an empty query lists every can. Each is listed by its newest active release, by
+/// name, at most 100; a can with no active release is not listed.
 pub fn search(p: &Payload, query: &str) -> Result<SearchResult> {
     check_query(query)?;
     let q = query.to_lowercase();
-    let mut res = SearchResult { catalog_sequence: p.sequence, packages: Vec::new(), truncated: false };
+    let mut res = SearchResult { catalog_sequence: p.sequence, cans: Vec::new(), truncated: false };
     for (_, r) in latest_active(p) {
         if !r.name.to_lowercase().contains(&q) && !r.description.to_lowercase().contains(&q) {
             continue;
         }
-        if res.packages.len() == MAX_SEARCH_RESULTS {
+        if res.cans.len() == MAX_SEARCH_RESULTS {
             res.truncated = true;
             break;
         }
-        res.packages.push(Hit { name: r.name.clone(), description: r.description.clone(), latest: r.version.clone(), supported_sdks: r.supported_sdks.clone() });
+        res.cans.push(Hit { name: r.name.clone(), description: r.description.clone(), latest: r.version.clone(), supported_sdks: r.supported_sdks.clone() });
     }
     Ok(res)
 }
@@ -94,7 +94,7 @@ pub struct InfoArchive {
     pub size_bytes: i64,
 }
 
-/// One version of a package and its state.
+/// One version of a can and its state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfoVersion {
     pub version: String,
@@ -102,8 +102,8 @@ pub struct InfoVersion {
     pub reason: Option<String>,
 }
 
-/// rack info's result: one release's immutable record, its status, its package's owner, and the
-/// package's versions.
+/// rack info's result: one release's immutable record, its status, its can's owner, and the
+/// can's versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfoResult {
     pub catalog_sequence: i64,
@@ -129,17 +129,17 @@ pub struct InfoResult {
     pub proof_scope: String,
 }
 
-/// Shows a release of a package: the given version, in any state, or with none the newest
-/// active version. A package the catalog does not list, or a version it does not, fails
-/// resolution, as does a package with no active version when none is given.
+/// Shows a release of a can: the given version, in any state, or with none the newest
+/// active version. A can the catalog does not list, or a version it does not, fails
+/// resolution, as does a can with no active version when none is given.
 pub fn info(p: &Payload, name: &str, version: Option<&str>) -> Result<InfoResult> {
-    rack_schema::check_package_name_string(name).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a package name")))?;
+    rack_schema::check_can_name_string(name).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a can's name")))?;
     if let Some(v) = version {
         rack_schema::check_version_string(v).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{v:?} is not a version")))?;
     }
-    let mut releases: Vec<&PackageRecord> = p.packages.iter().filter(|r| r.name == name).collect();
+    let mut releases: Vec<&CanRecord> = p.cans.iter().filter(|r| r.name == name).collect();
     if releases.is_empty() {
-        return Err(Error::new(Code::Resolution, format!("the catalog lists no package {name}")).with("package", name));
+        return Err(Error::new(Code::Resolution, format!("the catalog lists no can {name}")).with("can", name));
     }
     releases.sort_by(|a, b| {
         if rack_schema::version_less(&a.version, &b.version) {
@@ -153,11 +153,11 @@ pub fn info(p: &Payload, name: &str, version: Option<&str>) -> Result<InfoResult
     let chosen = match version {
         Some(v) => match releases.iter().rev().find(|r| r.version == v) {
             Some(r) => *r,
-            None => return Err(Error::new(Code::Resolution, format!("the catalog lists no release {name}@{v}")).with("package", format!("{name}@{v}"))),
+            None => return Err(Error::new(Code::Resolution, format!("the catalog lists no release {name}@{v}")).with("can", format!("{name}@{v}"))),
         },
         None => match latest_active(p).get(name) {
             Some(r) => *r,
-            None => return Err(Error::new(Code::Resolution, format!("{name} has no active release: give --version to show a yanked or revoked one")).with("package", name)),
+            None => return Err(Error::new(Code::Resolution, format!("{name} has no active release: give --version to show a yanked or revoked one")).with("can", name)),
         },
     };
     Ok(InfoResult {

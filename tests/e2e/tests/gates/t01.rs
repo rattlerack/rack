@@ -41,7 +41,7 @@ pub fn t01_sdk_at_two_places() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let record = publish_sdk(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record.clone()], packages: vec![] });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record.clone()], cans: vec![] });
 
     let site = Site::new("e2e-t01", &origin);
     let places = [site.place("first"), site.place("second/deeper/elsewhere")];

@@ -2,7 +2,7 @@
 # a hand-edited copy only when run as `rack lock --regenerate`.
 
 module(
-    name = "demo",
+    name = "can.demo",
     version = "0.1.0",
 )
 
@@ -12,5 +12,5 @@ local_path_override(
     path = ".rack/sdk/rattle",
 )
 
-bazel_dep(name = "rt_packet", version = "1.0.0")
-# rack-generated sha256:8f9c0f3a55aa471198ca556b21f11eed8b9e41c0e52d31445e8b901df2c08068
+bazel_dep(name = "can.tincan", version = "1.0.0", repo_name = "tincan")
+# rack-generated sha256:8a404be431c1eaf553becb2b886f1badcfd74e5939b033ce5f01bb03bb68b588

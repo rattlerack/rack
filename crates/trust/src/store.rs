@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{self as schema, Envelope, PackageRecord, Payload, SdkRecord, Time, TrustState, Value};
+use rack_schema::{self as schema, Envelope, CanRecord, Payload, SdkRecord, Time, TrustState, Value};
 use sha2::{Digest, Sha256};
 
 use crate::decide::*;
@@ -91,9 +91,9 @@ pub fn sdk_fact_of(r: &SdkRecord) -> std::result::Result<SdkFact, schema::Error>
 
 /// The decision's facts about a release record. Its state, reason, supported SDKs and proof
 /// reports may change; every other field is immutable.
-pub fn package_fact_of(r: &PackageRecord) -> std::result::Result<PackageFact, schema::Error> {
+pub fn can_fact_of(r: &CanRecord) -> std::result::Result<CanFact, schema::Error> {
     let immutable = immutable_digest(r.value(), &["state", "reason", "supportedSdks", "proofReportSha256BySdk", "proofReportUrlBySdk"])?;
-    Ok(PackageFact {
+    Ok(CanFact {
         name: r.name.clone(),
         version: r.version.clone(),
         immutable,
@@ -115,7 +115,7 @@ pub fn snapshot_of(p: &Payload, payload: &[u8]) -> std::result::Result<Snapshot,
         payload_hash: payload_hash(payload),
         previous_hash: p.previous_payload_sha256.clone(),
         sdks: p.sdks.iter().map(sdk_fact_of).collect::<std::result::Result<_, _>>()?,
-        packages: p.packages.iter().map(package_fact_of).collect::<std::result::Result<_, _>>()?,
+        cans: p.cans.iter().map(can_fact_of).collect::<std::result::Result<_, _>>()?,
     })
 }
 
@@ -134,7 +134,7 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
     let env = Envelope::parse(envelope).map_err(|e| Error::wrap(Code::Integrity, e, "the catalog envelope is malformed"))?;
     let key_matches = env.key_id == root.key_id();
     let signature_valid = verify_signature(&root.public_key, &env.payload, &env.signature);
-    let empty = Snapshot { sequence: 0, payload_hash: String::new(), previous_hash: None, sdks: vec![], packages: vec![] };
+    let empty = Snapshot { sequence: 0, payload_hash: String::new(), previous_hash: None, sdks: vec![], cans: vec![] };
     if !key_matches || !signature_valid {
         // The model refuses on these facts alone, whatever the payload says.
         let c = Candidate { key_matches, signature_valid, registry_matches: false, issued_at: 0, expires_at: 0, snapshot: empty };
@@ -180,16 +180,16 @@ impl Catalog {
 
     /// Applies the use policy to a release of the catalog, as [`Catalog::use_sdk`] does; an
     /// unknown release fails resolution.
-    pub fn use_package(&self, name: &str, version: &str, use_: Use) -> Result<Option<String>> {
-        let found = self.parsed.packages.iter().rev().find(|r| r.name == name && r.version == version);
+    pub fn use_can(&self, name: &str, version: &str, use_: Use) -> Result<Option<String>> {
+        let found = self.parsed.cans.iter().rev().find(|r| r.name == name && r.version == version);
         let reason = found.and_then(|r| r.reason.as_deref()).unwrap_or("");
         let release = format!("{name}@{version}");
         match usable(found.map(|r| status_of(r.state)), use_) {
             UseVerdict::Allow => Ok(None),
             UseVerdict::AllowWithWarning => Ok(Some(format!("{release} is yanked: {reason}"))),
-            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("{release} is revoked: {reason}")).with("package", release)),
-            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("{release} is yanked: {reason}")).with("package", release)),
-            UseVerdict::RejectUnknown => Err(Error::new(Code::Resolution, format!("the catalog lists no release {release}")).with("package", release)),
+            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("{release} is revoked: {reason}")).with("can", release)),
+            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("{release} is yanked: {reason}")).with("can", release)),
+            UseVerdict::RejectUnknown => Err(Error::new(Code::Resolution, format!("the catalog lists no release {release}")).with("can", release)),
         }
     }
 }

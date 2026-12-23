@@ -1,6 +1,6 @@
-//! A registry that rack takes from nothing to the seed libraries published, at fixed commits
+//! A registry that rack takes from nothing to the seed cans published, at fixed commits
 //! and times: the registry testdata/publish records the snapshots and signatures
-//! of. `publish` makes it in a folder; `yank` then yanks rt_hex 1.0.0.
+//! of. `publish` makes it in a folder; `yank` then yanks hexbite 1.0.0.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,8 @@ use std::process::Command;
 
 use rack_publish::*;
 use rack_registrytest::Origin;
-use rack_schema::{Change, LockedPackage, ProofReportStep, RegistryConfig, Review, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
+use rack_schema::names::SdkNames;
+use rack_schema::{Change, LockedCan, ProofReportStep, RegistryConfig, Review, SdkBazel, SdkManifest, SdkRecord, SdkTools, Status, Time};
 use rack_transport::{Cancel, Cas};
 
 /// The repository's catalog state's id, origin and source repository.
@@ -19,8 +20,8 @@ pub const SOURCE_REPO: &str = "https://github.com/rattlerack-test/registry";
 /// The signing key's seed: every byte 0x01, a test key no registry trusts.
 pub const SEED: [u8; 32] = [1; 32];
 
-/// The seeds, in the order they are published: rt_packet needs the other two.
-pub const SEEDS: [(&str, &str); 3] = [("rt_crc32", "alice"), ("rt_hex", "alice"), ("rt_packet", "bob")];
+/// The seeds, in the order they are published: tincan needs the other two.
+pub const SEEDS: [(&str, &str); 3] = [("buzztail", "alice"), ("hexbite", "alice"), ("tincan", "bob")];
 
 /// 2026-12-21T08:00:00Z, and the clock of each step after it, a minute apart.
 pub fn at(step: i64) -> Time {
@@ -103,7 +104,7 @@ fn check(req: &CheckRequest) -> rack_failure::Result<CheckResult> {
     let graph = req
         .releases
         .iter()
-        .map(|r| LockedPackage { name: r.record.name.clone(), version: r.record.version.clone(), archive_sha256: r.record.archive.sha256.clone(), dependencies: r.record.dependencies.clone() })
+        .map(|r| LockedCan { name: r.record.name.clone(), version: r.record.version.clone(), archive_sha256: r.record.archive.sha256.clone(), dependencies: r.record.dependencies.clone() })
         .collect();
     let test = format!("//:{}_test", m.name);
     Ok(CheckResult {
@@ -133,7 +134,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let cancel = Cancel::new();
     let policy = origin.policies().1;
     let manifest = sdk_manifest();
-    let sdks = |id: &str| if id == manifest.id { Ok(manifest.clone()) } else { Err(rack_failure::Error::new(rack_failure::Code::SdkMissing, id.to_string())) };
+    let sdks = |id: &str| if id == manifest.id { Ok((manifest.clone(), SdkNames::default())) } else { Err(rack_failure::Error::new(rack_failure::Code::SdkMissing, id.to_string())) };
     let cas = Cas::new(dir.join("cas"));
     let mut releases = BTreeMap::new();
     let mut step = 2;
@@ -173,15 +174,15 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     releases
 }
 
-fn review_submission(s: &State, rel: &str, sdks: &dyn Fn(&str) -> rack_failure::Result<SdkManifest>, step: i64) -> Candidate {
+fn review_submission(s: &State, rel: &str, sdks: &dyn Fn(&str) -> rack_failure::Result<(SdkManifest, SdkNames)>, step: i64) -> Candidate {
     review(s, rel, "", sdks, at(step)).unwrap()
 }
 
-/// Yanks rt_hex 1.0.0 in the registry `dir`/repo, after its first snapshot.
+/// Yanks hexbite 1.0.0 in the registry `dir`/repo, after its first snapshot.
 pub fn yank(dir: &Path) {
     let repo = dir.join("repo");
     let mut s = State::open(&repo).unwrap();
-    set_release(&mut s, "rt_hex", "1.0.0", Status::Yanked, "a bug in decode", at(20)).unwrap();
+    set_release(&mut s, "hexbite", "1.0.0", Status::Yanked, "a bug in decode", at(20)).unwrap();
     git(&repo, 20, &["add", "-A"]);
-    git(&repo, 20, &["commit", "-q", "-m", "Yank rt_hex 1.0.0"]);
+    git(&repo, 20, &["commit", "-q", "-m", "Yank hexbite 1.0.0"]);
 }

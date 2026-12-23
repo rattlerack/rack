@@ -1,4 +1,4 @@
-//! A package's source tree: read from a folder without following links, or from a commit of the
+//! A can's source tree: read from a folder without following links, or from a commit of the
 //! registry repository with git.
 
 use std::fs;
@@ -11,14 +11,14 @@ use rack_failure::{Code, Error, Result};
 
 use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_UNCOMMITTED, policy_error};
 
-/// One file of a package's source tree, by its path relative to the package's root.
+/// One file of a can's source tree, by its path relative to the can's root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: String,
     pub data: Vec<u8>,
 }
 
-/// A package's source tree, sorted by path.
+/// A can's source tree, sorted by path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tree {
     pub files: Vec<File>,
@@ -49,8 +49,8 @@ impl Tree {
     }
 }
 
-/// Reads the package tree under `root`, without following links. `skip` names the paths,
-/// relative to root, that are not part of the package at all (a project's lock and local state);
+/// Reads the can tree under `root`, without following links. `skip` names the paths,
+/// relative to root, that are not part of the can at all (a project's lock and local state);
 /// everything else must be a regular, non-executable file or a folder, or the tree is refused.
 pub fn read_dir(root: &Path, skip: &dyn Fn(&str) -> bool) -> Result<Tree> {
     let mut files = Vec::new();
@@ -76,7 +76,7 @@ fn walk(root: &Path, dir: &Path, skip: &dyn Fn(&str) -> bool, files: &mut Vec<Fi
         let meta = fs::symlink_metadata(&p).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", p.display())))?;
         let ft = meta.file_type();
         if ft.is_symlink() {
-            return Err(policy_error(RULE_FILES, &rel, format!("{rel} is a link: a package holds regular files only")));
+            return Err(policy_error(RULE_FILES, &rel, format!("{rel} is a link: a can holds regular files only")));
         }
         if ft.is_dir() {
             walk(root, &p, skip, files, total)?;
@@ -86,17 +86,17 @@ fn walk(root: &Path, dir: &Path, skip: &dyn Fn(&str) -> bool, files: &mut Vec<Fi
             return Err(policy_error(RULE_FILES, &rel, format!("{rel} is not a regular file")));
         }
         if meta.permissions().mode() & 0o111 != 0 {
-            return Err(policy_error(RULE_FILES, &rel, format!("{rel} is executable: a package holds no executable file")));
+            return Err(policy_error(RULE_FILES, &rel, format!("{rel} is executable: a can holds no executable file")));
         }
         if meta.len() > MAX_FILE_BYTES as u64 {
             return Err(policy_error(RULE_LIMITS, &rel, format!("{rel} has {} bytes, more than {}", meta.len(), MAX_FILE_BYTES)));
         }
         *total += meta.len();
         if *total > MAX_TREE_BYTES as u64 {
-            return Err(policy_error(RULE_LIMITS, "", format!("the package has more than {MAX_TREE_BYTES} bytes")));
+            return Err(policy_error(RULE_LIMITS, "", format!("the can has more than {MAX_TREE_BYTES} bytes")));
         }
         if files.len() >= MAX_FILES {
-            return Err(policy_error(RULE_LIMITS, "", format!("the package has more than {MAX_FILES} files")));
+            return Err(policy_error(RULE_LIMITS, "", format!("the can has more than {MAX_FILES} files")));
         }
         let data = read_regular(&p, meta.len())?;
         files.push(File { path: rel, data });
@@ -199,13 +199,13 @@ impl Git {
                 return Err(policy_error(RULE_FILES, &p, format!("{p} is a {kind}, not a file")));
             }
             match mode {
-                "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p} is a link: a package holds regular files only"))),
-                "100755" => return Err(policy_error(RULE_FILES, &p, format!("{p} is executable: a package holds no executable file"))),
+                "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p} is a link: a can holds regular files only"))),
+                "100755" => return Err(policy_error(RULE_FILES, &p, format!("{p} is executable: a can holds no executable file"))),
                 "100644" => {}
                 _ => return Err(policy_error(RULE_FILES, &p, format!("{p} has git mode {mode}, not a regular file's"))),
             }
             if files.len() >= MAX_FILES {
-                return Err(policy_error(RULE_LIMITS, "", format!("the package has more than {MAX_FILES} files")));
+                return Err(policy_error(RULE_LIMITS, "", format!("the can has more than {MAX_FILES} files")));
             }
             let data = self.run(&["cat-file", "blob", object])?;
             if data.len() > MAX_FILE_BYTES {
@@ -213,7 +213,7 @@ impl Git {
             }
             total += data.len() as u64;
             if total > MAX_TREE_BYTES as u64 {
-                return Err(policy_error(RULE_LIMITS, "", format!("the package has more than {MAX_TREE_BYTES} bytes")));
+                return Err(policy_error(RULE_LIMITS, "", format!("the can has more than {MAX_TREE_BYTES} bytes")));
             }
             files.push(File { path: p, data });
         }

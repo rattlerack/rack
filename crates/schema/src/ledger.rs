@@ -1,7 +1,7 @@
 //! The registry's append-only ledger of events, `release/catalog-state/ledger/NNNNNN.json`.
 
 use crate::canonical::canonical;
-use crate::documents::{PackageRecord, SdkRecord, Status, check_status, MAX_REASON_CHARACTERS};
+use crate::documents::{CanRecord, SdkRecord, Status, check_status, MAX_REASON_CHARACTERS};
 use crate::encode::{m, nullable};
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
@@ -39,12 +39,12 @@ pub enum Change {
     /// An SDK's new status, and why.
     SetSdk { id: String, status: Status, reason: String },
     /// A release record and its review.
-    Publish { release: PackageRecord, review: Review },
+    Publish { release: CanRecord, review: Review },
     /// A release's record with one more checked SDK, and its review.
-    Attest { release: PackageRecord, review: Review },
+    Attest { release: CanRecord, review: Review },
     /// A release's new state, and why.
     SetRelease { name: String, version: String, status: Status, reason: String },
-    /// A package's new owner, and why.
+    /// A can's new owner, and why.
     SetOwner { name: String, owner: String, reason: String },
 }
 
@@ -77,7 +77,7 @@ impl Change {
             }
             CHANGE_PUBLISH | CHANGE_ATTEST => {
                 let (v, path) = o.field("record")?;
-                let release = PackageRecord::read(v, &path)?;
+                let release = CanRecord::read(v, &path)?;
                 let mut ro = o.object("review")?;
                 ro.schema_version()?;
                 let review = Review::read(&mut ro)?;
@@ -85,13 +85,13 @@ impl Change {
                 if kind == CHANGE_PUBLISH { Change::Publish { release, review } } else { Change::Attest { release, review } }
             }
             CHANGE_SET_RELEASE => {
-                let name = o.string("name", &check_package_name)?;
+                let name = o.string("name", &check_can_name)?;
                 let version = o.string("version", &check_version)?;
                 let status = Status::of(&o.string("status", &check_status)?);
                 Change::SetRelease { name, version, status, reason: reason(o)? }
             }
             _ => {
-                let name = o.string("name", &check_package_name)?;
+                let name = o.string("name", &check_can_name)?;
                 let owner = o.string("owner", &check_login)?;
                 Change::SetOwner { name, owner, reason: reason(o)? }
             }
@@ -173,9 +173,9 @@ impl SdkRecord {
     }
 }
 
-impl PackageRecord {
+impl CanRecord {
     /// Reads and validates one release record.
-    pub fn parse(data: &[u8]) -> Result<PackageRecord, Error> {
-        PackageRecord::read(&parse(data, Mode::Strict, MAX_LEDGER_EVENT_BYTES)?, "")
+    pub fn parse(data: &[u8]) -> Result<CanRecord, Error> {
+        CanRecord::read(&parse(data, Mode::Strict, MAX_LEDGER_EVENT_BYTES)?, "")
     }
 }

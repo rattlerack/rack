@@ -61,11 +61,11 @@ fn target_label(t: &str) -> bool {
         None => t,
     };
     let Some(rest) = rest.strip_prefix("//") else { return false };
-    let (pkg, name) = match rest.split_once(':') {
+    let (package, name) = match rest.split_once(':') {
         Some((p, n)) => (p, Some(n)),
         None => (rest, None),
     };
-    pkg.chars().all(|c| c.is_ascii_alphanumeric() || "_./+-".contains(c)) && name.is_none_or(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.+=,@~-".contains(c)))
+    package.chars().all(|c| c.is_ascii_alphanumeric() || "_./+-".contains(c)) && name.is_none_or(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.+=,@~-".contains(c)))
 }
 
 /// Go's path.Clean has nothing to change in an absolute path exactly when it has no empty, "."
@@ -381,8 +381,8 @@ pub(crate) fn read_events(file: &Path) -> Result<Events> {
     }
 }
 
-/// Writes a label of the main repository as rack names it: Bazel may spell //pkg:name as
-/// @@//pkg:name or @//pkg:name.
+/// Writes a label of the main repository as rack names it: Bazel may spell //package:name as
+/// @@//package:name or @//package:name.
 pub(crate) fn main_label(label: &str) -> String {
     for prefix in ["@@//", "@//"] {
         if let Some(rest) = label.strip_prefix(prefix) {

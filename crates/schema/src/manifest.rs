@@ -73,7 +73,7 @@ impl Manifest {
         }
         for (name, version) in &self.dependencies {
             let path = join(DEPENDENCIES, name);
-            check_package_name(name, &path)?;
+            check_can_name(name, &path)?;
             check_version(version, &path)?;
         }
         if self.dependencies.contains_key(&self.name) {

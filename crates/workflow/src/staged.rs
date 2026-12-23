@@ -10,13 +10,13 @@ use rack_bazel::{Limits, Outcome, Sandbox, Workspace};
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, STATE_DIR};
 use rack_registry::Release;
-use rack_schema::{LockedPackage, Manifest, SdkManifest};
+use rack_schema::{LockedCan, Manifest, SdkManifest};
 use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
 
 /// A project to resolve, build or test in the sandbox: its folder and manifest, the installed
-/// SDK, the registry of package releases Bazel may read, and the folder that holds their
+/// SDK, the registry of can releases Bazel may read, and the folder that holds their
 /// archives.
 #[derive(Debug, Clone)]
 pub struct Staged {
@@ -41,7 +41,7 @@ pub struct Staged {
     pub overrides: BTreeMap<String, Vec<u8>>,
     /// The graph the lock pins: a build or test fails with STALE_LOCK before Bazel builds
     /// anything if the resolution differs (section 8.3).
-    pub expect: Option<Vec<LockedPackage>>,
+    pub expect: Option<Vec<LockedCan>>,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -177,7 +177,7 @@ impl Staged {
             return (None, Err(e));
         }
         if self.cas_dir.is_none() && !self.releases.is_empty() {
-            return (None, Err(Error::new(Code::Internal, "a build of packages needs the folder of their archives")));
+            return (None, Err(Error::new(Code::Internal, "a build of cans needs the folder of their archives")));
         }
         let input = match self.stage() {
             Ok(i) => i,
@@ -236,10 +236,10 @@ impl Staged {
     }
 }
 
-/// A resolved graph: the locked packages, validated, and the graph Bazel wrote.
+/// A resolved graph: the locked cans, validated, and the graph Bazel wrote.
 #[derive(Debug, Clone)]
 pub struct Resolution {
-    pub graph: Vec<LockedPackage>,
+    pub graph: Vec<LockedCan>,
     pub graph_json: Vec<u8>,
 }
 
@@ -257,7 +257,7 @@ pub fn resolve(cancel: &Cancel, s: &Sandbox, st: &Staged) -> Result<Resolution> 
 /// it wrote, and the files it exported.
 #[derive(Debug, Clone)]
 pub struct StagedRun {
-    pub graph: Vec<LockedPackage>,
+    pub graph: Vec<LockedCan>,
     /// Bazel's exit status, failed actions and each test's status.
     pub outcome: Option<Outcome>,
     /// Bazel's build event file, under the export folder.
@@ -296,14 +296,14 @@ pub fn check_staged(cancel: &Cancel, s: &Sandbox, st: &Staged, export_dir: &Path
     st.run(cancel, s, export_dir, RunKind::Check)
 }
 
-pub(crate) fn graph_text(g: &[LockedPackage]) -> String {
+pub(crate) fn graph_text(g: &[LockedCan]) -> String {
     if g.is_empty() {
-        return "no package".into();
+        return "no can".into();
     }
     g.iter().map(|p| rack_registry::key(&p.name, &p.version)).collect::<Vec<_>>().join(", ")
 }
 
-/// Compares two graphs, package by package.
-pub(crate) fn same_graph(a: &[LockedPackage], b: &[LockedPackage]) -> bool {
+/// Compares two graphs, can by can.
+pub(crate) fn same_graph(a: &[LockedCan], b: &[LockedCan]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.name == y.name && x.version == y.version && x.archive_sha256 == y.archive_sha256 && x.dependencies == y.dependencies)
 }

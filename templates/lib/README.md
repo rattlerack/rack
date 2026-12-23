@@ -8,14 +8,14 @@ A Rattle library, made with `rack init {{name}} --kind lib` for RattleRack SDK {
 - `MODULE.bazel` and `BUILD.bazel` are generated from `rack.toml`: do not edit them.
 - `src/lib.rt` is the library, `specs/` what its contracts say, and `proofs/` how they are proved.
 - Publishing needs the `description`, `homepage` and `license` in `rack.toml`: replace the first two
-  with your own. `LICENSE` must be the text of its licence. A library is published under a name
-  that starts with `rt_`.
+  with your own. `LICENSE` must be the text of its licence. Published in rack's registry, the
+  library is a rattle can.
 
 ```sh
 rack lock      # resolve and lock the dependencies
 rack test      # run the tests, with every proof checked
 rack verify    # check every proof again from scratch
-rack package prepare --out ../submission
+rack can prepare --out ../submission
 ```
 
 Rattle is experimental research software: a proof is checked by that research toolchain, under the

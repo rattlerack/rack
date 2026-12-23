@@ -18,7 +18,7 @@ Commands:
   sdk default ID     make installed SDK ID the default for new projects
   sdk remove ID      remove installed SDK ID
   sdk use ID         select installed SDK ID for the project here
-  add NAME@MINIMUM   add a direct dependency to rack.toml
+  add NAME@MINIMUM   add a can to rack.toml as a direct dependency
   remove NAME        remove a direct dependency from rack.toml
   update NAME@MINIMUM
                      change a direct dependency's minimum and lock
@@ -31,12 +31,16 @@ Commands:
   verify             check every proof again from scratch
   run [-- ARGS...]   build the program and run it confined
   cache prune        remove cached archives nothing needs
-  package prepare --out DIR
+  can prepare --out DIR
                      check, build and test this library from its lock and
                      write its candidate submission to DIR
-  search [QUERY]     search the catalog's packages by name and description
-  info NAME          show a package's release (--version V for another)
+  search [QUERY]     search the catalog's cans by name and description
+  info NAME          show a can's release (--version V for another)
   registry ...       the registry maintainer's commands (rack registry --help)
+
+A rattle can (a can, for short) is a Rattle library published in rack's
+registry: its source, specifications and proofs in one archive that never
+changes, every proof checked before it is published and again when you build.
 
 Flags:
   --json      print one JSON result on stdout: {"ok":true,"result":...} or

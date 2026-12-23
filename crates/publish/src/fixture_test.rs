@@ -8,6 +8,7 @@ use std::process::Command;
 use ed25519_dalek::SigningKey;
 use rack_failure::{Code, Error, Result};
 use rack_registrytest::{Home, Library};
+use rack_schema::names::SdkNames;
 use rack_schema::{Change, Manifest, RegistryConfig, Review, SdkManifest, SdkRecord, Status, Time};
 
 use crate::*;
@@ -20,16 +21,18 @@ pub(crate) const SOURCE_REPO: &str = "https://github.com/rattlerack-test/registr
 pub(crate) struct FixtureSdk {
     pub manifest: SdkManifest,
     pub record: SdkRecord,
+    pub names: SdkNames,
 }
 
 pub(crate) fn new_sdk(id: &str) -> FixtureSdk {
     let s = rack_registrytest::SyntheticSdk::new(id);
     let archive = s.archive();
     let record = rack_registrytest::record(&s.manifest, &archive, Status::Active, T0);
-    FixtureSdk { manifest: s.manifest, record }
+    let names = s.names();
+    FixtureSdk { manifest: s.manifest, record, names }
 }
 
-/// A valid library package for the SDK, the fixture registry's library with its name, version
+/// A valid library can for the SDK, the fixture registry's library with its name, version
 /// and dependencies.
 pub(crate) fn lib_tree(sdk: &SdkManifest, name: &str, version: &str, deps: &[(&str, &str)]) -> Tree {
     let lib = Library {
@@ -99,10 +102,10 @@ pub(crate) fn new_registry(sdk: FixtureSdk) -> TestRegistry {
 
 impl TestRegistry {
     /// The installed SDKs: the fixture's alone.
-    pub fn sdks(&self) -> impl Fn(&str) -> Result<SdkManifest> + '_ {
+    pub fn sdks(&self) -> impl Fn(&str) -> Result<(SdkManifest, SdkNames)> + '_ {
         move |id: &str| {
             if id == self.sdk.manifest.id {
-                Ok(self.sdk.manifest.clone())
+                Ok((self.sdk.manifest.clone(), self.sdk.names.clone()))
             } else {
                 Err(Error::new(Code::SdkMissing, format!("SDK {id} is not installed")))
             }

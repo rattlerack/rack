@@ -2,7 +2,7 @@
 # a hand-edited copy only when run as `rack lock --regenerate`.
 
 module(
-    name = "demo",
+    name = "can.demo",
     version = "0.1.0",
 )
 
@@ -11,4 +11,4 @@ local_path_override(
     module_name = "rattle",
     path = ".rack/sdk/rattle",
 )
-# rack-generated sha256:5fe3f5cdbd5e15d592f8550848e0afb4336193d0e3e4e7057ea02fdf3b236e1c
+# rack-generated sha256:556077c1e81f5e5f3fbc61afacb16f192fd62693467815ad49d539cb2eabea6a

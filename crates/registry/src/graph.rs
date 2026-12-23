@@ -6,7 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::LockedPackage;
+use rack_schema::LockedCan;
+use rack_schema::names::{can_of_module, module_name};
 use serde_json::Value;
 
 use crate::discover::{Discovery, ROOT_REQUESTER};
@@ -157,12 +158,12 @@ fn walk(g: &mut Graph, n: &Node, depth: usize) -> Result<()> {
     Ok(())
 }
 
-/// Whether a module is a registry package: its name has the rt_ prefix (D04).
-pub fn is_package(name: &str) -> bool {
-    name.starts_with("rt_")
+/// Whether a module is a can's (D04).
+fn is_can(module: &str) -> bool {
+    can_of_module(module).is_some()
 }
 
-/// Says whether a module other than a registry package may be in the graph: one of the SDK's
+/// Says whether a module other than a can's may be in the graph: one of the SDK's
 /// bundled upstream modules, at its bundled version.
 pub type Upstream<'a> = &'a dyn Fn(&str, &str) -> bool;
 
@@ -176,43 +177,44 @@ fn go_list<S: AsRef<str>>(items: &[S]) -> String {
 }
 
 impl Graph {
-    /// The registry packages a module depends on, by key.
-    fn package_edges(&self, k: &str) -> BTreeSet<String> {
+    /// The cans a module depends on, each by its key, NAME@VERSION; `k` is the module's key in the
+    /// graph.
+    fn can_edges(&self, k: &str) -> BTreeSet<String> {
         let children = self.edges.get(k).and_then(|c| c.as_ref());
-        children.into_iter().flatten().filter(|c| self.names.get(*c).is_some_and(|n| is_package(n))).cloned().collect()
+        children.into_iter().flatten().filter(|c| self.names.get(*c).is_some_and(|n| is_can(n))).filter_map(|c| can_of_module(c)).map(str::to_string).collect()
     }
 }
 
 /// Validates the graph Bazel selected against the discovery it read and the signed records
-/// (section 8.3), and returns the locked packages, sorted by name. It detects a violation; it
-/// chooses nothing. Every package has one version, the largest requested (MVS); its edges are
-/// its signed record's dependencies; the packages are exactly those reachable from the
+/// (section 8.3), and returns the locked cans, sorted by name. It detects a violation; it
+/// chooses nothing. Every can has one version, the largest requested (MVS); its edges are
+/// its signed record's dependencies; the cans are exactly those reachable from the
 /// manifest's dependencies, at most 256 and without a cycle; every other module is a bundled
 /// upstream module.
-pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, upstream: Upstream) -> Result<Vec<LockedPackage>> {
+pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, upstream: Upstream) -> Result<Vec<LockedCan>> {
     let mut selected: BTreeMap<String, String> = BTreeMap::new();
     for (k, name) in &g.names {
         let Some(version) = k.strip_prefix(&format!("{name}@")) else {
             return Err(bad(format!("module {name} has key {k:?}")));
         };
-        if !is_package(name) {
+        let Some(name) = can_of_module(name) else {
             if !upstream(name, version) {
-                return Err(bad(format!("{k} is neither a registry package nor a module the SDK bundles")));
+                return Err(bad(format!("{k} is neither a can nor a module the SDK bundles")));
             }
             continue;
-        }
+        };
         if let Some(other) = selected.get(name)
             && other != version {
                 return Err(bad(format!("it selects {name} at both {other} and {version}")));
             }
-        selected.insert(name.clone(), version.to_string());
+        selected.insert(name.to_string(), version.to_string());
     }
     let wanted = d.wanted();
     let root_want: BTreeSet<String> = direct.keys().map(|name| key(name, selected.get(name).map(String::as_str).unwrap_or(""))).collect();
-    let root_got = g.package_edges(ROOT_KEY);
+    let root_got = g.can_edges(ROOT_KEY);
     if root_got != root_want {
         return Err(bad(format!(
-            "the root's packages are {}, not rack.toml's dependencies {}",
+            "the root's cans are {}, not rack.toml's dependencies {}",
             go_list(&root_got.iter().collect::<Vec<_>>()),
             go_list(&root_want.iter().collect::<Vec<_>>())
         )));
@@ -234,7 +236,7 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
             };
             want.insert(key(dep, v));
         }
-        let got = g.package_edges(&k);
+        let got = g.can_edges(&module_name(&k));
         if got != want {
             return Err(bad(format!(
                 "{k} depends on {}, but its signed record says {}",
@@ -242,12 +244,12 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
                 go_list(&want.iter().collect::<Vec<_>>())
             )));
         }
-        locked.push(LockedPackage { name: name.clone(), version: version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
+        locked.push(LockedCan { name: name.clone(), version: version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
     }
-    if locked.len() > rack_schema::MAX_LOCKED_PACKAGES {
-        return Err(Error::new(Code::Resolution, format!("the graph has {} packages, more than {}", locked.len(), rack_schema::MAX_LOCKED_PACKAGES)));
+    if locked.len() > rack_schema::MAX_LOCKED_CANS {
+        return Err(Error::new(Code::Resolution, format!("the graph has {} cans, more than {}", locked.len(), rack_schema::MAX_LOCKED_CANS)));
     }
-    // Exactly the packages reachable from the root, and no cycle among them.
+    // Exactly the cans reachable from the root, and no cycle among them.
     #[derive(PartialEq)]
     enum Mark {
         Visiting,
@@ -257,14 +259,14 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
         match state.get(k) {
             Some(Mark::Visiting) => {
                 let cycle = path.iter().map(String::as_str).chain([k]).collect::<Vec<_>>().join(" → ");
-                return Err(Error::new(Code::Resolution, format!("the packages depend on each other in a cycle: {cycle}")).with("package", k));
+                return Err(Error::new(Code::Resolution, format!("the cans depend on each other in a cycle: {cycle}")).with("can", k));
             }
             Some(Mark::Finished) => return Ok(()),
             None => {}
         }
         state.insert(k.to_string(), Mark::Visiting);
         path.push(k.to_string());
-        for c in g.package_edges(k) {
+        for c in g.can_edges(&module_name(k)) {
             visit(g, &c, path, state)?;
         }
         path.pop();
@@ -276,7 +278,7 @@ pub fn check_graph(g: &Graph, d: &Discovery, direct: &BTreeMap<String, String>, 
         visit(g, k, &mut vec![ROOT_REQUESTER.to_string()], &mut state)?;
     }
     if state.len() != locked.len() {
-        return Err(bad(format!("it holds {} packages, of which {} are reachable from rack.toml", locked.len(), state.len())));
+        return Err(bad(format!("it holds {} cans, of which {} are reachable from rack.toml", locked.len(), state.len())));
     }
     Ok(locked)
 }
@@ -296,7 +298,7 @@ pub fn bundled_upstream(registry_dir: &Path, sdk_module: &str) -> impl Fn(&str, 
         if name == sdk_module {
             return version == "_";
         }
-        if is_package(name) || !module_word(name) || !module_word(version) || version.contains("..") {
+        if is_can(name) || !module_word(name) || !module_word(version) || version.contains("..") {
             return false;
         }
         fs::symlink_metadata(registry_dir.join("modules").join(name).join(version).join("MODULE.bazel")).is_ok_and(|info| info.is_file())

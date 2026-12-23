@@ -1,5 +1,5 @@
 //! rack's project files against the recorded ones (testdata/README.md describes them): the manifest,
-//! MODULE.bazel and BUILD.bazel with their seals of the demo project and the seed libraries, and the
+//! MODULE.bazel and BUILD.bazel with their seals of the demo project and the seed cans, and the
 //! projects `rack init` makes, byte for byte; and a lock built from those files' digests, which rack
 //! accepts as fresh.
 
@@ -12,7 +12,7 @@ use std::time::Duration;
 use rack_failure::Code;
 use rack_project::*;
 use rack_registrytest::{Home, SyntheticSdk};
-use rack_schema::{Lock, LockedPackage, Manifest, SdkManifest};
+use rack_schema::{Lock, LockedCan, Manifest, SdkManifest};
 
 fn testdata(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(rel)
@@ -38,11 +38,11 @@ fn sdk() -> SdkManifest {
 /// MODULE.bazel and BUILD.bazel as recorded.
 const GENERATED: [&str; 6] = [
     "../examples/demo",
-    "../registry/submissions/rt_crc32/1.0.0/source",
-    "../registry/submissions/rt_hex/1.0.0/source",
-    "../registry/submissions/rt_packet/1.0.0/source",
+    "../registry/submissions/buzztail/1.0.0/source",
+    "../registry/submissions/hexbite/1.0.0/source",
+    "../registry/submissions/tincan/1.0.0/source",
     "init/demo",
-    "init/rt_example",
+    "init/example",
 ];
 
 // rack writes each recorded project's rack.toml and generates its MODULE.bazel and
@@ -86,7 +86,7 @@ fn tree(root: &Path) -> BTreeMap<String, (bool, Vec<u8>)> {
 fn init_makes_the_recorded_projects() {
     let sdk = sdk();
     let home = Home::new("init");
-    for (name, kind) in [("demo", "bin"), ("rt_example", "lib")] {
+    for (name, kind) in [("demo", "bin"), ("example", "lib")] {
         let res = init(home.path(), name, kind, &sdk).unwrap();
         let (got, want) = (tree(&res.path), tree(&testdata("init").join(name)));
         assert_eq!(got.keys().collect::<Vec<_>>(), want.keys().collect::<Vec<_>>(), "{name}: files");
@@ -105,19 +105,19 @@ fn copy_project(from: &Path, to: &Path) {
     }
 }
 
-/// A lock for a recorded project, its generated digests those of the files in its folder; the demo's packages are the seed libraries it depends on.
+/// A lock for a recorded project, its generated digests those of the files in its folder; the demo's cans are the seed cans it depends on.
 fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
-    let packages = if m.dependencies.is_empty() {
+    let cans = if m.dependencies.is_empty() {
         vec![]
     } else {
         vec![
-            LockedPackage { name: "rt_crc32".into(), version: "1.0.0".into(), archive_sha256: "1c1289b9acc132ea95caef0f8372c3af29621f40fb8efa9e248d8b2b0366ee23".into(), dependencies: BTreeMap::new() },
-            LockedPackage { name: "rt_hex".into(), version: "1.0.0".into(), archive_sha256: "9376d51baad9fe21077e65e29781828f02184f9b76f09aafdeba1e8552819d7c".into(), dependencies: BTreeMap::new() },
-            LockedPackage {
-                name: "rt_packet".into(),
+            LockedCan { name: "buzztail".into(), version: "1.0.0".into(), archive_sha256: "1c1289b9acc132ea95caef0f8372c3af29621f40fb8efa9e248d8b2b0366ee23".into(), dependencies: BTreeMap::new() },
+            LockedCan { name: "hexbite".into(), version: "1.0.0".into(), archive_sha256: "9376d51baad9fe21077e65e29781828f02184f9b76f09aafdeba1e8552819d7c".into(), dependencies: BTreeMap::new() },
+            LockedCan {
+                name: "tincan".into(),
                 version: "1.0.0".into(),
                 archive_sha256: "53c86a2ceec68883ea7f61394ddd1db9660ae8c81553ff0aeb11c5e1a5e87b69".into(),
-                dependencies: BTreeMap::from([("rt_crc32".into(), "1.0.0".into()), ("rt_hex".into(), "1.0.0".into())]),
+                dependencies: BTreeMap::from([("buzztail".into(), "1.0.0".into()), ("hexbite".into(), "1.0.0".into())]),
             },
         ]
     };
@@ -129,7 +129,7 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
         sdk_id: m.sdk.clone(),
         sdk_archive_sha256: "981dfc4af0df23123a536cbbc97ac45014ebfa268527c9e7c1af36830112edc9".into(),
         bazel_version: "9.3.1".into(),
-        packages,
+        cans,
         upstream_inputs_sha256: sha256(b"upstream inputs"),
         generated_module_sha256: sha256(&read(&dir.join(MODULE_FILE))),
         generated_build_sha256: sha256(&read(&dir.join(BUILD_FILE))),
@@ -142,7 +142,7 @@ fn recorded_lock(dir: &Path, m: &Manifest) -> Lock {
 fn accepts_as_fresh_a_recorded_project() {
     let sdk = sdk();
     let home = Home::new("fresh");
-    for rel in ["../examples/demo", "init/demo", "init/rt_example"] {
+    for rel in ["../examples/demo", "init/demo", "init/example"] {
         let from = testdata(rel);
         let dir = home.path().join(rel.replace('/', "-"));
         copy_project(&from, &dir);

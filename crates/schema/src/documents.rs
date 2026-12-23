@@ -17,17 +17,17 @@ pub const MAX_PAYLOAD_BYTES: usize = 8 << 20;
 pub const MAX_ENVELOPE_BYTES: usize = 16 << 20;
 pub const MAX_CONFIG_BYTES: usize = 64 << 10;
 pub const MAX_TRUST_STATE_BYTES: usize = MAX_ENVELOPE_BYTES + (64 << 10);
-pub const MAX_LOCKED_PACKAGES: usize = 256;
-pub const MAX_PACKAGE_RELEASES: usize = 500;
+pub const MAX_LOCKED_CANS: usize = 256;
+pub const MAX_CAN_RELEASES: usize = 500;
 /// 1.5 GiB.
 pub const MAX_SDK_ARCHIVE_BYTES: i64 = 3 << 29;
-pub const MAX_PACKAGE_ARCHIVE: i64 = 16 << 20;
+pub const MAX_CAN_ARCHIVE: i64 = 16 << 20;
 pub const MAX_SDK_NOTES_BYTES: usize = 2 << 10;
 pub const MAX_REASON_CHARACTERS: usize = 512;
 /// A catalog's lifetime: exactly fourteen days, in seconds.
 pub const CATALOG_LIFETIME: i64 = 14 * 24 * 60 * 60;
 
-/// Licenses a published library may use (specification section 5).
+/// Licences a can may use (specification section 5).
 pub const LICENSES: &[&str] = &["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib"];
 
 /// The one target an SDK record may name.
@@ -182,11 +182,11 @@ impl SdkRecord {
     }
 }
 
-// --- 7.3 Package release record ---------------------------------------------------------
+// --- 7.3 Can release record ---------------------------------------------------------
 
-/// One release of a package in the catalog.
+/// One release of a can in the catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackageRecord {
+pub struct CanRecord {
     pub name: String,
     pub version: String,
     pub owner: String,
@@ -205,21 +205,21 @@ pub struct PackageRecord {
     pub published_at: Time,
 }
 
-impl PackageRecord {
-    pub(crate) fn read(v: &Value, path: &str) -> Result<PackageRecord, Error> {
+impl CanRecord {
+    pub(crate) fn read(v: &Value, path: &str) -> Result<CanRecord, Error> {
         let mut o = as_object(v, path)?;
-        let name = o.string("name", &check_package_name)?;
+        let name = o.string("name", &check_can_name)?;
         let version = o.string("version", &check_version)?;
         let owner = o.string("owner", &check_login)?;
         let description = o.string("description", &bounded_text(1, 256))?;
         let homepage = o.string("homepage", &check_https_url)?;
         let license = o.string("license", &one_of(LICENSES))?;
-        let dependencies = o.string_map("dependencies", None, &check_package_name, &check_version)?;
+        let dependencies = o.string_map("dependencies", None, &check_can_name, &check_version)?;
         if dependencies.contains_key(&name) {
-            return Err(field_error(&join(path, "dependencies"), "names the package itself"));
+            return Err(field_error(&join(path, "dependencies"), "names the can itself"));
         }
         let (archive, archive_path) = o.field("archive")?;
-        let archive = Archive::read(archive, &archive_path, MAX_PACKAGE_ARCHIVE)?;
+        let archive = Archive::read(archive, &archive_path, MAX_CAN_ARCHIVE)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
         let source_path = o.string("sourcePath", &check_relative_path)?;
         let (sdks, sdks_path) = o.array("supportedSdks", 64)?;
@@ -258,7 +258,7 @@ impl PackageRecord {
         }
         let published_at = o.time("publishedAt")?;
         o.done()?;
-        Ok(PackageRecord {
+        Ok(CanRecord {
             name,
             version,
             owner,
@@ -369,7 +369,7 @@ pub struct Payload {
     pub issued_at: Time,
     pub expires_at: Time,
     pub sdks: Vec<SdkRecord>,
-    pub packages: Vec<PackageRecord>,
+    pub cans: Vec<CanRecord>,
     pub owners: BTreeMap<String, String>,
     pub previous_payload_sha256: Option<String>,
 }
@@ -403,25 +403,25 @@ impl Payload {
             }
             sdks.push(r);
         }
-        let (package_values, packages_path) = o.array("packages", MAX_PACKAGE_RELEASES)?;
+        let (can_values, cans_path) = o.array("cans", MAX_CAN_RELEASES)?;
         let mut seen_release = BTreeSet::new();
         let mut names = BTreeSet::new();
-        let mut packages = Vec::new();
-        for (i, s) in package_values.iter().enumerate() {
-            let r = PackageRecord::read(s, &index(&packages_path, i))?;
+        let mut cans = Vec::new();
+        for (i, s) in can_values.iter().enumerate() {
+            let r = CanRecord::read(s, &index(&cans_path, i))?;
             let key = format!("{}@{}", r.name, r.version);
             if !seen_release.insert(key.clone()) {
-                return Err(field_error(&index(&packages_path, i), format!("repeats release {key}")));
+                return Err(field_error(&index(&cans_path, i), format!("repeats release {key}")));
             }
             names.insert(r.name.clone());
             for id in &r.supported_sdks {
                 if !seen_sdk.contains(id) {
-                    return Err(field_error(&index(&packages_path, i), format!("supports SDK {id:?}, which the catalog does not list")));
+                    return Err(field_error(&index(&cans_path, i), format!("supports SDK {id:?}, which the catalog does not list")));
                 }
             }
-            packages.push(r);
+            cans.push(r);
         }
-        let owners = o.string_map("owners", Some(MAX_PACKAGE_RELEASES), &check_package_name, &check_login)?;
+        let owners = o.string_map("owners", Some(MAX_CAN_RELEASES), &check_can_name, &check_login)?;
         for name in &names {
             if !owners.contains_key(name) {
                 return Err(field_error(&join("owners", name), format!("is required: the catalog lists releases of {name}")));
@@ -429,7 +429,7 @@ impl Payload {
         }
         for name in owners.keys() {
             if !names.contains(name) {
-                return Err(field_error(&join("owners", name), "names a package with no release"));
+                return Err(field_error(&join("owners", name), "names a can with no release"));
             }
         }
         let previous_payload_sha256 = o.nullable_string("previousPayloadSha256", &check_digest)?;
@@ -439,7 +439,7 @@ impl Payload {
             _ => {}
         }
         o.done()?;
-        Ok(Payload { registry_id, sequence, issued_at, expires_at, sdks, packages, owners, previous_payload_sha256 })
+        Ok(Payload { registry_id, sequence, issued_at, expires_at, sdks, cans, owners, previous_payload_sha256 })
     }
 
     /// The payload as a JSON value.
@@ -451,7 +451,7 @@ impl Payload {
             m("issuedAt", Value::str(format_time(self.issued_at))),
             m("expiresAt", Value::str(format_time(self.expires_at))),
             m("sdks", Value::arr(self.sdks.iter().map(SdkRecord::value).collect())),
-            m("packages", Value::arr(self.packages.iter().map(PackageRecord::value).collect())),
+            m("cans", Value::arr(self.cans.iter().map(CanRecord::value).collect())),
             m("owners", string_map(&self.owners)),
             m("previousPayloadSha256", nullable(&self.previous_payload_sha256)),
         ])
@@ -462,31 +462,31 @@ impl Payload {
 
 /// One selected release in rack.lock, or in a proof report's graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LockedPackage {
+pub struct LockedCan {
     pub name: String,
     pub version: String,
     pub archive_sha256: String,
     pub dependencies: BTreeMap<String, String>,
 }
 
-impl LockedPackage {
-    /// Reads the packages of a lock or graph, which must be in strictly ascending name order.
-    pub(crate) fn read_list(values: &[Value], list_path: &str) -> Result<Vec<LockedPackage>, Error> {
-        let mut out: Vec<LockedPackage> = Vec::new();
+impl LockedCan {
+    /// Reads the cans of a lock or graph, which must be in strictly ascending name order.
+    pub(crate) fn read_list(values: &[Value], list_path: &str) -> Result<Vec<LockedCan>, Error> {
+        let mut out: Vec<LockedCan> = Vec::new();
         for (i, v) in values.iter().enumerate() {
             let path = index(list_path, i);
             let mut po = as_object(v, &path)?;
-            let name = po.string("name", &check_package_name)?;
+            let name = po.string("name", &check_can_name)?;
             let version = po.string("version", &check_version)?;
             let archive_sha256 = po.string("archiveSha256", &check_digest)?;
-            let dependencies = po.string_map("dependencies", None, &check_package_name, &check_version)?;
+            let dependencies = po.string_map("dependencies", None, &check_can_name, &check_version)?;
             po.done()?;
             if let Some(prev) = out.last()
                 && prev.name >= name
             {
                 return Err(field_error(&path, format!("must follow {:?} in strictly ascending name order", prev.name)));
             }
-            out.push(LockedPackage { name, version, archive_sha256, dependencies });
+            out.push(LockedCan { name, version, archive_sha256, dependencies });
         }
         Ok(out)
     }
@@ -511,7 +511,7 @@ pub struct Lock {
     pub sdk_id: String,
     pub sdk_archive_sha256: String,
     pub bazel_version: String,
-    pub packages: Vec<LockedPackage>,
+    pub cans: Vec<LockedCan>,
     pub upstream_inputs_sha256: String,
     pub generated_module_sha256: String,
     pub generated_build_sha256: String,
@@ -530,8 +530,8 @@ impl Lock {
         let sdk_id = o.string("sdkId", &check_version)?;
         let sdk_archive_sha256 = o.string("sdkArchiveSha256", &check_digest)?;
         let bazel_version = o.string("bazelVersion", &check_bazel)?;
-        let (values, packages_path) = o.array("packages", MAX_LOCKED_PACKAGES)?;
-        let packages = LockedPackage::read_list(values, &packages_path)?;
+        let (values, cans_path) = o.array("cans", MAX_LOCKED_CANS)?;
+        let cans = LockedCan::read_list(values, &cans_path)?;
         let upstream_inputs_sha256 = o.string("upstreamInputsSha256", &check_digest)?;
         let generated_module_sha256 = o.string("generatedModuleSha256", &check_digest)?;
         let generated_build_sha256 = o.string("generatedBuildSha256", &check_digest)?;
@@ -544,7 +544,7 @@ impl Lock {
             sdk_id,
             sdk_archive_sha256,
             bazel_version,
-            packages,
+            cans,
             upstream_inputs_sha256,
             generated_module_sha256,
             generated_build_sha256,
@@ -562,7 +562,7 @@ impl Lock {
             m("sdkId", Value::str(&self.sdk_id)),
             m("sdkArchiveSha256", Value::str(&self.sdk_archive_sha256)),
             m("bazelVersion", Value::str(&self.bazel_version)),
-            m("packages", Value::arr(self.packages.iter().map(LockedPackage::value).collect())),
+            m("cans", Value::arr(self.cans.iter().map(LockedCan::value).collect())),
             m("upstreamInputsSha256", Value::str(&self.upstream_inputs_sha256)),
             m("generatedModuleSha256", Value::str(&self.generated_module_sha256)),
             m("generatedBuildSha256", Value::str(&self.generated_build_sha256)),

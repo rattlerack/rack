@@ -40,7 +40,7 @@ pub(crate) fn tree(root: &Path) -> BTreeMap<String, String> {
 fn init_makes_bin_and_lib_projects() {
     let cases: [(&str, &str, &[&str]); 2] = [
         ("demo", "bin", &[".gitignore", "BUILD.bazel", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Lib.antt", "src/main.rt"]),
-        ("rt_example", "lib", &[".gitignore", "BUILD.bazel", "LICENSE", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Lib.antt", "src/lib.rt"]),
+        ("example", "lib", &[".gitignore", "BUILD.bazel", "LICENSE", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Lib.antt", "src/lib.rt"]),
     ];
     for (name, kind, want_files) in cases {
         let parent = temp_dir("init");
@@ -50,8 +50,8 @@ fn init_makes_bin_and_lib_projects() {
         assert_eq!(files, want_files, "{kind}: files");
         let mut want = manifest(name, kind, "0.1.0", "0.1.0", &[]);
         if kind == "lib" {
-            want.description = Some("Describe rt_example here, in 1 to 256 characters".into());
-            want.homepage = Some("https://example.test/rt_example".into());
+            want.description = Some("Describe example here, in 1 to 256 characters".into());
+            want.homepage = Some("https://example.test/example".into());
             want.license = Some("Apache-2.0".into());
         }
         assert_eq!(read_manifest(&res.path).unwrap(), want, "{kind}: rack.toml");

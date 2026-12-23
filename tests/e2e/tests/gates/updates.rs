@@ -13,7 +13,7 @@ pub fn rack_updates_itself_over_https() -> Outcome {
     let (version, sdk) = (rack_version(), SyntheticSdk::new(&shipped_sdk()));
     let issued = a_minute_ago();
     let record = publish_sdk(&origin, &sdk.manifest, &sdk.archive(), issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record], packages: vec![] });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, sdks: vec![record], cans: vec![] });
     let line = ReleaseLine::new();
     line.publish(&origin, "999.0.0", stand_in("999.0.0"));
     let site = Site::new("e2e-updates", &origin);

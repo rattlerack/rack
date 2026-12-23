@@ -1,4 +1,4 @@
-//! A cached package archive, checked against its signed record before Bazel reads it (sections
+//! A cached can archive, checked against its signed record before Bazel reads it (sections
 //! 8.3 and 8.4).
 
 use std::io::Read;
@@ -7,17 +7,17 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
-use rack_schema::{Manifest, PackageRecord, SdkBazel, SdkManifest, SdkTools};
+use rack_schema::{Manifest, CanRecord, SdkBazel, SdkManifest, SdkTools};
 
-/// The files a package may hold at its root (section 8.4).
-const PACKAGE_TOP_FILES: [&str; 6] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
+/// The files a can may hold at its root (section 8.4).
+const CAN_TOP_FILES: [&str; 6] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
 
-/// Whether a package may hold a file at `p`: one of its root files, Rattle or Rust source under
+/// Whether a can may hold a file at `p`: one of its root files, Rattle or Rust source under
 /// src/, or AnTT under specs/, proofs/ or lemmas/. A BUILD or .bzl file anywhere else, a build
-/// script or any other file is refused: a package brings no rules of its own.
-fn allowed_package_path(p: &str) -> bool {
+/// script or any other file is refused: a can brings no rules of its own.
+fn allowed_can_path(p: &str) -> bool {
     let Some((top, _)) = p.split_once('/') else {
-        return PACKAGE_TOP_FILES.contains(&p);
+        return CAN_TOP_FILES.contains(&p);
     };
     let ext = extension(p);
     match top {
@@ -59,27 +59,27 @@ pub(crate) fn go_map(m: &std::collections::BTreeMap<String, String>) -> String {
     format!("map[{}]", m.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" "))
 }
 
-/// Checks a cached package archive against its signed record before Bazel reads it (sections
+/// Checks a cached can archive against its signed record before Bazel reads it (sections
 /// 8.3 and 8.4): it unpacks safely under the root folder NAME-VERSION; it holds only what a
-/// package may; its rack.toml names the record's package, version and dependencies, as a
+/// can may; its rack.toml names the record's can, version and dependencies, as a
 /// library for an SDK the record supports; and its MODULE.bazel and BUILD.bazel are exactly what
 /// rack generates from that rack.toml. It fails with INTEGRITY. `archive` is the open file
 /// [`rack_transport::Cas::open`] checked against the record's digest, so the bytes checked here
 /// are the bytes it checked.
-pub fn check_package_archive(archive: impl Read, r: &PackageRecord, scratch: &Path) -> Result<()> {
+pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> Result<()> {
     let key = rack_registry::key(&r.name, &r.version);
-    let bad = |message: String| Error::new(Code::Integrity, format!("package {key} {message}")).with("package", key.clone());
-    let dest = temp_path(scratch, "package-")?;
+    let bad = |message: String| Error::new(Code::Integrity, format!("can {key} {message}")).with("can", key.clone());
+    let dest = temp_path(scratch, "can-")?;
     let result = (|| {
-        let files = rack_transport::extract(archive, &dest, rack_transport::PACKAGE_LIMITS, &format!("{}-{}", r.name, r.version))
-            .map_err(|e| Error::wrap(e.code, e, format!("package {key} does not unpack safely")).with("package", key.clone()))?;
+        let files = rack_transport::extract(archive, &dest, rack_transport::CAN_LIMITS, &format!("{}-{}", r.name, r.version))
+            .map_err(|e| Error::wrap(e.code, e, format!("can {key} does not unpack safely")).with("can", key.clone()))?;
         for file in &files {
-            if !allowed_package_path(&file.path) {
-                return Err(bad(format!("holds {}, which a package may not", file.path)));
+            if !allowed_can_path(&file.path) {
+                return Err(bad(format!("holds {}, which a can may not", file.path)));
             }
         }
         let read = |name: &str| std::fs::read(dest.join(name)).map_err(|_| bad(format!("has no {name}")));
-        let m = Manifest::parse(&read(MANIFEST_FILE)?).map_err(|e| Error::wrap(Code::Integrity, e, format!("package {key} has an invalid rack.toml")).with("package", key.clone()))?;
+        let m = Manifest::parse(&read(MANIFEST_FILE)?).map_err(|e| Error::wrap(Code::Integrity, e, format!("can {key} has an invalid rack.toml")).with("can", key.clone()))?;
         if m.name != r.name || m.version != r.version {
             return Err(bad(format!("calls itself {}@{}", m.name, m.version)));
         }

@@ -983,10 +983,10 @@
       "cycles": []
     },
     {
-      "key": "rt_left@1.0.0",
-      "name": "rt_left",
+      "key": "can.left@1.0.0",
+      "name": "can.left",
       "version": "1.0.0",
-      "apparentName": "rt_left",
+      "apparentName": "left",
       "dependencies": [
         {
           "key": "rattle@_",
@@ -996,10 +996,10 @@
           "unexpanded": true
         },
         {
-          "key": "rt_base@1.1.0",
-          "name": "rt_base",
+          "key": "can.base@1.1.0",
+          "name": "can.base",
           "version": "1.1.0",
-          "apparentName": "rt_base",
+          "apparentName": "base",
           "dependencies": [
             {
               "key": "rattle@_",
@@ -1017,10 +1017,10 @@
       "cycles": []
     },
     {
-      "key": "rt_right@1.0.0",
-      "name": "rt_right",
+      "key": "can.right@1.0.0",
+      "name": "can.right",
       "version": "1.0.0",
-      "apparentName": "rt_right",
+      "apparentName": "right",
       "dependencies": [
         {
           "key": "rattle@_",
@@ -1030,10 +1030,10 @@
           "unexpanded": true
         },
         {
-          "key": "rt_base@1.1.0",
-          "name": "rt_base",
+          "key": "can.base@1.1.0",
+          "name": "can.base",
           "version": "1.1.0",
-          "apparentName": "rt_base",
+          "apparentName": "base",
           "unexpanded": true
         }
       ],

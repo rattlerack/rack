@@ -102,7 +102,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "build", "test", "verify", "run", "cache", "package", "search", "info", "registry", "setup", "self",
+        "init", "doctor", "sdk", "add", "remove", "update", "lock", "deps", "fetch", "build", "test", "verify", "run", "cache", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -144,14 +144,14 @@ fn test_invalid_invocation_exits_two() {
 #[test]
 fn test_help_lists_commands() {
     for (args, want) in [
-        ("--help", "package prepare --out DIR"),
+        ("--help", "can prepare --out DIR"),
         ("registry --help", "build --repo DIR --submission DIR --sdk ID --out DIR"),
         ("sdk --help", "remove    remove"),
         ("doctor --help", "delegated"),
         ("lock --help", "--regenerate"),
         ("cache --help", "prune"),
         ("run --help", "128 plus the signal"),
-        ("package --help", "source/"),
+        ("can --help", "source/"),
         ("info --help", "--version VERSION"),
     ] {
         let args: Vec<&str> = args.split(' ').collect();
@@ -223,7 +223,7 @@ impl Fixture {
     /// Serves a catalog of the synthetic SDKs given, with their states.
     fn serve(&self, sdks: &[(&str, Status)]) -> Catalog {
         let issued = Time::now().add(-60);
-        let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], packages: vec![] };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, sdks: vec![], cans: vec![] };
         for (id, status) in sdks {
             let syn = SyntheticSdk::new(id);
             let archive = syn.archive();
@@ -302,9 +302,9 @@ fn test_init_command() {
     f.cli(0, &["sdk", "default", "0.1.0"]);
     let out = f.cli_in(&cwd, 0, &["init", "demo", "--kind", "bin"]);
     assert_eq!(out, format!("{{\"ok\":true,\"result\":{{\"path\":\"{}\",\"name\":\"demo\",\"sdk\":\"0.1.0\"}}}}\n", cwd.join("demo").display()));
-    let out = f.cli_in(&cwd, 0, &["init", "rt_example", "--kind=lib", "--sdk", "0.2.0"]);
+    let out = f.cli_in(&cwd, 0, &["init", "example", "--kind=lib", "--sdk", "0.2.0"]);
     assert!(out.contains("\"sdk\":\"0.2.0\""), "init --sdk: {out}");
-    let data = std::fs::read_to_string(cwd.join("rt_example/rack.toml")).unwrap();
+    let data = std::fs::read_to_string(cwd.join("example/rack.toml")).unwrap();
     assert!(data.contains("kind = \"lib\"\n") && data.contains("sdk = \"0.2.0\"\n"), "rack.toml {data}");
     for (code, err, args) in [
         (2, "INVALID_ARGUMENT", &["init", "demo", "--kind", "bin"][..]),
@@ -325,6 +325,11 @@ fn test_init_command() {
         let out = f.cli_in(&cwd, code, args);
         assert!(out.contains(&format!("\"code\":\"{err}\"")), "{args:?}: {out}");
     }
+    // A name the installed SDK takes, or rack does, is refused with whose it is.
+    for (name, why) in [("zlib", "is a Bazel module bundled in SDK 0.1.0"), ("json", "is a crate of the Rattle library in SDK 0.1.0"), ("arena", "is a crate of Rattle's library"), ("catalog", "rack and its registries")] {
+        let out = f.cli_in(&cwd, 2, &["init", name, "--kind", "lib"]);
+        assert!(out.contains(why) && !cwd.join(name).exists(), "{name}: {out}");
+    }
     assert!(!cwd.join("other").exists(), "a refused init made a project");
 }
 
@@ -333,14 +338,14 @@ fn test_init_command() {
 fn test_project_commands_reject_invalid_invocations() {
     for args in [
         &["add"][..],
-        &["add", "rt_a@1.0.0", "rt_b@1.0.0"],
+        &["add", "a@1.0.0", "b@1.0.0"],
         &["remove"],
         &["update"],
         &["deps", "extra"],
-        &["--offline", "add", "rt_a@1.0.0"],
+        &["--offline", "add", "a@1.0.0"],
         &["--offline", "lock"],
         &["--offline", "fetch"],
-        &["--offline", "update", "rt_a@1.0.0"],
+        &["--offline", "update", "a@1.0.0"],
         &["lock", "--force"],
         &["lock", "--regenerate", "--regenerate"],
         &["build", "--", "x"],
@@ -351,12 +356,12 @@ fn test_project_commands_reject_invalid_invocations() {
         &["--offline", "cache", "prune"],
         &["sdk", "use"],
         &["--offline", "sdk", "use", "0.1.0"],
-        &["package"],
-        &["package", "publish", "--out", "x"],
-        &["package", "prepare"],
-        &["package", "prepare", "--out"],
-        &["package", "prepare", "extra", "--out", "x"],
-        &["--offline", "package", "prepare", "--out", "x"],
+        &["can"],
+        &["can", "publish", "--out", "x"],
+        &["can", "prepare"],
+        &["can", "prepare", "--out"],
+        &["can", "prepare", "extra", "--out", "x"],
+        &["--offline", "can", "prepare", "--out", "x"],
     ] {
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
@@ -370,11 +375,11 @@ fn test_project_commands_reject_invalid_invocations() {
 #[test]
 fn test_info_flags() {
     for args in [
-        &["info", "rt_hex", "--other", "x"][..],
-        &["info", "rt_hex", "--version"],
-        &["info", "rt_hex", "--version", "1.0.0", "--version", "1.0.1"],
+        &["info", "hexbite", "--other", "x"][..],
+        &["info", "hexbite", "--version"],
+        &["info", "hexbite", "--version", "1.0.0", "--version", "1.0.1"],
         &["info"],
-        &["info", "rt_hex", "--", "x"],
+        &["info", "hexbite", "--", "x"],
         &["search", "a", "b"],
     ] {
         let mut all = vec!["--json"];
@@ -397,7 +402,7 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-// The maintainer's commands take a registry from nothing to a published, yanked package, in the
+// The maintainer's commands take a registry from nothing to a published, yanked can, in the
 // order a real registry starts: the SDK is added and published in snapshot 1, installed from that
 // signed catalog, a library is reviewed, published and catalogued in snapshot 2, and yanked in
 // snapshot 3; a consumer then finds it with search and info, online and offline.
@@ -453,7 +458,7 @@ fn test_registry_commands_from_nothing_to_yank() {
 
     // A library, prepared by its author and submitted with its review.
     let lib = rack_registrytest::Library {
-        name: "rt_hex".into(),
+        name: "hexbite".into(),
         version: "1.0.0".into(),
         deps: Default::default(),
         source: "#[total]\npub fn id(value: u8) -> u8 { value }\n".into(),
@@ -464,12 +469,12 @@ fn test_registry_commands_from_nothing_to_yank() {
     let tree = rack_publish::Tree::new(lib.files().unwrap().into_iter().map(|(path, e)| rack_publish::File { path, data: e.body }).collect());
     let prepared = f.home.path().join("prepared");
     rack_publish::prepare(&tree, &syn.manifest, &rack_project::sha256(b"lock"), &prepared).unwrap();
-    let submission = repo.join("registry/submissions/rt_hex/1.0.0");
+    let submission = repo.join("registry/submissions/hexbite/1.0.0");
     std::fs::create_dir_all(&submission).unwrap();
     std::fs::rename(prepared.join(rack_publish::SOURCE_DIR), submission.join(rack_publish::SOURCE_DIR)).unwrap();
     std::fs::rename(prepared.join(rack_publish::SUBMISSION_FILE), submission.join(rack_publish::SUBMISSION_FILE)).unwrap();
     let review = rack_schema::Review {
-        name: "rt_hex".into(),
+        name: "hexbite".into(),
         version: "1.0.0".into(),
         submitter: "alice".into(),
         pull_request: "https://github.com/rattlerack-test/registry/pull/3".into(),
@@ -478,7 +483,7 @@ fn test_registry_commands_from_nothing_to_yank() {
     };
     std::fs::write(submission.join(rack_publish::REVIEW_FILE), rack_schema::canonical(&review.value()).unwrap()).unwrap();
     git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "submit rt_hex 1.0.0"]);
+    git(&repo, &["commit", "-q", "-m", "submit hexbite 1.0.0"]);
     let sub_s = submission.to_string_lossy().into_owned();
     assert!(f.cli(0, &["registry", "validate", "--repo", &repo_s, "--submission", &sub_s]).contains("\"change\":\"publish\""), "validate");
 
@@ -498,10 +503,10 @@ fn test_registry_commands_from_nothing_to_yank() {
     let state = rack_publish::State::open(&repo).unwrap();
     let inst = m.use_sdk("0.1.0").unwrap();
     let manifest = inst.manifest.clone();
-    let sdks = move |id: &str| if id == manifest.id { Ok(manifest.clone()) } else { Err(Error::new(Code::SdkMissing, id.to_string())) };
-    let c = rack_publish::review(&state, "registry/submissions/rt_hex/1.0.0", "", &sdks, Time::now()).unwrap();
+    let sdks = move |id: &str| if id == manifest.id { Ok((manifest.clone(), Default::default())) } else { Err(Error::new(Code::SdkMissing, id.to_string())) };
+    let c = rack_publish::review(&state, "registry/submissions/hexbite/1.0.0", "", &sdks, Time::now()).unwrap();
     let report = rack_schema::ProofReport {
-        name: "rt_hex".into(),
+        name: "hexbite".into(),
         version: "1.0.0".into(),
         archive_sha256: c.record.archive.sha256.clone(),
         source_commit: c.record.source_commit.clone(),
@@ -513,9 +518,9 @@ fn test_registry_commands_from_nothing_to_yank() {
             proof_report_sha256: syn.manifest.proof_report_sha256.clone(),
         },
         graph: vec![],
-        build: rack_schema::ProofReportStep { targets: vec!["//:rt_hex".into()], exit_code: 0, events_sha256: rack_project::sha256(b"b") },
-        test: rack_schema::ProofReportStep { targets: vec!["//:rt_hex_test".into()], exit_code: 0, events_sha256: rack_project::sha256(b"t") },
-        tests: [("//:rt_hex_test".to_string(), "PASSED".to_string())].into(),
+        build: rack_schema::ProofReportStep { targets: vec!["//:hexbite".into()], exit_code: 0, events_sha256: rack_project::sha256(b"b") },
+        test: rack_schema::ProofReportStep { targets: vec!["//:hexbite_test".into()], exit_code: 0, events_sha256: rack_project::sha256(b"t") },
+        tests: [("//:hexbite_test".to_string(), "PASSED".to_string())].into(),
         assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
         checked_at: Time::now(),
     };
@@ -528,34 +533,34 @@ fn test_registry_commands_from_nothing_to_yank() {
     f.origin.put(&built.proof_report_url_by_sdk["0.1.0"], report);
     f.cli(0, &["registry", "publish", "--repo", &repo_s, "--build", &build.to_string_lossy()]);
     git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "publish rt_hex 1.0.0"]);
+    git(&repo, &["commit", "-q", "-m", "publish hexbite 1.0.0"]);
     deploy();
 
     // A consumer finds it.
     let out = f.cli(0, &["search", "HEX"]);
-    assert!(out.contains("\"name\":\"rt_hex\"") && out.contains("\"latest\":\"1.0.0\""), "search: {out}");
-    let out = f.cli(0, &["info", "rt_hex", "--version", "1.0.0"]);
+    assert!(out.contains("\"name\":\"hexbite\"") && out.contains("\"latest\":\"1.0.0\""), "search: {out}");
+    let out = f.cli(0, &["info", "hexbite", "--version", "1.0.0"]);
     assert!(out.contains("\"owner\":\"alice\"") && out.contains(&built.archive.sha256), "info: {out}");
 
     // Yanked, it leaves search but keeps its record.
-    f.cli(0, &["registry", "yank", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "a bug in decode"]);
+    f.cli(0, &["registry", "yank", "--repo", &repo_s, "--name", "hexbite", "--version", "1.0.0", "--reason", "a bug in decode"]);
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "yank"]);
     deploy();
-    assert!(!f.cli(0, &["search"]).contains("rt_hex"), "a yanked package is listed");
-    assert!(f.cli(5, &["info", "rt_hex"]).contains("\"code\":\"RESOLUTION\""));
-    assert!(f.cli(0, &["--offline", "info", "rt_hex", "--version", "1.0.0"]).contains("\"state\":\"yanked\""));
+    assert!(!f.cli(0, &["search"]).contains("hexbite"), "a yanked can is listed");
+    assert!(f.cli(5, &["info", "hexbite"]).contains("\"code\":\"RESOLUTION\""));
+    assert!(f.cli(0, &["--offline", "info", "hexbite", "--version", "1.0.0"]).contains("\"state\":\"yanked\""));
     let env = |_: Getenv, stderr: &Out, _: bool| f.manager(stderr);
-    let ran = invoke_in(&env, f.home.path(), &["--offline", "info", "rt_hex", "--version", "1.0.0"]);
+    let ran = invoke_in(&env, f.home.path(), &["--offline", "info", "hexbite", "--version", "1.0.0"]);
     assert!(ran.code == 0 && ran.stdout.contains("a bug in decode") && ran.stderr.contains("cannot learn of later yanks or revocations"), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
 
     // Revocation is final.
-    f.cli(0, &["registry", "revoke", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "malicious"]);
-    assert!(f.cli(8, &["registry", "unyank", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "undo"]).contains("\"rule\":\"status\""));
+    f.cli(0, &["registry", "revoke", "--repo", &repo_s, "--name", "hexbite", "--version", "1.0.0", "--reason", "malicious"]);
+    assert!(f.cli(8, &["registry", "unyank", "--repo", &repo_s, "--name", "hexbite", "--version", "1.0.0", "--reason", "undo"]).contains("\"rule\":\"status\""));
     // Nothing in the registry commands takes --offline, and a snapshot out of sequence is refused.
-    f.cli(2, &["--offline", "registry", "yank", "--repo", &repo_s, "--name", "rt_hex", "--version", "1.0.0", "--reason", "x"]);
+    f.cli(2, &["--offline", "registry", "yank", "--repo", &repo_s, "--name", "hexbite", "--version", "1.0.0", "--reason", "x"]);
     f.cli(2, &["registry", "snapshot", "--repo", &repo_s, "--sequence", "9", "--out", &f.home.path().join("x").to_string_lossy()]);
-    f.cli(2, &["registry", "yank", "--repo", &repo_s, "--name", "rt_hex"]);
+    f.cli(2, &["registry", "yank", "--repo", &repo_s, "--name", "hexbite"]);
 }
 
 /// A released rack of the fixture release line, run by the fixture's user.

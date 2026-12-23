@@ -66,7 +66,7 @@ impl Fixture {
             lock_wait: Duration::from_secs(5),
             progress: None,
         };
-        Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, sdks: vec![], packages: vec![] }, m, home }
+        Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, sdks: vec![], cans: vec![] }, m, home }
     }
 
     /// Adds an SDK archive to the catalog and serves both; it returns the archive.

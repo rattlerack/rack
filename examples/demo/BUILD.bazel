@@ -7,7 +7,7 @@ rattle_binary(
     name = "demo",
     deps = [
         "@rattle//library/std",
-        "@rt_packet//:rt_packet",
+        "@tincan//:tincan",
     ],
     o3 = True,
 )
@@ -16,4 +16,4 @@ rattle_test(
     name = "demo_test",
     crate = ":demo",
 )
-# rack-generated sha256:51238bea9e419c30ebfd6732f72301aab74ff6620b9d322e3d069c33f8c1c7c5
+# rack-generated sha256:966e80ec8a50ad6d9043b6e9c4d20a7806214cd104282587f9ef48700df29f0d

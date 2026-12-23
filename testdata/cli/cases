@@ -15,7 +15,7 @@ test --help
 verify --help
 run --help
 cache --help
-package --help
+can --help
 search --help
 info --help
 registry --help
@@ -41,14 +41,14 @@ sdk remove 0.1.0 --offline
 --json --offline sdk default 0.1.0
 --json sdk
 add
-add rt_a@1.0.0 rt_b@1.0.0
+add a@1.0.0 b@1.0.0
 remove
 update
 deps extra
---offline add rt_a@1.0.0
+--offline add a@1.0.0
 --offline lock
 --offline fetch
---offline update rt_a@1.0.0
+--offline update a@1.0.0
 lock --force
 lock --regenerate --regenerate
 lock --regenerate=yes
@@ -62,15 +62,15 @@ cache clean
 cache prune extra
 sdk use
 --offline sdk use 0.1.0
-package
-package publish --out x
-package prepare
-package prepare --out
-package prepare extra --out x
---offline package prepare --out x
-package prepare --out x --out y
+can
+can publish --out x
+can prepare
+can prepare --out
+can prepare extra --out x
+--offline can prepare --out x
+can prepare --out x --out y
 --json add
---json package prepare
+--json can prepare
 init
 init demo
 init demo --kind
@@ -81,26 +81,26 @@ init demo --kind bin --kind lib
 init demo --kind bin -- x
 --json init demo --kind bin --kind=lib
 info
-info rt_hex --other x
-info rt_hex --version
-info rt_hex --version 1.0.0 --version 1.0.1
-info rt_hex -- x
+info hexbite --other x
+info hexbite --version
+info hexbite --version 1.0.0 --version 1.0.1
+info hexbite -- x
 search a b
 --json search a b
 search --bogus
 registry
 registry frobnicate
---offline registry yank --repo r --name rt_hex --version 1.0.0 --reason x
-registry yank --repo r --name rt_hex
-registry yank --repo r --name rt_hex --version 1.0.0 --reason x extra
-registry yank --repo r --repo s --name rt_hex --version 1.0.0 --reason x
-registry yank --repo r --name rt_hex --version 1.0.0 --reason x -- y
+--offline registry yank --repo r --name hexbite --version 1.0.0 --reason x
+registry yank --repo r --name hexbite
+registry yank --repo r --name hexbite --version 1.0.0 --reason x extra
+registry yank --repo r --repo s --name hexbite --version 1.0.0 --reason x
+registry yank --repo r --name hexbite --version 1.0.0 --reason x -- y
 registry sign --payload p --out o
 registry init --repo r
 registry build --repo r --submission s --out o
 --json registry publish --repo r
 registry snapshot --repo r --sequence 1
-registry owner --repo r --name rt_hex --owner bob
+registry owner --repo r --name hexbite --owner bob
 registry add-sdk --record x
 registry validate --submission s
 registry unyank --repo r --id 0.1.0 --reason x

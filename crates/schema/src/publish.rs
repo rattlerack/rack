@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::base64;
-use crate::documents::{LICENSES, LockedPackage, MAX_LOCKED_PACKAGES, MAX_PACKAGE_ARCHIVE, decode_base64, parse_document};
+use crate::documents::{LICENSES, LockedCan, MAX_LOCKED_CANS, MAX_CAN_ARCHIVE, decode_base64, parse_document};
 use crate::encode::{m, string_map, strings};
 use crate::fields::*;
 use crate::json::Value;
@@ -16,7 +16,7 @@ pub const MAX_SUBMISSION_BYTES: usize = 1 << 20;
 pub const MAX_REVIEW_BYTES: usize = 16 << 10;
 pub const MAX_REGISTRY_CONFIG_BYTES: usize = 16 << 10;
 pub const MAX_PROOF_REPORT_BYTES: usize = 1 << 20;
-pub const MAX_PACKAGE_FILES: usize = 2000;
+pub const MAX_CAN_FILES: usize = 2000;
 pub const MAX_DESCRIPTION: usize = 256;
 
 /// The size of an Ed25519 public key.
@@ -52,7 +52,7 @@ impl AuthorMetadata {
     }
 }
 
-/// A library's submission.json: what `rack package prepare` made and the author submits for
+/// A library's submission.json: what `rack can prepare` made and the author submits for
 /// review with the library's source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Submission {
@@ -73,10 +73,10 @@ impl Submission {
         let v = parse_document(data, MAX_SUBMISSION_BYTES)?;
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
-        let name = o.string("name", &check_package_name)?;
+        let name = o.string("name", &check_can_name)?;
         let version = o.string("version", &check_version)?;
         let archive_sha256 = o.string("archiveSha256", &check_digest)?;
-        let size_bytes = o.integer("sizeBytes", 1, MAX_PACKAGE_ARCHIVE)?;
+        let size_bytes = o.integer("sizeBytes", 1, MAX_CAN_ARCHIVE)?;
         let sdk_id = o.string("sdkId", &check_version)?;
         let manifest_sha256 = o.string("manifestSha256", &check_digest)?;
         let lock_sha256 = o.string("lockSha256", &check_digest)?;
@@ -84,9 +84,9 @@ impl Submission {
         mo.schema_version()?;
         let author_metadata = AuthorMetadata::read(&mut mo)?;
         mo.done()?;
-        let source_file_hashes = o.string_map("sourceFileHashes", Some(MAX_PACKAGE_FILES), &check_relative_path, &check_digest)?;
+        let source_file_hashes = o.string_map("sourceFileHashes", Some(MAX_CAN_FILES), &check_relative_path, &check_digest)?;
         if source_file_hashes.is_empty() {
-            return Err(field_error("sourceFileHashes", "must list the package's files"));
+            return Err(field_error("sourceFileHashes", "must list the can's files"));
         }
         o.done()?;
         Ok(Submission { name, version, archive_sha256, size_bytes, sdk_id, manifest_sha256, lock_sha256, author_metadata, source_file_hashes })
@@ -183,7 +183,7 @@ impl Review {
     }
 
     pub(crate) fn read(o: &mut Object) -> Result<Review, Error> {
-        let name = o.string("name", &check_package_name)?;
+        let name = o.string("name", &check_can_name)?;
         let version = o.string("version", &check_version)?;
         let submitter = o.string("submitter", &check_login)?;
         let pull_request = o.string("pullRequest", &check_pull_request)?;
@@ -219,7 +219,7 @@ impl Review {
 
 /// The registry's identity in its catalog state: its id, the origin that serves its catalog,
 /// the public key its catalogs are signed with, the release registry that publishes its SDKs and
-/// packages, and the GitHub repository of its reviewed sources.
+/// cans, and the GitHub repository of its reviewed sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryConfig {
     pub registry_id: String,
@@ -279,7 +279,7 @@ pub struct ProofReport {
     pub source_commit: String,
     pub source_path: String,
     pub sdk: ProofReportSdk,
-    pub graph: Vec<LockedPackage>,
+    pub graph: Vec<LockedCan>,
     pub build: ProofReportStep,
     pub test: ProofReportStep,
     pub tests: BTreeMap<String, String>,
@@ -341,7 +341,7 @@ impl ProofReport {
         let v = parse_document(data, MAX_PROOF_REPORT_BYTES)?;
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
-        let name = o.string("name", &check_package_name)?;
+        let name = o.string("name", &check_can_name)?;
         let version = o.string("version", &check_version)?;
         let archive_sha256 = o.string("archiveSha256", &check_digest)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
@@ -354,8 +354,8 @@ impl ProofReport {
             proof_report_sha256: so.string("proofReportSha256", &check_digest)?,
         };
         so.done()?;
-        let (graph, graph_path) = o.array("graph", MAX_LOCKED_PACKAGES)?;
-        let graph = LockedPackage::read_list(graph, &graph_path)?;
+        let (graph, graph_path) = o.array("graph", MAX_LOCKED_CANS)?;
+        let graph = LockedCan::read_list(graph, &graph_path)?;
         let (v, path) = o.field("build")?;
         let build = ProofReportStep::read(v, &path)?;
         let (v, path) = o.field("test")?;
@@ -388,7 +388,7 @@ impl ProofReport {
                     m("proofReportSha256", Value::str(&self.sdk.proof_report_sha256)),
                 ]),
             ),
-            m("graph", Value::arr(self.graph.iter().map(LockedPackage::value).collect())),
+            m("graph", Value::arr(self.graph.iter().map(LockedCan::value).collect())),
             m("build", self.build.value()),
             m("test", self.test.value()),
             m("tests", string_map(&self.tests)),
@@ -398,7 +398,7 @@ impl ProofReport {
     }
 }
 
-// --- Checks for other packages ----------------------------------------------------------
+// --- Checks for other cans ----------------------------------------------------------
 
 /// Validates a canonical MAJOR.MINOR.PATCH version, such as an SDK id given on the command
 /// line.
@@ -406,9 +406,9 @@ pub fn check_version_string(s: &str) -> Result<(), Error> {
     check_version(s, "")
 }
 
-/// Validates a registry package name.
-pub fn check_package_name_string(s: &str) -> Result<(), Error> {
-    check_package_name(s, "")
+/// Validates a can's name.
+pub fn check_can_name_string(s: &str) -> Result<(), Error> {
+    check_can_name(s, "")
 }
 
 /// Validates a GitHub login.

@@ -39,8 +39,8 @@ fn sample_sdk() -> SdkRecord {
     }
 }
 
-fn sample_package(name: &str, version: &str) -> PackageRecord {
-    PackageRecord {
+fn sample_can(name: &str, version: &str) -> CanRecord {
+    CanRecord {
         name: name.into(),
         version: version.into(),
         owner: "octo-cat".into(),
@@ -54,10 +54,10 @@ fn sample_package(name: &str, version: &str) -> PackageRecord {
             size_bytes: 4096,
         },
         source_commit: COMMIT_A.into(),
-        source_path: format!("packages/{name}"),
+        source_path: format!("cans/{name}"),
         supported_sdks: vec!["0.1.0".into()],
         proof_report_sha256_by_sdk: map(&[("0.1.0", DIGEST_B)]),
-        proof_report_url_by_sdk: map(&[("0.1.0", "https://registry.rattlerack.test/releases/rt_hex/release/1.0.0/report.json")]),
+        proof_report_url_by_sdk: map(&[("0.1.0", "https://registry.rattlerack.test/releases/hexbite/release/1.0.0/report.json")]),
         state: Status::Active,
         reason: None,
         published_at: ISSUED,
@@ -71,8 +71,8 @@ fn sample_payload() -> Payload {
         issued_at: ISSUED,
         expires_at: ISSUED.add(CATALOG_LIFETIME),
         sdks: vec![sample_sdk()],
-        packages: vec![sample_package("rt_hex", "1.0.0")],
-        owners: map(&[("rt_hex", "octo-cat")]),
+        cans: vec![sample_can("hexbite", "1.0.0")],
+        owners: map(&[("hexbite", "octo-cat")]),
         previous_payload_sha256: None,
     }
 }
@@ -159,33 +159,33 @@ fn payload_rejects() {
         ("sdk status", Box::new(|v| set(at(v, "sdks.0"), "status", Value::str("deleted"))), "sdks[0].status"),
         ("sdk notes too long", Box::new(|v| set(at(v, "sdks.0"), "notes", Value::str("n".repeat(MAX_SDK_NOTES_BYTES + 1)))), "sdks[0].notes"),
         ("sdk unknown field", Box::new(|v| set(at(v, "sdks.0"), "extra", Value::int(1))), "sdks[0].extra"),
-        ("package license", Box::new(|v| set(at(v, "packages.0"), "license", Value::str("GPL-3.0-only"))), "packages[0].license"),
-        ("package description empty", Box::new(|v| set(at(v, "packages.0"), "description", Value::str(""))), "packages[0].description"),
+        ("can license", Box::new(|v| set(at(v, "cans.0"), "license", Value::str("GPL-3.0-only"))), "cans[0].license"),
+        ("can description empty", Box::new(|v| set(at(v, "cans.0"), "description", Value::str(""))), "cans[0].description"),
         (
-            "package archive too large",
-            Box::new(|v| set(at(v, "packages.0.archive"), "sizeBytes", Value::int(MAX_PACKAGE_ARCHIVE + 1))),
-            "packages[0].archive.sizeBytes",
+            "can archive too large",
+            Box::new(|v| set(at(v, "cans.0.archive"), "sizeBytes", Value::int(MAX_CAN_ARCHIVE + 1))),
+            "cans[0].archive.sizeBytes",
         ),
-        ("package source path escapes", Box::new(|v| set(at(v, "packages.0"), "sourcePath", Value::str("../etc"))), "packages[0].sourcePath"),
-        ("package no sdks", Box::new(|v| set(at(v, "packages.0"), "supportedSdks", Value::arr(vec![]))), "packages[0].supportedSdks"),
+        ("can source path escapes", Box::new(|v| set(at(v, "cans.0"), "sourcePath", Value::str("../etc"))), "cans[0].sourcePath"),
+        ("can no sdks", Box::new(|v| set(at(v, "cans.0"), "supportedSdks", Value::arr(vec![]))), "cans[0].supportedSdks"),
         (
-            "package report map mismatch",
-            Box::new(|v| set(at(v, "packages.0"), "proofReportSha256BySdk", string_map(&map(&[("0.2.0", DIGEST_B)])))),
-            "packages[0].proofReportSha256BySdk.0.2.0",
+            "can report map mismatch",
+            Box::new(|v| set(at(v, "cans.0"), "proofReportSha256BySdk", string_map(&map(&[("0.2.0", DIGEST_B)])))),
+            "cans[0].proofReportSha256BySdk.0.2.0",
         ),
-        ("yanked without reason", Box::new(|v| set(at(v, "packages.0"), "state", Value::str("yanked"))), "packages[0].reason"),
-        ("active with reason", Box::new(|v| set(at(v, "packages.0"), "reason", Value::str("why"))), "packages[0].reason"),
-        ("package owner login", Box::new(|v| set(at(v, "packages.0"), "owner", Value::str("-bad"))), "packages[0].owner"),
+        ("yanked without reason", Box::new(|v| set(at(v, "cans.0"), "state", Value::str("yanked"))), "cans[0].reason"),
+        ("active with reason", Box::new(|v| set(at(v, "cans.0"), "reason", Value::str("why"))), "cans[0].reason"),
+        ("can owner login", Box::new(|v| set(at(v, "cans.0"), "owner", Value::str("-bad"))), "cans[0].owner"),
         (
-            "package depends on itself",
-            Box::new(|v| set(at(v, "packages.0"), "dependencies", string_map(&map(&[("rt_hex", "1.0.0")])))),
-            "packages[0].dependencies",
+            "can depends on itself",
+            Box::new(|v| set(at(v, "cans.0"), "dependencies", string_map(&map(&[("hexbite", "1.0.0")])))),
+            "cans[0].dependencies",
         ),
-        ("owners missing package", Box::new(|v| set(v, "owners", string_map(&map(&[])))), "owners.rt_hex"),
+        ("owners missing can", Box::new(|v| set(v, "owners", string_map(&map(&[])))), "owners.hexbite"),
         (
-            "owners extra package",
-            Box::new(|v| set(v, "owners", string_map(&map(&[("rt_hex", "octo-cat"), ("rt_other", "octo-cat")])))),
-            "owners.rt_other",
+            "owners extra can",
+            Box::new(|v| set(v, "owners", string_map(&map(&[("hexbite", "octo-cat"), ("other", "octo-cat")])))),
+            "owners.other",
         ),
         (
             "repeated sdk",
@@ -198,10 +198,10 @@ fn payload_rejects() {
         (
             "repeated release",
             Box::new(|v| {
-                let Value::Array(a) = at(v, "packages") else { panic!() };
+                let Value::Array(a) = at(v, "cans") else { panic!() };
                 a.push(a[0].clone());
             }),
-            "packages[1]",
+            "cans[1]",
         ),
     ];
     for (name, f, path) in cases {
@@ -238,9 +238,9 @@ fn sample_lock() -> Lock {
         sdk_id: "0.1.0".into(),
         sdk_archive_sha256: DIGEST_A.into(),
         bazel_version: "9.3.1".into(),
-        packages: vec![
-            LockedPackage { name: "rt_crc32".into(), version: "1.0.0".into(), archive_sha256: DIGEST_A.into(), dependencies: BTreeMap::new() },
-            LockedPackage { name: "rt_hex".into(), version: "1.0.0".into(), archive_sha256: DIGEST_B.into(), dependencies: BTreeMap::new() },
+        cans: vec![
+            LockedCan { name: "buzztail".into(), version: "1.0.0".into(), archive_sha256: DIGEST_A.into(), dependencies: BTreeMap::new() },
+            LockedCan { name: "hexbite".into(), version: "1.0.0".into(), archive_sha256: DIGEST_B.into(), dependencies: BTreeMap::new() },
         ],
         upstream_inputs_sha256: DIGEST_A.into(),
         generated_module_sha256: DIGEST_A.into(),
@@ -254,11 +254,11 @@ fn lock_valid_and_rejects() {
     let got = Lock::parse(&doc).unwrap();
     assert_eq!(canon(&got.value()), doc);
     let unsorted = edit(&doc, |v| {
-        let Value::Array(a) = at(v, "packages") else { panic!() };
+        let Value::Array(a) = at(v, "cans") else { panic!() };
         a.swap(0, 1);
     });
-    want_field_error("unsorted packages", Lock::parse(&unsorted), "packages[1]");
-    want_field_error("unknown package field", Lock::parse(&edit(&doc, |v| set(at(v, "packages.0"), "path", Value::str("/home/x")))), "packages[0].path");
+    want_field_error("unsorted cans", Lock::parse(&unsorted), "cans[1]");
+    want_field_error("unknown can field", Lock::parse(&edit(&doc, |v| set(at(v, "cans.0"), "path", Value::str("/home/x")))), "cans[0].path");
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn config_and_trust_state() {
 fn parse_release_url_cases() {
     for good in [
         "https://releases.example.org/rack/release/1.0.0/rack-1.0.0.tar.gz".to_string(),
-        format!("https://releases.example.org/rt_hex/nightly/0.1.12/{DIGEST_A}.tar.gz"),
+        format!("https://releases.example.org/hexbite/nightly/0.1.12/{DIGEST_A}.tar.gz"),
         "https://example.org/lab/one/rattlerack-sdk/release/0.1.0/sdk_1.json".to_string(),
     ] {
         parse_release_url(&good).unwrap_or_else(|e| panic!("{good}: {e}"));
@@ -318,7 +318,7 @@ fn parse_release_url_cases() {
 fn review_needs_an_independent_reviewer() {
     let review = |submitter: &str, maintainer: &str, reviewer: &str| {
         format!(
-            r#"{{"maintainer":"{maintainer}","name":"rt_hex","pullRequest":"https://github.com/o/r/pull/1","reviewer":"{reviewer}","schema":1,"submitter":"{submitter}","version":"1.0.0"}}"#
+            r#"{{"maintainer":"{maintainer}","name":"hexbite","pullRequest":"https://github.com/o/r/pull/1","reviewer":"{reviewer}","schema":1,"submitter":"{submitter}","version":"1.0.0"}}"#
         )
     };
     Review::parse(review("alice", "bob", "carol").as_bytes()).expect("a review by a third person");
@@ -328,14 +328,14 @@ fn review_needs_an_independent_reviewer() {
     }
 }
 
-// Neither a release's record nor a locked package bounds how many dependencies it names.
+// Neither a release's record nor a locked can bounds how many dependencies it names.
 #[test]
 fn records_and_locks_name_any_number_of_dependencies() {
-    let many: BTreeMap<String, String> = (0..200).map(|i| (format!("rt_d{i}"), "1.0.0".to_string())).collect();
+    let many: BTreeMap<String, String> = (0..200).map(|i| (format!("d{i}"), "1.0.0".to_string())).collect();
     let mut p = sample_payload();
-    p.packages[0].dependencies = many.clone();
-    assert_eq!(Payload::parse(&canon(&p.value())).unwrap().packages[0].dependencies, many);
+    p.cans[0].dependencies = many.clone();
+    assert_eq!(Payload::parse(&canon(&p.value())).unwrap().cans[0].dependencies, many);
     let mut l = sample_lock();
-    l.packages[0].dependencies = many.clone();
-    assert_eq!(Lock::parse(&canon(&l.value())).unwrap().packages[0].dependencies, many);
+    l.cans[0].dependencies = many.clone();
+    assert_eq!(Lock::parse(&canon(&l.value())).unwrap().cans[0].dependencies, many);
 }

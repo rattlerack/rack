@@ -983,10 +983,10 @@
       "cycles": []
     },
     {
-      "key": "rt_cycle_a@1.0.0",
-      "name": "rt_cycle_a",
+      "key": "can.cycle_a@1.0.0",
+      "name": "can.cycle_a",
       "version": "1.0.0",
-      "apparentName": "rt_cycle_a",
+      "apparentName": "cycle_a",
       "dependencies": [
         {
           "key": "rattle@_",
@@ -996,10 +996,10 @@
           "unexpanded": true
         },
         {
-          "key": "rt_cycle_b@1.0.0",
-          "name": "rt_cycle_b",
+          "key": "can.cycle_b@1.0.0",
+          "name": "can.cycle_b",
           "version": "1.0.0",
-          "apparentName": "rt_cycle_b",
+          "apparentName": "cycle_b",
           "dependencies": [
             {
               "key": "rattle@_",
@@ -1012,10 +1012,10 @@
           "indirectDependencies": [],
           "cycles": [
             {
-              "key": "rt_cycle_a@1.0.0",
-              "name": "rt_cycle_a",
+              "key": "can.cycle_a@1.0.0",
+              "name": "can.cycle_a",
               "version": "1.0.0",
-              "apparentName": "rt_cycle_a",
+              "apparentName": "cycle_a",
               "unexpanded": true
             }
           ]

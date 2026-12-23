@@ -10,7 +10,7 @@ crates/registry follow these definitions; a defect is fixed here first.
 `decideFresh` says whether a frozen build, test, verify, run, fetch or deps
 may use the lock. `decideGenerated` says what rack lock does with the
 generated MODULE.bazel and BUILD.bazel. `wanted` is minimal version
-selection's choice for one package: the largest of the versions requested,
+selection's choice for one can: the largest of the versions requested,
 which Bazel selects and rack checks it did. The facts each decision reads
 (digests, file states, the requests Bzlmod reads) are computed outside the
 model.
@@ -97,7 +97,7 @@ structure Request where
   version : Version
   deriving DecidableEq, Repr
 
-/-- The version minimal version selection picks for a package: the largest
+/-- The version minimal version selection picks for a can: the largest
 requested, if any is. -/
 def wanted : List Request → String → Option Version
   | [], _ => none

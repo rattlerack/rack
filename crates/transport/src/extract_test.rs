@@ -150,7 +150,7 @@ fn extract_writes_files_and_modes() {
     );
     let s = Scratch::new("modes");
     let dest = s.path().join("sdk");
-    let files = extract(&data[..], &dest, PACKAGE_LIMITS, "sdk-0.1.0").unwrap();
+    let files = extract(&data[..], &dest, CAN_LIMITS, "sdk-0.1.0").unwrap();
     assert_eq!(files.len(), 3, "{files:?}");
     for f in &files {
         let got = fs::read(dest.join(&f.path)).unwrap();
@@ -170,11 +170,11 @@ fn extract_accepts_record_padding() {
     let entries = [dir("sdk-0.1.0/"), reg("sdk-0.1.0/a", "x")];
     let s = Scratch::new("padding");
     let data = tar_gz(&entries, &[0u8; 9 * 512]);
-    extract(&data[..], &s.path().join("sdk"), PACKAGE_LIMITS, "sdk-0.1.0").expect("zero record padding refused");
+    extract(&data[..], &s.path().join("sdk"), CAN_LIMITS, "sdk-0.1.0").expect("zero record padding refused");
     let mut padding = vec![0u8; 9 * 512];
     *padding.last_mut().unwrap() = 1;
     let data = tar_gz(&entries, &padding);
-    let err = extract(&data[..], &s.path().join("sdk2"), PACKAGE_LIMITS, "sdk-0.1.0").expect_err("a nonzero byte after the tar stream");
+    let err = extract(&data[..], &s.path().join("sdk2"), CAN_LIMITS, "sdk-0.1.0").expect_err("a nonzero byte after the tar stream");
     assert_eq!(err.code, Code::Integrity, "{err}");
 }
 
@@ -232,7 +232,7 @@ fn extract_refuses_truncated_archive() {
     let data = tar_gz(&[reg("a", &"x".repeat(4096))], &[]);
     for cut in [data.len() / 2, data.len() - 8] {
         let s = Scratch::new("truncated");
-        assert!(extract(&data[..cut], &s.path().join("out"), PACKAGE_LIMITS, "").is_err(), "an archive cut at {cut} of {} bytes extracted", data.len());
+        assert!(extract(&data[..cut], &s.path().join("out"), CAN_LIMITS, "").is_err(), "an archive cut at {cut} of {} bytes extracted", data.len());
         let leftovers: Vec<_> = fs::read_dir(s.path()).unwrap().collect();
         assert!(leftovers.is_empty(), "cut at {cut}: left {leftovers:?}");
     }
@@ -244,7 +244,7 @@ fn extract_refuses_existing_destination() {
     let dest = s.path().join("dest");
     fs::create_dir(&dest).unwrap();
     let data = tar_gz(&[reg("a", "x")], &[]);
-    let err = extract(&data[..], &dest, PACKAGE_LIMITS, "").expect_err("extracting over an existing folder");
+    let err = extract(&data[..], &dest, CAN_LIMITS, "").expect_err("extracting over an existing folder");
     assert_eq!(err.code, Code::Io, "{err}");
     for e in fs::read_dir(s.path()).unwrap() {
         let name = e.unwrap().file_name().to_string_lossy().into_owned();

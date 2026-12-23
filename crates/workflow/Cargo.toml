@@ -1,6 +1,6 @@
 [package]
 name = "rack-workflow"
-description = "rack's project workflow: add, remove, sdk use, lock, fetch, and the frozen build, test, verify, run and deps in the sandbox, package prepare and the registry's checked build"
+description = "rack's project workflow: add, remove, sdk use, lock, fetch, and the frozen build, test, verify, run and deps in the sandbox, can prepare and the registry's checked build"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

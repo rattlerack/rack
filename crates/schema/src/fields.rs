@@ -5,11 +5,12 @@ use std::fmt;
 
 use crate::gourl;
 use crate::json::{Member, Value};
+use crate::names::{NAME_RULE, is_name, reserved};
 use crate::time::{Time, parse_time};
 use crate::Error;
 
 /// A document field that is missing, unknown or invalid, named by its path (for example
-/// `packages[3].archive.sha256`), and in a manifest by its line.
+/// `cans[3].archive.sha256`), and in a manifest by its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldError {
     pub path: String,
@@ -199,20 +200,6 @@ fn lower_hex_of(s: &str, n: usize) -> bool {
     s.len() == n && s.bytes().all(is_lower_hex)
 }
 
-fn name_tail(b: &[u8], max: usize) -> bool {
-    !b.is_empty() && b.len() <= max + 1 && b[0].is_ascii_lowercase() && b[1..].iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-}
-
-/// `^rt_[a-z][a-z0-9_]{0,47}$`
-fn is_package_name(s: &str) -> bool {
-    s.strip_prefix("rt_").is_some_and(|t| name_tail(t.as_bytes(), 47))
-}
-
-/// `^[a-z][a-z0-9_]{0,47}$`
-fn is_project_name(s: &str) -> bool {
-    name_tail(s.as_bytes(), 47)
-}
-
 /// `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 pub fn is_uuid(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
@@ -273,8 +260,10 @@ pub(crate) fn check_commit(s: &str, path: &str) -> Result<(), Error> {
     matching(lower_hex_of(s, 40), s, path, "a full commit of 40 lowercase hex characters")
 }
 
-pub(crate) fn check_package_name(s: &str, path: &str) -> Result<(), Error> {
-    matching(is_package_name(s), s, path, "a package name (rt_ and up to 48 of a-z, 0-9 and _)")
+/// Checks what a can is called, where a document names one. Whether the name may be given is
+/// [`check_project_name`]'s, so that no document already published depends on what is reserved now.
+pub(crate) fn check_can_name(s: &str, path: &str) -> Result<(), Error> {
+    matching(is_name(s), s, path, &format!("a can's name ({NAME_RULE})"))
 }
 
 pub(crate) fn check_login(s: &str, path: &str) -> Result<(), Error> {
@@ -290,13 +279,11 @@ pub(crate) fn check_bazel(s: &str, path: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn check_project_name(s: &str, path: &str) -> Result<(), Error> {
-    if !is_project_name(s) {
-        return Err(field_error(path, format!("{s:?} is not a project name (a-z, then up to 47 of a-z, 0-9 and _)")));
+    matching(is_name(s), s, path, &format!("a project's name ({NAME_RULE})"))?;
+    match reserved(s) {
+        Some(why) => Err(field_error(path, format!("{s:?} is reserved: it {why}"))),
+        None => Ok(()),
     }
-    if s == "rattle" {
-        return Err(field_error(path, format!("{s:?} is reserved")));
-    }
-    Ok(())
 }
 
 /// A string of `min` to `max` Unicode characters with no control characters.

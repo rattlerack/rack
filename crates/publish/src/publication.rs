@@ -6,14 +6,18 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Change, LedgerEvent, PackageRecord, ProofReport, SdkManifest, SdkRecord, Status, Time};
+use rack_schema::names::SdkNames;
+use rack_schema::{Change, LedgerEvent, CanRecord, ProofReport, SdkManifest, SdkRecord, Status, Time};
 use rack_transport::{Cancel, Cas, Policy};
 
 use crate::archive::archive_name;
-use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_REPORT, RULE_REVIEW, RULE_SDK, RULE_STATUS, RULE_UPLOAD};
+use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RULE_NAME, RULE_REPORT, RULE_REVIEW, RULE_SDK, RULE_STATUS, RULE_UPLOAD};
 use crate::review::{Candidate, SOURCE_DIR, SdkSource, asset_url, report_name, review};
 use crate::state::{State, create_file};
 use crate::tree::read_regular;
+
+/// The most bytes of an SDK archive's sdk.json or files.sha256.
+const MAX_SDK_MEMBER: u64 = 64 << 20;
 
 /// The files of a checked build's output folder (rack registry build): the proposed release
 /// record, the archive and proof report under their asset names, and the build's evidence.
@@ -23,7 +27,7 @@ pub const EVIDENCE_DIR: &str = "evidence";
 /// A checked build's output, read back.
 #[derive(Debug, Clone)]
 pub struct Built {
-    pub record: PackageRecord,
+    pub record: CanRecord,
     pub archive: Vec<u8>,
     pub report: Vec<u8>,
     pub parsed: ProofReport,
@@ -33,7 +37,7 @@ pub struct Built {
 pub fn read_built(dir: &Path) -> Result<Built> {
     let data = fs::read(dir.join(RELEASE_FILE))
         .map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} holds no {RELEASE_FILE}: give the output folder of rack registry build", dir.display())))?;
-    let r = PackageRecord::parse(&data).map_err(|e| Error::wrap(Code::Policy, e, format!("{RELEASE_FILE} is invalid")).with("rule", RULE_REVIEW))?;
+    let r = CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Policy, e, format!("{RELEASE_FILE} is invalid")).with("rule", RULE_REVIEW))?;
     if r.supported_sdks.len() != 1 {
         return Err(policy_error(RULE_SDK, RELEASE_FILE, format!("a checked build is checked against one SDK, but {RELEASE_FILE} names {}", r.supported_sdks.len())));
     }
@@ -62,7 +66,7 @@ fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
 
 /// Checks that a proof report is the evidence of exactly this release, built from its reviewed
 /// source with the ledger's SDK.
-fn check_report(r: &ProofReport, rec: &PackageRecord, sdk: &SdkRecord, sdk_manifest: &SdkManifest) -> Result<()> {
+fn check_report(r: &ProofReport, rec: &CanRecord, sdk: &SdkRecord, sdk_manifest: &SdkManifest) -> Result<()> {
     for (field, have, want) in [
         ("name", &r.name, &rec.name),
         ("version", &r.version, &rec.version),
@@ -150,20 +154,21 @@ pub fn publish(s: &mut State, build_dir: &Path, sdks: SdkSource, u: &Uploads, no
 }
 
 /// The release record of a publication or attestation.
-pub(crate) fn release_of(c: &Change) -> PackageRecord {
+pub(crate) fn release_of(c: &Change) -> CanRecord {
     match c {
         Change::Publish { release, .. } | Change::Attest { release, .. } => release.clone(),
         _ => unreachable!("a candidate's change is a publication or an attestation"),
     }
 }
 
-fn records_equal(a: &PackageRecord, b: &PackageRecord) -> bool {
+fn records_equal(a: &CanRecord, b: &CanRecord) -> bool {
     matches!((rack_schema::canonical(&a.value()), rack_schema::canonical(&b.value())), (Ok(x), Ok(y)) if x == y)
 }
 
 /// Adds an SDK release to the ledger (section 7.2): its record, which must be active, whose
 /// archive is fetched from its public release URL and checked against the record's digest and
-/// size.
+/// size. An SDK whose Rattle library has a crate named like a published can is refused: the can
+/// keeps its name, and could not be built with it.
 pub fn add_sdk(s: &mut State, record: SdkRecord, u: &Uploads, now: Time) -> Result<LedgerEvent> {
     if record.status != Status::Active {
         return Err(policy_error(RULE_STATUS, "", format!("a new SDK record must be active, not {}", record.status)));
@@ -177,13 +182,29 @@ pub fn add_sdk(s: &mut State, record: SdkRecord, u: &Uploads, now: Time) -> Resu
     let scratch = make_temp_dir(&u.scratch, "sdk-upload-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", u.scratch.display())))?;
     let cas = Cas::new(&scratch);
     let fetched = cas.fetch(u.cancel, &u.policy, &record.archive.url, &record.archive.sha256, record.archive.size_bytes as u64);
+    let names = if fetched.is_ok() { sdk_names(&cas, &record) } else { Ok(SdkNames::default()) };
     let _ = rack_project::remove_tree(&scratch);
     fetched.map_err(|e| {
         Error::wrap(Code::Policy, e, format!("the SDK archive uploaded at {} is not the one its record describes", record.archive.url))
             .with("rule", RULE_UPLOAD)
             .with("url", record.archive.url.clone())
     })?;
+    if let Some(name) = names?.crates.iter().find(|name| s.ledger.owner(name).is_some()) {
+        return Err(policy_error(RULE_NAME, "", format!("SDK {}'s Rattle library has a crate {name}, which is a published can: a can keeps its name, so the crate needs another", record.id)));
+    }
     s.append(change, now)
+}
+
+/// The names a fetched SDK archive takes, from its files.sha256.
+fn sdk_names(cas: &Cas, record: &SdkRecord) -> Result<SdkNames> {
+    let archive = || cas.open(&record.archive.sha256, record.archive.size_bytes as u64);
+    let top = format!("{}{}", rack_schema::SDK_ARCHIVE_TOP_PREFIX, record.id);
+    let member = |name: &str| {
+        rack_transport::read_member(archive()?, &format!("{top}/{name}"), MAX_SDK_MEMBER)?
+            .ok_or_else(|| policy_error(RULE_UPLOAD, "", format!("the SDK archive at {} has no {top}/{name}", record.archive.url)))
+    };
+    let manifest = SdkManifest::parse(&member(rack_schema::SDK_MANIFEST_NAME)?).map_err(|e| Error::wrap(Code::Policy, e, "the SDK's sdk.json is invalid").with("rule", RULE_UPLOAD))?;
+    Ok(SdkNames::read(&member(rack_schema::SDK_INVENTORY_NAME)?, &manifest.bazel))
 }
 
 /// A new folder in `parent`, private to this user whatever the umask, named with rack's temporary
@@ -219,7 +240,7 @@ pub fn set_sdk(s: &mut State, id: &str, status: Status, reason: &str, now: Time)
     s.append(Change::SetSdk { id: id.into(), status, reason: reason.into() }, now)
 }
 
-/// Gives a package another owner, after the maintainer's separate review of the transfer.
+/// Gives a can another owner, after the maintainer's separate review of the transfer.
 /// Published releases keep their publisher.
 pub fn set_owner(s: &mut State, name: &str, owner: &str, reason: &str, now: Time) -> Result<LedgerEvent> {
     check_reason(reason)?;
@@ -230,7 +251,7 @@ pub fn set_owner(s: &mut State, name: &str, owner: &str, reason: &str, now: Time
 /// Writes a checked build's output in `out`, which exists: the candidate's archive and its proof
 /// report under their asset names, and the release record that names both. It returns that
 /// record.
-pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Result<PackageRecord> {
+pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Result<CanRecord> {
     let parsed = ProofReport::parse(report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?;
     let rec = &c.record;
     let ledger_sdk = s.ledger.sdk(&c.sdk.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no SDK {}", c.sdk.id)))?;
@@ -239,7 +260,7 @@ pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Resul
     let name = report_name(&rec.name, &rec.version, &c.sdk.id, &digest);
     let release = release_of(&c.change(&digest, &asset_url(&s.config.release_registry, &rec.name, &rec.version, &name)));
     let data = rack_schema::canonical(&release.value()).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot encode {RELEASE_FILE}")))?;
-    PackageRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
+    CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
     for (file, bytes) in [(archive_name(&rec.name, &rec.version, &rec.archive.sha256), c.archive.as_slice()), (name, report), (RELEASE_FILE.to_string(), data.as_slice())] {
         create_file(&out.join(file), bytes, 0o644)?;
     }

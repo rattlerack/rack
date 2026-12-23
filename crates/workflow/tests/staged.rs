@@ -14,7 +14,7 @@ use std::time::Duration;
 use rack_bazel::{BUILD_LIMITS, INIT_COMMAND, Limits, Sandbox};
 use rack_failure::Code;
 use rack_registrytest::{Home, Outcome, Test, fixtures, run_tests};
-use rack_schema::{Manifest, PackageRecord, SdkManifest, Time};
+use rack_schema::{Manifest, CanRecord, SdkManifest, Time};
 use rack_transport::Cancel;
 use rack_workflow::{LIBRARY_OUTPUTS, Staged, StagedRun, build_staged, test_staged};
 
@@ -48,7 +48,7 @@ fn test_limits() -> Limits {
 }
 
 /// The fixture libraries' archives in a cache folder, with their releases.
-fn fixture_packages(home: &Home, sdk_id: &str) -> (PathBuf, Vec<PackageRecord>) {
+fn fixture_cans(home: &Home, sdk_id: &str) -> (PathBuf, Vec<CanRecord>) {
     let cas = home.path().join("cas");
     fs::create_dir_all(cas.join("sha256")).unwrap();
     let mut records = Vec::new();
@@ -96,16 +96,16 @@ fn diagnostics(r: &Option<StagedRun>) -> String {
     r.as_ref().and_then(|r| r.outcome.as_ref()).map(|o| o.diagnostics.clone()).unwrap_or_default()
 }
 
-const DIAMOND_APP: &str = "//! Exits with the level of the rt_base that the graph selected.\n\n#[total]\nfn main() -> u8 {\n    rt_left::left()\n}\n\n#[test]\nfn both_sides_agree() {\n    assert!(rt_left::left() == rt_right::right());\n}\n";
+const DIAMOND_APP: &str = "//! Exits with the level of the base that the graph selected.\n\n#[total]\nfn main() -> u8 {\n    left::left()\n}\n\n#[test]\nfn both_sides_agree() {\n    assert!(left::left() == right::right());\n}\n";
 
-// T04 and T06 on the real SDK: the diamond resolves to rt_base 1.1.0 (the largest requested
+// T04 and T06 on the real SDK: the diamond resolves to base 1.1.0 (the largest requested
 // minimum, not the newest 1.2.0), builds with every proof checked into a program that exits with
 // 11, and its tests pass.
 fn diamond_resolves_builds_and_tests() -> Outcome {
     let (s, sdk_dir, sdk) = real_sdk()?;
     let home = Home::new("diamond");
-    let (cas, records) = fixture_packages(&home, &sdk.id);
-    let deps: BTreeMap<String, String> = [("rt_left", "1.0.0"), ("rt_right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    let (cas, records) = fixture_cans(&home, &sdk.id);
+    let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
     let (dir, m) = new_project(&home, &sdk, "app", "bin", &deps, DIAMOND_APP);
     let d = rack_registry::walk(&records, &deps, None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
@@ -117,10 +117,10 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
     }
     let run = run.unwrap();
     let graph: Vec<String> = run.graph.iter().map(|p| rack_registry::key(&p.name, &p.version)).collect();
-    assert_eq!(graph.join(" "), "rt_base@1.1.0 rt_left@1.0.0 rt_right@1.0.0");
+    assert_eq!(graph.join(" "), "base@1.1.0 left@1.0.0 right@1.0.0");
     assert!(run.artifacts.len() == 1 && run.events_log.is_some(), "artifacts {:?}, events {:?}", run.artifacts, run.events_log);
     let status = std::process::Command::new(&run.artifacts[0]).status().unwrap();
-    assert_eq!(status.code(), Some(11), "the program exited with {status}, want status 11 (rt_base 1.1.0)");
+    assert_eq!(status.code(), Some(11), "the program exited with {status}, want status 11 (base 1.1.0)");
     let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-test"));
     if let Err(e) = err {
         panic!("test: {e}\n{}", diagnostics(&run));
@@ -135,7 +135,7 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
 fn library_proofs_and_tests() -> Outcome {
     let (s, sdk_dir, sdk) = real_sdk()?;
     let home = Home::new("library");
-    let (dir, m) = new_project(&home, &sdk, "rt_example", "lib", &BTreeMap::new(), "");
+    let (dir, m) = new_project(&home, &sdk, "example", "lib", &BTreeMap::new(), "");
     let st = staged(&dir, &m, &sdk_dir, &sdk, vec![], None);
     let cancel = Cancel::new();
     let (run, err) = build_staged(&cancel, &s, &st, &home.path().join("out-build"));

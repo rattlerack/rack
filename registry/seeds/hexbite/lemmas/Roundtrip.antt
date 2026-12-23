@@ -1,0 +1,26 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Decoding the text that `hex` writes for bytes gives back those bytes, and that text has two
+-- digits for each byte.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], length, refl, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.hexbite.specs.Hex use AreBytes, digit, hex, pair, unhex, value
+from std.Path use ap
+
+-- The value of the digit of a number below 16 is that number.
+pub value-digit : (nibble : ℕ) → nibble < 16 → value (digit nibble) ≡ Some nibble
+value-digit nibble below = grind
+
+pub hex-unhex : (bytes : List ℕ) → AreBytes bytes → unhex (hex bytes) ≡ Some bytes
+hex-unhex [] _ = refl
+hex-unhex (byte ∷ rest) fits =
+  let high : value (digit (byte / 16)) ≡ Some (byte / 16) = value-digit (byte / 16) (omega fits.0) in
+  let low : value (digit (byte % 16)) ≡ Some (byte % 16) = value-digit (byte % 16) (omega fits.0) in
+  let whole : byte / 16 * 16 + byte % 16 ≡ byte = omega in
+  grind (high, low, whole, hex-unhex rest fits.1)
+
+pub hex-length : (bytes : List ℕ) → length (hex bytes) ≡ 2 * length bytes
+hex-length [] = refl
+hex-length (_ ∷ rest) = grind (hex-length rest)

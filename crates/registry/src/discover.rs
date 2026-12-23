@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{PackageRecord, Payload, Status};
+use rack_schema::{CanRecord, Payload, Status};
 use rack_trust::{Catalog, Use, locked_state};
 
 use crate::{Release, compare_versions, key, major};
@@ -15,7 +15,7 @@ pub const ROOT_REQUESTER: &str = "rack.toml";
 
 /// The bound on the releases one resolution may read: every release a catalog may hold
 /// (section 7.4).
-pub const MAX_DISCOVERED: usize = rack_schema::MAX_PACKAGE_RELEASES;
+pub const MAX_DISCOVERED: usize = rack_schema::MAX_CAN_RELEASES;
 
 /// One minimum version that a manifest or a release asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +38,7 @@ impl fmt::Display for Request {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Discovery {
     /// The requested releases by name@version.
-    pub releases: BTreeMap<String, PackageRecord>,
+    pub releases: BTreeMap<String, CanRecord>,
     /// Every request, sorted.
     pub requests: Vec<Request>,
 }
@@ -64,21 +64,21 @@ pub struct Catalogs<'a> {
 
 /// Walks the requests from the manifest's direct minimums for SDK `sdk_id`. It fails with
 /// RESOLUTION when a requested release does not exist, was not checked with the SDK, or asks for
-/// another major version of a package than another request does; with YANKED or REVOKED when
+/// another major version of a can than another request does; with YANKED or REVOKED when
 /// its state does not allow the use.
 pub fn discover(c: Catalogs, sdk_id: &str, direct: &BTreeMap<String, String>, mode: Mode) -> Result<Discovery> {
-    walk(&c.snapshot.packages, direct, Some(&|r: &PackageRecord, by: &str| check_use(c, r, sdk_id, mode, by)))
+    walk(&c.snapshot.cans, direct, Some(&|r: &CanRecord, by: &str| check_use(c, r, sdk_id, mode, by)))
 }
 
 /// A requested release's check.
-pub type Check<'a> = &'a dyn Fn(&PackageRecord, &str) -> Result<()>;
+pub type Check<'a> = &'a dyn Fn(&CanRecord, &str) -> Result<()>;
 
 /// Walks the requests from the direct minimums over the releases given, as [`discover`] does,
 /// applying `check` to each requested release; a release the list lacks, or two majors of a
-/// package, fail with RESOLUTION. A caller with releases from elsewhere than a catalog, such as
+/// can, fail with RESOLUTION. A caller with releases from elsewhere than a catalog, such as
 /// a maintainer's reviewed records, applies its own policy in `check`.
-pub fn walk(releases: &[PackageRecord], direct: &BTreeMap<String, String>, check: Option<Check>) -> Result<Discovery> {
-    let index: BTreeMap<String, &PackageRecord> = releases.iter().map(|r| (key(&r.name, &r.version), r)).collect();
+pub fn walk(releases: &[CanRecord], direct: &BTreeMap<String, String>, check: Option<Check>) -> Result<Discovery> {
+    let index: BTreeMap<String, &CanRecord> = releases.iter().map(|r| (key(&r.name, &r.version), r)).collect();
     let mut d = Discovery::default();
     let mut queue: VecDeque<Request> = direct.iter().map(|(n, v)| Request { name: n.clone(), version: v.clone(), by: ROOT_REQUESTER.into() }).collect();
     let mut majors: BTreeMap<String, Request> = BTreeMap::new();
@@ -93,13 +93,13 @@ pub fn walk(releases: &[PackageRecord], direct: &BTreeMap<String, String>, check
                 return Err(Error::new(
                     Code::Resolution,
                     format!(
-                        "{} asks for {} and {} asks for {k}: a graph holds one major version of a package",
+                        "{} asks for {} and {} asks for {k}: a graph holds one major version of a can",
                         first.by,
                         key(&first.name, &first.version),
                         req.by
                     ),
                 )
-                .with("package", &req.name));
+                .with("can", &req.name));
             }
             Some(_) => {}
         }
@@ -107,7 +107,7 @@ pub fn walk(releases: &[PackageRecord], direct: &BTreeMap<String, String>, check
             continue;
         }
         let Some(r) = index.get(&k) else {
-            return Err(Error::new(Code::Resolution, format!("{} asks for {k}, which the catalog does not list", req.by)).with("package", &k));
+            return Err(Error::new(Code::Resolution, format!("{} asks for {k}, which the catalog does not list", req.by)).with("can", &k));
         };
         if let Some(check) = check {
             check(r, &req.by)?;
@@ -130,19 +130,19 @@ fn go_list(items: &[String]) -> String {
 }
 
 /// Applies the use policy to a requested release.
-fn check_use(c: Catalogs, r: &PackageRecord, sdk_id: &str, mode: Mode, by: &str) -> Result<()> {
+fn check_use(c: Catalogs, r: &CanRecord, sdk_id: &str, mode: Mode, by: &str) -> Result<()> {
     let k = key(&r.name, &r.version);
     let use_ = match mode {
         Mode::ForNewLock => Use::Fresh,
         Mode::ForFrozenLock => Use::Locked(locked_state(r.state)),
     };
-    c.latest.use_package(&r.name, &r.version, use_).map_err(|e| e.with("requestedBy", by))?;
+    c.latest.use_can(&r.name, &r.version, use_).map_err(|e| e.with("requestedBy", by))?;
     if !r.supported_sdks.iter().any(|id| id == sdk_id) {
         return Err(Error::new(
             Code::Resolution,
             format!("{by} asks for {k}, which was not checked with SDK {sdk_id} (it supports {})", go_list(&r.supported_sdks)),
         )
-        .with("package", &k)
+        .with("can", &k)
         .with("sdk", sdk_id));
     }
     Ok(())
@@ -152,17 +152,17 @@ impl Discovery {
     /// The releases a resolution's registry holds: every discovered release, with the yanked
     /// state the latest catalog gives it.
     pub fn exposed(&self, latest: &Catalog) -> Vec<Release> {
-        let state: BTreeMap<String, Status> = latest.parsed.packages.iter().map(|r| (key(&r.name, &r.version), r.state)).collect();
+        let state: BTreeMap<String, Status> = latest.parsed.cans.iter().map(|r| (key(&r.name, &r.version), r.state)).collect();
         self.releases.iter().map(|(k, r)| Release { record: r.clone(), yanked: state.get(k) == Some(&Status::Yanked) }).collect()
     }
 
-    /// For each package, the largest version requested: what MVS selects (section 8.3).
+    /// For each can, the largest version requested: what MVS selects (section 8.3).
     pub fn wanted(&self) -> BTreeMap<String, String> {
         wanted_of(&self.requests)
     }
 }
 
-/// The Lean model's wanted (formal/RackFormal/Project.lean) for every package requested: the
+/// The Lean model's wanted (formal/RackFormal/Project.lean) for every can requested: the
 /// largest version requested for it.
 pub fn wanted_of(requests: &[Request]) -> BTreeMap<String, String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();

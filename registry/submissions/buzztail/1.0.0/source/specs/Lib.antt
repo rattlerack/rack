@@ -1,0 +1,9 @@
+-- Copyright 2026 RattleRack contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The reference model of CRC-32/ISO-HDLC, which the contracts name.
+pub mod Crc32
+pub from Rattle.buzztail.specs.Crc32 use AreBytes, checksum, fold, polynomial, shift, update
+
+-- What the model gives: the checksum of bytes is a 32-bit value.
+pub mod Lemmas

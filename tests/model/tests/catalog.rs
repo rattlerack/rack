@@ -9,7 +9,7 @@ use rack_model::{__meta, catalog as formal};
 
 mod go_rand;
 use go_rand::Pcg;
-use rack_trust::{self as trust, Candidate, PackageFact, Reason, Report, SdkFact, Snapshot, Status, Use, UseVerdict, Verdict};
+use rack_trust::{self as trust, Candidate, CanFact, Reason, Report, SdkFact, Snapshot, Status, Use, UseVerdict, Verdict};
 
 // --- rack's facts as the model's values -------------------------------------------------
 
@@ -31,10 +31,10 @@ fn model_snapshot(s: &Snapshot) -> formal::Snapshot {
         payload_hash: s.payload_hash.clone(),
         previous_hash: s.previous_hash.clone(),
         sdks: s.sdks.iter().map(|r| formal::SdkRec { id: r.id.clone(), immutable: r.immutable.clone(), status: model_status(r.status) }).collect(),
-        packages: s
-            .packages
+        cans: s
+            .cans
             .iter()
-            .map(|r| formal::PkgRec {
+            .map(|r| formal::CanRec {
                 name: r.name.clone(),
                 version: r.version.clone(),
                 immutable: r.immutable.clone(),
@@ -72,9 +72,9 @@ fn reason_of(r: &formal::Reason) -> Reason {
         formal::Reason::SdkRemoved => Reason::SdkRemoved,
         formal::Reason::SdkMutated => Reason::SdkMutated,
         formal::Reason::SdkUnrevoked => Reason::SdkUnrevoked,
-        formal::Reason::PackageRemoved => Reason::PackageRemoved,
-        formal::Reason::PackageMutated => Reason::PackageMutated,
-        formal::Reason::PackageUnrevoked => Reason::PackageUnrevoked,
+        formal::Reason::CanRemoved => Reason::CanRemoved,
+        formal::Reason::CanMutated => Reason::CanMutated,
+        formal::Reason::CanUnrevoked => Reason::CanUnrevoked,
         formal::Reason::SupportWithdrawn => Reason::SupportWithdrawn,
     }
 }
@@ -108,8 +108,8 @@ fn base() -> Snapshot {
         payload_hash: "p1".into(),
         previous_hash: None,
         sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "sdk".into(), status: Status::Active }],
-        packages: vec![PackageFact {
-            name: "rt_hex".into(),
+        cans: vec![CanFact {
+            name: "hexbite".into(),
             version: "1.0.0".into(),
             immutable: "hex".into(),
             state: Status::Active,
@@ -141,7 +141,7 @@ fn model_agrees_on_t02_cases() {
     let revoked_sdk = Snapshot { sdks: vec![SdkFact { id: "0.1.0".into(), immutable: "sdk".into(), status: Status::Revoked }], ..first.clone() };
     let revoked_release = {
         let mut s = first.clone();
-        s.packages[0].state = Status::Revoked;
+        s.cans[0].state = Status::Revoked;
         s
     };
     let cases: Vec<(&str, Option<&Snapshot>, Candidate, i64, Verdict)> = vec![
@@ -181,18 +181,18 @@ fn model_agrees_on_t02_cases() {
             NOW,
             Verdict::Reject(Reason::SdkMutated),
         ),
-        ("release removed", trusted, modified(&|c| c.snapshot.packages = vec![]), NOW, Verdict::Reject(Reason::PackageRemoved)),
-        ("release mutated", trusted, modified(&|c| c.snapshot.packages[0].immutable = "x".into()), NOW, Verdict::Reject(Reason::PackageMutated)),
-        ("support withdrawn", trusted, modified(&|c| c.snapshot.packages[0].supported = vec![]), NOW, Verdict::Reject(Reason::SupportWithdrawn)),
+        ("release removed", trusted, modified(&|c| c.snapshot.cans = vec![]), NOW, Verdict::Reject(Reason::CanRemoved)),
+        ("release mutated", trusted, modified(&|c| c.snapshot.cans[0].immutable = "x".into()), NOW, Verdict::Reject(Reason::CanMutated)),
+        ("support withdrawn", trusted, modified(&|c| c.snapshot.cans[0].supported = vec![]), NOW, Verdict::Reject(Reason::SupportWithdrawn)),
         (
             "report changed",
             trusted,
-            modified(&|c| c.snapshot.packages[0].reports = vec![Report { sdk: "0.1.0".into(), value: "other".into() }]),
+            modified(&|c| c.snapshot.cans[0].reports = vec![Report { sdk: "0.1.0".into(), value: "other".into() }]),
             NOW,
             Verdict::Reject(Reason::SupportWithdrawn),
         ),
         ("revoked sdk returned", Some(&revoked_sdk), good(next(&first)), NOW, Verdict::Reject(Reason::SdkUnrevoked)),
-        ("revoked release returned", Some(&revoked_release), good(next(&first)), NOW, Verdict::Reject(Reason::PackageUnrevoked)),
+        ("revoked release returned", Some(&revoked_release), good(next(&first)), NOW, Verdict::Reject(Reason::CanUnrevoked)),
         (
             "skip ahead, records kept",
             trusted,
@@ -264,7 +264,7 @@ impl Gen {
         let sequence = 1 + self.0.int_n(4) as i64;
         let payload_hash = self.pick(&["a", "b", "c"]);
         let previous_hash = if self.0.int_n(4) > 0 { Some(self.pick(&["a", "b", "c"])) } else { None };
-        let mut s = Snapshot { sequence, payload_hash, previous_hash, sdks: vec![], packages: vec![] };
+        let mut s = Snapshot { sequence, payload_hash, previous_hash, sdks: vec![], cans: vec![] };
         for _ in 0..self.0.int_n(3) {
             let id = self.pick(&["0.1.0", "0.2.0"]);
             let immutable = self.pick(&["x", "y"]);
@@ -272,11 +272,11 @@ impl Gen {
             s.sdks.push(SdkFact { id, immutable, status });
         }
         for _ in 0..self.0.int_n(3) {
-            let name = self.pick(&["rt_a", "rt_b"]);
+            let name = self.pick(&["a", "b"]);
             let version = self.pick(&["1.0.0", "2.0.0"]);
             let immutable = self.pick(&["x", "y"]);
             let state = self.status();
-            let mut p = PackageFact { name, version, immutable, state, supported: vec![], reports: vec![] };
+            let mut p = CanFact { name, version, immutable, state, supported: vec![], reports: vec![] };
             for _ in 0..self.0.int_n(3) {
                 p.supported.push(self.pick(&["0.1.0", "0.2.0"]));
             }
@@ -285,7 +285,7 @@ impl Gen {
                 let value = self.pick(&["r", "s"]);
                 p.reports.push(Report { sdk, value });
             }
-            s.packages.push(p);
+            s.cans.push(p);
         }
         s
     }
@@ -301,8 +301,8 @@ impl Gen {
         if self.0.int_n(3) == 0 && !s.sdks.is_empty() {
             s.sdks[0].status = self.status();
         }
-        if self.0.int_n(3) == 0 && !s.packages.is_empty() {
-            s.packages[0].state = self.status();
+        if self.0.int_n(3) == 0 && !s.cans.is_empty() {
+            s.cans[0].state = self.status();
         }
         if self.0.int_n(4) == 0 {
             s = self.snapshot();

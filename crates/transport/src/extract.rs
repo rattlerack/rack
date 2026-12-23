@@ -28,8 +28,8 @@ pub struct Limits {
 /// The limits of an SDK archive: section 11 (N02) allows 8 GiB installed.
 pub const SDK_LIMITS: Limits = Limits { files: 200_000, bytes: 8 << 30, file_bytes: 2 << 30 };
 
-/// The limits of a source package archive.
-pub const PACKAGE_LIMITS: Limits = Limits { files: 10_000, bytes: 256 << 20, file_bytes: 64 << 20 };
+/// The limits of a source can archive.
+pub const CAN_LIMITS: Limits = Limits { files: 10_000, bytes: 256 << 20, file_bytes: 64 << 20 };
 
 /// One extracted file: its path, slash-separated and relative to the destination, its size and
 /// its SHA-256.
@@ -137,6 +137,26 @@ pub fn extract(archive: impl Read, dest: &Path, limits: Limits, strip: &str) -> 
             Err(e)
         }
     }
+}
+
+/// Reads the regular file `path` of a tar.gz, of at most `limit` bytes, unpacking nothing; `None`
+/// when the archive has none.
+pub fn read_member(archive: impl Read, path: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+    let malformed = |e: io::Error| refuse(format!("malformed tar data: {e}"));
+    let mut tar = tar::Archive::new(GzDecoder::new(BufReader::new(archive)));
+    for entry in tar.entries().map_err(malformed)? {
+        let entry = entry.map_err(malformed)?;
+        if entry.path_bytes().as_ref() != path.as_bytes() || !entry.header().entry_type().is_file() {
+            continue;
+        }
+        if entry.size() > limit {
+            return Err(refuse(format!("{path} has {} bytes, more than {limit}", entry.size())));
+        }
+        let mut data = Vec::new();
+        entry.take(limit).read_to_end(&mut data).map_err(malformed)?;
+        return Ok(Some(data));
+    }
+    Ok(None)
 }
 
 fn extract_into(archive: impl Read, root: &Path, limits: Limits, strip: &str) -> Result<Vec<File>> {

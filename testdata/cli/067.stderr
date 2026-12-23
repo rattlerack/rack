@@ -1,13 +1,13 @@
-rack: package prepare needs --out DIR
+rack: can prepare needs --out DIR
 
-Usage: rack [--json] package prepare --out DIR
+Usage: rack [--json] can prepare --out DIR
 
-Run in a library project whose name is rt_ and whose lock is fresh. rack
-checks the frozen inputs as rack build does, checks the package against the
-publication policy (files, licence, rack.toml, generated Bazel files,
-no foreign code), builds the library with every proof checked
-and runs its tests, then writes to DIR, which must not exist or be empty and
-must lie outside the project:
+Run in a library project whose lock is fresh. rack checks the frozen inputs as
+rack build does, checks the can the library makes against the publication
+policy (name, files, licence, rack.toml, generated Bazel files, no foreign
+code), builds the library with every proof checked and runs its tests, then
+writes to DIR, which must not exist or be empty and must lie outside the
+project:
 
   NAME-VERSION-SHA256.tar.gz   the canonical source archive
   submission.json              what the maintainer checks the archive against

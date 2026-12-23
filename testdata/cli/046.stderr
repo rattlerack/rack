@@ -22,7 +22,7 @@ Each runs in the project folder it is started in.
             rack.lock and the generated MODULE.bazel and BUILD.bazel;
             --regenerate replaces generated files edited by hand, keeping
             a copy in .rack/reports/
-  deps      show the locked graph, each package direct or transitive
+  deps      show the locked graph, each can direct or transitive
   fetch     cache and check every locked input, for later offline use
   build     build from the lock, every proof checked: a program to
             .rack/out/NAME, a library to .rack/out/NAME.EXT

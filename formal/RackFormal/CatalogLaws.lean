@@ -94,11 +94,11 @@ theorem sdkBreak_eq_none {o : SdkRec} {news : List SdkRec} (h : sdkBreak o news 
         · simp [hi, hrev, hs] at h
       · simp [hi] at h
 
-theorem pkgBreak_eq_none {o : PkgRec} {news : List PkgRec} (h : pkgBreak o news = none) :
+theorem canBreak_eq_none {o : CanRec} {news : List CanRec} (h : canBreak o news = none) :
     ∃ n ∈ news, n.name = o.name ∧ n.version = o.version ∧ n.immutable = o.immutable ∧
       (o.state = .revoked → n.state = .revoked) ∧
       (∀ s ∈ o.supported, s ∈ n.supported) ∧ (∀ r ∈ o.reports, r ∈ n.reports) := by
-  unfold pkgBreak at h
+  unfold canBreak at h
   cases hf : news.find? (fun n => n.name == o.name && n.version == o.version) with
   | none => simp [hf] at h
   | some n =>
@@ -133,7 +133,7 @@ theorem pkgBreak_eq_none {o : PkgRec} {news : List PkgRec} (h : pkgBreak o news 
       simpa using List.all_eq_true.mp hrep r hr
 
 theorem preservationBreak_eq_none {t s : Snapshot} (h : preservationBreak t s = none) :
-    (∀ o ∈ t.sdks, sdkBreak o s.sdks = none) ∧ (∀ o ∈ t.packages, pkgBreak o s.packages = none) := by
+    (∀ o ∈ t.sdks, sdkBreak o s.sdks = none) ∧ (∀ o ∈ t.cans, canBreak o s.cans = none) := by
   have all := firstReason_eq_none h
   constructor
   · intro o ho
@@ -188,9 +188,9 @@ def PreservesSdks (f : Decision) : Prop :=
 its immutable fields, a revoked one revoked, and every supported SDK and proof
 report it had. -/
 @[lungo_spec "lungo.property"]
-def PreservesPackages (f : Decision) : Prop :=
+def PreservesCans (f : Decision) : Prop :=
   ∀ t c now, f (some t) c now = .accept → t.sequence < c.snapshot.sequence →
-    ∀ o ∈ t.packages, ∃ n ∈ c.snapshot.packages,
+    ∀ o ∈ t.cans, ∃ n ∈ c.snapshot.cans,
       n.name = o.name ∧ n.version = o.version ∧ n.immutable = o.immutable ∧
       (o.state = .revoked → n.state = .revoked) ∧
       (∀ s ∈ o.supported, s ∈ n.supported) ∧ (∀ r ∈ o.reports, r ∈ n.reports)
@@ -268,10 +268,10 @@ theorem decide_preserves_sdks : PreservesSdks decide := by
   intro t c now h hlt o ho
   exact sdkBreak_eq_none ((preservationBreak_eq_none (accept_ahead_preserves h hlt)).1 o ho)
 
-@[lungo_claim "lungo.law" subject decide spec PreservesPackages]
-theorem decide_preserves_packages : PreservesPackages decide := by
+@[lungo_claim "lungo.law" subject decide spec PreservesCans]
+theorem decide_preserves_cans : PreservesCans decide := by
   intro t c now h hlt o ho
-  exact pkgBreak_eq_none ((preservationBreak_eq_none (accept_ahead_preserves h hlt)).2 o ho)
+  exact canBreak_eq_none ((preservationBreak_eq_none (accept_ahead_preserves h hlt)).2 o ho)
 
 @[lungo_claim "lungo.law" subject decide step spec RejectKeepsState]
 theorem step_reject_keeps_state : RejectKeepsState decide step := by

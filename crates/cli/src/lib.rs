@@ -271,7 +271,7 @@ fn help(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
         "doctor" => DOCTOR_USAGE,
         "cache" => CACHE_USAGE,
         "sdk" => SDK_USAGE,
-        "package" => PACKAGE_USAGE,
+        "can" => CAN_USAGE,
         "search" => SEARCH_USAGE,
         "info" => INFO_USAGE,
         "registry" => REGISTRY_USAGE,
@@ -301,7 +301,7 @@ fn dispatch(ctx: &Context, inv: &Invocation, command: &str) -> i32 {
         }
         "cache" => project::cache_command(ctx, inv),
         "sdk" => sdk_command(ctx, inv),
-        "package" => project::package_command(ctx, inv),
+        "can" => project::can_command(ctx, inv),
         "search" | "info" => discover::discover_command(ctx, inv),
         "registry" => registry::registry_command(ctx, inv),
         "setup" => updates::setup_command(ctx, inv),
@@ -461,7 +461,7 @@ pub fn trust_root() -> Result<Root> {
     Ok(root)
 }
 
-/// The host SDKs and packages are fetched from: the release registry's in this build's release
+/// The host SDKs and cans are fetched from: the release registry's in this build's release
 /// line. A rack built from source has no line, and fetches none.
 fn release_hosts() -> Result<Vec<String>> {
     let Some(line) = rack_release::baked() else { return Ok(vec![]) };

@@ -5,4 +5,4 @@ version = "0.1.0"
 sdk = "0.1.0"
 
 [dependencies]
-rt_packet = "1.0.0"
+tincan = "1.0.0"

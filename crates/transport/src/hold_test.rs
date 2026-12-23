@@ -27,7 +27,7 @@ fn one(digest: &str, size: u64) -> BTreeMap<String, u64> {
 fn prune_keeps_held_and_kept_entries() {
     let s = Scratch::new("prune");
     let c = Cas::new(s.path().join("cas"));
-    let (held, held_size) = put(&c, "a package a build uses");
+    let (held, held_size) = put(&c, "a can a build uses");
     let (kept, kept_size) = put(&c, "an installed SDK's archive");
     let (unused, unused_size) = put(&c, "an archive nothing uses");
 

@@ -35,7 +35,7 @@ pub(crate) fn manifest(name: &str, kind: &str, version: &str, sdk: &str, deps: &
 }
 
 pub(crate) fn demo() -> Manifest {
-    manifest("demo", "bin", "0.1.0", "0.1.0", &[("rt_packet", "1.0.0"), ("rt_hex", "1.1.0")])
+    manifest("demo", "bin", "0.1.0", "0.1.0", &[("tincan", "1.0.0"), ("hexbite", "1.1.0")])
 }
 
 /// Checks that `data` ends with a valid seal and returns the rest.
@@ -53,7 +53,7 @@ fn generated_files_are_exactly_section_8_3() {
     let want_module = HEADER.to_string()
         + r#"
 module(
-    name = "demo",
+    name = "can.demo",
     version = "0.1.0",
 )
 
@@ -63,8 +63,8 @@ local_path_override(
     path = ".rack/sdk/rattle",
 )
 
-bazel_dep(name = "rt_hex", version = "1.1.0")
-bazel_dep(name = "rt_packet", version = "1.0.0")
+bazel_dep(name = "can.hexbite", version = "1.1.0", repo_name = "hexbite")
+bazel_dep(name = "can.tincan", version = "1.0.0", repo_name = "tincan")
 "#;
     assert_eq!(without_seal(&module), want_module);
 
@@ -77,8 +77,8 @@ rattle_binary(
     name = "demo",
     deps = [
         "@rattle//library/std",
-        "@rt_hex//:rt_hex",
-        "@rt_packet//:rt_packet",
+        "@hexbite//:hexbite",
+        "@tincan//:tincan",
     ],
     o3 = True,
 )
@@ -90,9 +90,9 @@ rattle_test(
 "#;
     assert_eq!(without_seal(&build), want_build);
 
-    let lib = manifest("rt_example", "lib", "1.0.0", "0.1.0", &[]);
+    let lib = manifest("example", "lib", "1.0.0", "0.1.0", &[]);
     let got = without_seal(&generate_build(&lib).unwrap());
-    assert!(got.contains("rattle_library(\n    name = \"rt_example\",\n    deps = [\n        \"@rattle//library/std\",\n    ],\n)\n") && !got.contains("o3"), "library BUILD.bazel:\n{got}");
+    assert!(got.contains("rattle_library(\n    name = \"example\",\n    deps = [\n        \"@rattle//library/std\",\n    ],\n)\n") && !got.contains("o3"), "library BUILD.bazel:\n{got}");
     let got = without_seal(&generate_module(&lib, &test_sdk()).unwrap());
     assert_eq!(got.matches("bazel_dep(").count(), 1, "a library with no dependencies depends on rattle only:\n{got}");
 }
@@ -110,11 +110,11 @@ fn generation_is_deterministic() {
 fn generation_refuses_what_the_schema_refuses() {
     for m in [
         manifest("Demo", "bin", "0.1.0", "0.1.0", &[]),
-        manifest("demo", "bin", "0.1.0", "0.1.0", &[("hex", "1.0.0")]),
+        manifest("demo", "bin", "0.1.0", "0.1.0", &[("he-x", "1.0.0")]),
         manifest("demo", "bin", "01.0.0", "0.1.0", &[]),
         manifest("demo", "tool", "0.1.0", "0.1.0", &[]),
         manifest("rattle", "lib", "0.1.0", "0.1.0", &[]),
-        manifest("demo", "bin", "0.1.0", "0.1.0", &[("rt_x", "1.0.0\"\n)")]),
+        manifest("demo", "bin", "0.1.0", "0.1.0", &[("x", "1.0.0\"\n)")]),
     ] {
         assert_eq!(generate_build(&m).unwrap_err().code, Code::InvalidManifest, "{m:?}: BUILD");
         assert_eq!(generate_module(&m, &test_sdk()).unwrap_err().code, Code::InvalidManifest, "{m:?}: MODULE");
@@ -128,7 +128,7 @@ fn generation_refuses_what_the_schema_refuses() {
 fn classify_generated_states() {
     let now = generate_module(&demo(), &test_sdk()).unwrap();
     let mut older = demo();
-    older.dependencies.remove("rt_hex");
+    older.dependencies.remove("hexbite");
     let before = generate_module(&older, &test_sdk()).unwrap();
     let edited = String::from_utf8(now.clone()).unwrap().replacen(r#"version = "1.1.0""#, r#"version = "1.2.0""#, 1);
     let mut after_seal = now.clone();
@@ -152,11 +152,11 @@ fn classify_generated_states() {
 // and every field does.
 #[test]
 fn manifest_hash_is_of_the_content() {
-    let want = r#"{"dependencies":{"rt_hex":"1.1.0","rt_packet":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0","version":"0.1.0"}"#;
+    let want = r#"{"dependencies":{"hexbite":"1.1.0","tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"sdk":"0.1.0","version":"0.1.0"}"#;
     let dir = temp_dir("manifest");
     for text in [
         demo().text(),
-        "# mine\nsdk = '0.1.0'\nversion = \"0.1.0\" # mine\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n[dependencies]\nrt_packet = \"1.0.0\"\n\nrt_hex = \"1.1.0\"\n".to_string(),
+        "# mine\nsdk = '0.1.0'\nversion = \"0.1.0\" # mine\nkind = \"bin\"\nname = \"demo\"\nschema = 1\n[dependencies]\ntincan = \"1.0.0\"\n\nhexbite = \"1.1.0\"\n".to_string(),
     ] {
         fs::write(dir.join(MANIFEST_FILE), text).unwrap();
         assert_eq!(manifest_sha256(&read_manifest(&dir).unwrap()).unwrap(), sha256(want.as_bytes()));
@@ -173,7 +173,7 @@ fn read_manifest_rejects() {
     let cases = [
         ("unknown field", with("kind", "registry = \"x\"\nkind"), "line 3: registry: "),
         ("duplicate key", with("kind", "name = \"demo\"\nkind"), "line 3: duplicate key name"),
-        ("invalid dependency", with("\"1.1.0\"", "\"^1.0\""), "line 8: dependencies.rt_hex: "),
+        ("invalid dependency", with("\"1.1.0\"", "\"^1.0\""), "line 8: dependencies.hexbite: "),
         ("missing field", with("sdk = \"0.1.0\"\n", ""), "sdk: is required"),
         ("too large", " ".repeat(rack_schema::MAX_MANIFEST_BYTES + 1), "more than 65536"),
     ];
