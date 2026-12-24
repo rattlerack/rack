@@ -122,6 +122,10 @@ error: a proof does not check: //:wire.tests (RattleTheorem)
 If the goal is false, fix the code or its contract. If it is true, answer it in `proofs/`: the log has the
 facts the goal may use and the lines to start from.
 
+**"the crate's rule lacks `const_eval = True`"**: a constant takes another crate's code or layout. Leave `BUILD.bazel`
+as it is, and set `const-eval` in `rack.toml`:
+[Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant).
+
 **A test**: each test that failed is named, with the runner's reason, what the test printed and where the
 project declares it:
 

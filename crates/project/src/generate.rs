@@ -175,8 +175,9 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 }
 
 /// The project's BUILD.bazel (section 8.3): the crate, named after the project, depending on
-/// the standard library and on each direct dependency's crate, sorted, a program built with
-/// every pass (o3); and its tests, NAME_test, run by upstream's harness.
+/// the standard library and on each direct dependency's crate, sorted, its constants computed with
+/// those crates' code and layouts when rack.toml says const-eval, a program built with every pass
+/// (o3); and its tests, NAME_test, run by upstream's harness.
 pub fn generate_build(m: &Manifest) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
@@ -189,6 +190,9 @@ pub fn generate_build(m: &Manifest) -> Result<Vec<u8>> {
         b.push_str(&format!("        {},\n", starlark(d)));
     }
     b.push_str("    ],\n");
+    if m.const_eval {
+        b.push_str("    const_eval = True,\n");
+    }
     if m.kind == "bin" {
         b.push_str("    o3 = True,\n");
     }

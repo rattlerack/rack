@@ -15,7 +15,7 @@ use rack_bazel::{BUILD_LIMITS, INIT_COMMAND, Limits, Sandbox};
 use rack_failure::{Code, Failure};
 use rack_project::Workspace;
 use rack_registry::Roots;
-use rack_registrytest::{Home, Outcome, Test, fixtures, run_tests};
+use rack_registrytest::{Home, Library, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, ToolchainManifest, Time};
 use rack_transport::Cancel;
 use rack_workflow::{LIBRARY_OUTPUTS, Quick, Staged, Trial, StagedRun, build_staged, test_staged};
@@ -32,7 +32,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 6] = [
+    let tests: [Test; 7] = [
+        ("const_eval_takes_another_cans_layout", const_eval_takes_another_cans_layout),
         ("quick_check_of_a_program_with_cans", quick_check_of_a_program_with_cans),
         ("quick_check_survives_a_kill", quick_check_survives_a_kill),
         ("quick_check_finds_what_a_build_would", quick_check_finds_what_a_build_would),
@@ -145,6 +146,66 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
     }
     let tests = run.unwrap().outcome.unwrap().tests;
     assert_eq!(tests.get("//:app_test").map(String::as_str), Some("PASSED"), "tests {tests:?}");
+    Ok(())
+}
+
+const MOVES: &str = "//! A piece's step.\n\n/// A step, whose layout is this crate's own.\n#[derive(Clone, Copy)]\npub struct Move {\n    pub down: u8,\n    pub across: u32,\n}\n\n/// The step `down` rows down and `across` columns across.\n#[total]\npub const fn step(down: u8, across: u32) -> Move {\n    Move { down, across }\n}\n";
+const TABLE: &str = "//! A table that another crate's code fills.\n\nuse moves::{Move, step};\n\nstatic TABLE: [Move; 3] = [step(7, 1); 3];\nconst BYTES: usize = std::mem::size_of::<Move>();\n\n/// How far down the last step goes.\n#[total]\npub fn last() -> u8\n    ensures { result ≡ 7 }\n{\n    TABLE[2].down\n}\n\n/// The bytes of a step.\n#[total]\npub fn bytes() -> usize\n    ensures { result ≡ 8 }\n{\n    BYTES\n}\n\n#[test]\nfn reads_the_table() {\n    assert!(last() == 7 && bytes() == 8);\n}\n";
+const TABLE_APP: &str = "//! Exits with what a can's table holds.\n\n#[total]\nfn main() -> u8 {\n    table::last()\n}\n";
+
+// A can whose constants run another can's code and take its type's layout builds, proves and passes its tests when its rack.toml
+// says const-eval, and does not build when it does not. A program that depends on it, from the
+// registry, says nothing.
+fn const_eval_takes_another_cans_layout() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("const-eval");
+    let cas = home.path().join("cas");
+    fs::create_dir_all(cas.join("sha256")).unwrap();
+    let moves = Library::new("moves", "1.0.0", &[], MOVES.into(), &[&toolchain.id]);
+    let table = Library { const_eval: true, ..Library::new("table", "1.0.0", &[("moves", "1.0.0")], TABLE.into(), &[&toolchain.id]) };
+    let mut releases = Vec::new();
+    for l in [&moves, &table] {
+        let archive = l.archive().unwrap();
+        let record = l.record(&archive, Time::now());
+        fs::write(cas.join("sha256").join(&record.archive.sha256), archive).unwrap();
+        releases.push(rack_registry::Release { record, yanked: false });
+    }
+    let cancel = Cancel::new();
+    let deps = |name: &str| BTreeMap::from([(name.to_string(), "1.0.0".to_string())]);
+
+    let (dir, mut m) = new_project(&home, &toolchain, "table", "lib", &deps("moves"), TABLE);
+    let project = |m: &Manifest| {
+        fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+        fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m).unwrap()).unwrap();
+        staged(&dir, m, &toolchain_dir, &toolchain, releases[..1].to_vec(), Some(cas.clone()))
+    };
+    let (run, err) = test_staged(&cancel, &s, &project(&m), &home.path().join("out-without"));
+    assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "without const-eval: {err:?}\n{}", diagnostics(&run));
+    // Each constant is named, with its place and what the crate lacks.
+    let line_of = |text: &str| TABLE.lines().position(|l| l.starts_with(text)).unwrap() as u32 + 1;
+    let refused = err.unwrap_err().failures;
+    for constant in ["static TABLE", "const BYTES"] {
+        let named = |f: &Failure| matches!(f, Failure::Compiler { message, place: Some(p), .. } if message.contains("lacks `const_eval = True`") && p.file == "src/lib.rt" && p.line == line_of(constant));
+        assert!(refused.iter().any(named), "{constant}: {refused:?}");
+    }
+    m.const_eval = true;
+    let st = project(&m);
+    let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-test"));
+    if let Err(e) = err {
+        panic!("test: {e}\n{}", diagnostics(&run));
+    }
+    let tests = run.unwrap().outcome.unwrap().tests;
+    assert_eq!(tests.get("//:table_test").map(String::as_str), Some("PASSED"), "tests {tests:?}");
+    assert_eq!(quick(&s, &st, &home.path().join("prepared"), None).0.unwrap(), Trial::Passed);
+
+    let (dir, m) = new_project(&home, &toolchain, "app", "bin", &deps("table"), TABLE_APP);
+    assert!(!m.const_eval);
+    let (run, err) = build_staged(&cancel, &s, &staged(&dir, &m, &toolchain_dir, &toolchain, releases.clone(), Some(cas.clone())), &home.path().join("out-app"));
+    if let Err(e) = err {
+        panic!("a program on the can: {e}\n{}", diagnostics(&run));
+    }
+    let status = std::process::Command::new(&run.unwrap().artifacts[0].1).status().unwrap();
+    assert_eq!(status.code(), Some(7), "the program exited with {status}");
     Ok(())
 }
 

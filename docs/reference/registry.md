@@ -107,6 +107,9 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | `uncommitted` | in a git repository, a can file that is not what the commit has, or no commit |
 | `toolchain`, `dependency` | a toolchain that is not active; a dependency whose minimum version is not an active release checked with the toolchain |
 
+A crate may declare [`const-eval`](cli.md#the-manifest) in its `rack.toml`. Its own `BUILD.bazel` carries the setting, so
+a project that depends on the crate declares nothing.
+
 The can archive is a gzip-compressed tar of `NAME-VERSION/` and everything
 below it, in lexical order of path, folders 0755 and files 0644, uid and gid 0
 with no names, every time 0, and a gzip header with no time or name.

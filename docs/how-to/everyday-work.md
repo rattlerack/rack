@@ -119,6 +119,35 @@ Commit `rack.toml`, `rack.lock` and the generated `MODULE.bazel` and `BUILD.baze
 anything but `version` in `rack.toml` by hand, run `rack lock` too: until then every command that uses the lock fails
 with `STALE_LOCK`.
 
+## Use another crate in a constant
+
+When computing a constant or a static takes another crate's code or the layout of its types, the build fails:
+
+```text
+error: the codegen interfaces don't describe `moves::Move`, so one is out of date, or a constant needs it and the crate's rule lacks `const_eval = True`
+ --> src/lib.rt:5:1
+  |
+5 | static TABLE: [Move; 3] = [step(7, 1); 3];
+  | ^
+```
+
+Say so in `rack.toml`, above `[dependencies]`:
+
+```toml
+const-eval = true
+```
+
+Then run `rack lock`, which writes `const_eval = True` into `BUILD.bazel`. These need the setting:
+
+- a call of another crate's `const fn`. Rattle's own library is another crate too, so
+  `static NEXT: AtomicUsize = AtomicUsize::new(0);` is one;
+- `size_of` a type of another crate;
+- a `thread_local!`;
+- a constant that holds another crate's type and is not just literals, when a proof needs its value. The crate builds
+  without the setting, and the proof is not given the value.
+
+The setting is for the crate that has the constant. A project that depends on it declares nothing.
+
 ## Release a version
 
 1. Raise `version` in `rack.toml`. The lock and the generated files stay as they are.

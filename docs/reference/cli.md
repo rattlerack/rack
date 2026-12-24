@@ -400,6 +400,7 @@ packets = "1.0.0"
 | `version` | the project's own version, `MAJOR.MINOR.PATCH` |
 | `toolchain` | the toolchain's id |
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib. Only publishing needs them. |
+| `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false` |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
 
 rack refuses any other key, a key given twice and a value of the wrong type, naming the field and its line.

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use rack_bazel::{Confine, GIVEN_PATH, Spec, Tree, build_tree, read_links};
 use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, CheckFacts, MODULE_FILE, PartAction, decide_check, decide_part, member_path};
+use rack_project::{BUILD_FILE, CheckFacts, MANIFEST_FILE, MODULE_FILE, PartAction, decide_check, decide_part, member_path};
 use rack_toolchain::Inventory;
 use rack_transport::Cancel;
 
@@ -237,7 +237,7 @@ impl<'a> Quick<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(st: &'a Staged, inventory: &'a Inventory, check_toolchain: &'a dyn Fn() -> Result<()>, prepared: &Path, toolchain_sha256: &str, lock: &[u8], say: &'a dyn Fn(&str)) -> Result<Quick<'a>> {
         // Raised when what a part holds changes.
-        let format = 1;
+        let format = 2;
         let listed: String = inventory.iter().map(|(path, digest)| format!("{digest}  {path}\n")).collect();
         let toolchain_key = rack_project::sha256(format!("{format}\n{toolchain_sha256}\n{listed}").as_bytes());
         let kept = st.state.join("check");
@@ -307,14 +307,18 @@ impl<'a> Quick<'a> {
     }
 
     /// The part every project shares is made from a crate of rack's own, in a sandbox that holds no
-    /// project's files.
+    /// project's files. That crate says const-eval, so that the part has the library's layouts for
+    /// the projects that say it too.
     fn make_shared(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.shared.workshop()?;
         let result = (|| {
             let seed = rack_project::init(&temp, "seed", "lib", &self.st.toolchain)?.path;
-            let workspace = rack_project::Workspace::alone(rack_project::read_manifest(&seed)?, vec![])?;
+            let mut manifest = rack_project::read_manifest(&seed)?;
+            manifest.const_eval = true;
+            let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest)?)]);
+            let workspace = rack_project::Workspace::alone(manifest, vec![])?;
             let (state, targets) = (seed.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
-            let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides: BTreeMap::new(), expect: None, results: None, ..self.st.clone() };
+            let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides, expect: None, results: None, ..self.st.clone() };
             let made = prepare(cancel, s, &st, &st.stage()?, &temp.join("out"))?;
             self.shared.put(&made.modules, &made.links)
         })();

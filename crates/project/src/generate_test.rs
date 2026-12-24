@@ -94,6 +94,20 @@ rattle_test(
     assert_eq!(got.matches("bazel_dep(").count(), 1, "a library with no dependencies depends on rattle only:\n{got}");
 }
 
+// A manifest that declares const-eval gives it to its crate's rule, and nothing else changes.
+#[test]
+fn const_eval_is_in_the_crates_rule() {
+    for kind in ["lib", "bin"] {
+        let mut m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
+        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m).unwrap()));
+        assert!(!off.contains("const_eval"), "{off}");
+        m.const_eval = true;
+        let on = without_seal(&generate_build(&m).unwrap());
+        assert_eq!(on, off.replacen("    ],\n", "    ],\n    const_eval = True,\n", 1));
+        assert_eq!(generate_module(&m, &test_toolchain()).unwrap(), module);
+    }
+}
+
 // Generation depends on the manifest's content only.
 #[test]
 fn generation_is_deterministic() {
@@ -160,7 +174,7 @@ fn manifest_hash_is_of_the_content() {
         assert_eq!(manifest_sha256(&read_manifest(&dir).unwrap()).unwrap(), sha256(want.as_bytes()));
     }
     type Change = fn(&mut Manifest);
-    let changes: [(&str, Change); 8] = [
+    let changes: [(&str, Change); 9] = [
         ("name", |m| m.name = "other".into()),
         ("kind", |m| m.kind = "lib".into()),
         ("toolchain", |m| m.toolchain = "0.2.0".into()),
@@ -169,6 +183,7 @@ fn manifest_hash_is_of_the_content() {
         ("description", |m| m.description = Some("Frames".into())),
         ("homepage", |m| m.homepage = Some("https://example.org/demo".into())),
         ("license", |m| m.license = Some("MIT".into())),
+        ("const-eval", |m| m.const_eval = true),
     ];
     for (what, change) in changes {
         let mut m = demo();

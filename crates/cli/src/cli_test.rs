@@ -534,6 +534,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         name: "hexbite".into(),
         version: "1.0.0".into(),
         deps: Default::default(),
+        const_eval: false,
         source: "#[total]\npub fn id(value: u8) -> u8 { value }\n".into(),
         toolchains: vec!["0.1.0".into()],
         state: Status::Active,

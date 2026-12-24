@@ -56,6 +56,10 @@ names and descriptions, so `rack search hexadecimal` finds this one, whatever it
 A project that is not published may leave the three out. They are part of the
 manifest the lock names, so run `rack lock` after you change one.
 
+If computing the crate's constants takes another crate's code or layout, its `rack.toml` also has `const-eval = true`:
+[Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant). The crate carries the setting,
+and a project that depends on it declares nothing.
+
 Make sure `LICENSE` is the full text of that licence, and add `NOTICE` if the
 licence requires one, or if the can holds something made from another's work, such as tables made from Unicode's
 files. It goes beside `rack.toml`: one at the root of a repository that holds the can in a subfolder is not in

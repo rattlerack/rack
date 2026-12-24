@@ -170,7 +170,7 @@ fn manifest_seeds() -> Vec<Vec<u8>> {
     let head = "schema = 1\nname = \"demo\"\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain = \"0.1.0\"\n";
     [
         format!("{head}\n[dependencies]\ntincan = \"1.0.0\"\n"),
-        format!("{head}description = 'Hex' # mine\nhomepage = \"https://example.test/x\"\nlicense = \"MIT\"\n"),
+        format!("{head}description = 'Hex' # mine\nhomepage = \"https://example.test/x\"\nlicense = \"MIT\"\nconst-eval = true\n"),
         format!("{head}dependencies = {{ hexbite = \"1.0.0\", tincan = \"1.0.0\" }}\n"),
         format!("{head}dependencies.hexbite = \"1.0.0\"\n"),
         head.replace("demo", "rattle"),

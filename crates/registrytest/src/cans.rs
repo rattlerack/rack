@@ -13,6 +13,8 @@ pub struct Library {
     pub name: String,
     pub version: String,
     pub deps: BTreeMap<String, String>,
+    /// Whether its rack.toml says const-eval.
+    pub const_eval: bool,
     /// src/lib.rt.
     pub source: String,
     /// The toolchains its record says it was checked with; the first is the one its rack.toml
@@ -60,6 +62,7 @@ impl Library {
             name: name.into(),
             version: version.into(),
             deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+            const_eval: false,
             source,
             toolchains: toolchains.iter().map(|s| s.to_string()).collect(),
             state: Status::Active,
@@ -81,6 +84,7 @@ impl Library {
         m.homepage = Some(format!("https://example.test/{}", self.name));
         m.license = Some("Apache-2.0".into());
         m.dependencies = self.deps.clone();
+        m.const_eval = self.const_eval;
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
         let build = rack_project::generate_build(&m)?;
         Ok([

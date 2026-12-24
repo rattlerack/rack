@@ -15,9 +15,10 @@ use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
 use crate::Error;
 
 const DEPENDENCIES: &str = "dependencies";
+const CONST_EVAL: &str = "const-eval";
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 9] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", DEPENDENCIES];
+const FIELDS: [&str; 10] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, DEPENDENCIES];
 
 /// A project's rack.toml. The description, homepage and licence are what publishing needs: a
 /// project that is not published may leave them out.
@@ -30,6 +31,9 @@ pub struct Manifest {
     pub description: Option<String>,
     pub homepage: Option<String>,
     pub license: Option<String>,
+    /// Whether computing the crate's constants takes another crate's code or the layout of its
+    /// types, Rattle's own library among them.
+    pub const_eval: bool,
     pub dependencies: BTreeMap<String, String>,
 }
 
@@ -44,6 +48,7 @@ impl Manifest {
             description: None,
             homepage: None,
             license: None,
+            const_eval: false,
             dependencies: BTreeMap::new(),
         }
     }
@@ -83,9 +88,9 @@ impl Manifest {
     }
 
     /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
-    /// manifestSha256 hashes: every field the manifest has but its version, and always its
-    /// dependencies, which are an empty object when it names none. Nothing a lock pins depends on
-    /// the project's own version, so a new one leaves the lock fresh.
+    /// manifestSha256 hashes: every field the manifest has but its version, const-eval only when it
+    /// is on, and always its dependencies, which are an empty object when it names none. Nothing a
+    /// lock pins depends on the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
             m("schema", Value::int(1)),
@@ -98,6 +103,9 @@ impl Manifest {
             if let Some(s) = value {
                 members.push(m(name, Value::str(s)));
             }
+        }
+        if self.const_eval {
+            members.push(m(CONST_EVAL, Value::Bool(true)));
         }
         Value::obj(members)
     }
@@ -128,6 +136,9 @@ impl Manifest {
             if let Some(s) = value {
                 out.push_str(&format!("{name} = {}\n", quoted(s)));
             }
+        }
+        if self.const_eval {
+            out.push_str(&format!("{CONST_EVAL} = true\n"));
         }
         out.push_str("\n[dependencies]\n");
         for (name, version) in &self.dependencies {
@@ -248,6 +259,10 @@ impl<'a> File<'a> {
         let optional = |name: &str| self.item(name).map(|item| string(name, item)).transpose();
         let required = |name: &str| optional(name)?.ok_or_else(|| self.error(name, "is required"));
         self.schema()?;
+        let const_eval = match self.item(CONST_EVAL) {
+            None => false,
+            Some(item) => item.as_bool().ok_or_else(|| self.error(CONST_EVAL, format!("must be a boolean, not {}", item.type_name())))?,
+        };
         let mut dependencies = BTreeMap::new();
         if let Some(item) = self.item(DEPENDENCIES) {
             let table = item.as_table_like().ok_or_else(|| self.error(DEPENDENCIES, format!("must be a table, not {}", item.type_name())))?;
@@ -263,6 +278,7 @@ impl<'a> File<'a> {
             description: optional("description")?,
             homepage: optional("homepage")?,
             license: optional("license")?,
+            const_eval,
             dependencies,
         })
     }
