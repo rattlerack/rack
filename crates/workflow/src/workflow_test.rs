@@ -77,12 +77,13 @@ impl Fixture {
         origin.put(&format!("{ORIGIN}/catalog/snapshots/{}.json", cat.sequence), envelope);
         let h: PathBuf = home.path().join("home");
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h))).unwrap();
-        let (catalog_policy, archive_policy) = origin.policies();
+        let (catalog_policy, archive_policy, toolchain_policy) = origin.policies();
         let manager = Manager {
             dirs,
             root: root(),
             catalog_policy,
             archive_policy,
+            toolchain_policy,
             host: fake_host(&home.path().join("host")),
             now: None,
             lock_wait: Duration::from_secs(2),
@@ -295,6 +296,22 @@ fn test_fetch_says_fetching_only_what_it_downloads() {
         let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
         assert_eq!(said.contains("fetching base@1.0.0"), want, "fetch {} said {said:?}", i + 1);
     }
+    p.close().unwrap();
+}
+
+// A can recorded before the registry moved names the host it had then: its archive is fetched from the registry's own.
+#[test]
+fn test_fetch_takes_a_can_from_the_registrys_own_host() {
+    let f = Fixture::new();
+    let e = f.env();
+    let mut cat = f.manager.catalog(&f.cancel, false).unwrap();
+    let r = cat.parsed.cans.iter_mut().find(|r| r.name == "base" && r.version == "1.0.0").expect("the fixture catalog lists base 1.0.0");
+    let served = r.archive.url.clone();
+    r.archive.url = served.replace(rack_registrytest::REGISTRY_HOST, "before.rattlerack.test");
+    let graph = vec![LockedCan { name: "base".into(), version: "1.0.0".into(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() }];
+    let p = rack_project::Project::open(&f.project("app", "bin"), e.lock_wait).unwrap();
+    crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().release();
+    assert_eq!(f.origin.hits(&served), 1);
     p.close().unwrap();
 }
 

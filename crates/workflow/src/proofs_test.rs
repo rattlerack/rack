@@ -616,6 +616,25 @@ fn published_results_are_fetched_once_and_given_to_a_build() {
     assert_eq!((none.kept().len(), none.report_hits()), (0, 1));
 }
 
+// The report, and the results it names, of a can that was published before the registry moved.
+#[test]
+fn published_results_come_from_the_registrys_own_host() {
+    let home = Home::new("proofs-moved");
+    let mut p = Published::new();
+    let before = |url: &str| url.replace(rack_registrytest::REGISTRY_HOST, "before.rattlerack.test");
+    let results = packed(&home, &record_of).unwrap();
+    p.serve(Some(&results));
+    let named = p.report.results.as_mut().unwrap();
+    named.url = before(&named.url);
+    let report = rack_schema::canonical(&p.report.value()).unwrap();
+    p.can.proof_report_sha256_by_toolchain = [("0.1.0".to_string(), sha256_hex(&report))].into();
+    let served = p.can.proof_report_url_by_toolchain["0.1.0"].clone();
+    p.f.origin.put(&served, report);
+    p.can.proof_report_url_by_toolchain = [("0.1.0".to_string(), before(&served))].into();
+    p.fetch().unwrap();
+    assert_eq!((p.kept().len(), p.f.origin.hits(&served)), (2, 1), "{}", p.f.said());
+}
+
 #[test]
 fn published_results_that_do_not_match_are_refused_by_the_can() {
     let home = Home::new("proofs-forged");

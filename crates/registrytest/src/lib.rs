@@ -20,7 +20,7 @@ mod cans;
 mod releases;
 
 pub use harness::{Outcome, Test, run_tests};
-pub use origin::{Origin, REGISTRY_HOST};
+pub use origin::{Origin, REGISTRY_HOST, TOOLCHAIN_HOST};
 pub use releases::{RELEASES, ReleaseKey, ReleaseLine, stand_in};
 pub use cans::{Library, OWNER, PROOF, fixtures, can_asset_url, publish};
 
@@ -94,9 +94,9 @@ impl Catalog {
     }
 }
 
-/// The release registry's URL of a toolchain archive, named as section 13.3 names it.
+/// The URL of a toolchain archive at the toolchains' host, named as section 13.3 names it.
 pub fn asset_url(id: &str, digest: &str) -> String {
-    format!("{RELEASES}/rattle-toolchain/release/{id}/toolchain-{id}-{}-{digest}.tar.gz", rack_schema::TOOLCHAIN_TARGET)
+    format!("https://{TOOLCHAIN_HOST}/rattle-toolchain/release/{id}/toolchain-{id}-{}-{digest}.tar.gz", rack_schema::TOOLCHAIN_TARGET)
 }
 
 /// The catalog record of a toolchain archive whose toolchain.json is `m`.

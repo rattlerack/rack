@@ -435,3 +435,16 @@ fn envelope_seeds() {
         }
     }
 }
+
+// A can's file is at the registry's own host, whichever host its record names, and at the path the record gives.
+#[test]
+fn a_cans_file_is_at_the_registrys_own_host() {
+    let at = |origin: &str, url: &str| Root { origin: origin.into(), ..root() }.can_url(url);
+    let file = "/hexbite/release/1.0.0/can-hexbite-1.0.0.tar.gz";
+    for recorded in ["https://before.example", "https://registry.example", "https://registry.example.before.example"] {
+        for origin in ["https://registry.example", "https://registry.example/"] {
+            assert_eq!(at(origin, &format!("{recorded}{file}")), format!("https://registry.example{file}"));
+        }
+    }
+    assert_eq!(at("https://registry.example", "https://before.example"), "https://registry.example");
+}

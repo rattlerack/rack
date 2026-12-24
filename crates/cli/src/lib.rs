@@ -96,6 +96,8 @@ const REGISTRY_ORIGIN: Option<&str> = option_env!("RACK_REGISTRY_ORIGIN");
 const REGISTRY_ID: Option<&str> = option_env!("RACK_REGISTRY_ID");
 const REGISTRY_KEY: Option<&str> = option_env!("RACK_REGISTRY_KEY");
 const REGISTRY_REVIEW: Option<&str> = option_env!("RACK_REGISTRY_REVIEW");
+/// The HTTPS origin that serves the toolchains the registry lists, set when this rack is built, as the trust root is.
+const TOOLCHAIN_ORIGIN: Option<&str> = option_env!("RACK_TOOLCHAIN_ORIGIN");
 
 /// This rack's version: the one its commit was given, which version.txt and the workspace's Cargo.toml hold.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -380,17 +382,19 @@ pub fn trust_root() -> Result<Root> {
 /// The manager of this user, with the trust root this build embeds.
 pub fn system_manager(getenv: Getenv, progress: &Progress) -> Result<Manager> {
     let dirs = rack_toolchain::Dirs::from_env(getenv)?;
-    manager(trust_root()?, dirs, progress)
+    manager(trust_root()?, TOOLCHAIN_ORIGIN.unwrap_or(""), dirs, progress)
 }
 
-/// The manager of a user's folders with a trust root. The catalog, and the toolchains and cans it lists, are fetched
-/// from the registry's own host, whichever release registry this rack's own releases come from.
-fn manager(root: Root, dirs: rack_toolchain::Dirs, progress: &Progress) -> Result<Manager> {
-    let origin = rack_schema::gourl::parse(&root.origin).map_err(|e| Error::new(Code::Signature, format!("this rack's registry origin is invalid: {e}")))?;
+/// The manager of a user's folders with a trust root. The catalog and the cans are fetched from the registry's own host and
+/// the toolchains from theirs, whichever release registry this rack's own releases come from.
+fn manager(root: Root, toolchains: &str, dirs: rack_toolchain::Dirs, progress: &Progress) -> Result<Manager> {
+    let host = |what: &str, origin: &str| rack_schema::parse_https_url(origin).map(|u| u.hostname().to_string()).map_err(|e| Error::new(Code::Signature, format!("this rack build's embedded {what} origin is invalid: {e}")));
+    let (origin, toolchains) = (host("registry", &root.origin)?, host("toolchain", toolchains)?);
     Ok(Manager {
         dirs,
-        catalog_policy: rack_transport::catalog_policy(&[origin.hostname()]),
-        archive_policy: rack_transport::archive_policy(&[origin.hostname()]),
+        catalog_policy: rack_transport::catalog_policy(&[&origin]),
+        archive_policy: rack_transport::archive_policy(&[&origin]),
+        toolchain_policy: rack_transport::archive_policy(&[&toolchains]),
         root,
         host: rack_toolchain::Host::system(),
         now: None,

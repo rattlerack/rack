@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use rack_registrytest::{Catalog, Home, Library, ORIGIN, Origin, REGISTRY_HOST};
+use rack_registrytest::{Catalog, Home, Library, ORIGIN, Origin, REGISTRY_HOST, TOOLCHAIN_HOST};
 use rack_schema::{ToolchainManifest, ToolchainRecord, Status, Time};
 use serde_json::Value;
 
@@ -56,7 +56,7 @@ pub fn real_toolchain() -> Result<(PathBuf, Vec<u8>), String> {
 pub const PUBLIC_ADDRESS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 443);
 
 /// Starts the fixture origin where a rack looks for the registry and its releases. This
-/// needs the origin's name ([`REGISTRY_HOST`]) mapped to the loopback, whose port 443 this user may
+/// needs the origin's names ([`REGISTRY_HOST`] and [`TOOLCHAIN_HOST`]) mapped to the loopback, whose port 443 this user may
 /// bind; a supported host must allow both, and elsewhere the reason is why the test is skipped.
 pub fn public_origin() -> Result<Origin, String> {
     let started = name_on_loopback().and_then(|()| Origin::at(PUBLIC_ADDRESS).map_err(|e| format!("cannot listen on {PUBLIC_ADDRESS}: {e}")));
@@ -67,9 +67,11 @@ pub fn public_origin() -> Result<Origin, String> {
 }
 
 fn name_on_loopback() -> Result<(), String> {
-    let found: Vec<SocketAddr> = (REGISTRY_HOST, 443).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
-    if found.is_empty() || found.iter().any(|a| !a.ip().is_loopback()) {
-        return Err(format!("needs {REGISTRY_HOST} mapped to the loopback, in /etc/hosts"));
+    for host in [REGISTRY_HOST, TOOLCHAIN_HOST] {
+        let found: Vec<SocketAddr> = (host, 443).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
+        if found.is_empty() || found.iter().any(|a| !a.ip().is_loopback()) {
+            return Err(format!("needs {host} mapped to the loopback, in /etc/hosts"));
+        }
     }
     Ok(())
 }

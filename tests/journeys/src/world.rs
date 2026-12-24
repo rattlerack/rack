@@ -85,12 +85,13 @@ pub fn host(at: &Path) -> Host {
 /// The toolchain manager of the user whose world is at `at`.
 pub fn manager(at: &Path, registry: &Registry, progress: &Progress) -> Result<Manager> {
     let home = at.join("home");
-    let (catalog_policy, archive_policy) = registry.origin.policies();
+    let (catalog_policy, archive_policy, toolchain_policy) = registry.origin.policies();
     Ok(Manager {
         dirs: Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&home)))?,
         root: root(),
         catalog_policy,
         archive_policy,
+        toolchain_policy,
         host: host(&at.join("host")),
         now: None,
         lock_wait: Duration::from_secs(20),

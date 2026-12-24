@@ -48,9 +48,9 @@ An input is not in the cache, or the cache is full.
 
 ## NETWORK (exit 4)
 
-A download failed after its retries. rack downloads over HTTPS only, directly from the registry's
-origin and from its release registry (`rack doctor` names both): it uses no proxy, and follows redirects only to
-those hosts.
+A download failed after its retries. rack downloads over HTTPS only, directly from two hosts: the catalog and the cans
+from `cans.rattlerack.com`, and rack and its toolchains from `release.rattlerack.com`. It uses no proxy, and follows
+redirects only to those hosts, so a firewall must let both through.
 Check the connection and try again; nothing partial was kept.
 
 ## SIGNATURE, INTEGRITY (exit 4)

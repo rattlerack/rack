@@ -30,9 +30,10 @@ pub struct Manager {
     pub dirs: Dirs,
     /// The registry trust root this rack embeds.
     pub root: Root,
-    /// The policies for fetching the catalog and the toolchain archives.
+    /// The policies for fetching the catalog, the cans' files and the toolchain archives: each names the hosts it may ask.
     pub catalog_policy: Policy,
     pub archive_policy: Policy,
+    pub toolchain_policy: Policy,
     pub host: Host,
     /// The clock; `None` is the system's.
     pub now: Option<Box<dyn Fn() -> Time + Send + Sync>>,
@@ -395,7 +396,7 @@ impl Manager {
 
         let size = record.archive.size_bytes as u64;
         let step = self.progress.begin("download");
-        self.cache().telling(&self.progress, format!("toolchain {id}")).fetch(cancel, &self.archive_policy, &record.archive.url, &record.archive.sha256, size)?;
+        self.cache().telling(&self.progress, format!("toolchain {id}")).fetch(cancel, &self.toolchain_policy, &record.archive.url, &record.archive.sha256, size)?;
         let f = self.cache().open(&record.archive.sha256, size)?;
         step.done("");
         let step = self.progress.begin("unpack");

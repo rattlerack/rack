@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rack_bazel::{BUILD_LIMITS, Limits, Sandbox, Workspace, build, test};
 use rack_e2e::*;
 use rack_failure::Code;
-use rack_registrytest::{Catalog, Outcome, REGISTRY_HOST, root};
+use rack_registrytest::{Catalog, Outcome, REGISTRY_HOST, TOOLCHAIN_HOST, root};
 use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::{Cancel, archive_policy, catalog_policy};
 
@@ -64,6 +64,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             host: Host::system(),
             catalog_policy: catalog_policy(&[REGISTRY_HOST]),
             archive_policy: archive_policy(&[REGISTRY_HOST]),
+            toolchain_policy: archive_policy(&[TOOLCHAIN_HOST]),
             now: None,
             lock_wait: rack_toolchain::DEFAULT_LOCK_WAIT,
             told_old: Default::default(),

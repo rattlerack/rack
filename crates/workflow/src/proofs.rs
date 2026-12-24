@@ -1000,7 +1000,7 @@ pub(crate) fn fetch_published<'c>(e: &Env, toolchain: &ToolchainManifest, toolch
             let cans: Vec<&str> = cans.iter().map(|(key, ..)| key.as_str()).collect();
             e.progress.note(format!("the published proof results of {} {why}, and the proofs are checked here: {err}", cans.join(", ")));
         };
-        match fetch_release(e, &store, toolchain_archive_sha256, can, digest, url) {
+        match fetch_release(e, &store, toolchain_archive_sha256, can, digest, &e.manager.root.can_url(url)) {
             Ok(None) => {}
             Ok(Some(why)) => left_out(&wanted[i..=i], "are not kept", &why),
             // The disk filled on the way.
@@ -1051,7 +1051,7 @@ fn fetch_release(e: &Env, store: &Store, toolchain: &str, can: &CanRecord, diges
     rack_project::ensure_private_dir(&store.fetching())?;
     let scratch = Staging(crate::archive::temp_dir(&store.fetching(), "fetch-")?);
     let cas = rack_transport::Cas::new(&scratch.0).telling(&e.progress, format!("the proof results of {}", rack_registry::key(&can.name, &can.version)));
-    let file = cas.fetch(e.cancel, policy, &results.url, &results.sha256, results.size_bytes as u64)?;
+    let file = cas.fetch(e.cancel, policy, &e.manager.root.can_url(&results.url), &results.sha256, results.size_bytes as u64)?;
     store.take_published(toolchain, digest, &file, &results.sha256, &|| room(e))
 }
 

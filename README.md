@@ -93,10 +93,11 @@ The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its
 UUID), `RACK_REGISTRY_KEY` (its Ed25519 public key, standard base64 of the
 raw 32 bytes) and `RACK_REGISTRY_REVIEW` (whether it asks for a second person's review of
-each can, `required` or `optional`) at build time; a build without them refuses to reach a registry. A release also
+each can, `required` or `optional`) at build time; a build without them refuses to reach a registry. With it goes
+`RACK_TOOLCHAIN_ORIGIN`, the HTTPS origin that serves the toolchains the registry lists. A release also
 carries its release line, from the variables `crates/release/src/line.rs` describes; a build
 without `RATTLERACK_RELEASE_CHANNEL` is one from source, which has none: it never looks for a
-newer rack. Toolchains and cans come from the host of the registry whose trust root it embeds. A release's
+newer rack. The catalog and the cans come from the registry's own host, and toolchains from theirs. A release's
 is static, linked with musl.
 
 `qrust test` runs everywhere. The tests that need more are skipped where it is missing, and say

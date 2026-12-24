@@ -108,6 +108,7 @@ fn check_report(r: &ProofReport, rec: &CanRecord, toolchain: &ToolchainRecord, t
 
 /// Fetches release assets from their public URLs.
 pub struct Uploads<'a> {
+    /// The hosts that the assets are fetched from: the cans' for a can, the toolchains' for a toolchain.
     pub policy: Policy,
     /// A folder for verifying large assets, such as a toolchain archive; what is made in it is
     /// removed afterwards.
@@ -176,10 +177,11 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
             return Err(policy_error(RULE_REPORT, "", format!("the proof results' URL is {}, not {want}", a.url)));
         }
     }
-    u.fetch(&rec.archive.url, &b.archive)?;
-    u.fetch(&report_url, &b.report)?;
+    let root = s.root();
+    u.fetch(&root.can_url(&rec.archive.url), &b.archive)?;
+    u.fetch(&root.can_url(&report_url), &b.report)?;
     if let (Some(a), Some(data)) = (&b.parsed.results, &b.results) {
-        u.fetch(&a.url, data)?;
+        u.fetch(&root.can_url(&a.url), data)?;
     }
     let digest = rec.proof_report_sha256_by_toolchain.get(&toolchain.id).cloned().unwrap_or_default();
     s.append(c.change(reviewed, &digest, &report_url), now)

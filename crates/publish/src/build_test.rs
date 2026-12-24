@@ -18,9 +18,13 @@ use crate::*;
 #[test]
 fn test_build_runs_the_check_on_the_ledgers_graph() {
     let mut f = Fixture::new();
+    // hexbite was published when the registry had another host, which its record names for good.
+    f.reg.state.config.release_registry = "https://before.rattlerack.test/releases".into();
     let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
     let hex = f.publish(&rel);
     f.reopen();
+    let hex_url = f.state.root().can_url(&hex.archive.url);
+    assert!(hex.archive.url.starts_with("https://before.") && hex_url.starts_with(rack_registrytest::RELEASES), "{} is fetched from {hex_url}", hex.archive.url);
     let rel = f.submit_tree("tincan", "1.0.0", &[("hexbite", "1.0.0")], "bob");
     let c = f.review(&rel, "").unwrap();
     let cas = Cas::new(f.temp("cas"));
@@ -64,7 +68,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     let policy = f.server.policies().1;
 
     // An archive served with other bytes is refused before the build.
-    f.server.put(&hex.archive.url, b"not the archive".to_vec());
+    f.server.put(&hex_url, b"not the archive".to_vec());
     let out = f.temp("build");
     let now = f.tick();
     let err = build(&f.state, &c, &check, &cas, &f.cancel, &policy, &out, now).unwrap_err();
@@ -72,7 +76,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     assert!(seen.borrow().is_none(), "the check ran with an unverified dependency");
 
     let hex_archive = pack("hexbite", "1.0.0", &lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[])).unwrap();
-    f.server.put(&hex.archive.url, hex_archive);
+    f.server.put(&hex_url, hex_archive);
     let out = f.temp("build");
     let now = f.tick();
     let rec = build(&f.state, &c, &check, &cas, &f.cancel, &policy, &out, now).unwrap();

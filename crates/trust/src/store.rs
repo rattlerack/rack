@@ -54,6 +54,15 @@ impl Root {
         sha256_hex(&self.public_key)
     }
 
+    /// Where a can's file is fetched: at the registry's own host, by the path of the URL that its signed record or its
+    /// proof report gives. A record's URL never changes ([`can_fact_of`]), so one made before the registry moved names
+    /// the host it had then. The file's digest says that it is the right one.
+    pub fn can_url(&self, recorded: &str) -> String {
+        let after_scheme = |url: &'_ str| url.find("://").map_or(0, |at| at + 3);
+        let host_end = |url: &'_ str| url[after_scheme(url)..].find('/').map_or(url.len(), |at| after_scheme(url) + at);
+        format!("{}{}", &self.origin[..host_end(&self.origin)], &recorded[host_end(recorded)..])
+    }
+
     /// Checks that the root is well formed.
     pub fn validate(&self) -> std::result::Result<(), String> {
         schema::parse_https_url(&self.origin).map_err(|e| format!("trust root origin: {e}"))?;

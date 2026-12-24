@@ -54,13 +54,14 @@ impl Fixture {
         let home = Home::new(name);
         let h: PathBuf = home.path().into();
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(h.join("home")))).unwrap();
-        let (catalog_policy, archive_policy) = origin.policies();
+        let (catalog_policy, archive_policy, toolchain_policy) = origin.policies();
         let host_root = home.path().join("host");
         let m = Manager {
             dirs,
             root: root(),
             catalog_policy,
             archive_policy,
+            toolchain_policy,
             host: fake_host(&host_root, "avx avx2"),
             now: None,
             lock_wait: Duration::from_secs(5),

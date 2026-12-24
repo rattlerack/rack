@@ -13,6 +13,9 @@ use crate::https::{Certificates, Request, Responder, Server};
 /// The registry's host.
 pub const REGISTRY_HOST: &str = "registry.rattlerack.test";
 
+/// The host of the toolchains it lists, which the same server answers for.
+pub const TOOLCHAIN_HOST: &str = "toolchains.rattlerack.test";
+
 #[derive(Default)]
 struct Files {
     bodies: BTreeMap<String, Vec<u8>>,
@@ -40,10 +43,10 @@ impl Origin {
         Origin::at("127.0.0.1:0".parse().expect("an address")).expect("a loopback port")
     }
 
-    /// Starts the origin at `addr`: at the loopback's port 443, with [`REGISTRY_HOST`] mapped to the
+    /// Starts the origin at `addr`: at the loopback's port 443, with [`REGISTRY_HOST`] and [`TOOLCHAIN_HOST`] mapped to the
     /// loopback, a rack that trusts its authority reaches it as it reaches a public registry.
     pub fn at(addr: SocketAddr) -> std::io::Result<Origin> {
-        let certs = Arc::new(Certificates::new(&[REGISTRY_HOST]));
+        let certs = Arc::new(Certificates::new(&[REGISTRY_HOST, TOOLCHAIN_HOST]));
         let files = Arc::new(Mutex::new(Files::default()));
         let shared = files.clone();
         let server = Server::start_at(addr, certs, Arc::new(move |req: &Request, w: &mut Responder| serve(&shared, req, w)))?;
@@ -73,16 +76,17 @@ impl Origin {
         self.files.lock().unwrap().hits.get(&key(raw)).copied().unwrap_or(0)
     }
 
-    /// The catalog and archive policies of a client of the origin, with short retry delays.
-    pub fn policies(&self) -> (Policy, Policy) {
+    /// The policies of a client of the origin for its catalog, its cans and its toolchains, with short retry delays.
+    pub fn policies(&self) -> (Policy, Policy, Policy) {
         let mut catalog = catalog_policy(&[REGISTRY_HOST]);
         let mut archive = archive_policy(&[REGISTRY_HOST]);
-        for p in [&mut catalog, &mut archive] {
+        let mut toolchain = archive_policy(&[TOOLCHAIN_HOST]);
+        for p in [&mut catalog, &mut archive, &mut toolchain] {
             p.transport = Some(self.server.transport());
             p.delays = vec![Duration::from_millis(10), Duration::from_millis(20)];
             p.deadline = Duration::from_secs(60);
         }
-        (catalog, archive)
+        (catalog, archive, toolchain)
     }
 }
 

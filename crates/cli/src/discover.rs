@@ -50,7 +50,12 @@ pub(crate) fn info(s: &Session) -> Result<Answer> {
     }
     let cat = catalog(s)?;
     let name = s.choose("name", "a can", false, "the catalog lists no can", || Ok(cans(&cat.parsed)))?;
-    let res = rack_registry::info(&cat.parsed, &name, s.line.one("version").filter(|v| !v.is_empty()))?;
+    let mut res = rack_registry::info(&cat.parsed, &name, s.line.one("version").filter(|v| !v.is_empty()))?;
+    // Where rack fetches them, which a record made before the registry moved does not say.
+    let root = &s.manager()?.root;
+    for url in res.proof_reports.iter_mut().map(|p| &mut p.url).chain([&mut res.archive.url]) {
+        *url = root.can_url(url);
+    }
     Ok(Answer::shows(info_json(&res), info_text(&res, s.styles.out, s.verbose())))
 }
 

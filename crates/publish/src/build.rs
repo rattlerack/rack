@@ -90,7 +90,7 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
     let mut sizes = BTreeMap::new();
     for r in &releases {
         let a = &r.record.archive;
-        cas.fetch(cancel, policy, &a.url, &a.sha256, a.size_bytes as u64)?;
+        cas.fetch(cancel, policy, &s.root().can_url(&a.url), &a.sha256, a.size_bytes as u64)?;
         sizes.insert(a.sha256.clone(), a.size_bytes as u64);
     }
     let held = cas.hold(&sizes)?;

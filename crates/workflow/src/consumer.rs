@@ -472,7 +472,7 @@ pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[Lock
             }
             Err(err) if err.code != Code::CacheMiss && err.code != Code::Integrity => return Err(err),
             Err(_) => {
-                e.manager.cache().telling(&e.progress, format!("fetching {key}")).fetch(e.cancel, &e.manager.archive_policy, &r.archive.url, &r.archive.sha256, size)?;
+                e.manager.cache().telling(&e.progress, format!("fetching {key}")).fetch(e.cancel, &e.manager.archive_policy, &e.manager.root.can_url(&r.archive.url), &r.archive.sha256, size)?;
             }
         }
         let f = cas.open(&r.archive.sha256, size)?;

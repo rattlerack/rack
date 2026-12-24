@@ -190,7 +190,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
     let get = |id: &str| toolchains.get(id);
     let (name, version, source) = (opt("name"), opt("version"), PathBuf::from(opt("source")));
     let listed = |index| Listed { index, name: &name, version: &version, clone: &source };
-    let uploads = rack_publish::Uploads { policy: m.archive_policy.clone(), scratch: std::env::temp_dir(), cancel: ctx.cancel };
+    let uploads = |policy: &rack_transport::Policy| rack_publish::Uploads { policy: policy.clone(), scratch: std::env::temp_dir(), cancel: ctx.cancel };
     match sub {
         "validate" => {
             let index = index_at(&opt("index"))?;
@@ -234,12 +234,12 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let data = std::fs::read(opt("review")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("review"))))?;
             let reviewed = Review::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid review", opt("review"))))?;
             let index = index_at(&opt("index"))?;
-            Ok(Done::Event(Box::new(rack_publish::publish(s, &index, &source, Path::new(&opt("build")), &reviewed, &get, &uploads, now)?)))
+            Ok(Done::Event(Box::new(rack_publish::publish(s, &index, &source, Path::new(&opt("build")), &reviewed, &get, &uploads(&m.archive_policy), now)?)))
         }
         _ => {
             let data = std::fs::read(opt("record")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("record"))))?;
             let record = ToolchainRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid toolchain record", opt("record"))))?;
-            Ok(Done::Event(Box::new(rack_publish::add_toolchain(s, record, &uploads, now)?)))
+            Ok(Done::Event(Box::new(rack_publish::add_toolchain(s, record, &uploads(&m.toolchain_policy), now)?)))
         }
     }
 }

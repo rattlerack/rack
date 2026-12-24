@@ -98,11 +98,11 @@ impl Fixture {
         (out, rec, report)
     }
 
-    /// Serves a build's archive and report at their release URLs, as the maintainer's upload to
-    /// the release registry would.
+    /// Serves a build's archive and report where the registry's clients fetch them, as the maintainer's upload would.
     pub fn upload(&self, rec: &CanRecord, archive: &[u8], report: &[u8]) {
-        self.server.put(&rec.archive.url, archive.to_vec());
-        self.server.put(&rec.proof_report_url_by_toolchain[&rec.supported_toolchains[0]], report.to_vec());
+        let root = self.state.root();
+        self.server.put(&root.can_url(&rec.archive.url), archive.to_vec());
+        self.server.put(&root.can_url(&rec.proof_report_url_by_toolchain[&rec.supported_toolchains[0]]), report.to_vec());
     }
 
     pub fn archive_of(&self, out: &Path, rec: &CanRecord) -> Vec<u8> {
@@ -803,7 +803,7 @@ fn test_a_published_can_keeps_its_name() {
         let now = f.tick();
         let record = rack_registrytest::record(&toolchain.manifest, &archive, Status::Active, now);
         f.server.put(&record.archive.url, archive);
-        let uploads = Uploads { policy: f.server.policies().1, scratch: f.reg.home.path().to_path_buf(), cancel: &f.cancel };
+        let uploads = Uploads { policy: f.server.policies().2, scratch: f.reg.home.path().to_path_buf(), cancel: &f.cancel };
         add_toolchain(&mut f.reg.state, record, &uploads, now)
     };
     let err = add("0.2.0", "hexbite").unwrap_err();
