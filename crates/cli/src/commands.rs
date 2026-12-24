@@ -614,6 +614,11 @@ impl Command {
 }
 
 impl Flag {
+    /// Whether its value is the path of a file or a folder of this machine.
+    pub fn is_path(&self) -> bool {
+        matches!(self.value, Some("DIR" | "FILE" | "INDEX" | "CLONE"))
+    }
+
     /// `--kind bin|lib`
     fn shown(&self) -> String {
         let dashes = if self.name.len() == 1 { "-" } else { "--" };

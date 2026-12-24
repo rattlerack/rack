@@ -119,7 +119,7 @@ impl State {
     pub fn open(repo: &Path) -> Result<State> {
         let path = repo.join(STATE_DIR).join(CONFIG_FILE);
         let data = fs::read(&path).map_err(|e| {
-            Error::wrap(Code::InvalidArgument, e, format!("{} has no catalog state: {STATE_DIR}/{CONFIG_FILE} is missing or unreadable", repo.display()))
+            Error::wrap(Code::InvalidArgument, e, format!("--repo {} has no catalog state: {STATE_DIR}/{CONFIG_FILE} is missing or unreadable", repo.display()))
         })?;
         let config = RegistryConfig::parse(&data).map_err(|e| Error::wrap(Code::Integrity, e, format!("{STATE_DIR}/{CONFIG_FILE} is invalid")))?;
         let ledger = Ledger { review_optional: config.review == ReviewPolicy::Optional, ..Ledger::default() };
@@ -305,7 +305,7 @@ pub fn check_review_policy(c: &RegistryConfig, root: impl FnOnce() -> Result<Roo
 /// or snapshots.
 pub fn init_state(repo: &Path, c: &RegistryConfig) -> Result<()> {
     let dir = repo.join(STATE_DIR);
-    fs::create_dir_all(&dir).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", dir.display())))?;
+    fs::create_dir_all(&dir).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {STATE_DIR} in --repo {}", repo.display())))?;
     let data = rack_schema::canonical(&c.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the registry's configuration"))?;
     RegistryConfig::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the registry's configuration is invalid"))?;
     create_file(&dir.join(CONFIG_FILE), &data, 0o644)

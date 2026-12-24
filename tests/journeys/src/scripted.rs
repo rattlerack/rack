@@ -225,6 +225,8 @@ const TRIAL: &str = "#!/bin/bash\n./../rattle+/rattle theorem '--trial' '--crate
 
 impl Confine for Scripted {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
+        // The real sandbox refuses the same folders.
+        spec.folders()?;
         if spec.announce {
             return self.program(cancel, spec);
         }

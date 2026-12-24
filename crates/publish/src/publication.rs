@@ -44,7 +44,7 @@ pub struct Built {
 /// Reads a checked build's output folder.
 pub fn read_built(dir: &Path) -> Result<Built> {
     let data = fs::read(dir.join(RELEASE_FILE))
-        .map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} holds no {RELEASE_FILE}: give the output folder of rack registry build", dir.display())))?;
+        .map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--build {} holds no {RELEASE_FILE}: give the output folder of rack registry build", dir.display())))?;
     let r = CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Policy, e, format!("{RELEASE_FILE} is invalid")).with("rule", RULE_REVIEW))?;
     if r.supported_toolchains.len() != 1 {
         return Err(policy_error(RULE_TOOLCHAIN, RELEASE_FILE, format!("a checked build is checked against one toolchain, but {RELEASE_FILE} names {}", r.supported_toolchains.len())));

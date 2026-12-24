@@ -227,6 +227,21 @@ pub struct Spec {
     pub announce: bool,
 }
 
+impl Spec {
+    /// The host folders it binds, each with the path it has inside. Each must be an absolute folder: whoever
+    /// takes a path from a person reads it against the current folder first.
+    pub fn folders(&self) -> Result<Vec<(&Path, String)>> {
+        let own = [(&self.toolchain, TOOLCHAIN_PATH), (&self.input, INPUT_PATH), (&self.cas, CAS_PATH)];
+        let own = own.into_iter().filter_map(|(host, inside)| Some((host.as_deref()?, inside.to_string())));
+        let given = self.given.iter().map(|(name, host)| (host.as_path(), format!("{GIVEN_PATH}/{name}")));
+        let folders: Vec<_> = own.chain(given).collect();
+        match folders.iter().find(|(host, _)| !host.is_absolute() || !fs::metadata(host).is_ok_and(|m| m.is_dir())) {
+            Some((host, _)) => Err(Error::new(Code::Internal, format!("sandbox input {} is not an absolute folder", host.display()))),
+            None => Ok(folders),
+        }
+    }
+}
+
 /// A folder under /scratch, exported whole. The export holds a file's bytes, whether the folder
 /// has the file or a link to it elsewhere in the scratch; a link into /toolchain or the workspace is
 /// what [`read_links`] gives, since the host has those files itself. Any other link is refused.
@@ -418,12 +433,7 @@ impl Sandbox {
         ] {
             push(&s.iter().map(|x| OsStr::new(*x)).collect::<Vec<_>>());
         }
-        let given = spec.given.iter().map(|(name, host)| (Some(host), format!("{GIVEN_PATH}/{name}")));
-        for (host, inside) in [(&spec.toolchain, TOOLCHAIN_PATH), (&spec.input, INPUT_PATH), (&spec.cas, CAS_PATH)].map(|(h, i)| (h.as_ref(), i.to_string())).into_iter().chain(given) {
-            let Some(host) = host else { continue };
-            if !host.is_absolute() || !fs::metadata(host).is_ok_and(|m| m.is_dir()) {
-                return Err(Error::new(Code::Internal, format!("sandbox input {} is not an absolute folder", host.display())));
-            }
+        for (host, inside) in spec.folders()? {
             push(&["--ro-bind".as_ref(), host.as_os_str(), OsStr::new(&inside)]);
         }
         // Only the scratch tmpfs is writable: bubblewrap's own root is made read-only.

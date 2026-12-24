@@ -40,12 +40,43 @@ impl ToolchainSource<'_> {
     }
 }
 
+/// The flags a line gives: each path among them read against the current folder, and the rest as given.
+#[derive(Default)]
+struct Opts {
+    texts: BTreeMap<&'static str, String>,
+    paths: BTreeMap<&'static str, PathBuf>,
+}
+
+impl Opts {
+    fn text(&self, flag: &str) -> String {
+        self.texts.get(flag).cloned().unwrap_or_default()
+    }
+
+    /// A path the command needs.
+    fn path(&self, flag: &str) -> &Path {
+        self.paths.get(flag).expect("a needed path is given")
+    }
+
+    /// The bytes of the file that a flag names.
+    fn read(&self, flag: &str) -> Result<Vec<u8>> {
+        std::fs::read(self.path(flag)).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", self.shown(flag))))
+    }
+
+    /// The flag with its path, for a message.
+    fn shown(&self, flag: &str) -> String {
+        format!("--{flag} {}", self.path(flag).display())
+    }
+}
+
 pub(crate) fn registry_command(s: &Session, sub: &str) -> Result<Answer> {
-    let mut opts = BTreeMap::new();
+    let mut opts = Opts::default();
     for f in s.line.command.flags {
         match s.line.one(f.name) {
+            Some(v) if f.is_path() => {
+                opts.paths.insert(f.name, s.path(f.name, v)?);
+            }
             Some(v) => {
-                opts.insert(f.name.to_string(), v.to_string());
+                opts.texts.insert(f.name, v.to_string());
             }
             // Nothing is asked: these commands sign, publish and revoke.
             None if f.needed => return Err(s.missing(f.name, vec![])),
@@ -53,10 +84,6 @@ pub(crate) fn registry_command(s: &Session, sub: &str) -> Result<Answer> {
         }
     }
     run_registry(s, sub, &opts)
-}
-
-fn index_at(dir: &str) -> Result<Index> {
-    Index::read(Path::new(dir))
 }
 
 /// What following the index would do, one object for each step.
@@ -115,9 +142,9 @@ fn shown(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -> Result<Answer> {
+fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
     let now = Time::now();
-    let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
+    let opt = |k: &str| opts.text(k);
     match sub {
         "init" => {
             let key: [u8; 32] = rack_schema::base64::decode_canonical(&opt("public-key"))
@@ -126,23 +153,23 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
             let review = ReviewPolicy::of(&opt("review"))
                 .ok_or_else(|| Error::new(Code::InvalidArgument, format!("--review must be required or optional, not {}", rack_publish::go_quote(&opt("review")))))?;
             let c = rack_schema::RegistryConfig { registry_id: opt("registry-id"), origin: opt("origin"), public_key: key, release_registry: opt("release-registry"), review };
-            let repo = PathBuf::from(opt("repo"));
+            let repo = opts.path("repo");
             rack_publish::check_review_policy(&c, || Ok(session.manager()?.root.clone()))?;
-            rack_publish::init_state(&repo, &c)?;
+            rack_publish::init_state(repo, &c)?;
             let path = shown(&repo.join(rack_publish::STATE_DIR).join(rack_publish::CONFIG_FILE));
             return Ok(Answer::did(J::sorted(vec![("path".into(), J::str(&path))]), "started the registry's catalog state").made(vec![path]).more("review and commit it"));
         }
         "sign" => return sign(session, opts, now),
         _ => {}
     }
-    let mut s = State::open(Path::new(&opt("repo")))?;
+    let mut s = State::open(opts.path("repo"))?;
     rack_publish::check_review_policy(&s.config, || Ok(session.manager()?.root.clone()))?;
     let reason = opt("reason");
     let event = match sub {
         "yank-toolchain" | "unyank-toolchain" | "revoke-toolchain" => rack_publish::set_toolchain(&mut s, &opt("id"), status_for(sub), &reason, now)?,
-        "plan" => return plan(&s, &index_at(&opt("index"))?),
+        "plan" => return plan(&s, &Index::read(opts.path("index"))?),
         "update" => {
-            let events = rack_publish::follow(&mut s, &index_at(&opt("index"))?, now)?;
+            let events = rack_publish::follow(&mut s, &Index::read(opts.path("index"))?, now)?;
             let paths: Vec<String> = events.iter().map(|e| format!("{}/{}/{:06}.json", rack_publish::STATE_DIR, rack_publish::LEDGER_DIR, e.index)).collect();
             let each = events.iter().zip(&paths).map(|(e, path)| J::obj([("event", J::Int(e.index)), ("change", J::str(e.change.kind())), ("path", J::str(path))])).collect();
             let res = J::sorted(vec![("events".into(), J::Arr(each))]);
@@ -155,8 +182,8 @@ fn run_registry(session: &Session, sub: &str, opts: &BTreeMap<String, String>) -
             let seq = opt("sequence").parse::<i64>().ok().filter(|n| *n >= 1).ok_or_else(|| {
                 Error::new(Code::InvalidArgument, format!("--sequence must be a positive integer, not {}", rack_publish::go_quote(&opt("sequence"))))
             })?;
-            let out = PathBuf::from(opt("out"));
-            let payload = rack_publish::make_snapshot(&s, seq, now, &out)?;
+            let out = opts.path("out");
+            let payload = rack_publish::make_snapshot(&s, seq, now, out)?;
             let sha = rack_project::sha256(&payload);
             let res = J::sorted(vec![
                 ("sequence".into(), J::Int(seq)),
@@ -185,15 +212,17 @@ enum Done {
     Answer(Box<Answer>),
 }
 
-fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: &ToolchainSource, opts: &BTreeMap<String, String>, now: Time) -> Result<Done> {
-    let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
+fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: &ToolchainSource, opts: &Opts, now: Time) -> Result<Done> {
+    let opt = |k: &str| opts.text(k);
     let get = |id: &str| toolchains.get(id);
-    let (name, version, source) = (opt("name"), opt("version"), PathBuf::from(opt("source")));
-    let listed = |index| Listed { index, name: &name, version: &version, clone: &source };
-    let uploads = |policy: &rack_transport::Policy| rack_publish::Uploads { policy: policy.clone(), scratch: std::env::temp_dir(), cancel: ctx.cancel };
+    let (name, version) = (opt("name"), opt("version"));
+    let listed = |index| Listed { index, name: &name, version: &version, clone: opts.path("source") };
+    // An empty TMPDIR is as one that is not set.
+    let scratch = (ctx.getenv)("TMPDIR").filter(|t| !t.is_empty()).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    let uploads = |policy: &rack_transport::Policy| rack_publish::Uploads { policy: policy.clone(), scratch: scratch.clone(), cancel: ctx.cancel };
     match sub {
         "validate" => {
-            let index = index_at(&opt("index"))?;
+            let index = Index::read(opts.path("index"))?;
             let c = rack_publish::review(s, listed(&index), "", &get, now)?;
             let res = J::sorted(vec![
                 ("name".into(), J::str(&c.record.name)),
@@ -207,15 +236,15 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             Ok(Done::Answer(Box::new(Answer::did(res, did).more(format!("archive sha256 {}", c.record.archive.sha256)).more("build it with `rack registry build`"))))
         }
         "build" => {
-            let index = index_at(&opt("index"))?;
+            let index = Index::read(opts.path("index"))?;
             let c = rack_publish::review(s, listed(&index), &opt("toolchain"), &get, now)?;
             toolchains.get(&c.toolchain.id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
             let env = workflow_env(ctx, m);
             let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, req);
-            let out = PathBuf::from(opt("out"));
-            let rec = rack_publish::build(s, &c, &check, &m.cache(), ctx.cancel, &m.archive_policy, &out, now)?;
+            let out = opts.path("out");
+            let rec = rack_publish::build(s, &c, &check, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
             let report = rec.proof_report_sha256_by_toolchain.get(&c.toolchain.id).cloned().unwrap_or_default();
             let res = J::sorted(vec![
                 ("name".into(), J::str(&rec.name)),
@@ -224,21 +253,21 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
                 ("change".into(), J::str(c.kind())),
                 ("archiveSha256".into(), J::str(&rec.archive.sha256)),
                 ("proofReportSha256".into(), J::str(&report)),
-                ("out".into(), J::str(opt("out"))),
+                ("out".into(), J::str(shown(out))),
             ]);
             let did = format!("checked {}@{} with toolchain {}, every proof and test passing", rec.name, rec.version, c.toolchain.id);
-            let next = format!("publish its archive, its proof report and, where there are any, its proof results as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, opt("out"));
-            Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![opt("out")]).more(next))))
+            let next = format!("publish its archive, its proof report and, where there are any, its proof results as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, out.display());
+            Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![shown(out)]).more(next))))
         }
         "publish" => {
-            let data = std::fs::read(opt("review")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("review"))))?;
-            let reviewed = Review::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid review", opt("review"))))?;
-            let index = index_at(&opt("index"))?;
-            Ok(Done::Event(Box::new(rack_publish::publish(s, &index, &source, Path::new(&opt("build")), &reviewed, &get, &uploads(&m.archive_policy), now)?)))
+            let data = opts.read("review")?;
+            let reviewed = Review::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid review", opts.shown("review"))))?;
+            let index = Index::read(opts.path("index"))?;
+            Ok(Done::Event(Box::new(rack_publish::publish(s, &index, opts.path("source"), opts.path("build"), &reviewed, &get, &uploads(&m.archive_policy), now)?)))
         }
         _ => {
-            let data = std::fs::read(opt("record")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read {}", opt("record"))))?;
-            let record = ToolchainRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid toolchain record", opt("record"))))?;
+            let data = opts.read("record")?;
+            let record = ToolchainRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid toolchain record", opts.shown("record"))))?;
             Ok(Done::Event(Box::new(rack_publish::add_toolchain(s, record, &uploads(&m.toolchain_policy), now)?)))
         }
     }
@@ -255,17 +284,14 @@ fn signing_policy(session: &Session, payload: &[u8], key: &[u8; 32]) -> Result<R
     Ok(if root.registry_id == payload.registry_id && &root.public_key == key { root.review } else { ReviewPolicy::Required })
 }
 
-fn sign(session: &Session, opts: &BTreeMap<String, String>, now: Time) -> Result<Answer> {
-    let opt = |k: &str| opts.get(k).cloned().unwrap_or_default();
-    let payload = std::fs::read(opt("payload")).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read the payload {}", opt("payload"))))?;
-    let key = rack_publish::read_signing_key(Path::new(&opt("key")))?;
-    let previous = match opts.get("previous") {
-        Some(p) => Some(std::fs::read(p).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read the previous snapshot {p}")))?),
-        None => None,
-    };
+fn sign(session: &Session, opts: &Opts, now: Time) -> Result<Answer> {
+    let payload = opts.read("payload")?;
+    let key = rack_publish::read_signing_key(opts.path("key"))?;
+    let previous = opts.paths.contains_key("previous").then(|| opts.read("previous")).transpose()?;
     let review = signing_policy(session, &payload, &key.verifying_key().to_bytes())?;
     let envelope = rack_publish::sign(&payload, &key, previous.as_deref(), review, now)?;
-    rack_publish::write_new(Path::new(&opt("out")), &envelope)?;
-    let res = J::sorted(vec![("path".into(), J::str(opt("out"))), ("sha256".into(), J::str(rack_project::sha256(&envelope)))]);
-    Ok(Answer::did(res, format!("signed {}", opt("payload"))).made(vec![opt("out")]))
+    let out = opts.path("out");
+    rack_publish::write_new(out, &envelope).map_err(rack_publish::unwritable(out))?;
+    let res = J::sorted(vec![("path".into(), J::str(shown(out))), ("sha256".into(), J::str(rack_project::sha256(&envelope)))]);
+    Ok(Answer::did(res, format!("signed {}", opts.path("payload").display())).made(vec![shown(out)]))
 }

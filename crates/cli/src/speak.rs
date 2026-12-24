@@ -2,6 +2,7 @@
 //! it asks (specification section 8.1). `rack_terminal` decides the form, as the model does.
 
 use std::cell::OnceCell;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -450,6 +451,15 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// The path given for `field`, read against the current folder.
+    pub fn path(&self, field: &str, given: &str) -> Result<PathBuf> {
+        if given.is_empty() {
+            return Err(Error::new(Code::InvalidArgument, format!("{} is empty: give a path", self.label(field))));
+        }
+        let given = Path::new(given);
+        Ok(if given.is_absolute() { given.into() } else { self.ctx.cwd()?.join(given) })
+    }
+
     /// Remembers an answer, for the line that would have asked nothing.
     pub fn answered(&self, field: &'static str, value: &str) {
         self.answers.lock().expect("the answers' lock is never poisoned").push((field, value.to_string()));
@@ -475,13 +485,17 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// The failure of a line that leaves `field` out where nobody can be asked.
-    pub fn missing(&self, field: &str, choices: Vec<(String, String)>) -> Error {
-        let c = self.line.command;
-        let flag = match c.params.iter().find(|p| p.field == field) {
+    /// What the usage calls a field: `--out`, or an argument's name such as `FILE`.
+    fn label(&self, field: &str) -> String {
+        match self.line.command.params.iter().find(|p| p.field == field) {
             Some(p) => p.shown.to_string(),
             None => format!("--{field}"),
-        };
+        }
+    }
+
+    /// The failure of a line that leaves `field` out where nobody can be asked.
+    pub fn missing(&self, field: &str, choices: Vec<(String, String)>) -> Error {
+        let (c, flag) = (self.line.command, self.label(field));
         Error::new(Code::InvalidArgument, format!("{} needs {flag}", c.name)).hint(format!("usage: {}", c.usage())).missing(Missing { flag, choices })
     }
 }

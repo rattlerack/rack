@@ -8,7 +8,7 @@ use rack_schema::{EntryVersion, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
 use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, check_can, in_can, miscased, policy_error};
-use crate::snapshot::prepare_out;
+use crate::snapshot::{prepare_out, unwritable};
 use crate::state::create_file;
 use crate::tree::{Compared, Git, Tree, read_dir};
 
@@ -152,7 +152,7 @@ pub fn prepare(t: &Tree, toolchain: &ToolchainManifest, source: Option<&Source>,
     let sha256 = rack_project::sha256(&archive);
     prepare_out(out)?;
     let archive_path = out.join(archive_name(&m.name, &m.version, &sha256));
-    create_file(&archive_path, &archive, 0o644)?;
+    create_file(&archive_path, &archive, 0o644).map_err(unwritable(out))?;
     let version = match source {
         None => None,
         Some(s) => {

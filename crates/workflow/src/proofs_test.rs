@@ -375,6 +375,9 @@ fn an_export_needs_every_result_and_a_new_file() {
     std::os::unix::fs::symlink(&to, &link).unwrap();
     let e = f.store.export(&toolchain(), &[key(1)].into(), &link, &f.progress()).unwrap_err();
     assert!(e.code == Code::InvalidArgument && !to.exists(), "{e}");
+    let below = out.join("below");
+    let e = f.store.export(&toolchain(), &[key(1)].into(), &below, &f.progress()).unwrap_err();
+    assert!(e.code == Code::Io && e.to_string().contains(&format!("--out {}", below.display())), "{e}");
 }
 
 #[test]

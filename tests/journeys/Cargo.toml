@@ -12,6 +12,7 @@ publish.workspace = true
 rack-failure.workspace = true
 rack-progress.workspace = true
 rack-schema.workspace = true
+rack-publish.workspace = true
 rack-project.workspace = true
 rack-transport.workspace = true
 rack-registrytest.workspace = true

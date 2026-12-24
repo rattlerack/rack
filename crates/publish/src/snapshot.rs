@@ -91,28 +91,33 @@ pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<
         return Err(Error::new(Code::Integrity, format!("a client that trusts snapshot {} would refuse this one: {reason}", sequence - 1)));
     }
     prepare_out(out)?;
-    create_file(&out.join(PAYLOAD_FILE), &payload, 0o644)?;
+    create_file(&out.join(PAYLOAD_FILE), &payload, 0o644).map_err(unwritable(out))?;
     Ok(payload)
 }
 
-/// Makes an output folder, which must not exist or be empty.
+/// Makes the output folder `--out` names, which must not exist or be empty.
 pub fn prepare_out(out: &Path) -> Result<()> {
     match fs::read_dir(out) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(out).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", out.display()))),
-        Err(e) => Err(Error::wrap(Code::Io, e, format!("cannot read {}", out.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(out).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create --out {}", out.display()))),
+        Err(e) => Err(Error::wrap(Code::Io, e, format!("cannot read --out {}", out.display()))),
         Ok(mut entries) => {
             if entries.next().is_some() {
-                return Err(Error::new(Code::InvalidArgument, format!("{} is not empty: give a new output folder", out.display())));
+                return Err(Error::new(Code::InvalidArgument, format!("--out {} is not empty: give a new output folder", out.display())));
             }
             Ok(())
         }
     }
 }
 
+/// The failure to write what a command makes to the `--out` it was given.
+pub fn unwritable(out: &Path) -> impl FnOnce(Error) -> Error {
+    move |e| Error::wrap(e.code, e, format!("cannot write --out {}", out.display()))
+}
+
 /// Reads the registry's signing key: a regular file, not a link, readable by its owner only, of
 /// the raw 32-byte Ed25519 seed (section 8.5).
 pub fn read_signing_key(path: &Path) -> Result<SigningKey> {
-    let shown = path.display();
+    let shown = format!("--key {}", path.display());
     let meta = fs::symlink_metadata(path).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("cannot read the signing key {shown}")))?;
     let mode = meta.permissions().mode() & 0o777;
     if meta.file_type().is_symlink() {

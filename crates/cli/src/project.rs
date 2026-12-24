@@ -1,7 +1,7 @@
 //! The commands that make a project or work on the project in the current folder.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_project::Member;
@@ -388,7 +388,11 @@ pub(crate) fn proofs(s: &Session, sub: &str) -> Result<Answer> {
         "import" => s.typed("file", "The file with the proof results", "one that rack proofs export wrote")?,
         _ => String::new(),
     };
-    let path = s.ctx.cwd()?.join(named);
+    let path = match sub {
+        "export" => s.path("out", &named)?,
+        "import" => s.path("file", &named)?,
+        _ => PathBuf::new(),
+    };
     let m = s.manager()?;
     let env = workflow_env(s.ctx, m);
     let moved = |r: &rack_workflow::Moved| J::obj([("sha256", J::str(&r.sha256)), ("toolchainArchiveSha256", J::str(&r.toolchain_archive_sha256)), ("records", J::Int(r.records as i64)), ("bytes", J::Int(r.bytes as i64))]);
@@ -423,8 +427,9 @@ pub(crate) fn cache_prune(s: &Session) -> Result<Answer> {
 
 pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
+    let out = s.path("out", &out)?;
     let m = s.manager()?;
-    let r = rack_workflow::can_prepare(&workflow_env(s.ctx, m), &s.ctx.cwd()?, Path::new(&out))?;
+    let r = rack_workflow::can_prepare(&workflow_env(s.ctx, m), &s.ctx.cwd()?, &out)?;
     let archive = r.archive_path.to_string_lossy().into_owned();
     let version = r.version.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
     let result = J::obj([("archivePath", J::str(&archive)), ("versionPath", J::opt(&version)), ("sha256", J::str(&r.sha256))]);

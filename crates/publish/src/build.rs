@@ -110,7 +110,7 @@ fn keep_results(s: &State, c: &Candidate, path: &Path, out: &Path) -> Result<Arc
 }
 
 fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<CanRecord> {
-    let work = make_temp_dir(out, "project-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a project folder in {}", out.display())))?;
+    let work = make_temp_dir(out, "project-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a project folder in --out {}", out.display())))?;
     let result = check_staged(s, c, check, releases, view, &work, out, now);
     let removed = rack_project::remove_tree(&work).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", work.display())));
     let rec = result?;

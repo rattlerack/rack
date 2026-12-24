@@ -322,10 +322,13 @@ impl Git {
     /// commits of a repository's forks, and of pull requests nobody merged, as the repository's own;
     /// only a branch or tag says that its owners took one. What else the folder has is not the can's.
     pub fn read_version(&self, v: &EntryVersion) -> Result<Tree> {
+        if !self.dir.is_dir() {
+            return Err(Error::new(Code::InvalidArgument, format!("--source {} is not a folder", self.dir.display())));
+        }
         let origin = self.origin();
         if origin.as_ref() != Some(&v.repository) {
             let what = origin.unwrap_or_else(|| "no GitHub repository".to_string());
-            return Err(policy_error(RULE_SOURCE, "", format!("{} is a clone of {what}, not of {}", self.dir.display(), v.repository)));
+            return Err(policy_error(RULE_SOURCE, "", format!("--source {} is a clone of {what}, not of {}", self.dir.display(), v.repository)));
         }
         let commit = format!("{}^{{commit}}", v.commit);
         if self.run(&["rev-parse", "--verify", "--quiet", &commit]).is_err() {

@@ -32,6 +32,9 @@ Every command takes these flags, before its name or after it:
 
 `-q` goes neither with `-v` nor with `--progress live` or `plain`, and `--json` not with those two either.
 
+A relative path, of a folder or a file, is read against the folder you run rack in. One that cannot be used is refused
+by the name of its flag or argument.
+
 Only `rack setup` and `rack self uninstall` change your shell's startup files, and rack never asks for root. It sends
 no telemetry: the [daily check](#the-daily-check) for a newer rack only downloads public files.
 

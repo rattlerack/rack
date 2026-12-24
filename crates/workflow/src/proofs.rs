@@ -549,7 +549,7 @@ impl Store {
             let seal: Seal = serde_json::from_slice(&seal).map_err(|e| Error::wrap(Code::Integrity, e, format!("the seal of {key} does not parse")))?;
             found.push((stem, Listed { key: key.clone(), sha256: seal.sha256, size: seal.stamp.size() }));
         }
-        let sha256 = write_records(toolchain, &found.iter().map(|(stem, l)| (record_at(stem), l.clone())).collect::<Vec<_>>(), out)?;
+        let sha256 = write_records(toolchain, &found.iter().map(|(stem, l)| (record_at(stem), l.clone())).collect::<Vec<_>>(), out).map_err(|e| Error::wrap(e.code, e, format!("cannot write --out {}", out.display())))?;
         Ok(Moved { sha256, toolchain_archive_sha256: toolchain.into(), records: found.len(), bytes: found.iter().map(|(_, l)| l.size).sum() })
     }
 
@@ -565,8 +565,9 @@ impl Store {
     fn receive(&self, file: &Path, asked: Option<&str>, installed: &BTreeSet<String>, room: &dyn Fn() -> Result<Room>, origin: Origin) -> Result<Received> {
         let refused = |m: String| Error::new(Code::Integrity, format!("{} is not imported: {m}", file.display()));
         // One descriptor is hashed and read, so that what is checked is what is taken.
-        let mut source = File::open(file).map_err(io_err("cannot read", file))?;
-        let sha256 = rack_transport::sha256_of(&mut source).map_err(io_err("cannot read", file))?;
+        let what = if origin == Origin::Imported { "cannot read FILE" } else { "cannot read" };
+        let mut source = File::open(file).map_err(io_err(what, file))?;
+        let sha256 = rack_transport::sha256_of(&mut source).map_err(io_err(what, file))?;
         let again = |source: &mut File| io::Seek::seek(source, io::SeekFrom::Start(0)).map(|_| ()).map_err(io_err("cannot read", file));
         let mut facts = ImportFacts { asked: asked.is_none_or(|d| d == sha256), whole: false, installed: false, records: vec![] };
         let mut index = Index { schema: 1, toolchain_archive_sha256: String::new(), records: vec![] };

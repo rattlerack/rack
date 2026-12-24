@@ -156,7 +156,7 @@ impl Index {
     /// nothing else.
     pub fn read(dir: &Path) -> Result<Index> {
         let folder = dir.join(CANS_DIR);
-        let fail = |e| Error::wrap(Code::Io, e, format!("cannot read {}", folder.display()));
+        let fail = |e| Error::wrap(Code::Io, e, format!("--index {} is no index of cans: cannot read its folder {CANS_DIR}", dir.display()));
         let mut entries = BTreeMap::new();
         for item in fs::read_dir(&folder).map_err(fail)? {
             let item = item.map_err(fail)?;
