@@ -84,7 +84,7 @@ pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> R
             return Err(bad(format!("calls itself {}@{}", m.name, m.version)));
         }
         if m.kind != "lib" {
-            return Err(bad("is not a library".into()));
+            return Err(bad("is not a library crate".into()));
         }
         if m.dependencies != r.dependencies {
             return Err(bad(format!("declares dependencies {}, but its signed record says {}", go_map(&m.dependencies), go_map(&r.dependencies))));

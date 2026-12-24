@@ -100,7 +100,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
     ("Work on a project", &["check", "test", "build", "run", "verify"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
-    ("Publish a library", &["can list", "can prepare"]),
+    ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
     ("rack itself", &["self check", "self update", "self uninstall", "cache prune", "proofs export", "proofs import", "proofs remove"]),
 ];
@@ -109,7 +109,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
         params: &[needed("name", "NAME", "the project's name, and its new folder's: a-z, then up to 47 of a-z, 0-9 and _, the last not _")],
-        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library"), flag("toolchain", "ID", false, "the installed toolchain to use; by default, the workspace's, or else the default toolchain")],
+        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library crate"), flag("toolchain", "ID", false, "the installed toolchain to use; by default, the workspace's, or else the default toolchain")],
         what: "make a new project in the folder NAME",
         more: "Makes rack.toml, the kind's template (src/main.rt for bin, src/lib.rt with LICENSE for
 lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a .gitignore and a
@@ -118,7 +118,7 @@ is added to the workspace's members; where they would be no workspace with it, n
 made.
 
 A name that is Rattle's, its library's, a Bazel module's in the toolchain or rack's own is
-refused, so that a library can be published as a can under the name it has.",
+refused, so that a crate can be published as a can under the name it has.",
         result: "{path, name, toolchain}",
         ..PLAIN
     },
@@ -185,8 +185,8 @@ of a workspace it is for that member, and at the workspace's top for all of them
         more: "Every proof is checked, or its result taken where the compiler, the step's arguments and
 all that it reads are the same: the result of an earlier build of yours, one you
 imported, or the one the registry publishes with a can. rack says how many it took. A
-program is written to .rack/out/NAME, and a library to .rack/out/NAME.EXT. rack never
-locks again on its own: a stale lock fails with status 5.",
+program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. rack
+never locks again on its own: a stale lock fails with status 5.",
         result: "{target, artifactPath, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}}; in a workspace, members: [{name, target, artifactPath}]",
         ..PLAIN
     },
@@ -220,10 +220,10 @@ and writes .rack/reports/trust-report.md: what was checked, and what that trusts
         params: &[Param { field: "query", shown: "QUERY", many: Many::Optional, what: "what a can's name or description has, in any case; every can without it" }],
         offline: true,
         what: "search the catalog's cans by name and description",
-        more: "Lists each can by its newest active release, sorted by name, at most 100. A rattle can (a
-can, for short) is a Rattle library published in rack's registry: its source,
-specifications and proofs in one archive that never changes, every proof checked before
-it is published. A build takes the results of that check; rack verify checks all again.",
+        more: "Lists each can by its newest active release, sorted by name, at most 100. A can, short
+for rattle can, is a Rattle crate published in rack's registry: its source, specifications
+and proofs in one archive that never changes, every proof checked before it is published.
+A build takes the results of that check; rack verify checks all again.",
         result: "{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}",
         ..PLAIN
     },
@@ -293,7 +293,7 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
     },
     Command {
         name: "can list",
-        what: "show the files this library's can holds, and what it leaves out",
+        what: "show the files this crate's can holds, and what it leaves out",
         more: "A can holds rack.toml, MODULE.bazel, BUILD.bazel, LICENSE, README.md and NOTICE if they
 are there, and everything under src/, specs/, proofs/ and lemmas/; nothing else beside
 rack.toml is in it. The files that are not as the git commit has them are named. It
@@ -306,7 +306,7 @@ needs no lock and builds nothing.",
         confines: true,
         flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty")],
         steps: &["inputs", "files", "resolve", "build", "tests", "pack"],
-        what: "check, build and test this library and write its archive and its table for the index",
+        what: "check, build and test this crate and write its archive and its table for the index",
         more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
 so that each machine packs the same. The can is checked against the publication policy,
 built with every proof checked and tested; then DIR gets:
@@ -524,7 +524,7 @@ byte for byte. The index's entry must be the one the build was made from.",
 /// The commands with a second word, by their first.
 const GROUPS: &[(&str, &str)] = &[
     ("toolchain", "install, choose and remove toolchains"),
-    ("can", "prepare a library to be published as a can"),
+    ("can", "prepare a crate to be published as a can"),
     ("self", "keep rack itself current, or remove it"),
     ("cache", "tidy what rack keeps"),
     ("proofs", "move kept proof results between your machines, or forget them"),

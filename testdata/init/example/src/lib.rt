@@ -1,4 +1,4 @@
-//! example: a library whose functions carry contracts that the build proves.
+//! example: a crate whose functions carry contracts that the build proves.
 
 /// `value`, raised to `low` or lowered to `high` if it lies outside them.
 #[total]

@@ -967,7 +967,7 @@ pub(crate) fn pack_release(toolchain_archive_sha256: &str, export_dir: &Path, ou
         }
     }
     if records.is_empty() {
-        return Err(Error::new(Code::Internal, "the checked build left no proof result of the library"));
+        return Err(Error::new(Code::Internal, "the checked build left no proof result of the crate"));
     }
     write_records(toolchain_archive_sha256, &records.into_values().collect::<Vec<_>>(), out)?;
     let size = fs::metadata(out).map_err(io_err("cannot read", out))?.len();

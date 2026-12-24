@@ -654,7 +654,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
     let picked = |o: &Open| {
         let name = o.picked_one(pick, "a run")?;
         if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
-            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library: only a program runs")));
+            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
         }
         Ok(vec![name])
     };

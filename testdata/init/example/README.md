@@ -1,18 +1,18 @@
 # example
 
-A Rattle library, made with `rack init example --kind lib` for Rattle toolchain 0.1.0.
+A Rattle library crate, made with `rack init example --kind lib` for Rattle toolchain 0.1.0.
 
 - `rack.toml` declares the project: its name, version, toolchain and direct dependencies. Edit it with
   `rack add`, `rack remove`, `rack update` and `rack toolchain use`.
 - `rack lock` resolves the dependencies and writes `rack.lock`. Commit both files.
 - `MODULE.bazel` and `BUILD.bazel` are generated from `rack.toml`: do not edit them.
-- `src/lib.rt` is the library, `specs/` what its contracts say, and `proofs/` how they are proved.
-- The library's can holds `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, `LICENSE`, this README and all of
+- `src/lib.rt` is the crate, `specs/` what its contracts say, and `proofs/` how they are proved.
+- The crate's can holds `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, `LICENSE`, this README and all of
   `src/`, `specs/` and `proofs/`, with `lemmas/` and `NOTICE` if you add them. What else you keep here,
   such as `examples/` or `tools/`, is not in it.
 - Publishing needs the `description`, `homepage` and `license` in `rack.toml`: replace the first two
   with your own. `LICENSE` must be the text of its licence. Published in rack's registry, the
-  library is a rattle can.
+  crate is a can.
 
 ```sh
 rack lock      # resolve and lock the dependencies

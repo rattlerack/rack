@@ -23,10 +23,10 @@ Its cans:
   deps    show the locked graph, each can direct or transitive
   fetch   cache and check every locked input for offline use
 
-Publish a library:
-  can list     show the files this library's can holds, and what it leaves out
-  can prepare  check, build and test this library and write its archive and its table
-               for the index
+Submit a crate:
+  can list     show the files this crate's can holds, and what it leaves out
+  can prepare  check, build and test this crate and write its archive and its table for
+               the index
 
 Toolchains:
   toolchain list     list installed toolchains and, online, the catalog's

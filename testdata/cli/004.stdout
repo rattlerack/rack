@@ -9,11 +9,11 @@ is added to the workspace's members; where they would be no workspace with it, n
 made.
 
 A name that is Rattle's, its library's, a Bazel module's in the toolchain or rack's own is
-refused, so that a library can be published as a can under the name it has.
+refused, so that a crate can be published as a can under the name it has.
 
   NAME            the project's name, and its new folder's: a-z, then up to 47 of a-z,
                   0-9 and _, the last not _
-  --kind bin|lib  bin for a program, lib for a library
+  --kind bin|lib  bin for a program, lib for a library crate
   --toolchain ID  the installed toolchain to use; by default, the workspace's, or else
                   the default toolchain
 

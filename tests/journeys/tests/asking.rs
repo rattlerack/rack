@@ -20,10 +20,10 @@ fn a_new_project_is_asked_for_what_it_needs() {
     let mut s = ask(&w, "", &["init"]);
     s.sees("The project's name: _").types("wirf\x7fe").sees("The project's name: wire_").types("\r");
     s.sees("Choose what wire is:").sees("› bin  a program").sees("the same as --kind bin");
-    s.types(DOWN).sees("› lib  a library, which can be published as a can").types("\r");
+    s.types(DOWN).sees("› lib  a library crate, which can be published as a can").types("\r");
     let e = s.end();
     let path = w.at("wire").to_string_lossy().into_owned();
-    assert_eq!(e.screen, ["the same, asking nothing: rack init wire --kind lib", "✓ made the library wire for toolchain 0.1.0", &format!("  → {path}")]);
+    assert_eq!(e.screen, ["the same, asking nothing: rack init wire --kind lib", "✓ made the library crate wire for toolchain 0.1.0", &format!("  → {path}")]);
     assert!(e.code == 0 && e.stdout == format!("{path}\n") && e.given_back);
     assert!(std::fs::read_to_string(w.at("wire/rack.toml")).unwrap().contains("kind = \"lib\""));
 }
@@ -225,7 +225,7 @@ fn a_member_that_is_refused_is_not_made() {
         assert!(w.files("site") == before, "{args:?} made or changed something");
     }
     let e = w.rack("site/more", &["init", "other", "--kind", "lib"]).terminals(false, false, false).run();
-    assert!(e.code == 0 && e.stderr.contains("made the library other for toolchain 0.1.0, a member of the workspace"), "{e:?}");
+    assert!(e.code == 0 && e.stderr.contains("made the library crate other for toolchain 0.1.0, a member of the workspace"), "{e:?}");
     assert!(std::fs::read_to_string(w.at("site/rack-workspace.toml")).unwrap().contains("\"more/other\""));
 }
 

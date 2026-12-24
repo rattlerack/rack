@@ -5,8 +5,8 @@ Build from the lock.
 Every proof is checked, or its result taken where the compiler, the step's arguments and
 all that it reads are the same: the result of an earlier build of yours, one you
 imported, or the one the registry publishes with a can. rack says how many it took. A
-program is written to .rack/out/NAME, and a library to .rack/out/NAME.EXT. rack never
-locks again on its own: a stale lock fails with status 5.
+program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. rack
+never locks again on its own: a stale lock fails with status 5.
 
   --member MEMBER  only the workspace's member of this name
   --all            every member of the workspace, each after those it depends on

@@ -20,7 +20,7 @@ use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, build_staged, graph_text, same_graph, test_staged};
 
 fn only_libraries(name: &str) -> Error {
-    Error::new(Code::InvalidArgument, format!("{name} is a program: only a library is published as a can"))
+    Error::new(Code::InvalidArgument, format!("{name} is a program: only a library crate is published as a can"))
 }
 
 /// A library's checked build and test, as rack build and rack test run them.

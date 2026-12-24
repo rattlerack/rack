@@ -279,7 +279,7 @@ fn refusal(members: &[Member], why: Refusal) -> Error {
                 vec![first, second],
             )
         }
-        Refusal::OnProgram { member, dependency } => (format!("{member} depends on {dependency}, which is a program: only a library can be used"), vec![member, dependency]),
+        Refusal::OnProgram { member, dependency } => (format!("{member} depends on {dependency}, which is a program: only a library crate can be used"), vec![member, dependency]),
         Refusal::NotGiven { member, dependency } => {
             let (asked, own) = (&named(&member).manifest.dependencies[&dependency], named(&dependency));
             (format!("{member} asks for {dependency} {asked}, and {} is {}", own.folder, own.manifest.version), vec![member, dependency])

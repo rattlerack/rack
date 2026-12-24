@@ -227,7 +227,7 @@ pub fn check_files(t: &Tree) -> Result<()> {
         }
     }
     if t.get("src/lib.rt").is_some() == t.get("src/lib.rs").is_some() {
-        return Err(policy_error(RULE_FILES, "src/lib.rt", "a library has exactly one root, src/lib.rt or src/lib.rs"));
+        return Err(policy_error(RULE_FILES, "src/lib.rt", "a library crate has exactly one root, src/lib.rt or src/lib.rs"));
     }
     Ok(())
 }
@@ -248,7 +248,7 @@ pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
 pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
     if m.kind != "lib" {
-        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("{} is a {}: only a library is published", m.name, m.kind)));
+        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("{} is a {}: only a library crate is published", m.name, m.kind)));
     }
     if toolchain.id != m.toolchain {
         return Err(policy_error(RULE_TOOLCHAIN, MANIFEST_FILE, format!("rack.toml selects toolchain {}, but the can is checked with toolchain {}", m.toolchain, toolchain.id)));

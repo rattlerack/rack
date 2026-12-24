@@ -108,7 +108,7 @@ Where a person can answer, a command asks for what its line leaves out:
 
 | Command | What it asks for |
 |---|---|
-| `init` | the name; a program or a library; the toolchain, when several are installed and none is the default |
+| `init` | the name; a program or a library crate; the toolchain, when several are installed and none is the default |
 | `toolchain install`, `toolchain default`, `toolchain remove`, `toolchain use` | the toolchain |
 | `add`, `update` | the can, or the other member of the workspace; and a can's version when the line gives a name alone |
 | `remove`, `info` | the can |
@@ -412,7 +412,7 @@ comments never make it stale, and neither does the project's own `version`; any 
 
 ### Names already taken
 
-A project and a can have one rule for names, so that a library can be published under the name it has.
+A project and a can have one rule for names, so that a crate can be published as a can under the name it has.
 `rack init` refuses these, for a program too, and says whose the name is; so do `rack can prepare` and the
 registry:
 
