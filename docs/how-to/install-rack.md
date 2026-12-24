@@ -8,17 +8,22 @@ rack is the package manager and build tool for the Rattle language. It installs 
 
 ## What you need
 
-- Linux on x86-64 with AVX2, such as Ubuntu 24.04;
+- Linux on x86-64 with AVX2. rack is tested on Ubuntu 24.04, Debian 12 and Debian 13;
 - 12 GiB of memory, and 10 GiB of free disk;
-- a systemd user session: you have one when you log in on the console, over SSH or in a desktop session;
-- bubblewrap, GCC and the C library's headers. apt installs them with rack. For the download, install them yourself:
+- a systemd user session: you have one when you log in on the console, over SSH or in a desktop session, as root too, but not through `su` or `sudo`;
+- bubblewrap, GCC, the C library's headers and the systemd user session's bus. apt installs them with rack. For the download, install them yourself:
 
   ```sh
   sudo apt-get update
-  sudo apt-get install -y bubblewrap gcc libc6-dev
+  sudo apt-get install -y bubblewrap gcc libc6-dev dbus-user-session
   ```
 
-[Supported platform](../reference/release.md#supported-platform) has the whole list.
+  If that installed `dbus-user-session`, log out and in again. If you are root, leave `sudo` out: a Debian machine may not
+  have it.
+
+[Supported platform](../reference/release.md#supported-platform) has the whole list. On another
+distribution, install the same from its own packages: `rack doctor` names what is still missing, and warns that rack is not
+tested there.
 
 ## What is installed
 

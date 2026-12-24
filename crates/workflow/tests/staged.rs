@@ -3,7 +3,7 @@
 //! The test binary is the sandbox's init too, as rack's executable is: started with
 //! INIT_COMMAND, it runs the init. Otherwise it runs the tests its arguments name, by substring,
 //! or exactly with --exact. They run only when RACK_SUPPORTED_HOST=1 says they run on a supported
-//! host (Ubuntu 24.04 with bubblewrap, started as the only process of a delegated cgroup scope)
+//! host (which rack doctor passes, started as the only process of a delegated cgroup scope)
 //! and RACK_TEST_TOOLCHAIN names an unpacked toolchain folder, and are skipped otherwise.
 
 use std::collections::BTreeMap;

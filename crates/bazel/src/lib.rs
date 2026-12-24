@@ -21,7 +21,7 @@ pub use init::{Facts, init, init_with};
 pub use probe::PROBE_LIMITS;
 pub use report::compiler_error;
 pub use sandbox::{
-    BUILD_LIMITS, CAS_PATH, Confine, GATHERED, GIVEN_PATH, Gather, HOME_PATH, INIT_COMMAND, INPUT_PATH, Limits, RUN_LIMITS, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Sandbox, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, find_bwrap,
+    BUILD_LIMITS, CAS_PATH, Confine, GATHERED, GIVEN_PATH, Gather, HOME_PATH, INIT_COMMAND, INPUT_PATH, Limits, PROGRAMS_PATH, RUN_LIMITS, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Sandbox, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, find_bwrap,
     look_path, read_links,
 };
 pub use seccomp::user_namespace_filter;

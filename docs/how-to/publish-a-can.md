@@ -8,7 +8,7 @@ This guide is for a library's author: naming a library, getting it ready for the
 Published there, it is a **rattle can** (a **can**, for short): its source, specifications and proofs, in one
 archive that never changes, which anyone adds to a project with `rack add NAME`.
 
-You need rack with its toolchain, on the host it supports, Ubuntu 24.04:
+You need rack with its toolchain, on [a host that has what a build needs](../reference/release.md#supported-platform):
 [Install rack and the Rattle toolchain](install-rack.md). `rack search` and `rack can list` work elsewhere too;
 `rack lock` and `rack can prepare` do not.
 

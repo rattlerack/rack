@@ -8,12 +8,15 @@ What rack runs on, what is installed, and the limits rack holds to.
 
 ## Supported platform
 
-One platform: Linux on x86-64 with AVX2. The reference host is Ubuntu 24.04 with:
+One platform: Linux on x86-64 with AVX2. rack is tested on Ubuntu 24.04, Debian 12 and Debian 13. It runs on
+any distribution that has what a build needs, and `rack doctor` warns that it is not tested there:
 
 - a systemd user session, whose `user@.service` delegates the cpu, memory and pids controllers of
-  cgroup v2 (Ubuntu 24.04's does);
-- bubblewrap with user, mount, PID and network namespaces available to unprivileged users;
-- Bash, GNU coreutils and GCC;
+  cgroup v2 (those of the tested distributions do);
+- Linux 5.14 or later;
+- bubblewrap 0.7 or later, with user, mount, PID and network namespaces available to the user who runs rack;
+- Bash, GNU coreutils and GCC, in `/usr/bin` or `/bin`;
+- glibc with its development files, libstdc++ and libgcc;
 - 12 GiB of memory for complete checked builds. `rack doctor` passes a host that reports at least 11 GiB,
   since a machine's firmware and kernel keep some of its memory for themselves;
 - 10 GiB of disk for rack: free space and what its installed toolchains and cache already take, together.

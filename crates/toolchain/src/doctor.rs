@@ -4,7 +4,7 @@
 use rack_failure::Code;
 use rack_transport::Cancel;
 
-use crate::host::{HOST_FREE_GIB, HOST_MEMORY_GIB, HOST_OS, HOST_OS_VERSION, MIN_FREE_BYTES, MIN_MEMORY_BYTES};
+use crate::host::{HOST_FREE_GIB, HOST_LIBRARIES, HOST_MEMORY_GIB, MIN_BUBBLEWRAP, MIN_FREE_BYTES, MIN_MEMORY_BYTES, TESTED_HOSTS};
 use crate::smoke::smoke;
 use crate::store::Manager;
 
@@ -52,6 +52,13 @@ impl Report {
     }
 }
 
+/// The major and minor version that ends a program's version line, as `bubblewrap 0.9.0`. A line
+/// that ends otherwise gives none, and the sandbox's probe decides.
+fn version_of(line: &str) -> Option<(u64, u64)> {
+    let mut parts = line.split_whitespace().last()?.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
 fn gib(n: u64) -> String {
     format!("{:.1} GiB", n as f64 / (1u64 << 30) as f64)
 }
@@ -66,15 +73,21 @@ impl Manager {
         let mut r = Report { host: HostInfo { os: h.os.clone(), arch: h.arch.clone() }, toolchain: None, checks: Vec::new() };
         let add = |r: &mut Report, name: &str, status: &str, message: String| r.checks.push(Check { name: name.into(), status: status.into(), message });
 
-        // The operating system.
+        // The operating system. A distribution is no prerequisite: each thing a build needs has its
+        // own check below.
+        let tested = TESTED_HOSTS.map(|(_, _, name)| name).join(", ");
         match h.os_release() {
-            Err(e) => add(&mut r, "os", FAIL, format!("cannot read /etc/os-release: {e}")),
-            Ok((id, version)) if h.os != "linux" || id != HOST_OS || version != HOST_OS_VERSION => {
-                add(&mut r, "os", FAIL, format!("this host runs {id} {version} ({}); rack supports Ubuntu {HOST_OS_VERSION}", h.os))
-            }
+            _ if h.os != "linux" => add(&mut r, "os", FAIL, format!("this host runs {}; rack runs on Linux", h.os)),
+            Err(e) => add(&mut r, "os", WARNING, format!("a Linux that does not say which it is (/etc/os-release: {e}); rack is tested on {tested}")),
             Ok((id, version)) => {
-                r.host.os = format!("{id} {version}");
-                add(&mut r, "os", PASS, format!("Ubuntu {version}"));
+                r.host.os = format!("{id} {version}").trim().to_string();
+                match TESTED_HOSTS.iter().find(|(i, v, _)| *i == id && *v == version) {
+                    Some((_, _, name)) => add(&mut r, "os", PASS, name.to_string()),
+                    None => {
+                        let message = format!("{}, on which rack is not tested; it is on {tested}. The other checks say whether this host has what a build needs", r.host.os);
+                        add(&mut r, "os", WARNING, message)
+                    }
+                }
             }
         }
         // The CPU.
@@ -105,22 +118,51 @@ impl Manager {
             }
             (Ok(free), Ok(held)) => add(&mut r, "disk", PASS, format!("{} free at {}, and rack holds {}", gib(free), data.display(), gib(held))),
         }
-        // The host tools a build uses.
-        for (name, program) in [("bash", "bash"), ("gcc", "gcc")] {
-            match h.tool(cancel, program, &["--version"]) {
-                Err(e) => add(&mut r, name, FAIL, e),
-                Ok(line) => add(&mut r, name, PASS, line),
+        // The host tools a build uses, where the sandbox has them.
+        for name in ["bash", "gcc"] {
+            match (h.look_sandboxed)(name).map(|path| h.tool(cancel, &path, &["--version"])) {
+                None => add(&mut r, name, FAIL, format!("{name} is not in /usr/bin or /bin, where a build finds it: install the {name} package")),
+                Some(Err(e)) => add(&mut r, name, FAIL, format!("{e}: install the {name} package again")),
+                Some(Ok(line)) => add(&mut r, name, PASS, line),
             }
         }
-        let missing: Vec<&str> = ["cat", "cp", "env", "ln", "mkdir", "mv", "rm", "sha256sum"].into_iter().filter(|p| (h.look_path)(p).is_none()).collect();
-        if missing.is_empty() {
-            add(&mut r, "coreutils", PASS, "the coreutils a build uses are on PATH".into());
-        } else {
-            add(&mut r, "coreutils", FAIL, format!("{} not on PATH: install coreutils", missing.join(", ")));
+        // The C libraries, where GCC finds them: it answers with a path, or with the bare name of a
+        // file it does not find.
+        match (h.look_sandboxed)("gcc") {
+            None => add(&mut r, "libraries", FAIL, "cannot look for the C libraries a build needs without gcc".into()),
+            Some(gcc) => {
+                let mut missing: Vec<String> = Vec::new();
+                let mut failed = None;
+                for (file, from) in HOST_LIBRARIES {
+                    match h.tool(cancel, &gcc, &[&format!("-print-file-name={file}")]) {
+                        Ok(path) if path.starts_with('/') => {}
+                        Ok(_) => missing.push(format!("{file} of {from}")),
+                        Err(e) => failed = Some(e),
+                    }
+                }
+                match failed {
+                    Some(e) => add(&mut r, "libraries", FAIL, e),
+                    None if missing.is_empty() => add(&mut r, "libraries", PASS, "glibc with its development files, libstdc++ and libgcc".into()),
+                    None => add(&mut r, "libraries", FAIL, format!("GCC does not find {}: install the packages named, as Debian and Ubuntu call them", missing.join(", "))),
+                }
+            }
         }
-        let bwrap = h.tool(cancel, "bwrap", &["--version"]);
+        let missing: Vec<&str> = ["cat", "cp", "env", "ln", "mkdir", "mv", "rm", "sha256sum"].into_iter().filter(|p| (h.look_sandboxed)(p).is_none()).collect();
+        if missing.is_empty() {
+            add(&mut r, "coreutils", PASS, "the coreutils a build uses are in /usr/bin or /bin".into());
+        } else {
+            add(&mut r, "coreutils", FAIL, format!("{} not in /usr/bin or /bin, where a build finds them: install the coreutils package", missing.join(", ")));
+        }
+        let bwrap = match (h.look_path)("bwrap") {
+            None => Err("bubblewrap (bwrap) is not on PATH: install the bubblewrap package".to_string()),
+            Some(path) => h.tool(cancel, &path, &["--version"]),
+        };
         match &bwrap {
-            Err(_) => add(&mut r, "bubblewrap", FAIL, "bubblewrap (bwrap) is not installed: install the bubblewrap package".into()),
+            Err(e) => add(&mut r, "bubblewrap", FAIL, e.clone()),
+            Ok(line) if version_of(line).is_some_and(|v| v < MIN_BUBBLEWRAP) => {
+                let (major, minor) = MIN_BUBBLEWRAP;
+                add(&mut r, "bubblewrap", FAIL, format!("this is {line}, which cannot bound a sandbox's scratch: install bubblewrap {major}.{minor} or later"))
+            }
             Ok(line) => add(&mut r, "bubblewrap", PASS, line.clone()),
         }
         // The sandbox: delegated cgroups, then a probe of its confinement.

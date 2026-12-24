@@ -109,7 +109,7 @@ the release `formal/lake-manifest.json` pins. A build never fetches the Lean
 project's dependencies: materialize them once, from the committed manifest,
 with `lake resolve-deps` in `formal/`.
 
-The sandbox's tests that need a supported host (Ubuntu 24.04 with bubblewrap, rack
+The sandbox's tests that need a supported host (one that `rack doctor` passes, rack
 started as the only process of a delegated cgroup scope) run when
 `RACK_SUPPORTED_HOST=1` says the host is one, and those that build with Bazel need
 `RACK_TEST_TOOLCHAIN`, an unpacked toolchain folder, too.

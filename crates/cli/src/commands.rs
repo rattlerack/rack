@@ -142,9 +142,9 @@ and removes it.",
         confines: true,
         offline: true,
         what: "check this host, rack itself, the trust state and the default toolchain",
-        more: "Checks each host prerequisite (Ubuntu 24.04, x86-64 with AVX2, 12 GiB of memory, 10 GiB of
-disk free or held by rack, bash, coreutils, GCC, bubblewrap, delegated cgroups v2 and a
-working sandbox), the trust state, the default toolchain, and rack itself: its release
+        more: "Checks each host prerequisite (Linux on x86-64 with AVX2, 12 GiB of memory, 10 GiB of disk
+free or held by rack, bash, coreutils, GCC, the C libraries, bubblewrap, delegated cgroups v2
+and a working sandbox), the trust state, the default toolchain, and rack itself: its release
 line, the newest release the last check found, and its setup. It fails when any check
 fails. It installs nothing.",
         result: "{host: {os, arch}, toolchain, checks: [{name, status, message}]}",

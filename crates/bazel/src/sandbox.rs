@@ -82,6 +82,9 @@ pub(crate) const INIT_PATH: &str = "/rack/init";
 /// people.
 pub const INIT_COMMAND: &str = "__rack-sandbox-init";
 
+/// The folders, as PATH names them, where a sandboxed command finds the host's programs.
+pub const PROGRAMS_PATH: &str = "/usr/bin:/bin";
+
 /// The host name inside the sandbox.
 pub(crate) const SANDBOX_HOSTNAME: &str = "rack-sandbox";
 
@@ -311,7 +314,7 @@ fn env_name(s: &str) -> bool {
 /// The whole environment of a sandbox: nothing is inherited.
 fn base_env() -> BTreeMap<String, String> {
     [
-        ("PATH", "/usr/bin:/bin"),
+        ("PATH", PROGRAMS_PATH),
         ("HOME", HOME_PATH),
         ("TMPDIR", TEMP_PATH),
         ("USER", "rack"),
@@ -393,6 +396,9 @@ impl Sandbox {
             "--unshare-cgroup",
             "--die-with-parent",
             "--new-session",
+            // Run by root, bubblewrap keeps every capability unless told to drop them.
+            "--cap-drop",
+            "ALL",
             "--hostname",
             SANDBOX_HOSTNAME,
         ]

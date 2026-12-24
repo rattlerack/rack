@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rack_failure::{Code, Error};
 use rack_registrytest::SyntheticToolchain;
@@ -11,6 +12,9 @@ use rack_transport::Cancel;
 
 use super::*;
 use crate::store_test::{Fixture, fake_host};
+
+/// The file, in a fake host's folder, that lists what its GCC does not find.
+const NOT_FOUND: &str = "gcc-does-not-find";
 
 /// A fake host whose programs are the scripts in a folder of its own, and whose sandbox fails
 /// with `no_sandbox`.
@@ -21,13 +25,17 @@ fn doctor_host(root: &Path, programs: &[&str], no_sandbox: &'static str) -> Host
     fs::create_dir_all(&bin).unwrap();
     for p in programs {
         let path = bin.join(p);
-        fs::write(&path, format!("#!/bin/sh\necho '{p} 1.0'\n")).unwrap();
+        // GCC answers where it finds a file; this one finds each it is asked for but NOT_FOUND's.
+        let script = format!("#!/bin/sh\ncase $1 in\n-print-file-name=*) f=${{1#*=}}; grep -qxF \"$f\" '{}' 2>/dev/null || f=/lib/$f; echo \"$f\" ;;\n*) echo '{p} 1.0' ;;\nesac\n", root.join(NOT_FOUND).display());
+        fs::write(&path, script).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    h.look_path = Box::new(move |name: &str| -> Option<PathBuf> {
+    let look = move |name: &str| -> Option<PathBuf> {
         let p = bin.join(name);
         p.exists().then_some(p)
-    });
+    };
+    h.look_path = Box::new(look.clone());
+    h.look_sandboxed = Box::new(look);
     h.sandbox = Box::new(move || Err(Error::new(Code::UnsupportedHost, no_sandbox)));
     h
 }
@@ -49,7 +57,7 @@ fn doctor_names_each_missing_prerequisite() {
     const NO_SANDBOX: &str = "rack's cgroup /x is not delegated to this user";
     type Setup = fn(&mut Fixture);
     let cases: [(&str, Setup); 7] = [
-        ("os", |f| fs::write(f.m.host.root.join("etc/os-release"), "ID=debian\nVERSION_ID=\"12\"\n").unwrap()),
+        ("os", |f| f.m.host.os = "darwin".into()),
         ("cpu", |f| fs::write(f.m.host.root.join("proc/cpuinfo"), "flags\t: fpu sse2 avx\n").unwrap()),
         ("memory", |f| fs::write(f.m.host.root.join("proc/meminfo"), "MemTotal:        8388608 kB\n").unwrap()),
         ("bash", |f| f.m.host = doctor_host(&f.home.path().join("doctor"), &without("bash"), NO_SANDBOX)),
@@ -64,8 +72,9 @@ fn doctor_names_each_missing_prerequisite() {
         let r = f.m.doctor(&Cancel::new());
         let got = check_of(&r, check);
         assert!(got.status == FAIL && !got.message.is_empty(), "{check}: {got:?}");
-        for other in ["os", "cpu", "memory", "bash", "gcc", "coreutils", "bubblewrap"] {
-            if other != check {
+        for other in ["os", "cpu", "memory", "bash", "gcc", "libraries", "coreutils", "bubblewrap"] {
+            // A CPU is checked for Linux alone, and only GCC says where the libraries are.
+            if other != check && !matches!((check, other), ("os", "cpu") | ("gcc", "libraries")) {
                 assert_eq!(check_of(&r, other).status, PASS, "{check}: {other} failed too: {:?}", check_of(&r, other));
             }
         }
@@ -77,6 +86,96 @@ fn doctor_names_each_missing_prerequisite() {
         }
         assert_eq!(check_of(&r, "sandbox").status, FAIL, "{check}: sandbox");
     }
+}
+
+// A distribution is no prerequisite: those rack is tested on pass, and any other Linux is a warning
+// that names it and them, never a failure.
+#[test]
+fn doctor_refuses_no_linux_by_its_name() {
+    let cases = [
+        ("ID=ubuntu\nVERSION_ID=\"24.04\"\n", PASS, "Ubuntu 24.04"),
+        ("ID=debian\nVERSION_ID=\"12\"\n", PASS, "Debian 12"),
+        ("ID=debian\nVERSION_ID=\"13\"\n", PASS, "Debian 13"),
+        ("ID=debian\nVERSION_ID=\"11\"\n", WARNING, "debian 11"),
+        ("ID=fedora\nVERSION_ID=43\n", WARNING, "fedora 43"),
+        ("ID=arch\n", WARNING, "arch,"),
+    ];
+    for (release, status, says) in cases {
+        let mut f = Fixture::new("doctor-os");
+        f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+        fs::write(f.m.host.root.join("etc/os-release"), release).unwrap();
+        let got = check_of(&f.m.doctor(&Cancel::new()), "os");
+        assert!(got.status == status && got.message.contains(says), "{release:?}: {got:?}, want {status} naming {says}");
+        if status == WARNING {
+            assert!(["Debian 12", "Debian 13", "Ubuntu 24.04"].iter().all(|t| got.message.contains(t)), "{release:?} names no tested host: {got:?}");
+        }
+    }
+}
+
+// Each C library a build needs that GCC does not find fails the check, with the package that has
+// it: gcc can be installed without libc6-dev.
+#[test]
+fn doctor_names_each_missing_library() {
+    for (file, package) in [("ld-linux-x86-64.so.2", "libc6"), ("crt1.o", "libc6-dev"), ("libstdc++.so.6", "libstdc++6"), ("libgcc_s.so.1", "libgcc-s1")] {
+        let mut f = Fixture::new("doctor-libraries");
+        let root = f.home.path().join("doctor");
+        f.m.host = doctor_host(&root, &ALL_PROGRAMS, "no sandbox here");
+        fs::write(root.join(NOT_FOUND), format!("{file}\n")).unwrap();
+        let r = f.m.doctor(&Cancel::new());
+        let got = check_of(&r, "libraries");
+        assert!(got.status == FAIL && got.message.contains(file) && got.message.contains(&format!("({package})")), "{file}: {got:?}");
+        assert_eq!(check_of(&r, "gcc").status, PASS, "{file}: gcc");
+    }
+}
+
+// A bubblewrap that cannot bound a tmpfs is named with the version to install.
+#[test]
+fn doctor_names_an_old_bubblewrap() {
+    for (version, pass) in [("0.6.3", false), ("0.7.0", true), ("0.12.0", true), ("1.0", true)] {
+        let mut f = Fixture::new("doctor-bubblewrap");
+        let root = f.home.path().join("doctor");
+        f.m.host = doctor_host(&root, &ALL_PROGRAMS, "no sandbox here");
+        fs::write(root.join("bin/bwrap"), format!("#!/bin/sh\necho 'bubblewrap {version}'\n")).unwrap();
+        let got = check_of(&f.m.doctor(&Cancel::new()), "bubblewrap");
+        if pass {
+            assert_eq!(got.status, PASS, "{version}: {got:?}");
+        } else {
+            assert!(got.status == FAIL && got.message.contains(version) && got.message.contains("0.7 or later"), "{version}: {got:?}");
+        }
+    }
+}
+
+// A kernel without cgroup.kill, which is older than Linux 5.14, is named: here the delegated cgroup
+// is a plain folder, which takes the limits and has no such file.
+#[test]
+fn doctor_names_an_old_kernel() {
+    let mut f = Fixture::new("doctor-kernel");
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "");
+    let base = f.home.path().join("cgroup");
+    fs::create_dir(&base).unwrap();
+    let cgroups = Arc::new(rack_bazel::Cgroups::at(base));
+    let given = cgroups.clone();
+    f.m.host.cgroups = Box::new(move || Ok(given.clone()));
+    f.m.host.sandbox = Box::new(move || Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: "/nonexistent".into(), cgroups: cgroups.clone() }));
+    let r = f.m.doctor(&Cancel::new());
+    assert_eq!(check_of(&r, "cgroups").status, PASS);
+    let got = check_of(&r, "sandbox");
+    assert!(got.status == FAIL && got.message.contains("Linux 5.14 or later"), "{got:?}");
+}
+
+// The build's tools count only where the sandbox has them: one elsewhere on the user's PATH is not
+// there when a build runs.
+#[test]
+fn doctor_looks_for_tools_where_a_build_does() {
+    let mut f = Fixture::new("doctor-sandboxed");
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+    f.m.host.look_sandboxed = Box::new(|_| None);
+    let r = f.m.doctor(&Cancel::new());
+    for name in ["bash", "gcc", "coreutils"] {
+        let got = check_of(&r, name);
+        assert!(got.status == FAIL && got.message.contains("/usr/bin"), "{name}: {got:?}");
+    }
+    assert_eq!(check_of(&r, "bubblewrap").status, PASS, "bubblewrap is found on PATH");
 }
 
 // The memory check asks for what a checked build of the example program needs (section 1.3:
