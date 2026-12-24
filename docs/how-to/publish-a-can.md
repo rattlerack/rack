@@ -1,11 +1,11 @@
 ---
-title: Submit a rattle can
-description: Name a Rattle library, prepare it, and open a pull request to have it in the registry.
+title: Submit a crate
+description: Name a Rattle crate, prepare it, and open a pull request to have it in the registry.
 order: 5
 ---
 
-This guide is for a library's author: naming a library, getting it ready for the registry, submitting it, and withdrawing a version.
-Published there, it is a **rattle can** (a **can**, for short): its source, specifications and proofs, in one
+This guide is for the author of a library crate: naming it, getting it ready for the registry, submitting it, and withdrawing a version.
+Published there, the crate is a **can**: its source, specifications and proofs, in one
 archive that never changes, which anyone adds to a project with `rack add NAME`.
 
 You need rack with its toolchain, on the host it supports, Ubuntu 24.04:
@@ -154,7 +154,7 @@ one file, `cans/NAME.toml`. Your source stays in your own repository.
 
 - **A new version**: add its table at the end of the file.
 
-Once it is merged by the community, the can is available in the rattle can registry: anyone adds it with `rack add NAME`.
+Once it is merged by the community, the crate is available in the registry: anyone adds it with `rack add NAME`.
 
 ## Withdraw a version, or hand the can over
 

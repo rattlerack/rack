@@ -9,7 +9,7 @@ What you trust when you use rack, what a proof it reports means, and what it doe
 ## What you trust
 
 Using rack, you trust your own project, your computer and its operating system, the toolchain you installed, and the
-rattle cans you add. A can is in the registry because the community merged
+cans you add. A can is in the registry because the community merged
 [its pull request](../how-to/publish-a-can.md#submit-it). `rack info NAME` says who owns a
 can and where its source is.
 

@@ -171,7 +171,7 @@ command ends, even if it was killed.
 by Rattle, the toolchain, rack or another author, and the message says by which: give the library another.
 `uncommitted` means that a file of the can is not what the git commit has, or that the repository has no
 commit: commit the files it names, or restore them. See
-[Publish a rattle can](publish-a-can.md).
+[Submit a crate](publish-a-can.md).
 
 ## INTERNAL (exit 9)
 

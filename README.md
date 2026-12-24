@@ -2,9 +2,9 @@
 
 RattleRack is a developer distribution for the Rattle language: `rack`, a toolchain,
 project CLI written in Rust; a prebuilt, pinned Rattle toolchain; a curated registry
-of signed rattle cans; and a reproducible, proof-enabled Bazel build workflow.
+of signed Rattle crates; and a reproducible, proof-enabled Bazel build workflow.
 
-A **rattle can** (a **can**, for short) is a Rattle library published in rack's registry: its source,
+A **can**, short for rattle can, is a Rattle crate published in rack's registry: its source,
 specifications and proofs, in one archive that never changes. The registry checks every proof
 before it publishes one, and `rack verify` checks them all again on your machine.
 
@@ -28,7 +28,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 - How-to guides: [install rack and the Rattle toolchain](docs/how-to/install-rack.md),
   [developing Rattle projects with rack](docs/how-to/everyday-work.md),
   [build offline and on another host](docs/how-to/build-offline.md),
-  [publish a rattle can](docs/how-to/publish-a-can.md),
+  [submit a crate](docs/how-to/publish-a-can.md),
   [troubleshoot](docs/how-to/troubleshoot.md)
 - Reference: [rack commands](docs/reference/cli.md), [platform, contents and limits](docs/reference/release.md),
   [the registry](docs/reference/registry.md)

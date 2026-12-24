@@ -57,8 +57,8 @@ rack lock
 ```
 
 `rack lock` fetched the registry's catalog and wrote `rack.lock`, which names the toolchain by its archive's
-SHA-256 and the catalog it was resolved from. The program uses no rattle can, a library from the
-registry, so the lock names none.
+SHA-256 and the catalog it was resolved from. The program uses no crate from the registry, so
+the lock names none.
 
 ## Test, build and run it
 
@@ -149,6 +149,6 @@ alone, offline. Next:
 
 - [Developing Rattle projects with rack](../how-to/everyday-work.md): the quick check, and reading what failed
 - [Build offline and on another host](../how-to/build-offline.md)
-- [Publish a rattle can](../how-to/publish-a-can.md)
+- [Submit a crate](../how-to/publish-a-can.md)
 - [Trust and proofs](../explanation/trust-and-proofs.md): what those proofs mean, and what
   they do not

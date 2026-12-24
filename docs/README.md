@@ -21,9 +21,8 @@ pinned Rattle toolchain; a package registry of verified Rattle libraries; and re
 It runs on Linux x86-64 with AVX2, such as Ubuntu 24.04
 ([supported platform](reference/release.md#supported-platform)).
 
-A library in the registry is a **rattle can** (a **can**, for short): its source, specifications and proofs, in one
-archive that never changes. The registry checks every proof before it publishes one, and `rack verify` checks them all
-again on your machine.
+A crate in the registry is a **can**, short for rattle can: its source, specifications and proofs, in one archive that never
+changes. The registry checks every proof before it publishes one, and `rack verify` checks them all again on your machine.
 
 ## Start here
 
@@ -38,7 +37,7 @@ again on your machine.
 - [Work on several projects in one repository](how-to/use-a-workspace.md): a workspace, whose members use each other from
   source
 - [Build offline and on another host](how-to/build-offline.md)
-- [Publish a rattle can](how-to/publish-a-can.md): share a Rattle library
+- [Submit a crate](how-to/publish-a-can.md): share a Rattle library
 - [Troubleshoot rack](how-to/troubleshoot.md)
 
 ## Look something up

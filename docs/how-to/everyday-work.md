@@ -132,7 +132,7 @@ with `STALE_LOCK`.
    `rack verify` writes `.rack/reports/trust-report.md`: what was checked, and what that trusts.
 3. Commit, and tag the commit.
 4. Give a program's users the file in `.rack/out/` that `rack build` made. To publish a library, see
-   [Publish a rattle can](publish-a-can.md).
+   [Submit a crate](publish-a-can.md).
 
 ## Use rack from a script or an agent
 
