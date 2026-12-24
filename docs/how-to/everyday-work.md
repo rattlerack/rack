@@ -131,7 +131,8 @@ error: the codegen interfaces don't describe `moves::Move`, so one is out of dat
   | ^
 ```
 
-Say so in `rack.toml`, above `[dependencies]`:
+Say so in `rack.toml`, above `[dependencies]`. This needs rack 0.118 or newer, and an older one refuses the key:
+`rack --version` says which you have.
 
 ```toml
 const-eval = true
