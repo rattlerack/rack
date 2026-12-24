@@ -30,7 +30,7 @@ mod proofs;
 pub(crate) mod txn;
 mod workspace;
 
-pub use check::{CheckFacts, CheckPlan, PartAction, PartFacts, Reason, decide_check, decide_part};
+pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason, Said, decide_check, decide_part, goes_on, say};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
     BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, generate_build, generate_module, generate_root_module, member_target, can_label, root_target, sealed,

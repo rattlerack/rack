@@ -603,7 +603,7 @@ fn build_checks_proofs_and_tests_run() -> Outcome {
     }
     let status = Command::new(out.join("results/workspace/bazel-bin/app/app")).status().unwrap();
     assert_eq!(status.code(), Some(100), "the program exited with {status}, want status 100");
-    let (o, err) = test(&Cancel::new(), &s, &w, &targets(&["//bounds:bounds_test"]), &dir.path().join("out2"));
+    let (o, err) = test(&Cancel::new(), &s, &w, &[], &targets(&["//bounds:bounds_test"]), &dir.path().join("out2"));
     if let Err(e) = err {
         panic!("test: {e}\n{}", o.map(|o| o.diagnostics).unwrap_or_default());
     }
@@ -618,7 +618,7 @@ fn false_proof_fails_as_proof_failure() -> Outcome {
     let input = fixture(&dir, &m);
     // The false contract: clamp returns its value unchanged.
     edit(&input.join("bounds/src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
-    let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
+    let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &[], &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
     want_failure(&o, err, Code::ProofFailed, "RattleTheorem");
     Ok(())
 }
@@ -628,7 +628,7 @@ fn failing_test_fails_as_test_failure() -> Outcome {
     let dir = Scratch::new("failing-test");
     let input = fixture(&dir, &m);
     edit(&input.join("bounds/src/lib.rt"), "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
-    let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
+    let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &[], &targets(&["//bounds:bounds_test"]), &dir.path().join("out"));
     want_failure(&o, err, Code::TestFailed, "//bounds:bounds_test");
     Ok(())
 }

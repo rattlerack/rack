@@ -197,7 +197,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `fetch` | Checks the lock, the toolchain and the catalog, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
 | `build` | Builds the project from its lock, and copies the result to `.rack/out/`. A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. | `{target, artifactPath, toolchain, proofsChecked, proofResults}`: `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results |
-| `test` | Runs the project's tests from its lock, every proof checked or its kept result taken, and says how many ran. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran |
+| `test` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, and says how many ran. A project without tests fails with `BUILD_FAILED`, or with `PROOF_FAILED` when a proof does not check. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
 | `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
@@ -215,8 +215,10 @@ nothing re-locks on its own.
 
 ### The quick check
 
-`rack check` runs the toolchain's own trial of your crate over what the last trial proved, so it does again only what
-an edit changed. A pass says that no goal is open. It is not a build's pass: the proofs are not linked, the
+`rack check` runs the toolchain's own trial of your crate twice, with its tests and as it ships without them, each over
+what the last one proved, so it does again only what an edit changed. A pass says that no goal is open in either; a
+crate that has no tests is checked all the same. When rack cannot tell from a trial's answer that it checked the
+crate, it fails with `INTERNAL`, and nothing counts as proved. A pass is not a build's pass: the proofs are not linked, the
 contracts of the project's cans are taken as they are, no test runs, and nothing is written to `.rack/out`.
 `rack build`, `rack test` and `rack verify` check everything afresh and read nothing that it keeps.
 

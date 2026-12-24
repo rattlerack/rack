@@ -1,8 +1,12 @@
 //! The quick check of a crate and its tests (rack check, sections 7.6 and 8.2, F21): the toolchain's own
-//! trial of the crate's theorem, run over a cache of the last trial's, without Bazel. Bazel only
-//! prepares it: it builds what the trial reads, once for each toolchain and once for each lock.
+//! trials of the crate's theorem, run over a cache of the last ones', without Bazel. Bazel only
+//! prepares it: it builds what the trials read, once for each toolchain and once for each lock.
 //!
-//! The trial gives no verdict, and no build, test or verify reads anything kept here.
+//! There are two trials, each a theorem of the whole crate: with its tests, and as it ships. The
+//! first proves nothing of a crate that has no tests, and says so with a status of 0; so a check rests on what
+//! each trial says, never on its status alone ([`rack_project::say`]).
+//!
+//! A trial gives no verdict, and no build, test or verify reads anything kept here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,7 +15,7 @@ use std::path::Path;
 
 use rack_bazel::{Confine, GIVEN_PATH, Spec, Tree, build_tree, read_links};
 use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, CheckFacts, MANIFEST_FILE, MODULE_FILE, PartAction, decide_check, decide_part, member_path};
+use rack_project::{Answer, BUILD_FILE, CheckFacts, MANIFEST_FILE, MODULE_FILE, Of, PartAction, Said, decide_check, decide_part, goes_on, member_path, say};
 use rack_toolchain::Inventory;
 use rack_transport::Cancel;
 
@@ -24,17 +28,25 @@ use crate::staged::{Staged, graph_text, same_graph};
 const MAIN: &str = "_main";
 /// The trial's cache, under /scratch.
 const STATE: &str = "state";
-/// In the project's part: the trial's script, without the names of the proof files; the arguments
-/// of the compiler's step that reads the source alone; and the folders of the project's cans.
-const SCRIPT: &str = "trial.sh";
-const SOURCE_STEP: &str = "source.sh";
+/// In the project's part: the folders of the project's cans.
 const MODULES: &str = "modules";
+
+/// In the project's part too: a trial's script, without the names of the proof files, and the
+/// compiler's step that reads the trial's source alone.
+fn script_names(of: Of) -> [&'static str; 2] {
+    match of {
+        Of::WithTests => ["tests.sh", "tests-source.sh"],
+        Of::Shipped => ["shipped.sh", "shipped-source.sh"],
+    }
+}
+
 /// Where the names of the proof files go in the script.
 const PROOF_WORDS: &str = "@RACK_PROOF_WORDS@";
 
-/// Runs the trial and, when it fails, the step that reads the source alone, to tell a crate that
-/// does not compile (3) from one whose proofs do not check (4).
-const RUN: &str = "cd _main; status=0; bash ../trial.sh \"$@\" || status=$?; [ $status -ne 0 ] || exit 0; [ $status -lt 125 ] || exit $status; bash ../source.sh > /dev/null 2>&1 || exit 3; exit 4";
+/// Runs the trial whose two scripts it is given and, when it fails, the step that reads the source
+/// alone, to tell a crate that does not compile (3) from one whose proofs do not check (4). The
+/// file that a trial leaves when it proves nothing is never an earlier trial's.
+const RUN: &str = "cd _main; trial=$1 source=$2; shift 2; rm -f \"$RATTLE_DEV_STATE/theorem\"; status=0; bash \"../$trial\" \"$@\" || status=$?; [ $status -ne 0 ] || exit 0; [ $status -lt 125 ] || exit $status; bash \"../$source\" > /dev/null 2>&1 || exit 3; exit 4";
 const DOES_NOT_COMPILE: i32 = 3;
 const DOES_NOT_PROVE: i32 = 4;
 
@@ -47,7 +59,9 @@ pub struct Quick<'a> {
     check_toolchain: &'a dyn Fn() -> Result<()>,
     shared: Part,
     project: Part,
-    cache: Part,
+    /// The caches of the trials with the crate's tests and of the crate as it ships.
+    tests: Part,
+    shipped: Part,
     say: &'a dyn Fn(&str),
     /// Gives the kept proof results to what prepares the project's part.
     reusing: Option<StartReusing<'a>>,
@@ -56,9 +70,10 @@ pub struct Quick<'a> {
 /// Starts a reuse of kept proof results, where the toolchain and the run allow one.
 pub type StartReusing<'a> = &'a dyn Fn() -> Result<Option<Reusing<'a>>>;
 
-/// How a trial ended.
+/// How a check ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trial {
+    /// The crate and its tests were checked, and no goal is open.
     Passed,
     /// The compiler's own report.
     DoesNotCompile(String),
@@ -184,32 +199,34 @@ fn scripts(written: &str, files: &BTreeSet<String>, at_crate: &str) -> Result<(S
     Ok((trial, format!("exec {} mir --output /scratch/tmp/source.mir {}\n", quoted(&all[0]), source.join(" "))))
 }
 
-/// What Bazel built for a project's trial.
+/// What Bazel built for a project's trials.
 struct Prepared {
-    /// The script it wrote.
-    script: String,
-    /// The folders of the modules it reads, on the host.
+    /// The scripts it wrote, of the trial with the crate's tests and of the crate as it ships.
+    scripts: [(Of, String); 2],
+    /// The folders of the modules they read, on the host.
     modules: std::path::PathBuf,
     /// The links in them, into the toolchain.
     links: BTreeMap<String, String>,
 }
 
-/// Has Bazel build what a project's trial reads, and exports it to `out`.
+/// Has Bazel build what a project's trials read, and exports it to `out`. The trial of the crate as it
+/// ships reads nothing that the one with its tests does not.
 fn prepare(cancel: &Cancel, s: &dyn Confine, st: &Staged, input: &Path, out: &Path) -> Result<Prepared> {
     let (name, own) = (&st.targets[0], own_folder(st));
-    let target = format!("{name}.tests.dev");
+    let (target, shipped) = (format!("{name}.tests.dev"), format!("{name}.dev"));
     let tree = format!("{}/{target}.runfiles", st.built(name));
-    let (_, built) = build_tree(cancel, s, &st.bazel_workspace(input), &[st.label(name, &target)], &tree, out);
+    let result = format!("{}/{shipped}", st.built(name));
+    let (_, built) = build_tree(cancel, s, &st.bazel_workspace(input), &[st.label(name, &target), st.label(name, &shipped)], std::slice::from_ref(&result), &tree, out);
     built.map_err(|e| st.with_folders(e))?;
     let modules = out.join("trees").join(&tree);
-    let script = modules.join(&own).join(&target);
-    let script = fs::read_to_string(&script).map_err(io_err(format!("cannot read {}", script.display())))?;
+    let read = |script: std::path::PathBuf| fs::read_to_string(&script).map_err(io_err(format!("cannot read {}", script.display())));
+    let scripts = [(Of::WithTests, read(modules.join(&own).join(&target))?), (Of::Shipped, read(out.join("results").join(&result))?)];
     // The project's own files are staged for each check, and Bazel's lists serve no trial.
     for name in [own.as_str(), MAIN, "MANIFEST", "_repo_mapping"] {
         rack_project::remove_tree(&modules.join(name)).map_err(io_err("cannot clear what Bazel exported"))?;
     }
     let links = read_links(out, &tree)?.into_iter().filter(|(at, _)| ![own.as_str(), MAIN].contains(&top(at))).collect();
-    Ok(Prepared { script, modules, links })
+    Ok(Prepared { scripts, modules, links })
 }
 
 /// The folder of the crate checked, among those of the modules that its trial reads.
@@ -237,18 +254,20 @@ impl<'a> Quick<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(st: &'a Staged, inventory: &'a Inventory, check_toolchain: &'a dyn Fn() -> Result<()>, prepared: &Path, toolchain_sha256: &str, lock: &[u8], say: &'a dyn Fn(&str)) -> Result<Quick<'a>> {
         // Raised when what a part holds changes.
-        let format = 2;
+        let format = 3;
         let listed: String = inventory.iter().map(|(path, digest)| format!("{digest}  {path}\n")).collect();
         let toolchain_key = rack_project::sha256(format!("{format}\n{toolchain_sha256}\n{listed}").as_bytes());
         let kept = st.state.join("check");
         // Each member of a workspace has its own.
         let kept = if st.workspace.listed { kept.join(&st.targets[0]) } else { kept };
+        let cache_key = rack_project::sha256(format!("{toolchain_key}\n{}", rack_project::sha256(lock)).as_bytes());
         Ok(Quick {
             st,
             inventory,
             check_toolchain,
             project: Part { dir: kept.join("project"), key: project_key(&toolchain_key, lock, st)? },
-            cache: Part { dir: kept.join("cache"), key: rack_project::sha256(format!("{toolchain_key}\n{}", rack_project::sha256(lock)).as_bytes()) },
+            tests: Part { dir: kept.join("cache"), key: cache_key.clone() },
+            shipped: Part { dir: kept.join("shipped-cache"), key: cache_key },
             shared: Part { dir: prepared.join(toolchain_sha256), key: toolchain_key },
             say,
             reusing: None,
@@ -289,7 +308,7 @@ impl<'a> Quick<'a> {
 
     /// What the check does about each part.
     fn facts(&self) -> CheckFacts {
-        CheckFacts { shared: self.shared.look(), project: self.project.look(), cache: self.cache.look() }
+        CheckFacts { shared: self.shared.look(), project: self.project.look(), tests: self.tests.look(), shipped: self.shipped.look() }
     }
 
     /// Makes the project's own parts where they are missing or cannot be used.
@@ -300,8 +319,10 @@ impl<'a> Quick<'a> {
             (self.say)(&reason(plan.project, &format!("preparing {} for quick checks", self.st.targets[0])));
             self.make_project(cancel, s)?;
         }
-        if let PartAction::Remake(why_) = plan.cache {
-            (self.say)(&format!("starting the quick check's cache again: {}", why(why_)));
+        for (action, whose) in [(plan.tests, "cache"), (plan.shipped, "cache of the crate without its tests")] {
+            if let PartAction::Remake(why_) = action {
+                (self.say)(&format!("starting the quick check's {whose} again: {}", why(why_)));
+            }
         }
         Ok(())
     }
@@ -350,11 +371,14 @@ impl<'a> Quick<'a> {
             })();
             let _ = rack_project::remove_tree(&input);
             let (made, files) = made?;
-            let (trial, source) = scripts(&made.script, &files, &to_own(self.st))?;
             let part = temp.join("part");
             fs::create_dir_all(part.join(MODULES)).map_err(io_err("cannot prepare the project"))?;
-            fs::write(part.join(SCRIPT), trial).map_err(io_err("cannot prepare the project"))?;
-            fs::write(part.join(SOURCE_STEP), source).map_err(io_err("cannot prepare the project"))?;
+            for (of, written) in &made.scripts {
+                let (trial, source) = scripts(written, &files, &to_own(self.st))?;
+                for (name, text) in script_names(*of).into_iter().zip([trial, source]) {
+                    fs::write(part.join(name), text).map_err(io_err("cannot prepare the project"))?;
+                }
+            }
             // What the toolchain alone decides is the shared part's: a project's copy of it is not kept.
             let shared = folders(&self.shared.files())?;
             for module in folders(&made.modules)?.difference(&shared) {
@@ -394,52 +418,80 @@ impl<'a> Quick<'a> {
         Error::new(Code::Integrity, format!("installed toolchain {id} is damaged: run `rack toolchain remove {id}` and install it again: {rel}: {why}")).with("toolchain", id).with("file", rel)
     }
 
-    /// Runs the trial, of the functions whose names start with `only` or of all. Every part but the
-    /// cache is ready.
+    /// Runs the trials, of the functions whose names start with `only` or of all. Every part but the
+    /// caches is ready.
     pub fn trial(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>) -> Result<Trial> {
         self.st.validate()?;
-        let temp = self.cache.workshop()?;
-        let result = self.trial_in(cancel, s, only, &temp);
+        let temp = self.tests.workshop()?;
+        let result = self.trials_in(cancel, s, only, &temp);
         let _ = rack_project::remove_tree(&temp);
         result
     }
 
-    fn trial_in(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path) -> Result<Trial> {
+    /// The crate with its tests is tried first, since what it finds of the crate itself needs no
+    /// other trial to report it.
+    fn trials_in(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path) -> Result<Trial> {
+        let staged = self.stage(temp)?;
+        let (tests, tests_said) = self.try_one(cancel, s, only, temp, &staged, Of::WithTests)?;
+        let (shipped, shipped_said) = if goes_on(tests) { self.try_one(cancel, s, only, temp, &staged, Of::Shipped)? } else { (Answer::NotRun, String::new()) };
+        let of = |of: Of| if of == Of::WithTests { tests_said.clone() } else { shipped_said.clone() };
+        let name = &self.st.targets[0];
+        match (say(tests, shipped), only) {
+            (Said::NoOpenGoals, _) => Ok(Trial::Passed),
+            (Said::DoesNotCompile(it), _) => Ok(Trial::DoesNotCompile(of(it))),
+            (Said::DoesNotProve(it), _) => Ok(Trial::DoesNotProve(of(it))),
+            (Said::NoSuchName, Some(only)) => Err(Error::new(Code::InvalidArgument, format!("no function's name starts with {only:?}")).with("name", only)),
+            (Said::NoSuchName, None) | (Said::CannotTell, _) => {
+                let said = format!("{tests_said}{shipped_said}");
+                Err(unknown(&format!("rack cannot tell from its answer that {name} and its tests were checked, so take nothing as proved: run `rack build`")).with("diagnostics", said))
+            }
+        }
+    }
+
+    /// Stages what both trials read in `temp`.
+    fn stage(&self, temp: &Path) -> Result<TrialInputs> {
         let (input, toolchain) = (temp.join("input"), temp.join("toolchain"));
-        let main = input.join(MAIN);
-        for dir in [&main, &toolchain] {
+        for dir in [&input.join(MAIN), &toolchain] {
             fs::DirBuilder::new().recursive(true).mode(0o755).create(dir).map_err(io_err("cannot stage the check"))?;
         }
         let own = input.join(own_folder(self.st));
         self.st.copy_sources(self.st.member(&self.st.targets[0]), &own)?;
         self.copy_toolchain(&toolchain)?;
-        let read = |name: &str| fs::read_to_string(self.project.files().join(name)).map_err(io_err(format!("cannot read {name}")));
-        let script = read(SCRIPT)?.replacen(PROOF_WORDS, &proof_words(&proof_files(&own)?, &to_own(self.st)), 1);
-        for (name, text) in [(SCRIPT, script), (SOURCE_STEP, read(SOURCE_STEP)?)] {
-            fs::write(input.join(name), text).map_err(io_err("cannot stage the check"))?;
+        let named = proof_words(&proof_files(&own)?, &to_own(self.st));
+        for name in [Of::WithTests, Of::Shipped].into_iter().flat_map(script_names) {
+            let script = fs::read_to_string(self.project.files().join(name)).map_err(io_err(format!("cannot read {name}")))?;
+            fs::write(input.join(name), script.replacen(PROOF_WORDS, &named, 1)).map_err(io_err("cannot stage the check"))?;
         }
+        let parts = BTreeMap::from([("shared".to_string(), self.shared.files()), ("project".to_string(), self.project.files().join(MODULES))]);
         let mut links = BTreeMap::new();
-        for (part, dir) in [("shared", self.shared.files()), ("project", self.project.files().join(MODULES))] {
-            for module in folders(&dir)? {
+        for (part, dir) in &parts {
+            for module in folders(dir)? {
                 links.insert(module.clone(), format!("{GIVEN_PATH}/{part}/{module}"));
             }
         }
-        let mut given = BTreeMap::from([("shared".to_string(), self.shared.files()), ("project".to_string(), self.project.files().join(MODULES))]);
-        let mut copies = BTreeMap::new();
-        if decide_part(self.cache.look()) == PartAction::Use {
-            given.insert("cache".into(), self.cache.files());
+        Ok(TrialInputs { input, toolchain, parts, links })
+    }
+
+    /// Runs one trial over its own cache, and gives its answer with all that it wrote.
+    fn try_one(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path, staged: &TrialInputs, of: Of) -> Result<(Answer, String)> {
+        let (cache, out) = match of {
+            Of::WithTests => (&self.tests, temp.join("out-tests")),
+            Of::Shipped => (&self.shipped, temp.join("out-shipped")),
+        };
+        let (mut given, mut copies) = (staged.parts.clone(), BTreeMap::new());
+        if decide_part(cache.look()) == PartAction::Use {
+            given.insert("cache".into(), cache.files());
             copies.insert(STATE.to_string(), format!("{GIVEN_PATH}/cache"));
         }
-        let mut command: Vec<String> = ["bash", "-c", RUN, "rack-check"].map(String::from).into();
+        let mut command: Vec<String> = ["bash", "-c", RUN, "rack-check"].into_iter().chain(script_names(of)).map(String::from).collect();
         command.extend(only.iter().flat_map(|name| ["--only".to_string(), name.to_string()]));
-        let out = temp.join("out");
         let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
         let spec = Spec {
-            toolchain: Some(toolchain),
-            input: Some(input),
+            toolchain: Some(staged.toolchain.clone()),
+            input: Some(staged.input.clone()),
             given,
             copies,
-            links,
+            links: staged.links.clone(),
             command,
             env: BTreeMap::from([("RATTLE_DEV_STATE".to_string(), format!("{}/{STATE}", rack_bazel::SCRATCH_PATH))]),
             trees: vec![Tree { path: STATE.into(), always: true }],
@@ -457,26 +509,41 @@ impl<'a> Quick<'a> {
         if ended.oom_kills > 0 {
             return Err(Error::new(Code::BuildFailed, "the check ran out of its memory limit"));
         }
-        let trial = match ended.exit_code {
-            0 => Trial::Passed,
-            DOES_NOT_COMPILE => Trial::DoesNotCompile(said),
-            DOES_NOT_PROVE => {
-                if let Some(name) = only
-                    && said.contains(&format!("no function's name starts with `{name}`"))
-                {
-                    return Err(Error::new(Code::InvalidArgument, format!("no function's name starts with {name:?}")).with("name", name));
-                }
-                Trial::DoesNotProve(said)
-            }
-            status => return Err(Error::new(Code::BuildFailed, format!("the check failed with status {status}")).with("diagnostics", said)),
+        let Some(answer) = answer(&self.st.targets[0], ended.exit_code, &said, only) else {
+            return Err(Error::new(Code::BuildFailed, format!("the check failed with status {}", ended.exit_code)).with("diagnostics", said));
         };
         // A failed trial's cache serves the next one as well.
-        let cache = out.join("trees").join(STATE);
-        if cache.is_dir() {
-            self.cache.put(&cache, &BTreeMap::new())?;
+        let made = out.join("trees").join(STATE);
+        if made.is_dir() {
+            cache.put(&made, &BTreeMap::new())?;
         }
-        Ok(trial)
+        Ok((answer, said))
     }
+}
+
+/// What both trials of a check read, staged on the host.
+struct TrialInputs {
+    input: std::path::PathBuf,
+    toolchain: std::path::PathBuf,
+    parts: BTreeMap<String, std::path::PathBuf>,
+    links: BTreeMap<String, String>,
+}
+
+/// What a trial of the crate `name` answered, from its status and all that it wrote; `None` for a
+/// status that no trial ends with. A status of 0 is a pass only with the line that Rattle's script
+/// ends a pass with: a trial that checked nothing has that status too.
+fn answer(name: &str, status: i32, said: &str, only: Option<&str>) -> Option<Answer> {
+    let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    let given = only.map(|only| format!(", given --only {only}")).unwrap_or_default();
+    Some(match status {
+        0 if last.starts_with(&format!("{name} passes its trial{given}. ")) => Answer::Passed,
+        0 if last == format!("{name} has no tests to prove.") => Answer::NoTests,
+        0 => Answer::Unclear,
+        DOES_NOT_COMPILE => Answer::DoesNotCompile,
+        DOES_NOT_PROVE if only.is_some_and(|only| said.contains(&format!("no function's name starts with `{only}`"))) => Answer::NoName,
+        DOES_NOT_PROVE => Answer::DoesNotProve,
+        _ => return None,
+    })
 }
 
 fn reason(action: PartAction, doing: &str) -> String {
@@ -487,10 +554,14 @@ fn reason(action: PartAction, doing: &str) -> String {
 }
 
 /// What the project's part is made from, beside the toolchain: the lock, the crate's generated files,
-/// and all the sources of the workspace's members below it, whose interfaces and contracts the
+/// the name of its root, which its scripts give, and all the sources of the workspace's members below it, whose interfaces and contracts the
 /// part holds.
 fn project_key(toolchain_key: &str, lock: &[u8], st: &Staged) -> Result<String> {
     let mut all = format!("{toolchain_key}\n{}\n", rack_project::sha256(lock));
+    let own = st.top.join(&st.member(&st.targets[0]).folder);
+    for root in ["src/lib.rs", "src/lib.rt", "src/main.rs", "src/main.rt"].into_iter().filter(|root| own.join(root).exists()) {
+        all.push_str(&format!("{root}\n"));
+    }
     let mut add = |path: &Path, shown: &str| -> Result<()> {
         let data = fs::read(path).map_err(io_err(format!("cannot read {shown}")))?;
         all.push_str(&format!("{shown} {}\n", rack_project::sha256(&data)));
@@ -605,6 +676,41 @@ mod tests {
         let bare = WRITTEN.replace("NAMES ", "");
         let (trial, _) = scripts(&bare, &files(&[]), "").unwrap();
         assert_eq!(trial.replacen(PROOF_WORDS, &proof_words(&have, ""), 1), written);
+    }
+
+    // The crate as it ships has the same script but for `--tests`.
+    #[test]
+    fn the_shipped_crates_source_step_has_no_tests() {
+        let (trial, source) = scripts(&WRITTEN.replace("'--tests' ", "").replace("NAMES", "'--spec' 'Lib.antt=specs/Lib.antt'"), &files(&["specs/Lib.antt"]), "").unwrap();
+        assert!(!trial.contains("--tests") && !source.contains("--tests"), "{trial}{source}");
+    }
+
+    // The lines are those that Rattle's bazel/dev.bzl ends a trial with.
+    #[test]
+    fn a_status_of_0_is_a_pass_only_when_the_trial_says_so() {
+        let passes = "demo passes its trial. Only a build checks the rest, and gives a verdict.\n";
+        let named = "demo passes its trial, given --only next. Only a build checks the rest, and gives a verdict.\n";
+        for (status, said, only, want) in [
+            (0, passes, None, Some(Answer::Passed)),
+            (0, named, Some("next"), Some(Answer::Passed)),
+            (0, "demo has no tests to prove.\n", None, Some(Answer::NoTests)),
+            (0, "demo has no tests to prove.\n", Some("next"), Some(Answer::NoTests)),
+            // A trial of other functions than those asked for, of another crate, or that says nothing.
+            (0, named, None, Some(Answer::Unclear)),
+            (0, passes, Some("next"), Some(Answer::Unclear)),
+            (0, named, Some("nex"), Some(Answer::Unclear)),
+            (0, "demo2 passes its trial. Only a build\n", None, Some(Answer::Unclear)),
+            (0, "demo passes its trial. Only a build\nand more\n", None, Some(Answer::Unclear)),
+            (0, "", None, Some(Answer::Unclear)),
+            (3, passes, None, Some(Answer::DoesNotCompile)),
+            (4, "error: no function's name starts with `next`\n", Some("next"), Some(Answer::NoName)),
+            (4, "error: no function's name starts with `next`\n", None, Some(Answer::DoesNotProve)),
+            (4, "error: goals\n", Some("next"), Some(Answer::DoesNotProve)),
+            (1, passes, None, None),
+            (137, "", None, None),
+        ] {
+            assert_eq!(answer("demo", status, said, only), want, "{status} {said:?} {only:?}");
+        }
     }
 
     #[test]

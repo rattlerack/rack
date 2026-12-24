@@ -218,16 +218,17 @@ impl Workspace {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn invoke(&self, cancel: &Cancel, s: &dyn Confine, command: &str, targets: &[String], results: &[String], trees: Vec<Tree>, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
-        if let Err(e) = self.validate(targets) {
+    fn invoke(&self, cancel: &Cancel, s: &dyn Confine, wanted: Wanted, results: &[String], trees: Vec<Tree>, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+        let Wanted { command, targets, tests } = wanted;
+        if let Err(e) = self.validate(&targets) {
             return (None, Err(e));
         }
         // The sandbox bounds the output, so all of it is kept.
         let diagnostics = Arc::new(Mutex::new(Followed::new(self.progress.clone())));
-        let mut spec = self.spec(self.argv(command, targets));
+        let mut spec = self.spec(self.argv(command, &targets));
         spec.results = results.to_vec();
         spec.logs = vec![EVENTS_LOG.into()];
-        let test_logs: BTreeMap<String, String> = if command == "test" { targets.iter().map(|t| (t.clone(), test_log(t))).collect() } else { BTreeMap::new() };
+        let test_logs: BTreeMap<String, String> = tests.iter().map(|t| (t.clone(), test_log(t))).collect();
         spec.logs.extend(test_logs.values().cloned());
         spec.trees = trees;
         if let Some(r) = &self.results {
@@ -254,9 +255,17 @@ impl Workspace {
         };
         o.failed_actions = events.failed.clone();
         o.tests = events.tests.clone();
-        let verdict = o.classify(command, targets, &events);
+        let verdict = o.classify(command, &tests, &events);
         (Some(o), verdict)
     }
+}
+
+/// What a run of Bazel is for: its command, the targets it builds, and those of them that are tests, which
+/// have to run and pass.
+struct Wanted {
+    command: &'static str,
+    targets: Vec<String>,
+    tests: Vec<String>,
 }
 
 /// The folder, among those of the modules Bazel reads, of a can's or a workspace's member's module.
@@ -307,23 +316,24 @@ impl std::fmt::Display for FailedAction {
 /// to `export_dir`. It fails with PROOF_FAILED when a proof does not check, BUILD_FAILED for any
 /// other failure. The outcome is given whenever the sandbox ran, with or without the failure.
 pub fn build(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
-    w.invoke(cancel, s, "build", targets, results, vec![], export_dir)
+    w.invoke(cancel, s, Wanted { command: "build", targets: targets.to_vec(), tests: vec![] }, results, vec![], export_dir)
 }
 
-/// Builds targets as [`build`] does, and exports a folder of what it made, a path under /scratch.
-pub fn build_tree(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], tree: &str, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
-    w.invoke(cancel, s, "build", targets, &[], vec![Tree { path: tree.into(), always: false }], export_dir)
+/// Builds targets as [`build`] does, and exports a folder of what it made too, a path under /scratch.
+pub fn build_tree(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], results: &[String], tree: &str, export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    w.invoke(cancel, s, Wanted { command: "build", targets: targets.to_vec(), tests: vec![] }, results, vec![Tree { path: tree.into(), always: false }], export_dir)
 }
 
-/// Runs test targets with proofs checked: rattle_test's harness on the crate's tests. It fails
-/// with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
+/// Runs test targets with proofs checked: rattle_test's harness on the crate's tests, which rests on
+/// the proofs of the crate with its tests alone. `beside` are built too, with every proof checked: the
+/// crates as they ship. It fails with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
 /// tests did not all run and pass, and BUILD_FAILED for any other failure.
-pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
-    w.invoke(cancel, s, "test", targets, &[], vec![], export_dir)
+pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, beside: &[String], tests: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    w.invoke(cancel, s, Wanted { command: "test", targets: [beside, tests].concat(), tests: tests.to_vec() }, &[], vec![], export_dir)
 }
 
 impl Outcome {
-    fn classify(&self, command: &str, targets: &[String], e: &Events) -> Result<()> {
+    fn classify(&self, command: &str, tests: &[String], e: &Events) -> Result<()> {
         let res = &self.result;
         // What the compiler reports, or, when it reports nothing, the start of what Bazel does.
         let detail = |err: Error| {
@@ -356,13 +366,11 @@ impl Outcome {
         if !e.finished {
             return Err(detail(Error::new(Code::BuildFailed, format!("bazel {command} exited without finishing its build events"))));
         }
-        if command == "test" {
-            for t in targets {
-                let status = self.tests.get(t).map(String::as_str).unwrap_or("");
-                if status != "PASSED" {
-                    let status = if status.is_empty() { "did not run".to_string() } else { status.to_lowercase() };
-                    return Err(detail(Error::new(Code::TestFailed, format!("test {t} {status}"))));
-                }
+        for t in tests {
+            let status = self.tests.get(t).map(String::as_str).unwrap_or("");
+            if status != "PASSED" {
+                let status = if status.is_empty() { "did not run".to_string() } else { status.to_lowercase() };
+                return Err(detail(Error::new(Code::TestFailed, format!("test {t} {status}"))));
             }
         }
         Ok(())

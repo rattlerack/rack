@@ -32,7 +32,9 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 7] = [
+    let tests: [Test; 9] = [
+        ("tests_pass_only_with_the_shipped_crate_proved", tests_pass_only_with_the_shipped_crate_proved),
+        ("quick_check_of_a_crate_without_tests", quick_check_of_a_crate_without_tests),
         ("const_eval_takes_another_cans_layout", const_eval_takes_another_cans_layout),
         ("quick_check_of_a_program_with_cans", quick_check_of_a_program_with_cans),
         ("quick_check_survives_a_kill", quick_check_survives_a_kill),
@@ -369,6 +371,89 @@ fn quick_check_finds_what_a_build_would() -> Outcome {
     assert_eq!(said, Vec::<String>::new(), "a new file prepared something");
     fs::remove_file(dir.join("proofs/More.antt")).unwrap();
     assert_eq!(check(None).0.unwrap(), Trial::Passed);
+    Ok(())
+}
+
+// The trial of a crate with its tests proves nothing when it has none, and nothing that the tests
+// replace: the crate as it ships is checked too, whatever tests it has.
+fn quick_check_of_a_crate_without_tests() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("quick-no-tests");
+    let (dir, m) = new_project(&home, &toolchain, "kindcheck", "lib", &BTreeMap::new(), "");
+    for tree in ["specs", "proofs", "lemmas"] {
+        let _ = fs::remove_dir_all(dir.join(tree));
+    }
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    let prepared = home.path().join("prepared");
+    let lib = dir.join("src/lib.rt");
+    let check = |source: &str, only: Option<&str>| {
+        fs::write(&lib, source).unwrap();
+        let started = std::time::Instant::now();
+        let got = quick(&s, &st, &prepared, only).0;
+        println!("{:?} for {only:?} of {source:?}", started.elapsed());
+        got
+    };
+    let open = |got: Result<Trial, rack_failure::Error>, what: &str| match got.unwrap() {
+        Trial::DoesNotProve(report) => assert!(report.contains("overflow_add-result") && report.contains("`next` has goals"), "{what}: {report}"),
+        other => panic!("{what}: {other:?}"),
+    };
+
+    const OPEN: &str = "#![total]\npub fn next(x: u8) -> u8 { x + 1 }\n";
+    const EMPTY: &str = "\n#[cfg(test)]\nmod tests {}\n";
+    const ONE: &str = "\n#[test]\nfn one() { let _ = next(1); }\n";
+    const GOOD: &str = "#![total]\npub fn next(x: u8) -> u8 { x }\n";
+    open(check(OPEN, None), "no test module");
+    open(check(&format!("{OPEN}{EMPTY}"), None), "an empty test module");
+    open(check(&format!("{OPEN}{ONE}"), None), "one test");
+    open(check(OPEN, Some("next")), "no test module, by name");
+
+    // A pass, by a name too, and with tests again after a check that found none.
+    assert_eq!(check(GOOD, None).unwrap(), Trial::Passed);
+    assert_eq!(check(GOOD, Some("next")).unwrap(), Trial::Passed);
+    assert_eq!(check(&format!("{GOOD}{ONE}"), None).unwrap(), Trial::Passed);
+    assert_eq!(check(&format!("{GOOD}{ONE}"), Some("one")).unwrap(), Trial::Passed, "a name that only the tests have");
+    for source in [GOOD.to_string(), format!("{GOOD}{ONE}")] {
+        let e = check(&source, Some("no_such_function")).unwrap_err();
+        assert_eq!(e.code, Code::InvalidArgument, "{e}");
+    }
+    assert!(matches!(check("#![total]\npub fn next(x: u8) -> u8 { \"no\" }\n", None).unwrap(), Trial::DoesNotCompile(_)), "a type error without tests");
+
+    // What a Rust file ships and its tests replace.
+    fs::remove_file(&lib).unwrap();
+    let rust = |body: &str| fs::write(dir.join("src/lib.rs"), format!("#[cfg(not(test))]\npub fn at(p: *const u8) -> u8 {{ {body} }}\n\n#[test]\nfn one() {{}}\n")).unwrap();
+    rust("unsafe { *p }");
+    match quick(&s, &st, &prepared, None).0.unwrap() {
+        Trial::DoesNotProve(report) => assert!(report.contains("`at` has goals"), "{report}"),
+        other => panic!("what the tests replace: {other:?}"),
+    }
+    rust("let _ = p; 0");
+    assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
+    Ok(())
+}
+
+// The tests rest on the crate with its tests, where a Rust file may leave out what it ships: that
+// has to be proved before rack says that every proof was checked.
+fn tests_pass_only_with_the_shipped_crate_proved() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("tests-shipped");
+    let (dir, m) = new_project(&home, &toolchain, "shipped", "lib", &BTreeMap::new(), "");
+    for tree in ["specs", "proofs"] {
+        fs::remove_dir_all(dir.join(tree)).unwrap();
+    }
+    fs::remove_file(dir.join("src/lib.rt")).unwrap();
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    let run = |body: &str, out: &str| {
+        fs::write(dir.join("src/lib.rs"), format!("#[cfg(not(test))]\npub fn at(p: *const u8) -> u8 {{ {body} }}\n\n#[test]\nfn one() {{}}\n")).unwrap();
+        test_staged(&Cancel::new(), &s, &st, &home.path().join(out))
+    };
+    let (ran, err) = run("unsafe { *p }", "out-open");
+    assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "an open goal of what ships: {err:?}\n{}", diagnostics(&ran));
+    let (ran, err) = run("let _ = p; 0", "out-proved");
+    if let Err(e) = err {
+        panic!("test: {e}\n{}", diagnostics(&ran));
+    }
+    let tests = ran.unwrap().outcome.unwrap().tests;
+    assert_eq!(tests, BTreeMap::from([("//:shipped_test".to_string(), "PASSED".to_string())]));
     Ok(())
 }
 

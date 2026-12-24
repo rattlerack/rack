@@ -276,7 +276,7 @@ impl Staged {
         let crates: Vec<String> = self.targets.iter().map(|n| self.label(n, n)).collect();
         let tests: Vec<String> = self.targets.iter().map(|n| self.label(n, &rack_project::test_target(n))).collect();
         let (outcome, err) = match kind {
-            RunKind::Test => rack_bazel::test(cancel, s, &w, &tests, export_dir),
+            RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, export_dir),
             RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &[], export_dir),
             RunKind::Build => {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
@@ -429,7 +429,7 @@ pub fn build_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &
 }
 
 /// Resolves the project's graph and runs its tests, NAME_test, in the sandbox with every proof
-/// checked.
+/// checked: the crate's as it ships too, which its tests do not rest on.
 pub fn test_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Test)
 }

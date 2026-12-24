@@ -26,6 +26,8 @@ fn main() -> lungo_build::Result<()> {
         "Rack.SelfUpdate.decideUpdate",
         "Rack.Check.decidePart",
         "Rack.Check.decide",
+        "Rack.Check.goesOn",
+        "Rack.Check.say",
         "Rack.Terminal.canAsk",
         "Rack.Terminal.form",
         "Rack.Terminal.settle",

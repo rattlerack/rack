@@ -90,12 +90,12 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
         ended.unwrap_or_else(|e| panic!("build from place {}: {e}\n{}", i + 1, o.map(|o| o.diagnostics).unwrap_or_default()));
         let status = Command::new(out("build").join("results/workspace/bazel-bin/app/app")).status().unwrap();
         assert_eq!(status.code(), Some(100), "the program from place {} exited with {status}, want 100", i + 1);
-        let (o, ended) = test(&Cancel::new(), &sandbox, &w, &targets(&["//bounds:bounds_test"]), &out("test"));
+        let (o, ended) = test(&Cancel::new(), &sandbox, &w, &[], &targets(&["//bounds:bounds_test"]), &out("test"));
         ended.unwrap_or_else(|e| panic!("test from place {}: {e}\n{}", i + 1, o.map(|o| o.diagnostics).unwrap_or_default()));
         if i == 1 {
             w.input = crates(&site, "broken", &manifest.toolchain_module_version);
             edit(&w.input.join("bounds/src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
-            let (_, ended) = test(&Cancel::new(), &sandbox, &w, &targets(&["//bounds:bounds_test"]), &out("false-proof"));
+            let (_, ended) = test(&Cancel::new(), &sandbox, &w, &[], &targets(&["//bounds:bounds_test"]), &out("false-proof"));
             assert_eq!(ended.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "a false proof from place {}: {ended:?}", i + 1);
         }
         toolchain.release().unwrap();
