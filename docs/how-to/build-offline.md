@@ -26,7 +26,7 @@ While online, in the project:
 rack fetch
 ```
 
-rack refreshes the catalog, checks the lock against it and the toolchain, and caches every locked
+rack refreshes the catalog, installs the locked toolchain if you lack it, checks the lock against both, and caches every locked
 archive, checked. Nothing else is needed to build offline later, for as long as you like, unless
 `rack cache prune` removes the archives: run `rack fetch` again if it has.
 
@@ -46,8 +46,7 @@ refuses anything that catalog revokes. Once the catalog was issued more than 90 
 
 ## Reproduce a build on another host
 
-On the other host, install rack and the same toolchain (the lock names its id), then from a clone of the
-project:
+On the other host, install rack, then from a clone of the project:
 
 ```sh
 rack fetch
@@ -55,7 +54,7 @@ rack build
 cmp rack.lock ORIGINAL/rack.lock
 ```
 
-`rack build` builds exactly the locked graph, and `cmp` shows the lock is the same bytes. Every build
+`rack fetch` also installs the toolchain that the lock names, if the host lacks it. `rack build` builds exactly the locked graph, and `cmp` shows the lock is the same bytes. Every build
 runs in the sandbox at the same internal paths, whatever folder the project is in; to compare the
 results, compare the executables' SHA-256 (`sha256sum .rack/out/NAME` on each host).
 

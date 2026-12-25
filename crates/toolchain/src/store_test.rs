@@ -409,3 +409,57 @@ fn dirs_from_env() {
     let err = Dirs::from_env(|k| env.get(k).map(OsString::from)).unwrap_err();
     assert!(err.to_string().contains("XDG_DATA_HOME"), "relative XDG_DATA_HOME: {err}");
 }
+
+// An operation that needs a toolchain installs it, once: with it there, neither the archive nor the catalog is
+// fetched again. Offline it is missing, and nothing is asked of the registry.
+#[test]
+fn a_needed_toolchain_is_installed_once_and_never_offline() {
+    let mut f = Fixture::new("toolchain-needed");
+    let archive = f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    let (url, latest) = (asset_url("0.1.0", &digest(&archive)), format!("{ORIGIN}/catalog/latest.json"));
+    let err = want_code("offline", f.m.ensure_installed(&no_cancel(), "0.1.0", None, true), Code::ToolchainMissing);
+    assert!(err.to_string().contains("--offline") && err.to_string().contains("rack fetch"), "{err}");
+    assert!(f.state().is_empty() && f.origin.hits(&url) == 0 && f.origin.hits(&latest) == 0, "offline: {:?}", f.state());
+
+    f.m.ensure_installed(&no_cancel(), "0.1.0", None, false).unwrap();
+    f.m.use_toolchain("0.1.0").unwrap().release().unwrap();
+    let asked = f.origin.hits(&latest);
+    f.m.ensure_installed(&no_cancel(), "0.1.0", None, false).unwrap();
+    f.m.ensure_installed(&no_cancel(), "0.1.0", None, true).expect("installed, and offline");
+    assert_eq!((f.origin.hits(&url), f.origin.hits(&latest)), (1, asked));
+}
+
+// A toolchain that the catalog withdrew or does not list, and one with another archive than the rack ships with,
+// is refused before anything of it is fetched.
+#[test]
+fn a_needed_toolchain_is_refused_before_it_is_fetched() {
+    let mut f = Fixture::new("toolchain-needed-refused");
+    let mut urls = vec![];
+    for (id, status) in [("0.1.0", Status::Yanked), ("0.2.0", Status::Revoked), ("0.3.0", Status::Active)] {
+        let archive = f.publish(&SyntheticToolchain::new(id), status);
+        urls.push(asset_url(id, &digest(&archive)));
+    }
+    let needs = |id: &str, shipped: Option<&str>| f.m.ensure_installed(&no_cancel(), id, shipped, false);
+    want_code("yanked", needs("0.1.0", None), Code::Yanked);
+    want_code("revoked", needs("0.2.0", None), Code::Revoked);
+    want_code("not listed", needs("9.9.9", None), Code::ToolchainMissing);
+    want_code("not a version", needs("../0.3.0", None), Code::InvalidArgument);
+    want_code("another archive than shipped", needs("0.3.0", Some(&"5".repeat(64))), Code::Integrity);
+    assert!(f.state().is_empty() && urls.iter().all(|u| f.origin.hits(u) == 0), "{:?}", f.state());
+}
+
+// One that another operation installs meanwhile is waited for, and not fetched again.
+#[test]
+fn a_toolchain_that_another_installs_is_waited_for() {
+    let mut f = Fixture::new("toolchain-needed-twice");
+    let archive = f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    let url = asset_url("0.1.0", &digest(&archive));
+    f.origin.pace(&url, Duration::from_millis(100));
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..3).map(|_| s.spawn(|| f.m.ensure_installed(&no_cancel(), "0.1.0", None, false))).collect();
+        for one in all {
+            one.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(f.origin.hits(&url), 1);
+}

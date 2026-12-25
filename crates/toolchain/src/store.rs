@@ -25,6 +25,9 @@ use crate::smoke::smoke;
 /// How long an operation waits by default for another's lock.
 pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(30 * 60);
 
+/// The step of an operation that installs the toolchain it needs ([`Manager::ensure_installed`]).
+pub const TOOLCHAIN_STEP: &str = "toolchain";
+
 /// One user's toolchain store.
 pub struct Manager {
     pub dirs: Dirs,
@@ -129,6 +132,10 @@ impl Installed {
 
 fn broken(id: &str, err: Error) -> Error {
     Error::wrap(Code::Integrity, err, format!("installed toolchain {id} is damaged: run `rack toolchain remove {id}` and install it again")).with("toolchain", id)
+}
+
+fn check_id(id: &str) -> Result<()> {
+    rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))
 }
 
 fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -354,10 +361,38 @@ impl Manager {
         self.install_from(cancel, id, Some(sha256))
     }
 
-    fn install_from(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<InstallResult> {
-        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))?;
+    /// Installs toolchain `id` for an operation that needs it, as [`Manager::install`] does, or, with the digest
+    /// `shipped`, as [`Manager::install_shipped`] does. One that is installed is left as it is: whoever uses it
+    /// checks it. An operation that finds another installing it waits, and takes what that one installed.
+    /// Offline, a toolchain that is not installed fails with TOOLCHAIN_MISSING.
+    pub fn ensure_installed(&self, cancel: &Cancel, id: &str, shipped: Option<&str>, offline: bool) -> Result<()> {
+        check_id(id)?;
+        if self.read_record(id)?.is_some() {
+            return Ok(());
+        }
+        if offline {
+            return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed, and --offline keeps rack off the network: go online and run `rack fetch` once")).with("toolchain", id));
+        }
+        let step = self.progress.begin(TOOLCHAIN_STEP);
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
+        if self.read_record(id)?.is_none() {
+            self.install_locked(cancel, id, shipped, true)?;
+        }
+        step.done(format!("toolchain {id} is installed"));
+        Ok(())
+    }
+
+    fn install_from(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<InstallResult> {
+        check_id(id)?;
+        self.host.check_cpu()?;
+        let _lock = self.lock_store(cancel)?;
+        self.install_locked(cancel, id, shipped, false)
+    }
+
+    /// Installs a toolchain while the store's lock is held. When it is `needed`, and nobody asked for the
+    /// download, the user is told of it before it begins.
+    fn install_locked(&self, cancel: &Cancel, id: &str, shipped: Option<&str>, needed: bool) -> Result<InstallResult> {
         let cat = self.catalog(cancel, false)?;
         cat.use_toolchain(id, Use::Fresh)?;
         let record = cat.parsed.toolchains.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed toolchain").clone();
@@ -395,6 +430,11 @@ impl Manager {
         remove_tree(&self.dirs.toolchain(id))?;
 
         let size = record.archive.size_bytes as u64;
+        if needed {
+            let from = rack_schema::parse_https_url(&record.archive.url).map_err(|e| Error::wrap(Code::Internal, e, "the catalog's toolchain has no address"))?;
+            let how = if self.cache().path(&record.archive.sha256).exists() { "installing it from the cache".into() } else { format!("fetching it from {} ({:.1} GB)", from.hostname(), size as f64 / 1e9) };
+            self.progress.note(format!("toolchain {id} is not installed: {how}"));
+        }
         let step = self.progress.begin("download");
         self.cache().telling(&self.progress, format!("toolchain {id}")).fetch(cancel, &self.toolchain_policy, &record.archive.url, &record.archive.sha256, size)?;
         let f = self.cache().open(&record.archive.sha256, size)?;
@@ -494,7 +534,7 @@ impl Manager {
     /// Makes an installed toolchain the default for new projects, when the latest catalog allows its
     /// new use (active, neither yanked nor revoked). It changes no project's pin.
     pub fn set_default(&self, cancel: &Cancel, id: &str) -> Result<DefaultResult> {
-        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))?;
+        check_id(id)?;
         let _lock = self.lock_store(cancel)?;
         let s = self.store()?;
         if s.lookup(id).is_none() {
@@ -519,7 +559,7 @@ impl Manager {
     /// Removes an installed toolchain that is not the default and that no operation uses. Removing an
     /// toolchain that is not installed does nothing. It never touches a project.
     pub fn remove(&self, cancel: &Cancel, id: &str) -> Result<RemoveResult> {
-        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))?;
+        check_id(id)?;
         let _lock = self.lock_store(cancel)?;
         let s = self.store()?;
         match decide_remove(&s, id) {

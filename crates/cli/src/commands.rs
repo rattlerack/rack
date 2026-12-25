@@ -109,7 +109,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
         params: &[needed("name", "NAME", "the project's name, and its new folder's: a-z, then up to 47 of a-z, 0-9 and _, the last not _")],
-        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library crate"), flag("toolchain", "ID", false, "the installed toolchain to use; by default, the workspace's, or else the default toolchain")],
+        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library crate"), flag("toolchain", "ID", false, "the toolchain to use, installed first if it is not; by default, the workspace's, or else the default toolchain")],
         what: "make a new project in the folder NAME",
         more: "Makes rack.toml, the kind's template (src/main.rt for bin, src/lib.rt with LICENSE for
 lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a .gitignore and a

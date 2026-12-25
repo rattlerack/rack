@@ -27,6 +27,9 @@ its proof results, and Bazel with its rules and modules, with their licences and
 all prebuilt, so nothing is compiled on your computer. The toolchain is a download of about 0.9 GB and takes about
 4.4 GiB of disk. rack checks everything it downloads before it uses it.
 
+`rack setup` installs the toolchain. You need not run it for that: the first command that needs a toolchain you do not have
+says so, installs it and goes on. So a project from another computer builds with one `rack build`.
+
 Both go in your home folder, for you alone. [Files](../reference/cli.md#files) says where.
 
 ## Update and remove

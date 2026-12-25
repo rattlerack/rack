@@ -137,7 +137,7 @@ fn listing(top: &Path, parent: &Path, m: &Manifest) -> Result<Vec<u8>> {
 /// is refused leaves the workspace as it was, with nothing made.
 pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest, wait: Wait) -> Result<InitResult> {
     let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
-    let m = new_manifest(name, kind, toolchain)?;
+    let m = new_manifest(name, kind, &toolchain.id)?;
     listing(top, &parent, &m)?;
     let p = Project::open_telling(top, wait)?;
     let result = (|| {

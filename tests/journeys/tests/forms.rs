@@ -319,3 +319,55 @@ fn a_command_that_is_over_at_once_gives_its_answer_alone() {
         assert!(!run(args).stderr.contains("started"), "{args:?}");
     }
 }
+
+/// Takes the world's toolchain away, as on a computer that never had one.
+fn without_toolchain(w: &World) {
+    for path in ["home/.local/share/rattlerack/installs/0.1.0.json", "home/.config/rattlerack/config.json"] {
+        std::fs::remove_file(w.at(path)).unwrap();
+    }
+    std::fs::remove_dir_all(w.at("home/.cache/rattlerack/cas")).unwrap();
+}
+
+fn has_toolchain(w: &World) -> bool {
+    w.at("home/.local/share/rattlerack/installs/0.1.0.json").exists()
+}
+
+// A project from another computer builds with one command: the toolchain that its lock names is fetched first, and the
+// user is told of it. Offline, the command says what is missing and how to get it.
+#[test]
+fn a_missing_toolchain_is_fetched_by_the_command_that_needs_it() {
+    let w = world("fetches");
+    let run = |dir: &str, args: &[&str]| w.rack(dir, args).terminals(false, false, false).run();
+    for (dir, args) in [("app", &["build"][..]), ("app", &["check"]), ("app", &["test"]), ("app", &["verify"]), ("app", &["fetch"]), ("frames", &["lock"]), ("app", &["toolchain", "use", "0.1.0"])] {
+        without_toolchain(&w);
+        if matches!(args[0], "build" | "check" | "test" | "verify") {
+            let e = run(dir, &[&["--offline"], args].concat());
+            assert!(e.code == 3 && e.stderr.contains("toolchain 0.1.0 is not installed, and --offline keeps rack off the network: go online and run `rack fetch` once"), "{args:?}: {e:?}");
+            assert!(!has_toolchain(&w));
+        }
+        let e = run(dir, args);
+        assert!(e.code == 0 && has_toolchain(&w), "{args:?}: {e:?}");
+        assert!(e.stderr.contains("toolchain 0.1.0 is not installed: fetching it from "), "{args:?}: {}", e.stderr);
+        assert!(!run(dir, args).stderr.contains("fetching it from"), "{args:?} fetched it again");
+        // For the next command, which takes the default away again.
+        assert_eq!(run("", &["toolchain", "default", "0.1.0"]).code, 0);
+    }
+}
+
+// With no toolchain at all, the first project gets the one that rack ships with, and so does the next. A project that
+// cannot be made fetches nothing.
+#[test]
+fn the_first_project_fetches_the_toolchain_that_rack_ships_with() {
+    let w = world("first");
+    without_toolchain(&w);
+    let run = |args: &[&str]| w.rack("", args).terminals(false, false, false).run();
+    for args in [["init", "Demo", "--kind", "bin"], ["init", "app", "--kind", "bin"], ["init", "demo", "--kind", "tool"]] {
+        let e = run(&args);
+        assert!(e.code == 2 && !has_toolchain(&w), "{args:?}: {e:?}");
+    }
+    let e = run(&["init", "demo", "--kind", "bin"]);
+    assert!(e.code == 0 && has_toolchain(&w) && e.stderr.contains("toolchain  done: toolchain 0.1.0 is installed"), "{e:?}");
+    assert!(std::fs::read_to_string(w.at("demo/rack.toml")).unwrap().contains("toolchain = \"0.1.0\""));
+    assert!(std::fs::read_to_string(w.at("home/.config/rattlerack/config.json")).unwrap().contains("0.1.0"), "it is not the default");
+    assert!(!run(&["init", "next", "--kind", "lib"]).stderr.contains("fetching it from"));
+}

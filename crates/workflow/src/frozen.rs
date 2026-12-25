@@ -9,7 +9,7 @@ use rack_failure::{Code, Error, Result};
 use rack_project::{Project, Purpose, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{Lock, format_time};
-use rack_toolchain::Installed;
+use rack_toolchain::{Installed, Manager};
 use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Use, locked_state};
 
@@ -61,7 +61,16 @@ impl Prepared {
 /// Bazel and upstream inputs; and every locked archive is cached, fetched online, and checked
 /// against its record. Nothing is re-locked.
 pub(crate) fn prepare(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
-    prepare_with(e, dir, offline, |o| o.picked(pick), |id| e.manager.use_toolchain(id))
+    prepare_with(e, dir, offline, |o| o.picked(pick), needed(e, offline, Manager::use_toolchain))
+}
+
+/// How a command takes the toolchain that its lock names: with `take`, once it is installed, which it is now
+/// unless the command is offline.
+fn needed<'a>(e: &'a Env, offline: bool, take: fn(&Manager, &str) -> Result<Installed>) -> impl FnOnce(&str) -> Result<Installed> + 'a {
+    move |id| {
+        e.manager.ensure_installed(e.cancel, id, None, offline)?;
+        take(e.manager, id)
+    }
 }
 
 /// [`prepare`], with the members that `pick` names and the installed toolchain as `toolchain` takes it.
@@ -505,7 +514,7 @@ pub struct CheckResult {
 /// Members are checked one after another, dependencies first, and the first that fails ends it.
 pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<CheckResult> {
     let picked = |o: &Open| if only.is_some() { o.picked_one(pick, "a check of some functions").map(|n| vec![n]) } else { o.picked(pick) };
-    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.hold_toolchain(id))?;
+    let pr = prepare_with(e, dir, offline, picked, needed(e, offline, Manager::hold_toolchain))?;
     let result = check_prepared(e, &pr, only);
     pr.close()?;
     result
@@ -658,7 +667,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         }
         Ok(vec![name])
     };
-    let pr = prepare_with(e, dir, offline, picked, |id| e.manager.use_toolchain(id))?;
+    let pr = prepare_with(e, dir, offline, picked, needed(e, offline, Manager::use_toolchain))?;
     let ran = (|| {
         let (pr, name) = (&pr, &pr.picked[0]);
         let built = build_prepared(e, pr)?;

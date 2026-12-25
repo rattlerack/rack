@@ -210,7 +210,9 @@ fn test_use_toolchain() {
     let dir = f.project("app", "bin");
     let r = use_toolchain(&e, &dir, "0.1.0").unwrap();
     assert!(r.id == "0.1.0" && r.lock_stale, "the same toolchain: {r:?}");
-    want_code("not installed", use_toolchain(&e, &dir, "0.9.0"), Code::ToolchainMissing, "rack toolchain install 0.9.0");
+    assert!(f.manager.store().unwrap().lookup("0.9.0").is_none());
+    assert_eq!(use_toolchain(&e, &dir, "0.9.0").unwrap().id, "0.9.0");
+    assert!(f.manager.store().unwrap().lookup("0.9.0").is_some(), "a toolchain in use is not installed");
     want_code("not in the catalog", use_toolchain(&e, &dir, "7.0.0"), Code::ToolchainMissing, "");
     want_code("not an id", use_toolchain(&e, &dir, "latest"), Code::InvalidArgument, "");
 }

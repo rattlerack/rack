@@ -238,11 +238,12 @@ pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
 }
 
 /// Sets the project's toolchain, or that of every member of its workspace, which share one (rack toolchain
-/// use): it must be installed and active in the latest catalog. Nothing else changes.
+/// use): it must be active in the latest catalog, and is installed when it is not. Nothing else changes.
 pub fn use_toolchain(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
     rack_schema::check_version_string(id).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("{} is not a toolchain id", rack_publish::go_quote(id))))?;
     let cat = e.manager.catalog(e.cancel, false)?;
     cat.use_toolchain(id, Use::Fresh)?;
+    e.manager.ensure_installed(e.cancel, id, None, false)?;
     let step = e.progress.begin("check");
     e.manager.use_toolchain(id)?.release()?;
     step.done(format!("toolchain {id} is whole"));
@@ -318,10 +319,11 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
     result
 }
 
-/// The toolchain a new lock is made with: active in the catalog, and installed from its archive.
+/// The toolchain a new lock is made with: active in the catalog, and installed from its archive, now if it was not.
 pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str) -> Result<(ToolchainRecord, Installed)> {
     cat.use_toolchain(id, Use::Fresh)?;
     let record = toolchain_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no toolchain {id}")))?;
+    e.manager.ensure_installed(e.cancel, id, None, false)?;
     let inst = e.manager.use_toolchain(id)?;
     if inst.record.archive_sha256 != record.archive.sha256 {
         let why = Error::new(

@@ -218,12 +218,17 @@ impl Listener for Viewed {
     }
 }
 
-/// What a command that is over at once tells: what its user should know, and no steps.
+/// What a command that is over at once tells: what its user should know, and no step but the one that installs
+/// a toolchain it lacks, which takes minutes.
 struct Brief<L>(L);
 
 impl<L: Listener> Listener for Brief<L> {
     fn hear(&self, event: Event) {
-        if !matches!(event, Event::Began { .. } | Event::Working { .. } | Event::Done { .. } | Event::Failed { .. }) {
+        let step = match &event {
+            Event::Began { step } | Event::Working { step, .. } | Event::Done { step, .. } | Event::Failed { step } => Some(*step),
+            _ => None,
+        };
+        if step.is_none_or(|s| s == rack_toolchain::TOOLCHAIN_STEP) {
             self.0.hear(event);
         }
     }

@@ -14,7 +14,7 @@ refused, so that a crate can be published as a can under the name it has.
   NAME            the project's name, and its new folder's: a-z, then up to 47 of a-z,
                   0-9 and _, the last not _
   --kind bin|lib  bin for a program, lib for a library crate
-  --toolchain ID  the installed toolchain to use; by default, the workspace's, or else
-                  the default toolchain
+  --toolchain ID  the toolchain to use, installed first if it is not; by default, the
+                  workspace's, or else the default toolchain
 
 Every command also takes the flags that `rack --help` lists; this one not --offline.

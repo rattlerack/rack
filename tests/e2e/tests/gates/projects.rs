@@ -100,7 +100,7 @@ fn t03(g: &Gate) {
         (2, "INVALID_ARGUMENT", &["init", "rattle", "--kind", "lib"]),
         (2, "INVALID_ARGUMENT", &["init", "demo", "--kind", "bin"]),
         (2, "INVALID_ARGUMENT", &["init", "other", "--kind", "tool"]),
-        (3, "TOOLCHAIN_MISSING", &["init", "other", "--kind", "bin", "--toolchain", "0.9.0"]),
+        (3, "TOOLCHAIN_MISSING", &["init", "other", "--kind", "bin", "--toolchain", "9.9.9"]),
     ] {
         g.refused(&g.work, exit, code, args);
     }

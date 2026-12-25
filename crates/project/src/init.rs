@@ -97,13 +97,30 @@ fn sync_tree(root: &Path) -> Result<()> {
 }
 
 /// What every new project's manifest says, of a valid name and kind.
-pub(crate) fn new_manifest(name: &str, kind: &str, toolchain: &ToolchainManifest) -> Result<Manifest> {
+pub(crate) fn new_manifest(name: &str, kind: &str, toolchain: &str) -> Result<Manifest> {
     if kind != "bin" && kind != "lib" {
         return Err(Error::new(Code::InvalidArgument, format!("--kind is {kind:?}: it must be bin or lib")).with("kind", kind));
     }
-    let m = Manifest::new(name, kind, INITIAL_VERSION, &toolchain.id);
+    let m = Manifest::new(name, kind, INITIAL_VERSION, toolchain);
     m.check().map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a valid project name")).with("name", name))?;
     Ok(m)
+}
+
+/// The folder that a new project's is made in, and the project's own, where nothing may be.
+fn place(parent: &Path, name: &str) -> Result<(PathBuf, PathBuf)> {
+    let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
+    let dest = parent.join(name);
+    match fs::symlink_metadata(&dest) {
+        Ok(_) => Err(exists(&dest)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((parent, dest)),
+        Err(e) => Err(Error::wrap(Code::Io, e, format!("cannot inspect {}", dest.display()))),
+    }
+}
+
+/// Refuses a new project that [`init`] would refuse with any toolchain, before one is fetched for it.
+pub fn check_new(parent: &Path, name: &str, kind: &str, toolchain: &str) -> Result<()> {
+    new_manifest(name, kind, toolchain)?;
+    place(parent, name).map(drop)
 }
 
 /// Makes the project `name` of kind bin or lib in a new folder of that name under `parent`, for
@@ -112,7 +129,7 @@ pub(crate) fn new_manifest(name: &str, kind: &str, toolchain: &ToolchainManifest
 /// lock. The project is assembled in a temporary folder and renamed into place only when
 /// complete, and never over anything that exists.
 pub fn init(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest) -> Result<InitResult> {
-    let mut m = new_manifest(name, kind, toolchain)?;
+    let mut m = new_manifest(name, kind, &toolchain.id)?;
     if kind == "lib" {
         // What publishing needs: its author replaces the description and the homepage, and the
         // licence is that of the template's LICENSE.
@@ -122,13 +139,7 @@ pub fn init(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest
     }
     let module = generate_module(&m, toolchain)?;
     let build = generate_build(&m)?;
-    let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
-    let dest = parent.join(name);
-    match fs::symlink_metadata(&dest) {
-        Ok(_) => return Err(exists(&dest)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot inspect {}", dest.display()))),
-    }
+    let (parent, dest) = place(parent, name)?;
     let temp = make_temp_dir(&parent, &format!("{TEMP_PREFIX}{name}-")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
     let made = (|| {
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;

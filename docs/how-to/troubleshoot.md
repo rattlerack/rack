@@ -34,8 +34,14 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
 
 ## TOOLCHAIN_MISSING (exit 3)
 
-The project's toolchain is not installed, or no default toolchain is set for `rack init`. Install it with
-`rack toolchain install ID` (the id is in `rack.toml`), or choose a default with `rack toolchain default ID`.
+A command that needs a toolchain installs it when it is missing, so this means one of three things:
+
+- **"--offline keeps rack off the network"**: the toolchain that the project's lock names is not on this computer. Go online
+  and run `rack fetch` once.
+- **"the catalog lists no toolchain"**: the id after `--toolchain`, or in `rack.toml`, is none that was published.
+  `rack toolchain list` shows those that are.
+- **several toolchains are installed, and none is the default** for `rack init`: give one with `--toolchain ID`, or choose the
+  default with `rack toolchain default ID`.
 
 ## CACHE_MISS (exit 3)
 
