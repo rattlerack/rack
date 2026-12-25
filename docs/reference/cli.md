@@ -166,8 +166,9 @@ with their name in `details.field`.
 
 Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox
 (bubblewrap with fresh namespaces, read-only inputs, bounded scratch) inside a cgroup v2 of its own,
-with these limits: 24 GiB of memory, 256 processes and threads, 12 cores,
-30 minutes a build, 60 seconds a run, 10 GiB of output. For that rack starts itself in a scope of its own, which your systemd
+with these limits: 24 GiB of memory, 1024 processes and threads, 12 cores,
+30 minutes a build, 60 seconds a run, 10 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
+the limit is there to stop a program that starts others without end. A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). For that rack starts itself in a scope of its own, which your systemd
 user session gives it. You have that session when you log in on the console, over SSH or in a desktop session.
 
 Without one, a command that confines fails with `UNSUPPORTED_HOST` (exit 3) and names what is

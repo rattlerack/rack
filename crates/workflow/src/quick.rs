@@ -493,7 +493,12 @@ impl<'a> Quick<'a> {
             copies,
             links: staged.links.clone(),
             command,
-            env: BTreeMap::from([("RATTLE_DEV_STATE".to_string(), format!("{}/{STATE}", rack_bazel::SCRATCH_PATH))]),
+            env: BTreeMap::from([
+                ("RATTLE_DEV_STATE".to_string(), format!("{}/{STATE}", rack_bazel::SCRATCH_PATH)),
+                // Rattle's script gives the trial as many threads as nproc counts, which are the host's
+                // processors unless this says otherwise.
+                ("OMP_NUM_THREADS".to_string(), self.st.jobs.to_string()),
+            ]),
             trees: vec![Tree { path: STATE.into(), always: true }],
             export_dir: Some(out.clone()),
             stdout: Some(said.clone() as rack_bazel::Sink),
@@ -506,8 +511,8 @@ impl<'a> Quick<'a> {
         if let Some(why) = ended.ended() {
             return Err(Error::new(Code::BuildFailed, format!("the check was ended: {why}")));
         }
-        if ended.oom_kills > 0 {
-            return Err(Error::new(Code::BuildFailed, "the check ran out of its memory limit"));
+        if let Some(e) = ended.limit_reached(Code::BuildFailed, "the check", &self.st.limits) {
+            return Err(e);
         }
         let Some(answer) = answer(&self.st.targets[0], ended.exit_code, &said, only) else {
             return Err(Error::new(Code::BuildFailed, format!("the check failed with status {}", ended.exit_code)).with("diagnostics", said));

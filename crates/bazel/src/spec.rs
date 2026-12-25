@@ -34,11 +34,19 @@ pub struct Limits {
     pub timeout: Duration,
 }
 
-/// A build's or a test's limits: 24 GiB of memory, 256 processes, 12 CPUs, a 10 GiB scratch
-/// tmpfs and 30 minutes (N10).
+/// A build's or a test's limits: 24 GiB of memory, 1024 processes and threads, 12 CPUs, a 10 GiB
+/// scratch tmpfs and 30 minutes (N10).
+///
+/// The processes and threads are about twice what 12 jobs can ask for at once, by thread counts sampled
+/// on 2026-12-25 with toolchain 0.3.58, which may lie a little below the true peaks: 12 proof
+/// steps of 35 (a typing step has up to 34 threads, a contracts or a theorem step 30, and each has a
+/// process-wrapper), 101 of Bazel's and 4 of the sandbox's own are 525. A step of a can reserves one CPU,
+/// so its memory is what holds back the larger kinds: 8 contracts steps fit, and 3 theorems. A check of
+/// nine cans used 267. None of it grows with the machine: there are at most `cpus` jobs, and what
+/// sizes itself by the processors it finds is told the jobs instead.
 pub const BUILD_LIMITS: Limits = Limits {
     memory_bytes: 24 << 30,
-    pids: 256,
+    pids: 1024,
     cpus: 12,
     scratch_bytes: 10 << 30,
     file_bytes: 10 << 30,
@@ -183,6 +191,23 @@ pub struct RunResult {
 }
 
 impl RunResult {
+    /// The failure of `what`, when a limit of its cgroup stopped it: what a compiler or a prover said
+    /// then came of that, such as a step that could not start a thread, and decides nothing. A command
+    /// that got by with fewer processes than it asked for did not fail.
+    pub fn limit_reached(&self, code: Code, what: &str, limits: &Limits) -> Option<Error> {
+        let undecided = "so it did not finish, and that decides nothing about the code or its proofs";
+        if self.exit_code != 0 && self.pids_denied > 0 {
+            let e = Error::new(code, format!("{what} reached rack's limit of {} processes and threads, {undecided}", limits.pids));
+            return Some(e.hint("run it on fewer CPUs, which starts fewer at once: put `taskset -c 0-3` before the command"));
+        }
+        if self.oom_kills > 0 {
+            // The kernel counts here what it ends for want of the machine's memory too.
+            let e = Error::new(code, format!("{what} ran out of memory, {undecided}: the kernel ended one of its processes. Its limit is {} GiB, and this machine may have had less to give", limits.memory_bytes as f64 / (1u64 << 30) as f64));
+            return Some(e.hint("close what else uses memory, another rack among them, or run it on fewer CPUs, which takes less: put `taskset -c 0-3` before the command"));
+        }
+        None
+    }
+
     /// Why the watchdog ended the sandbox, or `None` when it ended itself.
     pub fn ended(&self) -> Option<&'static str> {
         if self.timed_out {

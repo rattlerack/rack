@@ -177,8 +177,21 @@ While you edit, `rack check` finds the same errors in your code, contracts and p
 `rack check NAME` shows only the goals of the functions whose names start with NAME. Only a build gives the
 verdict.
 
-A build that passes 30 minutes, 24 GiB of memory, 256 processes or 10 GiB of output is stopped, and
-fails too.
+### A limit that stops a build
+
+A build or check that passes 30 minutes, or writes more output than it may, is stopped and fails. Two other limits make a step of it
+fail, and rack then names the limit and not the step, since a proof step that could not go on decides nothing about its proof:
+
+```text
+error: bazel build reached rack's limit of 1024 processes and threads, so it did not finish, and that decides nothing about the code or its proofs
+error: bazel build ran out of memory, so it did not finish, and that decides nothing about the code or its proofs: ...
+```
+
+- **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
+  that starts many.
+- **Memory**: 24 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
+
+In both, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four. It takes longer, and gives the same result.
 
 ## IO, LOCKED (exit 7)
 

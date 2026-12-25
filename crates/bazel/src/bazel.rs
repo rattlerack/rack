@@ -139,6 +139,8 @@ impl Workspace {
             "--host_jvm_args=-XX:ParallelGCThreads=2".into(),
             "--host_jvm_args=-XX:ConcGCThreads=1".into(),
             "--host_jvm_args=-XX:CICompilerCount=2".into(),
+            // Java sizes its other pools by the processors it finds, which are the host's.
+            format!("--host_jvm_args=-XX:ActiveProcessorCount={}", self.jobs),
         ]
         .into()
     }
@@ -255,7 +257,7 @@ impl Workspace {
         };
         o.failed_actions = events.failed.clone();
         o.tests = events.tests.clone();
-        let verdict = o.classify(command, &tests, &events);
+        let verdict = o.classify(command, &tests, &events, &self.limits);
         (Some(o), verdict)
     }
 }
@@ -333,22 +335,23 @@ pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, beside: &[String], 
 }
 
 impl Outcome {
-    fn classify(&self, command: &str, tests: &[String], e: &Events) -> Result<()> {
+    fn classify(&self, command: &str, tests: &[String], e: &Events, limits: &Limits) -> Result<()> {
         let res = &self.result;
         // What the compiler reports, or, when it reports nothing, the start of what Bazel does.
         let detail = |err: Error| {
             let err = err.with("exitCode", res.exit_code.to_string());
             report::compiler_error(err, &self.diagnostics)
         };
+        // Before any action's own failure: a proof step that a limit stopped refutes no proof.
+        if let Some(e) = res.limit_reached(Code::BuildFailed, &format!("bazel {command}"), limits) {
+            return Err(e.with("exitCode", res.exit_code.to_string()));
+        }
         // One target may have two actions of a kind.
         let mut proofs: Vec<String> = self.failed_actions.iter().filter(|a| PROOF_MNEMONICS.contains(&a.mnemonic.as_str())).map(|a| a.to_string()).collect();
         proofs.sort();
         proofs.dedup();
         if !proofs.is_empty() {
             return Err(detail(Error::new(Code::ProofFailed, format!("a proof does not check: {}", proofs.join(", ")))));
-        }
-        if res.oom_kills > 0 {
-            return Err(detail(Error::new(Code::BuildFailed, format!("bazel {command} ran out of its memory limit"))));
         }
         if res.exit_code != 0 {
             if command == "test" && res.exit_code == 3 {
@@ -648,6 +651,9 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         let e = Error::new(Code::Resolution, format!("bazel mod graph was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
     }
+    if let Some(e) = o.result.limit_reached(Code::Resolution, "bazel mod graph", &w.limits) {
+        return (Some(o), Err(e));
+    }
     let g = graph.lock().unwrap();
     if o.result.exit_code != 0 || g.over {
         let e = Error::new(Code::Resolution, format!("Bazel could not resolve the module graph (status {})", o.result.exit_code)).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
@@ -706,6 +712,17 @@ mod tests {
         }
         for t in ["bounds", "//a b", "//a:", "@r b//x", ":x", "//a:b:c", "@@//x:y"] {
             assert!(!target_label(t), "{t}");
+        }
+    }
+
+    /// Java's threads grow with the processors it finds, which are the host's, unless it is told otherwise.
+    #[test]
+    fn bazel_is_told_the_jobs_for_the_hosts_processors() {
+        let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
+        let limits = crate::spec::BUILD_LIMITS;
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None };
+        for argv in [w.argv("build", &["//:a".into()]), w.mod_argv()] {
+            assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
     }
 

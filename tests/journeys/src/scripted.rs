@@ -21,6 +21,12 @@ pub enum Build {
     Passes,
     /// A proof does not check.
     Refuted,
+    /// It cannot start a thread, for rack's limit, and a proof step fails of that.
+    Crowded,
+    /// The kernel ends a proof step for want of memory.
+    Starved,
+    /// It cannot start a thread at first, and passes all the same.
+    Squeezed,
     /// It goes on when it is cancelled.
     Stubborn,
     /// rack itself fails in the middle of it.
@@ -42,6 +48,9 @@ impl Scripted {
         let build = match std::env::var("RACK_WORLD_BUILD").as_deref() {
             Err(_) => Build::Passes,
             Ok("refuted") => Build::Refuted,
+            Ok("crowded") => Build::Crowded,
+            Ok("starved") => Build::Starved,
+            Ok("squeezed") => Build::Squeezed,
             Ok("stubborn") => Build::Stubborn,
             Ok("panics") => Build::Panics,
             Ok("overruns") => Build::Overruns,
@@ -161,6 +170,16 @@ fn rack_schema_newer(a: &str, b: &str) -> bool {
 }
 
 impl Scripted {
+    /// What the sandbox's cgroup counts, of a command that ends with this status.
+    fn ended(&self, exit_code: i32) -> RunResult {
+        let (pids_denied, oom_kills) = match self.build {
+            Build::Crowded | Build::Squeezed => (3, 0),
+            Build::Starved => (0, 1),
+            _ => (0, 0),
+        };
+        RunResult { exit_code, pids_denied, oom_kills, ..RunResult::default() }
+    }
+
     /// Plays a build's lines, and says whether it was cancelled.
     fn play(&self, cancel: &Cancel, spec: &Spec, target: &str) -> bool {
         let playing = Arc::new(Playing::default());
@@ -244,8 +263,9 @@ impl Confine for Scripted {
         }
         // The trial of a quick check, which passes.
         if spec.command[0] == "bash" {
+            // rack check's own build has passed by now, so a script of one that fails is this trial's.
             say(&spec.stdout, &passes(spec));
-            return Ok(RunResult::default());
+            return Ok(self.ended(if matches!(self.build, Build::Crowded | Build::Starved) { 4 } else { 0 }));
         }
         let has = |word: &str| spec.command.iter().any(|w| w == word);
         if has("mod") {
@@ -259,7 +279,9 @@ impl Confine for Scripted {
         if self.play(cancel, spec, target) {
             return Ok(RunResult { cancelled: true, exit_code: 137, ..RunResult::default() });
         }
-        let refuted = self.build == Build::Refuted;
+        // What rack check reads is built whole: it is the trial that fails.
+        let prepares = !spec.trees.is_empty();
+        let refuted = self.build == Build::Refuted || !prepares && matches!(self.build, Build::Crowded | Build::Starved);
         if refuted {
             say(&spec.stderr, REFUTED);
         }
@@ -294,7 +316,7 @@ impl Confine for Scripted {
                 write(format!("links/{}.json", t.path), "{}".into());
             }
         }
-        Ok(RunResult { exit_code: i32::from(refuted), ..RunResult::default() })
+        Ok(if prepares { RunResult { exit_code: i32::from(refuted), ..RunResult::default() } } else { self.ended(i32::from(refuted)) })
     }
 }
 

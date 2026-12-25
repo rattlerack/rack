@@ -33,7 +33,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 10] = [
+    let tests: [Test; 11] = [
+        ("a_limit_that_stops_a_build_or_check_is_named", a_limit_that_stops_a_build_or_check_is_named),
         ("a_library_without_tests_is_built_as_one", a_library_without_tests_is_built_as_one),
         ("tests_pass_only_with_the_shipped_crate_proved", tests_pass_only_with_the_shipped_crate_proved),
         ("quick_check_of_a_crate_without_tests", quick_check_of_a_crate_without_tests),
@@ -294,6 +295,30 @@ fn library_proofs_and_tests() -> Outcome {
 
 const SEVEN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8 {\n    7\n}\n";
 const CASES: &str = "//! Writes tests for other crates.\n\n/// A test of this name.\n#[macro_export]\nmacro_rules! case {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n";
+
+// A build and a check that the kernel refuses a process or thread, or ends a process of for memory, name
+// that limit with its number, and no proof.
+fn a_limit_that_stops_a_build_or_check_is_named() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("limits");
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
+    let whole = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    let prepared = home.path().join("prepared");
+    assert_eq!(quick(&s, &whole, &prepared, None).0.unwrap(), Trial::Passed);
+    let crowded = Limits { pids: 70, ..whole.limits };
+    let starved = Limits { memory_bytes: 1 << 30, ..whole.limits };
+    for (what, limits, says) in [("pids", crowded, "reached rack's limit of 70 processes and threads"), ("memory", starved, "ran out of memory")] {
+        let (run, err) = build_staged(&Cancel::new(), &s, &Staged { limits, ..whole.clone() }, &home.path().join(format!("out-{what}")));
+        let e = err.expect_err(what);
+        // Memory may run out before the build, as Bazel resolves.
+        assert!((e.code == Code::BuildFailed || what == "memory" && e.code == Code::Resolution) && e.to_string().contains(says) && !e.to_string().contains("does not check"), "{what}: {e}\n{}", diagnostics(&run));
+    }
+    // A trial has few threads: a process for each job, two for each of its CPUs, and the shells.
+    let few = Staged { limits: Limits { pids: 8, ..whole.limits }, ..whole.clone() };
+    let e = quick(&s, &few, &prepared, None).0.expect_err("a check of 8 processes and threads");
+    assert!(e.code == Code::BuildFailed && e.to_string().contains("the check reached rack's limit of 8 processes and threads"), "{e}");
+    Ok(())
+}
 
 /// Builds every target of the project's BUILD.bazel, as `bazel build //...` in its author's repository does.
 fn build_all(s: &Sandbox, st: &Staged, out: &Path) -> (Option<rack_bazel::Outcome>, rack_failure::Result<()>) {
