@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{self as schema, Envelope, Payload, ToolchainRecord, Time, Value};
+use rack_schema::{self as schema, Envelope, Payload, Platforms, ToolchainRecord, Time, Value};
 use rack_trust::*;
 
 fn testdata(path: &str) -> PathBuf {
@@ -84,6 +84,20 @@ fn signed_catalogs_are_reproduced_byte_for_byte() {
     }
 }
 
+fn signed_list(list: &Platforms) -> Vec<u8> {
+    let payload = canon(&list.value());
+    canon(&Envelope { key_id: root().key_id(), signature: signing_key().sign(&payload).to_bytes().to_vec(), payload }.value())
+}
+
+/// The platform list that a registry serves beside the catalog of `envelope`, chained to the last that `s` keeps
+/// of a lower number: it has no file. Nothing for an envelope that has no catalog.
+fn beside(s: &Store, envelope: &[u8]) -> Vec<u8> {
+    let Some((env, p)) = Envelope::parse(envelope).ok().and_then(|e| Payload::parse(&e.payload).ok().map(|p| (e, p))) else { return vec![] };
+    let before = (1..p.sequence).rev().find_map(|n| fs::read(s.platforms_path(n)).ok()).map(|l| payload_hash(&Envelope::parse(&l).unwrap().payload));
+    let list = Platforms { registry_id: p.registry_id, sequence: p.sequence, catalog_payload_sha256: payload_hash(&env.payload), files: vec![], proofs: vec![], previous_payload_sha256: before };
+    signed_list(&list)
+}
+
 struct TempStore(Store, PathBuf);
 
 impl Drop for TempStore {
@@ -99,7 +113,7 @@ fn store(name: &str, root: Root) -> TempStore {
 }
 
 fn refusal(s: &Store, envelope: &[u8], at: Time) -> (Code, String) {
-    match s.accept(envelope, at) {
+    match s.accept(envelope, Some(&beside(s, envelope)), at) {
         Ok(cat) => panic!("accepted sequence {}", cat.parsed.sequence),
         Err(e) => (e.code, e.to_string()),
     }
@@ -110,7 +124,7 @@ fn signed_catalogs_get_their_verdicts() {
     // The chain is accepted in order, and each envelope is kept as it is.
     let s = store("chain", root());
     for name in ["1", "2", "3"] {
-        let cat = s.0.accept(&signed(name), NOW).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let cat = s.0.accept(&signed(name), Some(&beside(&s.0, &signed(name))), NOW).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(fs::read(s.0.catalog_path(cat.parsed.sequence)).unwrap(), signed(name));
     }
     // A rollback to 2 is refused: INTEGRITY, exit 4.
@@ -124,16 +138,16 @@ fn signed_catalogs_get_their_verdicts() {
         cat.use_can("hexbite", "1.0.0", Use::Locked(Status::Active)).unwrap(),
         Some("hexbite@1.0.0 is yanked: decodes «Ab» wrongly → use 1.0.1".to_string())
     );
-    assert_eq!(cat.use_toolchain("0.1.0", Use::Fresh).unwrap(), None);
+    assert_eq!(cat.use_toolchain("0.1.0", schema::LINUX_X86_64, Use::Fresh).unwrap(), None);
 
     // Skipping ahead from 1 to 3 keeps every record of 1, so it is accepted.
     let s = store("skip", root());
-    s.0.accept(&signed("1"), NOW).unwrap();
-    s.0.accept(&signed("3"), NOW).unwrap();
+    s.0.accept(&signed("1"), Some(&beside(&s.0, &signed("1"))), NOW).unwrap();
+    s.0.accept(&signed("3"), Some(&beside(&s.0, &signed("3"))), NOW).unwrap();
 
     // Another sequence 1 after the first is equivocation.
     let s = store("equivocation", root());
-    s.0.accept(&signed("1"), NOW).unwrap();
+    s.0.accept(&signed("1"), Some(&beside(&s.0, &signed("1"))), NOW).unwrap();
     let (code, msg) = refusal(&s.0, &signed("1-equivocating"), NOW);
     assert_eq!(code, Code::Integrity);
     assert!(msg.ends_with(&Reason::Equivocation.to_string()), "{msg}");
@@ -154,7 +168,7 @@ fn signed_catalogs_get_their_verdicts() {
 
     // A year after its issue, 1 is accepted, and said to be old.
     let s = store("old", root());
-    let cat = s.0.accept(&signed("1"), NOW.add(365 * 24 * 60 * 60)).unwrap();
+    let cat = s.0.accept(&signed("1"), Some(&beside(&s.0, &signed("1"))), NOW.add(365 * 24 * 60 * 60)).unwrap();
     assert!(cat.age_warning(NOW.add(365 * 24 * 60 * 60)).unwrap().contains("catalog 1 is 365 days old"));
     assert_eq!(cat.age_warning(NOW), None);
 

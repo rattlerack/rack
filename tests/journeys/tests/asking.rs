@@ -1,6 +1,6 @@
 //! What rack asks a person, and that it never waits for an answer where nobody can give one.
 
-use rack_journeys::{Session, World};
+use rack_journeys::{Session, World, timeless};
 
 const UP: &str = "\x1b[A";
 const DOWN: &str = "\x1b[B";
@@ -35,7 +35,7 @@ fn a_can_is_found_by_typing_and_its_version_chosen() {
     s.sees("Choose a can to add:").sees("type to filter").types("library bas").sees("Choose a can to add: library bas  1/").types("\r");
     s.sees("Choose the least version of base:").sees("› base@2.0.0  the newest").types(DOWN).types(DOWN).types(UP).sees("› base@1.2.0").types("\r");
     let e = s.end();
-    assert_eq!(e.screen[..2], ["the same, asking nothing: rack add base@1.2.0", "✓ rack.toml requires base 1.2.0 or later"], "{:?}", e.screen);
+    assert_eq!([&e.screen[0], timeless(&e.screen[1])], ["the same, asking nothing: rack add base@1.2.0", "✓ rack.toml requires base 1.2.0 or later"], "{:?}", e.screen);
     assert_eq!(e.screen[2], "  rack.lock is stale now: run `rack lock`");
     assert!(std::fs::read_to_string(w.at("app/rack.toml")).unwrap().contains("base = \"1.2.0\""));
 

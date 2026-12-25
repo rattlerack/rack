@@ -103,7 +103,7 @@ fn tar_seeds() -> Vec<Vec<u8>> {
 pub fn envelope(data: &[u8]) {
     let scratch = Scratch::new();
     let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
-    match store.accept(data, NOW) {
+    match store.accept(data, Some(&beside(data)), NOW) {
         Err(_) => assert!(store.current().is_err(), "a refused envelope left a trusted catalog"),
         Ok(catalog) => {
             let e = Envelope::parse(data).expect("an accepted envelope parses");
@@ -116,10 +116,20 @@ pub fn envelope(data: &[u8]) {
     }
 }
 
-fn envelope_seeds() -> Vec<Vec<u8>> {
+/// The platform list that stands beside the seeds' catalog, or none beside another.
+fn beside(data: &[u8]) -> Vec<u8> {
+    let valid = valid_catalog();
+    if data == valid.envelope() { valid.platforms_envelope() } else { vec![] }
+}
+
+fn valid_catalog() -> Catalog {
     let toolchain = SyntheticToolchain::new("0.1.0");
     let toolchains = vec![record(&toolchain.manifest, &toolchain.archive(), Status::Active, ISSUED)];
-    let valid = Catalog { sequence: 1, issued: ISSUED, previous: None, toolchains, cans: vec![] }.envelope();
+    Catalog { sequence: 1, issued: ISSUED, previous: None, toolchains, cans: vec![], files: vec![], before: None }
+}
+
+fn envelope_seeds() -> Vec<Vec<u8>> {
+    let valid = valid_catalog().envelope();
     let unsigned = format!(r#"{{"schema":1,"keyId":"{}","payload":"e30=","signature":""}}"#, root().key_id());
     vec![valid, unsigned.into_bytes(), b"{}".to_vec()]
 }

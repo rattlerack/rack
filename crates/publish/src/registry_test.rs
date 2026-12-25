@@ -175,6 +175,12 @@ impl Fixture {
         Store::new(self.state.root(), dir)
     }
 
+    /// The signed catalog as a client takes it, with the platform list beside it.
+    pub fn taken(&self, client: &Store, envelope: &[u8]) -> rack_failure::Result<rack_trust::Catalog> {
+        let seq = rack_schema::Payload::parse(&Envelope::parse(envelope).unwrap().payload).unwrap().sequence;
+        client.accept(envelope, Some(&std::fs::read(self.list_path(seq)).unwrap()), self.now)
+    }
+
     pub fn submit_tree(&self, name: &str, version: &str, deps: &[(&str, &str)], submitter: &str) -> Submitted {
         self.submit(&lib_tree(&self.toolchain.manifest, name, version, deps), submitter, None)
     }
@@ -195,7 +201,7 @@ fn test_candidate_to_active() {
     assert_eq!((got.source_repo.as_str(), got.source_path.as_str()), ("https://github.com/alice/hexbite", "."));
     assert_eq!(got.source_commit, git(&rel.clone, &["rev-parse", "HEAD"]));
     let envelope = f.snapshot();
-    let cat = f.client().accept(&envelope, f.now).unwrap();
+    let cat = f.taken(&f.client(), &envelope).unwrap();
     cat.use_can("hexbite", "1.0.0", Use::Fresh).expect("the catalog lets hexbite@1.0.0 be used");
     let listed = cat.parsed.cans.iter().find(|p| p.name == "hexbite").unwrap();
     assert_eq!(listed.archive, rec.archive);
@@ -216,7 +222,7 @@ fn test_a_can_in_a_folder_of_its_repository_publishes() {
     }));
     f.publish(&s);
     let envelope = f.snapshot();
-    let cat = f.client().accept(&envelope, f.now).unwrap();
+    let cat = f.taken(&f.client(), &envelope).unwrap();
     let listed = &cat.parsed.cans[0];
     assert_eq!((listed.source_repo.as_str(), listed.source_path.as_str()), ("https://github.com/alice/hexbite", "crates/hexbite"));
     git(&s.clone, &["cat-file", "-e", &format!("{}:{}/rack.toml", listed.source_commit, listed.source_path)]);
@@ -303,7 +309,7 @@ fn test_an_unreviewed_can_is_published_where_review_is_optional() {
     let s = f.submit_tree("buzztail", "1.0.0", &[], "alice");
     f.publish(&s);
     let envelope = f.snapshot();
-    let cat = f.client().accept(&envelope, f.now).unwrap();
+    let cat = f.taken(&f.client(), &envelope).unwrap();
     let reviewed: Vec<(&str, bool)> = cat.parsed.cans.iter().map(|r| (r.name.as_str(), r.reviewed)).collect();
     assert_eq!(reviewed, [("buzztail", true), ("hexbite", false)]);
     assert!(!rack_registry::info(&cat.parsed, "hexbite", None).unwrap().reviewed);
@@ -313,7 +319,7 @@ fn test_an_unreviewed_can_is_published_where_review_is_optional() {
     root.review = ReviewPolicy::Required;
     let dir = f.temp("production-client");
     rack_project::ensure_private_dir(&dir).unwrap();
-    let err = Store::new(root, dir).accept(&envelope, f.now).unwrap_err();
+    let err = f.taken(&Store::new(root, dir), &envelope).unwrap_err();
     assert!(code_of(&err) == Code::Integrity && err.to_string().contains("nobody but its author"), "{err}");
     // And it is not signed for one.
     let payload = Envelope::parse(&envelope).unwrap().payload;
@@ -631,12 +637,12 @@ fn test_status_changes_in_snapshots() {
     f.reopen();
     let first = f.snapshot();
     let client = f.client();
-    client.accept(&first, f.now).unwrap();
+    f.taken(&client, &first).unwrap();
 
     let now = f.tick();
     set_release(&mut f.reg.state, "hexbite", "1.0.0", Status::Yanked, "a bug in decode", now).unwrap();
     let second = f.snapshot();
-    let cat = client.accept(&second, f.now).unwrap();
+    let cat = f.taken(&client, &second).unwrap();
     let first_env = Envelope::parse(&first).unwrap();
     assert_eq!(cat.parsed.previous_payload_sha256, Some(rack_trust::payload_hash(&first_env.payload)), "snapshot 2 does not chain to snapshot 1");
     assert_eq!(cat.use_can("hexbite", "1.0.0", Use::Fresh).map_err(|e| e.code).err(), Some(Code::Yanked), "a yanked release is resolved anew");
@@ -646,7 +652,7 @@ fn test_status_changes_in_snapshots() {
     let now = f.tick();
     set_release(&mut f.reg.state, "hexbite", "1.0.0", Status::Revoked, "malicious", now).unwrap();
     let third = f.snapshot();
-    let cat = client.accept(&third, f.now).unwrap();
+    let cat = f.taken(&client, &third).unwrap();
     for use_ in [Use::Fresh, Use::Locked(rack_trust::Status::Active), Use::Locked(rack_trust::Status::Yanked)] {
         assert_eq!(cat.use_can("hexbite", "1.0.0", use_).map_err(|e| e.code).err(), Some(Code::Revoked), "a revoked release is used ({use_:?})");
     }
@@ -665,13 +671,13 @@ fn test_status_changes_in_snapshots() {
     let now = f.tick();
     set_toolchain(&mut f.reg.state, "0.1.0", Status::Yanked, "superseded by 0.2.0", now).unwrap();
     let env = f.snapshot();
-    let cat = client.accept(&env, f.now).unwrap();
-    assert_eq!(cat.use_toolchain("0.1.0", Use::Fresh).map_err(|e| e.code).err(), Some(Code::Yanked), "a yanked toolchain is installed anew");
+    let cat = f.taken(&client, &env).unwrap();
+    assert_eq!(cat.use_toolchain("0.1.0", rack_schema::LINUX_X86_64, Use::Fresh).map_err(|e| e.code).err(), Some(Code::Yanked), "a yanked toolchain is installed anew");
     let now = f.tick();
     set_toolchain(&mut f.reg.state, "0.1.0", Status::Revoked, "compromised", now).unwrap();
     let env = f.snapshot();
-    let cat = client.accept(&env, f.now).unwrap();
-    assert_eq!(cat.use_toolchain("0.1.0", Use::Locked(rack_trust::Status::Active)).map_err(|e| e.code).err(), Some(Code::Revoked), "a revoked toolchain is used");
+    let cat = f.taken(&client, &env).unwrap();
+    assert_eq!(cat.use_toolchain("0.1.0", rack_schema::LINUX_X86_64, Use::Locked(rack_trust::Status::Active)).map_err(|e| e.code).err(), Some(Code::Revoked), "a revoked toolchain is used");
     assert_eq!(f.state.snapshots.len(), 5);
 }
 
@@ -733,7 +739,7 @@ fn test_sign_refuses() {
     };
     let good = payload_of(&|_| {});
     sign(&good, &f.key, Some(&first), ReviewPolicy::Required, issued).expect("a good payload");
-    let other = rack_registrytest::Catalog { sequence: 1, issued: T0, previous: None, toolchains: vec![], cans: vec![] }.envelope();
+    let other = rack_registrytest::Catalog { sequence: 1, issued: T0, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None }.envelope();
     let cases: Vec<(&str, Vec<u8>, Option<&[u8]>, Code)> = vec![
         (
             "a dropped release",
@@ -856,7 +862,7 @@ fn test_a_published_can_keeps_its_name() {
         let now = f.tick();
         let record = rack_registrytest::record(&toolchain.manifest, &archive, Status::Active, now);
         f.server.put(&record.archive.url, archive);
-        let uploads = Uploads { policy: f.server.policies().2, scratch: f.reg.home.path().to_path_buf(), cancel: &f.cancel };
+        let uploads = Uploads { policy: f.server.policies().3, scratch: f.reg.home.path().to_path_buf(), cancel: &f.cancel };
         add_toolchain(&mut f.reg.state, record, &uploads, now)
     };
     let err = add("0.2.0", "hexbite").unwrap_err();
@@ -895,14 +901,18 @@ fn platform_file(platform: &str) -> rack_schema::PlatformFile {
 fn test_a_platform_list_stands_beside_each_catalog() {
     let mut f = Fixture::new();
     f.sign_next(false);
-    let old_client = f.client();
+    let client = f.client();
     let records = |f: &Fixture| { let p = &f.state.latest().unwrap().parsed; (p.toolchains.clone(), p.cans.clone(), p.owners.clone()) };
     let before = records(&f);
     let now = f.tick();
     f.state.append(rack_schema::Change::AddFile(platform_file(rack_schema::MACOS_ARM64)), now).unwrap();
     let second = f.snapshot();
     assert_eq!(records(&f), before, "the platform list's records changed the catalog's");
-    old_client.accept(&second, f.now).expect("a client that knows no platform list");
+    // As a rack that knows no platform list takes it, by its catalog alone; and as one that knows it does.
+    let (alone, _) = rack_trust::examine(&f.state.root(), &second).unwrap();
+    assert_eq!(rack_trust::decide(None, &alone, f.now.unix()), rack_trust::Verdict::Accept);
+    let cat = f.taken(&client, &second).expect("the first catalog with a list");
+    assert_eq!(cat.toolchain_file("0.1.0", rack_schema::MACOS_ARM64).unwrap(), &platform_file(rack_schema::MACOS_ARM64));
     let list = |f: &Fixture| f.state.latest().unwrap().platforms.clone().unwrap().0;
     assert_eq!((list(&f).sequence, list(&f).files.len(), list(&f).previous_payload_sha256), (2, 2, None));
 
@@ -994,9 +1004,9 @@ fn test_a_platforms_file_is_the_one_its_record_describes() {
     let scratch = f.temp("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
     let from = |policy| Uploads { policy, scratch: scratch.clone(), cancel: &f.cancel };
-    add_toolchain(&mut f.reg.state, record, &from(policies.2.clone()), now).unwrap();
+    add_toolchain(&mut f.reg.state, record, &from(policies.3.clone()), now).unwrap();
 
-    let github = rack_transport::Policy { hosts: rack_schema::DOWNLOAD_HOSTS.iter().map(|h| h.to_string()).collect(), ..policies.2.clone() };
+    let github = policies.2.clone();
     let linux = rack_registrytest::platform_record(&toolchain.manifest, &archive, rack_schema::LINUX_X86_64, now);
     let state = &mut f.reg.state;
     let mut refuse = |what: &str, file: rack_schema::PlatformFile, why: &str| {
@@ -1013,7 +1023,7 @@ fn test_a_platforms_file_is_the_one_its_record_describes() {
     refuse("for Linux, another archive than the catalog's", changed(|r| r.archive.sha256 = "0".repeat(64)), "the archive that the catalog lists of toolchain 0.2.0");
     assert!(std::fs::read_dir(&scratch).unwrap().next().is_none(), "a refused file was left behind");
 
-    let e = add_platform_file(&mut f.reg.state, linux.clone(), &from(policies.2.clone()), now).expect_err("from a host that is not GitHub's");
+    let e = add_platform_file(&mut f.reg.state, linux.clone(), &from(policies.3.clone()), now).expect_err("from a host that is not GitHub's");
     assert!(e.to_string().contains("is not the one its record describes") && f.server.hits(&linux.archive.url) > 0, "{e}");
     add_platform_file(&mut f.reg.state, linux.clone(), &from(github), now).unwrap();
     f.reopen();

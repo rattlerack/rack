@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rack_failure::{Code, Error};
-use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, asset_url, digest, inventory, pack, record, root};
-use rack_schema::{ToolchainManifest, ToolchainRecord, Status, Time};
+use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, asset_url, digest, download_url, inventory, linux_file, pack, platform_record, record, root};
+use rack_schema::{LINUX_X86_64, MACOS_ARM64, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_transport::Cancel;
 
 use super::*;
@@ -54,7 +54,7 @@ impl Fixture {
         let home = Home::new(name);
         let h: PathBuf = home.path().into();
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(h.join("home")))).unwrap();
-        let (catalog_policy, archive_policy, toolchain_policy) = origin.policies();
+        let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = origin.policies();
         let host_root = home.path().join("host");
         let m = Manager {
             dirs,
@@ -62,13 +62,14 @@ impl Fixture {
             catalog_policy,
             archive_policy,
             toolchain_policy,
+            recorded_policy,
             host: fake_host(&host_root, "avx avx2"),
             now: None,
             lock_wait: Duration::from_secs(5),
             told_old: Default::default(),
             progress: Default::default(),
         };
-        Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, toolchains: vec![], cans: vec![] }, m, home }
+        Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None }, m, home }
     }
 
     /// Adds a toolchain archive to the catalog and serves both; it returns the archive.
@@ -80,7 +81,7 @@ impl Fixture {
 
     pub fn publish_archive(&mut self, m: &ToolchainManifest, archive: Vec<u8>, status: Status) -> ToolchainRecord {
         let r = record(m, &archive, status, issued());
-        self.origin.put(&r.archive.url, archive);
+        self.origin.put_toolchain(&r, archive);
         self.publish_record(r.clone());
         r
     }
@@ -93,7 +94,7 @@ impl Fixture {
         toolchains.push(r);
         toolchains.sort_by(|a, b| if rack_schema::version_less(&a.id, &b.id) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
         next.toolchains = toolchains;
-        self.origin.put(&format!("{ORIGIN}/catalog/latest.json"), next.envelope());
+        next.serve(&self.origin);
         self.catalog = next;
     }
 
@@ -149,7 +150,7 @@ fn install_verifies_and_installs_read_only() {
     inst.release().unwrap();
 
     // The same archive again is checked again and changes nothing; it is not fetched again.
-    let url = asset_url("0.1.0", &res.sha256);
+    let url = download_url(&res.sha256);
     let hits = f.origin.hits(&url);
     let again = f.m.install(&no_cancel(), "0.1.0").expect("reinstall");
     assert!(again.installed);
@@ -167,7 +168,7 @@ fn install_refuses_failed_checksum() {
     let mut tampered = archive;
     let mid = tampered.len() / 2;
     tampered[mid] ^= 0xff;
-    f.origin.put(&r.archive.url, tampered);
+    f.origin.put(&download_url(&r.archive.sha256), tampered);
     want_code("tampered archive", f.m.install(&no_cancel(), "0.1.0"), Code::Integrity);
     assert!(f.state().is_empty(), "a failed install left {:?}", f.state());
     assert!(!f.m.cache().path(&r.archive.sha256).exists(), "the cache holds the tampered archive");
@@ -258,7 +259,7 @@ fn interrupted_download_keeps_prior_toolchain() {
     f.m.install(&no_cancel(), "0.1.0").unwrap();
     f.m.set_default(&no_cancel(), "0.1.0").unwrap();
     let archive = f.publish(&SyntheticToolchain::new("0.2.0"), Status::Active);
-    let url = asset_url("0.2.0", &digest(&archive));
+    let url = download_url(&digest(&archive));
     f.origin.cut(&url, archive.len() / 3);
     let err = f.m.install(&no_cancel(), "0.2.0").unwrap_err();
     assert!(err.code == Code::Network || err.code == Code::Integrity, "interrupted download: {err} ({})", err.code);
@@ -416,7 +417,7 @@ fn dirs_from_env() {
 fn a_needed_toolchain_is_installed_once_and_never_offline() {
     let mut f = Fixture::new("toolchain-needed");
     let archive = f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
-    let (url, latest) = (asset_url("0.1.0", &digest(&archive)), format!("{ORIGIN}/catalog/latest.json"));
+    let (url, latest) = (download_url(&digest(&archive)), format!("{ORIGIN}/catalog/latest.json"));
     let err = want_code("offline", f.m.ensure_installed(&no_cancel(), "0.1.0", None, true), Code::ToolchainMissing);
     assert!(err.to_string().contains("--offline") && err.to_string().contains("rack fetch"), "{err}");
     assert!(f.state().is_empty() && f.origin.hits(&url) == 0 && f.origin.hits(&latest) == 0, "offline: {:?}", f.state());
@@ -437,7 +438,7 @@ fn a_needed_toolchain_is_refused_before_it_is_fetched() {
     let mut urls = vec![];
     for (id, status) in [("0.1.0", Status::Yanked), ("0.2.0", Status::Revoked), ("0.3.0", Status::Active)] {
         let archive = f.publish(&SyntheticToolchain::new(id), status);
-        urls.push(asset_url(id, &digest(&archive)));
+        urls.push(download_url(&digest(&archive)));
     }
     let needs = |id: &str, shipped: Option<&str>| f.m.ensure_installed(&no_cancel(), id, shipped, false);
     want_code("yanked", needs("0.1.0", None), Code::Yanked);
@@ -453,7 +454,7 @@ fn a_needed_toolchain_is_refused_before_it_is_fetched() {
 fn a_toolchain_that_another_installs_is_waited_for() {
     let mut f = Fixture::new("toolchain-needed-twice");
     let archive = f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
-    let url = asset_url("0.1.0", &digest(&archive));
+    let url = download_url(&digest(&archive));
     f.origin.pace(&url, Duration::from_millis(100));
     std::thread::scope(|s| {
         let all: Vec<_> = (0..3).map(|_| s.spawn(|| f.m.ensure_installed(&no_cancel(), "0.1.0", None, false))).collect();
@@ -462,4 +463,108 @@ fn a_toolchain_that_another_installs_is_waited_for() {
         }
     });
     assert_eq!(f.origin.hits(&url), 1);
+}
+
+// A toolchain is downloaded from its address on GitHub and the one that GitHub sends a client on to, and from no
+// third host: neither the address that the catalog gives, nor another that GitHub might name.
+#[test]
+fn a_toolchain_comes_from_githubs_two_hosts() {
+    let mut f = Fixture::new("toolchain-github");
+    let archive = f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    let sha256 = digest(&archive);
+    let github = linux_file(&f.catalog.toolchains[0]).archive.url;
+    assert!(github.starts_with("https://github.com/"), "{github}");
+    // Sent on to a third host, rack asks it nothing.
+    let third = asset_url("0.1.0", &sha256);
+    f.origin.redirect(&github, &third);
+    let e = want_code("a third host", f.m.install(&no_cancel(), "0.1.0"), Code::Network);
+    assert!(f.origin.hits(&third) == 0 && f.state().is_empty(), "{e}: {:?}", f.state());
+
+    f.origin.redirect(&github, &download_url(&sha256));
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    assert_eq!((f.origin.hits(&github), f.origin.hits(&download_url(&sha256)), f.origin.hits(&third)), (2, 1, 0));
+}
+
+// A catalog that is served without its platform list, or with another, is not taken: nothing is trusted or
+// installed by it, and the one trusted before stands.
+#[test]
+fn a_catalog_without_its_own_platform_list_is_refused() {
+    let mut f = Fixture::new("toolchain-lists");
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.m.catalog(&no_cancel(), false).unwrap();
+    let first = f.catalog.clone();
+    f.publish(&SyntheticToolchain::new("0.2.0"), Status::Active);
+    let list = format!("{ORIGIN}/catalog/platforms/2.json");
+    f.origin.remove(&list);
+    let e = want_code("no list", f.m.install(&no_cancel(), "0.2.0"), Code::Integrity);
+    assert!(e.to_string().contains("without the platform list") && e.to_string().contains("platforms/2.json"), "{e}");
+    let mut other = first.next();
+    other.issued = other.issued.add(1);
+    for (what, served) in [("the list before", first.platforms_envelope()), ("another catalog's list", other.platforms_envelope())] {
+        f.origin.put(&list, served);
+        let e = want_code(what, f.m.install(&no_cancel(), "0.2.0"), Code::Integrity);
+        assert!(e.to_string().contains("platform list refused"), "{what}: {e}");
+    }
+    assert!(f.state().is_empty() && f.m.catalog(&no_cancel(), true).unwrap().parsed.sequence == 1);
+
+    // Served as it was made, it is taken, and asked for once.
+    f.origin.put(&list, f.catalog.platforms_envelope());
+    let asked = f.origin.hits(&list);
+    f.m.install(&no_cancel(), "0.2.0").unwrap();
+    f.m.catalog(&no_cancel(), false).unwrap();
+    assert_eq!(f.origin.hits(&list), asked + 1);
+}
+
+/// A Mac with Apple silicon.
+fn mac(f: &Fixture) -> Host {
+    let mut h = fake_host(&f.home.path().join("mac"), "");
+    (h.os, h.arch) = ("macos".into(), "arm64".into());
+    h
+}
+
+// Each platform installs its own file of a toolchain. One that has none is told where the toolchain is out, and a
+// platform that this rack does not know stops nothing.
+#[test]
+fn a_platform_installs_its_own_file() {
+    let mut f = Fixture::new("toolchain-platforms");
+    let linux = SyntheticToolchain::new("0.1.0");
+    // The Mac's is another archive, with another compiler.
+    let mut own = SyntheticToolchain::new("0.1.0");
+    own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
+    own.manifest.compiler_sha256 = digest(&own.entries["bin/rattle"].body);
+    let archive = own.archive();
+    let file = platform_record(&own.manifest, &archive, MACOS_ARM64, issued());
+    let unknown = platform_record(&own.manifest, &archive, "plan9-riscv64", issued());
+
+    f.catalog.files = vec![unknown.clone()];
+    let of_linux = f.publish(&linux, Status::Active);
+    let here = std::mem::replace(&mut f.m.host, Host::system());
+    f.m.host = mac(&f);
+    let e = want_code("not out for a Mac", f.m.install(&no_cancel(), "0.1.0"), Code::ToolchainMissing);
+    assert!(e.to_string().contains("not out for this Mac. It is out for linux-x86_64 and plan9-riscv64"), "{e}");
+    assert!(f.m.list(&no_cancel(), false).unwrap().available.unwrap().is_empty(), "a toolchain that is not out here is listed as available");
+
+    let mut next = f.catalog.next();
+    next.files = vec![file.clone(), unknown];
+    next.serve(&f.origin);
+    f.origin.put_file(&file, archive.clone());
+    assert_eq!(f.m.install(&no_cancel(), "0.1.0").unwrap().sha256, digest(&archive));
+    assert_eq!((f.origin.hits(&download_url(&digest(&archive))), f.origin.hits(&download_url(&digest(&of_linux)))), (1, 0));
+    f.m.remove(&no_cancel(), "0.1.0").unwrap();
+
+    f.m.host = here;
+    assert_eq!(f.m.install(&no_cancel(), "0.1.0").unwrap().sha256, digest(&of_linux));
+
+    // The Mac's file alone is withdrawn: there it is refused before it is fetched, and here nothing changes.
+    let mut last = next.next();
+    last.files[0].status = Status::Revoked;
+    last.serve(&f.origin);
+    f.m.remove(&no_cancel(), "0.1.0").unwrap();
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    f.m.remove(&no_cancel(), "0.1.0").unwrap();
+    f.m.host = mac(&f);
+    let e = want_code("revoked on a Mac", f.m.install(&no_cancel(), "0.1.0"), Code::Revoked);
+    assert!(e.to_string().contains("macos-arm64"), "{e}");
+    assert_eq!(last.files[0].platform, MACOS_ARM64);
+    assert!(last.platforms().file("0.1.0", LINUX_X86_64).is_some());
 }

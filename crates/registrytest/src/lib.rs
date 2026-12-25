@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Archive, Envelope, Payload, PlatformFile, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Status, Time};
+use rack_schema::{Archive, Envelope, Payload, PlatformFile, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Platforms, Status, Time};
 use rack_trust::Root;
 
 mod harness;
@@ -56,6 +56,11 @@ pub struct Catalog {
     pub toolchains: Vec<ToolchainRecord>,
     /// The can releases; each can's owner is its releases' owner.
     pub cans: Vec<rack_schema::CanRecord>,
+    /// The files that the platform list beside it has, besides Linux's of each toolchain ([`linux_file`]) or in
+    /// its place.
+    pub files: Vec<PlatformFile>,
+    /// The digest of the platform list before it.
+    pub before: Option<String>,
 }
 
 impl Catalog {
@@ -76,10 +81,36 @@ impl Catalog {
 
     /// The catalog signed with the fixture key.
     pub fn envelope(&self) -> Vec<u8> {
-        let payload = self.payload();
-        let k = key();
-        let e = Envelope { key_id: digest(&k.verifying_key().to_bytes()), signature: k.sign(&payload).to_bytes().to_vec(), payload };
-        rack_schema::canonical(&e.value()).expect("a fixture envelope encodes")
+        sign(self.payload())
+    }
+
+    /// The platform list that stands beside the catalog.
+    pub fn platforms(&self) -> Platforms {
+        let given = |id: &str| self.files.iter().any(|f| f.toolchain == id && f.platform == rack_schema::LINUX_X86_64);
+        let linux = self.toolchains.iter().filter(|r| !given(&r.id)).map(linux_file);
+        Platforms {
+            registry_id: REGISTRY_ID.into(),
+            sequence: self.sequence,
+            catalog_payload_sha256: digest(&self.payload()),
+            files: linux.chain(self.files.iter().cloned()).collect(),
+            proofs: vec![],
+            previous_payload_sha256: self.before.clone(),
+        }
+    }
+
+    /// The platform list's canonical payload.
+    fn platforms_payload(&self) -> Vec<u8> {
+        rack_schema::canonical(&self.platforms().value()).expect("a fixture list encodes")
+    }
+
+    /// The platform list signed with the fixture key.
+    pub fn platforms_envelope(&self) -> Vec<u8> {
+        sign(self.platforms_payload())
+    }
+
+    /// Serves the catalog as the registry's latest and as its snapshot, with its platform list.
+    pub fn serve(&self, origin: &Origin) {
+        serve_envelopes(origin, self.sequence, self.envelope(), self.platforms_envelope());
     }
 
     /// The catalog after this one, chained to it, issued a second later.
@@ -90,8 +121,29 @@ impl Catalog {
             previous: Some(digest(&self.payload())),
             toolchains: self.toolchains.clone(),
             cans: self.cans.clone(),
+            files: self.files.clone(),
+            before: Some(digest(&self.platforms_payload())),
         }
     }
+}
+
+/// A payload signed with the fixture key.
+fn sign(payload: Vec<u8>) -> Vec<u8> {
+    let k = key();
+    let e = Envelope { key_id: digest(&k.verifying_key().to_bytes()), signature: k.sign(&payload).to_bytes().to_vec(), payload };
+    rack_schema::canonical(&e.value()).expect("a fixture envelope encodes")
+}
+
+/// Serves a signed catalog as the registry's latest and as snapshot `sequence`, and the platform list beside it.
+pub fn serve_envelopes(origin: &Origin, sequence: i64, catalog: Vec<u8>, platforms: Vec<u8>) {
+    origin.put(&format!("{ORIGIN}/catalog/platforms/{sequence}.json"), platforms);
+    origin.put(&format!("{ORIGIN}/catalog/snapshots/{sequence}.json"), catalog.clone());
+    origin.put(&format!("{ORIGIN}/catalog/latest.json"), catalog);
+}
+
+/// Where the archive of this digest is downloaded from in the end: the address that GitHub sends a client on to.
+pub fn download_url(digest: &str) -> String {
+    format!("https://{}/{digest}", rack_schema::DOWNLOAD_HOSTS[1])
 }
 
 /// The address on GitHub of a toolchain's file for a platform.
@@ -114,7 +166,7 @@ pub fn linux_file(r: &ToolchainRecord) -> PlatformFile {
     }
 }
 
-/// The URL of a toolchain archive at the toolchains' host, named as section 13.3 names it.
+/// The URL that the catalog gives of a toolchain archive, at the toolchains' host, named as section 13.3 names it.
 pub fn asset_url(id: &str, digest: &str) -> String {
     format!("https://{TOOLCHAIN_HOST}/rattle-toolchain/release/{id}/toolchain-{id}-{}-{digest}.tar.gz", rack_schema::TOOLCHAIN_TARGET)
 }
@@ -143,7 +195,7 @@ pub fn record(m: &ToolchainManifest, archive: &[u8], status: Status, created: Ti
 /// The record of a toolchain's archive for a platform, at its address on GitHub.
 pub fn platform_record(m: &ToolchainManifest, archive: &[u8], platform: &str, created: Time) -> PlatformFile {
     let (d, top) = (digest(archive), format!("{}{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, m.id));
-    let inventory = rack_transport::read_member(archive, &format!("{top}/{}", rack_schema::TOOLCHAIN_INVENTORY_NAME), 1 << 20).expect("a fixture toolchain unpacks").expect("it has an inventory");
+    let inventory = rack_transport::read_member(archive, &format!("{top}/{}", rack_schema::TOOLCHAIN_INVENTORY_NAME), 16 << 20).expect("a fixture toolchain unpacks").expect("it has an inventory");
     let inputs = rack_schema::upstream_input_lines(std::str::from_utf8(&inventory).expect("an inventory is text"), &m.bazel);
     PlatformFile {
         toolchain: m.id.clone(),

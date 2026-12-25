@@ -2,7 +2,7 @@
 //! fixture registry's root, and its discovery and toolchain commands over HTTPS with a synthetic toolchain.
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, ORIGIN, Outcome, REGISTRY_ID, RELEASES, SyntheticToolchain, digest, fixtures, key, publish};
+use rack_registrytest::{Catalog, ORIGIN, Outcome, REGISTRY_ID, RELEASES, SyntheticToolchain, digest, fixtures, key, publish, serve_envelopes};
 
 /// The executable embeds the fixture registry's origin, id and key and the fixture release line, which its
 /// doctor names, and
@@ -31,7 +31,7 @@ pub fn consumer_over_https() -> Outcome {
     let toolchains: Vec<SyntheticToolchain> = ["0.1.0", "0.2.0"].iter().map(|id| SyntheticToolchain::new(id)).collect();
     let records: Vec<_> = toolchains.iter().map(|s| publish_toolchain(&origin, &s.manifest, &s.archive(), issued)).collect();
     let cans = publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
-    let catalog = Catalog { sequence: 1, issued, previous: None, toolchains: records.clone(), cans };
+    let catalog = Catalog { sequence: 1, issued, previous: None, toolchains: records.clone(), cans, files: vec![], before: None };
     deploy(&origin, &catalog);
     let site = Site::new("e2e-consumer", &origin);
     let a = site.place("a");
@@ -61,7 +61,7 @@ pub fn consumer_over_https() -> Outcome {
     let next = catalog.next();
     let mut forged = rack_schema::Envelope::parse(&next.envelope()).unwrap();
     forged.signature[0] ^= 1;
-    deploy_envelope(&origin, 2, rack_schema::canonical(&forged.value()).unwrap());
+    serve_envelopes(&origin, 2, rack_schema::canonical(&forged.value()).unwrap(), next.platforms_envelope());
     assert_eq!(a.rack(&rack, 4, &["search", "base"])["code"], "SIGNATURE");
     deploy(&origin, &next);
     a.rack(&rack, 0, &["search", "base"]);

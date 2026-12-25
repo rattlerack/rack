@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rack_schema::{PlatformFile, ToolchainRecord};
 use rack_transport::{Policy, archive_policy, catalog_policy};
 
 use crate::https::{Certificates, Request, Responder, Server};
@@ -21,6 +22,10 @@ struct Files {
     bodies: BTreeMap<String, Vec<u8>>,
     cut: BTreeMap<String, usize>,
     paced: BTreeMap<String, Duration>,
+    /// Where a request is sent on to.
+    moved: BTreeMap<String, String>,
+    /// The toolchains' archives, by digest.
+    toolchains: BTreeMap<String, Vec<u8>>,
     hits: BTreeMap<String, u64>,
 }
 
@@ -60,6 +65,36 @@ impl Origin {
         f.cut.remove(&key(raw));
     }
 
+    /// Serves a toolchain's archive where the catalog's `record` says, and at its address on GitHub, which sends
+    /// a client on to the address where the bytes are ([`download_url`](crate::download_url)).
+    pub fn put_toolchain(&self, record: &ToolchainRecord, archive: Vec<u8>) {
+        self.put(&record.archive.url, archive.clone());
+        self.files.lock().unwrap().toolchains.insert(record.archive.sha256.clone(), archive.clone());
+        self.put_file(&crate::linux_file(record), archive);
+    }
+
+    /// The archives of the toolchains it serves, by digest.
+    pub fn toolchains(&self) -> BTreeMap<String, Vec<u8>> {
+        self.files.lock().unwrap().toolchains.clone()
+    }
+
+    /// Serves a platform's file as GitHub does.
+    pub fn put_file(&self, file: &PlatformFile, archive: Vec<u8>) {
+        let to = crate::download_url(&file.archive.sha256);
+        self.put(&to, archive);
+        self.redirect(&file.archive.url, &to);
+    }
+
+    /// Serves nothing at the URL any more.
+    pub fn remove(&self, raw: &str) {
+        self.files.lock().unwrap().bodies.remove(&key(raw));
+    }
+
+    /// Sends whoever asks for the URL on to another.
+    pub fn redirect(&self, raw: &str, to: &str) {
+        self.files.lock().unwrap().moved.insert(key(raw), to.into());
+    }
+
     /// Makes the URL's next responses announce the whole body and stop after `n` bytes, closing
     /// the connection: an interrupted download.
     pub fn cut(&self, raw: &str, n: usize) {
@@ -76,17 +111,19 @@ impl Origin {
         self.files.lock().unwrap().hits.get(&key(raw)).copied().unwrap_or(0)
     }
 
-    /// The policies of a client of the origin for its catalog, its cans and its toolchains, with short retry delays.
-    pub fn policies(&self) -> (Policy, Policy, Policy) {
+    /// The policies of a client of the origin for its catalog, its cans, its toolchains and the addresses that the
+    /// catalog gives of these, with short retry delays.
+    pub fn policies(&self) -> (Policy, Policy, Policy, Policy) {
         let mut catalog = catalog_policy(&[REGISTRY_HOST]);
         let mut archive = archive_policy(&[REGISTRY_HOST]);
-        let mut toolchain = archive_policy(&[TOOLCHAIN_HOST]);
-        for p in [&mut catalog, &mut archive, &mut toolchain] {
+        let mut toolchain = archive_policy(rack_schema::DOWNLOAD_HOSTS);
+        let mut recorded = archive_policy(&[TOOLCHAIN_HOST]);
+        for p in [&mut catalog, &mut archive, &mut toolchain, &mut recorded] {
             p.transport = Some(self.server.transport());
             p.delays = vec![Duration::from_millis(10), Duration::from_millis(20)];
             p.deadline = Duration::from_secs(60);
         }
-        (catalog, archive, toolchain)
+        (catalog, archive, toolchain, recorded)
     }
 }
 
@@ -101,6 +138,9 @@ fn serve(files: &Mutex<Files>, req: &Request, w: &mut Responder) {
     let (body, cut, paced) = {
         let mut f = files.lock().unwrap();
         *f.hits.entry(k.clone()).or_default() += 1;
+        if let Some(to) = f.moved.get(&k) {
+            return w.redirect(to, 302);
+        }
         (f.bodies.get(&k).cloned(), f.cut.get(&k).copied(), f.paced.get(&k).copied())
     };
     let Some(body) = body else {

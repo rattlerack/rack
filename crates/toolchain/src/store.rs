@@ -37,6 +37,9 @@ pub struct Manager {
     pub catalog_policy: Policy,
     pub archive_policy: Policy,
     pub toolchain_policy: Policy,
+    /// The policy for the addresses that the catalog itself gives of its toolchains, which the registry's
+    /// commands check and no toolchain is installed from.
+    pub recorded_policy: Policy,
     pub host: Host,
     /// The clock; `None` is the system's.
     pub now: Option<Box<dyn Fn() -> Time + Send + Sync>>,
@@ -90,7 +93,7 @@ pub struct AvailableToolchain {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListResult {
     pub installed: Vec<ListedToolchain>,
-    /// The catalog's toolchains, online only.
+    /// The catalog's toolchains that are out for this platform, online only.
     pub available: Option<Vec<AvailableToolchain>>,
     pub catalog_sequence: i64,
 }
@@ -212,8 +215,8 @@ impl Manager {
         Cas { dir: self.dirs.cas(), cap: 0, lock_wait: self.lock_wait, telling: None }
     }
 
-    /// The catalog an operation decides by: online, the latest one, fetched from the registry and
-    /// accepted (S03); offline, the trusted cached one. An old one is used like any other, and the
+    /// The catalog an operation decides by: online, the latest one, fetched from the registry with the
+    /// platform list of its number and accepted (S03); offline, the trusted cached one. An old one is used like any other, and the
     /// user is told so once.
     pub fn catalog(&self, cancel: &Cancel, offline: bool) -> Result<Catalog> {
         let cat = if offline { self.trust_store().current()? } else { self.latest_catalog(cancel)? };
@@ -231,9 +234,23 @@ impl Manager {
         let step = self.progress.begin("catalog");
         self.progress.working_on(format!("refreshing it from {url}"));
         let envelope = rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64)?;
-        let cat = self.trust_store().accept(&envelope, self.now())?;
+        let store = self.trust_store();
+        let list = store.list_wanted(&envelope)?.map(|number| self.platform_list(cancel, number)).transpose()?;
+        let cat = store.accept(&envelope, list.as_deref(), self.now())?;
         step.done(format!("number {}, issued {}", cat.parsed.sequence, rack_schema::format_time(cat.parsed.issued_at)));
         Ok(cat)
+    }
+
+    /// The signed platform list that the registry serves beside catalog `number`.
+    fn platform_list(&self, cancel: &Cancel, number: i64) -> Result<Vec<u8>> {
+        let url = format!("{}/catalog/platforms/{number}.json", self.root.origin.trim_end_matches('/'));
+        self.progress.working_on(format!("fetching its platform list from {url}"));
+        rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64).map_err(|e| {
+            if e.details.get("status").is_none_or(|s| s != "404") {
+                return e;
+            }
+            Error::new(Code::Integrity, format!("catalog refused: the registry serves catalog {number} without the platform list that stands beside it, {url}, and rack takes both or neither")).with("sequence", number.to_string())
+        })
     }
 
     /// The signed catalog snapshot of sequence `seq` whose payload has the digest
@@ -394,7 +411,8 @@ impl Manager {
     /// download, the user is told of it before it begins.
     fn install_locked(&self, cancel: &Cancel, id: &str, shipped: Option<&str>, needed: bool) -> Result<InstallResult> {
         let cat = self.catalog(cancel, false)?;
-        cat.use_toolchain(id, Use::Fresh)?;
+        let platform = self.host.platform();
+        cat.use_toolchain(id, &platform, Use::Fresh)?;
         let record = cat.parsed.toolchains.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed toolchain").clone();
         if let Some(shipped) = shipped.filter(|s| *s != record.archive.sha256) {
             let listed = &record.archive.sha256;
@@ -408,6 +426,9 @@ impl Manager {
             .with("shipped", shipped)
             .with("catalog", listed));
         }
+        // The same toolchain, as it is made for this platform.
+        let file = cat.toolchain_file(id, &platform)?.clone();
+        let record = ToolchainRecord { archive: file.archive, compiler_sha256: file.compiler_sha256, proof_report_sha256: file.proof_report_sha256, ..record };
         let s = self.store()?;
         match decide_install(&s, id, &record.archive.sha256) {
             InstallVerdict::Revalidate => {
@@ -541,7 +562,7 @@ impl Manager {
             return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed: run `rack toolchain install {id}` first")).with("toolchain", id));
         }
         let cat = self.catalog(cancel, false)?;
-        let use_result = cat.use_toolchain(id, Use::Fresh);
+        let use_result = cat.use_toolchain(id, &self.host.platform(), Use::Fresh);
         match decide_default(&s, id, use_result.is_ok()) {
             DefaultVerdict::NotInstalled => return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed")).with("toolchain", id)),
             DefaultVerdict::RefuseCatalog => return Err(use_result.expect_err("the catalog refused the toolchain")),
@@ -596,7 +617,8 @@ impl Manager {
         let cat = self.catalog(cancel, offline)?;
         let records = self.records()?;
         let def = self.default_toolchain()?;
-        let status = |id: &str| cat.parsed.toolchains.iter().rev().find(|r| r.id == id).map(|r| r.status.as_str().to_string());
+        let platform = self.host.platform();
+        let status = |id: &str| cat.toolchain_status(id, &platform).map(|s| s.as_str().to_string());
         let installed = records
             .iter()
             .map(|r| ListedToolchain {
@@ -608,7 +630,7 @@ impl Manager {
             })
             .collect();
         let available = (!offline).then(|| {
-            let mut a: Vec<AvailableToolchain> = cat.parsed.toolchains.iter().map(|r| AvailableToolchain { id: r.id.clone(), status: r.status.as_str().to_string() }).collect();
+            let mut a: Vec<AvailableToolchain> = cat.parsed.toolchains.iter().filter(|r| cat.toolchain_file(&r.id, &platform).is_ok()).filter_map(|r| Some(AvailableToolchain { id: r.id.clone(), status: status(&r.id)? })).collect();
             a.sort_by(|x, y| version_cmp(&x.id, &y.id));
             a
         });

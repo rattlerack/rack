@@ -93,7 +93,7 @@ impl Manager {
         // The CPU.
         match h.check_cpu() {
             Err(e) => add(&mut r, "cpu", FAIL, e.to_string()),
-            Ok(()) => add(&mut r, "cpu", PASS, "x86-64 with AVX2".into()),
+            Ok(()) => add(&mut r, "cpu", PASS, if h.platform() == rack_schema::MACOS_ARM64 { "Apple silicon" } else { "x86-64 with AVX2" }.into()),
         }
         // Memory.
         match h.mem_total() {

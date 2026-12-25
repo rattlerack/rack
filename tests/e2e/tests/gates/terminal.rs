@@ -20,7 +20,7 @@ pub fn a_real_build_is_seen_told_and_cancelled() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![] });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![], files: vec![], before: None });
     let site = Site::new("e2e-terminal", &origin);
     let mut a = site.place("a");
     a.set("TERM", "xterm-256color");

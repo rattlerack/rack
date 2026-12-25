@@ -51,7 +51,7 @@ pub fn t03_to_t06_projects() -> Outcome {
     let mut libraries = fixtures(&manifest.id, "0.9.0");
     libraries.extend(many_libraries(&manifest.id));
     let cans = publish(Some(&origin), &libraries, issued).unwrap();
-    let catalog = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone(), other], cans };
+    let catalog = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone(), other], cans, files: vec![], before: None };
     deploy(&origin, &catalog);
     let site = Site::new("e2e-projects", &origin);
     let a = site.place("a");

@@ -242,7 +242,7 @@ pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
 pub fn use_toolchain(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
     rack_schema::check_version_string(id).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("{} is not a toolchain id", rack_publish::go_quote(id))))?;
     let cat = e.manager.catalog(e.cancel, false)?;
-    cat.use_toolchain(id, Use::Fresh)?;
+    cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
     e.manager.ensure_installed(e.cancel, id, None, false)?;
     let step = e.progress.begin("check");
     e.manager.use_toolchain(id)?.release()?;
@@ -321,19 +321,46 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
 
 /// The toolchain a new lock is made with: active in the catalog, and installed from its archive, now if it was not.
 pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str) -> Result<(ToolchainRecord, Installed)> {
-    cat.use_toolchain(id, Use::Fresh)?;
+    cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
     let record = toolchain_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no toolchain {id}")))?;
     e.manager.ensure_installed(e.cancel, id, None, false)?;
     let inst = e.manager.use_toolchain(id)?;
-    if inst.record.archive_sha256 != record.archive.sha256 {
-        let why = Error::new(
-            Code::Integrity,
-            format!("installed toolchain {id} came from archive {}, but the catalog's is {}: reinstall it", inst.record.archive_sha256, record.archive.sha256),
-        );
+    let checked = archive_here(e, cat, id, &record.archive.sha256).and_then(|listed| {
+        if inst.record.archive_sha256 == listed {
+            return Ok(());
+        }
+        Err(Error::new(Code::Integrity, format!("installed toolchain {id} came from archive {}, but the catalog's is {listed}: reinstall it", inst.record.archive_sha256)).with("toolchain", id))
+    });
+    if let Err(why) = checked {
         inst.release()?;
-        return Err(why.with("toolchain", id));
+        return Err(why);
     }
     Ok((record, inst))
+}
+
+/// The archive that toolchain `id` is installed from on this host. A lock names Linux's, which `linux` is, on
+/// every platform; elsewhere it is the one that the platform list gives.
+pub(crate) fn archive_here(e: &Env, cat: &Catalog, id: &str, linux: &str) -> Result<String> {
+    let platform = e.manager.host.platform();
+    if platform == rack_schema::LINUX_X86_64 {
+        return Ok(linux.to_string());
+    }
+    Ok(cat.toolchain_file(id, &platform)?.archive.sha256.clone())
+}
+
+/// The digest of the installed toolchain's upstream inputs as a lock has it, which is Linux's on every
+/// platform. Elsewhere the installed ones have to be those that the platform list gives.
+pub(crate) fn locked_inputs(e: &Env, cat: &Catalog, inst: &Installed) -> Result<String> {
+    let installed = rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest)?;
+    let platform = e.manager.host.platform();
+    if platform == rack_schema::LINUX_X86_64 {
+        return Ok(installed);
+    }
+    let listed = &cat.toolchain_file(&inst.id, &platform)?.upstream_inputs_sha256;
+    if installed != *listed {
+        return Err(Error::new(Code::Integrity, format!("installed toolchain {} has the upstream inputs {installed}, but the platform list gives {listed}: reinstall it", inst.id)).with("toolchain", &inst.id));
+    }
+    Ok(cat.toolchain_file(&inst.id, rack_schema::LINUX_X86_64)?.upstream_inputs_sha256.clone())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -422,7 +449,7 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
             toolchain_archive_sha256: toolchain_record.archive.sha256.clone(),
             bazel_version: inst.manifest.bazel_version.clone(),
             cans: first.graph.clone(),
-            upstream_inputs_sha256: rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest)?,
+            upstream_inputs_sha256: locked_inputs(e, cat, inst)?,
         })
     })();
     match locked {

@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{self as schema, Envelope, CanRecord, Payload, ReviewPolicy, ToolchainRecord, Time, TrustState, Value};
+use rack_schema::{self as schema, Envelope, CanRecord, Payload, PlatformFile, Platforms, ReviewPolicy, ToolchainRecord, Time, TrustState, Value};
 use sha2::{Digest, Sha256};
 
 use crate::decide::*;
+use crate::platforms::{PlatformListing, accept_platforms, file_use, worse};
 
 /// The lowercase hex SHA-256 of `data`.
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -131,12 +132,15 @@ pub fn snapshot_of(p: &Payload, payload: &[u8]) -> std::result::Result<Snapshot,
     })
 }
 
-/// An accepted catalog: its envelope's bytes, its payload's bytes and parsed payload.
+/// An accepted catalog: its envelope's bytes, its payload's bytes and parsed payload, and the platform
+/// list that was taken with it. An earlier snapshot that a lock names has none, nor has a catalog that a
+/// rack from before the first list took.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     pub envelope: Vec<u8>,
     pub payload: Vec<u8>,
     pub parsed: Payload,
+    pub platforms: Option<Platforms>,
 }
 
 /// Checks an envelope's form, key and signature, and parses its payload when the signature
@@ -162,7 +166,7 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
         issued_at: p.issued_at.unix(),
         snapshot,
     };
-    Ok((c, Some(Catalog { envelope: envelope.to_vec(), payload: env.payload, parsed: p })))
+    Ok((c, Some(Catalog { envelope: envelope.to_vec(), payload: env.payload, parsed: p, platforms: None })))
 }
 
 /// The failure code of a refusal (section 8.1): authenticity failures are SIGNATURE, and the rest
@@ -189,18 +193,66 @@ impl Catalog {
         })
     }
 
-    /// Applies the use policy ([`usable`]) to a toolchain of the catalog. It returns a warning when
-    /// a yanked toolchain is used from a lock made while it was active, and a failure when the toolchain
-    /// may not be used: REVOKED, YANKED, or TOOLCHAIN_MISSING when the catalog does not list it.
-    pub fn use_toolchain(&self, id: &str, use_: Use) -> Result<Option<String>> {
-        let found = self.parsed.toolchains.iter().rev().find(|r| r.id == id);
-        match usable(found.map(|r| status_of(r.status)), use_) {
+    fn toolchain(&self, id: &str) -> Option<&ToolchainRecord> {
+        self.parsed.toolchains.iter().rev().find(|r| r.id == id)
+    }
+
+    fn file(&self, id: &str, platform: &str) -> Option<&PlatformFile> {
+        self.platforms.as_ref().and_then(|p| p.file(id, platform))
+    }
+
+    /// How a toolchain stands on `platform`: as the catalog says, or worse where its file there is withdrawn
+    /// alone. `None` when the catalog does not list it.
+    pub fn toolchain_status(&self, id: &str, platform: &str) -> Option<schema::Status> {
+        let whole = self.toolchain(id)?.status;
+        Some(self.file(id, platform).map_or(whole, |f| if worse(status_of(whole), status_of(f.status)) == status_of(whole) { whole } else { f.status }))
+    }
+
+    /// Applies the use policy ([`usable`]) to a toolchain of the catalog on `platform`, where its file may be
+    /// withdrawn alone ([`file_use`]). It returns a warning when a yanked toolchain is used from a lock made
+    /// while it was active, and a failure when the toolchain may not be used: REVOKED, YANKED, or
+    /// TOOLCHAIN_MISSING when the catalog does not list it. Whether there is a file to install is
+    /// [`Catalog::toolchain_file`]'s to say: one that is installed needs none.
+    pub fn use_toolchain(&self, id: &str, platform: &str, use_: Use) -> Result<Option<String>> {
+        let toolchain = self.toolchain(id).map(|r| status_of(r.status));
+        let file = self.file(id, platform).map(|f| (status_of(f.status), f.notes.as_str()));
+        let whole = usable(toolchain, use_);
+        let verdict = match file {
+            Some((file, _)) if toolchain.is_some() => file_use(toolchain, Some(file), use_),
+            _ => whole,
+        };
+        // What is withdrawn: the toolchain, or its file for this platform alone.
+        let (what, notes) = match file {
+            Some((_, notes)) if verdict != whole => (format!("toolchain {id} for {platform}"), notes),
+            _ => (format!("toolchain {id}"), self.toolchain(id).map_or("", |r| r.notes.as_str())),
+        };
+        match verdict {
             UseVerdict::Allow => Ok(None),
-            UseVerdict::AllowWithWarning => Ok(Some(format!("toolchain {id} is yanked: {}", found.map(|r| r.notes.as_str()).unwrap_or("")))),
-            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("toolchain {id} is revoked and can no longer be used")).with("toolchain", id)),
-            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("toolchain {id} is yanked: choose another toolchain")).with("toolchain", id)),
+            UseVerdict::AllowWithWarning => Ok(Some(format!("{what} is yanked: {notes}"))),
+            UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("{what} is revoked and can no longer be used")).with("toolchain", id)),
+            UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("{what} is yanked: choose another toolchain")).with("toolchain", id)),
             UseVerdict::RejectUnknown => Err(Error::new(Code::ToolchainMissing, format!("the catalog lists no toolchain {id}")).with("toolchain", id)),
         }
+    }
+
+    /// A toolchain's file for `platform`, which the platform list gives. A toolchain that is not out for it
+    /// fails with TOOLCHAIN_MISSING, naming the platforms that it is out for. The file for Linux is the
+    /// catalog's own, at another address: a list that gives another is refused.
+    pub fn toolchain_file(&self, id: &str, platform: &str) -> Result<&PlatformFile> {
+        let Some(list) = &self.platforms else {
+            return Err(Error::new(Code::CacheMiss, format!("the platform list of catalog {} is not cached: go online to fetch it", self.parsed.sequence)));
+        };
+        let Some(file) = list.file(id, platform) else {
+            let here = if platform.starts_with("macos-") { "this Mac" } else { "this computer" };
+            let out: Vec<&str> = list.files.iter().filter(|f| f.toolchain == id).map(|f| f.platform.as_str()).collect();
+            let elsewhere = if out.is_empty() { "It is out for no platform yet".into() } else { format!("It is out for {}", out.join(" and ")) };
+            return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not out for {here}. {elsewhere}")).with("toolchain", id).with("platform", platform));
+        };
+        let own = self.toolchain(id).map_or("", |r| r.archive.sha256.as_str());
+        if platform == schema::LINUX_X86_64 && file.archive.sha256 != own {
+            return Err(Error::new(Code::Integrity, format!("the platform list gives toolchain {id} the archive {} for {platform}, and the catalog {own}", file.archive.sha256)).with("toolchain", id));
+        }
+        Ok(file)
     }
 
     /// Applies the use policy to a release of the catalog, as [`Catalog::use_toolchain`] does; an
@@ -220,8 +272,8 @@ impl Catalog {
 }
 
 /// The trust state of one user (section 7.6): the highest accepted catalog in
-/// trust-state.json and every accepted envelope in catalog/<sequence>.json, under one
-/// transaction lock.
+/// trust-state.json, every accepted envelope in catalog/<sequence>.json and the platform list taken with it
+/// in platforms/<sequence>.json, under one transaction lock.
 #[derive(Debug, Clone)]
 pub struct Store {
     pub root: Root,
@@ -229,6 +281,17 @@ pub struct Store {
     pub dir: PathBuf,
     /// How long an operation waits for another's lock.
     pub lock_wait: Duration,
+}
+
+/// The trusted catalog, with the platform list taken with it, and the facts of both.
+struct Trusted {
+    catalog: Catalog,
+    snapshot: Snapshot,
+    listing: Option<PlatformListing>,
+}
+
+fn refused(reason: Reason) -> Error {
+    Error::new(code_of(reason), format!("catalog refused: {reason}"))
 }
 
 /// How long an operation waits for another's lock unless its store says otherwise.
@@ -257,6 +320,11 @@ impl Store {
         self.dir.join("catalog").join(format!("{seq}.json"))
     }
 
+    /// Where the platform list taken with the catalog of sequence `seq` is kept.
+    pub fn platforms_path(&self, seq: i64) -> PathBuf {
+        self.dir.join("platforms").join(format!("{seq}.json"))
+    }
+
     /// Takes the store's transaction lock, which its holder releases by dropping it, on
     /// every path out of an operation.
     fn lock(&self) -> Result<rack_project::Lock> {
@@ -265,8 +333,8 @@ impl Store {
     }
 
     /// Reads the trust state, verifies the envelope it holds again, and returns its catalog
-    /// and snapshot; none when there is none.
-    fn trusted(&self) -> Result<Option<(Catalog, Snapshot)>> {
+    /// with the platform list taken with it, and the facts of both; none when there is none.
+    fn trusted(&self) -> Result<Option<Trusted>> {
         let path = self.state_path();
         let Some(data) = read_optional(&path)? else {
             return Ok(None);
@@ -280,7 +348,7 @@ impl Store {
                 format!("{} does not hold a catalog this rack trusts: remove it to authenticate the latest catalog afresh", path.display()),
             )
         };
-        let Ok((c, Some(cat))) = examine(&self.root, &envelope) else {
+        let Ok((c, Some(mut cat))) = examine(&self.root, &envelope) else {
             return Err(refused());
         };
         if !c.registry_matches
@@ -290,18 +358,46 @@ impl Store {
         {
             return Err(refused());
         }
-        Ok(Some((cat, c.snapshot)))
+        let path = self.platforms_path(state.sequence);
+        let listing = match read_optional(&path)? {
+            None => None,
+            Some(list) => {
+                let (list, listing) = accept_platforms(&self.root, &list, &c.snapshot, None)
+                    .map_err(|e| Error::wrap(Code::Io, e, format!("{} is not the platform list of the catalog this rack trusts: remove it to fetch it afresh", path.display())))?;
+                cat.platforms = Some(list);
+                Some(listing)
+            }
+        };
+        Ok(Some(Trusted { catalog: cat, snapshot: c.snapshot, listing }))
     }
 
-    /// Decides on a fetched envelope against the trusted state at time `now`. On acceptance
-    /// it records the envelope; on refusal it changes nothing and returns the reason as a
-    /// failure with its code.
-    pub fn accept(&self, envelope: &[u8], now: Time) -> Result<Catalog> {
+    /// Which platform list a fetched envelope needs beside it to be accepted: that of its number, or none
+    /// when it is the trusted catalog again and its list is kept. An envelope that the registry's key did
+    /// not sign is refused, before its number is read.
+    pub fn list_wanted(&self, envelope: &[u8]) -> Result<Option<i64>> {
         let _lock = self.lock()?;
-        let prior = self.trusted()?.map(|(_, s)| s);
+        let (c, cat) = examine(&self.root, envelope)?;
+        let Some(cat) = cat else {
+            let reason = if c.key_matches { Reason::BadSignature } else { Reason::WrongKey };
+            return Err(refused(reason));
+        };
+        let kept = self.trusted()?.is_some_and(|t| t.listing.is_some() && t.snapshot.payload_hash == c.snapshot.payload_hash);
+        Ok((!kept).then_some(cat.parsed.sequence))
+    }
+
+    /// Decides on a fetched envelope, and on the platform list fetched beside it, against the trusted state at
+    /// time `now`. Both are taken and recorded, or neither: on refusal nothing changes, and the reason is
+    /// returned as a failure with its code. Only the trusted catalog again, whose list is kept
+    /// ([`Store::list_wanted`]), needs no list.
+    pub fn accept(&self, envelope: &[u8], list: Option<&[u8]>, now: Time) -> Result<Catalog> {
+        let _lock = self.lock()?;
+        let (prior, listed, kept) = match self.trusted()? {
+            Some(t) => (Some(t.snapshot), t.listing, t.catalog.platforms),
+            None => (None, None, None),
+        };
         let (c, cat) = examine(&self.root, envelope)?;
         if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, now.unix()) {
-            let mut e = Error::new(code_of(reason), format!("catalog refused: {reason}"));
+            let mut e = refused(reason);
             if let Some(cat) = &cat {
                 e = e.with("sequence", cat.parsed.sequence.to_string());
             }
@@ -310,32 +406,38 @@ impl Store {
             }
             return Err(e);
         }
-        let cat = cat.expect("an accepted catalog's signature verified");
-        if prior.is_some_and(|p| p.sequence == cat.parsed.sequence) {
-            return Ok(cat); // the trusted catalog again: nothing to record
+        let mut cat = cat.expect("an accepted catalog's signature verified");
+        let again = prior.is_some_and(|p| p.sequence == cat.parsed.sequence);
+        cat.platforms = Some(match list {
+            Some(list) => {
+                let taken = accept_platforms(&self.root, list, &c.snapshot, listed.as_ref())?.0;
+                // Kept first: a rack that ends here leaves the trusted catalog as it was.
+                self.keep(&self.platforms_path(cat.parsed.sequence), list)?;
+                taken
+            }
+            None => kept.filter(|_| again).ok_or_else(|| Error::new(Code::Internal, format!("catalog {} was given without its platform list", cat.parsed.sequence)))?,
+        });
+        if !again {
+            self.record(&cat)?;
         }
-        self.record(&cat)?;
         Ok(cat)
     }
 
-    /// Writes `envelope` as the cached envelope of sequence `seq`, unless the same bytes are
-    /// there; another envelope there is an error.
-    fn cache(&self, seq: i64, envelope: &[u8]) -> Result<()> {
-        rack_project::ensure_private_dir(&self.dir.join("catalog"))?;
-        let path = self.catalog_path(seq);
-        match read_optional(&path)? {
-            Some(existing) if existing != envelope => {
-                Err(Error::new(Code::Io, format!("{} already holds another envelope for sequence {seq}", path.display())))
-            }
+    /// Writes the signed `envelope` at `path`, which names its sequence, unless the same bytes are there;
+    /// another envelope there is an error.
+    fn keep(&self, path: &Path, envelope: &[u8]) -> Result<()> {
+        rack_project::ensure_private_dir(path.parent().expect("an envelope is kept in a folder"))?;
+        match read_optional(path)? {
+            Some(existing) if existing != envelope => Err(Error::new(Code::Io, format!("{} already holds another envelope for its number", path.display()))),
             Some(_) => Ok(()),
-            None => rack_project::write_file_atomic(&path, envelope, 0o600),
+            None => rack_project::write_file_atomic(path, envelope, 0o600),
         }
     }
 
     /// Stores an accepted catalog: its envelope by sequence, then the trust state that names
     /// it.
     fn record(&self, cat: &Catalog) -> Result<()> {
-        self.cache(cat.parsed.sequence, &cat.envelope)?;
+        self.keep(&self.catalog_path(cat.parsed.sequence), &cat.envelope)?;
         let env = Envelope::parse(&cat.envelope).map_err(|e| Error::wrap(Code::Internal, e, "an accepted envelope does not parse"))?;
         let state = TrustState {
             registry_id: cat.parsed.registry_id.clone(),
@@ -351,10 +453,10 @@ impl Store {
     /// its age. Offline, rack cannot learn of revocations newer than this catalog.
     pub fn current(&self) -> Result<Catalog> {
         let _lock = self.lock()?;
-        let Some((cat, _)) = self.trusted()? else {
+        let Some(trusted) = self.trusted()? else {
             return Err(Error::new(Code::CacheMiss, "no trusted catalog is cached: run online once to fetch one"));
         };
-        Ok(cat)
+        Ok(trusted.catalog)
     }
 
     /// The cached signed snapshot of sequence `seq` that a lock names by its payload's digest
@@ -377,7 +479,7 @@ impl Store {
     pub fn record_snapshot(&self, envelope: &[u8], seq: i64, payload_sha256: &str) -> Result<Catalog> {
         let _lock = self.lock()?;
         let cat = self.verify_snapshot(envelope, seq, payload_sha256)?;
-        self.cache(seq, envelope)?;
+        self.keep(&self.catalog_path(seq), envelope)?;
         Ok(cat)
     }
 

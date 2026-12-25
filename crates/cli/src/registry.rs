@@ -274,13 +274,12 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
         "add-platform" => {
             let data = opts.read("record")?;
             let record = PlatformFile::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid record of a toolchain's file", opts.shown("record"))))?;
-            let policy = rack_transport::Policy { hosts: rack_schema::DOWNLOAD_HOSTS.iter().map(|h| h.to_string()).collect(), ..m.toolchain_policy.clone() };
-            Ok(Done::Event(Box::new(rack_publish::add_platform_file(s, record, &uploads(&policy), now)?)))
+            Ok(Done::Event(Box::new(rack_publish::add_platform_file(s, record, &uploads(&m.toolchain_policy), now)?)))
         }
         _ => {
             let data = opts.read("record")?;
             let record = ToolchainRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid toolchain record", opts.shown("record"))))?;
-            Ok(Done::Event(Box::new(rack_publish::add_toolchain(s, record, &uploads(&m.toolchain_policy), now)?)))
+            Ok(Done::Event(Box::new(rack_publish::add_toolchain(s, record, &uploads(&m.recorded_policy), now)?)))
         }
     }
 }

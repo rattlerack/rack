@@ -28,14 +28,14 @@ pub(crate) fn published() -> Time {
 /// A parsed catalog of the fixture libraries, with both toolchains listed.
 pub(crate) fn fixture_catalog(libs: &[Library]) -> rack_trust::Catalog {
     let records = publish(None, libs, published()).unwrap();
-    let mut cat = Catalog { sequence: 1, issued: published(), previous: None, toolchains: vec![], cans: records };
+    let mut cat = Catalog { sequence: 1, issued: published(), previous: None, toolchains: vec![], cans: records, files: vec![], before: None };
     for id in [TOOLCHAIN_ID, OTHER] {
         let syn = SyntheticToolchain::new(id);
         cat.toolchains.push(record(&syn.manifest, &syn.archive(), Status::Active, published()));
     }
     let payload = cat.payload();
     let parsed = Payload::parse(&payload).unwrap();
-    rack_trust::Catalog { envelope: cat.envelope(), payload, parsed }
+    rack_trust::Catalog { envelope: cat.envelope(), payload, parsed, platforms: Some(cat.platforms()) }
 }
 
 pub(crate) fn latest() -> rack_trust::Catalog {

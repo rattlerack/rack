@@ -83,7 +83,7 @@ fn stage(c: &Candidate, dir: &Path) -> Result<()> {
 pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<CanRecord> {
     prepare_out(out)?;
     let payload = s.ledger.payload(&s.config.registry_id, 1, now, None);
-    let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload };
+    let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None };
     let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.toolchain.id, &rack_registry::Roots::Project(c.can.manifest.dependencies.clone()), Mode::ForNewLock).map_err(|e| {
         Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", c.record.name, c.record.version)).with("rule", RULE_DEPENDENCY)
     })?;

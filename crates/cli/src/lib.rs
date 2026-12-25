@@ -386,7 +386,8 @@ pub fn system_manager(getenv: Getenv, progress: &Progress) -> Result<Manager> {
 }
 
 /// The manager of a user's folders with a trust root. The catalog and the cans are fetched from the registry's own host and
-/// the toolchains from theirs, whichever release registry this rack's own releases come from.
+/// the toolchains from GitHub, whichever release registry this rack's own releases come from. `toolchains` is the origin of
+/// the addresses that the catalog itself gives of them.
 fn manager(root: Root, toolchains: &str, dirs: rack_toolchain::Dirs, progress: &Progress) -> Result<Manager> {
     let host = |what: &str, origin: &str| rack_schema::parse_https_url(origin).map(|u| u.hostname().to_string()).map_err(|e| Error::new(Code::Signature, format!("this rack build's embedded {what} origin is invalid: {e}")));
     let (origin, toolchains) = (host("registry", &root.origin)?, host("toolchain", toolchains)?);
@@ -394,7 +395,8 @@ fn manager(root: Root, toolchains: &str, dirs: rack_toolchain::Dirs, progress: &
         dirs,
         catalog_policy: rack_transport::catalog_policy(&[&origin]),
         archive_policy: rack_transport::archive_policy(&[&origin]),
-        toolchain_policy: rack_transport::archive_policy(&[&toolchains]),
+        toolchain_policy: rack_transport::archive_policy(rack_schema::DOWNLOAD_HOSTS),
+        recorded_policy: rack_transport::archive_policy(&[&toolchains]),
         root,
         host: rack_toolchain::Host::system(),
         now: None,

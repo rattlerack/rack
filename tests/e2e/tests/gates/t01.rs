@@ -43,7 +43,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let record = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![record.clone()], cans: vec![] });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![record.clone()], cans: vec![], files: vec![], before: None });
 
     let site = Site::new("e2e-t01", &origin);
     let places = [site.place("first"), site.place("second/deeper/elsewhere")];
@@ -64,7 +64,8 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             host: Host::system(),
             catalog_policy: catalog_policy(&[REGISTRY_HOST]),
             archive_policy: archive_policy(&[REGISTRY_HOST]),
-            toolchain_policy: archive_policy(&[TOOLCHAIN_HOST]),
+            toolchain_policy: archive_policy(rack_schema::DOWNLOAD_HOSTS),
+            recorded_policy: archive_policy(&[TOOLCHAIN_HOST]),
             now: None,
             lock_wait: rack_toolchain::DEFAULT_LOCK_WAIT,
             told_old: Default::default(),

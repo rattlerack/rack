@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rack_failure::{Code, Error, code_of};
-use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, fixtures, record, root};
+use rack_registrytest::{Catalog, Entry, Home, Origin, SyntheticToolchain, fixtures, record, root};
 use rack_schema::{LockedCan, Manifest, CanRecord, Status, Time};
 use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
@@ -43,6 +43,8 @@ fn no_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
 pub(crate) struct Fixture {
     pub origin: Origin,
     home: Home,
+    /// What it serves.
+    catalog: Catalog,
     pub manager: Manager,
     pub cancel: Cancel,
     progress: Arc<Mutex<Vec<u8>>>,
@@ -63,27 +65,26 @@ impl Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
         let progress = Arc::new(Mutex::new(Vec::new()));
-        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![] };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
         for id in ["0.1.0", "0.9.0"] {
             let syn = SyntheticToolchain::new(id);
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
-            origin.put(&r.archive.url, archive);
+            origin.put_toolchain(&r, archive);
             cat.toolchains.push(r);
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.9.0"), issued).unwrap();
-        let envelope = cat.envelope();
-        origin.put(&format!("{ORIGIN}/catalog/latest.json"), envelope.clone());
-        origin.put(&format!("{ORIGIN}/catalog/snapshots/{}.json", cat.sequence), envelope);
+        cat.serve(&origin);
         let h: PathBuf = home.path().join("home");
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h))).unwrap();
-        let (catalog_policy, archive_policy, toolchain_policy) = origin.policies();
+        let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = origin.policies();
         let manager = Manager {
             dirs,
             root: root(),
             catalog_policy,
             archive_policy,
             toolchain_policy,
+            recorded_policy,
             host: fake_host(&home.path().join("host")),
             now: None,
             lock_wait: Duration::from_secs(2),
@@ -92,7 +93,7 @@ impl Fixture {
         };
         let cancel = Cancel::new();
         manager.install(&cancel, "0.1.0").unwrap();
-        Fixture { origin, home, manager, cancel, progress }
+        Fixture { origin, home, catalog: cat, manager, cancel, progress }
     }
 
     pub fn env(&self) -> Env<'_> {
@@ -348,6 +349,74 @@ pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
     p.commit(&[(rack_project::LOCK_FILE.to_string(), rack_project::encode_lock(&l).unwrap())].into()).unwrap();
     p.close().unwrap();
     inst.release().unwrap();
+}
+
+// One rack.lock serves every platform: it names Linux's file, and a Mac takes its own by the platform list. A lock
+// made before the registry had such a list is served by the first one, since a published file never changes.
+#[test]
+fn test_a_lock_is_one_for_every_platform() {
+    use rack_schema::{LINUX_X86_64, MACOS_ARM64};
+    let f = Fixture::new();
+    let dir = f.project("app", "bin");
+    lock_by_hand(&f, &dir);
+    let lock = std::fs::read(dir.join(rack_project::LOCK_FILE)).unwrap();
+    let written = rack_schema::Lock::parse(&lock).unwrap();
+    // The catalog that the lock names was signed with no list beside it.
+    f.origin.remove(&format!("{}/catalog/platforms/1.json", rack_registrytest::ORIGIN));
+    std::fs::remove_file(f.manager.dirs.cache.join("platforms/1.json")).unwrap();
+
+    // The Mac's toolchain has another compiler and other bundled inputs than Linux's.
+    let (linux, mut own) = (SyntheticToolchain::new("0.1.0"), SyntheticToolchain::new("0.1.0"));
+    own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
+    own.entries.insert("distfiles/rules.tar.gz".into(), Entry::file("a Mac's"));
+    own.manifest.compiler_sha256 = rack_registrytest::digest(&own.entries["bin/rattle"].body);
+    let file = |s: &SyntheticToolchain, platform| rack_registrytest::platform_record(&s.manifest, &s.archive(), platform, f.catalog.issued);
+    let (of_linux, of_mac) = (file(&linux, LINUX_X86_64), file(&own, MACOS_ARM64));
+    f.origin.put_file(&of_mac, own.archive());
+    let next = Catalog { files: vec![of_linux.clone(), of_mac.clone()], before: None, ..f.catalog.next() };
+    next.serve(&f.origin);
+
+    // Another person's computer, a Mac, with nothing installed.
+    let (home, mut host) = (f.temp("mac"), fake_host(&f.temp("mac-host")));
+    (host.os, host.arch) = ("macos".into(), "arm64".into());
+    let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = f.origin.policies();
+    let mac = Manager {
+        dirs: Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&home))).unwrap(),
+        root: root(),
+        catalog_policy,
+        archive_policy,
+        toolchain_policy,
+        recorded_policy,
+        host,
+        now: None,
+        lock_wait: Duration::from_secs(2),
+        progress: Default::default(),
+        told_old: Default::default(),
+    };
+    let e = Env { manager: &mac, progress: Default::default(), ..f.env() };
+    fetch(&e, &dir).expect("the lock on a Mac");
+    let inst = mac.use_toolchain("0.1.0").unwrap();
+    assert_eq!(inst.record.archive_sha256, of_mac.archive.sha256);
+    // A lock that is made there names what one made on Linux does.
+    let cat = mac.catalog(&f.cancel, false).unwrap();
+    assert_ne!(rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(), written.upstream_inputs_sha256);
+    assert_eq!(crate::consumer::locked_inputs(&e, &cat, &inst).unwrap(), written.upstream_inputs_sha256);
+    inst.release().unwrap();
+    // On Linux it goes on as it was.
+    fetch(&f.env(), &dir).expect("the lock on Linux");
+    assert_eq!(std::fs::read(dir.join(rack_project::LOCK_FILE)).unwrap(), lock);
+
+    // The Mac's file alone, once revoked, is refused there and not on Linux; and a list that changes a published
+    // file is refused.
+    let mut revoked = next.next();
+    revoked.files[1].status = Status::Revoked;
+    revoked.serve(&f.origin);
+    want_code("the Mac's file revoked", fetch(&e, &dir), Code::Revoked, "macos-arm64");
+    fetch(&f.env(), &dir).expect("Linux's file is not revoked");
+    let mut wrong = revoked.next();
+    wrong.files[0].upstream_inputs_sha256 = "9".repeat(64);
+    wrong.serve(&f.origin);
+    want_code("a changed file", fetch(&e, &dir), Code::Integrity, "refused");
 }
 
 // F13: rack can prepare checks the lock, the project's kind, where its output goes and

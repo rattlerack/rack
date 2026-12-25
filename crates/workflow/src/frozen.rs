@@ -14,7 +14,7 @@ use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Use, locked_state};
 
 use crate::archive::{generation_toolchain, temp_dir};
-use crate::consumer::{Env, CanRef, count_of, fetch_and_check, frozen_releases, record_of, refs, toolchain_record_of};
+use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, frozen_releases, locked_inputs, record_of, refs, toolchain_record_of};
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::proofs::{Counts, Reusing};
@@ -127,19 +127,21 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: impl FnOnce(
     let Some(locked) = locked else {
         return Err(Error::new(Code::Integrity, format!("rack.lock's toolchain {} (archive {}) is not the one catalog {} lists", l.toolchain_id, l.toolchain_archive_sha256, l.catalog_sequence)));
     };
-    if let Some(warning) = latest.use_toolchain(&l.toolchain_id, Use::Locked(locked_state(locked.status)))? {
+    if let Some(warning) = latest.use_toolchain(&l.toolchain_id, &e.manager.host.platform(), Use::Locked(locked_state(locked.status)))? {
         e.progress.warning(warning);
     }
     pr.inst = Some(toolchain(&l.toolchain_id)?);
     let inst = pr.inst();
-    if inst.record.archive_sha256 != l.toolchain_archive_sha256 {
-        return Err(Error::new(Code::Integrity, format!("installed toolchain {} came from archive {}, not the locked {}: reinstall it", l.toolchain_id, inst.record.archive_sha256, l.toolchain_archive_sha256))
+    // A published file never changes, so the latest list serves every lock.
+    let archive = archive_here(e, &latest, &l.toolchain_id, &l.toolchain_archive_sha256)?;
+    if inst.record.archive_sha256 != archive {
+        return Err(Error::new(Code::Integrity, format!("installed toolchain {} came from archive {}, not the locked {archive}: reinstall it", l.toolchain_id, inst.record.archive_sha256))
             .with("toolchain", l.toolchain_id.clone()));
     }
     if inst.manifest.bazel_version != l.bazel_version {
         return Err(Error::new(Code::Integrity, format!("rack.lock pins Bazel {}, but toolchain {} has {}", l.bazel_version, l.toolchain_id, inst.manifest.bazel_version)));
     }
-    if rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest)? != l.upstream_inputs_sha256 {
+    if locked_inputs(e, &latest, inst)? != l.upstream_inputs_sha256 {
         return Err(Error::new(Code::Integrity, format!("toolchain {}'s upstream inputs are not the ones rack.lock pins", l.toolchain_id)));
     }
     let roots = e.staged(&pr.p, &pr.w, pr.picked.clone(), inst, vec![], BTreeMap::new()).roots();

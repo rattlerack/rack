@@ -1,7 +1,7 @@
 //! How rack speaks in each place it can run in: a journey for every row of the table in the command
 //! reference (docs/reference/cli.md, "Where rack runs").
 
-use rack_journeys::{Cmd, Ended, TOLD_ONCE, World};
+use rack_journeys::{Cmd, Ended, TOLD_ONCE, World, timeless};
 use rack_schema::Lock;
 
 fn world(name: &str) -> World {
@@ -24,7 +24,9 @@ fn tells_lines(e: &Ended) {
 fn draws_a_view(e: &Ended, screen: &[&str]) {
     assert!(e.drawn.contains("Ctrl-C cancel"), "no view was drawn: {:?}", e.drawn);
     assert!(!e.drawn.contains("[1/4]"), "lines were told beside the view");
-    assert_eq!(e.screen, screen);
+    // How long it took is looked at only where the journey says it.
+    let shown: Vec<&str> = e.screen.iter().enumerate().map(|(n, line)| if screen.get(n).is_some_and(|want| timeless(want) != *want) { line } else { timeless(line) }).collect();
+    assert_eq!(shown, screen);
     assert!(e.given_back, "the terminal was not given back");
     assert_eq!(e.code, 0);
 }

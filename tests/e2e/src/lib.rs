@@ -16,11 +16,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::net::{SocketAddr, ToSocketAddrs};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use rack_registrytest::{Catalog, Home, Library, ORIGIN, Origin, REGISTRY_HOST, TOOLCHAIN_HOST};
+use rack_registrytest::{Catalog, Home, Library, Origin, REGISTRY_HOST, TOOLCHAIN_HOST};
 use rack_schema::{ToolchainManifest, ToolchainRecord, Status, Time};
 use serde_json::Value;
 
@@ -91,15 +92,9 @@ fn recorded(name: &str) -> String {
     fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display())).trim_end().to_string()
 }
 
-/// Serves the signed `catalog` as the registry's latest and as its own snapshot.
+/// Serves the signed `catalog` as the registry's latest and as its own snapshot, with its platform list.
 pub fn deploy(origin: &Origin, catalog: &Catalog) {
-    deploy_envelope(origin, catalog.sequence, catalog.envelope());
-}
-
-/// Serves a signed envelope as the registry's latest catalog and as snapshot `sequence`.
-pub fn deploy_envelope(origin: &Origin, sequence: i64, envelope: Vec<u8>) {
-    origin.put(&format!("{ORIGIN}/catalog/latest.json"), envelope.clone());
-    origin.put(&format!("{ORIGIN}/catalog/snapshots/{sequence}.json"), envelope);
+    catalog.serve(origin);
 }
 
 /// A toolchain archive's toolchain.json.
@@ -126,12 +121,16 @@ pub fn a_minute_ago() -> Time {
 /// Puts a toolchain's archive on the origin and returns its active catalog record.
 pub fn publish_toolchain(origin: &Origin, manifest: &ToolchainManifest, archive: &[u8], issued: Time) -> ToolchainRecord {
     let record = rack_registrytest::record(manifest, archive, Status::Active, issued);
-    origin.put(&record.archive.url, archive.to_vec());
+    origin.put_toolchain(&record, archive.to_vec());
     record
 }
 
 /// A fresh folder for one gate, removed with everything under it when dropped, and the file
 /// that holds the fixture origin's authority.
+///
+/// A toolchain comes from GitHub, whose names a test host has to resolve as they are: each place has the
+/// origin's toolchains in its cache, and rack installs them from there. That it downloads them from GitHub's
+/// two hosts, and what it does with other bytes, crates/toolchain's tests show.
 pub struct Site {
     home: Home,
     ca_file: PathBuf,
@@ -142,6 +141,14 @@ impl Site {
         let home = Home::new(name);
         let ca_file = home.path().join("ca.pem");
         fs::write(&ca_file, origin.server.certs.ca_pem()).unwrap();
+        let toolchains = home.path().join("toolchains");
+        fs::create_dir(&toolchains).unwrap();
+        for (digest, archive) in origin.toolchains() {
+            let file = toolchains.join(digest);
+            fs::write(&file, archive).unwrap();
+            // As rack keeps it: every place has the same file.
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+        }
         Site { home, ca_file }
     }
 
@@ -151,7 +158,14 @@ impl Site {
 
     /// A place of its own at `name` under the site: a home with its own XDG folders.
     pub fn place(&self, name: &str) -> Place {
-        Place::new(self.path().join(name), &self.ca_file)
+        let place = Place::new(self.path().join(name), &self.ca_file);
+        let cached = place.home.join("cache/rattlerack/cas/sha256");
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&cached).unwrap();
+        for archive in fs::read_dir(self.path().join("toolchains")).unwrap() {
+            let archive = archive.unwrap();
+            fs::hard_link(archive.path(), cached.join(archive.file_name())).unwrap();
+        }
+        place
     }
 }
 
@@ -191,7 +205,6 @@ impl From<i32> for Want {
 
 impl Place {
     fn new(home: PathBuf, ca_file: &Path) -> Place {
-        use std::os::unix::fs::PermissionsExt;
         let text = |p: PathBuf| p.to_str().expect("a test's path is text").to_string();
         let mut env = vec![("HOME".to_string(), text(home.clone()))];
         for (variable, folder) in [("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config")] {

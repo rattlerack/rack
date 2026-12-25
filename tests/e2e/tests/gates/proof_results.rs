@@ -82,7 +82,7 @@ pub fn proof_results_are_reused() -> Outcome {
     let other = SyntheticToolchain::new("0.9.0");
     let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let libraries = fixtures(&manifest.id, "0.9.0");
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap() });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap(), files: vec![], before: None });
     let site = Site::new("e2e-proofs", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);

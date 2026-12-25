@@ -16,7 +16,7 @@ pub fn a_failure_says_what_failed_and_where() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![] });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![], files: vec![], before: None });
     let site = Site::new("e2e-failures", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);

@@ -105,6 +105,15 @@ impl Host {
         }
     }
 
+    /// The platform this host is, as the platform list names it: `linux-x86_64`, `macos-arm64`.
+    pub fn platform(&self) -> String {
+        let cpu = match self.arch.as_str() {
+            "amd64" => "x86_64",
+            other => other,
+        };
+        format!("{}-{cpu}", self.os)
+    }
+
     fn file(&self, p: &str) -> PathBuf {
         self.root.join(p)
     }
@@ -125,10 +134,13 @@ impl Host {
         Ok((id, version))
     }
 
-    /// Checks the toolchain's target: Linux on x86-64 with AVX2.
+    /// Checks that toolchains can run here: on Linux on x86-64 with AVX2, or on a Mac with Apple silicon.
+    /// Whether one is out for this platform is the platform list's to say.
     pub fn check_cpu(&self) -> Result<()> {
-        if self.os != "linux" || self.arch != "amd64" {
-            return Err(Error::new(Code::UnsupportedHost, format!("this host is {}/{}; the toolchain's target is linux-x86_64-avx2", self.os, self.arch)).with("check", "cpu"));
+        match self.platform().as_str() {
+            rack_schema::MACOS_ARM64 => return Ok(()),
+            rack_schema::LINUX_X86_64 => {}
+            _ => return Err(Error::new(Code::UnsupportedHost, format!("this host is {}/{}; toolchains run on Linux on x86-64 with AVX2 and on a Mac with Apple silicon", self.os, self.arch)).with("check", "cpu")),
         }
         let data = fs::read_to_string(self.file("proc/cpuinfo")).map_err(|e| Error::wrap(Code::UnsupportedHost, e, "cannot read /proc/cpuinfo").with("check", "cpu"))?;
         for line in data.split('\n') {
@@ -140,7 +152,7 @@ impl Host {
                     break;
                 }
         }
-        Err(Error::new(Code::UnsupportedHost, "this CPU lacks AVX2; the toolchain's target is linux-x86_64-avx2").with("check", "cpu"))
+        Err(Error::new(Code::UnsupportedHost, "this CPU lacks AVX2, which the toolchain for Linux needs").with("check", "cpu"))
     }
 
     pub(crate) fn mem_total(&self) -> io::Result<u64> {

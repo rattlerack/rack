@@ -65,15 +65,16 @@ An input is not in the cache, or the cache is full.
 
 ## NETWORK (exit 4)
 
-A download failed after its retries. rack downloads over HTTPS only, directly from two hosts: the catalog and the cans
-from `cans.rattlerack.com`, and rack and its toolchains from `release.rattlerack.com`. It uses no proxy, and follows
-redirects only to those hosts, so a firewall must let both through.
+A download failed after its retries. rack downloads over HTTPS only, directly from four hosts: the catalog and the cans
+from `cans.rattlerack.com`, toolchains from `github.com`, which sends each download on to
+`release-assets.githubusercontent.com`, and rack itself from `release.rattlerack.com`. It uses no proxy, and follows
+redirects only to those hosts, so a firewall must let all four through.
 Check the connection and try again; nothing partial was kept.
 
 ## SIGNATURE, INTEGRITY (exit 4)
 
 What rack fetched or found cached is not what the registry published: a catalog that is not the
-registry's, one that rolls back or rewrites an earlier one, an archive with another
+registry's, one that rolls back or rewrites an earlier one, one without the platform list signed with it, an archive with another
 SHA-256, an archive with a link or a path outside its folder, or an installed toolchain whose files changed.
 rack used none of it. Do not work around it: if it persists, report it to the registry's maintainers
 with the command's `--json` output. A damaged installed toolchain is fixed by removing and installing it

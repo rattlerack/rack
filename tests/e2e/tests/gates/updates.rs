@@ -13,7 +13,7 @@ pub fn rack_updates_itself_over_https() -> Outcome {
     let (version, toolchain) = (rack_version(), SyntheticToolchain::new(&shipped_toolchain()));
     let issued = a_minute_ago();
     let record = publish_toolchain(&origin, &toolchain.manifest, &toolchain.archive(), issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![record], cans: vec![] });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![record], cans: vec![], files: vec![], before: None });
     let line = ReleaseLine::new();
     line.publish(&origin, "999.0.0", stand_in("999.0.0"));
     let site = Site::new("e2e-updates", &origin);

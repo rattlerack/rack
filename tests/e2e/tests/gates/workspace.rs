@@ -39,7 +39,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     let other = SyntheticToolchain::new("0.9.0");
     let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let libraries = fixtures(&manifest.id, "0.9.0");
-    let first = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap() };
+    let first = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap(), files: vec![], before: None };
     deploy(&origin, &first);
     let site = Site::new("e2e-workspace", &origin);
     let a = site.place("a");
@@ -127,7 +127,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     assert!(e["details"]["rule"] == "unpublished" && e["details"]["members"] == "ws_floor" && text(&e["message"]).contains("ws_mid depends on ws_floor 0.1.0"), "{e}");
     let mut libraries = libraries;
     libraries.push(Library::new("ws_floor", "0.1.0", &[], good.clone(), &[&manifest.id]));
-    let second = Catalog { sequence: 2, issued: a_minute_ago(), previous: Some(digest(&first.payload())), toolchains: first.toolchains.clone(), cans: publish(Some(&origin), &libraries, issued).unwrap() };
+    let second = Catalog { issued: a_minute_ago(), cans: publish(Some(&origin), &libraries, issued).unwrap(), ..first.next() };
     deploy(&origin, &second);
     edit(&source, "{\n    7\n}", "{\n    8\n}");
     cli(&mid, 0, &prepare);

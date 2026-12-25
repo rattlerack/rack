@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_progress::Progress;
-use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, fixtures, linux_file, record, root};
+use rack_registrytest::{Catalog, Entry, Home, Origin, SyntheticToolchain, download_url, fixtures, record, root};
 use rack_schema::{Status, Time};
 use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
@@ -27,7 +27,7 @@ impl Registry {
     /// `pace` is how long each piece of the second toolchain takes to come.
     pub fn new(issued: Time, pace: Option<Duration>) -> Registry {
         let origin = Origin::new();
-        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![] };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
         for id in ["0.1.0", "0.2.0"] {
             let mut syn = SyntheticToolchain::new(id);
             if id == "0.2.0" {
@@ -35,17 +35,14 @@ impl Registry {
             }
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
-            origin.put(&linux_file(&r).archive.url, archive.clone());
-            origin.put(&r.archive.url, archive);
+            origin.put_toolchain(&r, archive);
             if let (Some(pace), "0.2.0") = (pace, id) {
-                origin.pace(&r.archive.url, pace);
+                origin.pace(&download_url(&r.archive.sha256), pace);
             }
             cat.toolchains.push(r);
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
-        let envelope = cat.envelope();
-        origin.put(&format!("{ORIGIN}/catalog/latest.json"), envelope.clone());
-        origin.put(&format!("{ORIGIN}/catalog/snapshots/1.json"), envelope);
+        cat.serve(&origin);
         Registry { origin, toolchain: cat.toolchains[0].archive.sha256.clone() }
     }
 }
@@ -86,13 +83,14 @@ pub fn host(at: &Path) -> Host {
 /// The toolchain manager of the user whose world is at `at`.
 pub fn manager(at: &Path, registry: &Registry, progress: &Progress) -> Result<Manager> {
     let home = at.join("home");
-    let (catalog_policy, archive_policy, toolchain_policy) = registry.origin.policies();
+    let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = registry.origin.policies();
     Ok(Manager {
         dirs: Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&home)))?,
         root: root(),
         catalog_policy,
         archive_policy,
         toolchain_policy,
+        recorded_policy,
         host: host(&at.join("host")),
         now: None,
         lock_wait: Duration::from_secs(20),

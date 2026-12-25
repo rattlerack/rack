@@ -248,28 +248,29 @@ impl Fixture {
     /// Serves a catalog of the synthetic toolchains given, with their states.
     fn serve(&self, toolchains: &[(&str, Status)]) -> Catalog {
         let issued = Time::now().add(-60);
-        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![] };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
         for (id, status) in toolchains {
             let syn = SyntheticToolchain::new(id);
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, *status, issued);
-            self.origin.put(&r.archive.url, archive);
+            self.origin.put_toolchain(&r, archive);
             cat.toolchains.push(r);
         }
-        self.origin.put(&format!("{ORIGIN}/catalog/latest.json"), cat.envelope());
+        cat.serve(&self.origin);
         cat
     }
 
     fn manager(&self, progress: &Progress) -> rack_failure::Result<Manager> {
         let h = self.home.path().join("home");
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h)))?;
-        let (catalog_policy, archive_policy, toolchain_policy) = self.origin.policies();
+        let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = self.origin.policies();
         Ok(Manager {
             dirs,
             root: rack_trust::Root { review: self.review, ..root() },
             catalog_policy,
             archive_policy,
             toolchain_policy,
+            recorded_policy,
             host: fake_host(&self.home.path().join("host")),
             now: None,
             lock_wait: Duration::from_secs(5),
@@ -536,7 +537,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
             args.extend(["--previous", &before]);
         }
         f.cli(0, &args);
-        f.origin.put(&format!("{ORIGIN}/catalog/latest.json"), std::fs::read(&signed).unwrap());
+        rack_registrytest::serve_envelopes(&f.origin, sequence, std::fs::read(&signed).unwrap(), std::fs::read(&list_signed).unwrap());
     };
     deploy();
     f.cli(0, &["toolchain", "install", "0.1.0"]);
@@ -939,17 +940,18 @@ fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
     }
 }
 
-// The catalog and the cans come from the registry's host and the toolchains from theirs: a rack released elsewhere, as a
-// staging one is, takes them from there too.
+// The catalog and the cans come from the registry's host and the toolchains from GitHub, whichever registry a rack was
+// built for. The addresses that the catalog gives of the toolchains are at the host that the build names.
 #[test]
-fn test_the_catalog_and_the_cans_come_from_the_registrys_host_and_the_toolchains_from_theirs() {
+fn test_the_catalog_and_the_cans_come_from_the_registrys_host_and_the_toolchains_from_github() {
     let home = rack_registrytest::Home::new("cli-hosts");
     let path = home.path().to_str().unwrap().to_string();
     let dirs = rack_toolchain::Dirs::from_env(|name: &str| (name == "HOME").then(|| path.clone().into())).unwrap();
     let made = |toolchains: &str| manager(rack_registrytest::root(), toolchains, dirs.clone(), &rack_progress::Progress::default());
     let m = made("https://toolchains.rattlerack.test").unwrap();
     let (registry, toolchains) = ([rack_registrytest::REGISTRY_HOST], [rack_registrytest::TOOLCHAIN_HOST]);
-    assert_eq!((&m.catalog_policy.hosts[..], &m.archive_policy.hosts[..], &m.toolchain_policy.hosts[..]), (&registry.map(String::from)[..], &registry.map(String::from)[..], &toolchains.map(String::from)[..]));
+    assert_eq!((&m.catalog_policy.hosts[..], &m.archive_policy.hosts[..], &m.recorded_policy.hosts[..]), (&registry.map(String::from)[..], &registry.map(String::from)[..], &toolchains.map(String::from)[..]));
+    assert_eq!(m.toolchain_policy.hosts, ["github.com", "release-assets.githubusercontent.com"]);
     let e = made("").err().expect("a rack that says no toolchain host is refused");
     assert!(e.code == Code::Signature && e.to_string().contains("toolchain origin"), "{e}");
 }

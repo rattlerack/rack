@@ -146,7 +146,7 @@ pub fn decide_platforms(prior: Option<&PlatformListing>, catalog: &Snapshot, c: 
 }
 
 /// The model's `worse`: withdrawn as far as the toolchain is, or the file alone.
-fn worse(a: Status, b: Status) -> Status {
+pub(crate) fn worse(a: Status, b: Status) -> Status {
     match (a, b) {
         (Status::Revoked, _) | (_, Status::Revoked) => Status::Revoked,
         (Status::Yanked, _) | (_, Status::Yanked) => Status::Yanked,

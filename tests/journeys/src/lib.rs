@@ -11,6 +11,12 @@ mod world;
 /// What a user's first build with the journeys' toolchain says, once.
 pub const TOLD_ONCE: &str = "toolchain 0.1.0 cannot take proof results from earlier builds, so each build proves everything again; a later toolchain can";
 
+/// A line that says what a command did, without how long it took: rack says that from a second on, and a busy
+/// computer takes one where another does not.
+pub fn timeless(line: &str) -> &str {
+    [" · ", ", "].iter().find_map(|mark| line.rsplit_once(mark).filter(|(_, took)| took.strip_suffix(" s").is_some_and(|n| n.parse::<u32>().is_ok())).map(|(did, _)| did)).unwrap_or(line)
+}
+
 pub use scripted::{Build, Scripted};
 pub use terminal::{Cmd, Ended, Session};
 pub use world::{Registry, World, host, manager};

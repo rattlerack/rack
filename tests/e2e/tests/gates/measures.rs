@@ -49,7 +49,7 @@ pub fn measures() -> Outcome {
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
     let cans_500 = publish(Some(&origin), &scale_libraries(&manifest.id), issued).unwrap();
     assert_eq!(cans_500.len(), 500, "the catalog's releases");
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: cans_500 });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: cans_500, files: vec![], before: None });
     let site = Site::new("e2e-measures", &origin);
     let a = site.place("a");
     let mut m = Measures::default();
