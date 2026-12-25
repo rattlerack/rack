@@ -269,7 +269,7 @@ A project needs no test: what is proved of it does not rest on one. A test is a 
 refuses a crate that has none. A `#[cfg(test)]` counts as showing one, so take it away with the last test.
 
 `rack test` then builds the project with every proof checked, says that it has no tests, and succeeds. `rack verify` says it in the
-trust report, and `rack can prepare` builds the can. Each of them asks the compiler too, which sees what macros write. When a
+trust report, and `rack can prepare` builds the can. Each of them, and `rack build`, asks the compiler too, which sees what macros write. When a
 macro of another crate writes a test that no source shows, they fail with `TEST_FAILED`, because the test would not run: write
 `#[test]` on a function in `src/`, and run `rack lock`.
 
