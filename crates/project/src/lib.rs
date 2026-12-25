@@ -266,11 +266,20 @@ fn acquire_how(path: &Path, how: libc::c_int, wait: Option<Duration>, stop: &dyn
 impl Lock {
     /// Gives the lock up.
     pub fn release(self) -> Result<()> {
+        self.unlock().map_err(|e| Error::wrap(Code::Io, e, format!("cannot unlock {}", self.path.display())))
+    }
+
+    fn unlock(&self) -> io::Result<()> {
         // SAFETY: the descriptor is the open file's own, alive for the call.
-        if unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) } != 0 {
-            return Err(Error::wrap(Code::Io, io::Error::last_os_error(), format!("cannot unlock {}", self.path.display())));
-        }
-        Ok(())
+        if unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    }
+}
+
+impl Drop for Lock {
+    /// Closing the file is not enough: a program that another thread is starting has the same open file
+    /// until it becomes that program, and would hold the lock as long.
+    fn drop(&mut self) {
+        let _ = self.unlock();
     }
 }
 

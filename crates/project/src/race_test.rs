@@ -187,3 +187,20 @@ fn clean_temp_removes_read_only_trees() {
     fs::remove_dir_all(&dir).unwrap();
     fs::remove_dir_all(&elsewhere).unwrap();
 }
+
+// A program that another thread is starting holds every open file of rack's until it becomes that program. A
+// lock that is dropped meanwhile is free at once all the same.
+#[test]
+fn a_dropped_lock_is_free_while_a_program_starts() {
+    let dir = temp_dir("dropped-lock");
+    let path = dir.join("l.lock");
+    for shared in [false, true] {
+        let lock = if shared { acquire_shared(&path, Some(Duration::ZERO)) } else { acquire(&path, Some(Duration::ZERO)) }.unwrap();
+        // The same open file, as a child has it between fork and exec.
+        let child = lock.file.try_clone().unwrap();
+        drop(lock);
+        acquire(&path, Some(Duration::ZERO)).unwrap_or_else(|e| panic!("shared {shared}: {e}")).release().unwrap();
+        drop(child);
+    }
+    remove_tree(&dir).unwrap();
+}
