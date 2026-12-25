@@ -42,7 +42,7 @@ pub fn a_failure_says_what_failed_and_where() -> Outcome {
             let place = format!("--> {root}:{}:", line_of(&wrong, "fn clamp"));
             let goal = format!("goal returns, line {returned} : ");
             in_order(&ran.stderr, &["a proof does not check", "error: `clamp` has goals", &place, &goal, &format!("log: {}", project.join(".rack/reports").join(log).display())]);
-            assert!(!ran.stderr.contains("/scratch"), "a path inside the sandbox:\n{}", ran.stderr);
+            names_nothing_inside(&project, &ran.stderr);
             let whole = report(&project, log);
             assert!(whole.contains("error: `clamp` has goals") && whole.contains("\nfound "), "{log}:\n{whole}");
             // run has no --json.
@@ -64,7 +64,7 @@ pub fn a_failure_says_what_failed_and_where() -> Outcome {
         let ran = a.raw(&rack, &project, &["test"]);
         assert_eq!(ran.code, 6, "rack test: {ran:?}");
         in_order(&ran.stderr, &["tests failed", &format!("FAILED {test}: panicked"), &format!("the test is at {root}:{declared}"), "/.rack/reports/test.log"]);
-        assert!(!ran.stderr.contains("/scratch"), "a path inside the sandbox:\n{}", ran.stderr);
+        names_nothing_inside(&project, &ran.stderr);
         let e = a.cli(&rack, &project, 6, &["test"]);
         let failure = &e["details"]["failures"][0];
         assert!(e["code"] == "TEST_FAILED" && failure["test"] == test && failure["reason"] == "panicked" && failure["declaredFile"] == root && failure["declaredLine"] == declared, "{e}");
@@ -100,5 +100,10 @@ pub fn in_order(told: &str, texts: &[&str]) {
 /// Checks that a failure names the report as its log, and nothing inside the sandbox.
 fn names_its_log(project: &Path, failure: &Value, name: &str) {
     assert_eq!(Path::new(text(&failure["details"]["log"])), project.join(".rack/reports").join(name), "{failure}");
-    assert!(!failure.to_string().contains("/scratch"), "a path inside the sandbox: {failure}");
+    names_nothing_inside(project, &failure.to_string());
+}
+
+/// Checks that a message names no path of the sandbox, whose folder is /scratch. The project's own path may hold that word.
+fn names_nothing_inside(project: &Path, told: &str) {
+    assert!(!told.replace(project.to_str().unwrap(), "").contains("/scratch"), "a path inside the sandbox:\n{told}");
 }
