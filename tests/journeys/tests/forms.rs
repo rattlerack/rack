@@ -372,6 +372,7 @@ fn a_project_without_tests_passes_and_says_so() {
     }
     let e = run("app", &["test"]);
     assert!(e.code == 0 && e.stderr.contains("✓ app has no tests, every proof checked"), "{e:?}");
+    assert!(e.stderr.contains("build and tests  done: every proof checked, no tests") && !e.stderr.contains("0 tests"), "{e:?}");
     let e = run("app", &["--json", "test"]);
     assert!(e.code == 0 && e.stdout.contains(r#""target":null"#) && e.stdout.contains(r#""tests":[]"#), "{e:?}");
     let e = run("site", &["test"]);

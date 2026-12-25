@@ -488,7 +488,8 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
         result?;
         let mut passed = passed?;
         let how = if st.results.is_some() { "each proof checked or its result taken" } else { "every proof checked" };
-        step.done(format!("{how}, {} passed", count_of(passed.values().map(Vec::len).sum(), "test")));
+        let ran = if untested.len() == pr.picked.len() { "no tests".into() } else { format!("{} passed", count_of(passed.values().map(Vec::len).sum(), "test")) };
+        step.done(format!("{how}, {ran}"));
         let tested = pr.picked.iter().map(|name| {
             let target = (!untested.contains(name)).then(|| st.label(name, &rack_project::test_target(name)));
             Tested { name: name.clone(), tests: target.as_ref().and_then(|t| passed.remove(t)).unwrap_or_default(), target }
