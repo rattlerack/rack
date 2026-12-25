@@ -219,9 +219,21 @@ impl Scripted {
     }
 }
 
-/// The script that Rattle's rules write for the quick check of a project of its own with a
-/// template's proof files.
-const TRIAL: &str = "#!/bin/bash\n./../rattle+/rattle theorem '--trial' '--crate-name' 'it' '--logic-hashes' 'h' '--spec' 'Lib.antt=specs/Lib.antt' '--antt' 'Lib.antt=proofs/Lib.antt' 'src/it.rt'\n";
+/// The script that Rattle's rules write for a trial of a quick check, by the target that makes it: of
+/// a project of its own with a template's proof files.
+fn trial(target: &str) -> Option<String> {
+    let name = target.strip_suffix(".dev")?;
+    let name = name.strip_suffix(".tests").unwrap_or(name);
+    Some(format!("#!/bin/bash\n./../rattle+/rattle theorem '--trial' '--crate-name' '{name}' '--logic-hashes' 'h' '--spec' 'Lib.antt=specs/Lib.antt' '--antt' 'Lib.antt=proofs/Lib.antt' 'src/{name}.rt'\n"))
+}
+
+/// What the trial that `spec` runs says when it passes, as every one does: the crate's name is its script's.
+fn passes(spec: &Spec) -> String {
+    let script = fs::read_to_string(spec.input.as_ref().unwrap().join(&spec.command[4])).unwrap();
+    let name = script.split_once("'--crate-name' '").and_then(|(_, rest)| rest.split('\'').next()).expect("a trial names its crate");
+    let given = spec.command.iter().position(|w| w == "--only").map(|i| format!(", given --only {}", spec.command[i + 1])).unwrap_or_default();
+    format!("{name} passes its trial{given}. Only a build checks the rest, and gives a verdict.\n")
+}
 
 impl Confine for Scripted {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
@@ -232,6 +244,7 @@ impl Confine for Scripted {
         }
         // The trial of a quick check, which passes.
         if spec.command[0] == "bash" {
+            say(&spec.stdout, &passes(spec));
             return Ok(RunResult::default());
         }
         let has = |word: &str| spec.command.iter().any(|w| w == word);
@@ -271,12 +284,12 @@ impl Confine for Scripted {
         }
         if !refuted {
             for r in &spec.results {
-                write(format!("results/{r}"), PROGRAM.into());
+                write(format!("results/{r}"), trial(r.rsplit('/').next().unwrap()).unwrap_or_else(|| PROGRAM.into()));
             }
-            // What a quick check reads: its script, and no link into the toolchain.
+            // What a quick check reads: a trial's script, and no link into the toolchain.
             for t in &spec.trees {
                 let script = t.path.rsplit('/').next().unwrap().strip_suffix(".runfiles").unwrap();
-                write(format!("trees/{}/_main/{script}", t.path), TRIAL.into());
+                write(format!("trees/{}/_main/{script}", t.path), trial(script).expect("a trial's target"));
                 write(format!("links/{}.json", t.path), "{}".into());
             }
         }
