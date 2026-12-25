@@ -16,9 +16,9 @@ before it publishes one, and `rack verify` checks them all again on your machine
 > production-safe, repairs no upstream proof holes, and gives no production
 > guarantee.
 
-> **Not affiliated.** RattleRack is independent, community-operated tooling. It
-> is not affiliated with or endorsed by Rattle's authors: it is not an
-> Anthropic product, and its registry is not an official Rattle registry.
+> **Not affiliated.** RattleRack is independent tooling. It is not affiliated
+> with or endorsed by Rattle's authors: it is not an Anthropic product, and its
+> registry is not an official Rattle registry.
 
 ## Documentation
 

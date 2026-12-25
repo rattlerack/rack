@@ -4,9 +4,8 @@ description: How to install rack, write and prove a Rattle program, use verified
 order: 0
 ---
 
-> **Not affiliated.** RattleRack is independent, community-operated tooling. It is not affiliated with
-> or endorsed by Rattle's authors, it is not an Anthropic product, and its registry is not an official
-> Rattle registry.
+> **Not affiliated.** RattleRack is independent tooling. It is not affiliated with or endorsed by Rattle's
+> authors, it is not an Anthropic product, and its registry is not an official Rattle registry.
 
 > **Warning: experimental research software.** Rattle is an experimental research language and
 > toolchain. Its upstream is a research preview that is not maintained and does not accept
