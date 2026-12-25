@@ -35,15 +35,27 @@ pub enum Build {
     Overruns,
 }
 
+/// The build events that Bazel leaves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Left {
+    #[default]
+    Whole,
+    /// It was ended in the middle of a line.
+    Cut,
+    /// It was ended before it wrote any.
+    Nothing,
+}
+
 /// The sandbox: what builds do, and how long each line of Bazel's takes.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Scripted {
     pub build: Build,
+    pub events: Left,
     pub line: Duration,
 }
 
 impl Scripted {
-    /// The script that the variables RACK_WORLD_BUILD and RACK_WORLD_LINE_MS name.
+    /// The script that the variables RACK_WORLD_BUILD, RACK_WORLD_EVENTS and RACK_WORLD_LINE_MS name.
     pub fn from_env() -> Scripted {
         let build = match std::env::var("RACK_WORLD_BUILD").as_deref() {
             Err(_) => Build::Passes,
@@ -57,7 +69,13 @@ impl Scripted {
             Ok(other) => panic!("no build is {other:?}"),
         };
         let ms = std::env::var("RACK_WORLD_LINE_MS").map_or(1, |v| v.parse().expect("milliseconds"));
-        Scripted { build, line: Duration::from_millis(ms) }
+        let events = match std::env::var("RACK_WORLD_EVENTS").as_deref() {
+            Err(_) => Left::Whole,
+            Ok("cut") => Left::Cut,
+            Ok("nothing") => Left::Nothing,
+            Ok(other) => panic!("no build events are {other:?}"),
+        };
+        Scripted { build, events, line: Duration::from_millis(ms) }
     }
 }
 
@@ -301,7 +319,10 @@ impl Confine for Scripted {
             }
         }
         events.push_str("{\"id\":{},\"finished\":{}}\n");
-        for log in &spec.logs {
+        if self.events == Left::Cut && !prepares {
+            events.truncate(events.len() - 9);
+        }
+        for log in spec.logs.iter().filter(|log| self.events != Left::Nothing || prepares || *log != rack_bazel::EVENTS_LOG) {
             write(format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { events.clone() } else { "test app::adds ... ok\ntest app::clamps ... ok\n".into() });
         }
         if !refuted {

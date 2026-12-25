@@ -233,7 +233,13 @@ fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
         for command in ["build", "test", "verify", "check"] {
             let e = w.rack("app", &[command]).build(script).terminals(false, false, false).run();
             assert!(e.code == 6 && e.stderr.contains(&says) && e.stderr.contains("taskset -c 0-3"), "{command}: {e:?}");
-            assert!(!e.stderr.contains("a proof does not check") && !e.stderr.contains("has goals"), "{command}: {e:?}");
+            // The end of what the build said goes with it.
+            assert!(!e.stderr.contains("a proof does not check") && e.stderr.contains("diagnostics: "), "{command}: {e:?}");
+        }
+        // The kernel may end Bazel itself, or refuse it a thread, while it writes its build events.
+        for events in ["cut", "nothing"] {
+            let e = w.rack("app", &["build"]).build(script).env("RACK_WORLD_EVENTS", Some(events)).terminals(false, false, false).run();
+            assert!(e.code == 6 && e.stderr.contains(&says) && !e.stderr.contains("do not parse"), "{events}: {e:?}");
         }
         let e = w.rack("app", &["--json", "build"]).build(script).run();
         assert!(records(&e).last().unwrap()["error"]["code"] == "BUILD_FAILED", "{e:?}");

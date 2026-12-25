@@ -193,17 +193,19 @@ pub struct RunResult {
 impl RunResult {
     /// The failure of `what`, when a limit of its cgroup stopped it: what a compiler or a prover said
     /// then came of that, such as a step that could not start a thread, and decides nothing. A command
-    /// that got by with fewer processes than it asked for did not fail.
-    pub fn limit_reached(&self, code: Code, what: &str, limits: &Limits) -> Option<Error> {
+    /// that got by with fewer processes than it asked for did not fail. The end of all that it `said`
+    /// goes with it, which may show what started too many.
+    pub fn limit_reached(&self, code: Code, what: &str, limits: &Limits, said: &str) -> Option<Error> {
+        let said = || crate::report::plain(&crate::bazel::last_lines(said, 20));
         let undecided = "so it did not finish, and that decides nothing about the code or its proofs";
         if self.exit_code != 0 && self.pids_denied > 0 {
             let e = Error::new(code, format!("{what} reached rack's limit of {} processes and threads, {undecided}", limits.pids));
-            return Some(e.hint("run it on fewer CPUs, which starts fewer at once: put `taskset -c 0-3` before the command"));
+            return Some(e.hint("run it on fewer CPUs, which starts fewer at once: put `taskset -c 0-3` before the command").with("diagnostics", said()));
         }
         if self.oom_kills > 0 {
             // The kernel counts here what it ends for want of the machine's memory too.
             let e = Error::new(code, format!("{what} ran out of memory, {undecided}: the kernel ended one of its processes. Its limit is {} GiB, and this machine may have had less to give", limits.memory_bytes as f64 / (1u64 << 30) as f64));
-            return Some(e.hint("close what else uses memory, another rack among them, or run it on fewer CPUs, which takes less: put `taskset -c 0-3` before the command"));
+            return Some(e.hint("close what else uses memory, another rack among them, or run it on fewer CPUs, which takes less: put `taskset -c 0-3` before the command").with("diagnostics", said()));
         }
         None
     }

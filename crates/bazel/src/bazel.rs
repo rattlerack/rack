@@ -251,13 +251,19 @@ impl Workspace {
             let e = Error::new(Code::BuildFailed, format!("bazel {command} was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
             return (Some(o), Err(e));
         }
+        // Before the build events, which Bazel may have left half written, and before any action's own
+        // failure: a proof step that a limit stopped refutes no proof.
+        if let Some(e) = o.result.limit_reached(Code::BuildFailed, &format!("bazel {command}"), &self.limits, &o.diagnostics) {
+            let e = e.with("exitCode", o.result.exit_code.to_string());
+            return (Some(o), Err(e));
+        }
         let events = match read_events(&export_dir.join("logs").join(EVENTS_LOG)) {
             Ok(ev) => ev,
             Err(e) => return (Some(o), Err(e)),
         };
         o.failed_actions = events.failed.clone();
         o.tests = events.tests.clone();
-        let verdict = o.classify(command, &tests, &events, &self.limits);
+        let verdict = o.classify(command, &tests, &events);
         (Some(o), verdict)
     }
 }
@@ -335,17 +341,13 @@ pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, beside: &[String], 
 }
 
 impl Outcome {
-    fn classify(&self, command: &str, tests: &[String], e: &Events, limits: &Limits) -> Result<()> {
+    fn classify(&self, command: &str, tests: &[String], e: &Events) -> Result<()> {
         let res = &self.result;
         // What the compiler reports, or, when it reports nothing, the start of what Bazel does.
         let detail = |err: Error| {
             let err = err.with("exitCode", res.exit_code.to_string());
             report::compiler_error(err, &self.diagnostics)
         };
-        // Before any action's own failure: a proof step that a limit stopped refutes no proof.
-        if let Some(e) = res.limit_reached(Code::BuildFailed, &format!("bazel {command}"), limits) {
-            return Err(e.with("exitCode", res.exit_code.to_string()));
-        }
         // One target may have two actions of a kind.
         let mut proofs: Vec<String> = self.failed_actions.iter().filter(|a| PROOF_MNEMONICS.contains(&a.mnemonic.as_str())).map(|a| a.to_string()).collect();
         proofs.sort();
@@ -651,7 +653,7 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         let e = Error::new(Code::Resolution, format!("bazel mod graph was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
     }
-    if let Some(e) = o.result.limit_reached(Code::Resolution, "bazel mod graph", &w.limits) {
+    if let Some(e) = o.result.limit_reached(Code::Resolution, "bazel mod graph", &w.limits, &o.diagnostics) {
         return (Some(o), Err(e));
     }
     let g = graph.lock().unwrap();

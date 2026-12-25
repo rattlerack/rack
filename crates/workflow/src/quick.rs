@@ -511,7 +511,7 @@ impl<'a> Quick<'a> {
         if let Some(why) = ended.ended() {
             return Err(Error::new(Code::BuildFailed, format!("the check was ended: {why}")));
         }
-        if let Some(e) = ended.limit_reached(Code::BuildFailed, "the check", &self.st.limits) {
+        if let Some(e) = ended.limit_reached(Code::BuildFailed, "the check", &self.st.limits, &said) {
             return Err(e);
         }
         let Some(answer) = answer(&self.st.targets[0], ended.exit_code, &said, only) else {
