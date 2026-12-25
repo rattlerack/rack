@@ -138,17 +138,30 @@ impl Fixture {
         rec
     }
 
-    /// Makes, signs and records the next snapshot, and returns its envelope.
+    /// Makes, signs and records the next snapshot with its platform list, and returns its envelope.
     pub fn snapshot(&mut self) -> Vec<u8> {
+        self.sign_next(true)
+    }
+
+    /// The same, or as a rack that knew no platform list did.
+    pub fn sign_next(&mut self, with_list: bool) -> Vec<u8> {
         let seq = self.state.snapshots.len() as i64 + 1;
         let now = self.tick();
         let out = self.temp("snapshot");
-        let payload = make_snapshot(&self.state, seq, now, &out).unwrap();
+        let (payload, list) = make_snapshot(&self.state, seq, now, &out).unwrap();
         let previous = self.state.latest().map(|l| l.envelope.clone());
         let envelope = sign(&payload, &self.key, previous.as_deref(), self.state.config.review, now).unwrap();
         write_new(&self.repo.join(STATE_DIR).join(SNAPSHOTS_DIR).join(snapshot_file(seq)), &envelope).unwrap();
+        if with_list {
+            let before = (seq > 1).then(|| self.list_path(seq - 1)).filter(|p| p.exists()).map(|p| std::fs::read(p).unwrap());
+            write_new(&self.list_path(seq), &sign_platforms(&list, &self.key, &envelope, before.as_deref()).unwrap()).unwrap();
+        }
         self.reopen();
         envelope
+    }
+
+    fn list_path(&self, seq: i64) -> PathBuf {
+        self.repo.join(STATE_DIR).join(PLATFORMS_DIR).join(snapshot_file(seq))
     }
 
     /// A client that accepts envelopes as a consumer's rack does.
@@ -820,4 +833,121 @@ fn test_create_file_takes_a_bare_name() {
     let _ = std::fs::remove_file(&name);
     result.unwrap();
     assert_eq!(data.unwrap(), b"x");
+}
+
+fn platform_file(platform: &str) -> rack_schema::PlatformFile {
+    rack_schema::PlatformFile {
+        toolchain: "0.1.0".into(),
+        platform: platform.into(),
+        archive: rack_schema::Archive { url: format!("https://github.com/rattlerack/rattle/releases/download/toolchain-0.1.0/{platform}.tar.gz"), sha256: "a".repeat(64), size_bytes: 1000 },
+        compiler_sha256: "b".repeat(64),
+        upstream_inputs_sha256: "c".repeat(64),
+        proof_report_sha256: "d".repeat(64),
+        created_at: T0,
+        status: Status::Active,
+        notes: String::new(),
+    }
+}
+
+// The platform list has records of its own: the catalog says the same with them and without, so that a client which
+// knows no list goes on. The registry's first list may stand beside any snapshot, and every later snapshot has one.
+#[test]
+fn test_a_platform_list_stands_beside_each_catalog() {
+    let mut f = Fixture::new();
+    f.sign_next(false);
+    let old_client = f.client();
+    let records = |f: &Fixture| { let p = &f.state.latest().unwrap().parsed; (p.toolchains.clone(), p.cans.clone(), p.owners.clone()) };
+    let before = records(&f);
+    for platform in [rack_schema::LINUX_X86_64, rack_schema::MACOS_ARM64] {
+        let now = f.tick();
+        f.state.append(rack_schema::Change::AddFile(platform_file(platform)), now).unwrap();
+    }
+    let second = f.snapshot();
+    assert_eq!(records(&f), before, "the platform list's records changed the catalog's");
+    old_client.accept(&second, f.now).expect("a client that knows no platform list");
+    let list = |f: &Fixture| f.state.latest().unwrap().platforms.clone().unwrap().0;
+    assert_eq!((list(&f).sequence, list(&f).files.len(), list(&f).previous_payload_sha256), (2, 2, None));
+
+    let now = f.tick();
+    let revoke = rack_schema::Change::SetFile { toolchain: "0.1.0".into(), platform: rack_schema::MACOS_ARM64.into(), status: Status::Revoked, reason: "a defect".into() };
+    f.state.append(revoke, now).unwrap();
+    f.snapshot();
+    assert_eq!((records(&f), list(&f).file("0.1.0", rack_schema::MACOS_ARM64).unwrap().status), (before, Status::Revoked));
+    assert_eq!(list(&f).previous_payload_sha256, Some(f.state.snapshots[1].platforms.as_ref().unwrap().1.payload_hash.clone()));
+
+    // What a stopped or a wrong signing leaves is refused when the registry is next opened.
+    let (third, second) = (f.list_path(3), std::fs::read(f.list_path(2)).unwrap());
+    let kept = std::fs::read(&third).unwrap();
+    std::fs::remove_file(&third).unwrap();
+    want(State::open(&f.repo), "has no platform list beside it");
+    std::fs::write(&third, second).unwrap();
+    want(State::open(&f.repo), "it was made with another catalog than the one served beside it");
+    std::fs::write(&third, kept).unwrap();
+    std::fs::copy(&third, f.list_path(4)).unwrap();
+    want(State::open(&f.repo), "stands beside no signed snapshot");
+}
+
+#[track_caller]
+fn want(r: rack_failure::Result<State>, why: &str) {
+    let e = r.expect_err(why);
+    assert!(e.code == Code::Integrity && e.to_string().contains(why), "{e}");
+}
+
+// A client takes any platform's name, so a mistyped one is refused here, before it is signed.
+#[test]
+fn test_the_registry_refuses_what_no_client_can() {
+    let mut f = Fixture::new();
+    let now = f.tick();
+    let mut add = |change: rack_schema::Change| f.state.append(change, now);
+    let file = |edit: fn(&mut rack_schema::PlatformFile)| { let mut p = platform_file(rack_schema::MACOS_ARM64); edit(&mut p); rack_schema::Change::AddFile(p) };
+    add(file(|_| ())).unwrap();
+    for (what, change, why) in [
+        ("a mistyped platform", file(|p| p.platform = "macos-arm46".into()), PlatformRefusal::PlatformUnknown),
+        ("a toolchain that the catalog lacks", file(|p| p.toolchain = "9.9.9".into()), PlatformRefusal::ToolchainUnknown),
+        ("a second file", file(|_| ()), PlatformRefusal::FileExists),
+        ("a new file that is yanked", file(|p| { p.platform = "linux-x86_64".into(); p.status = Status::Yanked }), PlatformRefusal::FileNotActive),
+        ("the status of a file that is not there", rack_schema::Change::SetFile { toolchain: "0.1.0".into(), platform: "linux-x86_64".into(), status: Status::Yanked, reason: "why".into() }, PlatformRefusal::FileUnknown),
+    ] {
+        let e = add(change).expect_err(what);
+        assert!(e.code == Code::Policy && e.to_string().contains(&why.to_string()), "{what}: {e}");
+    }
+}
+
+// A platform's file is added only when its public address serves the archive that its record describes in each particular, and
+// Linux's only when it is the catalog's own.
+#[test]
+fn test_a_platforms_file_is_the_one_its_record_describes() {
+    let mut f = Fixture::new();
+    let toolchain = rack_registrytest::SyntheticToolchain::new("0.2.0");
+    let (archive, now) = (toolchain.archive(), f.tick());
+    let record = rack_registrytest::record(&toolchain.manifest, &archive, Status::Active, now);
+    f.server.put(&record.archive.url, archive.clone());
+    let policies = f.server.policies();
+    let scratch = f.temp("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let from = |policy| Uploads { policy, scratch: scratch.clone(), cancel: &f.cancel };
+    add_toolchain(&mut f.reg.state, record, &from(policies.2.clone()), now).unwrap();
+
+    let github = rack_transport::Policy { hosts: rack_schema::DOWNLOAD_HOSTS.iter().map(|h| h.to_string()).collect(), ..policies.2.clone() };
+    let linux = rack_registrytest::platform_record(&toolchain.manifest, &archive, rack_schema::LINUX_X86_64, now);
+    let state = &mut f.reg.state;
+    let mut refuse = |what: &str, file: rack_schema::PlatformFile, why: &str| {
+        let e = add_platform_file(state, file, &from(github.clone()), now).expect_err(what);
+        assert!(rule_of(&e) == RULE_UPLOAD && e.to_string().contains(why), "{what}: {e}");
+    };
+    refuse("a file that is not uploaded", linux.clone(), "is not the one its record describes");
+    f.server.put(&linux.archive.url, archive.clone());
+    let changed = |edit: fn(&mut rack_schema::PlatformFile)| { let mut file = linux.clone(); edit(&mut file); file };
+    refuse("another size", changed(|r| r.archive.size_bytes += 1), "is not the one its record describes");
+    refuse("another compiler", changed(|r| r.compiler_sha256 = "0".repeat(64)), "the compiler of toolchain 0.2.0 for linux-x86_64 is");
+    refuse("other bundled inputs", changed(|r| r.upstream_inputs_sha256 = "0".repeat(64)), "the set of bundled inputs of toolchain 0.2.0");
+    refuse("another proof report", changed(|r| r.proof_report_sha256 = "0".repeat(64)), "the proof report of toolchain 0.2.0");
+    refuse("for Linux, another archive than the catalog's", changed(|r| r.archive.sha256 = "0".repeat(64)), "the archive that the catalog lists of toolchain 0.2.0");
+    assert!(std::fs::read_dir(&scratch).unwrap().next().is_none(), "a refused file was left behind");
+
+    let e = add_platform_file(&mut f.reg.state, linux.clone(), &from(policies.2.clone()), now).expect_err("from a host that is not GitHub's");
+    assert!(e.to_string().contains("is not the one its record describes") && f.server.hits(&linux.archive.url) > 0, "{e}");
+    add_platform_file(&mut f.reg.state, linux.clone(), &from(github), now).unwrap();
+    f.reopen();
+    assert_eq!(f.state.ledger.files, [linux]);
 }

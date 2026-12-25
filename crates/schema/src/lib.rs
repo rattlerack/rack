@@ -16,6 +16,7 @@ mod json;
 mod ledger;
 mod manifest;
 pub mod names;
+mod platforms;
 mod publish;
 mod toolchain;
 mod time;
@@ -29,6 +30,7 @@ pub use fields::{FieldError, MAX_URL_LENGTH, is_uuid, parse_https_url, parse_rel
 pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Value, parse};
 pub use ledger::*;
 pub use manifest::Manifest;
+pub use platforms::*;
 pub use publish::*;
 pub use toolchain::*;
 pub use workspace::*;

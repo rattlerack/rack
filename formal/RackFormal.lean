@@ -2,6 +2,8 @@ import RackFormal.Catalog
 import RackFormal.CatalogLaws
 import RackFormal.Ledger
 import RackFormal.LedgerLaws
+import RackFormal.Platforms
+import RackFormal.PlatformsLaws
 import RackFormal.ToolchainStore
 import RackFormal.ToolchainStoreLaws
 import RackFormal.Project

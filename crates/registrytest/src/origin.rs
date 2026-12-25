@@ -46,7 +46,7 @@ impl Origin {
     /// Starts the origin at `addr`: at the loopback's port 443, with [`REGISTRY_HOST`] and [`TOOLCHAIN_HOST`] mapped to the
     /// loopback, a rack that trusts its authority reaches it as it reaches a public registry.
     pub fn at(addr: SocketAddr) -> std::io::Result<Origin> {
-        let certs = Arc::new(Certificates::new(&[REGISTRY_HOST, TOOLCHAIN_HOST]));
+        let certs = Arc::new(Certificates::new(&[&[REGISTRY_HOST, TOOLCHAIN_HOST], rack_schema::DOWNLOAD_HOSTS].concat()));
         let files = Arc::new(Mutex::new(Files::default()));
         let shared = files.clone();
         let server = Server::start_at(addr, certs, Arc::new(move |req: &Request, w: &mut Responder| serve(&shared, req, w)))?;

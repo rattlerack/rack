@@ -1,2 +1,2 @@
 error: registry revoke-toolchain needs --repo
-hint: usage: rack registry revoke-toolchain --repo DIR --id ID --reason TEXT
+hint: usage: rack registry revoke-toolchain --repo DIR --id ID [--platform PLATFORM] --reason TEXT

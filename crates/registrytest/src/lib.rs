@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Archive, Envelope, Payload, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Status, Time};
+use rack_schema::{Archive, Envelope, Payload, PlatformFile, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Status, Time};
 use rack_trust::Root;
 
 mod harness;
@@ -117,6 +117,24 @@ pub fn record(m: &ToolchainManifest, archive: &[u8], status: Status, created: Ti
         created_at: created,
         proof_report_sha256: m.proof_report_sha256.clone(),
         notes: "fixture toolchain".into(),
+    }
+}
+
+/// The record of a toolchain's archive for a platform, at its address on GitHub.
+pub fn platform_record(m: &ToolchainManifest, archive: &[u8], platform: &str, created: Time) -> PlatformFile {
+    let (d, top) = (digest(archive), format!("{}{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, m.id));
+    let inventory = rack_transport::read_member(archive, &format!("{top}/{}", rack_schema::TOOLCHAIN_INVENTORY_NAME), 1 << 20).expect("a fixture toolchain unpacks").expect("it has an inventory");
+    let inputs = rack_schema::upstream_input_lines(std::str::from_utf8(&inventory).expect("an inventory is text"), &m.bazel);
+    PlatformFile {
+        toolchain: m.id.clone(),
+        platform: platform.into(),
+        archive: Archive { url: format!("https://github.com/rattlerack/rattle/releases/download/toolchain-{}/toolchain-{}-{platform}-{d}.tar.gz", m.id, m.id), sha256: d, size_bytes: archive.len() as i64 },
+        compiler_sha256: m.compiler_sha256.clone(),
+        upstream_inputs_sha256: digest(inputs.as_bytes()),
+        proof_report_sha256: m.proof_report_sha256.clone(),
+        created_at: created,
+        status: Status::Active,
+        notes: "fixture file".into(),
     }
 }
 

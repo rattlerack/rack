@@ -507,9 +507,13 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     assert!(f.cli(8, &["registry", "add-toolchain", "--repo", &repo_s, "--record", &record_s]).contains("\"rule\":\"upload\""), "a toolchain that is not uploaded");
     f.origin.put(&rec.archive.url, archive);
     f.cli(0, &["registry", "add-toolchain", "--repo", &repo_s, "--record", &record_s]);
+    let on_github = rack_registrytest::platform_record(&syn.manifest, &syn.archive(), rack_schema::LINUX_X86_64, Time::now().add(-3600));
+    f.origin.put(&on_github.archive.url, syn.archive());
+    std::fs::write(&record_file, rack_schema::canonical(&on_github.value()).unwrap()).unwrap();
+    assert!(f.cli(0, &["registry", "add-platform", "--repo", &repo_s, "--record", &record_s]).contains("\"change\":\"add-platform-file\""));
 
-    // deploy signs the next snapshot and serves it as the origin's latest.
-    let snapshots = repo.join(rack_publish::STATE_DIR).join(rack_publish::SNAPSHOTS_DIR);
+    // deploy signs the next snapshot and its platform list, and serves the snapshot as the origin's latest.
+    let [snapshots, lists] = [rack_publish::SNAPSHOTS_DIR, rack_publish::PLATFORMS_DIR].map(|of| repo.join(rack_publish::STATE_DIR).join(of));
     let mut sequence = 0;
     let mut deploy = || {
         sequence += 1;
@@ -522,6 +526,14 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         let mut args = vec!["registry", "sign", "--payload", &payload, "--key", key_file.to_str().unwrap(), "--out", &signed];
         if sequence > 1 {
             args.extend(["--previous", &previous]);
+        }
+        f.cli(0, &args);
+        let of = |n: i64| lists.join(format!("{n}.json")).to_string_lossy().into_owned();
+        let (list, list_signed, before) = (out.join(rack_publish::PLATFORMS_FILE).to_string_lossy().into_owned(), of(sequence), of(sequence - 1));
+        let mut args = vec!["registry", "sign", "--payload", &list, "--catalog", &signed, "--key", key_file.to_str().unwrap(), "--out", &list_signed];
+        if sequence > 1 {
+            assert!(f.cli(2, &args).contains("give the signed one it follows"));
+            args.extend(["--previous", &before]);
         }
         f.cli(0, &args);
         f.origin.put(&format!("{ORIGIN}/catalog/latest.json"), std::fs::read(&signed).unwrap());

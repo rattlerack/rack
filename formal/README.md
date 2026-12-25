@@ -9,6 +9,8 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/CatalogLaws.lean` | Their laws, proved and registered as lungo claims. Its namesake section lists each. |
 | `RackFormal/Ledger.lean` | The registry's catalog state of sections 7.3, 7.4, 8.5 and 9 (F14, F15): the ledger of toolchains, releases and owners, and `apply`, the step each maintainer's event takes: add, yank, restore or revoke a toolchain or release, publish, add a checked toolchain to a release, and transfer an owner. |
 | `RackFormal/LedgerLaws.lean` | Its laws, proved and registered as lungo claims: every accepted event keeps the ledger well formed and breaks nothing a client checks of a newer catalog (`Rack.Catalog.preservationBreak`), no version is published twice, only a can's owner publishes it, a registry that asks for a second person's review takes no release without one, a publication needs an active toolchain and usable dependencies, and the ledger stays within 500 releases. |
+| `RackFormal/Platforms.lean` | The platform list of section 7.4, the second signed list beside the catalog: `decide`, whether a client takes one with the catalog it has accepted; `fileUse`, whether a platform's file of a toolchain may be used; and `apply`, the registry's step for each event that changes the list. |
+| `RackFormal/PlatformsLaws.lean` | Their laws, proved and registered as lungo claims: an accepted list is signed, is the one made with the accepted catalog and names only what that lists; it is never older than the one before, chains to it, and keeps every file and proof of every platform, a revoked file revoked; a file is used only where its toolchain may be too; and no event takes a record away or adds a platform that the registry does not publish for. |
 | `RackFormal/ToolchainStore.lean` | The toolchain store's decisions of sections 7.6, 8.2 and 9 (F04): `install`, `remove` and `setDefault`, with `decideInstall`, `decideRemove` and `decideDefault`. |
 | `RackFormal/ToolchainStoreLaws.lean` | Their laws, proved and registered as lungo claims: every step keeps the default toolchain installed, no install gives an installed id another archive, a refused or failed step changes nothing, and no removal touches the default, a toolchain in use, or any other toolchain. |
 | `RackFormal/Project.lean` | A project's or a workspace's decisions of sections 7.5, 8.2 and 8.3 (F07, F09): `decideFresh`, whether a frozen operation may use the lock of these members; `decideGenerated`, what rack lock does with their generated files; and `wanted`, minimal version selection's choice for a can, which rack checks Bazel's graph against. |
@@ -29,8 +31,8 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 
 
 rack follows the model by hand, definition by definition, in the same order of
-checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, `crates/publish`'s
-`step` the ledger's `apply` and its `plan` the index's, `crates/toolchain` the store's steps, `crates/project`
+checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
+`step` the ledger's `apply`, its `step_platforms` the platform list's and its `plan` the index's, `crates/toolchain` the store's steps, `crates/project`
 `decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
 `decideUpdate`, and `crates/terminal` the decisions about showing a command. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
@@ -41,6 +43,7 @@ project and has lungo generate a Rust package from it, refusing a decision that 
 proved claim covers. The tests run `crates/trust` and the model on every T02 case
 and on 20,000 generated cases, `crates/publish` and the model on every refusal, at
 the 500-release capacity and on 2,000 random sequences of 40 ledger events,
+`crates/trust` and the model on 20,000 generated platform lists, `crates/publish` and the model on 2,000 random sequences of 30 events of that list,
 `crates/publish` and the model on 20,000 random pairs of an index and a registry and every combination of a pull request's facts,
 `crates/toolchain` and the model on 2,000 random sequences of installs, removals and
 default changes from random stores, `crates/project` and the model on every

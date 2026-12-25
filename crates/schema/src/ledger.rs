@@ -5,6 +5,7 @@ use crate::documents::{CanRecord, ToolchainRecord, Status, check_status, MAX_REA
 use crate::encode::{m, nullable};
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
+use crate::platforms::{PlatformFile, PlatformProof, check_platform};
 use crate::publish::Review;
 use crate::time::{Time, format_time};
 use crate::Error;
@@ -20,6 +21,10 @@ pub const CHANGE_PUBLISH: &str = "publish";
 pub const CHANGE_ATTEST: &str = "attest";
 pub const CHANGE_SET_RELEASE: &str = "set-release";
 pub const CHANGE_SET_OWNER: &str = "set-owner";
+/// The kinds that change the platform list (`formal/RackFormal/Platforms.lean`).
+pub const CHANGE_ADD_FILE: &str = "add-platform-file";
+pub const CHANGE_SET_FILE: &str = "set-platform-file";
+pub const CHANGE_PROVE: &str = "prove-on-platform";
 
 /// One file of the ledger: its index from 1, the SHA-256 of the previous event's file (none
 /// for the first), when it was made, and the change.
@@ -46,6 +51,12 @@ pub enum Change {
     SetRelease { name: String, version: String, status: Status, reason: String },
     /// A can's new owner, and why.
     SetOwner { name: String, owner: String, reason: String },
+    /// A toolchain's file for a platform.
+    AddFile(PlatformFile),
+    /// The new status of a toolchain's file for a platform, and why.
+    SetFile { toolchain: String, platform: String, status: Status, reason: String },
+    /// That a release's proofs passed on a platform.
+    Prove(PlatformProof),
 }
 
 impl Change {
@@ -58,11 +69,15 @@ impl Change {
             Change::Attest { .. } => CHANGE_ATTEST,
             Change::SetRelease { .. } => CHANGE_SET_RELEASE,
             Change::SetOwner { .. } => CHANGE_SET_OWNER,
+            Change::AddFile(_) => CHANGE_ADD_FILE,
+            Change::SetFile { .. } => CHANGE_SET_FILE,
+            Change::Prove(_) => CHANGE_PROVE,
         }
     }
 
     fn read(o: &mut Object) -> Result<Change, Error> {
-        const KINDS: &[&str] = &[CHANGE_ADD_TOOLCHAIN, CHANGE_SET_TOOLCHAIN, CHANGE_PUBLISH, CHANGE_ATTEST, CHANGE_SET_RELEASE, CHANGE_SET_OWNER];
+        const KINDS: &[&str] =
+            &[CHANGE_ADD_TOOLCHAIN, CHANGE_SET_TOOLCHAIN, CHANGE_PUBLISH, CHANGE_ATTEST, CHANGE_SET_RELEASE, CHANGE_SET_OWNER, CHANGE_ADD_FILE, CHANGE_SET_FILE, CHANGE_PROVE];
         let kind = o.string("kind", &one_of(KINDS))?;
         let reason = |o: &mut Object| o.string("reason", &bounded_text(1, MAX_REASON_CHARACTERS));
         let change = match kind.as_str() {
@@ -89,6 +104,20 @@ impl Change {
                 let version = o.string("version", &check_version)?;
                 let status = Status::of(&o.string("status", &check_status)?);
                 Change::SetRelease { name, version, status, reason: reason(o)? }
+            }
+            CHANGE_ADD_FILE => {
+                let (v, path) = o.field("record")?;
+                Change::AddFile(PlatformFile::read(v, &path)?)
+            }
+            CHANGE_SET_FILE => {
+                let toolchain = o.string("toolchain", &check_version)?;
+                let platform = o.string("platform", &check_platform)?;
+                let status = Status::of(&o.string("status", &check_status)?);
+                Change::SetFile { toolchain, platform, status, reason: reason(o)? }
+            }
+            CHANGE_PROVE => {
+                let (v, path) = o.field("record")?;
+                Change::Prove(PlatformProof::read(v, &path)?)
             }
             _ => {
                 let name = o.string("name", &check_can_name)?;
@@ -120,6 +149,14 @@ impl Change {
             Change::SetOwner { name, owner, reason } => {
                 members.extend([m("name", Value::str(name)), m("owner", Value::str(owner)), m("reason", Value::str(reason))]);
             }
+            Change::AddFile(record) => members.push(m("record", record.value())),
+            Change::SetFile { toolchain, platform, status, reason } => members.extend([
+                m("toolchain", Value::str(toolchain)),
+                m("platform", Value::str(platform)),
+                m("status", Value::str(status.as_str())),
+                m("reason", Value::str(reason)),
+            ]),
+            Change::Prove(record) => members.push(m("record", record.value())),
         }
         Value::obj(members)
     }

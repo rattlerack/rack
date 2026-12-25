@@ -1,2 +1,2 @@
 error: registry unyank-toolchain needs --id
-hint: usage: rack registry unyank-toolchain --repo DIR --id ID --reason TEXT
+hint: usage: rack registry unyank-toolchain --repo DIR --id ID [--platform PLATFORM] --reason TEXT

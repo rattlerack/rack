@@ -88,7 +88,7 @@ pub fn locked_state(s: schema::Status) -> Status {
 
 /// The SHA-256 of the canonical JSON of a record without the fields that may change: the
 /// record's immutable identity.
-fn immutable_digest(v: Value, mutable: &[&str]) -> std::result::Result<String, schema::Error> {
+pub(crate) fn immutable_digest(v: Value, mutable: &[&str]) -> std::result::Result<String, schema::Error> {
     let Value::Object(members) = v else { unreachable!("a record is an object") };
     let kept = Value::Object(members.into_iter().filter(|m| !mutable.contains(&m.name.as_str())).collect());
     Ok(sha256_hex(&schema::canonical(&kept)?))

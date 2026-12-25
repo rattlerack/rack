@@ -1,2 +1,2 @@
 error: registry yank-toolchain needs --reason
-hint: usage: rack registry yank-toolchain --repo DIR --id ID --reason TEXT
+hint: usage: rack registry yank-toolchain --repo DIR --id ID [--platform PLATFORM] --reason TEXT

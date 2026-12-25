@@ -226,3 +226,13 @@ impl Install {
         ])
     }
 }
+
+/// The lines of a toolchain's files.sha256 that list its bundled Bazel inputs, its registry and its archive folder, in byte
+/// order: their SHA-256 is the upstreamInputsSha256 of a lock (section 7.5) and of a platform's file (section 7.4).
+pub fn upstream_input_lines(inventory: &str, bazel: &ToolchainBazel) -> String {
+    let folders = [&bazel.registry, &bazel.distdir].map(|folder| format!("{folder}/"));
+    let listed = |line: &&str| line.get(66..).is_some_and(|path| folders.iter().any(|f| path.starts_with(f)));
+    let mut lines: Vec<&str> = inventory.lines().filter(listed).collect();
+    lines.sort_unstable();
+    lines.into_iter().map(|line| format!("{line}\n")).collect()
+}

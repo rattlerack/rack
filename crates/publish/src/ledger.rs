@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Change, CanRecord, Payload, ToolchainRecord, Status as RecordStatus, Time};
-use rack_trust::{CanFact, Report, ToolchainFact, Status, locked_state, can_fact_of, toolchain_fact_of};
+use rack_schema::{Change, CanRecord, Payload, PlatformFile, PlatformProof, Platforms, ToolchainRecord, Status as RecordStatus, Time};
+use rack_trust::{CanFact, Report, ToolchainFact, Status, file_fact_of, locked_state, can_fact_of, proof_fact_of, toolchain_fact_of};
 
+use crate::platforms::{PlatformEvent, PlatformFacts, platform_event_of, step_platforms};
 use crate::policy::{policy_error, RULE_CAPACITY, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_NAME, RULE_OWNER, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS};
 
 /// The most can releases a catalog may list (section 7.4).
@@ -137,11 +138,11 @@ impl Event {
     }
 }
 
-fn find_toolchain<'a>(f: &'a Facts, id: &str) -> Option<&'a ToolchainFact> {
+pub(crate) fn find_toolchain<'a>(f: &'a Facts, id: &str) -> Option<&'a ToolchainFact> {
     f.toolchains.iter().find(|s| s.id == id)
 }
 
-fn find_release<'a>(f: &'a Facts, name: &str, version: &str) -> Option<&'a CanFact> {
+pub(crate) fn find_release<'a>(f: &'a Facts, name: &str, version: &str) -> Option<&'a CanFact> {
     f.cans.iter().find(|p| p.name == name && p.version == version)
 }
 
@@ -289,6 +290,9 @@ pub struct Ledger {
     pub toolchains: Vec<ToolchainRecord>,
     pub releases: Vec<CanRecord>,
     pub owners: Vec<Owner>,
+    /// What the platform list has, which the catalog's payload does not.
+    pub files: Vec<PlatformFile>,
+    pub proofs: Vec<PlatformProof>,
 }
 
 impl Ledger {
@@ -302,6 +306,45 @@ impl Ledger {
             f.cans.push(can_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute {}@{}'s facts", r.name, r.version)))?);
         }
         Ok(f)
+    }
+
+    /// What the platform list's step reads of the ledger.
+    pub fn platform_facts(&self) -> Result<PlatformFacts> {
+        let files = self.files.iter().map(|f| file_fact_of(f).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute the facts of toolchain {} for {}", f.toolchain, f.platform))));
+        Ok(PlatformFacts { files: files.collect::<Result<_>>()?, proofs: self.proofs.iter().map(proof_fact_of).collect() })
+    }
+
+    /// The ledger after a change of the platform list, which leaves the catalog's records as they are.
+    fn apply_platform(&self, facts: &Facts, c: &Change, e: &PlatformEvent) -> Result<Ledger> {
+        let after = step_platforms(rack_schema::PLATFORMS, facts, &self.platform_facts()?, e).map_err(|r| Error::wrap(Code::Policy, r, format!("{} refused", describe(c))).with("rule", r.rule()))?;
+        let mut n = self.clone();
+        match c {
+            Change::AddFile(f) => n.files.push(f.clone()),
+            Change::SetFile { toolchain, platform, status, reason } => {
+                for f in n.files.iter_mut().filter(|f| &f.toolchain == toolchain && &f.platform == platform) {
+                    f.status = *status;
+                    f.notes = reason.clone();
+                }
+            }
+            Change::Prove(p) => n.proofs.push(p.clone()),
+            _ => return Err(Error::new(Code::Internal, format!("{} is no change of the platform list", describe(c)))),
+        }
+        if n.platform_facts()? != after {
+            return Err(Error::new(Code::Internal, format!("the ledger after {} does not have the facts the model gives", describe(c))));
+        }
+        Ok(n)
+    }
+
+    /// The platform list of the ledger, beside the catalog of `sequence` whose payload has the digest
+    /// `catalog`: its files by toolchain and platform, and its proofs by release, toolchain and platform.
+    pub fn platforms(&self, registry_id: &str, sequence: i64, catalog: String, previous: Option<String>) -> Platforms {
+        let mut files = self.files.clone();
+        files.sort_by(|a, b| version_order(&a.toolchain, &b.toolchain).then_with(|| a.platform.cmp(&b.platform)));
+        let mut proofs = self.proofs.clone();
+        proofs.sort_by(|a, b| {
+            a.name.cmp(&b.name).then_with(|| version_order(&a.version, &b.version)).then_with(|| version_order(&a.toolchain, &b.toolchain)).then_with(|| a.platform.cmp(&b.platform))
+        });
+        Platforms { registry_id: registry_id.to_string(), sequence, catalog_payload_sha256: catalog, files, proofs, previous_payload_sha256: previous }
     }
 
     /// The ledger's record of a toolchain.
@@ -324,6 +367,9 @@ impl Ledger {
     /// naming its rule, caused by the [`Refusal`].
     pub fn apply(&self, c: &Change) -> Result<Ledger> {
         let facts = self.facts()?;
+        if let Some(e) = platform_event_of(c)? {
+            return self.apply_platform(&facts, c, &e);
+        }
         let e = event_of(c)?;
         let after_facts = match step(&facts, &e) {
             Ok(f) => f,
@@ -363,6 +409,7 @@ impl Ledger {
                     o.login = owner.clone();
                 }
             }
+            Change::AddFile(_) | Change::SetFile { .. } | Change::Prove(_) => unreachable!("the platform list's changes have a step of their own"),
         }
         if !facts_equal(&n.facts()?, &after_facts) {
             return Err(Error::new(Code::Internal, format!("the ledger after {} does not have the facts the model gives", describe(c))));
@@ -439,7 +486,7 @@ fn check_release_change(kind: &str, r: &CanRecord, v: &rack_schema::Review) -> R
     Ok(())
 }
 
-/// The model's event for a change.
+/// The model's event for a change of the catalog.
 pub fn event_of(c: &Change) -> Result<Event> {
     Ok(match c {
         Change::AddToolchain(r) => Event::AddToolchain(toolchain_fact_of(r).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot compute toolchain {}'s facts", r.id)))?),
@@ -458,6 +505,7 @@ pub fn event_of(c: &Change) -> Result<Event> {
         }
         Change::SetRelease { name, version, status, .. } => Event::SetRelease { name: name.clone(), version: version.clone(), status: locked_state(*status) },
         Change::SetOwner { name, owner, .. } => Event::SetOwner { name: name.clone(), owner: owner.clone() },
+        Change::AddFile(_) | Change::SetFile { .. } | Change::Prove(_) => return Err(Error::new(Code::Internal, format!("{} is no change of the catalog", describe(c)))),
     })
 }
 
@@ -470,5 +518,8 @@ pub fn describe(c: &Change) -> String {
         Change::Attest { release, .. } => format!("adding toolchain {} to {}@{}", release.supported_toolchains[0], release.name, release.version),
         Change::SetRelease { name, version, status, .. } => format!("making {name}@{version} {status}"),
         Change::SetOwner { name, owner, .. } => format!("giving {name} to {owner}"),
+        Change::AddFile(f) => format!("adding toolchain {} for {}", f.toolchain, f.platform),
+        Change::SetFile { toolchain, platform, status, .. } => format!("making toolchain {toolchain} for {platform} {status}"),
+        Change::Prove(p) => format!("saying that {}@{} is proved with toolchain {} on {}", p.name, p.version, p.toolchain, p.platform),
     }
 }

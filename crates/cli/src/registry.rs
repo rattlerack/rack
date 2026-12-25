@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use rack_failure::{Code, Error, Result};
 use rack_publish::{Index, Listed, State, Step};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{LedgerEvent, Review, ReviewPolicy, ToolchainManifest, ToolchainRecord, Status, Time};
+use rack_schema::{LedgerEvent, PlatformFile, Review, ReviewPolicy, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_toolchain::{Installed, Manager};
 
 use crate::json::J;
@@ -166,6 +166,9 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
     rack_publish::check_review_policy(&s.config, || Ok(session.manager()?.root.clone()))?;
     let reason = opt("reason");
     let event = match sub {
+        "yank-toolchain" | "unyank-toolchain" | "revoke-toolchain" if !opt("platform").is_empty() => {
+            rack_publish::set_platform_file(&mut s, &opt("id"), &opt("platform"), status_for(sub), &reason, now)?
+        }
         "yank-toolchain" | "unyank-toolchain" | "revoke-toolchain" => rack_publish::set_toolchain(&mut s, &opt("id"), status_for(sub), &reason, now)?,
         "plan" => return plan(&s, &Index::read(opts.path("index"))?),
         "update" => {
@@ -183,15 +186,18 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
                 Error::new(Code::InvalidArgument, format!("--sequence must be a positive integer, not {}", rack_publish::go_quote(&opt("sequence"))))
             })?;
             let out = opts.path("out");
-            let payload = rack_publish::make_snapshot(&s, seq, now, out)?;
-            let sha = rack_project::sha256(&payload);
+            let (payload, list) = rack_publish::make_snapshot(&s, seq, now, out)?;
+            let (sha, list_sha) = (rack_project::sha256(&payload), rack_project::sha256(&list));
+            let paths = [rack_publish::PAYLOAD_FILE, rack_publish::PLATFORMS_FILE].map(|file| shown(&out.join(file)));
             let res = J::sorted(vec![
                 ("sequence".into(), J::Int(seq)),
-                ("payloadPath".into(), J::str(shown(&out.join(rack_publish::PAYLOAD_FILE)))),
+                ("payloadPath".into(), J::str(&paths[0])),
                 ("sha256".into(), J::str(&sha)),
+                ("platformsPath".into(), J::str(&paths[1])),
+                ("platformsSha256".into(), J::str(&list_sha)),
             ]);
-            let a = Answer::did(res, format!("wrote snapshot {seq}'s payload")).made(vec![shown(&out.join(rack_publish::PAYLOAD_FILE))]);
-            return Ok(a.more(format!("payload sha256 {sha}")).more("sign the payload offline"));
+            let a = Answer::did(res, format!("wrote snapshot {seq}'s payload and its platform list")).made(paths.to_vec());
+            return Ok(a.more(format!("payload sha256 {sha}")).more(format!("platform list sha256 {list_sha}")).more("sign both offline"));
         }
         _ => {
             let m = session.manager()?;
@@ -265,6 +271,12 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let index = Index::read(opts.path("index"))?;
             Ok(Done::Event(Box::new(rack_publish::publish(s, &index, opts.path("source"), opts.path("build"), &reviewed, &get, &uploads(&m.archive_policy), now)?)))
         }
+        "add-platform" => {
+            let data = opts.read("record")?;
+            let record = PlatformFile::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid record of a toolchain's file", opts.shown("record"))))?;
+            let policy = rack_transport::Policy { hosts: rack_schema::DOWNLOAD_HOSTS.iter().map(|h| h.to_string()).collect(), ..m.toolchain_policy.clone() };
+            Ok(Done::Event(Box::new(rack_publish::add_platform_file(s, record, &uploads(&policy), now)?)))
+        }
         _ => {
             let data = opts.read("record")?;
             let record = ToolchainRecord::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid toolchain record", opts.shown("record"))))?;
@@ -288,8 +300,12 @@ fn sign(session: &Session, opts: &Opts, now: Time) -> Result<Answer> {
     let payload = opts.read("payload")?;
     let key = rack_publish::read_signing_key(opts.path("key"))?;
     let previous = opts.paths.contains_key("previous").then(|| opts.read("previous")).transpose()?;
-    let review = signing_policy(session, &payload, &key.verifying_key().to_bytes())?;
-    let envelope = rack_publish::sign(&payload, &key, previous.as_deref(), review, now)?;
+    let envelope = if opts.paths.contains_key("catalog") {
+        rack_publish::sign_platforms(&payload, &key, &opts.read("catalog")?, previous.as_deref())?
+    } else {
+        let review = signing_policy(session, &payload, &key.verifying_key().to_bytes())?;
+        rack_publish::sign(&payload, &key, previous.as_deref(), review, now)?
+    };
     let out = opts.path("out");
     rack_publish::write_new(out, &envelope).map_err(rack_publish::unwritable(out))?;
     let res = J::sorted(vec![("path".into(), J::str(shown(out))), ("sha256".into(), J::str(rack_project::sha256(&envelope)))]);

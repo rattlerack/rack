@@ -630,18 +630,10 @@ impl Manager {
 /// its archive folder, in byte order.
 pub fn upstream_inputs_sha256(dir: &Path, manifest: &ToolchainManifest) -> Result<String> {
     let data = fs::read(dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain has no readable files.sha256"))?;
-    let inv = parse_inventory(&data)?;
-    let mut lines: Vec<String> = Vec::new();
-    for (path, digest) in &inv {
-        for folder in [&manifest.bazel.registry, &manifest.bazel.distdir] {
-            if path.starts_with(&format!("{folder}/")) {
-                lines.push(format!("{digest}  {path}\n"));
-            }
-        }
-    }
+    parse_inventory(&data)?;
+    let lines = rack_schema::upstream_input_lines(std::str::from_utf8(&data).expect("a parsed files.sha256 is UTF-8"), &manifest.bazel);
     if lines.is_empty() {
         return Err(integrity("the toolchain's files.sha256 lists no upstream input"));
     }
-    lines.sort();
-    Ok(rack_project::sha256(lines.concat().as_bytes()))
+    Ok(rack_project::sha256(lines.as_bytes()))
 }

@@ -9,6 +9,7 @@ mod build;
 mod flate;
 mod index;
 mod ledger;
+mod platforms;
 mod policy;
 mod prepare;
 mod publication;
@@ -22,12 +23,13 @@ pub use build::{CheckRequest, CheckResult, Checker, build};
 pub use flate::Deflater;
 pub use index::{CANS_DIR, Index, Indexed, Listing, Refusal as IndexRefusal, Release as IndexRelease, Step, follow, plan};
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};
+pub use platforms::{PlatformEvent, PlatformFacts, PlatformRefusal, platform_event_of, step_platforms};
 pub use policy::*;
 pub use prepare::{Prepared, Source, VERSION_FILE, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, require_committed, source_of};
-pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_toolchain, publish, read_built, set_owner, set_release, set_toolchain, write_built};
+pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_platform_file, add_toolchain, publish, read_built, set_owner, set_platform_file, set_release, set_toolchain, write_built};
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, report_name, results_name, review};
-pub use snapshot::{PAYLOAD_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, snapshot_file, unwritable, write_new};
-pub use state::{CONFIG_FILE, LEDGER_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
+pub use snapshot::{PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_platforms, snapshot_file, unwritable, write_new};
+pub use state::{CONFIG_FILE, LEDGER_DIR, PLATFORMS_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
 pub use tree::{Compared, Difference, File, FileState, Git, Tree, clean_path, github_repository, read_dir, read_regular};
 
 #[cfg(test)]

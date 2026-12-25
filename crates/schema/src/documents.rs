@@ -90,8 +90,13 @@ pub struct Archive {
 
 impl Archive {
     pub(crate) fn read(v: &Value, path: &str, max_size: i64) -> Result<Archive, Error> {
+        Archive::read_at(v, path, max_size, &check_release_url)
+    }
+
+    /// Reads an archive whose URL `check_url` takes.
+    pub(crate) fn read_at(v: &Value, path: &str, max_size: i64, check_url: Check) -> Result<Archive, Error> {
         let mut o = as_object(v, path)?;
-        let url = o.string("url", &check_release_url)?;
+        let url = o.string("url", check_url)?;
         let sha256 = o.string("sha256", &check_digest)?;
         let size_bytes = o.integer("sizeBytes", 1, max_size)?;
         o.done()?;

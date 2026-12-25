@@ -1,5 +1,5 @@
 //! Catalog snapshots (sections 7.4 and 8.5): the payload generated from the ledger, and its
-//! offline signature.
+//! offline signature; and those of the platform list that stands beside each.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -7,8 +7,8 @@ use std::path::Path;
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Envelope, Payload, ReviewPolicy, Time, format_time};
-use rack_trust::{Candidate, FUTURE_SKEW, Root, Snapshot as Facts, Verdict, decide, payload_hash, snapshot_of, verify_signature};
+use rack_schema::{Envelope, Payload, Platforms, ReviewPolicy, Time, format_time};
+use rack_trust::{Candidate, FUTURE_SKEW, PlatformCandidate, PlatformListing, Root, decide_platforms, listing_of, Snapshot as Facts, Verdict, decide, payload_hash, snapshot_of, verify_signature};
 
 use crate::ledger::MAX_RELEASES;
 use crate::policy::{policy_error, RULE_CAPACITY};
@@ -17,6 +17,8 @@ use crate::tree::read_regular;
 
 /// The file a snapshot writes in its output folder: the canonical payload to sign.
 pub const PAYLOAD_FILE: &str = "payload.json";
+/// And the platform list that stands beside it, to sign with it.
+pub const PLATFORMS_FILE: &str = "platforms.json";
 
 /// The file name of a signed snapshot.
 pub fn snapshot_file(sequence: i64) -> String {
@@ -54,8 +56,9 @@ fn candidate(s: &State, p: &Payload, payload: &[u8]) -> Result<Candidate> {
 /// last signed snapshot, the payload must chain to that snapshot's payload, and a client that
 /// trusts that snapshot must accept it: nothing is dropped or changed and no revoked record
 /// returns. A payload over 8 MiB or a catalog over 500 releases is refused:
-/// no history is ever dropped to fit. It returns the payload.
-pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<Vec<u8>> {
+/// no history is ever dropped to fit. The platform list of the same number goes with it, made and checked the
+/// same way. It returns the payload and the list.
+pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     let want = s.snapshots.len() as i64 + 1;
     if sequence != want {
         return Err(Error::new(
@@ -90,9 +93,66 @@ pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<
     if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, c.issued_at) {
         return Err(Error::new(Code::Integrity, format!("a client that trusts snapshot {} would refuse this one: {reason}", sequence - 1)));
     }
+    let list = make_platforms(s, sequence, &c.snapshot)?;
     prepare_out(out)?;
-    create_file(&out.join(PAYLOAD_FILE), &payload, 0o644).map_err(unwritable(out))?;
-    Ok(payload)
+    for (file, data) in [(PAYLOAD_FILE, &payload), (PLATFORMS_FILE, &list)] {
+        create_file(&out.join(file), data, 0o644).map_err(unwritable(out))?;
+    }
+    Ok((payload, list))
+}
+
+/// The platform list beside the catalog whose facts are `catalog`, chained to the list before it, if there is one.
+fn make_platforms(s: &State, sequence: i64, catalog: &Facts) -> Result<Vec<u8>> {
+    let prior = s.latest().and_then(|l| l.platforms.as_ref()).map(|(_, listing)| listing);
+    let p = s.ledger.platforms(&s.config.registry_id, sequence, catalog.payload_hash.clone(), prior.map(|l| l.payload_hash.clone()));
+    let list = rack_schema::canonical(&p.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the platform list"))?;
+    if list.len() > rack_schema::MAX_PAYLOAD_BYTES {
+        return Err(policy_error(RULE_CAPACITY, "", format!("the platform list would have {} bytes, more than {}", list.len(), rack_schema::MAX_PAYLOAD_BYTES)));
+    }
+    check_platforms(&list, true, catalog, prior)?;
+    Ok(list)
+}
+
+/// Checks a platform list as a client would that trusts `prior` and has just taken the catalog, but for its signature.
+fn check_platforms(list: &[u8], registry_matches: bool, catalog: &Facts, prior: Option<&PlatformListing>) -> Result<()> {
+    let p = Platforms::parse(list).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the platform list is invalid"))?;
+    let listing = listing_of(&p, list).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the platform list's facts"))?;
+    match decide_platforms(prior, catalog, &PlatformCandidate { key_matches: true, signature_valid: true, registry_matches, listing }) {
+        Some(reason) => Err(Error::new(Code::Integrity, format!("a client would refuse this platform list: {reason}"))),
+        None => Ok(()),
+    }
+}
+
+/// Signs a platform list with the registry's key, after checking it beside `catalog`, the signed snapshot of its number, and
+/// after `previous`, the signed list before it, which only the registry's first has none of. It returns the envelope's bytes.
+pub fn sign_platforms(list: &[u8], key: &SigningKey, catalog: &[u8], previous: Option<&[u8]>) -> Result<Vec<u8>> {
+    let public = key.verifying_key().to_bytes();
+    let opened = |what: &'static str, envelope: &[u8]| -> Result<Vec<u8>> {
+        let env = Envelope::parse(envelope).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{what} is invalid")))?;
+        if env.key_id != payload_hash(&public) || !verify_signature(&public, &env.payload, &env.signature) {
+            return Err(Error::new(Code::Signature, format!("{what} is not signed with this key")));
+        }
+        Ok(env.payload)
+    };
+    let invalid = |what: &'static str| move |e: rack_schema::Error| Error::wrap(Code::InvalidArgument, e, what);
+    let payload = opened("the catalog", catalog)?;
+    let beside = Payload::parse(&payload).map_err(invalid("the catalog's payload is invalid"))?;
+    let facts = snapshot_of(&beside, &payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the catalog's facts"))?;
+    let p = Platforms::parse(list).map_err(invalid("the platform list is invalid"))?;
+    let prior = previous
+        .map(|envelope| {
+            let before = opened("the previous platform list", envelope)?;
+            let parsed = Platforms::parse(&before).map_err(invalid("the previous platform list is invalid"))?;
+            listing_of(&parsed, &before).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the previous platform list's facts"))
+        })
+        .transpose()?;
+    if p.previous_payload_sha256.is_some() != prior.is_some() {
+        let why = if prior.is_some() { "the platform list names none before it, and one is given" } else { "the platform list follows another: give the signed one it follows" };
+        return Err(Error::new(Code::InvalidArgument, why));
+    }
+    check_platforms(list, p.registry_id == beside.registry_id, &facts, prior.as_ref())?;
+    let env = Envelope { key_id: payload_hash(&public), payload: list.to_vec(), signature: key.sign(list).to_bytes().to_vec() };
+    rack_schema::canonical(&env.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the envelope"))
 }
 
 /// Makes the output folder `--out` names, which must not exist or be empty.

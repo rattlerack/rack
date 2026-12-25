@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{CanRecord, Change, LedgerEvent, ProofReport, Review, ToolchainManifest, ToolchainRecord, Status, Time};
+use rack_schema::{CanRecord, Change, LedgerEvent, PlatformFile, ProofReport, Review, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_transport::{Cancel, Cas, Policy};
 
 use crate::archive::archive_name;
@@ -216,7 +216,7 @@ pub fn add_toolchain(s: &mut State, record: ToolchainRecord, u: &Uploads, now: T
     let scratch = make_temp_dir(&u.scratch, "toolchain-upload-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", u.scratch.display())))?;
     let cas = Cas::new(&scratch);
     let fetched = cas.fetch(u.cancel, &u.policy, &record.archive.url, &record.archive.sha256, record.archive.size_bytes as u64);
-    let names = if fetched.is_ok() { toolchain_names(&cas, &record) } else { Ok(ToolchainNames::default()) };
+    let names = if fetched.is_ok() { toolchain_members(&cas, &record.id, &record.archive).map(|(manifest, inventory)| ToolchainNames::read(&inventory, &manifest.bazel)) } else { Ok(ToolchainNames::default()) };
     let _ = rack_project::remove_tree(&scratch);
     fetched.map_err(|e| {
         Error::wrap(Code::Policy, e, format!("the toolchain archive uploaded at {} is not the one its record describes", record.archive.url))
@@ -229,16 +229,53 @@ pub fn add_toolchain(s: &mut State, record: ToolchainRecord, u: &Uploads, now: T
     s.append(change, now)
 }
 
-/// The names a fetched toolchain archive takes, from its files.sha256.
-fn toolchain_names(cas: &Cas, record: &ToolchainRecord) -> Result<ToolchainNames> {
-    let archive = || cas.open(&record.archive.sha256, record.archive.size_bytes as u64);
-    let top = format!("{}{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, record.id);
+/// Adds a toolchain's file for a platform to the ledger (section 7.4): its record, which must be active, whose archive is
+/// fetched from its public address and is the one the record describes, with the compiler, the proof report and the bundled inputs
+/// that it names. The file for the platform of the catalog's own toolchains is the catalog's, at another address.
+pub fn add_platform_file(s: &mut State, record: PlatformFile, u: &Uploads, now: Time) -> Result<LedgerEvent> {
+    let change = Change::AddFile(record.clone());
+    s.ledger.apply(&change)?;
+    let of = format!("toolchain {} for {}", record.toolchain, record.platform);
+    let differs = |what: &str, is: &str, says: &str| if is == says { Ok(()) } else { Err(policy_error(RULE_UPLOAD, "", format!("the {what} of {of} is {is}, and its record says {says}"))) };
+    let listed = s.ledger.toolchain(&record.toolchain).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", record.toolchain)))?;
+    if record.platform == rack_schema::LINUX_X86_64 {
+        differs("archive that the catalog lists", &listed.archive.sha256, &record.archive.sha256)?;
+    }
+    let scratch = make_temp_dir(&u.scratch, "toolchain-upload-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a scratch folder in {}", u.scratch.display())))?;
+    let checked = (|| {
+        let cas = Cas::new(&scratch);
+        cas.fetch(u.cancel, &u.policy, &record.archive.url, &record.archive.sha256, record.archive.size_bytes as u64).map_err(|e| {
+            Error::wrap(Code::Policy, e, format!("the archive at {} is not the one its record describes", record.archive.url)).with("rule", RULE_UPLOAD).with("url", record.archive.url.clone())
+        })?;
+        let (manifest, inventory) = toolchain_members(&cas, &record.toolchain, &record.archive)?;
+        differs("version", &manifest.id, &record.toolchain)?;
+        differs("source commit", &manifest.source_commit, &listed.source_commit)?;
+        differs("compiler", &manifest.compiler_sha256, &record.compiler_sha256)?;
+        differs("proof report", &manifest.proof_report_sha256, &record.proof_report_sha256)?;
+        let inputs = rack_schema::upstream_input_lines(&String::from_utf8_lossy(&inventory), &manifest.bazel);
+        differs("set of bundled inputs", &rack_project::sha256(inputs.as_bytes()), &record.upstream_inputs_sha256)
+    })();
+    let _ = rack_project::remove_tree(&scratch);
+    checked?;
+    s.append(change, now)
+}
+
+/// Yanks, restores or revokes one platform's file of a toolchain, and leaves the others as they are.
+pub fn set_platform_file(s: &mut State, toolchain: &str, platform: &str, status: Status, reason: &str, now: Time) -> Result<LedgerEvent> {
+    check_reason(reason)?;
+    s.append(Change::SetFile { toolchain: toolchain.into(), platform: platform.into(), status, reason: reason.into() }, now)
+}
+
+/// The toolchain.json and the files.sha256 of a fetched archive of toolchain `id`.
+fn toolchain_members(cas: &Cas, id: &str, archive: &rack_schema::Archive) -> Result<(ToolchainManifest, Vec<u8>)> {
+    let opened = || cas.open(&archive.sha256, archive.size_bytes as u64);
+    let top = format!("{}{id}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX);
     let member = |name: &str| {
-        rack_transport::read_member(archive()?, &format!("{top}/{name}"), MAX_TOOLCHAIN_MEMBER)?
-            .ok_or_else(|| policy_error(RULE_UPLOAD, "", format!("the toolchain archive at {} has no {top}/{name}", record.archive.url)))
+        rack_transport::read_member(opened()?, &format!("{top}/{name}"), MAX_TOOLCHAIN_MEMBER)?
+            .ok_or_else(|| policy_error(RULE_UPLOAD, "", format!("the toolchain archive at {} has no {top}/{name}", archive.url)))
     };
     let manifest = ToolchainManifest::parse(&member(rack_schema::TOOLCHAIN_MANIFEST_NAME)?).map_err(|e| Error::wrap(Code::Policy, e, "the toolchain's toolchain.json is invalid").with("rule", RULE_UPLOAD))?;
-    Ok(ToolchainNames::read(&member(rack_schema::TOOLCHAIN_INVENTORY_NAME)?, &manifest.bazel))
+    Ok((manifest, member(rack_schema::TOOLCHAIN_INVENTORY_NAME)?))
 }
 
 /// A new folder in `parent`, private to this user whatever the umask, named with rack's temporary

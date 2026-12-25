@@ -1,6 +1,6 @@
 //! The registry's catalog state, under the registry repository (section 6):
 //! release/catalog-state/registry.json, the ledger of events in ledger/, one file each, and every
-//! signed snapshot ever issued in snapshots/.
+//! signed snapshot ever issued in snapshots/, and the signed platform list of each in platforms/.
 
 use std::fs;
 use std::io::Write;
@@ -8,8 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Change, Envelope, LedgerEvent, Payload, RegistryConfig, ReviewPolicy, Time, Value, format_time};
-use rack_trust::{Candidate, Root, Snapshot as Facts, Verdict, decide, snapshot_of, verify_signature};
+use rack_schema::{Change, Envelope, LedgerEvent, Payload, Platforms, RegistryConfig, ReviewPolicy, Time, Value, format_time};
+use rack_trust::{Candidate, PlatformListing, Root, accept_platforms, Snapshot as Facts, Verdict, decide, snapshot_of, verify_signature};
 
 use crate::ledger::Ledger;
 use crate::policy::{RULE_REVIEW, policy_error};
@@ -18,6 +18,9 @@ pub const STATE_DIR: &str = "release/catalog-state";
 pub const CONFIG_FILE: &str = "registry.json";
 pub const LEDGER_DIR: &str = "ledger";
 pub const SNAPSHOTS_DIR: &str = "snapshots";
+/// The signed platform lists, each under the number of the snapshot it stands beside. The snapshots before
+/// the first list have none; every one after it has.
+pub const PLATFORMS_DIR: &str = "platforms";
 
 /// A signed snapshot of the catalog state: its envelope's bytes, its payload's bytes, and the
 /// parsed payload.
@@ -26,6 +29,8 @@ pub struct Snapshot {
     pub envelope: Vec<u8>,
     pub payload: Vec<u8>,
     pub parsed: Payload,
+    /// The platform list that stands beside it, and its facts, from the first that was signed on.
+    pub platforms: Option<(Platforms, PlatformListing)>,
 }
 
 /// A registry repository's catalog state, read and verified: its configuration, its ledger
@@ -39,9 +44,9 @@ pub struct State {
     pub ledger: Ledger,
     pub snapshots: Vec<Snapshot>,
     last_hash: Option<String>,
-    /// The digests of the ledger's records after each prefix of its events, from none, which
-    /// each signed snapshot must match in turn.
-    prefixes: Vec<String>,
+    /// The digests of the catalog's and the platform list's records after each prefix of the ledger's
+    /// events, from none, which each signed snapshot and its list must match in turn.
+    prefixes: Vec<(String, String)>,
 }
 
 pub(crate) fn integrity(message: impl Into<String>) -> Error {
@@ -60,8 +65,20 @@ fn snapshot_number(name: &str) -> Option<&str> {
     (!n.is_empty() && n.as_bytes()[0] != b'0' && n.bytes().all(|b| b.is_ascii_digit())).then_some(n)
 }
 
-/// The files of a folder whose names carry a number, by that number; any other entry fails.
+/// The files of a folder whose names carry a number, by that number, from 1 without a gap; any other entry fails.
 fn numbered(dir: &Path, number: fn(&str) -> Option<&str>) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for (i, (n, name)) in with_numbers(dir, number)?.into_iter().enumerate() {
+        if n != i as i64 + 1 {
+            return Err(integrity(format!("{} has no file {}: its files must be numbered from 1 without a gap", dir.display(), i + 1)));
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
+/// The files of a folder whose names carry a number, with it and in its order; any other entry fails.
+fn with_numbers(dir: &Path, number: fn(&str) -> Option<&str>) -> Result<Vec<(i64, String)>> {
     let entries = match fs::read_dir(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot list {}", dir.display()))),
@@ -83,21 +100,23 @@ fn numbered(dir: &Path, number: fn(&str) -> Option<&str>) -> Result<Vec<String>>
         items.push((n, name));
     }
     items.sort_by_key(|(n, _)| *n);
-    let mut names = Vec::new();
-    for (i, (n, name)) in items.into_iter().enumerate() {
-        if n != i as i64 + 1 {
-            return Err(integrity(format!("{} has no file {}: its files must be numbered from 1 without a gap", dir.display(), i + 1)));
-        }
-        names.push(name);
-    }
-    Ok(names)
+    Ok(items)
 }
 
-/// The digest of the records a payload lists: its toolchains, releases and owners, without its
+/// The digest of the records a catalog lists: its toolchains, releases and owners, without its
 /// sequence, times or chain.
 fn records_digest(p: &Payload) -> Result<String> {
-    let Value::Object(members) = p.value() else { unreachable!("a payload is an object") };
-    let kept = Value::Object(members.into_iter().filter(|m| matches!(m.name.as_str(), "toolchains" | "cans" | "owners")).collect());
+    digest_of(p.value(), &["toolchains", "cans", "owners"])
+}
+
+/// The same of a platform list: its files and proofs.
+fn platform_records_digest(p: &Platforms) -> Result<String> {
+    digest_of(p.value(), &["files", "proofs"])
+}
+
+fn digest_of(document: Value, records: &[&str]) -> Result<String> {
+    let Value::Object(members) = document else { unreachable!("a signed document is an object") };
+    let kept = Value::Object(members.into_iter().filter(|m| records.contains(&m.name.as_str())).collect());
     let data = rack_schema::canonical(&kept).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the records"))?;
     Ok(rack_project::sha256(&data))
 }
@@ -131,7 +150,7 @@ impl State {
 
     fn note_prefix(&mut self) -> Result<()> {
         let d = records_digest(&self.ledger.payload(&self.config.registry_id, 1, Time::from_unix(0), None))?;
-        self.prefixes.push(d);
+        self.prefixes.push((d, platform_records_digest(&self.ledger.platforms(&self.config.registry_id, 1, String::new(), None))?));
         Ok(())
     }
 
@@ -160,17 +179,32 @@ impl State {
     }
 
     fn read_snapshots(&mut self) -> Result<()> {
-        let dir = self.dir().join(SNAPSHOTS_DIR);
+        let (dir, lists) = (self.dir().join(SNAPSHOTS_DIR), self.dir().join(PLATFORMS_DIR));
+        let mut beside: Vec<String> = with_numbers(&lists, snapshot_number)?.into_iter().map(|(_, name)| name).collect();
         let mut prior: Option<Facts> = None;
+        let mut prior_list: Option<PlatformListing> = None;
         let mut at = 0usize; // the ledger prefix the last snapshot matched
         for name in numbered(&dir, snapshot_number)? {
             let data = fs::read(dir.join(&name)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {SNAPSHOTS_DIR}/{name}")))?;
-            let (snap, facts) = self.verify_snapshot(&data, prior.as_ref()).map_err(|e| Error::wrap(Code::Integrity, e, format!("signed snapshot {name} is not valid")))?;
+            let (mut snap, facts) = self.verify_snapshot(&data, prior.as_ref()).map_err(|e| Error::wrap(Code::Integrity, e, format!("signed snapshot {name} is not valid")))?;
             if snap.parsed.sequence != self.snapshots.len() as i64 + 1 {
                 return Err(integrity(format!("signed snapshot {name} holds sequence {}", snap.parsed.sequence)));
             }
+            if let Some(i) = beside.iter().position(|n| *n == name) {
+                beside.remove(i);
+                let data = fs::read(lists.join(&name)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {PLATFORMS_DIR}/{name}")))?;
+                let (list, listing) = accept_platforms(&self.root(), &data, &facts, prior_list.as_ref()).map_err(|e| Error::wrap(Code::Integrity, e, format!("signed platform list {name} is not valid")))?;
+                if prior_list.is_none() && list.previous_payload_sha256.is_some() {
+                    return Err(integrity(format!("signed platform list {name} follows one that is not here")));
+                }
+                prior_list = Some(listing.clone());
+                snap.platforms = Some((list, listing));
+            } else if prior_list.is_some() {
+                return Err(integrity(format!("signed snapshot {name} has no platform list beside it in {PLATFORMS_DIR}, and the one before it has")));
+            }
             let d = records_digest(&snap.parsed)?;
-            while at < self.prefixes.len() && self.prefixes[at] != d {
+            let listed = snap.platforms.as_ref().map(|(list, _)| platform_records_digest(list)).transpose()?;
+            while at < self.prefixes.len() && (self.prefixes[at].0 != d || listed.as_ref().is_some_and(|l| *l != self.prefixes[at].1)) {
                 at += 1;
             }
             if at == self.prefixes.len() {
@@ -178,6 +212,9 @@ impl State {
             }
             self.snapshots.push(snap);
             prior = Some(facts);
+        }
+        if let Some(name) = beside.first() {
+            return Err(integrity(format!("the signed platform list {name} stands beside no signed snapshot")));
         }
         Ok(())
     }
@@ -208,7 +245,7 @@ impl State {
         if let Verdict::Reject(reason) = decide(prior, &c, c.issued_at) {
             return Err(integrity(format!("a client would refuse it: {reason}")).into());
         }
-        Ok((Snapshot { envelope: envelope.to_vec(), payload: env.payload, parsed: p }, facts))
+        Ok((Snapshot { envelope: envelope.to_vec(), payload: env.payload, parsed: p, platforms: None }, facts))
     }
 
     /// The last signed snapshot, or none before the first.

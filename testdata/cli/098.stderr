@@ -1,2 +1,2 @@
 error: registry sign needs --key
-hint: usage: rack registry sign --payload FILE --key FILE [--previous FILE] --out FILE
+hint: usage: rack registry sign --payload FILE --key FILE [--previous FILE] [--catalog FILE] --out FILE

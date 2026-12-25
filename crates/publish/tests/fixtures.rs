@@ -24,11 +24,12 @@ fn snapshot_as_recorded(dir: &Path, seq: i64) {
     let issued: Time = Payload::parse(&recorded_payload).unwrap().issued_at;
     let s = State::open(&repo).unwrap();
     let out = dir.join(format!("snapshot-{seq}"));
-    let payload = make_snapshot(&s, seq, issued, &out).unwrap();
+    let (payload, list) = make_snapshot(&s, seq, issued, &out).unwrap();
     assert!(payload == recorded_payload, "snapshot {seq}'s payload is not the recorded one");
-    let written: Vec<_> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(written, [PAYLOAD_FILE], "a snapshot writes its payload alone");
-    assert!(std::fs::read(out.join(PAYLOAD_FILE)).unwrap() == payload, "the payload written is not the one made");
+    let mut written: Vec<_> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
+    written.sort();
+    assert_eq!(written, [PAYLOAD_FILE, PLATFORMS_FILE], "a snapshot writes its payload and its platform list alone");
+    assert!(std::fs::read(out.join(PAYLOAD_FILE)).unwrap() == payload && std::fs::read(out.join(PLATFORMS_FILE)).unwrap() == list, "what was written is not what was made");
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
     let previous = s.latest().map(|l| l.envelope.clone());
     let envelope = sign(&payload, &key, previous.as_deref(), rack_schema::ReviewPolicy::Required, issued).unwrap();

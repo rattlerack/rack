@@ -91,7 +91,7 @@ const SOURCE: Flag = flag("source", "CLONE", true, "a clone of the repository th
 const REASON: Flag = flag("reason", "TEXT", true, "why, for the ledger");
 const TOOLCHAIN: Flag = flag("id", "ID", true, "the toolchain");
 
-const STATUS_OF_A_TOOLCHAIN: &[Flag] = &[REPO, TOOLCHAIN, REASON];
+const STATUS_OF_A_TOOLCHAIN: &[Flag] = &[REPO, TOOLCHAIN, flag("platform", "PLATFORM", false, "only its file for this platform, such as macos-arm64"), REASON];
 const AN_EVENT: &str = "{event, change, path}";
 const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever removed or replaced.";
 
@@ -498,10 +498,18 @@ byte for byte. The index's entry must be the one the build was made from.",
         ..PLAIN
     },
     Command {
+        name: "registry add-platform",
+        flags: &[REPO, flag("record", "FILE", true, "the record of the toolchain's file")],
+        what: "add a toolchain's file for a platform",
+        more: "Fetches it from its public address first, and checks it.",
+        result: AN_EVENT,
+        ..PLAIN
+    },
+    Command {
         name: "registry snapshot",
         flags: &[REPO, flag("sequence", "N", true, "one more than the last signed snapshot's"), flag("out", "DIR", true, "where the payload goes")],
-        what: "write the next catalog payload",
-        result: "{sequence, payloadPath, sha256}",
+        what: "write the next catalog payload and its platform list",
+        result: "{sequence, payloadPath, sha256, platformsPath, platformsSha256}",
         ..PLAIN
     },
     Command {
@@ -509,10 +517,11 @@ byte for byte. The index's entry must be the one the build was made from.",
         flags: &[
             flag("payload", "FILE", true, "the payload to sign"),
             flag("key", "FILE", true, "the signing key, which only its owner may read"),
-            flag("previous", "FILE", false, "the signed snapshot it follows; needed after the first"),
+            flag("previous", "FILE", false, "the signed snapshot or platform list it follows; needed after the first"),
+            flag("catalog", "FILE", false, "for a platform list, the signed snapshot it stands beside"),
             flag("out", "FILE", true, "the signed snapshot, a new file"),
         ],
-        what: "sign a payload offline",
+        what: "sign a payload or a platform list offline",
         result: "{path, sha256}",
         ..PLAIN
     },
