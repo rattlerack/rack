@@ -171,7 +171,8 @@ nothing and runs no test, and its pass is not a build's.",
         steps: &["inputs", "proof results", "build and tests"],
         what: "run the tests from the lock",
         more: "Every proof is checked, or its result taken as rack build takes it. In a member's folder
-of a workspace it is for that member, and at the workspace's top for all of them.",
+of a workspace it is for that member, and at the workspace's top for all of them. A
+project without tests is built, and passes.",
         result: "{target, passed, tests}; in a workspace, members: [{name, target, tests}]",
         ..PLAIN
     },
@@ -309,7 +310,7 @@ needs no lock and builds nothing.",
         what: "check, build and test this crate and write its archive and its table for the index",
         more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
 so that each machine packs the same. The can is checked against the publication policy,
-built with every proof checked and tested; then DIR gets:
+built with every proof checked and tested, if it has tests; then DIR gets:
 
   NAME-VERSION-SHA256.tar.gz   the canonical source archive
   version.toml                 the version's table for the index of cans, when the

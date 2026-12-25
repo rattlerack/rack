@@ -1,6 +1,6 @@
 //! The generated Bazel files of a managed project (specification section 8.3, D06):
-//! MODULE.bazel and BUILD.bazel are a pure function of rack.toml and the toolchain's toolchain.json, so the
-//! same manifest and toolchain always give the same bytes.
+//! MODULE.bazel and BUILD.bazel are a pure function of rack.toml, the toolchain's toolchain.json and
+//! whether the crate's sources show a test, so the same project and toolchain always give the same bytes.
 //!
 //! Each generated file ends with a seal: a comment holding the SHA-256 of every byte before it.
 //! A file whose seal holds was written by rack, so when it differs from what the manifest now
@@ -177,14 +177,15 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// The project's BUILD.bazel (section 8.3): the crate, named after the project, depending on
 /// the standard library and on each direct dependency's crate, sorted, its constants computed with
 /// those crates' code and layouts when rack.toml says const-eval, a program built with every pass
-/// (o3); and its tests, NAME_test, run by upstream's harness.
-pub fn generate_build(m: &Manifest) -> Result<Vec<u8>> {
+/// (o3); and, when the crate `has_tests`, its tests, NAME_test, run by upstream's harness, which
+/// refuses a crate without one. [`crate::project_shows_tests`] says whether a project has any.
+pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
     deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
-    b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {}, \"rattle_test\")\n", starlark(rule)));
+    b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {}{})\n", starlark(rule), if has_tests { ", \"rattle_test\"" } else { "" }));
     b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(&m.name)));
     for d in &deps {
         b.push_str(&format!("        {},\n", starlark(d)));
@@ -197,6 +198,8 @@ pub fn generate_build(m: &Manifest) -> Result<Vec<u8>> {
         b.push_str("    o3 = True,\n");
     }
     b.push_str(")\n");
-    b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n)\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
+    if has_tests {
+        b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n)\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
+    }
     Ok(seal(b))
 }

@@ -65,7 +65,7 @@ bazel_dep(name = "can.tincan", version = "1.0.0", repo_name = "tincan")
 "#;
     assert_eq!(without_seal(&module), want_module);
 
-    let build = generate_build(&demo()).unwrap();
+    let build = generate_build(&demo(), true).unwrap();
     let want_build = HEADER.to_string()
         + r#"
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
@@ -88,10 +88,21 @@ rattle_test(
     assert_eq!(without_seal(&build), want_build);
 
     let lib = manifest("example", "lib", "1.0.0", "0.1.0", &[]);
-    let got = without_seal(&generate_build(&lib).unwrap());
+    let got = without_seal(&generate_build(&lib, true).unwrap());
     assert!(got.contains("rattle_library(\n    name = \"example\",\n    deps = [\n        \"@rattle//library/std\",\n    ],\n)\n") && !got.contains("o3"), "library BUILD.bazel:\n{got}");
     let got = without_seal(&generate_module(&lib, &test_toolchain()).unwrap());
     assert_eq!(got.matches("bazel_dep(").count(), 1, "a library with no dependencies depends on rattle only:\n{got}");
+}
+
+// A crate without tests has no test target, which Rattle's rule would refuse, and loads no rule for one.
+#[test]
+fn a_crate_without_tests_has_no_test_target() {
+    for kind in ["lib", "bin"] {
+        let m = manifest("example", kind, "1.0.0", "0.1.0", &[]);
+        let (with, without) = (without_seal(&generate_build(&m, true).unwrap()), without_seal(&generate_build(&m, false).unwrap()));
+        assert_eq!(without, with.replacen(", \"rattle_test\")", ")", 1).replacen("\nrattle_test(\n    name = \"example_test\",\n    crate = \":example\",\n)\n", "", 1));
+        assert!(!without.contains("test"), "{without}");
+    }
 }
 
 // A manifest that declares const-eval gives it to its crate's rule, and nothing else changes.
@@ -99,10 +110,10 @@ rattle_test(
 fn const_eval_is_in_the_crates_rule() {
     for kind in ["lib", "bin"] {
         let mut m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
-        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m).unwrap()));
+        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m, true).unwrap()));
         assert!(!off.contains("const_eval"), "{off}");
         m.const_eval = true;
-        let on = without_seal(&generate_build(&m).unwrap());
+        let on = without_seal(&generate_build(&m, true).unwrap());
         assert_eq!(on, off.replacen("    ],\n", "    ],\n    const_eval = True,\n", 1));
         assert_eq!(generate_module(&m, &test_toolchain()).unwrap(), module);
     }
@@ -127,7 +138,7 @@ fn generation_refuses_what_the_schema_refuses() {
         manifest("rattle", "lib", "0.1.0", "0.1.0", &[]),
         manifest("demo", "bin", "0.1.0", "0.1.0", &[("x", "1.0.0\"\n)")]),
     ] {
-        assert_eq!(generate_build(&m).unwrap_err().code, Code::InvalidManifest, "{m:?}: BUILD");
+        assert_eq!(generate_build(&m, true).unwrap_err().code, Code::InvalidManifest, "{m:?}: BUILD");
         assert_eq!(generate_module(&m, &test_toolchain()).unwrap_err().code, Code::InvalidManifest, "{m:?}: MODULE");
     }
     let mut m = demo();

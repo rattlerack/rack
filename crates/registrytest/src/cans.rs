@@ -86,7 +86,7 @@ impl Library {
         m.dependencies = self.deps.clone();
         m.const_eval = self.const_eval;
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
-        let build = rack_project::generate_build(&m)?;
+        let build = rack_project::generate_build(&m, rack_project::shows_tests(self.source.as_bytes()))?;
         Ok([
             (rack_project::MANIFEST_FILE, Entry::file(m.text())),
             (rack_project::MODULE_FILE, Entry::file(module)),

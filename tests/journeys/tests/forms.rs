@@ -357,6 +357,30 @@ fn a_missing_toolchain_is_fetched_by_the_command_that_needs_it() {
     }
 }
 
+// A project whose last test is taken away is stale until it is locked; rack test then says that it has none, and
+// passes. In a workspace the members with tests are told from those without.
+#[test]
+fn a_project_without_tests_passes_and_says_so() {
+    let w = world("untested");
+    let run = |dir: &str, args: &[&str]| w.rack(dir, args).terminals(false, false, false).run();
+    for (dir, source) in [("app", "app/src/main.rt"), ("site", "site/wire/src/lib.rt")] {
+        let text = std::fs::read_to_string(w.at(source)).unwrap();
+        std::fs::write(w.at(source), text.split("#[test]").next().unwrap()).unwrap();
+        let e = run(dir, &["test"]);
+        assert!(e.code == 5 && e.stderr.contains("run `rack lock`"), "{e:?}");
+        assert_eq!(run(dir, &["lock"]).code, 0);
+    }
+    let e = run("app", &["test"]);
+    assert!(e.code == 0 && e.stderr.contains("✓ app has no tests, every proof checked"), "{e:?}");
+    let e = run("app", &["--json", "test"]);
+    assert!(e.code == 0 && e.stdout.contains(r#""target":null"#) && e.stdout.contains(r#""tests":[]"#), "{e:?}");
+    let e = run("site", &["test"]);
+    assert!(e.code == 0 && e.stderr.contains("; wire has no tests, every proof checked") && e.stderr.contains("policy: "), "{e:?}");
+    assert_eq!(run("app", &["verify"]).code, 0);
+    let report = std::fs::read_to_string(w.at("app/.rack/reports/trust-report.md")).unwrap();
+    assert!(report.contains("`app` has no tests"), "{report}");
+}
+
 // With no toolchain at all, the first project gets the one that rack ships with, and so does the next. A project that
 // cannot be made fetches nothing.
 #[test]

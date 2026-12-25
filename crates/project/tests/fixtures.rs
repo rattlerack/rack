@@ -58,7 +58,7 @@ fn generated_files_are_the_recorded_ones() {
         let build = read(&dir.join(BUILD_FILE));
         assert!(sealed(&module) && sealed(&build), "{rel}: the recorded files carry seals that hold");
         assert_eq!(String::from_utf8(generate_module(&m, &toolchain).unwrap()).unwrap(), String::from_utf8(module).unwrap(), "{rel}: MODULE.bazel");
-        assert_eq!(String::from_utf8(generate_build(&m).unwrap()).unwrap(), String::from_utf8(build).unwrap(), "{rel}: BUILD.bazel");
+        assert_eq!(String::from_utf8(generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap()).unwrap(), String::from_utf8(build).unwrap(), "{rel}: BUILD.bazel");
     }
 }
 

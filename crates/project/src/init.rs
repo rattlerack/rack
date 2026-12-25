@@ -141,15 +141,15 @@ pub fn init(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest
         m.license = Some("Apache-2.0".to_string());
     }
     let module = generate_module(&m, toolchain)?;
-    let build = generate_build(&m)?;
     let (parent, dest) = place(parent, name)?;
     let temp = make_temp_dir(&parent, &format!("{TEMP_PREFIX}{name}-")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
     let made = (|| {
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
         let mut files = template_files(kind, name, &toolchain.id)?;
+        let has_tests = files.iter().any(|(rel, data)| rel.starts_with("src/") && crate::shows_tests(data));
         files.insert(MANIFEST_FILE.to_string(), m.text().into_bytes());
         files.insert(MODULE_FILE.to_string(), module);
-        files.insert(BUILD_FILE.to_string(), build);
+        files.insert(BUILD_FILE.to_string(), generate_build(&m, has_tests)?);
         for (rel, data) in &files {
             write_new(&temp.join(rel), data)?;
         }

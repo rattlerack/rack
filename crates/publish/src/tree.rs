@@ -39,6 +39,12 @@ impl Tree {
         self.files.binary_search_by(|f| f.path.as_str().cmp(p)).ok().map(|i| self.files[i].data.as_slice())
     }
 
+    /// Whether any of the can's sources shows a test, as [`rack_project::project_shows_tests`] says of a
+    /// project's.
+    pub fn shows_tests(&self) -> bool {
+        self.files.iter().any(|f| f.path.starts_with("src/") && rack_project::shows_tests(&f.data))
+    }
+
     /// A copy of the tree with a file replaced or added.
     pub fn set(&self, p: &str, data: &[u8]) -> Tree {
         let mut files: Vec<File> = self.files.iter().filter(|f| f.path != p).cloned().collect();

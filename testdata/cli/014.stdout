@@ -3,7 +3,8 @@ Usage: rack test [--member MEMBER] [--all]
 Run the tests from the lock.
 
 Every proof is checked, or its result taken as rack build takes it. In a member's folder
-of a workspace it is for that member, and at the workspace's top for all of them.
+of a workspace it is for that member, and at the workspace's top for all of them. A
+project without tests is built, and passes.
 
   --member MEMBER  only the workspace's member of this name
   --all            every member of the workspace, each after those it depends on

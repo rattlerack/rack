@@ -119,7 +119,7 @@ fn test_pack_long_paths() {
 fn test_check_can_accepts_a_library() {
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[("buzztail", "1.0.0")])
-        .set("src/lib.rt", b"// extern is a word in a comment, \"extern\" in a string\n/* extern /* nested */ extern */\nlet s = r#\"extern\"#;\nlet c = 'e'; fn f<'a>() {}\n")
+        .set("src/lib.rt", b"// extern is a word in a comment, \"extern\" in a string\n/* extern /* nested */ extern */\nlet s = r#\"extern\"#;\nlet c = 'e'; fn f<'a>() {}\n#[test]\nfn t() {}\n")
         .set(NOTICE_FILE, b"Notice\n")
         .set("lemmas/More.antt", b"-- lemmas\n");
     // The author's own layout and comments are theirs to keep.
@@ -175,7 +175,7 @@ fn test_check_can_refuses() {
         ("a BUILD file below the root", good.set("src/BUILD.bazel", b"genrule()\n"), RULE_FILES),
         ("a build script", good.set("build.sh", b"#!/bin/sh\n"), RULE_FILES),
         ("an extern block", good.set("src/ffi.rt", b"extern \"C\" {\n    fn abort();\n}\n"), RULE_FOREIGN),
-        ("an extern function", good.set("src/lib.rt", b"pub extern \"C\" fn call() {}\n"), RULE_FOREIGN),
+        ("an extern function", good.set("src/lib.rt", b"pub extern \"C\" fn call() {}\n#[test]\nfn t() {}\n"), RULE_FOREIGN),
         ("a hidden file", good.set("src/.hidden.rt", b"x\n"), RULE_FILES),
         ("a traversal path", good.set("src/../../x.rt", b"x\n"), RULE_FILES),
         ("a binary object", good.set("src/blob.rt", &[0x7f, b'E', b'L', b'F', 0, 0]), RULE_FILES),

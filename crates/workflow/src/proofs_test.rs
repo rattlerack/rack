@@ -553,7 +553,7 @@ impl Published {
             toolchain: rack_schema::ProofReportToolchain { id: "0.1.0".into(), archive_sha256: toolchain(), compiler_sha256: sha256_hex(b"compiler"), proof_report_sha256: sha256_hex(b"report") },
             graph: vec![],
             build: step("//:wire"),
-            test: step("//:wire_test"),
+            test: Some(step("//:wire_test")),
             tests: [("//:wire_test".to_string(), "PASSED".to_string())].into(),
             assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
             checked_at: rack_schema::Time::now(),

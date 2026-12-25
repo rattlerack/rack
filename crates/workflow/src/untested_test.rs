@@ -1,0 +1,148 @@
+//! Crates without tests: each command that gives a verdict builds one, says that it has no tests, and
+//! refuses it when the compiler finds code of its tests that its sources do not show. Bazel is played
+//! here, with the theorem file that Rattle's compiler leaves; tests/staged.rs has the real one.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use rack_bazel::{Confine, RunResult, Spec};
+use rack_failure::{Code, Result};
+use rack_transport::Cancel;
+
+use crate::workflow_test::{Fixture, lock_by_hand, want_code};
+use crate::*;
+
+const PLAIN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n";
+const TESTED: &str = "\n#[test]\nfn is_seven() {\n    assert!(seven() == 7);\n}\n";
+
+/// Bazel as it answers for a project with no dependency: every target builds and every test passes.
+#[derive(Clone)]
+struct Played {
+    /// What the compiler writes as the theorem of the crate with its tests: nothing, when it has none.
+    theorem: &'static str,
+    /// The command and targets of each run.
+    ran: Arc<Mutex<Vec<String>>>,
+}
+
+impl Confine for Played {
+    fn run(&self, _: &Cancel, spec: &Spec) -> Result<RunResult> {
+        let has = |word: &str| spec.command.iter().any(|w| w == word);
+        if has("mod") {
+            let graph = r#"{"key":"<root>","name":"","dependencies":[{"key":"rattle@_","name":"rattle","dependencies":[]}]}"#;
+            spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
+            return Ok(RunResult::default());
+        }
+        let targets: Vec<&str> = spec.command.iter().skip_while(|w| *w != "--").skip(1).map(String::as_str).collect();
+        self.ran.lock().unwrap().push(format!("{} {}", if has("test") { "test" } else { "build" }, targets.join(" ")));
+        let build = std::fs::read_to_string(spec.input.as_ref().unwrap().join("BUILD.bazel")).unwrap();
+        for t in &targets {
+            assert!(build.contains(&format!("name = \"{}\"", t.trim_start_matches("//:"))), "{t} is no target of\n{build}");
+        }
+        let write = |rel: String, body: &str| {
+            let path = spec.export_dir.as_ref().unwrap().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        };
+        let mut events = String::new();
+        for t in targets.iter().filter(|_| has("test")).filter(|t| t.ends_with("_test")) {
+            events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n"));
+        }
+        events.push_str("{\"id\":{},\"finished\":{}}\n");
+        for log in &spec.logs {
+            write(format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { &events } else { "ok      wire::is_seven\n1 passed, 0 failed\n" });
+        }
+        for r in &spec.results {
+            write(format!("results/{r}"), if r.ends_with(".tests.theorem") { self.theorem } else { "built" });
+        }
+        Ok(RunResult::default())
+    }
+}
+
+/// A library of this source, locked.
+fn library(f: &Fixture, source: &str) -> PathBuf {
+    let dir = f.project("wire", "lib");
+    std::fs::write(dir.join("src/lib.rt"), source).unwrap();
+    write_generated(&dir);
+    lock_by_hand(f, &dir);
+    dir
+}
+
+/// What rack lock writes in BUILD.bazel for the sources as they are.
+fn write_generated(dir: &Path) {
+    let p = rack_project::Project::open(dir, std::time::Duration::from_secs(1)).unwrap();
+    let w = rack_project::Workspace::alone(rack_project::read_manifest(dir).unwrap(), vec![]).unwrap();
+    let g = p.read_generated(&w, &generation_toolchain("0.1.0")).unwrap().remove(0);
+    p.close().unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), g.want_build).unwrap();
+}
+
+fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> T) -> (T, Vec<String>) {
+    let played = Played { theorem, ran: Default::default() };
+    let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
+    let result = run(&Env { sandbox: &sandbox, ..f.env() });
+    let ran = played.ran.lock().unwrap().clone();
+    (result, ran)
+}
+
+/// The registry's check of the library in `dir`.
+fn registry(e: &Env, dir: &Path, cas: &Path) -> Result<rack_publish::CheckResult> {
+    std::fs::create_dir_all(cas).unwrap();
+    let inst = e.manager.use_toolchain("0.1.0").unwrap();
+    let result = registry_check(e, &inst, &rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.into() });
+    inst.release().unwrap();
+    result
+}
+
+#[test]
+fn a_library_without_tests_is_tested_verified_prepared_and_checked() {
+    let f = Fixture::new();
+    let dir = library(&f, PLAIN);
+    let build = std::fs::read_to_string(dir.join("BUILD.bazel")).unwrap();
+    assert!(!build.contains("_test"), "{build}");
+
+    let (r, ran) = with(&f, "", |e| test(e, &dir, &Pick::Here, false).unwrap());
+    assert!(r.passed && r.tested == [Tested { name: "wire".into(), target: None, tests: vec![] }], "{r:?}");
+    assert_eq!(ran, ["build //:wire"]);
+
+    let (r, ran) = with(&f, "", |e| verify(e, &dir, &Pick::Here, false).unwrap());
+    let report = std::fs::read_to_string(r.trust_report_path).unwrap();
+    assert!(report.contains("`wire` has no tests") && report.contains("built `//:wire` in") && !report.contains("wire_test"), "{report}");
+    assert_eq!(ran, ["build //:wire"]);
+
+    let out = f.temp("prepared");
+    let (_, ran) = with(&f, "", |e| can_prepare(e, &dir, &out).unwrap());
+    assert!(out.exists());
+    assert_eq!(ran, ["build //:wire"], "a library without tests is built once");
+
+    let (r, _) = with(&f, "", |e| registry(e, &dir, &f.temp("cas")).unwrap());
+    assert!(r.test.is_none() && r.tests.is_empty() && r.evidence.keys().eq(["build/events.json"]), "{r:?}");
+}
+
+// A macro of another crate can write a test that the project's sources do not show. Its tests would not
+// run, so nothing may pass.
+#[test]
+fn tests_that_only_the_compiler_finds_are_refused() {
+    let f = Fixture::new();
+    let dir = library(&f, PLAIN);
+    let (theorem, says) = ("the theorem of a test", "wire has code for its tests, and its sources show no #[test]");
+    want_code("rack test", with(&f, theorem, |e| test(e, &dir, &Pick::Here, false)).0, Code::TestFailed, says);
+    want_code("rack verify", with(&f, theorem, |e| verify(e, &dir, &Pick::Here, false).map(|r| r.verified)).0, Code::TestFailed, says);
+    let out = f.temp("prepared");
+    want_code("rack can prepare", with(&f, theorem, |e| can_prepare(e, &dir, &out).map(|_| ())).0, Code::TestFailed, says);
+    assert!(!out.exists());
+    want_code("the registry's check", with(&f, theorem, |e| registry(e, &dir, &f.temp("cas")).map(|_| ())).0, Code::TestFailed, says);
+}
+
+// A first test makes the generated files stale; locked again, the project has its test target.
+#[test]
+fn a_first_test_brings_the_test_target() {
+    let f = Fixture::new();
+    let dir = library(&f, PLAIN);
+    std::fs::write(dir.join("src/lib.rt"), format!("{PLAIN}{TESTED}")).unwrap();
+    want_code("a test since the lock", with(&f, "", |e| test(e, &dir, &Pick::Here, false)).0, Code::StaleLock, "BUILD.bazel are not what rack.toml and src/ generate: run `rack lock`");
+    write_generated(&dir);
+    lock_by_hand(&f, &dir);
+    let (r, ran) = with(&f, "a theorem", |e| test(e, &dir, &Pick::Here, false).unwrap());
+    assert_eq!(r.tested, [Tested { name: "wire".into(), target: Some("//:wire_test".into()), tests: vec!["wire::is_seven".into()] }]);
+    assert_eq!(ran, ["test //:wire //:wire_test"]);
+}

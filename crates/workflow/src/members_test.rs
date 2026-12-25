@@ -39,7 +39,7 @@ fn workspace(parent: &Path) -> PathBuf {
 fn write(dir: &Path, m: &Manifest) {
     std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
-    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m, rack_project::project_shows_tests(dir).unwrap()).unwrap()).unwrap();
 }
 
 /// Writes the lock that rack lock would for a workspace that uses no can.
@@ -245,7 +245,7 @@ fn each_member_has_its_own_test_log() {
             o.tests.insert(target.clone(), status.to_string());
             o.test_logs.insert(target, log);
         }
-        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![] }
+        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![], untested: vec![] }
     };
     let keep = |r: &StagedRun, result| crate::frozen::TEST_REPORTS.keep(&p, Some(r), result);
     let read = |name: &str| std::fs::read_to_string(home.path().join(".rack/reports").join(name)).ok();

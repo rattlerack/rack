@@ -96,7 +96,7 @@ impl Registry {
         assert!(built["archiveSha256"] == archive_sha256 && built["change"] == "publish", "registry build: {built}, want the prepared archive {archive_sha256}");
         let b = read_built(out).unwrap();
         let r = &b.parsed;
-        assert!(r.build.exit_code == 0 && r.test.exit_code == 0 && !r.tests.is_empty() && r.toolchain.id == toolchain, "the proof report: {r:?}");
+        assert!(r.build.exit_code == 0 && r.test.as_ref().is_some_and(|t| t.exit_code == 0) && !r.tests.is_empty() && r.toolchain.id == toolchain, "the proof report: {r:?}");
         assert!(r.tests.values().all(|status| status == "PASSED"), "the report's tests: {:?}", r.tests);
         b
     }
@@ -191,13 +191,14 @@ pub fn t07_publication() -> Outcome {
     let out = site.path().join("build");
     let b = registry.build(&a, &listed, &manifest.id, &out, prepared);
     let r = &b.parsed;
-    assert!(r.graph.is_empty() && r.build.targets[0] == "//:demo_can" && r.test.targets[0] == "//:demo_can_test", "the proof report: {r:?}");
+    let test = r.test.as_ref().expect("a run of the tests");
+    assert!(r.graph.is_empty() && r.build.targets[0] == "//:demo_can" && test.targets[0] == "//:demo_can_test", "the proof report: {r:?}");
     let evidence = |name: &str, step: &ProofReportStep| {
         let events = out.join(EVIDENCE_DIR).join(name).join("events.json");
         assert_eq!(file_sha256(events), step.events_sha256, "the {name} evidence is not the report's");
     };
     evidence("build", &r.build);
-    evidence("test", &r.test);
+    evidence("test", test);
 
     // Uploaded and catalogued; the next snapshot lists it as active.
     registry.publish(&a, &origin, &listed, &manifest.id, &out, &b);

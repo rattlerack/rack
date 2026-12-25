@@ -326,10 +326,10 @@ pub fn build_tree(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[St
 
 /// Runs test targets with proofs checked: rattle_test's harness on the crate's tests, which rests on
 /// the proofs of the crate with its tests alone. `beside` are built too, with every proof checked: the
-/// crates as they ship. It fails with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
+/// crates as they ship, and the results given are exported as [`build`] does. It fails with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
 /// tests did not all run and pass, and BUILD_FAILED for any other failure.
-pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, beside: &[String], tests: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
-    w.invoke(cancel, s, Wanted { command: "test", targets: [beside, tests].concat(), tests: tests.to_vec() }, &[], vec![], export_dir)
+pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, beside: &[String], tests: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
+    w.invoke(cancel, s, Wanted { command: "test", targets: [beside, tests].concat(), tests: tests.to_vec() }, results, vec![], export_dir)
 }
 
 impl Outcome {

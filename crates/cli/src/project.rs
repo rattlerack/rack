@@ -282,10 +282,13 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         }),
         "check" => check(s, &e, &dir, &pick),
         "test" => rack_workflow::test(&e, &dir, &pick, offline).map(|r| {
-            let of = |t: &rack_workflow::Tested| vec![("target", J::str(&t.target)), ("tests", J::strs(&t.tests))];
+            let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests))];
             let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed))]);
             let of_one = |t: &rack_workflow::Tested| format!("{}: {} test{}", t.name, t.tests.len(), if t.tests.len() == 1 { "" } else { "s" });
-            Answer::did(result, format!("{} passed, every proof checked", r.tested.iter().map(of_one).collect::<Vec<_>>().join(", ")))
+            let (ran, none): (Vec<_>, Vec<_>) = r.tested.iter().partition(|t| t.target.is_some());
+            let ran = (!ran.is_empty()).then(|| format!("{} passed", ran.into_iter().map(of_one).collect::<Vec<_>>().join(", ")));
+            let none = (!none.is_empty()).then(|| format!("{} {} no tests", none.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "), if none.len() == 1 { "has" } else { "have" }));
+            Answer::did(result, format!("{}, every proof checked", ran.into_iter().chain(none).collect::<Vec<_>>().join("; ")))
         }),
         _ => rack_workflow::verify(&e, &dir, &pick, offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();

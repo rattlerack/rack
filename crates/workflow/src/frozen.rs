@@ -204,7 +204,8 @@ pub struct BuildResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tested {
     pub name: String,
-    pub target: String,
+    /// The test target, or none for a project without tests.
+    pub target: Option<String>,
     /// By name, in the order they ran.
     pub tests: Vec<String>,
 }
@@ -467,7 +468,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
 }
 
 /// Runs the tests of the project, or of the members picked, frozen from the lock (rack test),
-/// every proof checked.
+/// every proof checked. A project without tests is built, and its result says that it has none.
 pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResult> {
     with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
@@ -477,9 +478,10 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
         let reusing = reusing(e, pr, Purpose::Test)?;
         st.results = reusing.as_ref().map(Reusing::given);
         let step = e.progress.begin("build and tests");
-        e.progress.working_on(shown(&st, rack_project::test_target));
+        e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = test_staged(e.cancel, &*s, &st, &out);
         // Before the logs become the project's.
+        let untested = run.as_ref().map(|r| r.untested.clone()).unwrap_or_default();
         let passed = run.as_ref().and_then(|r| r.outcome.as_ref()).map_or(Ok(BTreeMap::new()), |o| o.passed_tests());
         let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
@@ -488,8 +490,8 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
         let how = if st.results.is_some() { "each proof checked or its result taken" } else { "every proof checked" };
         step.done(format!("{how}, {} passed", count_of(passed.values().map(Vec::len).sum(), "test")));
         let tested = pr.picked.iter().map(|name| {
-            let target = st.label(name, &rack_project::test_target(name));
-            Tested { name: name.clone(), tests: passed.remove(&target).unwrap_or_default(), target }
+            let target = (!untested.contains(name)).then(|| st.label(name, &rack_project::test_target(name)));
+            Tested { name: name.clone(), tests: target.as_ref().and_then(|t| passed.remove(t)).unwrap_or_default(), target }
         });
         Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true, took_results: st.results.is_some() })
     })
@@ -589,6 +591,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         let step = e.progress.begin("proofs");
         e.progress.working_on(pr.picked.join(", "));
         let (run, err) = check_staged(e.cancel, &*s, &st, &out);
+        let untested = run.as_ref().map(|r| r.untested.clone()).unwrap_or_default();
         let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
@@ -597,7 +600,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         let report = pr.p.state("reports/trust-report.md");
         let reports = report.parent().expect("the reports folder");
         fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
-        rack_project::write_file_atomic(&report, trust_report(pr).as_bytes(), 0o644)?;
+        rack_project::write_file_atomic(&report, trust_report(pr, &untested).as_bytes(), 0o644)?;
         step.done(".rack/reports/trust-report.md");
         e.progress.note(format!(
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
@@ -608,19 +611,27 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
 }
 
 /// What was checked and what it trusts. It holds no time or path, so the same inputs give the
-/// same report.
-fn trust_report(pr: &Prepared) -> String {
+/// same report. `untested` are the members picked that have no tests.
+fn trust_report(pr: &Prepared, untested: &[String]) -> String {
     let (l, toolchain) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
     let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
     let label = |name: &str, target: &str| if pr.w.listed { rack_project::member_target(name, target) } else { rack_project::root_target(target) };
     b.push_str(&format!("# Trust report: {}\n\n", pr.picked.iter().map(|n| of(n)).collect::<Vec<_>>().join(", ")));
-    let built: Vec<String> = pr.picked.iter().map(|n| format!("`{}` and `{}`", label(n, n), label(n, &rack_project::test_target(n)))).collect();
+    let built: Vec<String> = pr
+        .picked
+        .iter()
+        .map(|n| if untested.contains(n) { format!("`{}`", label(n, n)) } else { format!("`{}` and `{}`", label(n, n), label(n, &rack_project::test_target(n))) })
+        .collect();
     b.push_str(&format!(
         "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the toolchain's compiler and AnTT. No proof result was taken, kept from an earlier build or imported, but the toolchain's own recorded results for its standard library and logic.\n\n",
         built.join(", "),
         if pr.w.listed { "these members, of those they depend on" } else { "the project" }
     ));
+    if !untested.is_empty() {
+        let whose = untested.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+        b.push_str(&format!("{whose} {} no tests: the compiler found none. What is known here rests on the proofs alone.\n\n", if untested.len() == 1 { "has" } else { "have" }));
+    }
     b.push_str(&format!(
         "- rack.lock: sha256 `{}`, catalog {} (payload `{}`) of registry `{}`\n",
         rack_project::sha256(&pr.lock_bytes),

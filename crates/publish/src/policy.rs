@@ -262,13 +262,13 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     }
 
     let module = rack_project::generate_module(&m, toolchain)?;
-    let build = rack_project::generate_build(&m)?;
+    let build = rack_project::generate_build(&m, t.shows_tests())?;
     for (name, want) in [(MODULE_FILE, &module), (BUILD_FILE, &build)] {
         if t.get(name) != Some(want.as_slice()) {
             return Err(policy_error(
                 RULE_GENERATED,
                 name,
-                format!("{name} is not the file rack generates from rack.toml: a can has no hand-written Bazel rule, hook, foreign dependency, unproved module or axiom"),
+                format!("{name} is not the file rack generates from rack.toml and src/: a can has no hand-written Bazel rule, hook, foreign dependency, unproved module or axiom"),
             ));
         }
     }
@@ -287,124 +287,5 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
 /// start of every foreign declaration (extern blocks, extern functions and extern crates), and
 /// returns the line of the first.
 pub fn find_extern(s: &[u8]) -> Option<usize> {
-    let has = |i: usize, p: &[u8]| s.len() >= i && s[i..].starts_with(p);
-    let mut line = 1;
-    let mut i = 0;
-    while i < s.len() {
-        let c = s[i];
-        if c == b'\n' {
-            line += 1;
-            i += 1;
-        } else if has(i, b"//") {
-            while i < s.len() && s[i] != b'\n' {
-                i += 1;
-            }
-        } else if has(i, b"/*") {
-            let mut depth = 0;
-            while i < s.len() {
-                if has(i, b"/*") {
-                    depth += 1;
-                    i += 2;
-                } else if has(i, b"*/") {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    if s[i] == b'\n' {
-                        line += 1;
-                    }
-                    i += 1;
-                }
-                if depth == 0 {
-                    break;
-                }
-            }
-        } else if c == b'"' || ((c == b'b' || c == b'c') && i + 1 < s.len() && s[i + 1] == b'"') {
-            if c != b'"' {
-                i += 1;
-            }
-            i += 1;
-            while i < s.len() && s[i] != b'"' {
-                if s[i] == b'\\' {
-                    i += 1;
-                }
-                if i < s.len() && s[i] == b'\n' {
-                    line += 1;
-                }
-                i += 1;
-            }
-            i += 1;
-        } else if is_raw_string(&s[i..]) {
-            let mut j = i;
-            if s[j] != b'r' {
-                j += 1;
-            }
-            j += 1;
-            let mut hashes = 0;
-            while j < s.len() && s[j] == b'#' {
-                hashes += 1;
-                j += 1;
-            }
-            j += 1;
-            let mut end = vec![b'"'];
-            end.extend(std::iter::repeat_n(b'#', hashes));
-            let rest = if j <= s.len() { &s[j..] } else { &[][..] };
-            let k = rest.windows(end.len()).position(|w| w == end.as_slice()).unwrap_or(rest.len());
-            let stop = (j + k).min(s.len());
-            line += s[i..stop].iter().filter(|&&b| b == b'\n').count();
-            i = j + k + end.len();
-        } else if c == b'\'' {
-            // A character literal ('x', '\n', '\u{..}'), or a lifetime.
-            if i + 2 < s.len() && s[i + 1] == b'\\'
-                && let Some(k) = s[i + 2..].iter().position(|&b| b == b'\'')
-            {
-                i += 2 + k + 1;
-                continue;
-            }
-            let size = utf8_rune_len(&s[i + 1..]);
-            if i + 1 + size < s.len() && s[i + 1 + size] == b'\'' {
-                i += 1 + size + 1;
-                continue;
-            }
-            i += 1;
-        } else if c == b'_' || c.is_ascii_alphabetic() {
-            let mut j = i;
-            while j < s.len() && (s[j] == b'_' || s[j].is_ascii_alphanumeric()) {
-                j += 1;
-            }
-            if &s[i..j] == b"extern" {
-                return Some(line);
-            }
-            i = j;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-/// The length of the first UTF-8 character of `s`, as Go's utf8.DecodeRuneInString counts it:
-/// 0 at the end, 1 for an invalid byte.
-fn utf8_rune_len(s: &[u8]) -> usize {
-    if s.is_empty() {
-        return 0;
-    }
-    let n = match s[0] {
-        0x00..=0x7f => return 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => return 1,
-    };
-    if s.len() >= n && std::str::from_utf8(&s[..n]).is_ok() { n } else { 1 }
-}
-
-/// Whether `s` starts a raw string literal: r"…", r#"…"#, br"…" or cr"…".
-fn is_raw_string(s: &[u8]) -> bool {
-    let s = if s.starts_with(b"br") || s.starts_with(b"cr") { &s[1..] } else { s };
-    if !s.starts_with(b"r") {
-        return false;
-    }
-    let rest = &s[1..];
-    let n = rest.iter().take_while(|&&b| b == b'#').count();
-    rest[n..].starts_with(b"\"")
+    rack_project::tokens(s).find(|(_, t)| *t == rack_project::Token::Word(b"extern")).map(|(line, _)| line)
 }

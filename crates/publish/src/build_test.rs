@@ -58,7 +58,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
         assert_eq!(have, want, "the check's cache holds more than the releases' archives");
         Ok(CheckResult {
             build: ProofReportStep { targets: vec!["//:tincan".into()], exit_code: 0, events_sha256: rack_project::sha256(b"b") },
-            test: ProofReportStep { targets: vec!["//:tincan_test".into()], exit_code: 0, events_sha256: rack_project::sha256(b"t") },
+            test: Some(ProofReportStep { targets: vec!["//:tincan_test".into()], exit_code: 0, events_sha256: rack_project::sha256(b"t") }),
             tests: [("//:tincan_test".to_string(), "PASSED".to_string())].into(),
             graph: vec![LockedCan { name: "hexbite".into(), version: "1.0.0".into(), archive_sha256: hex_sha.clone(), dependencies: Default::default() }],
             evidence: [("build/events.json".to_string(), log_file.clone())].into(),

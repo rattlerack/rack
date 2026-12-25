@@ -112,7 +112,7 @@ fn check_fresh_verdicts() {
     let p = Project::open(&dir, SECOND).unwrap();
     let m = demo();
     let module = generate_module(&m, &test_toolchain()).unwrap();
-    let build = generate_build(&m).unwrap();
+    let build = generate_build(&m, false).unwrap();
     let manifest_sha = manifest_sha256(&m).unwrap();
     let alone = Workspace::alone(m.clone(), vec![]).unwrap();
     let lock = || Lock {
@@ -144,8 +144,8 @@ fn check_fresh_verdicts() {
         ("manifest changed", |mut l| { l.members[0].manifest_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "rack.toml changed"),
         ("toolchain changed", |mut l| { l.toolchain_id = "0.2.0".into(); Some(l) }, Some(module.clone()), "written for toolchain 0.2.0"),
         ("hand edit", Some, Some(edited), "lock --regenerate"),
-        ("outdated", Some, Some(old_module), "not what rack.toml generates"),
-        ("missing", Some, None, "not what rack.toml generates"),
+        ("outdated", Some, Some(old_module), "not what rack.toml and src/ generate"),
+        ("missing", Some, None, "not what rack.toml and src/ generate"),
         ("lock digests", |mut l| { l.members[0].generated_build_sha256 = sha256(b""); Some(l) }, Some(module.clone()), "records other generated files"),
     ];
     for (name, prepare, module_on_disk, mention) in cases {
@@ -169,7 +169,7 @@ fn a_version_alone_leaves_the_lock_fresh() {
     let dir = temp_dir("version");
     let p = Project::open(&dir, SECOND).unwrap();
     let m = demo();
-    let (module, build) = (generate_module(&m, &test_toolchain()).unwrap(), generate_build(&m).unwrap());
+    let (module, build) = (generate_module(&m, &test_toolchain()).unwrap(), generate_build(&m, false).unwrap());
     fs::write(dir.join(MODULE_FILE), &module).unwrap();
     fs::write(dir.join(BUILD_FILE), &build).unwrap();
     let lock = Lock {

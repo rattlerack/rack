@@ -269,18 +269,30 @@ impl Staged {
                 Code::StaleLock,
                 format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&res.graph), graph_text(expect)),
             );
-            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![] }), Err(err));
+            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![] }), Err(err));
         }
-        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![] };
+        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![] };
         let w = self.bazel_workspace(input);
         let crates: Vec<String> = self.targets.iter().map(|n| self.label(n, n)).collect();
-        let tests: Vec<String> = self.targets.iter().map(|n| self.label(n, &rack_project::test_target(n))).collect();
+        // From the stage, which is what Bazel reads.
+        let mut tested = Vec::new();
+        for n in &self.targets {
+            match rack_project::project_shows_tests(&input.join(self.staged_folder(n))) {
+                Ok(true) => tested.push(n),
+                Ok(false) => r.untested.push(n.clone()),
+                Err(e) => return (None, Err(e)),
+            }
+        }
+        let tests: Vec<String> = tested.iter().map(|n| self.label(n, &rack_project::test_target(n))).collect();
+        let theorems: Vec<String> = r.untested.iter().map(|n| self.tests_theorem(n)).collect();
         let (outcome, err) = match kind {
-            RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, export_dir),
-            RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &[], export_dir),
+            // Bazel's test command refuses to run no test.
+            RunKind::Test if tests.is_empty() => rack_bazel::build(cancel, s, &w, &crates, &theorems, export_dir),
+            RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, &theorems, export_dir),
+            RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &theorems, export_dir),
             RunKind::Build => {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
-                let paths: Vec<String> = results.iter().map(|(_, p)| p.clone()).collect();
+                let paths: Vec<String> = results.iter().map(|(_, p)| p).chain(&theorems).cloned().collect();
                 let (outcome, err) = rack_bazel::build(cancel, s, &w, &crates, &paths, export_dir);
                 if err.is_ok() {
                     r.artifacts = results.into_iter().map(|(n, p)| (n, export_dir.join("results").join(p))).collect();
@@ -288,6 +300,7 @@ impl Staged {
                 (outcome, err)
             }
         };
+        let err = err.and_then(|()| r.untested.iter().try_for_each(|n| self.confirm_untested(n, export_dir)));
         let err = err.map_err(|mut e| {
             for name in &self.targets {
                 crate::declared::place_tests(&input.join(self.staged_folder(name)), name, &mut e.failures);
@@ -299,6 +312,23 @@ impl Staged {
             r.events_log = None;
         }
         (Some(r), err)
+    }
+
+    /// The theorem, under /scratch, of a member's crate with its tests, which every build of the crate
+    /// proves. Rattle's compiler writes an empty file for a crate that has no code of its tests' own.
+    fn tests_theorem(&self, name: &str) -> String {
+        format!("{}/{name}.tests.theorem", self.built(name))
+    }
+
+    /// Checks that a member whose sources show no test has none for the compiler either, which sees
+    /// what macros write: its tests would not be run, and nothing would say so.
+    fn confirm_untested(&self, name: &str, export_dir: &Path) -> Result<()> {
+        let theorem = export_dir.join("results").join(self.tests_theorem(name));
+        let size = fs::metadata(&theorem).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read whether {name} has tests")))?.len();
+        if size == 0 {
+            return Ok(());
+        }
+        Err(Error::new(Code::TestFailed, format!("{name} has code for its tests, and its sources show no #[test], so its tests would not run: a macro of another crate may write them. Write #[test] on a function in its src/, then run `rack lock`")))
     }
 
     /// The files, under /scratch, that a build of a member exports: the program, or the library's
@@ -408,6 +438,9 @@ pub struct StagedRun {
     pub events_log: Option<PathBuf>,
     /// The exported results, under the export folder, each with its member's name.
     pub artifacts: Vec<(String, PathBuf)>,
+    /// The members that have no tests: their sources show none, and, when the run passed, the
+    /// compiler found none.
+    pub untested: Vec<String>,
 }
 
 /// The files of a compiled library crate that rack build exports: its interface, codegen
@@ -429,7 +462,8 @@ pub fn build_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &
 }
 
 /// Resolves the project's graph and runs its tests, NAME_test, in the sandbox with every proof
-/// checked: the crate's as it ships too, which its tests do not rest on.
+/// checked: the crate's as it ships too, which its tests do not rest on. A crate without tests is
+/// built, and the run says so ([`StagedRun::untested`]).
 pub fn test_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Test)
 }

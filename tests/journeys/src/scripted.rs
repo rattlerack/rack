@@ -283,8 +283,9 @@ impl Confine for Scripted {
             write(format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { events.clone() } else { "test app::adds ... ok\ntest app::clamps ... ok\n".into() });
         }
         if !refuted {
+            // The compiler leaves an empty theorem for the tests of a crate that has none.
             for r in &spec.results {
-                write(format!("results/{r}"), trial(r.rsplit('/').next().unwrap()).unwrap_or_else(|| PROGRAM.into()));
+                write(format!("results/{r}"), if r.ends_with(".tests.theorem") { String::new() } else { trial(r.rsplit('/').next().unwrap()).unwrap_or_else(|| PROGRAM.into()) });
             }
             // What a quick check reads: a trial's script, and no link into the toolchain.
             for t in &spec.trees {

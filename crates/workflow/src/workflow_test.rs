@@ -119,7 +119,7 @@ impl Fixture {
     }
 
     /// A project of this kind made with the templates.
-    fn project(&self, name: &str, kind: &str) -> PathBuf {
+    pub fn project(&self, name: &str, kind: &str) -> PathBuf {
         let parent = self.temp("projects");
         std::fs::create_dir_all(&parent).unwrap();
         rack_project::init(&parent, name, kind, &generation_toolchain("0.1.0")).unwrap().path
@@ -320,7 +320,7 @@ fn test_fetch_takes_a_can_from_the_registrys_own_host() {
 /// Writes, for a project with no dependency, the lock rack lock writes from the fixture's
 /// catalog, so that the frozen checks pass in a test with no sandbox: an empty graph needs no
 /// resolution to know.
-fn lock_by_hand(f: &Fixture, dir: &Path) {
+pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
     let m = rack_project::read_manifest(dir).unwrap();
     assert!(m.dependencies.is_empty(), "lock_by_hand locks a project with no dependency");
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
@@ -585,8 +585,8 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     m.dependencies = deps.clone();
     std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &toolchain).unwrap()).unwrap();
-    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m).unwrap()).unwrap();
     std::fs::write(dir.join("src/main.rt"), DIAMOND_APP).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, true).unwrap()).unwrap();
     std::fs::create_dir_all(dir.join(".rack/out")).unwrap();
     std::fs::write(dir.join(".rack/out/app"), "old").unwrap();
     std::fs::write(dir.join("notes.txt"), "mine").unwrap();

@@ -84,9 +84,10 @@ fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
     read_regular(&p, meta.len())
 }
 
-/// Checks that a proof report is the evidence of exactly this release, built from its reviewed
-/// source with the ledger's toolchain.
-fn check_report(r: &ProofReport, rec: &CanRecord, toolchain: &ToolchainRecord, toolchain_manifest: &ToolchainManifest) -> Result<()> {
+/// Checks that a proof report is the evidence of exactly this release, `c`, built from its reviewed
+/// source with the ledger's toolchain, and that it records a run of tests exactly when the can has a
+/// test target.
+fn check_report(r: &ProofReport, c: &Candidate, rec: &CanRecord, toolchain: &ToolchainRecord, toolchain_manifest: &ToolchainManifest) -> Result<()> {
     for (field, have, want) in [
         ("name", &r.name, &rec.name),
         ("version", &r.version, &rec.version),
@@ -102,6 +103,11 @@ fn check_report(r: &ProofReport, rec: &CanRecord, toolchain: &ToolchainRecord, t
         if have != want {
             return Err(policy_error(RULE_REPORT, "", format!("the proof report's {field} is {}, but the release's is {}", go_quote(have), go_quote(want))).with("field", field));
         }
+    }
+    let has_tests = c.can.tree.shows_tests();
+    if r.test.is_some() != has_tests {
+        let (says, has) = if has_tests { ("no", "has some") } else { ("a", "has none") };
+        return Err(policy_error(RULE_REPORT, "", format!("the proof report records {says} run of tests, but the can {has}")).with("field", "test"));
     }
     Ok(())
 }
@@ -170,7 +176,7 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
         return Err(policy_error(RULE_REPORT, RELEASE_FILE, format!("the proof report's URL is {have_url}, not {report_url}")));
     }
     let ledger_toolchain = s.ledger.toolchain(&toolchain.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", toolchain.id)))?;
-    check_report(&b.parsed, rec, &ledger_toolchain, toolchain)?;
+    check_report(&b.parsed, &c, rec, &ledger_toolchain, toolchain)?;
     if let Some(a) = &b.parsed.results {
         let want = asset_url(&s.config.release_registry, &rec.name, &rec.version, &results_name(&rec.name, &rec.version, &toolchain.id, &a.sha256));
         if a.url != want {
@@ -326,7 +332,7 @@ pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Resul
     let parsed = ProofReport::parse(report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?;
     let rec = &c.record;
     let ledger_toolchain = s.ledger.toolchain(&c.toolchain.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", c.toolchain.id)))?;
-    check_report(&parsed, rec, &ledger_toolchain, &c.toolchain)?;
+    check_report(&parsed, c, rec, &ledger_toolchain, &c.toolchain)?;
     let digest = rack_project::sha256(report);
     let name = report_name(&rec.name, &rec.version, &c.toolchain.id, &digest);
     let mut release = rec.clone();

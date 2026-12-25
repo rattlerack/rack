@@ -111,6 +111,12 @@ byte what the commit has, so that the commit gives the same can on every machine
 that are not. If line endings are the difference, git converted them: set `core.autocrlf` to `false` and check
 the files out again. The files beside the can may have changes.
 
+## Decide on tests
+
+A can needs no tests: the registry checks every proof, and the can's page says openly when there are no tests. A test still shows a
+reader how the library is used, and that its contracts say what you meant. If yours has none, tell its users that they need a rack
+newer than 0.130.5387: older ones refuse a can [without tests](../reference/cli.md#a-project-without-tests).
+
 ## Prepare it
 
 The library must be in a public repository on GitHub, at its root or in a folder. Commit its files and push the commit to a
@@ -125,7 +131,7 @@ rack can prepare --out ~/prepared
 the can: whoever clones the repository then builds with the versions you did.
 
 rack checks the lock as `rack build` does, checks the can against the publication policy and the commit, says what it
-leaves out, builds it with every proof checked and runs its tests from the lock, and only then writes:
+leaves out, builds it with every proof checked and runs its tests, if it has any, from the lock, and only then writes:
 
 - `~/prepared/version.toml`: the version's table for your pull request;
 - `~/prepared/can-NAME-VERSION-SHA256.tar.gz`: the can's archive, to look into. It is not submitted.

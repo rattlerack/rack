@@ -197,7 +197,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
 | `build` | Builds the project from its lock, and copies the result to `.rack/out/`. A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. | `{target, artifactPath, toolchain, proofsChecked, proofResults}`: `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results |
-| `test` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, and says how many ran. A project without tests fails with `BUILD_FAILED`, or with `PROOF_FAILED` when a proof does not check. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran |
+| `test` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
 | `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
@@ -261,6 +261,20 @@ fails; the contracts of the members a member uses are taken as they are, as a ca
 With `--json`, `build`, `test`, `verify` and `check` give a list `members` in a workspace, for one member too: each has
 its `name` and the fields that a project alone has at the top (`target`, `artifactPath`, `tests`). The rest stays at the
 top. A member's target is `@NAME//:NAME`, and errors name files from the workspace's top, such as `crates/wire/src/lib.rt`.
+
+### A project without tests
+
+A project needs no test: what is proved of it does not rest on one. A test is a function with `#[test]`, in any file under
+`src/`. When no source there shows a test, `rack lock` writes a `BUILD.bazel` with no test target, since Rattle's rule for tests
+refuses a crate that has none. A `#[cfg(test)]` counts as showing one, so take it away with the last test.
+
+`rack test` then builds the project with every proof checked, says that it has no tests, and succeeds. `rack verify` says it in the
+trust report, and `rack can prepare` builds the can. Each of them asks the compiler too, which sees what macros write. When a
+macro of another crate writes a test that no source shows, they fail with `TEST_FAILED`, because the test would not run: write
+`#[test]` on a function in `src/`, and run `rack lock`.
+
+Your first test makes `BUILD.bazel` out of date, and commands that build fail with `STALE_LOCK` until you run `rack lock`. So does
+taking the last one away.
 
 ### Where updates come from
 
@@ -336,7 +350,7 @@ Each command replaces its own files in `.rack/reports/`, whether it succeeds or 
 | `proof-results.json` | `build`, `run` | each proof step with its key, and where its result was taken from: `own`, `imported`, `published`, or null when it ran |
 | `build.log` | `build`, `run`, `can prepare` | all that Bazel and the compiler wrote |
 | `test-build.log` | `test`, `can prepare` | the same, for the build of the tests |
-| `test.log` | `test`, `can prepare` | all that the tests and their runner wrote; absent when the tests did not run. In a workspace, `test.NAME.log` for each member NAME that `test` tested |
+| `test.log` | `test`, `can prepare` | all that the tests and their runner wrote; absent when the tests did not run, or there are none. In a workspace, `test.NAME.log` for each member NAME that `test` tested |
 | `verify.log` | `verify` | all that Bazel and the compiler wrote |
 | `check.log` | `check` | all that the compiler wrote; absent when the check passed |
 | `build-events.json`, `test-events.json`, `verify-events.json` | the same commands | Bazel's build events |

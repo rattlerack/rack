@@ -33,7 +33,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 9] = [
+    let tests: [Test; 10] = [
+        ("a_library_without_tests_is_built_as_one", a_library_without_tests_is_built_as_one),
         ("tests_pass_only_with_the_shipped_crate_proved", tests_pass_only_with_the_shipped_crate_proved),
         ("quick_check_of_a_crate_without_tests", quick_check_of_a_crate_without_tests),
         ("const_eval_takes_another_cans_layout", const_eval_takes_another_cans_layout),
@@ -87,11 +88,17 @@ fn new_project(home: &Home, toolchain: &ToolchainManifest, name: &str, kind: &st
     m.dependencies = deps.clone();
     fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, toolchain).unwrap()).unwrap();
-    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m).unwrap()).unwrap();
     if !source.is_empty() {
         fs::write(dir.join(if kind == "lib" { "src/lib.rt" } else { "src/main.rt" }), source).unwrap();
     }
+    write_build(&dir, &m);
     (dir, m)
+}
+
+/// Writes the BUILD.bazel that rack lock would for the project's sources as they are.
+fn write_build(dir: &Path, m: &Manifest) {
+    let has_tests = rack_project::project_shows_tests(dir).unwrap();
+    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m, has_tests).unwrap()).unwrap();
 }
 
 fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainManifest, releases: Vec<rack_registry::Release>, cas: Option<PathBuf>) -> Staged {
@@ -179,7 +186,7 @@ fn const_eval_takes_another_cans_layout() -> Outcome {
     let (dir, mut m) = new_project(&home, &toolchain, "table", "lib", &deps("moves"), TABLE);
     let project = |m: &Manifest| {
         fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
-        fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m).unwrap()).unwrap();
+        write_build(&dir, m);
         staged(&dir, m, &toolchain_dir, &toolchain, releases[..1].to_vec(), Some(cas.clone()))
     };
     let (run, err) = test_staged(&cancel, &s, &project(&m), &home.path().join("out-without"));
@@ -282,6 +289,71 @@ fn library_proofs_and_tests() -> Outcome {
     assert!(declared.file == "src/lib.rt" && declared.line == line_of("fn clamps_into_the_range"), "{failures:?}");
     let log = fs::read_to_string(&run.unwrap().outcome.unwrap().test_logs["//:example_test"]).unwrap();
     assert!(log.contains("FAILED  example::clamps_into_the_range: panicked") && log.contains("0 passed, 1 failed"), "the tests' log:\n{log}");
+    Ok(())
+}
+
+const SEVEN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8 {\n    7\n}\n";
+const CASES: &str = "//! Writes tests for other crates.\n\n/// A test of this name.\n#[macro_export]\nmacro_rules! case {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n";
+
+/// Builds every target of the project's BUILD.bazel, as `bazel build //...` in its author's repository does.
+fn build_all(s: &Sandbox, st: &Staged, out: &Path) -> (Option<rack_bazel::Outcome>, rack_failure::Result<()>) {
+    let w = rack_bazel::Workspace {
+        toolchain: st.toolchain_dir.clone(),
+        manifest: st.toolchain.clone(),
+        input: st.stage().unwrap(),
+        cas: None,
+        registries: vec![format!("{}/.rack/registry", rack_bazel::WORKSPACE_PATH)],
+        jobs: st.jobs,
+        memory_mb: st.memory_mb,
+        limits: st.limits,
+        links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
+        progress: Default::default(),
+        results: None,
+    };
+    rack_bazel::build(&Cancel::new(), s, &w, &["//:all".into()], &[], out)
+}
+
+// Rattle's rule refuses a test target for a crate without tests. With none, the crate is built with
+// every proof checked, and Bazel builds all that its BUILD.bazel has; the compiler leaves an empty
+// theorem for its tests. It leaves another when a can's macro writes a test, which the crate's
+// sources do not show: that crate is refused.
+fn a_library_without_tests_is_built_as_one() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("untested");
+    let cancel = Cancel::new();
+    let (dir, m) = new_project(&home, &toolchain, "seven", "lib", &BTreeMap::new(), SEVEN);
+    for tree in ["specs", "proofs", "lemmas"] {
+        let _ = fs::remove_dir_all(dir.join(tree));
+    }
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out"));
+    if let Err(e) = err {
+        panic!("a library without tests: {e}\n{}", diagnostics(&run));
+    }
+    assert_eq!(run.unwrap().untested, ["seven"]);
+    // The test target that rack wrote for every crate before.
+    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, true).unwrap()).unwrap();
+    let (outcome, err) = build_all(&s, &st, &home.path().join("out-with"));
+    let said = outcome.map(|o| o.diagnostics).unwrap_or_default();
+    assert!(err.is_err() && said.contains("`seven` has no tests"), "Rattle's rule takes a crate without tests: {err:?}\n{said}");
+    write_build(&dir, &m);
+    build_all(&s, &st, &home.path().join("out-all")).1.expect("all that a library without tests has");
+
+    let cas = home.path().join("cas");
+    fs::create_dir_all(cas.join("sha256")).unwrap();
+    let cases = Library::new("cases", "1.0.0", &[], CASES.into(), &[&toolchain.id]);
+    let archive = cases.archive().unwrap();
+    let record = cases.record(&archive, Time::now());
+    fs::write(cas.join("sha256").join(&record.archive.sha256), archive).unwrap();
+    let hidden = format!("{SEVEN}\ncases::case!(hidden);\n");
+    let (dir, m) = new_project(&home, &toolchain, "hides", "lib", &BTreeMap::from([("cases".to_string(), "1.0.0".to_string())]), &hidden);
+    for tree in ["specs", "proofs", "lemmas"] {
+        let _ = fs::remove_dir_all(dir.join(tree));
+    }
+    let releases = vec![rack_registry::Release { record, yanked: false }];
+    let (run, err) = test_staged(&cancel, &s, &staged(&dir, &m, &toolchain_dir, &toolchain, releases, Some(cas)), &home.path().join("out-hidden"));
+    let e = err.expect_err("a test that a can's macro writes");
+    assert!(e.code == Code::TestFailed && e.to_string().contains("hides has code for its tests"), "{e}\n{}", diagnostics(&run));
     Ok(())
 }
 

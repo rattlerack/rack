@@ -223,7 +223,9 @@ pub struct ProofReport {
     pub toolchain: ProofReportToolchain,
     pub graph: Vec<LockedCan>,
     pub build: ProofReportStep,
-    pub test: ProofReportStep,
+    /// The run of the release's tests, and how each test target ended: none, and empty, for a library
+    /// without tests, of which `build` had the compiler confirm that it has none.
+    pub test: Option<ProofReportStep>,
     pub tests: BTreeMap<String, String>,
     pub assumptions: String,
     pub checked_at: Time,
@@ -304,11 +306,15 @@ impl ProofReport {
         let graph = LockedCan::read_list(graph, &graph_path)?;
         let (v, path) = o.field("build")?;
         let build = ProofReportStep::read(v, &path)?;
-        let (v, path) = o.field("test")?;
-        let test = ProofReportStep::read(v, &path)?;
+        let test = if o.has("test") {
+            let (v, path) = o.field("test")?;
+            Some(ProofReportStep::read(v, &path)?)
+        } else {
+            None
+        };
         let tests = o.string_map("tests", Some(64), &bounded_text(1, 256), &one_of(&["PASSED"]))?;
-        if tests.is_empty() {
-            return Err(field_error("tests", "must record the release's tests"));
+        if tests.is_empty() != test.is_none() {
+            return Err(field_error("tests", if test.is_some() { "must record the release's tests" } else { "records tests, but the report has no run of them" }));
         }
         let assumptions = o.string("assumptions", &one_of(&[PROOF_TRUST_STATEMENT]))?;
         let checked_at = o.time("checkedAt")?;
@@ -343,11 +349,13 @@ impl ProofReport {
             ),
             m("graph", Value::arr(self.graph.iter().map(LockedCan::value).collect())),
             m("build", self.build.value()),
-            m("test", self.test.value()),
             m("tests", string_map(&self.tests)),
             m("assumptions", Value::str(&self.assumptions)),
             m("checkedAt", Value::str(format_time(self.checked_at))),
         ];
+        if let Some(test) = &self.test {
+            members.push(m("test", test.value()));
+        }
         if let Some(results) = &self.results {
             members.push(m("results", results.value()));
         }

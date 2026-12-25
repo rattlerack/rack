@@ -55,7 +55,7 @@ fn init_makes_bin_and_lib_projects() {
             want.license = Some("Apache-2.0".into());
         }
         assert_eq!(read_manifest(&res.path).unwrap(), want, "{kind}: rack.toml");
-        for (file, data) in [(MODULE_FILE, generate_module(&want, &test_toolchain()).unwrap()), (BUILD_FILE, generate_build(&want).unwrap())] {
+        for (file, data) in [(MODULE_FILE, generate_module(&want, &test_toolchain()).unwrap()), (BUILD_FILE, generate_build(&want, true).unwrap())] {
             let on_disk = fs::read(res.path.join(file)).unwrap();
             assert_eq!(classify_generated(Some(&on_disk), &data), GeneratedState::Current, "{kind}: {file} is not the generated file");
         }

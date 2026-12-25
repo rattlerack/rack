@@ -137,7 +137,7 @@ impl Project {
                 Ok(Generated {
                     folder: m.folder.clone(),
                     want_module: generate_module(&m.manifest, toolchain)?,
-                    want_build: generate_build(&m.manifest)?,
+                    want_build: generate_build(&m.manifest, crate::project_shows_tests(&self.dir.join(&m.folder))?)?,
                     module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
                     build: self.read_file(&member_path(&m.folder, BUILD_FILE))?,
                 })
@@ -189,7 +189,7 @@ impl Project {
                 Err(stale(format!("{} was edited by hand: review the change, then run `rack lock --regenerate`", names.join(" and "))).with("files", names.join(",")))
             }
             LockVerdict::GeneratedOutdated(folder) => {
-                Err(stale(format!("{} and {} are not what {} generates: run `rack lock`", file(&folder, MODULE_FILE), file(&folder, BUILD_FILE), file(&folder, MANIFEST_FILE))))
+                Err(stale(format!("{} and {} are not what {} and src/ generate: run `rack lock`", file(&folder, MODULE_FILE), file(&folder, BUILD_FILE), file(&folder, MANIFEST_FILE))))
             }
             LockVerdict::GeneratedMismatch(folder) => Err(stale(format!("{LOCK_FILE} records other generated files than {} generates: run `rack lock`", file(&folder, MANIFEST_FILE)))),
         }

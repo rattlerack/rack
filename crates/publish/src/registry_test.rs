@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, code_of};
 use rack_registrytest::Origin;
-use rack_schema::{Envelope, CanRecord, ProofReport, ProofReportToolchain, ProofReportStep, Review, ReviewPolicy, Status, Time};
+use rack_schema::{Envelope, CanRecord, Manifest, ProofReport, ProofReportToolchain, ProofReportStep, Review, ReviewPolicy, Status, Time};
 use rack_transport::Cancel;
 use rack_trust::{Store, Use};
 
@@ -29,7 +29,7 @@ pub(crate) fn report_for(c: &Candidate, toolchain: &FixtureToolchain, edit: Opti
         },
         graph: vec![],
         build: ProofReportStep { targets: vec![format!("//:{}", c.record.name)], exit_code: 0, events_sha256: rack_project::sha256(b"build events") },
-        test: ProofReportStep { targets: vec![format!("//:{}_test", c.record.name)], exit_code: 0, events_sha256: rack_project::sha256(b"test events") },
+        test: Some(ProofReportStep { targets: vec![format!("//:{}_test", c.record.name)], exit_code: 0, events_sha256: rack_project::sha256(b"test events") }),
         tests: [(format!("//:{}_test", c.record.name), "PASSED".to_string())].into(),
         assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
         checked_at: T0,
@@ -234,7 +234,7 @@ fn test_a_source_that_is_not_the_repositorys_is_refused() {
 
     // GitHub gives a clone the commits of pull requests nobody merged, when it is asked for them.
     git(&s.clone, &["checkout", "-q", "--detach"]);
-    write_file(&s.clone.join("src/lib.rt"), b"// a stranger's\n");
+    write_file(&s.clone.join("src/lib.rt"), b"// a stranger's\n#[test]\nfn t() {}\n");
     git(&s.clone, &["commit", "-qam", "a pull request"]);
     let stranger = git(&s.clone, &["rev-parse", "HEAD"]);
     git(&s.clone, &["update-ref", "refs/pull/7/head", &stranger]);
@@ -482,7 +482,7 @@ fn test_publication_refusals_at_review() {
                 f.publish(&rel);
                 f.reopen();
                 // The same version again, with other source.
-                let tree = lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]).set("src/lib.rt", b"pub fn other() {}\n");
+                let tree = lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]).set("src/lib.rt", b"pub fn other() {}\n#[test]\nfn t() {}\n");
                 f.submit(&tree, "alice", Some(&|_: &Path| {}))
             },
             RULE_DUPLICATE,
@@ -522,6 +522,41 @@ fn test_publication_refuses_a_mismatched_proof_report() {
     std::fs::write(out.join(RELEASE_FILE), rack_schema::canonical(&rec.value()).unwrap()).unwrap();
     f.upload(&rec, &f.archive_of(&out, &rec), &forged);
     want_rule(f.publish_build(&rel, &out), RULE_REPORT);
+}
+
+// A can without tests is published with a report that has no run of them; no other report is taken for it,
+// and none without a run for a can that has tests.
+#[test]
+fn test_a_can_without_tests_is_published_as_such() {
+    let mut f = Fixture::new();
+    let id = f.toolchain.manifest.id.clone();
+    let without = |r: &mut ProofReport| (r.test, r.tests) = (None, Default::default());
+    let tested = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    let tree = lib_tree(&f.toolchain.manifest, "tincan", "1.0.0", &[]);
+    let source = std::str::from_utf8(tree.get("src/lib.rt").unwrap()).unwrap().split("\n#[test]").next().unwrap().to_string();
+    let tree = tree.set("src/lib.rt", source.as_bytes());
+    // Its BUILD.bazel must be the one of a crate without tests.
+    let err = check_can(&tree, &f.toolchain.manifest).unwrap_err();
+    assert_eq!(rule_of(&err), RULE_GENERATED, "{err}");
+    let build = rack_project::generate_build(&Manifest::parse(tree.get("rack.toml").unwrap()).unwrap(), false).unwrap();
+    let untested = f.submit(&tree.set("BUILD.bazel", &build), "alice", None);
+    for (rel, edit, says) in [(&tested, Some(&without as &dyn Fn(&mut ProofReport)), "no run of tests, but the can has some"), (&untested, None, "a run of tests, but the can has none")] {
+        let c = f.review(rel, &id).unwrap();
+        let out = f.temp("other");
+        std::fs::create_dir_all(&out).unwrap();
+        let err = write_built(&f.state, &c, &report_for(&c, &f.toolchain, edit), &out).unwrap_err();
+        assert!(rule_of(&err) == RULE_REPORT && err.to_string().contains(says), "{err}");
+    }
+    let (out, rec, report) = f.build(&untested, Some(&without));
+    f.upload(&rec, &f.archive_of(&out, &rec), &report);
+    f.publish_build(&untested, &out).expect("a can without tests");
+    // One of the two alone is no report.
+    for (from, to) in [(r#""tests":{}"#, r#""tests":{"//:x_test":"PASSED"}"#), (r#""tests":{}"#, r#""test":{"eventsSha256":"0000000000000000000000000000000000000000000000000000000000000000","exitCode":0,"targets":["//:x_test"]},"tests":{}"#)] {
+        let text = std::str::from_utf8(&report).unwrap();
+        assert!(text.contains(from), "{text}");
+        let e = ProofReport::parse(text.replacen(from, to, 1).as_bytes()).unwrap_err();
+        assert!(e.to_string().contains("tests"), "{e}");
+    }
 }
 
 #[test]

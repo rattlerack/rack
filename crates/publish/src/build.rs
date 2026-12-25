@@ -35,7 +35,8 @@ pub struct CheckRequest {
 #[derive(Debug, Clone)]
 pub struct CheckResult {
     pub build: ProofReportStep,
-    pub test: ProofReportStep,
+    /// None for a library without tests.
+    pub test: Option<ProofReportStep>,
     pub tests: BTreeMap<String, String>,
     pub graph: Vec<LockedCan>,
     pub evidence: BTreeMap<String, PathBuf>,

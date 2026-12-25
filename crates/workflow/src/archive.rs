@@ -93,10 +93,10 @@ pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> R
             return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));
         }
         let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
-        let want_build = rack_project::generate_build(&m)?;
+        let want_build = rack_project::generate_build(&m, rack_project::project_shows_tests(&dest)?)?;
         for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
             if read(name)? != want {
-                return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml")));
+                return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml and sources")));
             }
         }
         Ok(())

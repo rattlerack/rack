@@ -336,7 +336,7 @@ impl<'a> Quick<'a> {
             let seed = rack_project::init(&temp, "seed", "lib", &self.st.toolchain)?.path;
             let mut manifest = rack_project::read_manifest(&seed)?;
             manifest.const_eval = true;
-            let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest)?)]);
+            let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest, rack_project::project_shows_tests(&seed)?)?)]);
             let workspace = rack_project::Workspace::alone(manifest, vec![])?;
             let (state, targets) = (seed.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
             let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides, expect: None, results: None, ..self.st.clone() };

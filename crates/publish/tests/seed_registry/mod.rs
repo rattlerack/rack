@@ -108,7 +108,7 @@ fn check(req: &CheckRequest) -> rack_failure::Result<CheckResult> {
     let test = format!("//:{}_test", m.name);
     Ok(CheckResult {
         build: ProofReportStep { targets: vec![format!("//:{}", m.name)], exit_code: 0, events_sha256: rack_project::sha256(format!("build {}", m.name).as_bytes()) },
-        test: ProofReportStep { targets: vec![test.clone()], exit_code: 0, events_sha256: rack_project::sha256(format!("test {}", m.name).as_bytes()) },
+        test: Some(ProofReportStep { targets: vec![test.clone()], exit_code: 0, events_sha256: rack_project::sha256(format!("test {}", m.name).as_bytes()) }),
         tests: [(test, "PASSED".to_string())].into(),
         graph,
         evidence: [("build/events.json".to_string(), events)].into(),

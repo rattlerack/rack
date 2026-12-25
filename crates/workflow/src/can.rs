@@ -23,7 +23,11 @@ fn only_libraries(name: &str) -> Error {
     Error::new(Code::InvalidArgument, format!("{name} is a program: only a library crate is published as a can"))
 }
 
-/// A library's checked build and test, as rack build and rack test run them.
+/// What the step of the tests comes to for a library without any.
+const NO_TESTS: &str = "the library has none";
+
+/// A library's checked build and test, as rack build and rack test run them. A library without
+/// tests has no test run: its build has the compiler confirm that there is none.
 struct CheckedLibrary {
     build: Option<StagedRun>,
     test: Option<StagedRun>,
@@ -48,6 +52,10 @@ fn check_library(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (C
     }
     step.done("every proof checked");
     let step = e.progress.begin("tests");
+    if !c.build.as_ref().expect("a finished build").untested.is_empty() {
+        step.done(NO_TESTS);
+        return (c, Ok(()));
+    }
     // Nothing is taken out of a run of the library's own tests.
     let tests = Staged { results: None, ..st.clone() };
     let (test, err) = test_staged(e.cancel, s, &tests, &export_dir.join("test"));
@@ -113,16 +121,16 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
     };
     let (c, err) = check_library(e, &*s, &st, &exports.join("out"));
     err?;
-    let (b, t) = (c.build.expect("a finished build"), c.test.expect("finished tests"));
+    let (b, t) = (c.build.expect("a finished build"), c.test);
     let packed = state.join("proof-results.tar.gz");
     let results = st.results.is_some() && crate::proofs::pack_release(&inst.record.archive_sha256, &exports.join("out/build"), &packed, &e.progress)?;
     let log = |r: &StagedRun| r.events_log.clone().unwrap_or_default();
     Ok(CheckResult {
         graph: b.graph.clone(),
-        tests: t.outcome.as_ref().map(|o| o.tests.clone()).unwrap_or_default(),
-        evidence: [(format!("build/{}", rack_bazel::EVENTS_LOG), log(&b)), (format!("test/{}", rack_bazel::EVENTS_LOG), log(&t))].into(),
+        tests: t.as_ref().and_then(|t| t.outcome.as_ref()).map(|o| o.tests.clone()).unwrap_or_default(),
+        evidence: [Some(("build", &b)), t.as_ref().map(|t| ("test", t))].into_iter().flatten().map(|(of, r)| (format!("{of}/{}", rack_bazel::EVENTS_LOG), log(r))).collect(),
         build: step(&rack_project::root_target(&m.name), &b)?,
-        test: step(&rack_project::root_target(&rack_project::test_target(&m.name)), &t)?,
+        test: t.as_ref().map(|t| step(&rack_project::root_target(&rack_project::test_target(&m.name)), t)).transpose()?,
         results: results.then_some(packed),
     })
 }
@@ -267,7 +275,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
                 let build = BUILD_REPORTS.keep(p, c.build.as_ref(), Ok(()));
                 TEST_REPORTS.keep(p, Some(test), err).and(build)
             }
-            // The tests did not run: an earlier run's reports are not this one's.
+            // The tests did not run, or there are none: an earlier run's reports are not this one's.
             None => {
                 let tests = TEST_REPORTS.keep(p, None, Ok(()));
                 BUILD_REPORTS.keep(p, c.build.as_ref(), err).and(tests)
