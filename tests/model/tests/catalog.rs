@@ -398,11 +398,11 @@ fn model_claims_are_proved() {
     for c in a.claims {
         assert_eq!(c.status, ClaimStatus::Proved, "claim {} is not proved", c.name);
     }
-    for (prefix, want) in [("Rack.Catalog.", 13), ("Rack.Ledger.", 5), ("Rack.Project.", 7), ("Rack.Workspace.", 5), ("Rack.ToolchainStore.", 9), ("Rack.SelfUpdate.", 7), ("Rack.Check.", 4), ("Rack.Index.", 4), ("Rack.Proofs.", 11), ("Rack.Terminal.", 15)] {
+    for (prefix, want) in [("Rack.Catalog.", 13), ("Rack.Ledger.", 5), ("Rack.Project.", 7), ("Rack.Workspace.", 5), ("Rack.ToolchainStore.", 9), ("Rack.SelfUpdate.", 7), ("Rack.Check.", 7), ("Rack.Index.", 4), ("Rack.Proofs.", 11), ("Rack.Terminal.", 15)] {
         let got = a.claims.iter().filter(|c| c.name.starts_with(prefix)).count();
         assert_eq!(got, want, "claims under {prefix}, want the model's {want} laws");
     }
-    assert_eq!(a.claims.len(), 80, "claims, want the model's 80 laws");
+    assert_eq!(a.claims.len(), 83, "claims, want the model's 83 laws");
     for export in [
         "Rack.Catalog.decide",
         "Rack.Catalog.step",
