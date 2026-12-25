@@ -147,6 +147,10 @@ impl Fixture {
     pub fn sign_next(&mut self, with_list: bool) -> Vec<u8> {
         let seq = self.state.snapshots.len() as i64 + 1;
         let now = self.tick();
+        // Every active toolchain has its file for Linux, or no catalog is made.
+        if !self.state.ledger.files.iter().any(|f| f.platform == rack_schema::LINUX_X86_64) {
+            self.state.append(rack_schema::Change::AddFile(platform_file(rack_schema::LINUX_X86_64)), now).unwrap();
+        }
         let out = self.temp("snapshot");
         let (payload, list) = make_snapshot(&self.state, seq, now, &out).unwrap();
         let previous = self.state.latest().map(|l| l.envelope.clone());
@@ -655,12 +659,13 @@ fn test_state_detects_tampering() {
     let snapshots = f.repo.join(STATE_DIR).join(SNAPSHOTS_DIR);
     let rewrite = |p: PathBuf, old: &str, new: &str, all: bool| {
         let s = std::fs::read_to_string(&p).unwrap();
+        assert!(s.contains(old), "{} has no {old}", p.display());
         std::fs::write(&p, if all { s.replace(old, new) } else { s.replacen(old, new, 1) }).unwrap();
     };
     let cases: Vec<(&str, Box<dyn Fn()>)> = vec![
         ("an event changed", Box::new(|| rewrite(ledger.join("000002.json"), "alice", "mallo", true))),
         ("an event removed", Box::new(|| std::fs::remove_file(ledger.join("000002.json")).unwrap())),
-        ("the last event changed", Box::new(|| rewrite(ledger.join("000003.json"), "\"yanked\"", "\"revoked\"", false))),
+        ("the last event changed", Box::new(|| rewrite(ledger.join("000004.json"), "\"yanked\"", "\"revoked\"", false))),
         ("a snapshot removed", Box::new(|| std::fs::remove_file(snapshots.join("1.json")).unwrap())),
         ("a snapshot changed", Box::new(|| rewrite(snapshots.join("2.json"), "\"signature\":\"", "\"signature\":\"A", false))),
         ("a snapshot replaced by the one before", Box::new(|| std::fs::copy(snapshots.join("1.json"), snapshots.join("2.json")).map(|_| ()).unwrap())),
@@ -858,10 +863,8 @@ fn test_a_platform_list_stands_beside_each_catalog() {
     let old_client = f.client();
     let records = |f: &Fixture| { let p = &f.state.latest().unwrap().parsed; (p.toolchains.clone(), p.cans.clone(), p.owners.clone()) };
     let before = records(&f);
-    for platform in [rack_schema::LINUX_X86_64, rack_schema::MACOS_ARM64] {
-        let now = f.tick();
-        f.state.append(rack_schema::Change::AddFile(platform_file(platform)), now).unwrap();
-    }
+    let now = f.tick();
+    f.state.append(rack_schema::Change::AddFile(platform_file(rack_schema::MACOS_ARM64)), now).unwrap();
     let second = f.snapshot();
     assert_eq!(records(&f), before, "the platform list's records changed the catalog's");
     old_client.accept(&second, f.now).expect("a client that knows no platform list");
@@ -911,6 +914,36 @@ fn test_the_registry_refuses_what_no_client_can() {
         let e = add(change).expect_err(what);
         assert!(e.code == Code::Policy && e.to_string().contains(&why.to_string()), "{what}: {e}");
     }
+}
+
+// No catalog is made or signed while an active toolchain has no file for Linux: a client would find it out for nobody. The refusal
+// names the toolchain and what adds the file. One that is withdrawn needs none.
+#[test]
+fn test_an_active_toolchain_has_its_file_for_linux() {
+    let mut f = Fixture::new();
+    let first = f.snapshot();
+    let now = f.tick();
+    let archive = f.toolchain.manifest.clone();
+    let mut second = rack_registrytest::record(&archive, b"another archive", Status::Active, now);
+    second.id = "0.2.0".into();
+    second.toolchain_module_version = "0.2.0".into();
+    f.state.append(rack_schema::Change::AddToolchain(second), now).unwrap();
+    let out = f.temp("lacking");
+    let err = make_snapshot(&f.state, 2, now, &out).unwrap_err();
+    assert_eq!(rule_of(&err), RULE_TOOLCHAIN, "{err}");
+    assert!(err.to_string().contains("toolchain 0.2.0") && err.to_string().contains("linux-x86_64") && err.to_string().contains("rack registry add-platform"), "{err}");
+    assert!(!out.exists(), "a refused snapshot wrote its files");
+
+    // Nor is such a list signed, whoever made it.
+    let payload = rack_schema::canonical(&f.state.ledger.payload(&f.state.config.registry_id, 2, now, Some(rack_trust::payload_hash(&Envelope::parse(&first).unwrap().payload))).value()).unwrap();
+    let catalog = sign(&payload, &f.key, Some(&first), ReviewPolicy::Required, now).unwrap();
+    let before = std::fs::read(f.list_path(1)).unwrap();
+    let list = f.state.ledger.platforms(&f.state.config.registry_id, 2, rack_trust::payload_hash(&payload), Some(rack_trust::payload_hash(&Envelope::parse(&before).unwrap().payload)));
+    let err = sign_platforms(&rack_schema::canonical(&list.value()).unwrap(), &f.key, &catalog, Some(&before)).unwrap_err();
+    assert_eq!(rule_of(&err), RULE_TOOLCHAIN, "{err}");
+
+    set_toolchain(&mut f.reg.state, "0.2.0", Status::Revoked, "never out", now).unwrap();
+    f.snapshot();
 }
 
 // A platform's file is added only when its public address serves the archive that its record describes in each particular, and

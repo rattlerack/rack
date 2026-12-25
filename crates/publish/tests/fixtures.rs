@@ -22,7 +22,10 @@ fn snapshot_as_recorded(dir: &Path, seq: i64) {
     let recorded = fixture().join(format!("snapshot-{seq}"));
     let recorded_payload = std::fs::read(recorded.join(PAYLOAD_FILE)).unwrap();
     let issued: Time = Payload::parse(&recorded_payload).unwrap().issued_at;
-    let s = State::open(&repo).unwrap();
+    let mut s = State::open(&repo).unwrap();
+    // The recorded ledger is from before the platform list. The list that is made beside the snapshot needs Linux's file of each
+    // toolchain, which is given here and not recorded.
+    s.ledger.files = s.ledger.toolchains.iter().map(rack_registrytest::linux_file).collect();
     let out = dir.join(format!("snapshot-{seq}"));
     let (payload, list) = make_snapshot(&s, seq, issued, &out).unwrap();
     assert!(payload == recorded_payload, "snapshot {seq}'s payload is not the recorded one");

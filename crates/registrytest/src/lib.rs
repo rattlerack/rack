@@ -94,6 +94,26 @@ impl Catalog {
     }
 }
 
+/// The address on GitHub of a toolchain's file for a platform.
+fn github_url(id: &str, platform: &str, digest: &str) -> String {
+    format!("https://github.com/rattlerack/rattle/releases/download/toolchain-{id}/toolchain-{id}-{platform}-{digest}.tar.gz")
+}
+
+/// Linux's file of a toolchain, by its record: the same archive, at its address on GitHub.
+pub fn linux_file(r: &ToolchainRecord) -> PlatformFile {
+    PlatformFile {
+        toolchain: r.id.clone(),
+        platform: rack_schema::LINUX_X86_64.into(),
+        archive: Archive { url: github_url(&r.id, rack_schema::LINUX_X86_64, &r.archive.sha256), ..r.archive.clone() },
+        compiler_sha256: r.compiler_sha256.clone(),
+        upstream_inputs_sha256: digest(format!("the upstream inputs of {}", r.id).as_bytes()),
+        proof_report_sha256: r.proof_report_sha256.clone(),
+        created_at: r.created_at,
+        status: Status::Active,
+        notes: "fixture file".into(),
+    }
+}
+
 /// The URL of a toolchain archive at the toolchains' host, named as section 13.3 names it.
 pub fn asset_url(id: &str, digest: &str) -> String {
     format!("https://{TOOLCHAIN_HOST}/rattle-toolchain/release/{id}/toolchain-{id}-{}-{digest}.tar.gz", rack_schema::TOOLCHAIN_TARGET)
@@ -128,7 +148,7 @@ pub fn platform_record(m: &ToolchainManifest, archive: &[u8], platform: &str, cr
     PlatformFile {
         toolchain: m.id.clone(),
         platform: platform.into(),
-        archive: Archive { url: format!("https://github.com/rattlerack/rattle/releases/download/toolchain-{}/toolchain-{}-{platform}-{d}.tar.gz", m.id, m.id), sha256: d, size_bytes: archive.len() as i64 },
+        archive: Archive { url: github_url(&m.id, platform, &d), sha256: d, size_bytes: archive.len() as i64 },
         compiler_sha256: m.compiler_sha256.clone(),
         upstream_inputs_sha256: digest(inputs.as_bytes()),
         proof_report_sha256: m.proof_report_sha256.clone(),

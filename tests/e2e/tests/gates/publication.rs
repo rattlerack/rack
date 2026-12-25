@@ -53,6 +53,10 @@ impl Registry {
         let record = r.root.join("toolchain.json");
         fs::write(&record, rack_schema::canonical(&toolchain.value()).unwrap()).unwrap();
         r.run(place, "add-toolchain", &["--record", record.to_str().unwrap()]);
+        // Linux's file of it, which a catalog needs. Its address is GitHub's, which a gate cannot answer for: the event
+        // is written as `rack registry add-platform` writes it once that address served the file.
+        let file = rack_registrytest::linux_file(toolchain);
+        rack_publish::State::open(&r.repo).unwrap().append(rack_schema::Change::AddFile(file), rack_schema::Time::now()).unwrap();
         r
     }
 

@@ -8,10 +8,10 @@ use std::path::Path;
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::{Code, Error, Result};
 use rack_schema::{Envelope, Payload, Platforms, ReviewPolicy, Time, format_time};
-use rack_trust::{Candidate, FUTURE_SKEW, PlatformCandidate, PlatformListing, Root, decide_platforms, listing_of, Snapshot as Facts, Verdict, decide, payload_hash, snapshot_of, verify_signature};
+use rack_trust::{Candidate, FUTURE_SKEW, PlatformCandidate, PlatformListing, Root, Status, decide_platforms, listing_of, Snapshot as Facts, Verdict, decide, payload_hash, snapshot_of, verify_signature};
 
 use crate::ledger::MAX_RELEASES;
-use crate::policy::{policy_error, RULE_CAPACITY};
+use crate::policy::{policy_error, RULE_CAPACITY, RULE_TOOLCHAIN};
 use crate::state::{SNAPSHOTS_DIR, STATE_DIR, State, create_file};
 use crate::tree::read_regular;
 
@@ -113,12 +113,23 @@ fn make_platforms(s: &State, sequence: i64, catalog: &Facts) -> Result<Vec<u8>> 
     Ok(list)
 }
 
-/// Checks a platform list as a client would that trusts `prior` and has just taken the catalog, but for its signature.
+/// Checks a platform list as a client would that trusts `prior` and has just taken the catalog, but for its signature; and that
+/// every toolchain that a client may install has its file for Linux in it. A client installs by the list alone, so without the file
+/// the toolchain would be out for nobody.
 fn check_platforms(list: &[u8], registry_matches: bool, catalog: &Facts, prior: Option<&PlatformListing>) -> Result<()> {
     let p = Platforms::parse(list).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the platform list is invalid"))?;
     let listing = listing_of(&p, list).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the platform list's facts"))?;
-    match decide_platforms(prior, catalog, &PlatformCandidate { key_matches: true, signature_valid: true, registry_matches, listing }) {
-        Some(reason) => Err(Error::new(Code::Integrity, format!("a client would refuse this platform list: {reason}"))),
+    if let Some(reason) = decide_platforms(prior, catalog, &PlatformCandidate { key_matches: true, signature_valid: true, registry_matches, listing }) {
+        return Err(Error::new(Code::Integrity, format!("a client would refuse this platform list: {reason}")));
+    }
+    let lacking = catalog.toolchains.iter().find(|t| t.status == Status::Active && p.file(&t.id, rack_schema::LINUX_X86_64).is_none());
+    match lacking {
+        Some(t) => Err(policy_error(
+            RULE_TOOLCHAIN,
+            "",
+            format!("toolchain {} is active and has no file for {} in the platform list, so nobody could install it: put its archive on GitHub, then add that file's record with `rack registry add-platform`", t.id, rack_schema::LINUX_X86_64),
+        )
+        .with("toolchain", &t.id)),
         None => Ok(()),
     }
 }

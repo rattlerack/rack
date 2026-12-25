@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use rack_journeys::World;
-use rack_registrytest::{ORIGIN, REGISTRY_ID, RELEASES, SyntheticToolchain, key, record};
+use rack_registrytest::{ORIGIN, REGISTRY_ID, RELEASES, SyntheticToolchain, key, platform_record, record};
 use rack_schema::{Review, Status};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -41,6 +41,9 @@ fn maintained(name: &str) -> World {
     let rec = record(&toolchain.manifest, &toolchain.archive(), Status::Active, w.issued);
     fs::write(w.at("toolchain.json"), rack_schema::canonical(&rec.value()).unwrap()).unwrap();
     answer(&w, "", 0, &["registry", "add-toolchain", "--repo", "registry", "--record", "toolchain.json"]);
+    let file = platform_record(&toolchain.manifest, &toolchain.archive(), rack_schema::LINUX_X86_64, w.issued);
+    fs::write(w.at("platform.json"), rack_schema::canonical(&file.value()).unwrap()).unwrap();
+    answer(&w, "", 0, &["registry", "add-platform", "--repo", "registry", "--record", "platform.json"]);
 
     answer(&w, "frames", 0, &["lock"]);
     let frames = w.at("frames");

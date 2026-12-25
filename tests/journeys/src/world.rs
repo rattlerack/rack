@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_progress::Progress;
-use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, fixtures, record, root};
+use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, fixtures, linux_file, record, root};
 use rack_schema::{Status, Time};
 use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
@@ -35,6 +35,7 @@ impl Registry {
             }
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
+            origin.put(&linux_file(&r).archive.url, archive.clone());
             origin.put(&r.archive.url, archive);
             if let (Some(pace), "0.2.0") = (pace, id) {
                 origin.pace(&r.archive.url, pace);
