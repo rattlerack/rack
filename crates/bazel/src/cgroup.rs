@@ -40,6 +40,9 @@ pub struct Cgroups {
     next: AtomicI64,
 }
 
+/// What rack needs to start its own scope, and how a user gets it.
+const A_SCOPE_TAKES: &str = "that takes systemd-run and a systemd user session with its bus. Install the dbus-user-session package if this host lacks it, then log in on the console, over SSH or in a desktop session";
+
 fn unsupported(msg: String) -> Error {
     Error::new(Code::UnsupportedHost, msg).with("check", "cgroups")
 }
@@ -171,7 +174,7 @@ pub fn prepare(mount: &Path, self_file: &Path, pid: u32) -> Result<Cgroups> {
         let procs = read_lines(&base.join("cgroup.procs")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", base.display())))?;
         if procs.len() != 1 || procs[0] != pid.to_string() {
             return Err(unsupported(format!(
-                "rack's cgroup {} holds other processes ({}), and rack could not start a scope of its own: that takes systemd-run and a systemd user session, which you have when you log in on the console, over SSH or in a desktop session",
+                "rack's cgroup {} holds other processes ({}), and rack could not start a scope of its own: {A_SCOPE_TAKES}",
                 base.display(),
                 procs.join(", ")
             )));
@@ -194,19 +197,19 @@ pub fn prepare(mount: &Path, self_file: &Path, pid: u32) -> Result<Cgroups> {
 }
 
 /// Checks that `dir` is a cgroup this user may manage, with the controllers rack needs.
-fn check_delegated(dir: &Path) -> Result<()> {
+pub(crate) fn check_delegated(dir: &Path) -> Result<()> {
     let info = fs::metadata(dir).map_err(|e| unsupported(format!("cannot inspect rack's cgroup {}: {e}", dir.display())))?;
     // SAFETY: getuid has no preconditions and cannot fail.
     if info.uid() != unsafe { libc::getuid() } {
         return Err(unsupported(format!(
-            "rack's cgroup {} is not delegated to this user, and rack could not start a scope of its own: that takes systemd-run and a systemd user session, which you have when you log in on the console, over SSH or in a desktop session",
+            "rack's cgroup {} is not delegated to this user, and rack could not start a scope of its own: {A_SCOPE_TAKES}",
             dir.display()
         )));
     }
     for name in ["cgroup.procs", "cgroup.subtree_control"] {
         if !writable(&dir.join(name)) {
             return Err(unsupported(format!(
-                "this user cannot write {}, and rack could not start a scope of its own",
+                "this user cannot write {}, and rack could not start a scope of its own: {A_SCOPE_TAKES}",
                 dir.join(name).display()
             )));
         }

@@ -64,6 +64,9 @@ pub const WORKSPACE_PATH: &str = "/scratch/workspace";
 pub const HOME_PATH: &str = "/scratch/home";
 pub const TEMP_PATH: &str = "/scratch/tmp";
 
+/// The folders, as PATH names them, where a sandboxed command finds the host's programs.
+pub const PROGRAMS_PATH: &str = "/usr/bin:/bin";
+
 /// Finds a program on a PATH, as Go's exec.LookPath does: the first executable regular file of
 /// that name in the PATH's folders.
 pub fn look_path(name: &str, path: &OsStr) -> Option<PathBuf> {

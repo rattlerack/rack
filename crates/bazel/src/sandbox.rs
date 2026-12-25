@@ -20,7 +20,7 @@ use rack_transport::{Cancel, Running};
 use serde::{Deserialize, Serialize};
 
 use crate::cgroup::{Cgroups, Op, delegated};
-use crate::spec::{Confine, Gather, HOME_PATH, Limits, RunResult, SCRATCH_PATH, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, look_path, valid_link};
+use crate::spec::{Confine, Gather, HOME_PATH, Limits, PROGRAMS_PATH, RunResult, SCRATCH_PATH, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, look_path, valid_link};
 
 impl Limits {
     fn validate(&self) -> Result<()> {
@@ -136,7 +136,7 @@ fn env_name(s: &str) -> bool {
 /// The whole environment of a sandbox: nothing is inherited.
 fn base_env() -> BTreeMap<String, String> {
     [
-        ("PATH", "/usr/bin:/bin"),
+        ("PATH", PROGRAMS_PATH),
         ("HOME", HOME_PATH),
         ("TMPDIR", TEMP_PATH),
         ("USER", "rack"),
@@ -212,6 +212,9 @@ impl Sandbox {
             "--unshare-cgroup",
             "--die-with-parent",
             "--new-session",
+            // Run by root, bubblewrap keeps every capability unless told to drop them.
+            "--cap-drop",
+            "ALL",
             "--hostname",
             SANDBOX_HOSTNAME,
         ]

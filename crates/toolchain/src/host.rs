@@ -8,13 +8,24 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use rack_bazel::{Limits, PROBE_LIMITS, Sandbox};
+use rack_bazel::{Limits, PROBE_LIMITS, PROGRAMS_PATH, Sandbox};
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
-/// The consumer host of section 1.3: its operating system.
-pub const HOST_OS: &str = "ubuntu";
-pub const HOST_OS_VERSION: &str = "24.04";
+/// The distributions rack is tested on (section 1.3): ID and VERSION_ID of /etc/os-release, and the
+/// name people know. rack runs on any other that has what a build needs.
+pub const TESTED_HOSTS: [(&str, &str, &str); 3] = [("debian", "12", "Debian 12"), ("debian", "13", "Debian 13"), ("ubuntu", "24.04", "Ubuntu 24.04")];
+/// What a build needs of the host's C libraries, each by the file GCC finds it as, with what has it:
+/// the toolchain's Bazel runs on glibc, libstdc++ and libgcc, and GCC links with glibc's start files.
+pub const HOST_LIBRARIES: [(&str, &str); 5] = [
+    ("ld-linux-x86-64.so.2", "glibc (libc6)"),
+    ("libc.so.6", "glibc (libc6)"),
+    ("crt1.o", "glibc's development files (libc6-dev)"),
+    ("libstdc++.so.6", "GCC's C++ library (libstdc++6)"),
+    ("libgcc_s.so.1", "GCC's runtime library (libgcc-s1)"),
+];
+/// The first bubblewrap that can bound a tmpfs (--size), its major and minor version.
+pub const MIN_BUBBLEWRAP: (u64, u64) = (0, 7);
 /// The memory section 1.3 asks of a host: what a checked build of the example program needs. At
 /// 12 jobs, the most confined operations run with, its largest operation peaked at 7.7 GiB, page
 /// cache included; 12 GiB leaves the system and rack itself more than 4 GiB beside it.
@@ -44,7 +55,10 @@ pub struct Host {
     /// The operating system and architecture, as Go names them: linux, amd64.
     pub os: String,
     pub arch: String,
+    /// Finds a program on this user's PATH, as rack finds bubblewrap.
     pub look_path: LookPath,
+    /// Finds a program where a build does, in the sandbox.
+    pub look_sandboxed: LookPath,
     /// Prepares rack's delegated cgroups, and names the cgroup that holds them.
     pub cgroups: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
     /// Makes the sandbox the doctor probes.
@@ -83,6 +97,7 @@ impl Host {
             os: std::env::consts::OS.into(),
             arch: go_arch(std::env::consts::ARCH).into(),
             look_path: Box::new(|name| rack_bazel::look_path(name, &std::env::var_os("PATH").unwrap_or_default())),
+            look_sandboxed: Box::new(|name| rack_bazel::look_path(name, PROGRAMS_PATH.as_ref())),
             cgroups: Box::new(cgroups),
             sandbox: Box::new(Sandbox::new),
             probe_limits: PROBE_LIMITS,
@@ -142,11 +157,10 @@ impl Host {
         Err(io::Error::other("/proc/meminfo has no MemTotal"))
     }
 
-    /// Finds a program and runs it with `args`, returning its first line.
-    pub(crate) fn tool(&self, cancel: &Cancel, name: &str, args: &[&str]) -> std::result::Result<String, String> {
-        let path = (self.look_path)(name).ok_or_else(|| format!("{name} is not on PATH"))?;
-        let mut cmd = Command::new(&path);
-        cmd.args(args).env_clear().envs([("PATH", "/usr/bin:/bin"), ("LANG", "C.UTF-8"), ("DBUS_SESSION_BUS_ADDRESS", "disabled:")]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    /// Runs the program at `path` with `args`, returning its first line.
+    pub(crate) fn tool(&self, cancel: &Cancel, path: &Path, args: &[&str]) -> std::result::Result<String, String> {
+        let mut cmd = Command::new(path);
+        cmd.args(args).env_clear().envs([("PATH", PROGRAMS_PATH), ("LANG", "C.UTF-8"), ("DBUS_SESSION_BUS_ADDRESS", "disabled:")]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         let shown = format!("{} {}", path.display(), args.join(" "));
         let (status, out) = run_bounded(&mut cmd, cancel, Duration::MAX).map_err(|e| format!("{shown} failed: {e}"))?;
         if !status.success() {

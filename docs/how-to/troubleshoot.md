@@ -16,15 +16,25 @@ each check that fails.
 The host cannot confine a build, so rack refuses it rather than build unconfined.
 
 - **"could not start a scope of its own"**: rack starts itself in a scope of your systemd user session, and there is none, or no
-  `systemd-run`. Log in on the console, over SSH or in a desktop session, rather than through `su` or `sudo`.
-- **"the cpu/memory/pids controller"**: your user manager is not delegated that controller. Ubuntu
-  24.04's `user@.service` delegates all three; check that nothing overrides it
+  `systemd-run`. Log in on the console, over SSH or in a desktop session, rather than through `su` or `sudo`. A minimal Debian
+  also lacks the session's bus: `sudo apt-get install -y dbus-user-session`, then log out and in again.
+- **"the cpu/memory/pids controller"**: your user manager is not delegated that controller. The
+  `user@.service` of Ubuntu 24.04, Debian 12 and Debian 13 delegates all three; check that nothing overrides it
   (`systemctl cat user@.service`).
-- **bubblewrap missing**: `sudo apt-get update && sudo apt-get install -y bubblewrap`.
-- **the sandbox probe fails to make namespaces**: the kernel does not let unprivileged users make user
+- **bash, gcc, coreutils**: the tool is not in `/usr/bin` or `/bin`. A build runs in the sandbox, which finds
+  programs only there, so one elsewhere on your `PATH` does not count. On Ubuntu and Debian:
+  `sudo apt-get install -y bash gcc coreutils`.
+- **libraries**: GCC does not find a file of the C libraries, which the message names with its package. On
+  Ubuntu and Debian: `sudo apt-get install -y gcc libc6-dev`. A distribution whose C library is not glibc cannot
+  run the toolchain.
+- **bubblewrap missing, or older than 0.7**: `sudo apt-get update && sudo apt-get install -y bubblewrap`.
+- **"cgroup.kill"**: the kernel is older than Linux 5.14. Install a newer one.
+- **the sandbox probe fails to make namespaces**: the kernel does not let this user make user
   namespaces. On Ubuntu, AppArmor can restrict them (`sysctl kernel.apparmor_restrict_unprivileged_userns`);
   bubblewrap needs them allowed. Allowing them is your host's security decision, not rack's.
-- **os, cpu, memory, disk**: rack supports Ubuntu 24.04 on x86-64 with AVX2, with 12 GiB of memory
+- **os**: a warning, not a failure: rack is not tested on this distribution. The other checks say whether it has
+  what a build needs.
+- **cpu, memory, disk**: rack needs Linux on x86-64 with AVX2, with 12 GiB of memory
   for complete checked builds and 10 GiB of disk for rack: free, or already holding its toolchains and cache.
   `doctor` reports what this host has. Its memory check fails below 11 GiB, since a machine with 12 GiB
   reports somewhat less.

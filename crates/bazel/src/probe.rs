@@ -10,6 +10,18 @@ use crate::init::Facts;
 use crate::sandbox::Sandbox;
 use crate::spec::{Limits, SCRATCH_PATH, Sink, Spec};
 
+/// Why a sandbox that did not start failed, from its exit status and what bubblewrap said; when the
+/// host withholds namespaces, with where to allow them.
+fn why_it_failed(exit_code: i32, said: &str) -> String {
+    let namespaces = ["new namespace", "new cgroup namespace", "uid map"].iter().any(|w| said.contains(w));
+    let how = if namespaces {
+        ". This user needs user namespaces: allow them in the sysctls user.max_user_namespaces, kernel.unprivileged_userns_clone and kernel.apparmor_restrict_unprivileged_userns, those that this host has"
+    } else {
+        ""
+    };
+    format!("its probe exited with {exit_code} ({said}){how}")
+}
+
 impl Sandbox {
     /// Runs the sandbox with nothing in it and checks from inside that its confinement holds
     /// (S05): only a loopback interface and no route, no host process, home or socket in sight,
@@ -23,7 +35,7 @@ impl Sandbox {
         let fail = |msg: String| Error::new(Code::UnsupportedHost, format!("the sandbox does not hold: {msg}")).with("check", "sandbox");
         let said = String::from_utf8_lossy(&stderr.lock().unwrap()).trim().to_string();
         if res.exit_code != 0 || res.ended().is_some() {
-            return Err(fail(format!("its probe exited with {} ({said})", res.exit_code)));
+            return Err(fail(why_it_failed(res.exit_code, &said)));
         }
         let f: Facts = serde_json::from_slice(&stdout.lock().unwrap()).map_err(|e| fail(format!("its probe's report does not parse: {e}")))?;
         // SAFETY: getuid has no preconditions and cannot fail.
@@ -56,10 +68,31 @@ impl Sandbox {
         let want = limits.scratch_bytes & !4095;
         if f.scratch_bytes != want {
             return Err(fail(format!(
-                "its scratch tmpfs holds {} bytes, not {want}: bubblewrap 0.9 or later is needed for a bounded tmpfs (--size)",
+                "its scratch tmpfs holds {} bytes, not {want}: bubblewrap 0.7 or later is needed for a bounded tmpfs (--size)",
                 f.scratch_bytes
             )));
         }
         Ok(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::why_it_failed;
+
+    // A host without user namespaces is told so and where to allow them, in each of the words
+    // bubblewrap has for it; another failure is passed on as it is.
+    #[test]
+    fn a_host_without_user_namespaces_is_told_how_to_allow_them() {
+        for said in [
+            "bwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces.",
+            "bwrap: No permissions to creating new namespace, likely because the kernel does not allow non-privileged user namespaces.",
+            "bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)",
+            "bwrap: setting up uid map: Permission denied",
+        ] {
+            let why = why_it_failed(1, said);
+            assert!(why.contains(said) && why.contains("user.max_user_namespaces") && why.contains("apparmor_restrict_unprivileged_userns"), "{why}");
+        }
+        assert_eq!(why_it_failed(127, "bwrap: execvp: No such file"), "its probe exited with 127 (bwrap: execvp: No such file)");
     }
 }

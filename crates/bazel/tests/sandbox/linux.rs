@@ -1,6 +1,6 @@
 //! The sandbox on Linux, and Bazel in it. Tests that need a supported host run only when
-//! RACK_SUPPORTED_HOST=1 says they run on one (Ubuntu 24.04 with bubblewrap, started as the only
-//! process of a delegated cgroup scope), and are skipped otherwise; those that build need
+//! RACK_SUPPORTED_HOST=1 says they run on one (which rack doctor passes, started as the only process
+//! of a delegated cgroup scope), and are skipped otherwise; those that build need
 //! RACK_TEST_TOOLCHAIN, an unpacked toolchain folder, too.
 
 use std::collections::BTreeMap;
@@ -18,11 +18,12 @@ use rack_transport::Cancel;
 
 use crate::Scratch;
 
-pub const TESTS: [Test; 19] = [
+pub const TESTS: [Test; 20] = [
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("unsupported_host_fails_closed", unsupported_host_fails_closed),
     ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
     ("probe_holds_on_supported_host", probe_holds_on_supported_host),
+    ("root_keeps_no_capability_in_the_sandbox", root_keeps_no_capability_in_the_sandbox),
     ("t08_malicious_command_is_contained", t08_malicious_command_is_contained),
     ("watchdog_leaves_no_child", watchdog_leaves_no_child),
     ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
@@ -153,6 +154,22 @@ fn probe_holds_on_supported_host() -> Outcome {
     let f = s.probe(&Cancel::new(), test_limits()).unwrap();
     println!("probe: {f}");
     no_operation_cgroups(&s);
+    Ok(())
+}
+
+// Run by root, bubblewrap keeps its capabilities unless told to drop them: a sandbox of root's
+// holds none either, and no program in it can gain one.
+fn root_keeps_no_capability_in_the_sandbox() -> Outcome {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    if unsafe { libc::getuid() } != 0 {
+        return Err("needs root: only then does bubblewrap keep capabilities".into());
+    }
+    let s = supported_host()?;
+    let (res, out, err) = run(&s, Spec { command: cmd("grep -E '^Cap(Inh|Prm|Eff|Bnd|Amb)' /proc/self/status"), limits: test_limits(), ..Spec::default() });
+    assert_eq!(res.exit_code, 0, "{err}");
+    let held: Vec<&str> = out.lines().filter(|l| !l.ends_with("\t0000000000000000")).collect();
+    assert!(out.lines().count() == 5 && held.is_empty(), "root's sandbox holds capabilities: {out}");
+    s.probe(&Cancel::new(), test_limits()).unwrap();
     Ok(())
 }
 
