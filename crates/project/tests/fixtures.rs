@@ -103,6 +103,12 @@ fn copy_project(from: &Path, to: &Path) {
     for f in [MANIFEST_FILE, MODULE_FILE, BUILD_FILE] {
         fs::copy(from.join(f), to.join(f)).unwrap();
     }
+    // Whose tests decide what BUILD.bazel has.
+    for (rel, (_, data)) in tree(&from.join("src")) {
+        let to = to.join("src").join(rel);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(to, data).unwrap();
+    }
 }
 
 /// A lock for a recorded project, its generated digests those of the files in its folder; the demo's cans are the seed cans it depends on.
