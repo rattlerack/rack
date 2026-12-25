@@ -1,11 +1,7 @@
-//! rack's tests of the sandbox and of Bazel in it.
-//!
-//! The test binary is the sandbox's init too, as rack's executable is: started with
-//! INIT_COMMAND, it runs the init. Otherwise it runs the tests its arguments name, by substring,
-//! or exactly with --exact. Tests that need a supported host run only when RACK_SUPPORTED_HOST=1
-//! says they run on one (Ubuntu 24.04 with bubblewrap, started as the only process of a
-//! delegated cgroup scope), and are skipped otherwise; those that build need RACK_TEST_TOOLCHAIN, an
-//! unpacked toolchain folder, too.
+//! The sandbox on Linux, and Bazel in it. Tests that need a supported host run only when
+//! RACK_SUPPORTED_HOST=1 says they run on one (Ubuntu 24.04 with bubblewrap, started as the only
+//! process of a delegated cgroup scope), and are skipped otherwise; those that build need
+//! RACK_TEST_TOOLCHAIN, an unpacked toolchain folder, too.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,61 +13,32 @@ use std::time::{Duration, Instant};
 
 use rack_bazel::*;
 use rack_failure::{Code, Error, Failure};
-use rack_registrytest::{Outcome, Test, run_tests};
+use rack_registrytest::{Outcome, Test};
 use rack_transport::Cancel;
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
-        std::process::exit(init(&args[2..]));
-    }
-    let tests: [Test; 20] = [
-        ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
-        ("unsupported_host_fails_closed", unsupported_host_fails_closed),
-        ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
-        ("probe_holds_on_supported_host", probe_holds_on_supported_host),
-        ("t08_malicious_command_is_contained", t08_malicious_command_is_contained),
-        ("watchdog_leaves_no_child", watchdog_leaves_no_child),
-        ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
-        ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
-        ("a_frozen_sandbox_stands_still", a_frozen_sandbox_stands_still),
-        ("limits_hold", limits_hold),
-        ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
-        ("export_of_a_folder", export_of_a_folder),
-        ("gathered_folders_come_out_of_a_failure_too", gathered_folders_come_out_of_a_failure_too),
-        ("exported_links_are_checked", exported_links_are_checked),
-        ("operation_bounds_swap", operation_bounds_swap),
-        ("build_checks_proofs_and_tests_run", build_checks_proofs_and_tests_run),
-        ("false_proof_fails_as_proof_failure", false_proof_fails_as_proof_failure),
-        ("failing_test_fails_as_test_failure", failing_test_fails_as_test_failure),
-        ("a_long_message_is_kept_whole", a_long_message_is_kept_whole),
-        ("t08_malicious_bazel_module_is_contained", t08_malicious_bazel_module_is_contained),
-    ];
-    run_tests(&tests);
-}
+use crate::Scratch;
 
-/// A folder for one test, removed when it ends.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        use std::hash::{BuildHasher, Hasher};
-        let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
-        let dir = std::env::temp_dir().join(format!("rack-bazel-{name}-{}-{n}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = rack_project::remove_tree(&self.0);
-    }
-}
+pub const TESTS: [Test; 19] = [
+    ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
+    ("unsupported_host_fails_closed", unsupported_host_fails_closed),
+    ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
+    ("probe_holds_on_supported_host", probe_holds_on_supported_host),
+    ("t08_malicious_command_is_contained", t08_malicious_command_is_contained),
+    ("watchdog_leaves_no_child", watchdog_leaves_no_child),
+    ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
+    ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
+    ("a_frozen_sandbox_stands_still", a_frozen_sandbox_stands_still),
+    ("limits_hold", limits_hold),
+    ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
+    ("export_of_a_folder", export_of_a_folder),
+    ("gathered_folders_come_out_of_a_failure_too", gathered_folders_come_out_of_a_failure_too),
+    ("operation_bounds_swap", operation_bounds_swap),
+    ("build_checks_proofs_and_tests_run", build_checks_proofs_and_tests_run),
+    ("false_proof_fails_as_proof_failure", false_proof_fails_as_proof_failure),
+    ("failing_test_fails_as_test_failure", failing_test_fails_as_test_failure),
+    ("a_long_message_is_kept_whole", a_long_message_is_kept_whole),
+    ("t08_malicious_bazel_module_is_contained", t08_malicious_bazel_module_is_contained),
+];
 
 /// A sandbox on a host that section 1.3 supports, which these tests are told they run on by
 /// RACK_SUPPORTED_HOST=1. There, a sandbox that cannot be made is a failure, not a skip.
@@ -491,30 +458,6 @@ fn gathered_folders_come_out_of_a_failure_too() -> Outcome {
     // A link in such a folder is refused, and nothing is exported.
     let (res, _, stderr) = run(&s, spec(&format!("{make}; ln -s /given/own/a.tar /scratch/bin/b.record/l"), "linked"));
     assert!(res.exit_code == 125 && stderr.contains("is not a regular file") && !dir.path().join("linked").exists(), "exit {}, {stderr}", res.exit_code);
-    Ok(())
-}
-
-// What the sandbox says of links is checked on the host before a path of it is used.
-fn exported_links_are_checked() -> Outcome {
-    let dir = Scratch::new("links");
-    fs::create_dir_all(dir.path().join("links")).unwrap();
-    for (links, good) in [
-        (r#"{"a/b":"/toolchain/lib/std"}"#, true),
-        (r#"{"a":"/scratch/workspace/src/lib.rt"}"#, true),
-        (r#"{"a":"/etc/passwd"}"#, false),
-        (r#"{"a":"/toolchain/../etc/passwd"}"#, false),
-        (r#"{"../a":"/toolchain/lib"}"#, false),
-        (r#"{"/a":"/toolchain/lib"}"#, false),
-        (r#"{"a":"/toolchainother/x"}"#, false),
-        ("[]", false),
-    ] {
-        fs::write(dir.path().join("links/t.json"), links).unwrap();
-        let got = read_links(dir.path(), "t");
-        assert_eq!(got.is_ok(), good, "{links}: {got:?}");
-        if let Err(e) = got {
-            assert_eq!(e.code, Code::Integrity, "{links}");
-        }
-    }
     Ok(())
 }
 

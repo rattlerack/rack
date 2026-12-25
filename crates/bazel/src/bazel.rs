@@ -15,7 +15,7 @@ use rack_transport::Cancel;
 use serde::Deserialize;
 
 use crate::report;
-use crate::sandbox::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree};
+use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree};
 
 /// A Bazel workspace that an installed toolchain builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -723,7 +723,7 @@ mod tests {
             registries: vec![],
             jobs: 1,
             memory_mb: 1,
-            limits: crate::sandbox::BUILD_LIMITS,
+            limits: crate::spec::BUILD_LIMITS,
             links: BTreeMap::new(),
             progress: Default::default(),
             results: None,

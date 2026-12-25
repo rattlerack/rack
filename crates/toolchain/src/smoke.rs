@@ -1,8 +1,6 @@
 //! The toolchain's smoke check: its tools run once each before it is installed or used.
 
-use std::fs::File;
 use std::io::Read;
-use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -33,13 +31,10 @@ fn brief(out: &str, err: Option<&str>) -> String {
 /// Runs one tool with `home` as its folder and home, its stdout and stderr in one stream, and
 /// returns what it wrote with the failure, if it failed.
 fn run(cancel: &Cancel, root: &Path, home: &Path, tool: &str, args: &[&str]) -> (String, Option<String>) {
-    let mut fds = [0; 2];
-    // SAFETY: fds is an array of two descriptors for the call to fill.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return (String::new(), Some(format!("cannot make a pipe: {}", std::io::Error::last_os_error())));
-    }
-    // SAFETY: both descriptors were just made and belong to this process alone.
-    let (r, w) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let (mut r, w) = match std::io::pipe() {
+        Ok(ends) => ends,
+        Err(e) => return (String::new(), Some(format!("cannot make a pipe: {e}"))),
+    };
     let w2 = match w.try_clone() {
         Ok(w2) => w2,
         Err(e) => return (String::new(), Some(e.to_string())),
@@ -64,7 +59,7 @@ fn run(cancel: &Cancel, root: &Path, home: &Path, tool: &str, args: &[&str]) -> 
     drop(cmd);
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
-        let _ = File::from(r).read_to_end(&mut out);
+        let _ = r.read_to_end(&mut out);
         out
     });
     let start = Instant::now();

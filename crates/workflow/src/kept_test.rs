@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use rack_project::{PartAction, Reason, decide_part};
 use rack_registrytest::Home;
 
-use crate::kept::Part;
+use crate::kept::{Part, boot};
 
 fn part(home: &Home, key: &str) -> Part {
     Part { dir: home.path().join("state/part"), key: key.into() }
@@ -87,6 +87,8 @@ fn a_copied_part_is_used_once_its_files_are_hashed() {
     let p = put(&home, "k");
     let copy = Part { dir: home.path().join("state/copy"), key: "k".into() };
     copy_tree(&p.dir, &copy.dir);
+    // Stamps count only once the clock's tick in which the files were written is over.
+    std::thread::sleep(std::time::Duration::from_millis(50));
     let record = fs::read(copy.dir.join("record.json")).unwrap();
     assert_eq!(decide_part(copy.look()), PartAction::Use);
     let again = fs::read(copy.dir.join("record.json")).unwrap();
@@ -107,10 +109,11 @@ fn stamps_count_only_in_their_boot() {
     let home = Home::new("kept-boot");
     let p = put(&home, "k");
     let record = p.dir.join("record.json");
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let boot = boot();
+    assert!(!boot.is_empty(), "this host names no boot");
     let before = fs::read_to_string(&record).unwrap();
-    assert_eq!(before.matches(boot.trim()).count(), 1, "{before}");
-    let earlier = before.replace(boot.trim(), "an-earlier-boot");
+    assert_eq!(before.matches(boot.as_str()).count(), 1, "{before}");
+    let earlier = before.replace(boot.as_str(), "an-earlier-boot");
     fs::write(&record, &earlier).unwrap();
     assert_eq!(decide_part(p.look()), PartAction::Use);
     assert_eq!(fs::read_to_string(&record).unwrap(), before, "the record keeps the earlier boot");

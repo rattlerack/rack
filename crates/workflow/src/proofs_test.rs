@@ -754,7 +754,9 @@ fn a_build_that_left_no_result_exports_none() {
 }
 
 // A disk that fills while results are fetched or unpacked, though it was said to have room: here a
-// file system of 4 MiB, in a mount namespace of this test's own.
+// file system of 4 MiB, in a mount namespace of this test's own. A Linux test: macOS has no such
+// namespace, and what it tries is the same code there.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_disk_that_fills_on_the_way_stops_nothing() {
     const INSIDE: &str = "RACK_TEST_ON_A_SMALL_DISK";

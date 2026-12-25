@@ -24,9 +24,12 @@ mod workspace;
 use rack_registrytest::{Test, run_tests};
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
-        std::process::exit(rack_bazel::init(&args[2..]));
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
+            std::process::exit(rack_bazel::init(&args[2..]));
+        }
     }
     let tests: [Test; 13] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),

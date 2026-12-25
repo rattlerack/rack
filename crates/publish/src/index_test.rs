@@ -97,10 +97,16 @@ fn test_the_index_holds_entries_alone() {
         let err = Index::read(&f.index_dir()).unwrap_err();
         assert!(rule_of(&err) == RULE_INDEX && err.to_string().contains(what), "{err}");
     };
+    let entry = std::fs::read(f.entry_file("hexbite")).unwrap();
     for name in ["notes.txt", "Hexbite.toml", "core.toml", ".hidden.toml"] {
-        write_file(&cans.join(name), &std::fs::read(f.entry_file("hexbite")).unwrap());
+        // A filesystem without case holds one of two such names: here the wrong one.
+        if cans.join(name).exists() {
+            std::fs::remove_file(cans.join(name)).unwrap();
+        }
+        write_file(&cans.join(name), &entry);
         refused(&format!("cans/{name}"));
         std::fs::remove_file(cans.join(name)).unwrap();
+        write_file(&f.entry_file("hexbite"), &entry);
     }
     std::os::unix::fs::symlink(f.entry_file("hexbite"), cans.join("link.toml")).unwrap();
     refused("cans/link.toml");

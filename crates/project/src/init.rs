@@ -69,14 +69,17 @@ fn template_files(kind: &str, name: &str, toolchain_id: &str) -> Result<BTreeMap
     Ok(files)
 }
 
-/// Renames `from` to `to`, failing with EEXIST when `to` exists, even as an empty folder
-/// (renameat2 with RENAME_NOREPLACE).
+/// Renames `from` to `to`, failing with EEXIST when `to` exists, even as an empty folder.
 pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
     let to = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
     // The system call itself: the musl that Rust's static target links has no renameat2 function.
     // SAFETY: both paths are NUL-terminated and alive for the call, whose arguments are renameat2(2)'s.
+    #[cfg(target_os = "linux")]
     let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    // SAFETY: both paths are NUL-terminated and alive for the call.
+    #[cfg(target_os = "macos")]
+    let r = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
     if r != 0 {
         return Err(io::Error::last_os_error());
     }

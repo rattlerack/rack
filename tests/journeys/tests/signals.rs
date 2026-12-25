@@ -140,8 +140,8 @@ fn a_program_that_rack_ends_is_told_of_on_the_terminal_too() {
 #[test]
 fn ctrl_z_stops_the_build_with_rack_and_fg_goes_on() {
     let w = world("suspend");
-    let mut s = w.rack("app", &["build"]).terminals(true, true, true).slow(30).shell("\"$@\"; echo \"stopped $?\"; read -r line; echo \"typed $line\"; fg > /dev/null; echo \"ended $?\"").start();
-    s.sees("of 100").types(CTRL_Z).sees("stopped 148");
+    let mut s = w.rack("app", &["build"]).terminals(true, true, true).slow(30).dash("\"$@\"; echo \"stopped $?\"; read -r line; echo \"typed $line\"; fg > /dev/null; echo \"ended $?\"").start();
+    s.sees("of 100").types(CTRL_Z).sees(&format!("stopped {}", 128 + libc::SIGTSTP));
     let (then, _) = (s.screen(), s.waits(1000));
     assert_eq!(s.screen(), then, "something is drawn while rack is stopped");
     assert!(!then.iter().any(|r| r.contains("Ctrl-C cancel")), "the view was left on the screen: {then:?}");

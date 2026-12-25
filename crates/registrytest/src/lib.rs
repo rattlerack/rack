@@ -335,7 +335,8 @@ impl Home {
         let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
         let dir = std::env::temp_dir().join(format!("rack-{name}-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a test's home folder");
-        Home(dir)
+        // As a process in it names it: macOS's folder for temporary files lies behind a link.
+        Home(std::fs::canonicalize(dir).expect("a test's home folder"))
     }
 
     pub fn path(&self) -> &Path {

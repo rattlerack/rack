@@ -46,7 +46,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
-| `crates/bazel` | The confined bubblewrap sandbox in a delegated cgroup, its init and probe, and Bazel's build, test and module graph run in it |
+| `crates/bazel` | What confines a command: on Linux the bubblewrap sandbox in a delegated cgroup, with its init and probe; on macOS nothing, so rack refuses to run one there. Bazel's build, test and module graph, run in it |
 | `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
 | `crates/publish` | A can's archive, the index of cans, the publication policy and the registry's catalog |

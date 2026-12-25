@@ -126,7 +126,7 @@ impl Manager {
         // The sandbox: delegated cgroups, then a probe of its confinement.
         let cgroups = (h.cgroups)();
         match &cgroups {
-            Ok(c) => add(&mut r, "cgroups", PASS, format!("delegated cgroup v2 {} with memory, pids and cpu", c.base.display())),
+            Ok(c) => add(&mut r, "cgroups", PASS, format!("delegated cgroup v2 {} with memory, pids and cpu", c.display())),
             Err(e) => add(&mut r, "cgroups", FAIL, e.to_string()),
         }
         if bwrap.is_err() || cgroups.is_err() {

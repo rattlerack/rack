@@ -27,5 +27,6 @@ rack-registrytest.workspace = true
 # their own main tells the two apart.
 [[test]]
 name = "sandbox"
+path = "tests/sandbox/main.rs"
 harness = false
 

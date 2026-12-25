@@ -31,8 +31,8 @@ pub struct Cmd {
     terminals: [bool; 3],
     input: String,
     size: (u16, u16),
-    /// A script of bash that runs the command as "$@".
-    shell: Option<String>,
+    /// A shell and its arguments, with a script that runs the command as "$@".
+    shell: Option<(&'static [&'static str], String)>,
 }
 
 impl Cmd {
@@ -94,7 +94,14 @@ impl Cmd {
 
     /// Runs the command from a script of bash, with job control, as "$@".
     pub fn shell(mut self, script: &str) -> Cmd {
-        self.shell = Some(format!("set -m\n{script}"));
+        self.shell = Some((&["bash", "--norc"], format!("set -m\n{script}")));
+        self
+    }
+
+    /// The same from a script of dash, which sees that a job of its script stopped: macOS's bash does
+    /// so only at a prompt.
+    pub fn dash(mut self, script: &str) -> Cmd {
+        self.shell = Some((&["dash"], format!("set -m\n{script}")));
         self
     }
 
@@ -102,9 +109,9 @@ impl Cmd {
     pub fn start(self) -> Session {
         let mut c = match &self.shell {
             None => Command::new(self.rack),
-            Some(script) => {
-                let mut c = Command::new("bash");
-                c.args(["--norc", "-c", script, "bash", self.rack]);
+            Some((shell, script)) => {
+                let mut c = Command::new(shell[0]);
+                c.args(&shell[1..]).args(["-c", script, shell[0], self.rack]);
                 c
             }
         };
@@ -125,7 +132,7 @@ pub struct Session {
     child: Child,
     /// The terminal's end that a person has.
     far: File,
-    /// The end the command has, held so that its settings can be read once it ended.
+    /// The end the command has, held so that the terminal keeps its settings until they are read.
     near: Option<OwnedFd>,
     /// The screen, and every byte written to it.
     screen: Arc<Mutex<(vt100::Parser, Vec<u8>)>>,
@@ -300,10 +307,12 @@ impl Session {
             std::thread::sleep(Duration::from_millis(5));
         };
         let near = self.near.take().unwrap();
+        // Of the end a person has: macOS takes the other from every process once the command, whose
+        // terminal it is, has ended.
         // SAFETY: a zeroed termios is valid for the call to fill.
         let cooked = unsafe {
             let mut t: libc::termios = std::mem::zeroed();
-            libc::tcgetattr(near.as_raw_fd(), &mut t) == 0 && t.c_lflag & (libc::ECHO | libc::ICANON) == libc::ECHO | libc::ICANON
+            libc::tcgetattr(self.far.as_raw_fd(), &mut t) == 0 && t.c_lflag & (libc::ECHO | libc::ICANON) == libc::ECHO | libc::ICANON
         };
         drop(near);
         self.drawing.join().unwrap();
@@ -328,9 +337,9 @@ impl Session {
 /// A new terminal of this many columns and rows: the end a person has, and the command's.
 fn open_pty((columns, rows): (u16, u16)) -> (OwnedFd, OwnedFd) {
     let (mut far, mut near) = (-1, -1);
-    let size = libc::winsize { ws_row: rows, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 };
+    let mut size = libc::winsize { ws_row: rows, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: openpty fills the two descriptors and reads the size.
-    let opened = unsafe { libc::openpty(&mut far, &mut near, std::ptr::null_mut(), std::ptr::null_mut(), &size) };
+    let opened = unsafe { libc::openpty(&mut far, &mut near, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut size) };
     assert_eq!(opened, 0, "no terminal: {}", std::io::Error::last_os_error());
     // SAFETY: both were just opened, and are owned here.
     let ends = unsafe { (OwnedFd::from_raw_fd(far), OwnedFd::from_raw_fd(near)) };

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rack_bazel::{BUILD_LIMITS, INIT_COMMAND, Limits, Sandbox};
+use rack_bazel::{BUILD_LIMITS, Limits, Sandbox};
 use rack_failure::{Code, Failure};
 use rack_project::Workspace;
 use rack_registry::Roots;
@@ -22,7 +22,8 @@ use rack_workflow::{LIBRARY_OUTPUTS, Quick, Staged, Trial, StagedRun, build_stag
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some(INIT_COMMAND) {
+    #[cfg(target_os = "linux")]
+    if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
     if args.get(1).map(String::as_str) == Some(PREPARE_HERE) {

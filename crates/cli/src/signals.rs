@@ -2,9 +2,8 @@
 //! run` has started it; before that, and in every other command, the first cancels what runs and
 //! the next ends rack at once. Ctrl-Z stops the command with what it runs.
 
-use std::fs::File;
 use std::io::Read;
-use std::os::fd::FromRawFd;
+use std::os::fd::IntoRawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Mutex;
 
@@ -67,15 +66,10 @@ fn stop(cancel: &Cancel) {
 /// a pipe, which a thread reads. A program that rack starts gets the default dispositions back when it
 /// is executed.
 pub fn watch(cancel: &Cancel) {
-    let mut fds = [0; 2];
-    // SAFETY: fds has room for the two descriptors pipe2 returns.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return;
-    }
-    SIGNALLED.store(fds[1], Ordering::Relaxed);
+    let Ok((mut read_end, write_end)) = std::io::pipe() else { return };
+    // The handler's for as long as rack runs.
+    SIGNALLED.store(write_end.into_raw_fd(), Ordering::Relaxed);
     let cancel = cancel.clone();
-    // SAFETY: fds[0] is the read end just made, owned by the file from here on.
-    let mut read_end = unsafe { File::from_raw_fd(fds[0]) };
     std::thread::spawn(move || {
         let (mut byte, mut phase) = ([0u8; 1], Phase::Running);
         while read_end.read(&mut byte).is_ok_and(|n| n == 1) {

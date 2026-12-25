@@ -81,8 +81,21 @@ pub(crate) fn io_err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> Error
 
 /// The host's present boot. A stamp is taken for good only with one, so a host that names none has
 /// its files hashed each time.
+#[cfg(target_os = "linux")]
 pub(crate) fn boot() -> String {
     fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default()
+}
+
+/// The host's present boot, or nothing on a host that names none.
+#[cfg(target_os = "macos")]
+pub(crate) fn boot() -> String {
+    let mut id = [0u8; 64];
+    let mut len = id.len();
+    // SAFETY: the name is NUL-terminated, and the call writes at most `len` bytes to `id`.
+    if unsafe { libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), id.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } != 0 {
+        return String::new();
+    }
+    id[..len].split(|b| *b == 0).next().and_then(|id| std::str::from_utf8(id).ok()).unwrap_or_default().to_string()
 }
 
 pub(crate) fn hash(path: &Path) -> io::Result<String> {

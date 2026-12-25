@@ -288,6 +288,13 @@ fn test_read_project_refuses_a_root_name_in_another_case() {
         let home = Home::new("miscased");
         let dir = home.path().join("hexbite");
         write_project(&dir, &tree, 0o644, T0);
+        // Such a filesystem holds one of the two names: here the wrong one.
+        let own = dir.join(name);
+        if own.is_dir() {
+            std::fs::remove_dir_all(&own).unwrap();
+        } else if own.exists() {
+            std::fs::remove_file(&own).unwrap();
+        }
         write_file(&dir.join(path), b"x\n");
         let err = read_project(&dir).unwrap_err();
         assert_eq!((rule_of(&err).as_str(), err.details.get("file").map(String::as_str)), (RULE_FILES, Some(name)), "{path}: {err}");

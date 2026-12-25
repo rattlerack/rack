@@ -16,6 +16,13 @@ use crate::json::J;
 use crate::speak::{Answer, Session};
 
 /// The CPUs this process may run on.
+#[cfg(target_os = "macos")]
+fn cpus() -> i32 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as i32)
+}
+
+/// The CPUs this process may run on.
+#[cfg(target_os = "linux")]
 fn cpus() -> i32 {
     // SAFETY: a zeroed cpu_set_t is a valid empty set for sched_getaffinity to fill.
     unsafe {

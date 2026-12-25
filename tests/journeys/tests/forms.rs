@@ -226,9 +226,12 @@ fn a_failure_shows_what_and_where_and_what_next() {
 #[test]
 fn a_stdout_that_cannot_be_written_is_an_error() {
     let w = world("full");
+    // Its end lies past what a file may hold, and the shell has a write there fail.
+    std::fs::File::create(w.at("full")).unwrap().set_len(4 << 20).unwrap();
+    let full = format!("trap '' XFSZ; ulimit -f 1024; {{ cat > /dev/null; \"$@\" >&0; }} 0<> '{}'", w.at("full").display());
     for args in [&["search"][..], &["--json", "search"], &["--version"], &["--help"]] {
-        let e = w.rack("app", args).terminals(false, false, false).shell("\"$@\" > /dev/full").run();
-        assert!(e.code == 7 && e.stderr.contains("stdout cannot be written: No space left on device"), "{args:?}: {e:?}");
+        let e = w.rack("app", args).terminals(false, false, false).shell(&full).run();
+        assert!(e.code == 7 && e.stderr.contains("stdout cannot be written: File too large"), "{args:?}: {e:?}");
     }
     // A reader that has what it wanted is no error.
     let e = w.rack("app", &["search"]).terminals(false, false, false).shell("\"$@\" | true; exit ${PIPESTATUS[0]}").run();

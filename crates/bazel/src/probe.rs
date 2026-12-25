@@ -2,17 +2,13 @@
 //! holds.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
 use crate::init::Facts;
-use crate::sandbox::{BUILD_LIMITS, Limits, SCRATCH_PATH, Sandbox, Sink, Spec};
-
-/// The limits of the sandbox the probe makes: the build's, for ten seconds, so that a probe
-/// establishes exactly the limits a build gets.
-pub const PROBE_LIMITS: Limits = Limits { timeout: Duration::from_secs(10), ..BUILD_LIMITS };
+use crate::sandbox::Sandbox;
+use crate::spec::{Limits, SCRATCH_PATH, Sink, Spec};
 
 impl Sandbox {
     /// Runs the sandbox with nothing in it and checks from inside that its confinement holds

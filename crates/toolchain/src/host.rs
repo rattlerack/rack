@@ -6,10 +6,9 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rack_bazel::{Cgroups, Limits, PROBE_LIMITS, Sandbox};
+use rack_bazel::{Limits, PROBE_LIMITS, Sandbox};
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
@@ -46,14 +45,24 @@ pub struct Host {
     pub os: String,
     pub arch: String,
     pub look_path: LookPath,
-    /// Prepares rack's delegated cgroups.
-    pub cgroups: Box<dyn Fn() -> Result<Arc<Cgroups>> + Send + Sync>,
+    /// Prepares rack's delegated cgroups, and names the cgroup that holds them.
+    pub cgroups: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
     /// Makes the sandbox the doctor probes.
     pub sandbox: Box<dyn Fn() -> Result<Sandbox> + Send + Sync>,
     /// The limits the doctor's probe establishes.
     pub probe_limits: Limits,
     /// The free space for this user on the file system that holds a folder.
     pub free_bytes: FreeBytes,
+}
+
+#[cfg(target_os = "linux")]
+fn cgroups() -> Result<PathBuf> {
+    rack_bazel::delegated().map(|c| c.base.clone())
+}
+
+#[cfg(target_os = "macos")]
+fn cgroups() -> Result<PathBuf> {
+    Err(Error::new(Code::UnsupportedHost, "macOS has no cgroups").with("check", "cgroups"))
 }
 
 /// Go's name of an architecture.
@@ -74,7 +83,7 @@ impl Host {
             os: std::env::consts::OS.into(),
             arch: go_arch(std::env::consts::ARCH).into(),
             look_path: Box::new(|name| rack_bazel::look_path(name, &std::env::var_os("PATH").unwrap_or_default())),
-            cgroups: Box::new(rack_bazel::delegated),
+            cgroups: Box::new(cgroups),
             sandbox: Box::new(Sandbox::new),
             probe_limits: PROBE_LIMITS,
             free_bytes: Box::new(free_bytes),

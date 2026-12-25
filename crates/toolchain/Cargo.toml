@@ -17,7 +17,6 @@ rack-trust.workspace = true
 rack-transport.workspace = true
 rack-bazel.workspace = true
 sha2.workspace = true
-libc.workspace = true
 
 [dev-dependencies]
 rack-registrytest.workspace = true

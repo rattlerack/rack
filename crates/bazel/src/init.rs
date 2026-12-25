@@ -14,7 +14,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::{GATHERED, Gather, HOME_PATH, INPUT_PATH, InitConfig, MAX_EXPORTED, SANDBOX_HOSTNAME, SCRATCH_PATH, TOOLCHAIN_PATH, STARTED_BYTE, WORKSPACE_PATH, valid_link};
+use crate::sandbox::{InitConfig, MAX_EXPORTED, SANDBOX_HOSTNAME, STARTED_BYTE};
+use crate::spec::{GATHERED, Gather, HOME_PATH, INPUT_PATH, SCRATCH_PATH, TOOLCHAIN_PATH, WORKSPACE_PATH, valid_link};
 
 /// The init's own status when it, and not the command, fails.
 pub(crate) const FAILED: i32 = 125;

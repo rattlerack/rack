@@ -91,10 +91,15 @@ pub(crate) fn make_temp_dir(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
 /// The bytes free for this user on the file system that holds `path`.
 pub fn free_bytes(path: &Path) -> io::Result<u64> {
     let c = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    // SAFETY: an all-zero statvfs is a valid value for the call to fill.
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: c is a NUL-terminated path and st a valid statvfs, both alive for the call.
-    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+    // macOS's statvfs counts blocks in 32 bits, and its f_bsize is not their size: statfs has both right.
+    #[cfg(target_os = "macos")]
+    use libc::statfs as stat;
+    #[cfg(target_os = "linux")]
+    use libc::statvfs as stat;
+    // SAFETY: an all-zero value of the structure is valid for the call to fill.
+    let mut st: stat = unsafe { std::mem::zeroed() };
+    // SAFETY: c is a NUL-terminated path and st a valid structure, both alive for the call.
+    if unsafe { stat(c.as_ptr(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(st.f_bavail as u64 * st.f_bsize as u64)

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use rack_failure::{Code, Error, Result};
 
-use crate::sandbox::Limits;
+use crate::spec::Limits;
 
 /// The filesystem magic of a cgroup v2 mount (statfs(2)).
 const CGROUP2_MAGIC: i64 = 0x6367_7270;

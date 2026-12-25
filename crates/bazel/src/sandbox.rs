@@ -1,4 +1,4 @@
-//! The sandbox (specification S05, F17): bubblewrap with user, mount, PID, IPC, UTS, cgroup and
+//! The sandbox on Linux (specification S05, F17): bubblewrap with user, mount, PID, IPC, UTS, cgroup and
 //! network namespaces, a per-operation delegated cgroup v2 with memory, process and CPU limits,
 //! a bounded tmpfs for every writable path, no inherited environment, home, secrets or host
 //! sockets, and a watchdog that ends the sandbox's every process.
@@ -8,7 +8,6 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -21,41 +20,7 @@ use rack_transport::{Cancel, Running};
 use serde::{Deserialize, Serialize};
 
 use crate::cgroup::{Cgroups, Op, delegated};
-
-/// Bounds one sandboxed operation (S05, N10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Limits {
-    /// memory.max: the sandbox's memory, its tmpfs included.
-    pub memory_bytes: i64,
-    /// pids.max: the most processes and threads at once.
-    pub pids: i64,
-    /// cpu.max's quota, in whole CPUs.
-    pub cpus: i32,
-    /// Bounds the tmpfs that holds every writable path.
-    pub scratch_bytes: i64,
-    /// RLIMIT_FSIZE: the largest file a process may write.
-    pub file_bytes: i64,
-    /// Bounds what the sandbox writes to stdout and stderr together; past it, the sandbox is
-    /// ended.
-    pub output_bytes: i64,
-    /// Bounds the operation's wall time.
-    pub timeout: Duration,
-}
-
-/// A build's or a test's limits: 24 GiB of memory, 256 processes, 12 CPUs, a 10 GiB scratch
-/// tmpfs and 30 minutes (N10).
-pub const BUILD_LIMITS: Limits = Limits {
-    memory_bytes: 24 << 30,
-    pids: 256,
-    cpus: 12,
-    scratch_bytes: 10 << 30,
-    file_bytes: 10 << 30,
-    output_bytes: 64 << 20,
-    timeout: Duration::from_secs(30 * 60),
-};
-
-/// A program run's limits: the same bounds, for 60 seconds (N10).
-pub const RUN_LIMITS: Limits = Limits { timeout: Duration::from_secs(60), ..BUILD_LIMITS };
+use crate::spec::{Confine, Gather, HOME_PATH, Limits, RunResult, SCRATCH_PATH, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, look_path, valid_link};
 
 impl Limits {
     fn validate(&self) -> Result<()> {
@@ -66,16 +31,6 @@ impl Limits {
     }
 }
 
-// Paths inside the sandbox. They are fixed, so that builds are reproducible wherever the toolchain
-// and the project lie on the host (S05).
-pub const TOOLCHAIN_PATH: &str = "/toolchain";
-pub const INPUT_PATH: &str = "/input";
-pub const CAS_PATH: &str = "/cas";
-pub const GIVEN_PATH: &str = "/given";
-pub const SCRATCH_PATH: &str = "/scratch";
-pub const WORKSPACE_PATH: &str = "/scratch/workspace";
-pub const HOME_PATH: &str = "/scratch/home";
-pub const TEMP_PATH: &str = "/scratch/tmp";
 pub(crate) const INIT_PATH: &str = "/rack/init";
 
 /// The argument with which rack's executable runs as the sandbox's init. It is not a command for
@@ -100,12 +55,6 @@ pub struct Sandbox {
     pub cgroups: Arc<Cgroups>,
 }
 
-/// Finds a program on a PATH, as Go's exec.LookPath does: the first executable regular file of
-/// that name in the PATH's folders.
-pub fn look_path(name: &str, path: &OsStr) -> Option<PathBuf> {
-    std::env::split_paths(path).filter(|d| !d.as_os_str().is_empty()).map(|d| d.join(name)).find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
-}
-
 /// Finds bubblewrap on `path`, failing closed with UNSUPPORTED_HOST when it is missing.
 pub fn find_bwrap(path: &OsStr) -> Result<PathBuf> {
     look_path("bwrap", path).ok_or_else(|| Error::new(Code::UnsupportedHost, "bubblewrap (bwrap) is not installed: install the bubblewrap package").with("check", "bubblewrap"))
@@ -120,13 +69,6 @@ impl Sandbox {
         let cgroups = delegated()?;
         Ok(Sandbox { bwrap, self_exe, cgroups })
     }
-}
-
-/// What confines a command: [`Sandbox`], or, in rack's own tests, what stands in for it.
-pub trait Confine: Send + Sync {
-    /// Runs `spec`'s command confined and returns how it ended. An error means that the confinement
-    /// itself could not be made or cleaned up, never that the command failed.
-    fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult>;
 }
 
 impl Confine for Sandbox {
@@ -182,125 +124,8 @@ impl Running for Under {
     }
 }
 
-/// Where a sandboxed command's output goes.
-pub type Sink = Arc<Mutex<dyn Write + Send>>;
-
-/// One sandboxed command.
-#[derive(Clone, Default)]
-pub struct Spec {
-    /// Host folders bound read-only at /toolchain, /input and /cas; each may be absent. Input is copied
-    /// into /scratch/workspace, where the command starts and may write.
-    pub toolchain: Option<PathBuf>,
-    pub input: Option<PathBuf>,
-    pub cas: Option<PathBuf>,
-    /// More host folders, by name, each bound read-only at /given/NAME.
-    pub given: BTreeMap<String, PathBuf>,
-    /// Folders of regular files the init copies into the scratch, where the command may write:
-    /// by path under /scratch, the absolute path inside the sandbox that each is copied from.
-    pub copies: BTreeMap<String, String>,
-    /// The program and its arguments, run with no shell.
-    pub command: Vec<String>,
-    /// Adds variables to the sandbox's fixed environment.
-    pub env: BTreeMap<String, String>,
-    /// Files, by path under /scratch, exported to `export_dir` only when the command exits with
-    /// status 0. Each must be a regular file once links inside the sandbox are resolved, and must
-    /// lie under /scratch.
-    pub results: Vec<String>,
-    /// Files, by path under /scratch, exported whenever the command ends by itself.
-    pub logs: Vec<String>,
-    /// Folders exported whole.
-    pub trees: Vec<Tree>,
-    /// Folders exported wherever they lie.
-    pub gather: Option<Gather>,
-    /// Receives results under results/, logs under logs/, a folder's files under trees/PATH with its
-    /// links in links/PATH.json, and what was gathered under gathered/; it must not exist. `None` when nothing is exported.
-    pub export_dir: Option<PathBuf>,
-    /// Receive the command's output, bounded by `limits.output_bytes` together.
-    pub stdout: Option<Sink>,
-    pub stderr: Option<Sink>,
-    pub limits: Limits,
-    /// Links the init makes in the workspace after staging the input, by path relative to it, to
-    /// absolute paths inside the sandbox, such as the project's .rack/toolchain to /toolchain.
-    pub links: BTreeMap<String, String>,
-    /// Asks the init to say when the command has started, which [`RunResult::started`] reports;
-    /// it cannot be set with `export_dir`.
-    pub announce: bool,
-}
-
-impl Spec {
-    /// The host folders it binds, each with the path it has inside. Each must be an absolute folder: whoever
-    /// takes a path from a person reads it against the current folder first.
-    pub fn folders(&self) -> Result<Vec<(&Path, String)>> {
-        let own = [(&self.toolchain, TOOLCHAIN_PATH), (&self.input, INPUT_PATH), (&self.cas, CAS_PATH)];
-        let own = own.into_iter().filter_map(|(host, inside)| Some((host.as_deref()?, inside.to_string())));
-        let given = self.given.iter().map(|(name, host)| (host.as_path(), format!("{GIVEN_PATH}/{name}")));
-        let folders: Vec<_> = own.chain(given).collect();
-        match folders.iter().find(|(host, _)| !host.is_absolute() || !fs::metadata(host).is_ok_and(|m| m.is_dir())) {
-            Some((host, _)) => Err(Error::new(Code::Internal, format!("sandbox input {} is not an absolute folder", host.display()))),
-            None => Ok(folders),
-        }
-    }
-}
-
-/// A folder under /scratch, exported whole. The export holds a file's bytes, whether the folder
-/// has the file or a link to it elsewhere in the scratch; a link into /toolchain or the workspace is
-/// what [`read_links`] gives, since the host has those files itself. Any other link is refused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tree {
-    /// Its path under /scratch.
-    pub path: String,
-    /// Whether it is exported when the command fails too.
-    pub always: bool,
-}
-
-/// The folders under one whose names end with a suffix, each exported whenever the command ends by
-/// itself, by its path there. No link is followed, and such a folder holds only regular files.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Gather {
-    /// The path under /scratch of the folder to look in, which may be a link or not be there.
-    pub under: String,
-    pub suffix: String,
-}
-
-/// Where an export holds what was gathered.
-pub const GATHERED: &str = "gathered";
-
 /// The most files and folders one export may hold.
 pub(crate) const MAX_EXPORTED: usize = 16384;
-
-/// How a sandboxed command ended.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RunResult {
-    /// The command's status, or 128 plus the signal that ended it.
-    pub exit_code: i32,
-    /// The watchdog ended it: its time ran out, it was cancelled, or it wrote past its output
-    /// limit.
-    pub timed_out: bool,
-    pub cancelled: bool,
-    pub output_exceeded: bool,
-    /// What the cgroup's limits refused.
-    pub oom_kills: i64,
-    pub pids_denied: i64,
-    /// The command started, when the spec asked to announce it: its exit status is then its own,
-    /// not the sandbox's.
-    pub started: bool,
-    pub duration: Duration,
-}
-
-impl RunResult {
-    /// Why the watchdog ended the sandbox, or `None` when it ended itself.
-    pub fn ended(&self) -> Option<&'static str> {
-        if self.timed_out {
-            Some("it ran past its time limit")
-        } else if self.cancelled {
-            Some("it was cancelled")
-        } else if self.output_exceeded {
-            Some("it wrote more output than its limit")
-        } else {
-            None
-        }
-    }
-}
 
 /// `^[A-Z_][A-Z0-9_]{0,63}$`.
 fn env_name(s: &str) -> bool {
@@ -374,12 +199,6 @@ const SECCOMP_FD: RawFd = 6;
 pub(crate) fn check_scratch_path(p: &str) -> std::result::Result<(), String> {
     let clean = !p.is_empty() && !p.starts_with('/') && p != "." && p != ".." && !p.starts_with("../") && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
     if clean { Ok(()) } else { Err(format!("{p:?} is not a clean path under {SCRATCH_PATH}")) }
-}
-
-/// A link at a clean relative path to a clean absolute one.
-pub(crate) fn valid_link(rel: &str, target: &str) -> bool {
-    let clean = |p: &str| p.split('/').skip(usize::from(p.starts_with('/'))).all(|s| !s.is_empty() && s != "." && s != "..");
-    !rel.is_empty() && !rel.starts_with('/') && clean(rel) && !rel.starts_with("..") && target.starts_with('/') && (target == "/" || clean(target))
 }
 
 impl Sandbox {
@@ -714,22 +533,6 @@ impl Sandbox {
             }
         Ok(result)
     }
-}
-
-/// The links of an exported [`Tree`], by path in it: where each leads inside the sandbox, a clean
-/// path under /toolchain or the workspace.
-pub fn read_links(export_dir: &Path, tree: &str) -> Result<BTreeMap<String, String>> {
-    let file = export_dir.join("links").join(format!("{tree}.json"));
-    let bad = |why: String| Error::new(Code::Integrity, format!("the links the sandbox exported for {tree} are unusable: {why}"));
-    let data = fs::read(&file).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", file.display())))?;
-    let links: BTreeMap<String, String> = serde_json::from_slice(&data).map_err(|e| bad(e.to_string()))?;
-    for (at, to) in &links {
-        let known = [TOOLCHAIN_PATH, WORKSPACE_PATH].iter().any(|root| to.starts_with(&format!("{root}/")));
-        if !known || !valid_link(at, to) {
-            return Err(bad(format!("{at:?} to {to:?}")));
-        }
-    }
-    Ok(links)
 }
 
 /// A temporary file removed when dropped.
