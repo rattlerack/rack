@@ -17,7 +17,8 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
 
 - **"could not start a scope of its own"**: rack starts itself in a scope of your systemd user session, and there is none, or no
   `systemd-run`. Log in on the console, over SSH or in a desktop session, rather than through `su` or `sudo`. A minimal Debian
-  also lacks the session's bus: `sudo apt-get install -y dbus-user-session`, then log out and in again.
+  also lacks the session's bus: `sudo apt-get install -y dbus-user-session`, then `systemctl --user start dbus.socket`.
+  Logging out and in again may not be enough: systemd keeps your session for some seconds, and while you are logged in elsewhere.
 - **"the cpu/memory/pids controller"**: your user manager is not delegated that controller. The
   `user@.service` of Ubuntu 24.04, Debian 12 and Debian 13 delegates all three; check that nothing overrides it
   (`systemctl cat user@.service`).

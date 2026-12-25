@@ -16,10 +16,12 @@ rack is the package manager and build tool for the Rattle language. It installs 
   ```sh
   sudo apt-get update
   sudo apt-get install -y bubblewrap gcc libc6-dev dbus-user-session
+  systemctl --user start dbus.socket
   ```
 
-  If that installed `dbus-user-session`, log out and in again. If you are root, leave `sudo` out: a Debian machine may not
-  have it.
+  The last line starts the bus in the session you are in, which may have begun before the bus was installed. Where the bus runs
+  already, it changes nothing. If apt installs rack, run that line once after it. If you are root, leave `sudo` out: a Debian
+  machine may not have it.
 
 [Supported platform](../reference/release.md#supported-platform) has the whole list. On another
 distribution, install the same from its own packages: `rack doctor` names what is still missing, and warns that rack is not

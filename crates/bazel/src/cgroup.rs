@@ -41,7 +41,7 @@ pub struct Cgroups {
 }
 
 /// What rack needs to start its own scope, and how a user gets it.
-const A_SCOPE_TAKES: &str = "that takes systemd-run and a systemd user session with its bus. Install the dbus-user-session package if this host lacks it, then log in on the console, over SSH or in a desktop session";
+const A_SCOPE_TAKES: &str = "that takes systemd-run and a systemd user session with its bus. A login on the console, over SSH or in a desktop session has such a session; a shell of su, sudo or cron may have none. In such a login, install the dbus-user-session package if this host lacks it, then run `systemctl --user start dbus.socket`";
 
 fn unsupported(msg: String) -> Error {
     Error::new(Code::UnsupportedHost, msg).with("check", "cgroups")

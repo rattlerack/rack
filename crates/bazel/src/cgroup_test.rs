@@ -63,5 +63,5 @@ fn test_a_host_that_gives_no_scope_is_told_how_to_get_one() {
     let got = check_delegated(&dir);
     fs::remove_dir_all(&dir).unwrap();
     let e = got.unwrap_err();
-    assert!(e.code == Code::UnsupportedHost && ["dbus-user-session", "log in", "systemd-run"].iter().all(|w| e.to_string().contains(w)), "{e}");
+    assert!(e.code == Code::UnsupportedHost && ["dbus-user-session", "login", "systemctl --user start dbus.socket", "systemd-run"].iter().all(|w| e.to_string().contains(w)), "{e}");
 }
