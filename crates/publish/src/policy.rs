@@ -244,7 +244,7 @@ pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
 /// Checks a can tree against the publication policy of section 8.4, for the toolchain it is built
 /// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
 /// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
-/// dependency, unproved module or axiom), and its source, which may declare no foreign code.
+/// dependency, unproved module or axiom), and its source, which may not say `extern`.
 pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
     if m.kind != "lib" {
@@ -277,15 +277,20 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
         if f.path.starts_with("src/")
             && let Some(line) = find_extern(&f.data)
         {
-            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} declares foreign code (extern) at line {line}: a can holds no native FFI", f.path)).with("line", line.to_string()));
+            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} has the word extern at line {line}: a can holds no foreign code, and its source may not say the word, in a comment, a string or a proof text either", f.path)).with("line", line.to_string()));
         }
     }
     Ok(Can { tree: t.clone(), manifest: m, metadata: meta })
 }
 
-/// Scans Rattle or Rust-dialect source for the keyword extern outside comments and literals, the
-/// start of every foreign declaration (extern blocks, extern functions and extern crates), and
-/// returns the line of the first.
+/// The line of the first word `extern` in a source file, the start of every foreign declaration
+/// (extern blocks, extern functions and extern crates): those letters with no letter, digit or
+/// underscore on either side, wherever they stand. They are found by their bytes, with no reading of
+/// the language, so that no text can put this check out of step with the compiler. So `r#extern` is
+/// refused too: in `'r#extern` the `r` ends a lifetime, and the keyword follows.
 pub fn find_extern(s: &[u8]) -> Option<usize> {
-    rack_project::tokens(s).find(|(_, t)| *t == rack_project::Token::Word(b"extern")).map(|(line, _)| line)
+    const WORD: &[u8] = b"extern";
+    let in_word = |b: Option<&u8>| b.is_some_and(|b| *b == b'_' || b.is_ascii_alphanumeric());
+    let at = s.windows(WORD.len()).enumerate().position(|(i, w)| w == WORD && !in_word(s[..i].last()) && !in_word(s.get(i + WORD.len())))?;
+    Some(1 + s[..at].iter().filter(|b| **b == b'\n').count())
 }

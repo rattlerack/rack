@@ -19,7 +19,8 @@ A library can be published when:
 - it uses one of the licences Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause,
   ISC or Zlib, and its `LICENSE` file is that licence's text;
 - its Bazel files are the ones rack generates: no hand-written rule, hook,
-  foreign dependency, unproved module or axiom, and no `extern` in its source;
+  foreign dependency, unproved module or axiom;
+- no file under `src/` says the word `extern`, not even in a comment or a string;
 - its can holds only [the files a can may have](#know-what-the-can-holds), every
   one regular, not executable, not hidden and text;
 - every dependency's minimum version is published and checked with the toolchain

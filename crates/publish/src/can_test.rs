@@ -119,7 +119,7 @@ fn test_pack_long_paths() {
 fn test_check_can_accepts_a_library() {
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[("buzztail", "1.0.0")])
-        .set("src/lib.rt", b"// extern is a word in a comment, \"extern\" in a string\n/* extern /* nested */ extern */\nlet s = r#\"extern\"#;\nlet c = 'e'; fn f<'a>() {}\n#[test]\nfn t() {}\n")
+        .set("src/lib.rt", b"// external, externs\nlet s = r#\"an_extern\"#;\nlet c = 'e'; fn f<'a>() {}\n#[test]\nfn t() {}\n")
         .set(NOTICE_FILE, b"Notice\n")
         .set("lemmas/More.antt", b"-- lemmas\n");
     // The author's own layout and comments are theirs to keep.
@@ -208,6 +208,53 @@ fn test_check_can_refuses() {
     }
     // Another toolchain.
     want_rule(check_can(&good, &new_toolchain("0.2.0").manifest).map(|_| ()), RULE_TOOLCHAIN);
+}
+
+// The word `extern` is refused wherever it stands in a source file, with its line, so that no text
+// can hide foreign code from the check: what one reading of the language takes for a string or a
+// comment, the compiler may take for code. `rack can prepare` refuses it as `check_can` does.
+#[test]
+fn test_no_text_hides_foreign_code() {
+    let home = Home::new("foreign-code");
+    let toolchain = new_toolchain("0.1.0");
+    let good = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let refused: [(&str, &str, &str); 15] = [
+        // The quote is in a comment of AnTT, which the compiler ends with the line.
+        ("behind a quote in a proof text", "fn f()\n    ensures {\n      -- \"\n      \u{22a4}\n    }\n{}\nunsafe extern \"C\" { fn abort(); }\n", "7"),
+        ("behind a quote on a clause's own line", "fn f() ensures { -- \"\n\u{22a4} } {}\nextern \"C\" { fn abort(); }\n", "3"),
+        ("in a line comment", "// one\n// an extern block\n", "2"),
+        ("in a block comment", "/* one\n/* two */ extern */\n", "2"),
+        ("in a string", "const S: &str = \"extern\";\n", "1"),
+        ("in a raw string", "const S: &str = r#\"\nextern\"#;\n", "2"),
+        ("in a proof text", "fn f()\n    ensures { extern }\n{}\n", "2"),
+        ("in a macro's rules", "macro_rules! m {\n    () => { extern \"C\" { fn abort(); } };\n}\n", "2"),
+        ("in a macro's arguments", "m! { extern \"C\" { fn abort(); } }\n", "1"),
+        ("after a letter beyond ASCII", "// \u{e9}extern\n", "1"),
+        ("at the end of the file", "fn f() {}\nextern", "2"),
+        ("as a raw name", "fn r#extern() {}\n", "1"),
+        // Here the `r` ends a lifetime, a number or another name, and `extern` is the keyword.
+        ("after a lifetime and a mark", "m! { 'r#extern \"C\" fn f() {} }\n", "1"),
+        ("after a number and a mark", "m! { 1e-r#extern \"C\" fn f() {} }\n", "1"),
+        ("after a name and a mark", "m! { for#extern \"C\" fn f() {} }\n", "1"),
+    ];
+    for (name, source, line) in refused {
+        for path in ["src/ffi.rt", "src/deep/ffi.rs"] {
+            let tree = good.set(path, source.as_bytes());
+            let checks = [
+                check_can(&tree, &toolchain.manifest).map(|_| ()),
+                prepare(&tree, &toolchain.manifest, None, &home.path().join("out")).map(|_| ()),
+            ];
+            for res in checks {
+                let err = res.expect_err(name);
+                let detail = |k: &str| err.details.get(k).map(String::as_str);
+                assert_eq!((rule_of(&err).as_str(), detail("file"), detail("line")), (RULE_FOREIGN, Some(path), Some(line)), "{name}: {err}");
+            }
+        }
+    }
+    // A longer name is another word.
+    for source in ["fn external() {}\n", "fn my_extern() {}\n", "fn extern_c(extern2: u8) {}\n", "fn Extern() {}\n"] {
+        check_can(&good.set("src/names.rt", source.as_bytes()), &toolchain.manifest).unwrap_or_else(|e| panic!("{source}: {e}"));
+    }
 }
 
 // A project folder's links, executables and devices are refused as it is read, before anything
