@@ -169,7 +169,7 @@ nothing and runs no test, and its pass is not a build's.",
         name: "fmt",
         confines: true,
         params: &[Param { field: "files", shown: "FILE", many: Many::Any, what: "a Rattle or proof file of the project; without one, all of them" }],
-        flags: &[switch("check", "change nothing, and fail naming each file that is not laid out"), MEMBER, ALL],
+        flags: &[switch("check", "change nothing, and fail naming each file that is not laid out"), MEMBER, ALL, switch("stdin", OWN)],
         what: "lay out the project's Rattle and proof files",
         more: "Lays out the .rt and .antt files in src/, specs/, proofs/ and lemmas/ in place, with the
 formatters of the project's toolchain, and says which it changed. It touches no can and no

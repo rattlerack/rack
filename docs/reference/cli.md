@@ -269,6 +269,7 @@ sets one up. It serves every project whose files are opened, each by the nearest
 | | Marks each entry of the check's [`failures`](#failure-reports) at its line and column, and each of its goals on the goal's line. What has no place in a source file is marked in `rack.toml`, or `rack-workspace.toml`. A file that was edited since the check began keeps the marks it had. In a workspace, the files of the members that the check did not get to keep theirs too, and say that they are not checked. |
 | | When the check fails for no fault of the code, such as `STALE_LOCK` or `TOOLCHAIN_MISSING`, marks the first line of the manifest and of every open file with that code and what to do, and shows it as a message once. |
 | opens a `.antt` file | Starts the AnTT of the project's toolchain, confined with at most 8 GiB of memory and 4 cores, and passes hover, definition, formatting and semantic tokens on to it. It holds the toolchain, which cannot be removed meanwhile, and neither the project nor a check. |
+| asks to format a `.rt` file | Lays out the text as the editor has it, with [`rack fmt`](#the-layout-of-files), beside a check that runs. A file that cannot be laid out stays as it is, and the log says why. |
 
 It checks again by itself when `rack.lock`, the manifest at the project's top or the installed toolchains change.
 

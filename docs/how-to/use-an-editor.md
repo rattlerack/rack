@@ -65,6 +65,12 @@ first check with a toolchain, or with a new `rack.lock`, takes a minute or so; t
 The server never uses the network. If the toolchain is not installed, it says so and downloads nothing: run
 `rack fetch` in the project's folder.
 
+## Formatting
+
+Your editor's command to format a document lays out a `.rt` or `.antt` file as [`rack fmt`](../reference/cli.md#the-layout-of-files)
+does, with the project's own toolchain. A `.rt` file that does not parse stays as it is, and the server's log says why. So does
+every `.rt` file with toolchain 0.3.58 or an older one, which has no formatter for them.
+
 ## Specs and proofs
 
 In `.antt` files, hover, go to definition and formatting come from the AnTT of the project's own toolchain, which rack

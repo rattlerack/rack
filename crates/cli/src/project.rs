@@ -282,6 +282,15 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             taken.into_iter().fold(a, Answer::more)
         }),
         "check" => check(s, &e, &dir, &pick),
+        // An editor's text, which rack lsp gives.
+        "fmt" if line.on("stdin") => {
+            use std::io::Read;
+            let [file] = &asked[..] else { return Err(Error::new(Code::InvalidArgument, "fmt --stdin takes the name of the one file that it is given")) };
+            let mut text = Vec::new();
+            std::io::stdin().lock().read_to_end(&mut text).map_err(|e| Error::wrap(Code::Io, e, "cannot read the text"))?;
+            let laid = String::from_utf8(rack_workflow::fmt_text(&e, &dir, file, &text)?).map_err(|e| Error::wrap(Code::Internal, e, "the formatter gave no text"))?;
+            Ok(Answer::shows(J::obj([("text", J::str(&laid))]), laid.clone()))
+        }
         "fmt" => {
             let files = asked.iter().map(|f| s.path("files", f)).collect::<Result<Vec<_>>>()?;
             rack_workflow::fmt(&e, &dir, &pick, &files, line.on("check")).map(|r| {

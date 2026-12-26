@@ -408,6 +408,35 @@ pub fn fmt(e: &Env, dir: &Path, pick: &Pick, files: &[PathBuf], check: bool) -> 
     done
 }
 
+/// Lays out the text of the Rattle file `file` as an editor has it, for the project of `dir`, and gives it back. No file
+/// of the project is read or written, and none is locked: it goes on beside a check.
+pub fn fmt_text(e: &Env, dir: &Path, file: &str, text: &[u8]) -> Result<Vec<u8>> {
+    if !file.ends_with(".rt") {
+        return Err(Error::new(Code::InvalidArgument, format!("{file} is no Rattle file (.rt)")));
+    }
+    let toolchain = e.manager.hold_toolchain(rack_project::locate(dir)?.read()?.toolchain())?;
+    let laid = (|| {
+        let temp = temp_dir(&std::env::temp_dir(), "fmt-")?;
+        let laid = (|| {
+            let (confine, inventory) = ((e.sandbox)()?, toolchain.inventory()?);
+            let formatters = Formatters { confine: &*confine, cancel: e.cancel, limits: e.limits, toolchain_dir: &toolchain.dir, toolchain: &toolchain.manifest, inventory: &inventory };
+            formatters.lay_out(&BTreeMap::new(), &[("", file, text)], &temp)
+        })();
+        let _ = rack_project::remove_tree(&temp);
+        laid
+    })();
+    toolchain.release()?;
+    match laid?.pop() {
+        Some(Laid::Out(text)) => Ok(text),
+        Some(Laid::Refused { why, line, column }) => {
+            let mut err = Error::new(Code::NotFormatted, "it could not be laid out");
+            err.failures = vec![Failure::Layout { file: file.into(), reason: why, place: line.map(|line| Place { file: file.into(), line, column }) }];
+            Err(err)
+        }
+        None => Err(Error::new(Code::Internal, "the formatter answered for no text")),
+    }
+}
+
 /// Does with each file what is decided of it, and says how it went.
 fn settle(top: &Path, toolchain: &str, texts: &[Source], laid: Vec<Laid>, check: bool) -> Result<FmtResult> {
     let (mut changed, mut failures, mut actions) = (Vec::new(), Vec::new(), Vec::new());

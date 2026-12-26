@@ -38,6 +38,7 @@ const TOKENS: [&str; 18] = [
 const REQUEST_FAILED: i32 = -32803;
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_REQUEST: i32 = -32600;
+const CONTENT_MODIFIED: i32 = -32801;
 const NOT_INITIALIZED: i32 = -32002;
 
 enum Event {
@@ -50,6 +51,15 @@ enum Event {
     /// A message of a project's AnTT, by the number it was started as.
     Antt(PathBuf, u64, Value),
     AnttEnded(PathBuf, u64, String),
+    /// What `rack fmt` answered of a Rattle file's text.
+    Laid(Laying, Option<Value>),
+}
+
+/// A request to lay out a Rattle file, with the text it was made of.
+struct Laying {
+    id: Value,
+    uri: String,
+    text: String,
 }
 
 struct Document {
@@ -191,6 +201,7 @@ impl<W: Write> Server<W> {
                 Ok(Event::CheckEnded(top)) => self.check_ended(&top)?,
                 Ok(Event::Antt(top, number, m)) => self.antt_said(&top, number, m)?,
                 Ok(Event::AnttEnded(top, number, why)) => self.antt_ended(&top, number, &why)?,
+                Ok(Event::Laid(laying, record)) => self.laid(laying, record)?,
                 Err(RecvTimeoutError::Timeout) => self.look()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(self.shut),
             }
@@ -246,7 +257,7 @@ impl<W: Write> Server<W> {
                     "definitionProvider": true,
                     "semanticTokensProvider": {"legend": {"tokenTypes": TOKENS, "tokenModifiers": []}, "full": true},
                 });
-                // Only .antt files are formatted; an editor that cannot be told so gets no change for the others.
+                // Only .rt and .antt files are formatted; an editor that cannot be told so gets no change for the others.
                 if !self.registers {
                     capabilities["documentFormattingProvider"] = true.into();
                 }
@@ -259,6 +270,7 @@ impl<W: Write> Server<W> {
                 self.shut = true;
                 self.send(&answer(id, Value::Null))
             }
+            "textDocument/formatting" if self.rattle(&m).is_some() => self.lay_out(id, &m),
             "textDocument/hover" | "textDocument/definition" | "textDocument/formatting" | "textDocument/semanticTokens/full" => {
                 let doc = m["params"]["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u));
                 let antt = doc.filter(|d| d.antt()).and_then(|d| d.project.as_ref()).and_then(|top| self.projects.get_mut(top)).and_then(|p| p.antt.as_mut());
@@ -276,10 +288,59 @@ impl<W: Write> Server<W> {
         }
     }
 
+    /// The Rattle file of a project that a request is about.
+    fn rattle<'a>(&'a self, m: &'a Value) -> Option<(&'a str, &'a Document)> {
+        let uri = m["params"]["textDocument"]["uri"].as_str()?;
+        let doc = self.docs.get(uri).filter(|d| d.project.is_some() && d.path.extension().is_some_and(|e| e == "rt"))?;
+        Some((uri, doc))
+    }
+
+    /// Has `rack fmt` lay out the text of a Rattle file as the editor has it.
+    fn lay_out(&mut self, id: Value, m: &Value) -> io::Result<()> {
+        let (uri, doc) = self.rattle(m).expect("it is about a Rattle file");
+        let laying = Laying { id, uri: uri.into(), text: doc.text.clone() };
+        let mut c = Command::new(&self.setup.program);
+        c.args(["--json", "fmt", "--stdin"]).arg(doc.path.file_name().unwrap_or_default()).current_dir(doc.project.as_ref().expect("it is in a project"));
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let started = c.spawn();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let record = started.ok().and_then(|mut child| {
+                // It reads all of its stdin before it writes.
+                let given = child.stdin.take().expect("its stdin is piped").write_all(laying.text.as_bytes());
+                let out = child.wait_with_output().ok()?;
+                given.ok()?;
+                out.stdout.split(|b| *b == b'\n').filter_map(|line| serde_json::from_slice::<Value>(line).ok()).find(|r| r["type"] == "result")
+            });
+            let _ = events.send(Event::Laid(laying, record));
+        });
+        Ok(())
+    }
+
+    /// Answers a request to lay out a Rattle file. What keeps a file from it is told in the log: an editor that formats on
+    /// each save would interrupt for every file that does not parse yet, and the check marks that one.
+    fn laid(&mut self, l: Laying, record: Option<Value>) -> io::Result<()> {
+        let record = record.unwrap_or_default();
+        if self.docs.get(&l.uri).is_none_or(|d| d.text != l.text) {
+            return self.send(&error(l.id, CONTENT_MODIFIED, "the file was edited meanwhile"));
+        }
+        let Some(text) = record["result"]["text"].as_str() else {
+            let why = [&record["error"]["details"]["failures"][0]["reason"], &record["error"]["message"]].into_iter().find_map(Value::as_str).unwrap_or("`rack fmt` ended without an answer");
+            self.log(&format!("{} was not laid out: {why}", l.uri))?;
+            return self.send(&answer(l.id, Value::Null));
+        };
+        if text == l.text {
+            return self.send(&answer(l.id, json!([])));
+        }
+        // To the start of the line after the last, wherever that is: a place past the end is the end.
+        let end = l.text.split('\n').count();
+        self.send(&answer(l.id, json!([{"range": {"start": {"line": 0, "character": 0}, "end": {"line": end, "character": 0}}, "newText": text}])))
+    }
+
     fn told(&mut self, method: &str, params: &Value) -> io::Result<()> {
         let Some(uri) = params["textDocument"]["uri"].as_str().map(str::to_string) else {
             if method == "initialized" && self.registers {
-                let only = json!({"documentSelector": [{"scheme": "file", "pattern": "**/*.antt"}]});
+                let only = json!({"documentSelector": [{"scheme": "file", "pattern": "**/*.{rt,antt}"}]});
                 return self.request("client/registerCapability", json!({"registrations": [{"id": "rack-format", "method": "textDocument/formatting", "registerOptions": only}]}));
             }
             return Ok(());

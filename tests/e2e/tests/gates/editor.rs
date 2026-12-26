@@ -209,6 +209,18 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let edits = e.ask("textDocument/formatting", json!({"textDocument": {"uri": uri(&spec)}, "options": {"tabSize": 2, "insertSpaces": true}}), SOON);
     assert!(edits.as_array().is_some_and(|e| !e.is_empty()), "{edits}");
     e.change(&spec, &specs);
+    // The code is laid out as the editor has it, where the toolchain has a formatter of Rattle files.
+    let format = json!({"textDocument": {"uri": uri(&source)}, "options": {"tabSize": 4, "insertSpaces": true}});
+    e.change(&source, &good.replacen("pub fn clamp(", "pub  fn   clamp(", 1));
+    let edits = e.ask("textDocument/formatting", format.clone(), SOON);
+    if a.home.join("data/rattlerack/toolchains").join(&manifest.id).join("bin/rattle-format").is_file() {
+        assert_eq!(edits[0]["newText"], json!(good), "{edits}");
+    } else {
+        assert_eq!(edits, Value::Null);
+    }
+    e.change(&source, "fn f( {\n");
+    assert_eq!(e.ask("textDocument/formatting", format, SOON), Value::Null, "a file that does not parse stays as it is");
+    e.change(&source, &good);
 
     // It holds nothing of the project: a build of it goes on beside an open editor.
     a.cli(&rack, &project, 0, &["check"]);

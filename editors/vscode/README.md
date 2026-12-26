@@ -5,8 +5,9 @@ file, and colors for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
 
 - **Errors and goals**: what [`rack check`](https://rattlerack.com) finds is marked where it is. Point at an unproved goal
   to read it, with values that break it when it is false.
-- **Specs and proofs**: hover, Go to Definition and Format Document in `.antt` files, by the AnTT of the project's own
-  toolchain.
+- **Specs and proofs**: hover and Go to Definition in `.antt` files, by the AnTT of the project's own toolchain.
+- **Format Document**: `.antt` files, and `.rt` files where the project's toolchain has a formatter for them, laid out as
+  `rack fmt` does.
 - **Not checked is not right**: when rack cannot check a project, for a stale `rack.lock` say, every open file says so,
   and what to do.
 
