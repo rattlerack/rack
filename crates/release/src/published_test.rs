@@ -87,13 +87,13 @@ fn a_manifest_that_is_not_racks_or_not_whole_is_refused() {
     };
     assert!(latest(base.to_string().as_bytes(), "nightly").unwrap().is_some());
     assert_eq!(latest(base.to_string().as_bytes(), "release").unwrap(), None, "a channel with nothing published");
-    let installer = "/channels/nightly/versions/9.0.0/platforms/linux-x86_64/installers/0";
+    let installer = format!("/channels/nightly/versions/9.0.0/platforms/{PLATFORM}/installers/0");
     for (pointer, value, want) in [
         ("/appId", "another".into(), "is another's, not rack's"),
         ("/schemaVersion", "6.0".into(), "is of schema 6.0"),
         ("/channels/nightly/latestVersion", "9.0.1".into(), "does not list it"),
         ("/channels/nightly/latestVersion", "nine".into(), "is not a version"),
-        ("/channels/nightly/versions/9.0.0/platforms", serde_json::json!({ "linux-arm64": { "installers": [] } }), "is not published for linux-x86_64 (it is for linux-arm64)"),
+        ("/channels/nightly/versions/9.0.0/platforms", serde_json::json!({ "linux-arm64": { "installers": [] } }), &format!("is not published for {PLATFORM} (it is for linux-arm64)")),
         (&format!("{installer}/type"), "deb".into(), "without a .tar.gz archive"),
         (&format!("{installer}/sha256"), "abc".into(), "as its SHA-256"),
         (&format!("{installer}/size"), 0.into(), "is listed as 0 bytes"),

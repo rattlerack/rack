@@ -18,6 +18,8 @@ use crate::{Entry, Origin, digest, pack};
 pub const RELEASES: &str = "https://registry.rattlerack.test/releases";
 const CHANNEL: &str = "nightly";
 const ENVIRONMENT: &str = "staging";
+/// The registry's name for the platform that the tests run on, for which the fixture's rack is published.
+const PLATFORM: &str = if cfg!(target_os = "macos") { "darwin-arm64" } else { "linux-x86_64" };
 
 /// An Ed25519 key with a minisign key id.
 pub struct ReleaseKey(SigningKey, [u8; 8]);
@@ -125,15 +127,15 @@ impl ReleaseLine {
 
     /// The URL of the archive of `version`.
     pub fn archive_url(version: &str) -> String {
-        format!("{RELEASES}/rack/{CHANNEL}/{version}/rack-{version}-linux-x86_64.tar.gz")
+        format!("{RELEASES}/rack/{CHANNEL}/{version}/rack-{version}-{PLATFORM}.tar.gz")
     }
 
     /// rack's manifest with `version` on the line's channel, its archive described by `sha256` and
     /// `size`, and nothing on the other channel.
     pub fn manifest(version: &str, sha256: &str, size: usize) -> Vec<u8> {
-        let installer = json!({ "type": "targz", "label": "archive", "description": "", "name": format!("rack-{version}-linux-x86_64.tar.gz"),
+        let installer = json!({ "type": "targz", "label": "archive", "description": "", "name": format!("rack-{version}-{PLATFORM}.tar.gz"),
             "path": ReleaseLine::archive_url(version), "sha256": sha256, "size": size });
-        let platforms = json!({ "linux-x86_64": { "label": "Linux", "description": "", "minOS": "", "installers": [installer] } });
+        let platforms = json!({ PLATFORM: { "label": "This platform", "description": "", "minOS": "", "installers": [installer] } });
         json!({
             "schemaVersion": "5.0", "appId": "rack", "name": "rack", "description": "", "lastUpdated": "2026-12-21T00:00:00Z",
             "channels": {
