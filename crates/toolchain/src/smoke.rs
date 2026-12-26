@@ -13,6 +13,11 @@ use rack_transport::Cancel;
 /// Bounds each smoke check's command.
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a tool may stay open for writing before it is started. A process that another thread starts
+/// has every file of this one open until it runs its own program, the tool just written among them, and
+/// the kernel starts no program that is open for writing.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
+
 fn brief(out: &str, err: Option<&str>) -> String {
     let mut out = out.trim().to_string();
     if out.len() > 200 {
@@ -52,9 +57,15 @@ fn run(cancel: &Cancel, root: &Path, home: &Path, tool: &str, args: &[&str]) -> 
         .stdin(Stdio::null())
         .stdout(Stdio::from(w))
         .stderr(Stdio::from(w2));
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return (String::new(), Some(e.to_string())),
+    let asked = Instant::now();
+    let mut child = loop {
+        match cmd.spawn() {
+            Ok(c) => break c,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && asked.elapsed() < BUSY_TIMEOUT && !cancel.is_cancelled() => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return (String::new(), Some(e.to_string())),
+        }
     };
     drop(cmd);
     let reader = std::thread::spawn(move || {
@@ -111,4 +122,32 @@ pub fn smoke(cancel: &Cancel, root: &Path, m: &ToolchainManifest) -> Result<()> 
     })();
     let _ = rack_project::remove_tree(&home);
     checked
+}
+
+// A Mac starts a program that is open for writing.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    // A tool that is open for writing for a moment is started once it is not, and one that stays so is not.
+    #[test]
+    fn test_a_tool_that_is_still_open_for_writing() {
+        let dir = std::env::temp_dir().join(format!("rack-smoke-busy-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut tool = std::fs::File::create(dir.join("tool")).unwrap();
+        tool.write_all(b"#!/bin/sh\necho ran\n").unwrap();
+        tool.set_permissions(std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (cancel, start) = (Cancel::new(), Instant::now());
+        let (out, err) = run(&cancel, &dir, &dir, "tool", &[]);
+        assert!(out.is_empty() && err.is_some_and(|e| e.contains("Text file busy")) && start.elapsed() >= BUSY_TIMEOUT);
+        let held = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(tool);
+        });
+        assert_eq!(run(&cancel, &dir, &dir, "tool", &[]), ("ran\n".to_string(), None));
+        held.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
