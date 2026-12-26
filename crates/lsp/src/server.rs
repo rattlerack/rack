@@ -15,9 +15,11 @@ use crate::decide::{Checks, Event as About, Faults, FileFacts, shown, step};
 use crate::goals::{self, Checked, Disk, Goals, Now, Starting, Texts};
 use crate::marks::{self, Verdict};
 use crate::sources::{self, Libraries, Names, Stores};
-use crate::typing::answer::Answer;
+use crate::typing::answer::Told;
+use crate::typing::decide::{self, Comes, Reply, Wait};
 use crate::typing::join::Place;
-use crate::typing::program::{Files, Programs, Said};
+use crate::typing::offer::{self, Takes, Typed};
+use crate::typing::program::{About as Of, Files, Programs, Said, Settled};
 use crate::{layout, place, proofs, wire};
 
 /// What the server runs with.
@@ -45,6 +47,8 @@ const TOKENS: [&str; 18] = [
 const START_PROOF: &str = "rack.startProof";
 
 const REQUEST_FAILED: i32 = -32803;
+/// The protocol's own, for a request that its editor cancelled.
+const REQUEST_CANCELLED: i32 = -32800;
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_REQUEST: i32 = -32600;
 const INVALID_PARAMS: i32 = -32602;
@@ -138,6 +142,9 @@ struct Can {
     goals: bool,
     /// Draw Markdown where it shows what is at a name.
     markdown: bool,
+    /// The same of the documentation of a name that is offered.
+    offers_markdown: bool,
+    takes: Takes,
 }
 
 /// The start of a proof that the editor was asked to write.
@@ -150,12 +157,31 @@ struct Written {
     text: String,
 }
 
-/// A hover or a go to definition that waits for what rattle-names answers.
+/// What an editor asks about a place in a Rattle file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    Hover,
+    Definition,
+    /// The names that can stand there.
+    Names,
+}
+
+impl Wanted {
+    fn asked(self) -> decide::Asked {
+        if self == Wanted::Names { decide::Asked::List } else { decide::Asked::Place }
+    }
+
+    fn about(self) -> Of {
+        if self == Wanted::Names { Of::List { within: offer::WITHIN } } else { Of::Place }
+    }
+}
+
+/// A request that waits for what rattle-names answers. One that the editor has let go keeps its place until then.
 struct AskedOf {
     id: Value,
     params: Value,
-    /// It is a hover.
-    shown: bool,
+    wanted: Wanted,
+    wait: Wait,
     text: String,
     /// The crate's folder, and its files and the lock's digest as the question was put.
     dir: PathBuf,
@@ -307,6 +333,10 @@ impl<W: Write> Server<W> {
 
     fn editor(&mut self, m: Value) -> io::Result<()> {
         let Some(method) = m["method"].as_str().map(str::to_string) else { return self.answered(&m) };
+        if method == "$/cancelRequest" {
+            let id = &m["params"]["id"];
+            return self.comes(Comes::Cancel, |a| a.id == *id);
+        }
         match m.get("id").cloned() {
             Some(id) => self.asked(&method, id, m),
             None if self.initialized => self.told(&method, &m["params"]),
@@ -322,6 +352,7 @@ impl<W: Write> Server<W> {
                 let can = &m["params"]["capabilities"];
                 let edits = &can["workspace"]["workspaceEdit"];
                 let resources = edits["resourceOperations"].as_array();
+                let entries = &can["textDocument"]["completion"]["completionItem"];
                 self.can = Can {
                     progress: can["window"]["workDoneProgress"] == true,
                     registers: can["textDocument"]["formatting"]["dynamicRegistration"] == true,
@@ -331,12 +362,15 @@ impl<W: Write> Server<W> {
                     show: can["window"]["showDocument"]["support"] == true,
                     goals: can["experimental"]["rackGoals"] == true,
                     markdown: can["textDocument"]["hover"]["contentFormat"].as_array().is_some_and(|f| f.iter().any(|f| f == "markdown")),
+                    offers_markdown: entries["documentationFormat"].as_array().is_some_and(|f| f.iter().any(|f| f == "markdown")),
+                    takes: Takes { insert_replace: entries["insertReplaceSupport"] == true, details: entries["labelDetailsSupport"] == true },
                 };
                 let mut capabilities = json!({
                     "positionEncoding": "utf-16",
                     "textDocumentSync": {"openClose": true, "change": 1, "save": true},
                     "hoverProvider": true,
                     "definitionProvider": true,
+                    "completionProvider": {"triggerCharacters": [".", ":"], "resolveProvider": true, "completionItem": {"labelDetailsSupport": true}},
                     "semanticTokensProvider": {"legend": {"tokenTypes": TOKENS, "tokenModifiers": []}, "full": true},
                     "implementationProvider": true,
                     "declarationProvider": true,
@@ -360,7 +394,14 @@ impl<W: Write> Server<W> {
                 self.send(&answer(id, Value::Null))
             }
             "textDocument/hover" | "textDocument/definition" if self.is_rattle(&m["params"]) => {
-                self.at_name(id, m["params"].clone(), method == "textDocument/hover")
+                self.at_name(id, m["params"].clone(), if method == "textDocument/hover" { Wanted::Hover } else { Wanted::Definition })
+            }
+            "textDocument/completion" if self.is_rattle(&m["params"]) => self.names_for(id, m["params"].clone()),
+            // AnTT's own names are not offered.
+            "textDocument/completion" => self.send(&answer(id, Value::Null)),
+            "completionItem/resolve" => {
+                let item = self.resolved(m["params"].clone())?;
+                self.send(&answer(id, item))
             }
             "textDocument/hover" | "textDocument/definition" | "textDocument/formatting" | "textDocument/semanticTokens/full" => {
                 let doc = m["params"]["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u));
@@ -644,18 +685,67 @@ impl<W: Write> Server<W> {
 
     /// Answers what is at a place of a Rattle file: what to show of it, or where it is declared. Where only the types say it, that comes once the
     /// toolchain's rattle-names has answered.
-    fn at_name(&mut self, id: Value, params: Value, shown: bool) -> io::Result<()> {
+    fn at_name(&mut self, id: Value, params: Value, wanted: Wanted) -> io::Result<()> {
         if let Some((.., top, true)) = self.place_at(&params) {
             self.look_at_disk(&top);
         }
         // Where a name settled by the source is declared, no type is needed for.
         let settled = self.led(&params)?;
-        if (shown || !settled) && let Some((number, asked)) = self.ask_types(&params, shown)? {
+        if (wanted == Wanted::Hover || !settled) && let Some((number, asked)) = self.ask_types(&params, wanted)? {
             self.waiting.insert(number, AskedOf { id, ..asked });
             return Ok(());
         }
-        let found = self.told_of(&params, shown, None)?;
+        let found = self.told_of(&params, wanted, None)?;
         self.send(&answer(id, found))
+    }
+
+    /// Answers which names can stand at a place where one is being typed, once the toolchain's rattle-names has listed them, or at once by the source
+    /// alone. A list that is still waited for in the same document is of no use any more.
+    fn names_for(&mut self, id: Value, params: Value) -> io::Result<()> {
+        let uri = params["textDocument"]["uri"].clone();
+        self.comes(Comes::NewerList, |a| a.params["textDocument"]["uri"] == uri)?;
+        let Some((_, text, byte, top, own)) = self.place_at(&params) else { return self.send(&answer(id, Value::Null)) };
+        if offer::cannot_begin(&text, byte, params["context"]["triggerCharacter"].as_str()) {
+            return self.send(&answer(id, offer::nothing_yet()));
+        }
+        if own {
+            self.look_at_disk(&top);
+        }
+        // The program looks for names while the source's are read here.
+        let asked = self.ask_types(&params, Wanted::Names)?;
+        self.led(&params)?;
+        if let Some((number, asked)) = asked {
+            self.waiting.insert(number, AskedOf { id, ..asked });
+            return Ok(());
+        }
+        let found = self.told_of(&params, Wanted::Names, None)?;
+        self.send(&answer(id, found))
+    }
+
+    /// A name that was offered, with its documentation and contract.
+    fn resolved(&mut self, item: Value) -> io::Result<Value> {
+        let params = json!({"textDocument": {"uri": item["data"]["uri"]}, "position": {"line": 0, "character": 0}});
+        let Some((.., of, _)) = self.place_at(&params) else { return Ok(item) };
+        self.led(&params)?;
+        Ok(match self.names.get(&of) {
+            Some(names) => offer::resolved(names, item, self.can.offers_markdown),
+            None => item,
+        })
+    }
+
+    /// Tells what comes to the requests that wait and that it `is` for.
+    fn comes(&mut self, what: Comes, is: impl Fn(&AskedOf) -> bool) -> io::Result<()> {
+        let mut replies = Vec::new();
+        for a in self.waiting.values_mut().filter(|a| is(a)) {
+            let (wait, reply) = decide::turn(a.wanted.asked(), a.wait, what);
+            a.wait = wait;
+            match reply {
+                Reply::EmptyList => replies.push(answer(a.id.clone(), offer::nothing_yet())),
+                Reply::Cancelled => replies.push(error(a.id.clone(), REQUEST_CANCELLED, "the editor cancelled it")),
+                Reply::Nothing | Reply::Found => {}
+            }
+        }
+        replies.iter().try_for_each(|r| self.send(r))
     }
 
     /// The file, text, byte and project of a place in a Rattle file that is open. One that rack laid out is of no project of its own.
@@ -697,46 +787,55 @@ impl<W: Write> Server<W> {
     }
 
     /// Has the toolchain's program say what is at a place, where it may be asked, and gives the question's number.
-    fn ask_types(&mut self, params: &Value, shown: bool) -> io::Result<Option<(u64, AskedOf)>> {
+    fn ask_types(&mut self, params: &Value, wanted: Wanted) -> io::Result<Option<(u64, AskedOf)>> {
         let Some((file, text, byte, top, true)) = self.place_at(params) else { return Ok(None) };
         let Some((dir, files, lock)) = self.crate_of(&top, &file) else { return Ok(None) };
         let Some(path) = file.strip_prefix(&dir).ok().and_then(Path::to_str).filter(|p| files.contains_key(*p)) else { return Ok(None) };
         let version = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)).and_then(|d| d.version.as_i64()).unwrap_or(0);
         let mut settled = Vec::new();
-        let number = self.programs.ask(Instant::now(), &dir, &lock, &files, path, version, byte, &mut settled);
+        let number = self.programs.ask(Instant::now(), &dir, &lock, &files, path, version, byte, wanted.about(), &mut settled);
         self.settle(settled)?;
-        Ok(number.map(|n| (n, AskedOf { id: Value::Null, params: params.clone(), shown, text, dir, files, lock })))
+        Ok(number.map(|n| (n, AskedOf { id: Value::Null, params: params.clone(), wanted, wait: Wait::Waits, text, dir, files, lock })))
     }
 
     /// Answers the editor what waited for rattle-names, and logs what is said of it.
-    fn settle(&mut self, settled: Vec<(u64, Option<Answer>)>) -> io::Result<()> {
+    fn settle(&mut self, settled: Vec<Settled>) -> io::Result<()> {
         for line in self.programs.log() {
             self.log(&line)?;
         }
         for (number, given) in settled {
             let Some(asked) = self.waiting.remove(&number) else { continue };
-            let found = self.told_of(&asked.params, asked.shown, given.as_ref().map(|a| (a, &asked)))?;
-            self.send(&answer(asked.id, found))?;
+            if decide::turn(asked.wanted.asked(), asked.wait, Comes::Answer).1 == Reply::Found {
+                let found = self.told_of(&asked.params, asked.wanted, given.as_ref().map(|a| (a, &asked)))?;
+                self.send(&answer(asked.id, found))?;
+            }
         }
         Ok(())
     }
 
-    /// What to show of a place, or where what is there is declared, by the names alone or with what rattle-names answered of it. Null where neither says.
-    fn told_of(&mut self, params: &Value, shown: bool, given: Option<(&Answer, &AskedOf)>) -> io::Result<Value> {
+    /// What to show of a place, where what is there is declared, or which names can stand there: by the names alone or with what rattle-names answered of
+    /// it. Null where neither says.
+    fn told_of(&mut self, params: &Value, wanted: Wanted, given: Option<(&Told, &AskedOf)>) -> io::Result<Value> {
         self.led(params)?;
         let Some((file, text, byte, of, _)) = self.place_at(params) else { return Ok(Value::Null) };
         let now = given.and_then(|_| self.crate_of(&of, &file));
         let Some(names) = self.names.get(&of) else { return Ok(Value::Null) };
-        let place = Place {
-            names,
-            file: &file,
-            text: &text,
-            led: names.at(&file, &text, byte),
-            answer: given.map(|(a, _)| a).filter(|_| given.is_some_and(|(_, asked)| asked.text == text)),
-            fits: given.zip(now.as_ref()).is_some_and(|((_, asked), (_, _, lock))| asked.lock == *lock),
-            current: given.zip(now.as_ref()).is_some_and(|((_, asked), (dir, files, _))| asked.dir == *dir && asked.files == *files),
-        };
-        let (found, line) = (if shown { place.hover(self.can.markdown) } else { place.definition() }, place.disagreement());
+        let fits = given.zip(now.as_ref()).is_some_and(|((_, asked), (_, _, lock))| asked.lock == *lock);
+        let current = given.zip(now.as_ref()).is_some_and(|((_, asked), (dir, files, _))| asked.dir == *dir && asked.files == *files);
+        let of_this = given.is_none_or(|(_, asked)| asked.text == text);
+        let told = given.map(|(a, _)| a).filter(|_| of_this);
+        if wanted == Wanted::Names {
+            // The place is one of the text that it was asked of.
+            if !of_this {
+                return Ok(offer::nothing_yet());
+            }
+            let answer = told.and_then(|t| if let Told::List(l) = t { Some(l) } else { None });
+            let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
+            return Ok(Typed { names, uri, file: &file, text: &text, byte, answer, fits, current }.list(self.can.takes));
+        }
+        let answer = told.and_then(|t| if let Told::Place(a) = t { Some(a) } else { None });
+        let place = Place { names, file: &file, text: &text, led: names.at(&file, &text, byte), answer, fits, current };
+        let (found, line) = (if wanted == Wanted::Hover { place.hover(self.can.markdown) } else { place.definition() }, place.disagreement());
         if let Some(line) = line {
             self.log(&line)?;
         }

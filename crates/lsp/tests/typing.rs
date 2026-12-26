@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use rack_lsp::typing::answer::Kind;
-use rack_lsp::typing::program::{ANSWER, FIRST, Files, IDLE, MOST, Programs, Said, Settled};
+use rack_lsp::typing::answer::{Kind, Told};
+use rack_lsp::typing::program::{ANSWER, About, FIRST, Files, IDLE, MOST, Programs, Said, Settled};
 
 /// Reads questions as the program does, notes each in `log`, and runs `answer` at each that wants one: `$n`, `$version` and
 /// `$offset` are the question's.
@@ -58,7 +58,7 @@ impl Bench {
 
     fn ask_of(&mut self, krate: &str, lock: &str, files: &Files) -> (Option<u64>, Vec<Settled>) {
         let mut settled = vec![];
-        let n = self.programs.ask(self.now, &self.dir.join(krate), lock, files, "src/lib.rt", 5, 1, &mut settled);
+        let n = self.programs.ask(self.now, &self.dir.join(krate), lock, files, "src/lib.rt", 5, 1, About::Place, &mut settled);
         (n, settled)
     }
 
@@ -100,7 +100,7 @@ fn a_question_is_answered_and_only_what_changed_is_sent() {
     let first = files(&[("src/a\nat 1 1 1 1\n.rt", "x"), ("src/lib.rt", "ab"), ("src/old.rt", "o")]);
     let (n, _) = b.ask_of("a", "lock", &first);
     let settled = b.hear();
-    let [(number, Some(answer))] = &settled[..] else { panic!("{settled:?}") };
+    let [(number, Some(Told::Place(answer)))] = &settled[..] else { panic!("{settled:?}") };
     let found = answer.found.as_ref().unwrap();
     assert_eq!((Some(*number), &found.kind, found.span.clone(), found.ty.as_deref()), (n, &Kind::Expression, 1..2, Some("u8")));
 
@@ -123,7 +123,7 @@ fn what_is_no_answer_costs_one_question() {
         ("place", RIGHT.replace("$offset,$((offset + 1))", "0,900"), "no place of the file"),
         ("escape", lie("\\\"type\\\":\\\"\\\\u001b[2J\\\""), "no text of one line"),
         ("json", "echo hello".into(), "no JSON object"),
-        ("long", "head -c 200000 /dev/zero | tr '\\0' x".into(), "bytes"),
+        ("long", "head -c 600000 /dev/zero | tr '\\0' x".into(), "bytes"),
         ("binary", "printf '\\377\\376\\n'".into(), "no JSON object"),
         ("ends", "echo 'a \u{1b}[31mstranger' >&2; exit 3".into(), "exit status: 3: a  [31mstranger"),
         ("killed", "kill -9 $$".into(), "signal: 9"),

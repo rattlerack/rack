@@ -12,6 +12,8 @@ use crate::settle::{There, either_there};
 /// What a name stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
+    /// A type that no source declares, as `u8`.
+    Primitive,
     Module,
     Struct,
     Enum,
@@ -31,7 +33,7 @@ pub enum What {
 pub struct Standing {
     pub name: String,
     pub what: What,
-    /// What it leads to: none for a macro that the library has twice, as `assert!`.
+    /// What it leads to: none for a type that no source declares, and for a macro that the library has twice, as `assert!`.
     pub led: Option<Led>,
 }
 
@@ -66,10 +68,27 @@ enum Wants {
 /// A type and a macro of one name are two.
 type Found = BTreeMap<(String, bool), Standing>;
 
-/// Whether a name has these letters in this order, large or small, as editors match them.
-pub fn has_letters(name: &str, letters: &str) -> bool {
+/// How close a name is to the letters that are typed, large or small. The toolchain's rattle-names has the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Closeness {
+    Whole,
+    Begins,
+    /// It has them in this order, as editors match them.
+    Has,
+    Other,
+}
+
+pub fn closeness(letters: &str, name: &str) -> Closeness {
     let mut left = name.chars();
-    letters.chars().all(|l| left.any(|n| n.eq_ignore_ascii_case(&l)))
+    if name.eq_ignore_ascii_case(letters) {
+        Closeness::Whole
+    } else if name.get(..letters.len()).is_some_and(|n| n.eq_ignore_ascii_case(letters)) {
+        Closeness::Begins
+    } else if letters.chars().all(|l| left.any(|n| n.eq_ignore_ascii_case(&l))) {
+        Closeness::Has
+    } else {
+        Closeness::Other
+    }
 }
 
 impl World {
@@ -77,7 +96,7 @@ impl World {
     pub fn word_at(&self, k: usize, file: &str, byte: usize) -> Option<Range<usize>> {
         let known = &self.crates[k];
         let text = known.files.get(file)?;
-        let word = word(text, byte)?;
+        let word = word_around(text, byte)?;
         // Between two items there is no part to read it by; its line says whether it is in a comment.
         let from = known.span_typed_in(file, word.start).map_or_else(|| text[..byte].rfind('\n').map_or(0, |n| n + 1), |s| s.bytes.start);
         let read = format!("{}{MADE_UP}", text.get(from..word.start)?);
@@ -106,7 +125,7 @@ impl World {
     #[allow(clippy::too_many_arguments)]
     fn standing(&self, here: &Here, i: usize, open: &[usize], letters: &str, old: &str, only_macros: bool, q: &mut Question) -> Option<Found> {
         let (k, m, tokens) = (here.known, here.span.module, &here.code.tokens[..]);
-        let is_wanted = |name: &str| has_letters(name, letters) && name != MADE_UP;
+        let is_wanted = |name: &str| closeness(letters, name) != Closeness::Other && name != MADE_UP;
         let next = |n: usize| tokens.get(i + n).map_or("", |t| t.text);
         // The path before the name, what the place takes, and the names that it has already.
         let (path, global, wants) = match import_to(tokens, i) {
@@ -149,6 +168,11 @@ impl World {
                 }
                 return Some(out);
             }
+            if spaces.contains(&Space::Type) && matches!(wants, Wants::Type | Wants::Value { .. }) {
+                for name in PRIMITIVES.iter().filter(|n| is_wanted(n)) {
+                    out.insert((name.to_string(), false), Standing { name: name.to_string(), what: What::Primitive, led: None });
+                }
+            }
             let names = self.in_reach(here, q);
             for name in names.iter().filter(|n| is_wanted(n)) {
                 // What each name costs beyond the questions about it: a look through the text.
@@ -187,11 +211,6 @@ impl World {
             _ => self.path_by(k, m, global, prefix, Space::Type, q, |w, s, name, q| w.in_code(here, s, name, q)),
         };
         let Finds::Sure(to) = from else { return None };
-        // Only what is in a module or an enum can be brought by a `use`.
-        let is_type = matches!(to.def, Def::Item(m, i) if self.crates[to.known].item(m, i).kind != Kind::Enum);
-        if is_type && wants == Wants::Import {
-            return None;
-        }
         for name in self.inside(to, q).iter().filter(|n| is_wanted(n)) {
             if q.work.get() > WORK {
                 break;
@@ -357,15 +376,23 @@ impl World {
         let is_type = matches!(what, What::Struct | What::Enum | What::Union | What::Alias);
         let takes = match wants {
             Wants::Type => is_type || what == What::Module,
+            // Every type has a size, so the compiler takes this one in a file of the Rust dialect alone.
+            Wants::Bound | Wants::Header | Wants::Value { .. } if what == What::Trait && self.is_library(led.known) && self.named(led).path == ["core", "marker", "Sized"] => false,
             Wants::Bound => matches!(what, What::Trait | What::Module),
             Wants::Header => is_type || matches!(what, What::Trait | What::Module),
             // An unsafe function has to be in a block that says so.
             Wants::Value { constant } if what == What::Function => !is_marked("unsafe") && (!constant || is_marked("const")),
             Wants::Value { .. } => what != What::Macro || self.is_called(led),
             Wants::Pattern => is_type || matches!(what, What::Module | What::Const | What::Variant),
-            Wants::Import => true,
+            // What a type has by an impl is reached through the type alone.
+            Wants::Import => !matches!(led.def, Def::OfImpl(..) | Def::OfTrait(..)),
         };
         takes.then_some(what)
+    }
+
+    /// What is declared at a byte of a crate's file, by its name there.
+    pub fn declared_at(&self, k: usize, file: &str, byte: usize) -> Option<Led> {
+        self.crates[k].declared_at(file, byte).map(|def| Led { known: k, def })
     }
 
     /// What a name stands for.
@@ -401,8 +428,8 @@ impl Known {
     }
 }
 
-/// The word around a byte of a text, or nothing between two others.
-fn word(text: &str, byte: usize) -> Option<Range<usize>> {
+/// The word around a byte of a text, which has no letters between two others: nothing in a number or a lifetime.
+pub fn word_around(text: &str, byte: usize) -> Option<Range<usize>> {
     let of = |c: &char| c.is_alphanumeric() || *c == '_';
     let start = byte - text.get(..byte)?.chars().rev().take_while(of).map(char::len_utf8).sum::<usize>();
     let end = byte + text[byte..].chars().take_while(of).map(char::len_utf8).sum::<usize>();
