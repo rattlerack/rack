@@ -299,10 +299,10 @@ mod tests {
     #[test]
     fn what_an_editor_draws_is_made_soon() {
         for (piece, end) in [("<b> ", ""), ("![a](b) ", ""), ("[a](b) ", ""), ("![", "](a)"), ("<div>\n\n", ""), ("[", ""), ("` ", "")] {
-            let docs = format!("{}{}", piece.repeat((1 << 19) / piece.len()), end.repeat((1 << 18) / 4));
+            let docs = format!("{}{}", piece.repeat((1 << 20) / piece.len()), end.repeat((1 << 19) / 4));
             let start = std::time::Instant::now();
             tame(&docs);
-            assert!(start.elapsed() < std::time::Duration::from_secs(8), "{piece:?} took {:?}", start.elapsed());
+            assert!(start.elapsed() < std::time::Duration::from_secs(5), "{piece:?} took {:?}", start.elapsed());
         }
     }
 
