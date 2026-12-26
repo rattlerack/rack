@@ -119,7 +119,7 @@ fn test_pack_long_paths() {
 fn test_check_can_accepts_a_library() {
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[("buzztail", "1.0.0")])
-        .set("src/lib.rt", b"// external, externs\nlet s = r#\"an_extern\"#;\nlet c = 'e'; fn f<'a>() {}\n#[test]\nfn t() {}\n")
+        .set("src/lib.rt", b"// external, externs\nconst S: &str = r#\"an_extern\"#;\nconst C: char = 'e'; fn f<'a>() {}\n#[test]\nfn t() {}\n")
         .set(NOTICE_FILE, b"Notice\n")
         .set("lemmas/More.antt", b"-- lemmas\n");
     // The author's own layout and comments are theirs to keep.
