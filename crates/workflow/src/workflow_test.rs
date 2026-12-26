@@ -370,6 +370,7 @@ fn test_a_lock_is_one_for_every_platform() {
     own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
     own.entries.insert("distfiles/rules.tar.gz".into(), Entry::file("a Mac's"));
     own.manifest.compiler_sha256 = rack_registrytest::digest(&own.entries["bin/rattle"].body);
+    own.manifest.target = MACOS_ARM64.into();
     let file = |s: &SyntheticToolchain, platform| rack_registrytest::platform_record(&s.manifest, &s.archive(), platform, f.catalog.issued);
     let (of_linux, of_mac) = (file(&linux, LINUX_X86_64), file(&own, MACOS_ARM64));
     f.origin.put_file(&of_mac, own.archive());

@@ -1018,6 +1018,9 @@ fn test_a_platforms_file_is_the_one_its_record_describes() {
     let changed = |edit: fn(&mut rack_schema::PlatformFile)| { let mut file = linux.clone(); edit(&mut file); file };
     refuse("another size", changed(|r| r.archive.size_bytes += 1), "is not the one its record describes");
     refuse("another compiler", changed(|r| r.compiler_sha256 = "0".repeat(64)), "the compiler of toolchain 0.2.0 for linux-x86_64 is");
+    let mac = rack_registrytest::platform_record(&toolchain.manifest, &archive, rack_schema::MACOS_ARM64, now);
+    f.server.put(&mac.archive.url, archive.clone());
+    refuse("Linux's toolchain for a Mac", mac, "the target of toolchain 0.2.0 for macos-arm64 is linux-x86_64-avx2");
     refuse("other bundled inputs", changed(|r| r.upstream_inputs_sha256 = "0".repeat(64)), "the set of bundled inputs of toolchain 0.2.0");
     refuse("another proof report", changed(|r| r.proof_report_sha256 = "0".repeat(64)), "the proof report of toolchain 0.2.0");
     refuse("for Linux, another archive than the catalog's", changed(|r| r.archive.sha256 = "0".repeat(64)), "the archive that the catalog lists of toolchain 0.2.0");

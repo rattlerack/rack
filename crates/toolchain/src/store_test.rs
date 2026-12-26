@@ -532,6 +532,7 @@ fn a_platform_installs_its_own_file() {
     let mut own = SyntheticToolchain::new("0.1.0");
     own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
     own.manifest.compiler_sha256 = digest(&own.entries["bin/rattle"].body);
+    own.manifest.target = MACOS_ARM64.into();
     let archive = own.archive();
     let file = platform_record(&own.manifest, &archive, MACOS_ARM64, issued());
     let unknown = platform_record(&own.manifest, &archive, "plan9-riscv64", issued());
