@@ -1,6 +1,5 @@
 // Runs in VS Code's extension host: what a person sees of a project there.
 const assert = require('node:assert/strict');
-const { execSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { Position, Range, Selection, WorkspaceEdit, commands, env, extensions, languages, workspace, window } = require('vscode');
@@ -56,9 +55,6 @@ exports.run = async () => {
 	const page = await panel.drawn();
 	for (const part of ['1 open goal', 'clamp', 'result ≡ value', 'Why it is open', 'Start the proof clamp-returns']) {
 		assert.ok(page.drawn.includes(part), `${part} is not in ${page.drawn}`);
-	}
-	if (process.env.RACK_TEST_SHOT) {
-		execSync(process.env.RACK_TEST_SHOT);
 	}
 	stand(line('fn clamps_into_the_range'));
 	assert.equal((await shows('another function', 'noneListed')).function.name, 'clamps_into_the_range');
