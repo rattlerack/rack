@@ -13,6 +13,14 @@ fn fenced(language: &str, text: &str) -> String {
     format!("{fence}{language}\n{text}\n{fence}")
 }
 
+/// A text as code in a line, which nothing in it ends: a stranger's may hold what would else draw a picture from the web. A line's end in it is a space.
+fn coded(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fence = "`".repeat((1..).find(|n| text.split(|c| c != '`').all(|run| run.len() != *n)).expect("a text has not every number of them"));
+    let pad = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
 /// The item's declaration with its contract, its conditions, its documentation and where it is from, in that order.
 pub fn hover(names: &Names, led: Led, markdown: bool) -> Value {
     let n = names.world().named(led);
@@ -22,7 +30,7 @@ pub fn hover(names: &Names, led: Led, markdown: bool) -> Value {
     let text = n.text.open.filter(|_| less).unwrap_or(n.text.whole);
     let code = n.header.into_iter().chain([text]).collect::<Vec<_>>().join("\n");
     let mut parts = vec![if markdown { fenced("rattle", &code) } else { code }];
-    let quoted = |t: &str| if markdown { format!("`{t}`") } else { t.to_string() };
+    let quoted = |t: &str| if markdown { coded(t) } else { t.to_string() };
     let mut about: Vec<String> = n.conditions.iter().map(|c| quoted(c)).collect();
     if n.total {
         about.push(format!("{}: it has to be proved to end, and without a panic", quoted("total")));
@@ -33,7 +41,7 @@ pub fn hover(names: &Names, led: Led, markdown: bool) -> Value {
     if !n.docs.is_empty() {
         parts.push(if markdown { rack_doc::tame(&n.docs) } else { n.docs });
     }
-    parts.push(format!("{} · {from} · {}:{}", quoted(&n.path.join("::")), n.file, n.line));
+    parts.push(format!("{} · {from} · {}", quoted(&n.path.join("::")), quoted(&format!("{}:{}", n.file, n.line))));
     json!({"kind": if markdown { "markdown" } else { "plaintext" }, "value": parts.join("\n\n")})
 }
 

@@ -10,6 +10,7 @@
 //! back, and has the editor write the start of a proof that is missing.
 
 pub mod decide;
+mod folders;
 mod goals;
 mod hover;
 mod layout;

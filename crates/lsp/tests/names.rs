@@ -157,7 +157,7 @@ pub fn bite(value: &[u8]) -> u8
 The bite of `value`, see [here](https://example.test/a) and [a picture](https://example.test/b.png).
 &lt;img src=x>
 
-`hexbite::bite` · hexbite 1.0.0 · src/lib.rt:6";
+`hexbite::bite` · hexbite 1.0.0 · `src/lib.rt:6`";
     for around in ["{Tooth, ^bite}", "    ^bite(&[v])", "    bit^e(&[v])"] {
         assert_eq!(hover(&mut e, "p/src/lib.rt", OWN, around).as_deref(), Some(want), "{around}");
     }
@@ -174,12 +174,12 @@ The bite of `value`, see [here](https://example.test/a) and [a picture](https://
 #[test]
 fn the_projects_own_items_and_the_librarys_are_shown() {
     let mut e = open("own", able());
-    assert_eq!(hover(&mut e, "p/src/lib.rt", OWN, "fn ^twice(").unwrap(), "```rattle\npub fn twice(x: u8) -> u8\n    ensures { result ≡ 2 }\n```\n\nTwice.\n\n`own::twice` · own 0.1.0 · src/lib.rt:7");
+    assert_eq!(hover(&mut e, "p/src/lib.rt", OWN, "fn ^twice(").unwrap(), "```rattle\npub fn twice(x: u8) -> u8\n    ensures { result ≡ 2 }\n```\n\nTwice.\n\n`own::twice` · own 0.1.0 · `src/lib.rt:7`");
     assert_eq!(definition(&mut e, "p/src/lib.rt", OWN, "inner::^shown"), Some((e.dir.join("p/src/inner.rt"), 1, "shown".into())));
     assert_eq!(definition(&mut e, "p/src/lib.rt", OWN, "mod ^inner;"), Some((e.dir.join("p/src/inner.rt"), 1, "".into())));
     let shown = hover(&mut e, "p/src/lib.rt", OWN, "-> ^Option<u8>").unwrap();
-    assert!(shown.contains("pub enum Option<T> {") && shown.contains("One or none.") && shown.ends_with("`core::option::Option` · Rattle 0.3.58 · src/option.rt:2"), "{shown}");
-    assert_eq!(hover(&mut e, "p/src/lib.rt", OWN, "{ ^None }").unwrap(), "```rattle\nenum Option\nNone\n```\n\nNothing.\n\n`core::option::Option::None` · Rattle 0.3.58 · src/option.rt:4");
+    assert!(shown.contains("pub enum Option<T> {") && shown.contains("One or none.") && shown.ends_with("`core::option::Option` · Rattle 0.3.58 · `src/option.rt:2`"), "{shown}");
+    assert_eq!(hover(&mut e, "p/src/lib.rt", OWN, "{ ^None }").unwrap(), "```rattle\nenum Option\nNone\n```\n\nNothing.\n\n`core::option::Option::None` · Rattle 0.3.58 · `src/option.rt:4`");
     assert_eq!(definition(&mut e, "p/src/lib.rt", OWN, "{ ^None }"), Some((e.dir.join("toolchains/0.3.58/rattle/library/core/src/option.rt"), 4, "None".into())));
 }
 
@@ -244,10 +244,10 @@ fn a_file_of_a_can_or_of_the_library_is_read_and_not_checked() {
 fn a_new_lock_and_a_new_toolchain_are_seen_by_a_server_that_runs() {
     let mut e = open("renewed", able());
     let from = |e: &mut Editor| hover(e, "p/src/lib.rt", OWN, "    ^bite(&[v])").map(|h| h.lines().last().unwrap().to_string());
-    assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.0.0 · src/lib.rt:6"));
+    assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.0.0 · `src/lib.rt:6`"));
     let of = |e: &Editor| fs::read_dir(e.dir.join("p/.rack/editor/cans")).unwrap().map(|f| f.unwrap().file_name().to_str().unwrap()[..13].to_string()).collect::<Vec<_>>();
     lock(&e, "0.3.58", &[can("1.1.0", &format!("\n{BITE}"))]);
-    assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.1.0 · src/lib.rt:7"));
+    assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.1.0 · `src/lib.rt:7`"));
     // The files of the one before are gone.
     assert_eq!(of(&e), ["hexbite-1.1.0"]);
 
@@ -272,7 +272,7 @@ fn a_new_lock_and_a_new_toolchain_are_seen_by_a_server_that_runs() {
     assert_eq!(hover(&mut e, "p/src/lib.rt", OWN, "-> ^Option<u8>"), None);
     fs::rename(&aside, &archive).unwrap();
     install(&e, "0.4.0", "Newer.");
-    assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.2.0 · src/lib.rt:6"));
+    assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.2.0 · `src/lib.rt:6`"));
     assert!(hover(&mut e, "p/src/lib.rt", OWN, "-> ^Option<u8>").is_some_and(|h| h.contains("Newer.") && h.contains("Rattle 0.4.0")));
 
     // A toolchain whose files are not as they were installed is not read.
@@ -309,4 +309,102 @@ fn an_editor_that_draws_no_markdown_gets_plain_text() {
     let mut e = open("plain", json!({}));
     let at = place(e.uri("p/src/lib.rt"), OWN, "fn ^twice(");
     assert_eq!(e.ask("textDocument/hover", at)["contents"], json!({"kind": "plaintext", "value": "pub fn twice(x: u8) -> u8\n    ensures { result ≡ 2 }\n\nTwice.\n\nown::twice · own 0.1.0 · src/lib.rt:7"}));
+}
+
+/// What the log says while a name is hovered over, and what is shown.
+fn said(e: &mut Editor, around: &str) -> (Vec<String>, Value) {
+    let at = place(e.uri("p/src/lib.rt"), OWN, around);
+    let id = e.send("textDocument/hover", at);
+    let mut said = Vec::new();
+    loop {
+        let m = e.hear("answer", |m| m["id"] == id || m["method"] == "window/logMessage");
+        if m["id"] == id {
+            return (said, m["result"].clone());
+        }
+        said.push(text(&m["params"]["message"]).to_string());
+    }
+}
+
+/// A stranger's project may hold a link where rack keeps its own files. Nothing is made or removed through it.
+#[track_caller]
+fn a_link_is_not_followed(name: &str, link: &str) {
+    let mut e = open(name, able());
+    // What a person has elsewhere, in folders of the names that rack uses.
+    let kept = ["thesis.txt", "cans/thesis.txt", "editor/cans/thesis.txt", "hexbite-0.9.0-000000000000/src/lib.rt"];
+    for file in kept {
+        e.put(&format!("home/{file}"), "mine");
+    }
+    let count = |e: &Editor| {
+        fn all(dir: &std::path::Path) -> usize {
+            fs::read_dir(dir).unwrap().flatten().map(|f| if f.path().is_dir() { 1 + all(&f.path()) } else { 1 }).sum()
+        }
+        all(&e.dir.join("home"))
+    };
+    let before = count(&e);
+    let at = e.dir.join("p").join(link);
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(e.dir.join("home"), &at).unwrap();
+    let (log, shown) = said(&mut e, "    ^bite(&[v])");
+    for file in kept {
+        assert_eq!(fs::read_to_string(e.dir.join("home").join(file)).ok().as_deref(), Some("mine"), "{file} behind {link}");
+    }
+    assert_eq!(count(&e), before, "something was made behind {link}");
+    assert!(shown.is_null(), "{shown}");
+    assert!(log.len() == 1 && log[0].contains(&format!("{link} is not a folder")), "{log:?}");
+    // It is said once, and the project's own names are shown all the same.
+    let (log, shown) = said(&mut e, "fn ^twice(");
+    assert!(log.is_empty() && !shown.is_null(), "{log:?} {shown}");
+    // Once there is no link, there are the cans.
+    fs::remove_file(&at).unwrap();
+    assert!(hover(&mut e, "p/src/lib.rt", OWN, "    ^bite(&[v])").is_some());
+}
+
+#[test]
+fn a_link_in_place_of_racks_folder_is_not_followed() {
+    a_link_is_not_followed("link-rack", ".rack");
+}
+
+#[test]
+fn a_link_in_place_of_the_editors_folder_is_not_followed() {
+    a_link_is_not_followed("link-editor", ".rack/editor");
+}
+
+#[test]
+fn a_link_in_place_of_the_cans_folder_is_not_followed() {
+    a_link_is_not_followed("link-cans", ".rack/editor/cans");
+}
+
+#[test]
+fn a_condition_and_a_files_name_draw_nothing() {
+    let mut e = open("odd", able());
+    let (odd, inner) = ("src/x` ![a](https:/e.test/p.png) `.rs", "#[cfg(feature = \"` ![a](https://e.test/p.png) `\")]\npub fn odd() {}\n");
+    let own = format!("#[path = \"{}\"]\nmod strange;\nfn t() {{ strange::odd() }}\n", odd.strip_prefix("src/").unwrap());
+    e.put(&format!("p/{odd}"), inner);
+    e.change("p/src/lib.rt", 2, &own);
+    let shown = hover(&mut e, "p/src/lib.rt", &own, "strange::^odd").unwrap();
+    let parts: Vec<&str> = shown.split("\n\n").collect();
+    assert_eq!(parts[1], "``#[cfg(feature = \"` ![a](https://e.test/p.png) `\")]``");
+    assert_eq!(parts[2], format!("`own::strange::odd` · own 0.1.0 · ``{odd}:2``"));
+}
+
+#[test]
+fn a_crate_of_the_project_that_does_not_read_is_said_once() {
+    let mut e = open("rootless", able());
+    fs::rename(e.dir.join("p/src/lib.rt"), e.dir.join("p/src/other.rt")).unwrap();
+    e.tell("textDocument/didClose", json!({"textDocument": {"uri": e.uri("p/src/lib.rt")}}));
+    e.open("p/src/other.rt");
+    let at = place(e.uri("p/src/other.rt"), OWN, "fn ^twice(");
+    for want in [1, 0] {
+        let id = e.send("textDocument/hover", at.clone());
+        let mut log = Vec::new();
+        loop {
+            let m = e.hear("answer", |m| m["id"] == id || m["method"] == "window/logMessage");
+            if m["id"] == id {
+                assert!(m["result"].is_null(), "{m}");
+                break;
+            }
+            log.push(text(&m["params"]["message"]).to_string());
+        }
+        assert!(log.len() == want && log.iter().all(|l| l.contains("own cannot be read: the crate has neither src/lib.rt nor src/lib.rs")), "{log:?}");
+    }
 }
