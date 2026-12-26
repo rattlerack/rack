@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What the decisions about names guarantee, proved, and registered with lungo as
-claims about `nearer`, `beside` and `told`.
+claims about `nearer`, `beside`, `ifThere`, `imported`, `brought` and `told`.
 -/
 import Lungo
 import RackFormal.Names
@@ -87,6 +87,52 @@ theorem beside_unclear_only_of_two : UnclearOnlyOfTwo beside := by
   cases a <;> cases b <;> simp_all [beside, either] <;>
     (try split at h) <;> simp_all [Fits]
   all_goals exact ⟨_, _, ‹_›, .inl rfl, .inr rfl⟩
+
+/-- Under a condition, a place has what it says or nothing. -/
+@[lungo_spec "lungo.state"]
+def HasItOrNothing (c : Finds → Finds) : Prop :=
+  ∀ f, Fits (c f) none ∧ ∀ x, Fits f x → Fits (c f) x
+
+@[lungo_claim "lungo.law" subject ifThere spec HasItOrNothing]
+theorem if_there_has_it_or_nothing : HasItOrNothing ifThere := by
+  intro f
+  cases f <;> simp [ifThere, Fits]
+
+/-- An import is said to bring nothing only when what it brings is known to be
+of another kind, or is the answer to a question that is still open: never when
+its path leads nowhere. What it does lead to, it brings. -/
+@[lungo_spec "lungo.state"]
+def BringsSomething (i : Finds → Bool → Bool → Finds) : Prop :=
+  (∀ f e w, i f e w = .nothing ↔ f = .nothing ∧ (e = true ∨ w = true)) ∧
+    ∀ f e w x, Fits f x → Fits (i f e w) x
+
+@[lungo_claim "lungo.law" subject imported spec BringsSomething]
+theorem imported_brings_something : BringsSomething imported := by
+  constructor
+  · intro f e w
+    cases f <;> cases e <;> cases w <;> simp [imported]
+  · intro f e w x h
+    cases f <;> cases e <;> cases w <;> simp_all [imported, Fits]
+
+/-- A `use …::*` whose path leads nowhere may bring any item, so that no name is
+looked for beyond it; and one whose path leads somewhere brings what is there,
+or nothing where the path is under a condition. -/
+@[lungo_spec "lungo.state"]
+def NothingPastTheUnknown (g : Finds → Bool → Finds → Finds) : Prop :=
+  (∀ i x, Fits (g .nothing false i) x) ∧ (∀ w i x, Fits (g .unclear w i) x) ∧
+    (∀ s w i x, (∃ a, s = .sure a ∨ s = .maybe a) → Fits i x → Fits (g s w i) x) ∧
+    ∀ a w i, Fits (g (.maybe a) w i) none
+
+@[lungo_claim "lungo.law" subject brought spec NothingPastTheUnknown]
+theorem brought_nothing_past_the_unknown : NothingPastTheUnknown brought := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro i x; simp [brought, Fits]
+  · intro w i x; simp [brought, Fits]
+  · intro s w i x ⟨a, h⟩ hx
+    rcases h with rfl | rfl
+    · exact hx
+    · exact (if_there_has_it_or_nothing i).2 x hx
+  · intro a w i; exact (if_there_has_it_or_nothing i).1
 
 /-- An item is told only when no other may be meant, and whenever that is so. -/
 @[lungo_spec "lungo.state"]
