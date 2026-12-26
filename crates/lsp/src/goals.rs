@@ -149,7 +149,9 @@ impl Failure {
         // Beside the source line that the compiler draws, it may say what is known at a hole.
         let rest = text(f, "text");
         let drawn = |l: &&str| l.split_once('|').is_some_and(|(n, _)| n.trim().chars().all(|c| c.is_ascii_digit()));
-        let rest = rest.lines().skip_while(drawn).collect::<Vec<_>>().join("\n");
+        let rest: Vec<&str> = rest.lines().skip_while(drawn).collect();
+        let indent = rest.iter().filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start_matches(' ').len()).min().unwrap_or(0);
+        let rest = rest.iter().map(|l| l.get(indent..).unwrap_or("")).collect::<Vec<_>>().join("\n");
         Failure {
             file: f["file"].as_str().map(|p| top.join(p)),
             line: f["line"].as_u64().unwrap_or(1) as usize,
@@ -603,12 +605,13 @@ impl Goals {
     fn no_function(&self, now: &Now, file: &Path, checking: bool) -> Value {
         let mut functions = Vec::new();
         let mut text = vec!["No function here.".to_string()];
+        let mut listed = Vec::new();
         if let (Some(m), Some(checked)) = (now.member(file), self.of(file)) {
             for f in now.functions[&m.dir].as_ref().iter().flatten().filter(|f| m.dir.join(&f.file) == file) {
                 let goals = checked.function(m, &f.id).map_or(0, |r| checked.within(m, r).map(|x| x.goals.len()).sum());
                 if goals > 0 {
                     let name = f.name.as_deref().unwrap_or(&f.shown);
-                    text.push(format!("{name} · {}:{} · {goals} open", f.file, f.line));
+                    listed.push(format!("{name} · {}:{} · {goals} open", f.file, f.line));
                     functions.push(json!({"name": name, "goals": goals, "location": now.location(file, f.line)}));
                 }
             }
@@ -618,7 +621,9 @@ impl Goals {
                 text.push("The check found more failures than it lists: .rack/reports/check.log has them all.".into());
             }
         }
-        let mut v = nothing("noFunction", text, checking);
+        let mut v = nothing("noFunction", text.clone(), checking);
+        text.extend(listed);
+        v["rendered"] = text.join("\n\n").into();
         v["functions"] = functions.into();
         v
     }

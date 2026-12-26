@@ -1,7 +1,7 @@
 {
   "name": "rack",
   "displayName": "RattleRack",
-  "description": "Errors and unproved goals of Rattle projects on their lines, and colors for Rattle, AnTT and rack.toml",
+  "description": "Errors and unproved goals of Rattle projects on their lines, a panel of the goals at the cursor, and colors for Rattle, AnTT and rack.toml",
   "publisher": "BahramJoharshamshiri",
   "version": "0.0.0",
   "license": "Apache-2.0",
@@ -56,6 +56,25 @@
           "markdownDescription": "The `rack` to start. Empty: the one on `PATH`, or else the one that `rack setup` installed."
         }
       }
+    },
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "rack",
+          "title": "RattleRack",
+          "icon": "resources/goals.svg"
+        }
+      ]
+    },
+    "views": {
+      "rack": [
+        {
+          "id": "rack.goals",
+          "name": "Goals",
+          "type": "webview",
+          "icon": "resources/goals.svg"
+        }
+      ]
     },
     "configurationDefaults": {
       "[antt]": {

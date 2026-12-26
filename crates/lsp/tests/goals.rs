@@ -309,6 +309,7 @@ fn the_panel_shows_the_goals_of_the_function_at_the_cursor() {
     // Between the functions, those with open goals are named.
     let p = e.panel("p/src/lib.rt", 2);
     assert_eq!((text(&p["state"]), &p["functions"][0]["name"], &p["functions"][0]["goals"], p["functions"].as_array().unwrap().len()), ("noFunction", &json!("two"), &json!(2), 1));
+    assert_eq!((text(&p["message"]), text(&p["rendered"])), ("No function here.", "No function here.\n\ntwo · src/lib.rt:5 · 2 open"));
 }
 
 #[test]
@@ -397,6 +398,7 @@ fn a_goal_whose_proof_does_not_check_stays_in_sight() {
     let goals: Vec<_> = p["goals"].as_array().unwrap().iter().map(|g| (text(&g["name"]), g["lastSeen"] == true, g["canStart"] == true)).collect();
     assert_eq!((text(&p["state"]), goals), ("openGoals", vec![("returns-clause-small", false, true), ("returns", true, false)]));
     assert_eq!((text(&p["errors"][0]["proof"]), line(&p["errors"][0]["location"])), ("two-returns", 11));
+    assert!(text(&p["errors"][0]["message"]).contains("does not follow.\nThe hypotheses hold"), "{p}");
     // With the other goal out of the way, it is the proof that fails.
     let mut only = details("started");
     only["failures"].as_array_mut().unwrap().truncate(1);

@@ -2,6 +2,7 @@
 //
 //   RACK_TEST_RACK   the rack to test, which can check a project here
 //   RACK_TEST_CODE   a VS Code executable; without it, one is downloaded into .vscode-test
+//   RACK_TEST_SHOT   a command that is run when the goal panel shows a goal, such as one that takes the docs' picture
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

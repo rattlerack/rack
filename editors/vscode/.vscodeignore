@@ -4,6 +4,9 @@
 !LICENSE
 !NOTICE
 !dist/extension.js
+!dist/page.js
+!dist/page.css
+!resources/goals.svg
 !dist/LICENSES.txt
 !syntaxes/*.json
 !*.language-configuration.json
