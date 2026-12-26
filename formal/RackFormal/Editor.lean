@@ -3,13 +3,14 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 rack lsp's decisions about the checks of one project or workspace: when one
-starts, and what each file shows once it ends. rack's crates/lsp follows these
-definitions; a defect is fixed here first.
+starts, what each file shows once it ends, what the goal panel says of a
+function, and whether the start of a proof is written into proofs/. rack's
+crates/lsp follows these definitions; a defect is fixed here first.
 
 A check reads the files on disk, and takes seconds. Meanwhile files are saved,
 which asks for another, and edited, which makes its answer about them out of
-date. Running a check, reading its answer and the protocol are outside the
-model.
+date. Running a check, reading its answer, finding the function at the cursor
+and what proofs/ declares, and the protocol are outside the model.
 -/
 namespace Rack.Editor
 
@@ -94,5 +95,99 @@ def shown (a : Answer) (f : FileFacts) : Shown :=
   | .failed =>
     if !f.reached then ⟨true, .leave⟩
     else ⟨false, if !f.asRead then .leave else if f.faulty then .replace else .clear⟩
+
+/-- What is known of a function when the panel shows it. The check is the last
+one whose answer the function's file took. -/
+structure PanelFacts where
+  /-- A check of its project has ended. -/
+  checked : Bool
+  answer : Answer
+  /-- The check got to the function's project, as in `FileFacts`. -/
+  reached : Bool
+  /-- The code compiled, so that its proofs were looked at. -/
+  compiled : Bool
+  /-- The answer lists an open goal of the function. -/
+  listed : Bool
+  /-- The answer names a fault in a proof of the function's. -/
+  proofFaulty : Bool
+  /-- No text of the project was edited since the check read it. -/
+  current : Bool
+  deriving DecidableEq, Repr
+
+/-- What the panel says of a function. -/
+inductive Says where
+  | notCheckedYet
+  /-- rack could not check the project, and why. -/
+  | notChecked
+  /-- The check ended at the errors of another member of the workspace. -/
+  | notReached
+  | openGoals
+  /-- A proof that it has does not check. -/
+  | proofFails
+  | doesNotCompile
+  /-- The check failed elsewhere and listed no goal here, which does not say
+  that there is none: an error can hide goals. -/
+  | noneListed
+  /-- No goal was open before an edit. -/
+  | noneBeforeEdit
+  | noOpenGoal
+  deriving DecidableEq, Repr
+
+def panel (f : PanelFacts) : Says :=
+  if !f.checked then .notCheckedYet
+  else match f.answer with
+  | .notChecked => .notChecked
+  | .passed => if f.current then .noOpenGoal else .noneBeforeEdit
+  | .failed =>
+    if !f.reached then .notReached
+    else if f.listed then .openGoals
+    else if f.proofFaulty then .proofFails
+    else if !f.compiled then .doesNotCompile
+    else .noneListed
+
+/-- What is in proofs/Lib.antt. -/
+inductive ProofsFile where
+  | absent
+  /-- It takes the target, as whatever cites a goal has to. -/
+  | takesTarget
+  /-- It does not, and holds nothing but imports. -/
+  | onlyImports
+  /-- It does not, and holds more, which would come to take a target too. -/
+  | declares
+  deriving DecidableEq, Repr
+
+/-- What is known when a person asks for the start of a goal's proof. -/
+structure StartFacts where
+  /-- proofs/ declares an answer to the goal, as the editor and the disk have
+  it now. -/
+  answered : Bool
+  /-- The compiler's text for it has the one form that rack knows. -/
+  known : Bool
+  /-- The function is as the check read it. -/
+  asRead : Bool
+  file : ProofsFile
+  deriving DecidableEq, Repr
+
+inductive Start where
+  /-- Nothing is written: the answer that is there is shown. -/
+  | showAnswer
+  | refuseUnknown
+  | refuseEdited
+  | refuseDeclares
+  | writeNewFile
+  | writeBelowHeader
+  /-- The header that takes the target is written above the imports too. -/
+  | writeWithHeader
+  deriving DecidableEq, Repr
+
+def start (f : StartFacts) : Start :=
+  if f.answered then .showAnswer
+  else if !f.known then .refuseUnknown
+  else if !f.asRead then .refuseEdited
+  else match f.file with
+  | .absent => .writeNewFile
+  | .takesTarget => .writeBelowHeader
+  | .onlyImports => .writeWithHeader
+  | .declares => .refuseDeclares
 
 end Rack.Editor

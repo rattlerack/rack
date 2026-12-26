@@ -1,5 +1,6 @@
 //! What an editor is told by `rack lsp`, over the protocol itself and on the real toolchain: a false contract, a compile
-//! error and a right file; what rack cannot check; and AnTT's hover, definition and formatting.
+//! error and a right file; the goals of a function, the start of a missing proof and the ways between the two; what rack cannot
+//! check; and AnTT's hover, definition and formatting.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -42,7 +43,8 @@ impl Editor {
             }
         });
         let mut e = Editor { to: child.stdin.take(), child, from, next: 0, heard: vec![] };
-        let said = e.ask("initialize", json!({"capabilities": {"window": {"workDoneProgress": true}}}), SOON);
+        let edits = json!({"applyEdit": true, "workspaceEdit": {"documentChanges": true, "resourceOperations": ["create"]}});
+        let said = e.ask("initialize", json!({"capabilities": {"window": {"workDoneProgress": true}, "workspace": edits}}), SOON);
         assert!(said["capabilities"]["hoverProvider"] == true && said["serverInfo"]["name"] == "rack", "{said}");
         e.tell("initialized", json!({}));
         e
@@ -93,6 +95,35 @@ impl Editor {
         self.change(file, text);
         fs::write(file, text).unwrap();
         self.tell("textDocument/didSave", json!({"textDocument": {"uri": uri(file)}}));
+    }
+
+    /// The goal panel at the line of a file that holds `text`.
+    fn panel(&mut self, file: &Path, source: &str, text: &str) -> Value {
+        self.ask("rack/goals", json!({"textDocument": {"uri": uri(file)}, "position": position(source, text)}), SOON)
+    }
+
+    /// Has the first proof that can be started at `text` written into the file `lib`, as an editor does, and gives what it holds then.
+    fn start_proof(&mut self, file: &Path, source: &str, text: &str, lib: &Path) -> String {
+        let at = position(source, text);
+        let actions = self.ask("textDocument/codeAction", json!({"textDocument": {"uri": uri(file)}, "range": {"start": at, "end": at}, "context": {"diagnostics": []}}), SOON);
+        let command = &actions[0]["command"];
+        self.next += 1;
+        let id = self.next;
+        self.write(json!({"jsonrpc": "2.0", "id": id, "method": "workspace/executeCommand", "params": {"command": command["command"], "arguments": command["arguments"]}}));
+        let asked = self.wait("edit", SOON, |m| (m["method"] == "workspace/applyEdit").then(|| m.clone()));
+        let changes = asked["params"]["edit"]["documentChanges"].as_array().unwrap();
+        assert_eq!(changes.len(), if lib.exists() { 1 } else { 2 }, "a file is made only where there is none: {changes:?}");
+        let mut lines: Vec<String> = fs::read_to_string(lib).unwrap_or_default().split_inclusive('\n').map(str::to_string).chain([String::new()]).collect();
+        for e in changes.last().unwrap()["edits"].as_array().unwrap().iter().rev() {
+            assert!(e["range"]["start"] == e["range"]["end"] && e["range"]["start"]["character"] == 0, "{e}");
+            lines[e["range"]["start"]["line"].as_u64().unwrap() as usize].insert_str(0, e["newText"].as_str().unwrap());
+        }
+        let written = lines.concat();
+        fs::create_dir_all(lib.parent().unwrap()).unwrap();
+        fs::write(lib, &written).unwrap();
+        self.write(json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"applied": true}}));
+        self.wait("answer", SOON, |m| (m["id"] == id && m["method"].is_null()).then_some(()));
+        written
     }
 
     /// What the file shows once a check has ended: the marks sent after its progress ended.
@@ -180,6 +211,55 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let told: Vec<(usize, &str)> = marks.iter().map(|m| (line(m), text(&m["message"]))).collect();
     assert!(told.len() == 2 && told[0].0 == line_of(&wrong, "fn clamp") && told[0].1.starts_with("`clamp` has goals"), "{told:?}");
     assert!(told[1].0 == returned && told[1].1.starts_with("not proved when `clamp` returns") && told[1].1.contains("known.args.value"), "{told:?}");
+
+    // The panel has the same goal in its parts, with all that is known there.
+    let p = e.panel(&source, &wrong, "if value < low");
+    let goal = &p["goals"][0];
+    assert!(p["state"] == "openGoals" && p["function"]["name"] == "clamp" && goal["statement"] == "result ≡ value" && line(&goal["location"]) == returned, "{p}");
+    assert!(text(&goal["known"]).contains("args : { value : ℕ; low : ℕ; high : ℕ; }") && text(&goal["why"]).contains("known.args.value"), "{p}");
+
+    // The start of its proof goes into the file that rack init made. The next check reads that file and what it imports, and
+    // refuses only the proof: the contract is still false. It leads from the function to the proof, and back.
+    let lib = project.join("proofs/Lib.antt");
+    let (made, started) = (fs::read_to_string(&lib).unwrap(), e.start_proof(&source, &wrong, "if value < low", &lib));
+    assert!(started.contains("pub clamp-returns {𝓁} : clamp-returns-goal {𝓁}") && made.lines().all(|l| started.contains(l)), "{started}");
+    e.save(&source, &wrong);
+    e.checked(&source, SOON);
+    let p = e.panel(&source, &wrong, "if value < low");
+    let errors = p["errors"].as_array().unwrap();
+    assert!(p["state"] == "proofFails" && errors.len() == 1 && errors[0]["proof"] == "clamp-returns" && p["goals"][0]["lastSeen"] == true, "{p}");
+    assert_eq!(line(&errors[0]["location"]), line_of(&started, "= grind_qf"), "{p}");
+    e.open(&lib);
+    let to = |file: &Path, source: &str, text: &str| json!({"textDocument": {"uri": uri(file)}, "position": position(source, text)});
+    let proof = e.ask("textDocument/implementation", to(&source, &wrong, "fn clamp"), SOON);
+    assert!(proof[0]["uri"] == uri(&lib) && line(&proof[0]) == line_of(&started, "pub clamp-returns"), "{proof}");
+    let function = e.ask("textDocument/declaration", to(&lib, &started, "= grind_qf"), SOON);
+    assert!(function[0]["uri"] == uri(&source) && line(&function[0]) == line_of(&wrong, "fn clamp"), "{function}");
+    // With the right contract that very proof checks, and with an import that is there already nothing is imported twice.
+    e.save(&source, &good);
+    assert_eq!(e.checked(&source, SOON), [Value::Null; 0], "the started proof of a right contract");
+    assert_eq!(e.panel(&source, &good, "fn clamp")["state"], "noOpenGoal");
+    let imported: String = started.lines().take_while(|l| !l.starts_with("pub clamp-returns")).map(|l| format!("{l}\n")).collect();
+    e.save(&lib, &imported);
+    e.checked(&source, SOON);
+    e.save(&source, &wrong);
+    e.checked(&source, SOON);
+    let again = e.start_proof(&source, &wrong, "if value < low", &lib);
+    assert_eq!(again.matches("use clamp-returns-goal").count(), 1, "{again}");
+    e.save(&lib, &again);
+    e.checked(&source, SOON);
+    assert_eq!(e.panel(&source, &wrong, "fn clamp")["errors"].as_array().unwrap().len(), 1, "a file that imports what it has");
+    // With no proofs/ at all the file is made, and the lock is as fresh as before.
+    e.tell("textDocument/didClose", json!({"textDocument": {"uri": uri(&lib)}}));
+    fs::remove_dir_all(project.join("proofs")).unwrap();
+    e.save(&source, &wrong);
+    e.checked(&source, SOON);
+    let alone = e.start_proof(&source, &wrong, "if value < low", &lib);
+    e.save(&source, &wrong);
+    e.checked(&source, SOON);
+    let p = e.panel(&source, &wrong, "fn clamp");
+    assert!(p["state"] == "proofFails" && alone.starts_with("from RattleGenerated.Prelude"), "{p}");
+    fs::write(&lib, &made).unwrap();
 
     // A compile error takes their place, at its word.
     let broken = good.replacen("        value\n", "        valu\n", 1);
