@@ -91,4 +91,29 @@ def told (f : Finds) : Option Nat :=
   | .nothing => none
   | .unclear => none
 
+/-- Whether a place has something for a name, whichever item that is: enough to
+offer the name. The library has two macros of some names, and which one a crate
+sees does not change that it sees one. -/
+inductive There where
+  | no
+  | perhaps
+  | surely
+  deriving DecidableEq, Repr
+
+/-- What is known of that by what is known of the item. -/
+def there (f : Finds) : There :=
+  match f with
+  | .nothing => .no
+  | .sure _ => .surely
+  | .maybe _ => .perhaps
+  | .unclear => .perhaps
+
+/-- The same of two places together, where the name of one hides the other's. -/
+def eitherThere (near far : There) : There :=
+  match near, far with
+  | .surely, _ => .surely
+  | _, .surely => .surely
+  | .no, .no => .no
+  | _, _ => .perhaps
+
 end Rack.Names

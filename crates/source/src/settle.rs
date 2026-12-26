@@ -1,5 +1,5 @@
 //! What a name leads to, as far as the source alone says. These follow the Lean model in formal/RackFormal/Names.lean, case for
-//! case: [`nearer`], [`beside`], [`imported`], [`brought`], [`Finds::if_there`] and [`Finds::told`] are its own of those names. tests/model checks the two against
+//! case: [`nearer`], [`beside`], [`imported`], [`brought`], [`either_there`], [`Finds::if_there`], [`Finds::told`] and [`Finds::there`] are its own of those names. tests/model checks the two against
 //! each other; a defect is fixed in the model first.
 
 /// What is known of the item that a place has for a name.
@@ -69,7 +69,34 @@ pub fn brought<S, T>(source: &Finds<S>, waits: bool, inside: Finds<T>) -> Finds<
     }
 }
 
+/// Whether a place has something for a name, whichever item that is: enough to offer the name. The library has two macros of some
+/// names, and which one a crate sees does not change that it sees one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum There {
+    No,
+    Perhaps,
+    Surely,
+}
+
+/// The same of two places together, where the name of one hides the other's.
+pub fn either_there(near: There, far: There) -> There {
+    match (near, far) {
+        (There::Surely, _) | (_, There::Surely) => There::Surely,
+        (There::No, There::No) => There::No,
+        _ => There::Perhaps,
+    }
+}
+
 impl<T> Finds<T> {
+    /// What is known of whether something is there, by what is known of the item.
+    pub fn there(&self) -> There {
+        match self {
+            Finds::Nothing => There::No,
+            Finds::Sure(_) => There::Surely,
+            Finds::Maybe(_) | Finds::Unclear => There::Perhaps,
+        }
+    }
+
     /// The item that is shown.
     pub fn told(self) -> Option<T> {
         match self {
