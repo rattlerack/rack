@@ -13,6 +13,9 @@ use rack_e2e::*;
 use rack_registrytest::{Catalog, Outcome, fixtures, publish};
 use serde_json::{Value, json};
 
+/// How soon a hover with types has to be there, 95 times of 100, in a crate with a file as long as people write them; and the first one.
+const ANSWERED: Duration = Duration::from_millis(100);
+const FIRST_ANSWERED: Duration = Duration::from_secs(1);
 /// The first check prepares the toolchain and the project.
 const FIRST: Duration = Duration::from_secs(300);
 const SOON: Duration = Duration::from_secs(60);
@@ -173,6 +176,58 @@ fn position(source: &str, text: &str) -> Value {
     json!({"line": line_of(source, text) - 1, "character": at[..at.find(text).unwrap()].encode_utf16().count()})
 }
 
+/// What is typed and not saved is answered with its types, where the toolchain has rattle-names: a local, a method of the library and one of a crate
+/// that does not compile. Where it has none, the source alone answers.
+fn types_are_told(e: &mut Editor, source: &Path, good: &str, there: bool) {
+    let typed = good.replacen("        low\n", "        let least = Some(low).unwrap_or(1);\n        least\n", 1).replacen("#[test]", "mod many;\n\n#[test]", 1);
+    let at = |text: &str, line: &str, word: &str| {
+        let mut p = position(text, line);
+        p["character"] = json!(p["character"].as_u64().unwrap() + line.find(word).unwrap() as u64);
+        json!({"textDocument": {"uri": uri(source)}, "position": p})
+    };
+    e.change(source, &typed);
+    let begin = Instant::now();
+    let local = e.ask("textDocument/hover", at(&typed, "        least\n".trim_end(), "least"), SOON);
+    let first = begin.elapsed();
+    let method = "let least = Some(low).unwrap_or(1);";
+    if !there {
+        assert!(local.is_null(), "{local}");
+        e.change(source, good);
+        return;
+    }
+    assert!(text(&local["contents"]["value"]).contains("least: u8"), "{local}");
+    assert!(first <= FIRST_ANSWERED, "the first answer took {first:?}");
+    let hover = e.ask("textDocument/hover", at(&typed, method, "unwrap_or"), SOON);
+    assert!(text(&hover["contents"]["value"]).contains("fn unwrap_or") && text(&hover["contents"]["value"]).contains("Gives u8 here"), "{hover}");
+    let to = e.ask("textDocument/definition", at(&typed, method, "unwrap_or"), SOON);
+    assert!(to[0]["uri"].as_str().is_some_and(|u| u.contains("/library/core/")), "{to}");
+
+    // Every key that is typed is another text of the crate.
+    let mut times: Vec<Duration> = (0..100).map(|n| {
+        let typed = typed.replacen("unwrap_or(1)", &format!("unwrap_or({n})"), 1);
+        e.change(source, &typed);
+        let begin = Instant::now();
+        let hover = e.ask("textDocument/hover", at(&typed, &format!("let least = Some(low).unwrap_or({n});"), "least"), SOON);
+        assert!(text(&hover["contents"]["value"]).contains("least: u8"), "{hover}");
+        begin.elapsed()
+    }).collect();
+    times.sort();
+    println!("types: the first answer in {first:?}, 95 of 100 within {:?}, the last in {:?}", percentile95(&times), times[99]);
+    assert!(percentile95(&times) <= ANSWERED, "{times:?}");
+
+    // An error elsewhere takes nothing away, and one in a declaration is told of.
+    let broken = typed.replacen("        high\n", "        hig(\n", 1);
+    e.change(source, &broken);
+    let local = e.ask("textDocument/hover", at(&broken, "        least\n".trim_end(), "least"), SOON);
+    assert!(local.is_null() || text(&local["contents"]["value"]).contains("From before the error in src/lib.rt"), "{local}");
+    let hostile = format!("{typed}\nfn deep() {{ {} }}\n", "(".repeat(200_000));
+    e.change(source, &hostile);
+    e.ask("textDocument/hover", at(&hostile, method, "unwrap_or"), SOON);
+    e.change(source, &typed.replacen("least", "lowest", 2));
+    e.ask("textDocument/hover", json!({"textDocument": {"uri": uri(source)}, "position": position(good, "pub fn clamp")}), SOON);
+    e.change(source, good);
+}
+
 pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
@@ -190,6 +245,9 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let project = work.join("clamps");
     let (source, spec, lock): (PathBuf, PathBuf, PathBuf) = (project.join("src/lib.rt"), project.join("specs/Lib.antt"), project.join("rack.lock"));
     let good = fs::read_to_string(&source).unwrap();
+    // No module of the crate until it is typed into the root.
+    let many: String = (0..2_000).map(|n| format!("/// The {n}th.\npub fn at_{n}(x: u8) -> u8 {{\n    let next = Some(x).unwrap_or({});\n    if next < x {{ x }} else {{ next }}\n}}\n\n", n % 200)).collect();
+    fs::write(project.join("src/many.rt"), &many).unwrap();
 
     // Without a lock nothing is checked, and both files and the manifest say so.
     let mut e = Editor::new(&a, &rack, &work);
@@ -203,6 +261,7 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     a.cli(&rack, &project, 0, &["lock"]);
     assert!(lock.is_file());
     assert_eq!(e.checked(&source, FIRST), [Value::Null; 0], "a right file");
+    types_are_told(&mut e, &source, &good, a.home.join("data/rattlerack/toolchains").join(&manifest.id).join("bin/rattle-names").is_file());
 
     // A false contract: the error at the function, and the goal at the code that has to meet it, with values that break it.
     let wrong = good.replacen("ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }", 1);
