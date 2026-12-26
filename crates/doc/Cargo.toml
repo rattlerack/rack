@@ -1,0 +1,13 @@
+[package]
+name = "rack-doc"
+description = "The reference pages of a crate: its items with their contracts, and its files, as HTML that holds no script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-source.workspace = true
+pulldown-cmark.workspace = true

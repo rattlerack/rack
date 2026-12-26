@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::items::{Crate, Place, Seen, joined};
+use crate::items::{Crate, Declaration, Place, Seen, joined};
 use crate::parse::Use;
 
 /// What a path leads to: indices into the crate's modules, and of the item in its module.
@@ -17,8 +17,8 @@ pub(crate) enum Found {
 /// What a name in a declaration leads to, for a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// The item of this crate that is declared here.
-    Own(Place),
+    /// This item of the crate.
+    Own(Declaration),
     /// This path of another crate, its name first.
     Other(Vec<String>),
 }
@@ -149,10 +149,11 @@ impl Crate {
             return None;
         }
         let found = Names(self).resolve(home, path);
-        let item = |f: &Found| if let Found::Item(m, i) = f { Some(&self.modules[*m].module.items[*i]) } else { None };
+        let item = |f: &Found| if let Found::Item(module, item) = f { Some(Declaration { module: *module, item: *item }) } else { None };
+        let is_type = |d: &Declaration| self.modules[d.module].module.items[d.item].kind.is_type();
         // In a declaration a name is a type's before it is a function's or a constant's.
-        if let Some(i) = found.iter().filter_map(item).find(|i| i.kind.is_type()).or_else(|| found.iter().find_map(item)) {
-            return Some(Target::Own(i.place.clone()));
+        if let Some(to) = found.iter().filter_map(item).find(is_type).or_else(|| found.iter().find_map(item)) {
+            return Some(Target::Own(to));
         }
         found.into_iter().find_map(|f| if let Found::Other(p) = f { (p.len() > 1).then_some(Target::Other(p)) } else { None })
     }

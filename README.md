@@ -43,6 +43,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/terminal` | How rack speaks to a person: the live view, lines, questions, colours and marks, and what Ctrl-C does |
 | `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document that rack and its registry exchange |
 | `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, and a crate's items with their contracts and documentation |
+| `crates/doc` | The reference pages of crates, drawn from their source: the files of `rack doc`, and the inside of each can's pages on rattlerack.com, with their stylesheet and fonts |
 | `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |

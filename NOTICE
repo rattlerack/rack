@@ -47,6 +47,10 @@ crates/cli/src/json.rs escapes --json strings as Go's encoding/json does
 (encode.go), all at go1.26.12. These are Copyright 2009 The Go Authors, licensed
 under the BSD 3-Clause License, which notices/go/LICENSE carries.
 
+crates/doc/assets/fonts/ holds the fonts of the pages that rack doc writes, which the
+rack executable carries: Lexend and IBM Plex Sans and Mono, under the SIL Open Font
+License 1.1, whose text for each is beside them and beside the pages.
+
 crates/licenses/texts/ holds the texts of the licences a can may
 use, from the SPDX License List.
 
@@ -66,7 +70,7 @@ The rack executable
 -------------------
 
 The rack executable (crates/cli) is rack's libraries (rack-failure,
-rack-progress, rack-terminal, rack-schema, rack-project, rack-trust, rack-transport, rack-registry,
+rack-progress, rack-terminal, rack-schema, rack-source, rack-doc, rack-project, rack-trust, rack-transport, rack-registry,
 rack-bazel, rack-toolchain, rack-licenses, rack-publish, rack-workflow, rack-release
 and rack-cli)
 with the crates below, all linked into it statically. The released executable is
@@ -100,6 +104,7 @@ The crates rack's libraries use:
 
   adler2 2.0.1               0BSD OR MIT OR Apache-2.0
   base64 0.22.1              MIT OR Apache-2.0
+  bitflags 2.13.2            MIT OR Apache-2.0
   block-buffer 0.10.4        MIT OR Apache-2.0
   cfg-if 1.0.5               MIT OR Apache-2.0
   cpufeatures 0.2.17         MIT OR Apache-2.0
@@ -135,6 +140,7 @@ The crates rack's libraries use:
   openssl-probe 0.2.2        MIT OR Apache-2.0
   percent-encoding 2.3.2     MIT OR Apache-2.0
   potential_utf 0.1.6        Unicode-3.0
+  pulldown-cmark 0.13.6      MIT
   ring 0.17.14               Apache-2.0 AND ISC
   rustls 0.23.49             Apache-2.0 OR ISC OR MIT
   rustls-native-certs 0.8.5  Apache-2.0 OR ISC OR MIT
@@ -153,6 +159,7 @@ The crates rack's libraries use:
   thiserror 1.0.69           MIT OR Apache-2.0
   tinystr 0.8.5              Unicode-3.0
   typenum 1.20.1             MIT OR Apache-2.0
+  unicase 2.10.0             MIT OR Apache-2.0
   unicode-width 0.2.3        MIT OR Apache-2.0
   untrusted 0.9.0            ISC
   ureq 2.12.1                MIT OR Apache-2.0

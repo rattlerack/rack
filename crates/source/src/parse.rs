@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::items::{Around, Call, Crate, Declared, Item, Kind, Member, Module, Place, Reexport, Seen, Unread, joined};
+use crate::items::{Around, Call, Crate, Declaration, Declared, Item, Kind, Member, Module, Place, Reexport, Seen, Unread, joined};
 use crate::lex::{Lexed, Lexeme, is_name, lex};
 
 /// One import of a `use`.
@@ -518,7 +518,7 @@ impl<'a> Parser<'a> {
                 let generics = self.generics()?;
                 self.until(&["{"])?;
                 let text = self.since(&p.start);
-                let members = self.members(c.total, &generics, true)?;
+                let members = self.members(c.total, here, &generics, true)?;
                 (Kind::Trait, name, generics, text, None, members)
             }
             _ if self.is("type") => {
@@ -565,7 +565,7 @@ impl<'a> Parser<'a> {
             }
             _ if self.is("mod") => return self.module(c, files, around, p),
             _ if self.is("impl") => {
-                let impled = self.impl_block(c.total, &p)?;
+                let impled = self.impl_block(c.total, here, &p)?;
                 if !tests && p.attributes.iter().all(|a| !(a.name == "doc" && a.rest == ["(", "hidden", ")"])) {
                     c.modules[here].impls.push(impled);
                 }
@@ -609,9 +609,10 @@ impl<'a> Parser<'a> {
         for m in &mut members {
             m.seen = Seen::Public;
         }
-        let impls = p.derived().into_iter().map(|of| crate::Impl { of, header: String::new(), members: vec![], place: self.place(p.line), generics: vec![] }).collect();
+        let impls = p.derived().into_iter().map(|of| crate::Impl { of, header: String::new(), members: vec![], place: self.place(p.line), generics: vec![], home: here }).collect();
         // An exported macro is the crate's own, wherever it is written.
         let to = if kind == Kind::Macro && seen == Seen::Public { 0 } else { here };
+        let declared = Declaration { module: to, item: c.modules[to].module.items.len() };
         c.modules[to].module.items.push(Item {
             kind,
             name,
@@ -625,7 +626,7 @@ impl<'a> Parser<'a> {
             members,
             impls,
             generics,
-            home: here,
+            declared,
         });
         Ok(())
     }
@@ -646,7 +647,7 @@ impl<'a> Parser<'a> {
             None => None,
         };
         let declared = |place: Place| Declared {
-            module: Module { path, docs: p.docs.clone(), conditions: p.conditions(), place, seen: p.seen, items: vec![], reexports: vec![], calls: vec![] },
+            module: Module { index: c.modules.len(), path, docs: p.docs.clone(), conditions: p.conditions(), place, seen: p.seen, items: vec![], reexports: vec![], calls: vec![] },
             parent: Some(around.module),
             uses: vec![],
             impls: vec![],
@@ -746,7 +747,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads the members of a trait or an impl, from its `{` past its `}`.
-    fn members(&mut self, crate_total: bool, outer: &[String], of_trait: bool) -> Result<Vec<Member>> {
+    fn members(&mut self, crate_total: bool, home: usize, outer: &[String], of_trait: bool) -> Result<Vec<Member>> {
         let open = self.now().expect("`{` is here");
         self.expect("{")?;
         let mut out = Vec::new();
@@ -770,7 +771,7 @@ impl<'a> Parser<'a> {
             };
             if self.at_call() {
                 let call = self.call(p.line)?;
-                out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, seen: Seen::Public, total: false, generics: vec![] });
+                out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, seen: Seen::Public, total: false, generics: vec![], home });
                 continue;
             }
             self.modifiers();
@@ -812,11 +813,12 @@ impl<'a> Parser<'a> {
                 total: kind == Kind::Function && total(&p, crate_total),
                 docs: p.docs,
                 generics: outer.iter().cloned().chain(own).collect(),
+                home,
             });
         }
     }
 
-    fn impl_block(&mut self, crate_total: bool, p: &Preamble<'a>) -> Result<Impled> {
+    fn impl_block(&mut self, crate_total: bool, home: usize, p: &Preamble<'a>) -> Result<Impled> {
         self.expect("impl")?;
         let generics = self.generics()?;
         let from = self.i;
@@ -852,7 +854,7 @@ impl<'a> Parser<'a> {
         let (of, reference) = type_path(&self.tokens[of_from..end]);
         let of_trait = split.map(|s| if reference { format!("{} for {}", text(from, s), text(of_from, end)) } else { text(from, s) });
         let of = if of.len() == 1 && generics.contains(&of[0]) { vec![] } else { of };
-        let members = self.members(crate_total, &generics, split.is_some())?;
+        let members = self.members(crate_total, home, &generics, split.is_some())?;
         Ok(Impled { of, of_trait, header, members, place: self.place(p.line), generics })
     }
 

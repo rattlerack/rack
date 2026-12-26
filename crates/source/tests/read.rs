@@ -163,7 +163,7 @@ fn modules_are_followed_into_their_files_and_reexports_to_their_items() {
     assert_eq!(item(&all[0], "Kept").members[0].name, "made");
 
     let target = |path: &str, generics: &[&str]| c.target(0, &path.split("::").map(str::to_string).collect::<Vec<_>>(), &generics.iter().map(|g| g.to_string()).collect::<Vec<_>>());
-    let kept = Some(Target::Own(item(&all[0], "Kept").place.clone()));
+    let kept = Some(Target::Own(item(&all[0], "Kept").declared));
     assert_eq!([target("Renamed", &[]), target("inner::Kept", &[]), target("crate::inner::Kept", &[]), target("self::Kept", &[])], [kept.clone(), kept.clone(), kept.clone(), kept]);
     assert_eq!(target("HexError", &[]), Some(Target::Other(vec!["hexbite".into(), "HexError".into()])));
     assert_eq!([target("Renamed", &["Renamed"]), target("Unknown", &[]), target("u8", &[]), target("Self", &[])], [None, None, None, None]);

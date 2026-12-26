@@ -7,6 +7,7 @@ members = [
     "crates/terminal",
     "crates/schema",
     "crates/source",
+    "crates/doc",
     "crates/project",
     "crates/trust",
     "crates/transport",
@@ -26,7 +27,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.156.6047"
+version = "0.157.6081"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -39,6 +40,7 @@ rack-progress = { path = "crates/progress" }
 rack-terminal = { path = "crates/terminal" }
 rack-schema = { path = "crates/schema" }
 rack-source = { path = "crates/source" }
+rack-doc = { path = "crates/doc" }
 rack-project = { path = "crates/project" }
 rack-trust = { path = "crates/trust" }
 rack-transport = { path = "crates/transport" }
@@ -70,6 +72,8 @@ unicode-width = "0.2"
 ureq = { version = "2.12", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
+# Documentation comments, as events that rack draws itself (crates/doc).
+pulldown-cmark = { version = "0.13", default-features = false }
 # Archives: gzip and tar, every member checked by rack.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }

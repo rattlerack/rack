@@ -30,6 +30,13 @@ pub enum Seen {
     Private,
 }
 
+/// An item of a crate, wherever it is shown: its module, by its index among the crate's, and its own in that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Declaration {
+    pub module: usize,
+    pub item: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Macro,
@@ -60,6 +67,8 @@ pub struct Member {
     pub total: bool,
     /// The generic parameters in scope: what they name is no item.
     pub generics: Vec<String>,
+    /// The module it is written in, by its index: that of its impl, which may be another than its type's.
+    pub home: usize,
 }
 
 /// A trait that a type implements.
@@ -73,6 +82,7 @@ pub struct Impl {
     pub members: Vec<Member>,
     pub place: Place,
     pub generics: Vec<String>,
+    pub home: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,8 +104,8 @@ pub struct Item {
     pub members: Vec<Member>,
     pub impls: Vec<Impl>,
     pub generics: Vec<String>,
-    /// The module it is declared in, by its index in the crate: names in it are read there.
-    pub home: usize,
+    /// Where the crate declares it: names in it are read there, and [`crate::Target::Own`] leads to it.
+    pub declared: Declaration,
 }
 
 /// A `pub use` of what the crate itself does not declare.
@@ -118,6 +128,8 @@ pub struct Call {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
+    /// Its index among the crate's modules, in which its re-exports are read.
+    pub index: usize,
     /// From the crate's own name.
     pub path: Vec<String>,
     pub docs: String,
@@ -173,6 +185,7 @@ pub fn read_crate(source: Source) -> Result<Crate, Unread> {
     let mut c = Crate { modules: vec![], total: false };
     c.modules.push(Declared {
         module: Module {
+            index: 0,
             path: vec![source.name.to_string()],
             docs: String::new(),
             conditions: vec![],
@@ -212,6 +225,7 @@ impl Crate {
                     members: impled.members.into_iter().filter(|m| m.kind == Kind::Ghost || (m.kind == Kind::Function && has_contract(&m.text))).collect(),
                     place: impled.place,
                     generics: impled.generics,
+                    home: m,
                 }),
                 None => item.members.extend(impled.members),
             }
@@ -236,7 +250,7 @@ impl Crate {
                 for (name, docs, module, item) in brought {
                     let mut item = self.modules[module].module.items[item].clone();
                     // One that a private view already shows in this module is not shown again.
-                    if m.items.iter().any(|i| i.name == name && i.kind == item.kind && i.place == item.place) {
+                    if m.items.iter().any(|i| i.name == name && i.declared == item.declared) {
                         continue;
                     }
                     item.docs = joined(&docs, &item.docs);

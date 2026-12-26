@@ -1,0 +1,229 @@
+//! Documentation comments as pages show them. HTML in one is shown as text, a link goes only where `target` says, and an image is
+//! a link to it: so no page loads anything from elsewhere.
+
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
+
+use crate::color::{Language, Nowhere, block};
+use crate::links::external;
+use crate::Html;
+
+/// How a text is fitted into its page.
+pub(crate) struct Fit<'a> {
+    /// The address of a link, or none: the words then stand without one.
+    pub target: &'a dyn Fn(&str) -> Option<String>,
+    /// The level its first headings get.
+    pub top: usize,
+    /// What the id of each of its headings starts with.
+    pub prefix: &'a str,
+}
+
+/// The id that GitHub gives a heading.
+fn slug(text: &str) -> String {
+    text.trim().to_lowercase().chars().filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' ')).map(|c| if c == ' ' { '-' } else { c }).collect()
+}
+
+const OPEN: [&str; 6] = ["<h1 id=\"", "<h2 id=\"", "<h3 id=\"", "<h4 id=\"", "<h5 id=\"", "<h6 id=\""];
+const CLOSE: [&str; 6] = ["</h1>\n", "</h2>\n", "</h3>\n", "</h4>\n", "</h5>\n", "</h6>\n"];
+
+fn open_link(out: &mut Html, to: &str) {
+    out.markup("<a href=\"").text(to).markup("\"").markup(if to.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("http")) { " rel=\"nofollow ugc\">" } else { ">" });
+}
+
+/// Text, with a link from each address of the web in it, which ends before the punctuation of its sentence.
+fn linked(out: &mut Html, text: &str) {
+    let mut rest = text;
+    while let Some(at) = ["https://", "http://"].iter().filter_map(|s| rest.find(s)).min() {
+        let (before, from) = rest.split_at(at);
+        let mut end = from.find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`')).unwrap_or(from.len());
+        loop {
+            let address = &from[..end];
+            let unmatched = address.ends_with(')') && address.matches(')').count() > address.matches('(').count();
+            match address.chars().last() {
+                Some(c) if unmatched || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | ']') => end -= c.len_utf8(),
+                _ => break,
+            }
+        }
+        let address = &from[..end];
+        out.text(before);
+        match external(address).filter(|_| !address.ends_with("//") && !before.ends_with(char::is_alphanumeric)) {
+            Some(to) => {
+                open_link(out, &to);
+                out.text(address).markup("</a>");
+            }
+            None => {
+                out.text(address);
+            }
+        }
+        rest = &from[end..];
+        if end == 0 {
+            break;
+        }
+    }
+    out.text(rest);
+}
+
+pub(crate) fn html(source: &str, fit: &Fit) -> Html {
+    let events: Vec<Event> = TextMergeStream::new(Parser::new_ext(source, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH)).collect();
+    let level = |l: &HeadingLevel| *l as usize;
+    let least = events.iter().filter_map(|e| if let Event::Start(Tag::Heading { level: l, .. }) = e { Some(level(l)) } else { None }).min().unwrap_or(1);
+    let mut out = Html::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut headings: Vec<usize> = Vec::new();
+    // Whether each open link has an address, how many images are open, and whether a table's row is of its head.
+    let (mut links, mut images, mut head) = (Vec::new(), Vec::new(), false);
+    let (mut code, mut raw): (Option<(String, String)>, Option<String>) = (None, None);
+    for (n, e) in events.iter().enumerate() {
+        match e {
+            Event::Start(tag) => match tag {
+                Tag::Paragraph => _ = out.markup("<p>"),
+                Tag::Heading { level: l, .. } => {
+                    let shown = (level(l) + fit.top - least).clamp(1, 6);
+                    let words: String = events[n..].iter().take_while(|e| !matches!(e, Event::End(TagEnd::Heading(_)))).filter_map(|e| if let Event::Text(t) | Event::Code(t) | Event::InlineHtml(t) = e { Some(&**t) } else { None }).collect();
+                    let base = slug(&words);
+                    let id = (0..).map(|n| if n == 0 { base.clone() } else { format!("{base}-{n}") }).find(|id| !seen.contains(id)).expect("some number is free");
+                    out.markup(OPEN[shown - 1]).text(fit.prefix).text(&id).markup("\">");
+                    seen.push(id);
+                    headings.push(shown);
+                }
+                Tag::BlockQuote(_) => _ = out.markup("<blockquote>\n"),
+                Tag::CodeBlock(kind) => {
+                    let language = if let CodeBlockKind::Fenced(info) = kind { info.split_whitespace().next().unwrap_or_default().to_string() } else { String::new() };
+                    code = Some((language, String::new()));
+                }
+                Tag::HtmlBlock => raw = Some(String::new()),
+                Tag::List(None) => _ = out.markup("<ul>\n"),
+                Tag::List(Some(1)) => _ = out.markup("<ol>\n"),
+                Tag::List(Some(from)) => _ = out.markup("<ol start=\"").text(&from.to_string()).markup("\">\n"),
+                Tag::Item => _ = out.markup("<li>"),
+                Tag::Table(_) => _ = out.markup("<div class=\"scroll\"><table>\n"),
+                Tag::TableHead => {
+                    head = true;
+                    out.markup("<thead>\n<tr>\n");
+                }
+                Tag::TableRow => _ = out.markup("<tr>\n"),
+                Tag::TableCell => _ = out.markup(if head { "<th>" } else { "<td>" }),
+                Tag::Emphasis => _ = out.markup("<em>"),
+                Tag::Strong => _ = out.markup("<strong>"),
+                Tag::Strikethrough => _ = out.markup("<s>"),
+                Tag::Link { dest_url, .. } => {
+                    let to = (fit.target)(dest_url);
+                    if let Some(to) = &to {
+                        open_link(&mut out, to);
+                    }
+                    links.push(to.is_some());
+                }
+                Tag::Image { dest_url, .. } => {
+                    // In a link, its words are the link's.
+                    let to = if links.contains(&true) || images.contains(&true) { None } else { (fit.target)(dest_url) };
+                    if let Some(to) = &to {
+                        open_link(&mut out, to);
+                    }
+                    if matches!(events.get(n + 1), Some(Event::End(TagEnd::Image))) {
+                        out.text("image");
+                    }
+                    images.push(to.is_some());
+                }
+                _ => {}
+            },
+            Event::End(tag) => match tag {
+                TagEnd::Paragraph => _ = out.markup("</p>\n"),
+                TagEnd::Heading(_) => _ = out.markup(CLOSE[headings.pop().expect("a heading is open") - 1]),
+                TagEnd::BlockQuote(_) => _ = out.markup("</blockquote>\n"),
+                TagEnd::CodeBlock => {
+                    let (language, text) = code.take().expect("a code block is open");
+                    out.markup("<pre");
+                    if !language.is_empty() && language.bytes().all(|b| b.is_ascii_lowercase()) {
+                        out.markup(" data-language=\"").text(&language).markup("\"");
+                    }
+                    out.markup("><code>").html(&block(&text, Language::named(&language), &Nowhere)).markup("</code></pre>\n");
+                }
+                TagEnd::HtmlBlock => _ = out.markup("<p>").text(raw.take().expect("a block of HTML is open").trim_end()).markup("</p>\n"),
+                TagEnd::List(ordered) => _ = out.markup(if *ordered { "</ol>\n" } else { "</ul>\n" }),
+                TagEnd::Item => _ = out.markup("</li>\n"),
+                TagEnd::Table => _ = out.markup("</tbody>\n</table></div>\n"),
+                TagEnd::TableHead => {
+                    head = false;
+                    out.markup("</tr>\n</thead>\n<tbody>\n");
+                }
+                TagEnd::TableRow => _ = out.markup("</tr>\n"),
+                TagEnd::TableCell => _ = out.markup(if head { "</th>\n" } else { "</td>\n" }),
+                TagEnd::Emphasis => _ = out.markup("</em>"),
+                TagEnd::Strong => _ = out.markup("</strong>"),
+                TagEnd::Strikethrough => _ = out.markup("</s>"),
+                TagEnd::Link => _ = out.markup(if links.pop() == Some(true) { "</a>" } else { "" }),
+                TagEnd::Image => _ = out.markup(if images.pop() == Some(true) { "</a>" } else { "" }),
+                _ => {}
+            },
+            Event::Text(t) => match &mut code {
+                Some((_, text)) => text.push_str(t),
+                None if links.contains(&true) || images.contains(&true) => _ = out.text(t),
+                None => linked(&mut out, t),
+            },
+            Event::Html(t) => match &mut raw {
+                Some(text) => text.push_str(t),
+                None => _ = out.text(t),
+            },
+            Event::Code(t) => {
+                // A short word of code, such as a flag, is not broken at its hyphens.
+                let word = t.chars().count() <= 24 && !t.is_empty() && !t.contains(char::is_whitespace);
+                out.markup(if word { "<code class=\"word\">" } else { "<code>" }).text(t).markup("</code>");
+            }
+            Event::SoftBreak => _ = out.markup("\n"),
+            Event::HardBreak => _ = out.markup("<br>\n"),
+            Event::Rule => _ = out.markup("<hr>\n"),
+            Event::InlineHtml(t) => _ = out.text(t),
+            other => {
+                // Nothing else is asked of the parser.
+                debug_assert!(false, "{other:?}");
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(source: &str) -> String {
+        let target = |to: &str| if crate::links::has_scheme(to) { external(to) } else { to.strip_prefix("ok/").map(str::to_string) };
+        html(source, &Fit { target: &target, top: 5, prefix: "doc-1-" }).into_string()
+    }
+
+    #[test]
+    fn html_is_shown_as_text_and_no_link_runs_a_script() {
+        assert_eq!(shown("a <script>alert(1)</script> b"), "<p>a &lt;script&gt;alert(1)&lt;/script&gt; b</p>\n");
+        assert_eq!(shown("<img src=x onerror=alert(1)>\n<b>x</b>"), "<p>&lt;img src=x onerror=alert(1)&gt;\n&lt;b&gt;x&lt;/b&gt;</p>\n");
+        assert_eq!(shown("[a](javascript:alert(1)) [b](<java\tscript:x>) ![c](data:text/html,x)"), "<p>a b c</p>\n");
+        assert_eq!(shown("[a](https://x.y/\"onclick=\"z)"), "<p><a href=\"https://x.y/%22onclick=%22z\" rel=\"nofollow ugc\">a</a></p>\n");
+        assert_eq!(shown("```\"><script>\n</code></pre><script>\n```"), "<pre><code>&lt;/code&gt;&lt;/pre&gt;&lt;script&gt;\n</code></pre>\n");
+        assert_eq!(shown("# <script>\"'"), "<h5 id=\"doc-1-script\">&lt;script&gt;&quot;&#39;</h5>\n");
+    }
+
+    #[test]
+    fn what_documentation_uses_is_shown() {
+        assert_eq!(shown("# One\n### Two\n# One"), "<h5 id=\"doc-1-one\">One</h5>\n<h6 id=\"doc-1-two\">Two</h6>\n<h5 id=\"doc-1-one-1\">One</h5>\n");
+        assert_eq!(shown("1. a\n2. `--flag-name` ~~b~~\n\n- c\n\n  d"), "<ol>\n<li>a</li>\n<li><code class=\"word\">--flag-name</code> <s>b</s></li>\n</ol>\n<ul>\n<li><p>c</p>\n<p>d</p>\n</li>\n</ul>\n");
+        assert_eq!(shown("|a|\n|-|\n|b|"), "<div class=\"scroll\"><table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>b</td>\n</tr>\n</tbody>\n</table></div>\n");
+        assert_eq!(shown("```rattle\nlet x = 1;\n```"), "<pre data-language=\"rattle\"><code><span class=\"k\">let</span> x = <span class=\"n\">1</span>;\n</code></pre>\n");
+        assert_eq!(shown("![](ok/x.png) [![shot](ok/y.png)](ok/z)"), "<p><a href=\"x.png\">image</a> <a href=\"z\">shot</a></p>\n");
+    }
+
+    #[test]
+    fn an_address_in_a_text_is_a_link_to_its_own_end() {
+        let link = |to: &str| format!("<a href=\"{to}\" rel=\"nofollow ugc\">{to}</a>");
+        assert_eq!(shown("See https://a.b/c_(d), (http://e.f)."), format!("<p>See {}, ({}).</p>\n", link("https://a.b/c_(d)"), link("http://e.f")));
+        assert_eq!(shown("`https://a.b` xhttps://a.b https://"), "<p><code class=\"word\">https://a.b</code> xhttps://a.b https://</p>\n");
+        assert_eq!(shown("[https://a.b](ok/c)"), "<p><a href=\"c\">https://a.b</a></p>\n");
+    }
+
+    /// A stranger's comment never makes a page take long.
+    #[test]
+    fn deep_and_unclosed_marks_end_soon() {
+        let start = std::time::Instant::now();
+        for source in [">".repeat(20_000) + " a", "[".repeat(50_000), "[a](".repeat(20_000), "*a_ ".repeat(20_000), "![".repeat(30_000), "https://".repeat(20_000)] {
+            shown(&source);
+        }
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+}
