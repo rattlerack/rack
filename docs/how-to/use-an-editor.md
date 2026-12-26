@@ -102,7 +102,7 @@ The server never uses the network. If the toolchain is not installed, it says so
 
 Put the cursor in a function. The panel shows its open goals, and follows the cursor and each check:
 
-![VS Code with a function whose contract is false. Beside it the goals panel shows the open goal, why it is open and a button that starts its proof.](goal-panel.png)
+![VS Code with a function named above, whose code takes 1 too much. Beside the code the goals panel says that there is 1 open goal: that the result is value - low. Below it are why it is open, with values that break it, what is known there, folded, and a button that starts its proof.](goal-panel.png)
 
 - **The goal** comes first, then why it is open. When it is false, that gives values that break it: mend the code or the contract.
 - **What is known** there is folded below it: all the facts that a proof may use, by the names that it uses them by.
