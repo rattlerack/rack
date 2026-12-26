@@ -196,6 +196,7 @@ fn doctor_checks_a_mac_for_what_a_mac_needs() {
             fs::write(cc, "").unwrap();
         }
         f.m.host = h;
+        f.m.host.free_bytes = Box::new(|_| Ok(MIN_FREE_BYTES));
         let r = f.m.doctor(&Cancel::new());
         assert_eq!(r.failed().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), wrong, "{v}: {:?}", r.checks);
         assert!(check_of(&r, "sandbox").message.contains("sandbox-exec"), "{:?}", r.checks);
