@@ -219,7 +219,7 @@ fn an_error_names_files_from_the_top() {
     let place = |file: &str| Some(Place { file: file.into(), line: 3, column: None });
     let mut e = Error::new(Code::ProofFailed, "x").with("diagnostics", "--> ../can.floor+/src/lib.rt:3 and .rack/members/mid/src/lib.rt");
     e.failures = vec![
-        Failure::Compiler { message: "m".into(), place: place("external/can.mid+/src/lib.rt"), goals: vec![], text: "see external/can.floor+/specs/Lib.antt".into() },
+        Failure::Compiler { message: "m".into(), place: place("external/can.mid+/src/lib.rt"), goals: vec![], text: "see external/can.floor+/specs/Lib.antt".into(), advice: String::new(), more_goals: 0 },
         Failure::Test { name: "mid::t".into(), reason: "panicked".into(), message: None, place: None, output: None, declared: place("src/lib.rt") },
     ];
     let e = st.with_folders(e);

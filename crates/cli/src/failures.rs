@@ -1,7 +1,7 @@
 //! What in the user's code failed a build or a test, as a failure's text and its `--json`
 //! details give it.
 
-use rack_failure::{Error, Failure, Place};
+use rack_failure::{Error, Failure, Goal, Place};
 use rack_terminal::{Paint, Style};
 
 use crate::json::J;
@@ -46,15 +46,31 @@ fn json(f: &Failure) -> J {
             ("declaredFile", file(declared)),
             ("declaredLine", line(declared)),
         ]),
-        Failure::Compiler { message, place, goals, text } => {
-            let goals: Vec<J> = goals.iter().map(|g| members(vec![("name", Some(J::str(&g.name))), ("line", g.line.map(|l| J::Int(l.into()))), ("text", Some(J::str(&g.text)))])).collect();
+        Failure::Compiler { message, place, goals, text, advice, more_goals } => {
+            let some = |s: &String| (!s.is_empty()).then(|| J::str(s));
+            let goal = |g: &Goal| {
+                members(vec![
+                    ("name", Some(J::str(&g.name))),
+                    ("line", g.line.map(|l| J::Int(l.into()))),
+                    ("text", Some(J::str(&g.text))),
+                    ("statement", some(&g.parts.statement)),
+                    ("names", some(&g.parts.names)),
+                    ("why", some(&g.parts.why)),
+                    ("known", some(&g.parts.known)),
+                    ("cut", g.parts.cut.then_some(J::Bool(true))),
+                    ("start", text_member(&g.parts.start)),
+                ])
+            };
+            let goals: Vec<J> = goals.iter().map(goal).collect();
             members(vec![
                 ("message", Some(J::str(message))),
                 ("file", file(place)),
                 ("line", line(place)),
                 ("column", column(place)),
                 ("goals", (!goals.is_empty()).then_some(J::Arr(goals))),
-                ("text", (!text.is_empty()).then(|| J::str(text))),
+                ("moreGoals", (*more_goals > 0).then_some(J::Int(*more_goals as i64))),
+                ("text", some(text)),
+                ("advice", some(advice)),
             ])
         }
     }
@@ -88,7 +104,7 @@ pub(crate) fn text(failures: &[Failure], style: Style) -> String {
                     add(4, "it gave no message: Rattle's assertions print one only in an unconfined crate");
                 }
             }
-            Failure::Compiler { message, place, goals, text } => {
+            Failure::Compiler { message, place, goals, text, .. } => {
                 add(2, &format!("{} {message}", style.paint(Paint::Bad, "error:")));
                 if let Some(p) = place {
                     add(4, &format!("--> {p}"));
@@ -105,7 +121,7 @@ pub(crate) fn text(failures: &[Failure], style: Style) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rack_failure::{Code, Goal};
+    use rack_failure::{Code, GoalParts};
 
     use super::*;
 
@@ -119,12 +135,30 @@ mod tests {
         err.failures = vec![Failure::Compiler {
             message: "`f` has goals".into(),
             place: at("src/frame.rt", 19, Some(1)),
-            goals: vec![Goal { name: "returns".into(), line: Some(28), text: "not proved when `f` returns at line 28: n ≤ 3\n  goal returns\n  -- it does not follow".into() }],
+            goals: vec![Goal {
+                name: "returns".into(),
+                line: Some(28),
+                text: "not proved when `f` returns at line 28: n ≤ 3\n  goal returns\n  -- it does not follow".into(),
+                parts: GoalParts { statement: "n ≤ 3".into(), names: String::new(), why: "it does not follow".into(), known: "args : { n : ℕ; }".into(), cut: true, start: Some("pub f-returns".into()) },
+            }],
             text: String::new(),
+            advice: "mark it `#[partial]`".into(),
+            more_goals: 2,
         }];
         assert_eq!(text(&err.failures, Style::default()), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    not proved when `f` returns at line 28: n ≤ 3\n      goal returns\n      -- it does not follow\n");
-        let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\"}]}],\"log\":\"/p/.rack/reports/build.log\"}\n";
+        let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\",\"statement\":\"n ≤ 3\",\"why\":\"it does not follow\",\"known\":\"args : { n : ℕ; }\",\"cut\":true,\"start\":\"pub f-returns\"}],\"moreGoals\":2,\"advice\":\"mark it `#[partial]`\"}],\"log\":\"/p/.rack/reports/build.log\"}\n";
         assert_eq!(String::from_utf8(details(&err).encode()).unwrap(), want);
+    }
+
+    /// The answers that rack lsp's tests are given are what `rack check --json` makes of what the compiler wrote.
+    #[test]
+    fn the_answers_kept_for_other_tests_are_those_of_their_logs() {
+        for name in ["two-goals", "started", "loop", "does-not-compile"] {
+            let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/check-logs").join(name);
+            let read = |kind: &str| std::fs::read_to_string(at.with_extension(kind)).unwrap();
+            let made = details(&rack_bazel::compiler_error(Error::new(Code::ProofFailed, "x"), &read("log"))).encode();
+            assert_eq!(String::from_utf8(made).unwrap(), read("json"), "{name}");
+        }
     }
 
     #[test]

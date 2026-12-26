@@ -7,6 +7,13 @@ and reviewed here.
 Whatever is signed here for the tests is signed with a test key that no registry trusts: its 32-byte
 Ed25519 seed, `seed` below, is every byte 0x01.
 
+## check-logs/
+
+What `rack check` kept in check.log with toolchain 0.3.58, of a crate `goals` with the tactic that `rack init` gives and the source in
+the `.rt` file: `two-goals`, two goals that are false; `started`, the same once the start of the first one's proof is written;
+`loop`, a loop without its invariant, and with no tactic that could try its goals; and `does-not-compile`, `two-goals` with a name that is not there. Each `.json`
+is what `rack check --json` gives of the log in `error.details`, for the tests of `rack lsp`.
+
 ## documents/
 
 Documents that `crates/trust/tests/fixtures.rs` and other tests read and write back, each canonical

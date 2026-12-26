@@ -408,11 +408,12 @@ impl Staged {
                     fix_place(place);
                     message.iter_mut().chain(output).for_each(fix);
                 }
-                Failure::Compiler { message, place, goals, text } => {
+                Failure::Compiler { message, place, goals, text, advice, more_goals: _ } => {
                     fix_place(place);
                     fix(message);
                     fix(text);
-                    goals.iter_mut().for_each(|g| fix(&mut g.text));
+                    fix(advice);
+                    goals.iter_mut().flat_map(|g| [&mut g.text, &mut g.parts.why, &mut g.parts.known]).for_each(fix);
                 }
             }
         }

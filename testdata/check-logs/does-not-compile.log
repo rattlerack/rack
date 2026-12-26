@@ -1,0 +1,7 @@
+error: nothing named `valu` is in scope
+  --> src/lib.rt:16:5
+   |
+16 |     valu
+   |     ^^^^
+
+found 1 error

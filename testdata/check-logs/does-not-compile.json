@@ -1,0 +1,1 @@
+{"failures":[{"message":"nothing named `valu` is in scope","file":"src/lib.rt","line":16,"column":5,"text":"|\n16 |     valu\n|     ^^^^"}]}

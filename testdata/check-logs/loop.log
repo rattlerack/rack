@@ -1,0 +1,38 @@
+error: `up` has goals that proofs/ doesn't answer
+ --> src/lib.rt:2:1
+  |
+2 | pub fn up(n: u8) -> u8
+  | ^
+    given loop-i : up-loop-i → Type κ
+    given loop-i-measure : up-loop-i-measure → ℕ
+      -- up-loop-i is { this-call : ThisCall; args : { n : ℕ; }; n : ℕ; i : ℕ; i-initial : ℕ; }
+      -- up-loop-i-measure is { args : { n : ℕ; }; n : ℕ; i : ℕ; }
+      this-call : ThisCall
+      args : { n : ℕ; }
+      ranges : { n : args.n < (2 ^ 8); }
+    goal loop-i-init, line 6 : up.loop-i { this-call = this-call; args = args; n = args.n; i = 0; i-initial = 0; }
+      loop-i : { i : ℕ; invariant : up.loop-i { this-call = this-call; args = args; n = args.n; i = loop-i.i; i-initial = 0; }; }
+      ranges-loop-i : { i : loop-i.i < (2 ^ 8); }
+      loop-i-test : { is : loop-i.i < args.n; }
+    goal overflow_add-i, line 7 : (loop-i.i + 1) < (2 ^ 8)
+      i : { result : ℕ; is : i.result ≡ loop-i.i + 1; range : i.result < (2 ^ 8); }
+    goal loop-i-preserved, line 6 : up.loop-i { this-call = this-call; args = args; n = args.n; i = i.result; i-initial = 0; }
+    goal loop-i-smaller, line 6 : (up.loop-i-measure { args = { n = args.n; }; n = args.n; i = i.result; }) < (up.loop-i-measure { args = { n = args.n; }; n = args.n; i = loop-i.i; })
+      -- no longer known: loop-i-test, i
+      loop-i-test : { is : args.n ≤ loop-i.i; }
+    goal returns, line 9 : ⟦result ≡ n⟧ where n = args.n, result = loop-i.i
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.goals.crate.given use up-given
+      abbrev pub up {𝓁} : up-given {𝓁, _}
+      up = record { loop-i = ..; loop-i-measure = ..; }
+    answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.goals.crate.needs use up-loop-i-init-goal
+      pub up-loop-i-init {𝓁} : up-loop-i-init-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      up-loop-i-init known = grind_qf
+
+found 1 error
