@@ -1,15 +1,18 @@
 //! rack's tests of the sandbox and of Bazel in it, each platform's in its own file.
 //!
-//! The test binary is the sandbox's init on Linux too, as rack's executable is: started with
-//! INIT_COMMAND, it runs the init. Otherwise it runs the tests its arguments name, by substring,
-//! or exactly with --exact.
+//! The test binary is the sandbox's init too, as rack's executable is: started with INIT_COMMAND, it
+//! runs the init; on a Mac, with TRY, it tries one thing, inside a sandbox or out of it. Otherwise it
+//! runs the tests its arguments name, by substring, or exactly with --exact.
 
+mod common;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod platform;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+mod try_one;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,14 +22,15 @@ use rack_failure::Code;
 use rack_registrytest::{Outcome, run_tests};
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    {
-        let args: Vec<String> = std::env::args().collect();
-        if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
-            std::process::exit(rack_bazel::init(&args[2..]));
-        }
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some(rack_bazel::INIT_COMMAND) => std::process::exit(rack_bazel::init(&args[2..])),
+        #[cfg(target_os = "macos")]
+        Some(try_one::TRY) => std::process::exit(try_one::try_one(&args[2..])),
+        _ => {}
     }
     let mut tests = platform::TESTS.to_vec();
+    tests.extend(common::TESTS);
     tests.push(("exported_links_are_checked", exported_links_are_checked));
     run_tests(&tests);
 }

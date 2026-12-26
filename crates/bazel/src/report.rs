@@ -7,6 +7,8 @@ use std::io::{self, BufRead, Read};
 
 use rack_failure::{Error, Failure, Goal, Place};
 
+use crate::spec::without_root;
+
 /// The most failures one report gives, the most goals of one error, and the most lines and the
 /// longest line of one text.
 const MAX_FAILURES: usize = 20;
@@ -86,6 +88,7 @@ fn without_sandbox_paths(text: &str) -> String {
         out.push_str(before);
         // A path starts here unless this slash is inside one; file:// comes before one.
         let starts = out.ends_with("file://") || !out.ends_with(path_char);
+        let path = if starts { without_root(path) } else { path };
         let folder = FOLDERS.iter().find(|(f, _)| path.strip_prefix(f).is_some_and(|r| !r.starts_with(|c: char| path_char(c) && c != '/')));
         match folder {
             Some((f, shown)) if starts => {

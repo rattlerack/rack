@@ -1101,7 +1101,7 @@ pub(crate) fn left_by_steps(gathered: &Path) -> Result<(Vec<Step>, Vec<PathBuf>)
         let taken = match file.extension().and_then(|e| e.to_str()) {
             Some("taken") => {
                 let from = fs::read_to_string(file).map_err(io_err("cannot read", file))?;
-                let origin = Origin::ALL.into_iter().find(|o| KeptResults::inside(o.folder()) == from.trim_end());
+                let origin = Origin::ALL.into_iter().find(|o| KeptResults::inside(o.folder()) == rack_bazel::without_root(from.trim_end()));
                 Some(origin.ok_or_else(|| bad(format!("it took one from {:?}, which it was not given", from.trim_end())))?)
             }
             Some(RECORD) => {

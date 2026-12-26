@@ -28,7 +28,7 @@ pub struct Workspace {
     pub input: PathBuf,
     /// The content-addressed archive cache, bound at /cas.
     pub cas: Option<PathBuf>,
-    /// Index registries, by folder inside the sandbox, that Bazel reads before the toolchain's own.
+    /// Index registries, by folder inside the sandbox ([`Confine::root`] comes before it), that Bazel reads before the toolchain's own.
     pub registries: Vec<String>,
     /// Bounds Bazel's parallel actions and the CPUs it plans for.
     pub jobs: i32,
@@ -53,7 +53,7 @@ pub struct KeptResults {
 }
 
 impl KeptResults {
-    /// Where a build finds the folder of this name.
+    /// Where a build finds the folder of this name, under the sandbox's root.
     pub fn inside(name: &str) -> String {
         format!("{GIVEN_PATH}/{name}")
     }
@@ -124,15 +124,11 @@ impl Workspace {
         Ok(())
     }
 
-    fn toolchain_path(&self, rel: &str) -> String {
-        format!("{TOOLCHAIN_PATH}/{rel}")
-    }
-
-    fn startup(&self) -> Vec<String> {
+    fn startup(&self, root: &str) -> Vec<String> {
         [
-            self.toolchain_path(&self.manifest.tools.bazel),
+            format!("{root}{TOOLCHAIN_PATH}/{}", self.manifest.tools.bazel),
             "--batch".into(),
-            format!("--output_user_root={BAZEL_ROOT}"),
+            format!("--output_user_root={root}{BAZEL_ROOT}"),
             "--nosystem_rc".into(),
             "--nohome_rc".into(),
             "--noworkspace_rc".into(),
@@ -145,12 +141,12 @@ impl Workspace {
         .into()
     }
 
-    fn resolution(&self) -> Vec<String> {
-        let mut argv: Vec<String> = self.registries.iter().map(|r| format!("--registry=file://{r}")).collect();
+    fn resolution(&self, root: &str) -> Vec<String> {
+        let mut argv: Vec<String> = self.registries.iter().map(|r| format!("--registry=file://{root}{r}")).collect();
         argv.extend([
-            format!("--registry=file://{}", self.toolchain_path(&self.manifest.bazel.registry)),
-            format!("--distdir={}", self.toolchain_path(&self.manifest.bazel.distdir)),
-            format!("--repository_cache={REPOSITORY_CACHE}"),
+            format!("--registry=file://{root}{TOOLCHAIN_PATH}/{}", self.manifest.bazel.registry),
+            format!("--distdir={root}{TOOLCHAIN_PATH}/{}", self.manifest.bazel.distdir),
+            format!("--repository_cache={root}{REPOSITORY_CACHE}"),
             "--lockfile_mode=update".into(),
             "--remote_cache=".into(),
             "--remote_executor=".into(),
@@ -162,12 +158,12 @@ impl Workspace {
     /// The Bazel command line for a command on targets: the toolchain's Bazel, in batch mode, reading
     /// no rc file, with its output under the scratch tmpfs, the registries and archives served
     /// from files, no remote cache, execution or event service, and the toolchain's adapter flags,
-    /// which keep proofs checked.
-    pub fn argv(&self, command: &str, targets: &[String]) -> Vec<String> {
+    /// which keep proofs checked. `root` is the sandbox's ([`Confine::root`]).
+    pub fn argv(&self, root: &str, command: &str, targets: &[String]) -> Vec<String> {
         let jobs = self.jobs.to_string();
-        let mut argv = self.startup();
+        let mut argv = self.startup(root);
         argv.extend([command.to_string(), "--color=no".into(), "--curses=no".into()]);
-        argv.extend(self.resolution());
+        argv.extend(self.resolution(root));
         argv.extend([
             format!("--jobs={jobs}"),
             // Bazel's thread pools are sized to the jobs, so that its threads fit the sandbox's
@@ -186,7 +182,7 @@ impl Workspace {
             // rack's sandbox, where no sysfs is visible; rack's sandbox is the confinement
             // either way.
             "--spawn_strategy=processwrapper-sandbox".into(),
-            format!("--build_event_json_file={SCRATCH_PATH}/{EVENTS_LOG}"),
+            format!("--build_event_json_file={root}{SCRATCH_PATH}/{EVENTS_LOG}"),
             // Bazel leaves out all of an action's output past this size, 1 MiB by default, and a
             // proof's message can be longer. Half of what the sandbox may write leaves room for
             // the rest of the build's.
@@ -195,7 +191,7 @@ impl Workspace {
         argv.extend(self.manifest.bazel.build_flags.iter().cloned());
         if let Some(r) = &self.results {
             // After the toolchain's flags, which turn it off: the last one counts.
-            argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| KeptResults::inside(name)).collect::<Vec<_>>().join(":")));
+            argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| format!("{root}{}", KeptResults::inside(name))).collect::<Vec<_>>().join(":")));
         }
         argv.push("--".into());
         argv.extend(targets.iter().cloned());
@@ -205,11 +201,11 @@ impl Workspace {
     /// The command line that writes the workspace's module graph as JSON: Bazel resolves it from
     /// the same registries, archives and adapter flags as a build, with what `bazel mod` accepts
     /// of a build's flags.
-    pub fn mod_argv(&self) -> Vec<String> {
+    pub fn mod_argv(&self, root: &str) -> Vec<String> {
         let jobs = self.jobs.to_string();
-        let mut argv = self.startup();
+        let mut argv = self.startup(root);
         argv.extend(["mod".to_string(), "graph".into(), "--output=json".into(), "--color=no".into(), "--curses=no".into()]);
-        argv.extend(self.resolution());
+        argv.extend(self.resolution(root));
         argv.extend([format!("--loading_phase_threads={jobs}"), format!("--legacy_globbing_threads={jobs}")]);
         argv.extend(self.manifest.bazel.build_flags.iter().cloned());
         argv
@@ -227,7 +223,7 @@ impl Workspace {
         }
         // The sandbox bounds the output, so all of it is kept.
         let diagnostics = Arc::new(Mutex::new(Followed::new(self.progress.clone())));
-        let mut spec = self.spec(self.argv(command, &targets));
+        let mut spec = self.spec(self.argv(s.root(), command, &targets));
         spec.results = results.to_vec();
         spec.logs = vec![EVENTS_LOG.into()];
         let test_logs: BTreeMap<String, String> = tests.iter().map(|t| (t.clone(), test_log(t))).collect();
@@ -641,7 +637,7 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
     }
     let diagnostics = Arc::new(Mutex::new(Tail { max: 64 << 10, buf: Vec::new() }));
     let graph = Arc::new(Mutex::new(Capped { max: MAX_GRAPH_BYTES, buf: Vec::new(), over: false }));
-    let mut spec = w.spec(w.mod_argv());
+    let mut spec = w.spec(w.mod_argv(s.root()));
     spec.stdout = Some(graph.clone() as Sink);
     spec.stderr = Some(diagnostics.clone() as Sink);
     let res = match s.run(cancel, &spec) {
@@ -723,7 +719,7 @@ mod tests {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
         let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None };
-        for argv in [w.argv("build", &["//:a".into()]), w.mod_argv()] {
+        for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
     }
@@ -747,10 +743,16 @@ mod tests {
             progress: Default::default(),
             results: None,
         };
-        let last = |w: &Workspace| w.argv("build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
+        let last = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
         assert_eq!(last(&w).unwrap(), "--define=reuse=off");
         w.results = Some(KeptResults { folders: vec![("own".into(), "/a".into()), ("imported".into(), "/b".into())], gather: true });
         assert_eq!(last(&w).unwrap(), "--define=reuse=/given/own:/given/imported");
+
+        // Under a sandbox's root, each path that Bazel is told lies there, and nothing else changes.
+        w.registries = vec!["/scratch/workspace/.rack/registry".into()];
+        let rooted = |argv: Vec<String>| argv.iter().map(|a| ["/toolchain", "/scratch", "/given"].iter().fold(a.clone(), |a, p| a.replace(p, &format!("/r/0{p}")))).collect::<Vec<_>>();
+        assert_eq!(w.argv("/r/0", "build", &["//:a".into()]), rooted(w.argv("", "build", &["//:a".into()])));
+        assert_eq!(w.mod_argv("/r/0"), rooted(w.mod_argv("")));
     }
 
     #[test]

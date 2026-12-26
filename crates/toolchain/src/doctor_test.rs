@@ -177,6 +177,26 @@ fn doctor_looks_for_tools_where_a_build_does() {
     assert_eq!(check_of(&r, "bubblewrap").status, PASS, "bubblewrap is found on PATH");
 }
 
+// A Mac is checked for what a build needs there: Linux's tools and cgroups are not asked for.
+#[test]
+fn doctor_checks_a_mac_for_what_a_mac_needs() {
+    let version = |v: &str| format!("<plist><dict><key>ProductName</key><string>macOS</string>\n<key>ProductVersion</key>\n<string>{v}</string></dict></plist>");
+    for (v, memory, wrong) in [("27.2.1", 16u64, vec!["sandbox"]), ("26.6", 16, vec!["os", "sandbox"]), ("28.0", 8, vec!["memory", "sandbox"])] {
+        let mut f = Fixture::new("doctor-mac");
+        let mut h = doctor_host(&f.home.path().join("doctor"), &[], "this macOS has no sandbox-exec");
+        (h.os, h.arch, h.mac_memory) = ("macos".into(), "arm64".into(), Box::new(move || Ok(memory << 30)));
+        let file = h.root.join("System/Library/CoreServices/SystemVersion.plist");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, version(v)).unwrap();
+        f.m.host = h;
+        let r = f.m.doctor(&Cancel::new());
+        assert_eq!(r.failed().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), wrong, "{v}: {:?}", r.checks);
+        assert!(check_of(&r, "sandbox").message.contains("sandbox-exec"), "{:?}", r.checks);
+        assert_eq!(r.host.os, format!("macos {v}"));
+        assert!(["bash", "gcc", "bubblewrap", "cgroups"].iter().all(|name| r.check(name).is_none()), "{:?}", r.checks);
+    }
+}
+
 // The memory check asks for what a checked build of the example program needs (section 1.3:
 // 12 GiB), not more: a 12 GiB container passes, as does a 12 GiB machine whose firmware keeps
 // some of it; less fails, naming what it needs.

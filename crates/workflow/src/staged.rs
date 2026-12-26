@@ -124,12 +124,13 @@ impl Staged {
     /// .rack/registry, and returns it: a project's at its root; or, of a workspace, rack's root
     /// module, every member's manifest and generated files, from which Bazel resolves the graph
     /// that the lock pins, and the sources of the members asked for and of those below them. Only
-    /// regular files and folders are copied: a link is refused.
-    pub fn stage(&self) -> Result<PathBuf> {
+    /// regular files and folders are copied: a link is refused. The registry names the archives as
+    /// the sandbox with this root has them.
+    pub fn stage(&self, root: &str) -> Result<PathBuf> {
         let state = &self.state;
         fs::create_dir_all(state).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", state.display())))?;
         let dir = temp_dir(state, "stage-").map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project"))?;
-        match self.stage_into(&dir) {
+        match self.stage_into(&dir, root) {
             Ok(()) => Ok(dir),
             Err(e) => {
                 let _ = rack_project::remove_tree(&dir);
@@ -138,7 +139,7 @@ impl Staged {
         }
     }
 
-    fn stage_into(&self, dir: &Path) -> Result<()> {
+    fn stage_into(&self, dir: &Path, root: &str) -> Result<()> {
         if self.workspace.listed {
             let module = rack_project::generate_root_module(&self.workspace, &self.toolchain, rack_project::TOOLCHAIN_LINK, &|m| self.staged_folder(&m.manifest.name));
             for (name, data) in [(MODULE_FILE, module), (BUILD_FILE, vec![])] {
@@ -164,7 +165,7 @@ impl Staged {
             }
         }
         fs::create_dir_all(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
-        rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, rack_bazel::CAS_PATH)
+        rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, &format!("{root}{}", rack_bazel::CAS_PATH))
     }
 
     /// Copies a member's source folders, those it has, into `to`.
@@ -248,7 +249,7 @@ impl Staged {
         if self.cas_dir.is_none() && !self.releases.is_empty() {
             return (None, Err(Error::new(Code::Internal, "a build of cans needs the folder of their archives")));
         }
-        let input = match self.stage() {
+        let input = match self.stage(s.root()) {
             Ok(i) => i,
             Err(e) => return (None, Err(e)),
         };
@@ -421,7 +422,7 @@ pub struct Resolution {
 /// validates Bazel's selection against the releases ([`rack_registry::check_graph`]).
 pub fn resolve(cancel: &Cancel, s: &dyn Confine, st: &Staged) -> Result<Resolution> {
     st.validate()?;
-    let input = st.stage()?;
+    let input = st.stage(s.root())?;
     let res = st.resolve_staged(cancel, s, &input);
     let _ = rack_project::remove_tree(&input);
     res

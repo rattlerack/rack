@@ -4,7 +4,7 @@
 use rack_failure::Code;
 use rack_transport::Cancel;
 
-use crate::host::{HOST_FREE_GIB, HOST_LIBRARIES, HOST_MEMORY_GIB, MIN_BUBBLEWRAP, MIN_FREE_BYTES, MIN_MEMORY_BYTES, TESTED_HOSTS};
+use crate::host::{HOST_FREE_GIB, HOST_LIBRARIES, HOST_MACOS, HOST_MEMORY_GIB, Host, MIN_BUBBLEWRAP, MIN_FREE_BYTES, MIN_MEMORY_BYTES, TESTED_HOSTS};
 use crate::smoke::smoke;
 use crate::store::Manager;
 
@@ -63,6 +63,25 @@ fn gib(n: u64) -> String {
     format!("{:.1} GiB", n as f64 / (1u64 << 30) as f64)
 }
 
+fn add(r: &mut Report, name: &str, status: &str, message: String) {
+    r.checks.push(Check { name: name.into(), status: status.into(), message });
+}
+
+fn add_macos(r: &mut Report, h: &Host) {
+    match h.macos_version() {
+        Err(e) => add(r, "os", FAIL, format!("cannot read this Mac's version: {e}")),
+        Ok(version) => {
+            let major: u32 = version.split('.').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            r.host.os = format!("macos {version}");
+            if major < HOST_MACOS {
+                add(r, "os", FAIL, format!("this Mac runs macOS {version}; rack supports macOS {HOST_MACOS} and later"));
+            } else {
+                add(r, "os", PASS, format!("macOS {version}"));
+            }
+        }
+    }
+}
+
 impl Manager {
     /// Checks each host prerequisite of section 1.3, the trust state and the selected toolchain
     /// (section 8.2). It installs nothing and changes nothing but a sandbox's own cgroup, which
@@ -71,13 +90,13 @@ impl Manager {
     pub fn doctor(&self, cancel: &Cancel) -> Report {
         let h = &self.host;
         let mut r = Report { host: HostInfo { os: h.os.clone(), arch: h.arch.clone() }, toolchain: None, checks: Vec::new() };
-        let add = |r: &mut Report, name: &str, status: &str, message: String| r.checks.push(Check { name: name.into(), status: status.into(), message });
 
         // The operating system. A distribution is no prerequisite: each thing a build needs has its
         // own check below.
         let tested = TESTED_HOSTS.map(|(_, _, name)| name).join(", ");
         match h.os_release() {
-            _ if h.os != "linux" => add(&mut r, "os", FAIL, format!("this host runs {}; rack runs on Linux", h.os)),
+            _ if h.is_mac() => add_macos(&mut r, h),
+            _ if h.os != "linux" => add(&mut r, "os", FAIL, format!("this host runs {}; rack runs on Linux and on a Mac", h.os)),
             Err(e) => add(&mut r, "os", WARNING, format!("a Linux that does not say which it is (/etc/os-release: {e}); rack is tested on {tested}")),
             Ok((id, version)) => {
                 r.host.os = format!("{id} {version}").trim().to_string();
@@ -118,66 +137,14 @@ impl Manager {
             }
             (Ok(free), Ok(held)) => add(&mut r, "disk", PASS, format!("{} free at {}, and rack holds {}", gib(free), data.display(), gib(held))),
         }
-        // The host tools a build uses, where the sandbox has them.
-        for name in ["bash", "gcc"] {
-            match (h.look_sandboxed)(name).map(|path| h.tool(cancel, &path, &["--version"])) {
-                None => add(&mut r, name, FAIL, format!("{name} is not in /usr/bin or /bin, where a build finds it: install the {name} package")),
-                Some(Err(e)) => add(&mut r, name, FAIL, format!("{e}: install the {name} package again")),
-                Some(Ok(line)) => add(&mut r, name, PASS, line),
-            }
-        }
-        // The C libraries, where GCC finds them: it answers with a path, or with the bare name of a
-        // file it does not find.
-        match (h.look_sandboxed)("gcc") {
-            None => add(&mut r, "libraries", FAIL, "cannot look for the C libraries a build needs without gcc".into()),
-            Some(gcc) => {
-                let mut missing: Vec<String> = Vec::new();
-                let mut failed = None;
-                for (file, from) in HOST_LIBRARIES {
-                    match h.tool(cancel, &gcc, &[&format!("-print-file-name={file}")]) {
-                        Ok(path) if path.starts_with('/') => {}
-                        Ok(_) => missing.push(format!("{file} of {from}")),
-                        Err(e) => failed = Some(e),
-                    }
-                }
-                match failed {
-                    Some(e) => add(&mut r, "libraries", FAIL, e),
-                    None if missing.is_empty() => add(&mut r, "libraries", PASS, "glibc with its development files, libstdc++ and libgcc".into()),
-                    None => add(&mut r, "libraries", FAIL, format!("GCC does not find {}: install the packages named, as Debian and Ubuntu call them", missing.join(", "))),
-                }
-            }
-        }
-        let missing: Vec<&str> = ["cat", "cp", "env", "ln", "mkdir", "mv", "rm", "sha256sum"].into_iter().filter(|p| (h.look_sandboxed)(p).is_none()).collect();
-        if missing.is_empty() {
-            add(&mut r, "coreutils", PASS, "the coreutils a build uses are in /usr/bin or /bin".into());
-        } else {
-            add(&mut r, "coreutils", FAIL, format!("{} not in /usr/bin or /bin, where a build finds them: install the coreutils package", missing.join(", ")));
-        }
-        let bwrap = match (h.look_path)("bwrap") {
-            None => Err("bubblewrap (bwrap) is not on PATH: install the bubblewrap package".to_string()),
-            Some(path) => h.tool(cancel, &path, &["--version"]),
-        };
-        match &bwrap {
-            Err(e) => add(&mut r, "bubblewrap", FAIL, e.clone()),
-            Ok(line) if version_of(line).is_some_and(|v| v < MIN_BUBBLEWRAP) => {
-                let (major, minor) = MIN_BUBBLEWRAP;
-                add(&mut r, "bubblewrap", FAIL, format!("this is {line}, which cannot bound a sandbox's scratch: install bubblewrap {major}.{minor} or later"))
-            }
-            Ok(line) => add(&mut r, "bubblewrap", PASS, line.clone()),
-        }
-        // The sandbox: delegated cgroups, then a probe of its confinement.
-        let cgroups = (h.cgroups)();
-        match &cgroups {
-            Ok(c) => add(&mut r, "cgroups", PASS, format!("delegated cgroup v2 {} with memory, pids and cpu", c.display())),
-            Err(e) => add(&mut r, "cgroups", FAIL, e.to_string()),
-        }
-        if bwrap.is_err() || cgroups.is_err() {
-            add(&mut r, "sandbox", FAIL, "cannot confine a build without bubblewrap and delegated cgroups".into());
-        } else {
+        if h.is_mac() {
+            // What confines a build there is one thing, and the probe makes it whole.
             match (h.sandbox)().and_then(|s| s.probe(cancel, h.probe_limits)) {
                 Err(e) => add(&mut r, "sandbox", FAIL, e.to_string()),
-                Ok(facts) => add(&mut r, "sandbox", PASS, format!("user, mount, PID, IPC, UTS, cgroup and network namespaces; {facts}")),
+                Ok(facts) => add(&mut r, "sandbox", PASS, format!("the system's own: no file, network, service or process of yours in reach; {facts}")),
             }
+        } else {
+            self.check_linux_tools(cancel, &mut r);
         }
         // The trust state, under the trust root this build embeds, which the user compares with
         // the key fingerprint published with the release (S02), and whether its registry asks for a
@@ -225,5 +192,71 @@ impl Manager {
             }
         }
         r
+    }
+
+    /// The host tools a build uses on Linux, and what confines it there.
+    fn check_linux_tools(&self, cancel: &Cancel, r: &mut Report) {
+        let h = &self.host;
+        // The host tools a build uses, where the sandbox has them.
+        for name in ["bash", "gcc"] {
+            match (h.look_sandboxed)(name).map(|path| h.tool(cancel, &path, &["--version"])) {
+                None => add(r, name, FAIL, format!("{name} is not in /usr/bin or /bin, where a build finds it: install the {name} package")),
+                Some(Err(e)) => add(r, name, FAIL, format!("{e}: install the {name} package again")),
+                Some(Ok(line)) => add(r, name, PASS, line),
+            }
+        }
+        // The C libraries, where GCC finds them: it answers with a path, or with the bare name of a
+        // file it does not find.
+        match (h.look_sandboxed)("gcc") {
+            None => add(r, "libraries", FAIL, "cannot look for the C libraries a build needs without gcc".into()),
+            Some(gcc) => {
+                let mut missing: Vec<String> = Vec::new();
+                let mut failed = None;
+                for (file, from) in HOST_LIBRARIES {
+                    match h.tool(cancel, &gcc, &[&format!("-print-file-name={file}")]) {
+                        Ok(path) if path.starts_with('/') => {}
+                        Ok(_) => missing.push(format!("{file} of {from}")),
+                        Err(e) => failed = Some(e),
+                    }
+                }
+                match failed {
+                    Some(e) => add(r, "libraries", FAIL, e),
+                    None if missing.is_empty() => add(r, "libraries", PASS, "glibc with its development files, libstdc++ and libgcc".into()),
+                    None => add(r, "libraries", FAIL, format!("GCC does not find {}: install the packages named, as Debian and Ubuntu call them", missing.join(", "))),
+                }
+            }
+        }
+        let missing: Vec<&str> = ["cat", "cp", "env", "ln", "mkdir", "mv", "rm", "sha256sum"].into_iter().filter(|p| (h.look_sandboxed)(p).is_none()).collect();
+        if missing.is_empty() {
+            add(r, "coreutils", PASS, "the coreutils a build uses are in /usr/bin or /bin".into());
+        } else {
+            add(r, "coreutils", FAIL, format!("{} not in /usr/bin or /bin, where a build finds them: install the coreutils package", missing.join(", ")));
+        }
+        let bwrap = match (h.look_path)("bwrap") {
+            None => Err("bubblewrap (bwrap) is not on PATH: install the bubblewrap package".to_string()),
+            Some(path) => h.tool(cancel, &path, &["--version"]),
+        };
+        match &bwrap {
+            Err(e) => add(r, "bubblewrap", FAIL, e.clone()),
+            Ok(line) if version_of(line).is_some_and(|v| v < MIN_BUBBLEWRAP) => {
+                let (major, minor) = MIN_BUBBLEWRAP;
+                add(r, "bubblewrap", FAIL, format!("this is {line}, which cannot bound a sandbox's scratch: install bubblewrap {major}.{minor} or later"))
+            }
+            Ok(line) => add(r, "bubblewrap", PASS, line.clone()),
+        }
+        // The sandbox: delegated cgroups, then a probe of its confinement.
+        let cgroups = (h.cgroups)();
+        match &cgroups {
+            Ok(c) => add(r, "cgroups", PASS, format!("delegated cgroup v2 {} with memory, pids and cpu", c.display())),
+            Err(e) => add(r, "cgroups", FAIL, e.to_string()),
+        }
+        if bwrap.is_err() || cgroups.is_err() {
+            add(r, "sandbox", FAIL, "cannot confine a build without bubblewrap and delegated cgroups".into());
+        } else {
+            match (h.sandbox)().and_then(|s| s.probe(cancel, h.probe_limits)) {
+                Err(e) => add(r, "sandbox", FAIL, e.to_string()),
+                Ok(facts) => add(r, "sandbox", PASS, format!("user, mount, PID, IPC, UTS, cgroup and network namespaces; {facts}")),
+            }
+        }
     }
 }

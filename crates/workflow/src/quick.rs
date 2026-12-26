@@ -196,7 +196,7 @@ fn scripts(written: &str, files: &BTreeSet<String>, at_crate: &str) -> Result<(S
     }
     source.push(all.last().expect("a line with words").clone());
     let source: Vec<String> = source.iter().map(|w| quoted(w)).collect();
-    Ok((trial, format!("exec {} mir --output /scratch/tmp/source.mir {}\n", quoted(&all[0]), source.join(" "))))
+    Ok((trial, format!("exec {} mir --output \"$TMPDIR/source.mir\" {}\n", quoted(&all[0]), source.join(" "))))
 }
 
 /// What Bazel built for a project's trials.
@@ -340,7 +340,7 @@ impl<'a> Quick<'a> {
             let workspace = rack_project::Workspace::alone(manifest, vec![])?;
             let (state, targets) = (seed.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
             let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides, expect: None, results: None, ..self.st.clone() };
-            let made = prepare(cancel, s, &st, &st.stage()?, &temp.join("out"))?;
+            let made = prepare(cancel, s, &st, &st.stage(s.root())?, &temp.join("out"))?;
             self.shared.put(&made.modules, &made.links)
         })();
         let _ = rack_project::remove_tree(&temp);
@@ -351,7 +351,7 @@ impl<'a> Quick<'a> {
     fn make_project(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.project.workshop()?;
         let result = (|| {
-            let input = self.st.stage()?;
+            let input = self.st.stage(s.root())?;
             let made = (|| {
                 let graph = self.st.resolve_staged(cancel, s, &input)?.graph;
                 if let Some(expect) = &self.st.expect
@@ -494,7 +494,7 @@ impl<'a> Quick<'a> {
             links: staged.links.clone(),
             command,
             env: BTreeMap::from([
-                ("RATTLE_DEV_STATE".to_string(), format!("{}/{STATE}", rack_bazel::SCRATCH_PATH)),
+                ("RATTLE_DEV_STATE".to_string(), format!("{}{}/{STATE}", s.root(), rack_bazel::SCRATCH_PATH)),
                 // Rattle's script gives the trial as many threads as nproc counts, which are the host's
                 // processors unless this says otherwise.
                 ("OMP_NUM_THREADS".to_string(), self.st.jobs.to_string()),
@@ -672,7 +672,7 @@ mod tests {
         let written = WRITTEN.replace("NAMES", &proof_words(&have, ""));
         let (trial, source) = scripts(&written, &have, "").unwrap();
         assert_eq!(trial.replacen(PROOF_WORDS, &proof_words(&have, ""), 1), written);
-        assert_eq!(source, "exec './../rattle+/rattle' mir --output /scratch/tmp/source.mir '--crate-name' 'demo' '--tests' '--interface' 'std.rti' 'src/lib.rt'\n");
+        assert_eq!(source, "exec './../rattle+/rattle' mir --output \"$TMPDIR/source.mir\" '--crate-name' 'demo' '--tests' '--interface' 'std.rti' 'src/lib.rt'\n");
         // The rules leave two spaces where a list of options between the two is empty.
         let both = files(&["proofs/Lib.antt", "specs/Lib.antt"]);
         let spaced = WRITTEN.replace("NAMES", &proof_words(&both, "").replace(" '--antt'", "  '--antt'"));

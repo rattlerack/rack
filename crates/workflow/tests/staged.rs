@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rack_bazel::{BUILD_LIMITS, Limits, Sandbox};
+use rack_bazel::{BUILD_LIMITS, Confine, Limits, Sandbox};
 use rack_failure::{Code, Failure};
 use rack_project::Workspace;
 use rack_registry::Roots;
@@ -22,7 +22,6 @@ use rack_workflow::{LIBRARY_OUTPUTS, Quick, Staged, Trial, StagedRun, build_stag
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    #[cfg(target_os = "linux")]
     if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
@@ -325,7 +324,7 @@ fn build_all(s: &Sandbox, st: &Staged, out: &Path) -> (Option<rack_bazel::Outcom
     let w = rack_bazel::Workspace {
         toolchain: st.toolchain_dir.clone(),
         manifest: st.toolchain.clone(),
-        input: st.stage().unwrap(),
+        input: st.stage(s.root()).unwrap(),
         cas: None,
         registries: vec![format!("{}/.rack/registry", rack_bazel::WORKSPACE_PATH)],
         jobs: st.jobs,
