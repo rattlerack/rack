@@ -38,8 +38,8 @@ fn a_reach_that_does_not_say_what_it_has_to_is_refused() {
     }
 }
 
-// A Mac's build keeps the file beside the program and says what holds for its threads; verify writes every note into the
-// trust report. Without the file neither passes. On Linux there is none, and nothing is said.
+// A Mac's build keeps the file beside the program and says what holds for its threads, if it can start any; verify writes
+// every note into the trust report. Without the file neither passes. On Linux there is none, and nothing is said.
 #[test]
 fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     let f = Fixture::new();
@@ -54,6 +54,16 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
         let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
         run(&Env { manager, sandbox: &sandbox, ..f.env() });
     };
+    on(&mac, Some(PLAIN), &|e| {
+        let r = build(e, &dir, &Pick::Here, false).unwrap();
+        let reach = r.built[0].reach.as_ref().expect("a Mac's program says how far its verdict reaches");
+        assert!(!reach.starts_threads && notes(reach).len() == 1, "{reach:?}");
+        assert_eq!(std::fs::read_to_string(&beside).unwrap(), PLAIN);
+        let said = f.said();
+        assert!(!said.contains("thread") && !said.contains("No theorem covers"), "{said}");
+        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
+        assert!(report.contains("- `app`, for aarch64-macos: No theorem covers the whole executable.\n") && !report.contains("start threads"), "{report}");
+    });
     on(&mac, Some(THREADS), &|e| {
         let r = build(e, &dir, &Pick::Here, false).unwrap();
         let reach = r.built[0].reach.as_ref().expect("a Mac's program says how far its verdict reaches");

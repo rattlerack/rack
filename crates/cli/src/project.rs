@@ -297,23 +297,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             let result = J::obj([("toolchain", J::str(&r.toolchain)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]);
             Answer::did(result, format!("toolchain {} and {} can(s) are ready for offline use", r.toolchain, r.cans.len()))
         }),
-        "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| {
-            let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
-            let of = |b: &rack_workflow::Built| {
-                let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
-                // Only a macOS program's verdict says how far it reaches.
-                members.extend(b.reach.as_ref().map(|r| ("reach", J::obj([("target", J::str(&r.target)), ("startsThreads", J::Bool(r.starts_threads)), ("notes", J::strs(&r.notes))]))));
-                members
-            };
-            let count = |n: usize| J::Int(n as i64);
-            let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
-            let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts)]);
-            let built = r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
-            let taken = r.results.as_ref().and_then(taken);
-            let did = if taken.is_some() { format!("built {built}") } else { format!("built {built}, every proof checked") };
-            let a = Answer::did(result, did).made(r.built.iter().map(path).collect());
-            taken.into_iter().fold(a, Answer::more)
-        }),
+        "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| built(&r)),
         "check" => check(s, &e, &dir, &pick),
         "doc" => {
             let r = rack_workflow::doc(&e, &dir, &pick, offline, line.on("private"))?;
@@ -339,6 +323,25 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}", r.verified.join(", "), r.toolchain)).made(vec![path])
         }),
     }
+}
+
+/// What rack build says of what it built.
+fn built(r: &rack_workflow::BuildResult) -> Answer {
+    let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
+    let of = |b: &rack_workflow::Built| {
+        let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
+        // Only a macOS program's verdict says how far it reaches.
+        members.extend(b.reach.as_ref().map(|r| ("reach", J::obj([("target", J::str(&r.target)), ("startsThreads", J::Bool(r.starts_threads)), ("notes", J::strs(&r.notes))]))));
+        members
+    };
+    let count = |n: usize| J::Int(n as i64);
+    let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
+    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts)]);
+    let names = r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
+    let taken = r.results.as_ref().and_then(taken);
+    let did = if taken.is_some() { format!("built {names}") } else { format!("built {names}, every proof checked") };
+    let a = Answer::did(result, did).made(r.built.iter().map(path).collect());
+    taken.into_iter().fold(a, Answer::more)
 }
 
 /// What rack test says of the tests that passed, and, when they were named, of those that did not run.
@@ -596,6 +599,23 @@ mod tests {
     fn tested_text(r: &rack_workflow::TestResult) -> (String, Vec<String>, String) {
         let a = tested(r);
         (a.did.unwrap(), a.more, String::from_utf8(a.result.encode()).unwrap())
+    }
+
+    // A Mac's program has its reach in --json, and a build for Linux has no such member.
+    #[test]
+    fn a_build_gives_a_reach_only_where_the_verdict_has_one() {
+        let json = |reach: Option<&str>| {
+            let reach = reach.map(|text| serde_json::from_str(text).unwrap());
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), reach };
+            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, results: None });
+            assert_eq!(a.did.as_deref(), Some("built app, every proof checked"));
+            String::from_utf8(a.result.encode()).unwrap()
+        };
+        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null}\n");
+        assert_eq!(
+            json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole", "threads"]}"#)),
+            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\",\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null}\n"
+        );
     }
 
     #[test]
