@@ -26,10 +26,11 @@ pub fn a_real_build_is_seen_told_and_cancelled() -> Outcome {
     a.set("TERM", "xterm-256color");
     let shown = |dir: &Path, args: &[&str]| Session::start(a.scoped(&rack, dir, args), [true, false, true], "", (100, 30));
 
-    // The one toolchain of the catalog is asked about, and its download, unpacking and tools are shown.
+    // The one toolchain of the catalog is asked about, and its download and unpacking are shown. Its tools are tried in
+    // less time than may pass between two pictures of the view, so what is waited for then is what stays on it to the end.
     let mut s = shown(&a.home, &["toolchain", "install"]);
     s.sees(&format!("› {}", manifest.id)).types("\r");
-    s.sees_within(LONG, "›◐ download").sees_within(LONG, " MB/s · ").sees_within(LONG, "›◐ unpack").sees_within(LONG, "›◐ try tools");
+    s.sees_within(LONG, "›◐ download").sees_within(LONG, " MB/s · ").sees_within(LONG, "›◐ unpack").sees_within(LONG, " files, each as the archive lists it");
     let e = s.end_within(LONG);
     assert!(e.code == 0 && e.given_back && e.screen.iter().any(|l| l.starts_with(&format!("✓ installed toolchain {}", manifest.id))), "{e:?}");
     a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
