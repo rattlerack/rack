@@ -25,8 +25,9 @@ pub const IDLE: Duration = Duration::from_secs(300);
 const LATELY: Duration = Duration::from_secs(60);
 /// How many texts that ended a run are remembered for a crate.
 const REMEMBERED: usize = 256;
-/// How long a run has to end by itself when it is told to.
-const GRACE: Duration = Duration::from_secs(2);
+/// How long a run has to end by itself when it is told to. On a Mac it waits up to 5 s for its processes and then detaches its disk, which takes
+/// half a second when nothing else is done: killed before that, it leaves the disk attached until another rack takes its place.
+const GRACE: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 10 } else { 2 });
 
 /// The status with which a run ends that cannot begin until a check has prepared what the crate names.
 pub const UNREADY: i32 = 75;
