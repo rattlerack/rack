@@ -12,8 +12,9 @@ use rack_project::{LOCK_FILE, MANIFEST_FILE, WORKSPACE_FILE};
 use serde_json::{Value, json};
 
 use crate::decide::{Checks, Event as About, Faults, FileFacts, shown, step};
+use crate::goals::{self, Checked, Goals, Now, Starting};
 use crate::marks::{self, Verdict};
-use crate::{layout, place, wire};
+use crate::{layout, place, proofs, wire};
 
 /// What the server runs with.
 pub struct Setup {
@@ -34,9 +35,13 @@ const TOKENS: [&str; 18] = [
     "keyword", "comment", "number", "string", "variable", "parameter", "function", "enumMember", "type", "struct", "property", "typeParameter", "interval", "cofibration", "hole", "operator", "namespace", "macro",
 ];
 
+/// The command of a code action that starts a proof. Its argument has the `uri` of the function's file and the `proof`'s name.
+const START_PROOF: &str = "rack.startProof";
+
 const REQUEST_FAILED: i32 = -32803;
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_REQUEST: i32 = -32600;
+const INVALID_PARAMS: i32 = -32602;
 const NOT_INITIALIZED: i32 = -32002;
 
 enum Event {
@@ -54,6 +59,8 @@ enum Event {
 struct Document {
     path: PathBuf,
     text: String,
+    /// The editor's number for this text.
+    version: Value,
     /// The project or workspace it is in, by its top.
     project: Option<PathBuf>,
 }
@@ -98,6 +105,34 @@ struct Project {
     told: Option<String>,
     looked: Vec<Option<(SystemTime, u64)>>,
     antt: Option<Antt>,
+    /// The sources that the running check reads, as they were on disk when it began.
+    reads: BTreeMap<PathBuf, String>,
+    goals: Goals,
+    /// The sources as they are now, until one changes.
+    now: Option<Now>,
+}
+
+/// What the editor says that it can do.
+#[derive(Default)]
+struct Can {
+    progress: bool,
+    registers: bool,
+    /// Take edits that name the version of the text they are for.
+    edit: bool,
+    create: bool,
+    show: bool,
+    /// Show the goal panel, which is told when it may have changed.
+    goals: bool,
+}
+
+/// The start of a proof that the editor was asked to write.
+struct Written {
+    /// The request that asked for it.
+    id: Value,
+    file: PathBuf,
+    /// The line of its definition once it is written, from 1, and the text then.
+    line: usize,
+    text: String,
 }
 
 struct Server<W> {
@@ -108,9 +143,9 @@ struct Server<W> {
     projects: BTreeMap<PathBuf, Project>,
     initialized: bool,
     shut: bool,
-    /// What the editor says that it can do.
-    progress: bool,
-    registers: bool,
+    can: Can,
+    /// By the request that the editor has not answered yet.
+    writes: HashMap<String, Written>,
     next: i64,
     started: u64,
 }
@@ -170,7 +205,7 @@ pub fn serve(setup: Setup, input: impl BufRead + Send + 'static, out: impl Write
         };
         let _ = from_editor.send(Event::Gone(end));
     });
-    let mut s = Server { setup, out, events, docs: BTreeMap::new(), projects: BTreeMap::new(), initialized: false, shut: false, progress: false, registers: false, next: 0, started: 0 };
+    let mut s = Server { setup, out, events, docs: BTreeMap::new(), projects: BTreeMap::new(), initialized: false, shut: false, can: Can::default(), writes: HashMap::new(), next: 0, started: 0 };
     let served = s.run(&happens);
     s.end();
     served
@@ -215,14 +250,16 @@ impl<W: Write> Server<W> {
         self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
     }
 
-    /// Asks the editor for something whose answer changes nothing here.
-    fn request(&mut self, method: &str, params: Value) -> io::Result<()> {
+    /// Asks the editor for something, and gives the request's id.
+    fn request(&mut self, method: &str, params: Value) -> io::Result<String> {
         self.next += 1;
-        self.send(&json!({"jsonrpc": "2.0", "id": format!("rack-{}", self.next), "method": method, "params": params}))
+        let id = format!("rack-{}", self.next);
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        Ok(id)
     }
 
     fn editor(&mut self, m: Value) -> io::Result<()> {
-        let Some(method) = m["method"].as_str().map(str::to_string) else { return Ok(()) };
+        let Some(method) = m["method"].as_str().map(str::to_string) else { return self.answered(&m) };
         match m.get("id").cloned() {
             Some(id) => self.asked(&method, id, m),
             None if self.initialized => self.told(&method, &m["params"]),
@@ -236,17 +273,33 @@ impl<W: Write> Server<W> {
             "initialize" if !self.initialized => {
                 self.initialized = true;
                 let can = &m["params"]["capabilities"];
-                self.progress = can["window"]["workDoneProgress"] == true;
-                self.registers = can["textDocument"]["formatting"]["dynamicRegistration"] == true;
+                let edits = &can["workspace"]["workspaceEdit"];
+                let resources = edits["resourceOperations"].as_array();
+                self.can = Can {
+                    progress: can["window"]["workDoneProgress"] == true,
+                    registers: can["textDocument"]["formatting"]["dynamicRegistration"] == true,
+                    // An editor that makes files knows the form of edit that names a version.
+                    edit: can["workspace"]["applyEdit"] == true && (edits["documentChanges"] == true || resources.is_some_and(|r| !r.is_empty())),
+                    create: resources.is_some_and(|r| r.iter().any(|r| r == "create")),
+                    show: can["window"]["showDocument"]["support"] == true,
+                    goals: can["experimental"]["rackGoals"] == true,
+                };
                 let mut capabilities = json!({
                     "positionEncoding": "utf-16",
                     "textDocumentSync": {"openClose": true, "change": 1, "save": true},
                     "hoverProvider": true,
                     "definitionProvider": true,
                     "semanticTokensProvider": {"legend": {"tokenTypes": TOKENS, "tokenModifiers": []}, "full": true},
+                    "implementationProvider": true,
+                    "declarationProvider": true,
+                    "experimental": {"rackGoals": true},
                 });
+                if self.can.edit {
+                    capabilities["codeActionProvider"] = json!({"codeActionKinds": ["quickfix"]});
+                    capabilities["executeCommandProvider"] = json!({"commands": [START_PROOF]});
+                }
                 // Only .antt files are formatted; an editor that cannot be told so gets no change for the others.
-                if !self.registers {
+                if !self.can.registers {
                     capabilities["documentFormattingProvider"] = true.into();
                 }
                 let version = self.setup.version;
@@ -271,30 +324,47 @@ impl<W: Write> Server<W> {
                     None => self.send(&answer(id, Value::Null)),
                 }
             }
+            "rack/goals" => {
+                let v = self.goals_at(&m["params"]);
+                self.send(&answer(id, v))
+            }
+            // A function is implemented by its proofs, and a proof is declared by its function.
+            "textDocument/implementation" | "textDocument/declaration" => {
+                let to_proofs = method == "textDocument/implementation";
+                let found = self.at_place(&m["params"], |_, now, file, line, _| if to_proofs { now.proofs_at(file, line) } else { now.function_at(file, line) });
+                self.send(&answer(id, found.filter(|f| !f.is_empty()).map_or(Value::Null, Value::from)))
+            }
+            "textDocument/codeAction" => {
+                let actions = self.actions(&m["params"]);
+                self.send(&answer(id, actions.into()))
+            }
+            "workspace/executeCommand" => self.start_proof(id, &m["params"]),
             _ => self.send(&error(id, METHOD_NOT_FOUND, format!("rack lsp has no {method}"))),
         }
     }
 
     fn told(&mut self, method: &str, params: &Value) -> io::Result<()> {
         let Some(uri) = params["textDocument"]["uri"].as_str().map(str::to_string) else {
-            if method == "initialized" && self.registers {
+            if method == "initialized" && self.can.registers {
                 let only = json!({"documentSelector": [{"scheme": "file", "pattern": "**/*.antt"}]});
-                return self.request("client/registerCapability", json!({"registrations": [{"id": "rack-format", "method": "textDocument/formatting", "registerOptions": only}]}));
+                return self.request("client/registerCapability", json!({"registrations": [{"id": "rack-format", "method": "textDocument/formatting", "registerOptions": only}]})).map(drop);
             }
             return Ok(());
         };
         match method {
             "textDocument/didOpen" => {
                 let (Some(path), Some(text)) = (place::path_of(&uri), params["textDocument"]["text"].as_str()) else { return Ok(()) };
-                self.docs.insert(uri.clone(), Document { project: project_of(&path), path, text: text.into() });
+                self.docs.insert(uri.clone(), Document { project: project_of(&path), path, text: text.into(), version: params["textDocument"]["version"].clone() });
                 self.opened(&uri)
             }
             "textDocument/didChange" => {
                 let text = params["contentChanges"].as_array().and_then(|c| c.last()).and_then(|c| c["text"].as_str());
                 let (Some(doc), Some(text)) = (self.docs.get_mut(&uri), text) else { return Ok(()) };
                 doc.text = text.into();
-                if doc.antt() {
-                    let project = doc.project.clone();
+                doc.version = params["textDocument"]["version"].clone();
+                let (antt, project) = (doc.antt(), doc.project.clone());
+                self.changed(project.as_deref());
+                if antt {
                     self.pass_on(project.as_deref(), "textDocument/didChange", params);
                 }
                 Ok(())
@@ -311,6 +381,7 @@ impl<W: Write> Server<W> {
             }
             "textDocument/didClose" => {
                 let Some(doc) = self.docs.remove(&uri) else { return Ok(()) };
+                self.changed(doc.project.as_deref());
                 if doc.antt() {
                     self.pass_on(doc.project.as_deref(), "textDocument/didClose", params);
                 }
@@ -327,6 +398,7 @@ impl<W: Write> Server<W> {
         let Some(top) = doc.project.clone() else { return self.publish(None, &path) };
         let new = !self.projects.contains_key(&top);
         let p = self.projects.entry(top.clone()).or_default();
+        p.now = None;
         // A check that runs read this file as it is on disk.
         if p.checks != Checks::Idle && fs::read_to_string(&path).is_ok_and(|t| t == doc.text) {
             p.read.insert(path.clone(), doc.text.clone());
@@ -379,6 +451,7 @@ impl<W: Write> Server<W> {
     /// Starts a check of the project or workspace at `top`.
     fn check(&mut self, top: &Path) -> io::Result<()> {
         let looked = self.looked(top);
+        let reads = goals::texts(&goals::members(top), &BTreeMap::new());
         let read = self.docs.values().filter(|d| d.project.as_deref() == Some(top) && fs::read_to_string(&d.path).is_ok_and(|t| t == d.text)).map(|d| (d.path.clone(), d.text.clone())).collect();
         let mut c = Command::new(&self.setup.program);
         // Offline: a save asks the network for nothing, and downloads no toolchain.
@@ -388,7 +461,7 @@ impl<W: Write> Server<W> {
         }
         let started = c.spawn();
         let p = self.projects.get_mut(top).expect("a check is of a known project");
-        (p.looked, p.read, p.last) = (looked, read, None);
+        (p.looked, p.read, p.last, p.reads, p.now) = (looked, read, None, reads, None);
         let (events, at) = (self.events.clone(), top.to_path_buf());
         match started {
             Ok(mut child) => {
@@ -409,13 +482,13 @@ impl<W: Write> Server<W> {
                 let _ = events.send(Event::CheckEnded(at));
             }
         }
-        if self.progress {
+        if self.can.progress {
             let token = token(top);
             self.request("window/workDoneProgress/create", json!({"token": token}))?;
             let name = top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             self.notify("$/progress", json!({"token": token, "value": {"kind": "begin", "title": format!("rack check: {name}"), "cancellable": false}}))?;
         }
-        Ok(())
+        self.goals_changed()
     }
 
     fn record(&mut self, top: &Path, record: Value) -> io::Result<()> {
@@ -430,42 +503,177 @@ impl<W: Write> Server<W> {
             _ => None,
         };
         match said {
-            Some(said) if self.progress => self.notify("$/progress", json!({"token": token(top), "value": {"kind": "report", "message": said}})),
+            Some(said) if self.can.progress => self.notify("$/progress", json!({"token": token(top), "value": {"kind": "report", "message": said}})),
             _ => Ok(()),
         }
     }
 
     fn check_ended(&mut self, top: &Path) -> io::Result<()> {
-        if self.progress {
+        if self.can.progress {
             self.notify("$/progress", json!({"token": token(top), "value": {"kind": "end"}}))?;
         }
         let p = self.projects.get_mut(top).expect("its check ran");
         let ended = p.child.take().map(|mut c| c.wait());
-        let verdict = match p.last.take() {
-            Some(record) => marks::read(&record, top, &manifest(top)),
+        let (record, verdict) = match p.last.take() {
+            Some(record) => {
+                let verdict = marks::read(&record, top, &manifest(top));
+                (record, verdict)
+            }
             None => {
                 let how = ended.and_then(Result::ok).map_or("in an unknown way".to_string(), |s| s.to_string());
-                Verdict::not_checked("INTERNAL", format!("`rack check` ended without an answer ({how}): run it in a terminal to see more"))
+                (Value::Null, Verdict::not_checked("INTERNAL", format!("`rack check` ended without an answer ({how}): run it in a terminal to see more")))
             }
         };
-        self.show(top, verdict)?;
-        self.about(top, About::Ended)
+        let notice = verdict.notice.as_ref().map(|(_, why)| why.clone()).unwrap_or_default();
+        let checked = Checked::new(&record, top, verdict.answer, notice, folders(top, &verdict.unreached), goals::members(top), std::mem::take(&mut p.reads));
+        let left = self.show(top, verdict)?;
+        let p = self.projects.get_mut(top).expect("its check ran");
+        p.goals.take(checked, left);
+        p.now = None;
+        self.about(top, About::Ended)?;
+        self.goals_changed()
     }
 
-    /// Shows what a check came to.
-    fn show(&mut self, top: &Path, mut v: Verdict) -> io::Result<()> {
+    /// Tells the panel that its answer may be another.
+    fn goals_changed(&mut self) -> io::Result<()> {
+        if self.can.goals { self.notify("rack/goalsChanged", json!({})) } else { Ok(()) }
+    }
+
+    /// Forgets how a project's sources are now.
+    fn changed(&mut self, top: Option<&Path>) {
+        if let Some(p) = top.and_then(|t| self.projects.get_mut(t)) {
+            p.now = None;
+        }
+    }
+
+    /// Asks about a line, from 1, of a document that is open, with its project as it is now and whether it is being checked.
+    /// `None` for a document of no project.
+    fn at_place<T>(&mut self, params: &Value, ask: impl FnOnce(&mut Goals, &Now, &Path, usize, bool) -> T) -> Option<T> {
+        let doc = self.docs.get(params["textDocument"]["uri"].as_str()?)?;
+        let (file, top) = (doc.path.clone(), doc.project.clone()?);
+        let at = if params["range"].is_object() { &params["range"]["start"] } else { &params["position"] };
+        let line = at["line"].as_u64()? as usize + 1;
+        self.now(&top);
+        let p = self.projects.get_mut(&top)?;
+        Some(ask(&mut p.goals, p.now.as_ref()?, &file, line, p.checks != Checks::Idle))
+    }
+
+    /// Reads a project's sources as the editor has them, unless nothing changed since it last did.
+    fn now(&mut self, top: &Path) {
+        let Some(p) = self.projects.get_mut(top) else { return };
+        if p.now.is_none() {
+            let open = self.docs.values().filter(|d| d.project.as_deref() == Some(top)).map(|d| (d.path.clone(), d.text.clone())).collect();
+            p.now = Some(Now::read(top, &open));
+        }
+    }
+
+    fn goals_at(&mut self, params: &Value) -> Value {
+        let can = self.can.edit;
+        let shown = self.at_place(params, |goals, now, file, line, checking| goals.panel(now, file, line, checking, can));
+        shown.unwrap_or_else(|| goals::nothing("noProject", vec!["This file is in no rack project that is open.".into()], false))
+    }
+
+    /// The code actions of a place: one for each goal of its function whose proof can be started.
+    fn actions(&mut self, params: &Value) -> Vec<Value> {
+        let wanted = params["context"]["only"].as_array().is_none_or(|o| o.iter().any(|k| k == "" || k == "quickfix"));
+        if !self.can.edit || !wanted {
+            return vec![];
+        }
+        let startable = self.at_place(params, |goals, now, file, line, _| goals.startable(now, file, line)).unwrap_or_default();
+        let action = |(file, proof): (PathBuf, String)| {
+            let title = format!("Start the proof `{proof}` in {}", goals::LIBRARY);
+            json!({"title": title, "kind": "quickfix", "command": {"title": title, "command": START_PROOF, "arguments": [{"uri": place::uri_of(&file), "proof": proof}]}})
+        };
+        startable.into_iter().map(action).collect()
+    }
+
+    /// Has the editor write the start of a proof, from what proofs/ holds at this moment, and answers once it did.
+    fn start_proof(&mut self, id: Value, params: &Value) -> io::Result<()> {
+        let of = &params["arguments"][0];
+        let (Some(START_PROOF), Some(file), Some(proof)) = (params["command"].as_str(), of["uri"].as_str().and_then(place::path_of), of["proof"].as_str()) else {
+            return self.send(&error(id, INVALID_PARAMS, format!("rack lsp has one command, {START_PROOF}, whose argument has a uri and a proof")));
+        };
+        if !self.can.edit {
+            return self.send(&error(id, REQUEST_FAILED, "this editor does not take edits from a language server"));
+        }
+        let Some(top) = self.projects.keys().filter(|t| file.starts_with(t)).max_by_key(|t| t.components().count()).cloned() else {
+            return self.send(&error(id, REQUEST_FAILED, format!("{} is in no rack project that is open", file.display())));
+        };
+        self.changed(Some(&top));
+        self.now(&top);
+        let p = &self.projects[&top];
+        let now = p.now.as_ref().expect("it was just read");
+        let (file, new, start) = match p.goals.start(now, &file, proof) {
+            Starting::Refused(why) => return self.send(&error(id, REQUEST_FAILED, format!("The proof {proof} was not started: {why}."))),
+            Starting::There(file, line) => {
+                let text = now.texts.get(&file).cloned().unwrap_or_default();
+                self.show_document(&file, &text, line)?;
+                return self.send(&answer(id, Value::Null));
+            }
+            Starting::Write { file, new, start } => (file, new, start),
+        };
+        if new && !self.can.create {
+            return self.send(&error(id, REQUEST_FAILED, format!("The proof {proof} was not started: {} is not there, and this editor makes no files for a language server.", goals::LIBRARY)));
+        }
+        let text = now.texts.get(&file).cloned().unwrap_or_default();
+        let insertions = start.insertions(&text);
+        let text = proofs::inserted(&text, &insertions);
+        let line = proofs::Proofs::read(&text).declared.iter().find(|d| d.name == proof).map_or(1, |d| d.last as usize);
+        // An open file's edit is for the very text that was read: an editor refuses it for another.
+        let version = self.docs.values().find(|d| d.path == file).map_or(Value::Null, |d| d.version.clone());
+        let uri = place::uri_of(&file);
+        let edits: Vec<Value> = insertions.iter().map(|i| {
+            let at = json!({"line": i.line, "character": i.character});
+            json!({"range": {"start": at, "end": at}, "newText": i.text})
+        }).collect();
+        let mut changes = vec![json!({"textDocument": {"uri": uri, "version": version}, "edits": edits})];
+        if new {
+            changes.insert(0, json!({"kind": "create", "uri": uri, "options": {"overwrite": false, "ignoreIfExists": false}}));
+        }
+        let asked = self.request("workspace/applyEdit", json!({"label": format!("Start the proof {proof}"), "edit": {"documentChanges": changes}}))?;
+        self.writes.insert(asked, Written { id, file, line, text });
+        Ok(())
+    }
+
+    /// Takes the editor's answer to a request of this server's.
+    fn answered(&mut self, m: &Value) -> io::Result<()> {
+        let Some(w) = m["id"].as_str().and_then(|id| self.writes.remove(id)) else { return Ok(()) };
+        if m["result"]["applied"] == true {
+            self.show_document(&w.file, &w.text, w.line)?;
+            return self.send(&answer(w.id, Value::Null));
+        }
+        let why = m["result"]["failureReason"].as_str().or(m["error"]["message"].as_str()).unwrap_or("it gave no reason");
+        self.send(&error(w.id, REQUEST_FAILED, format!("The editor did not write the start of the proof: {why}")))
+    }
+
+    /// Shows a line, from 1, of a file whose text is `text`, in an editor that can be asked to.
+    fn show_document(&mut self, file: &Path, text: &str, line: usize) -> io::Result<()> {
+        if !self.can.show {
+            return Ok(());
+        }
+        let range = place::range(text, line as u32, None);
+        self.request("window/showDocument", json!({"uri": place::uri_of(file), "takeFocus": true, "selection": range})).map(drop)
+    }
+
+    /// Shows what a check came to, and gives the files that do not take its answer.
+    fn show(&mut self, top: &Path, mut v: Verdict) -> io::Result<BTreeSet<PathBuf>> {
         let open: BTreeMap<&PathBuf, &String> = self.docs.values().filter(|d| d.project.as_deref() == Some(top)).map(|d| (&d.path, &d.text)).collect();
         let unreached = folders(top, &v.unreached);
         let p = self.projects.get_mut(top).expect("it was checked");
         let mut files: BTreeSet<PathBuf> = p.marks.keys().chain(v.faults.keys()).cloned().collect();
         files.extend(open.keys().map(|f| (*f).clone()));
         files.insert(manifest(top));
+        let mut left = BTreeSet::new();
         for file in &files {
             // A file that no editor has open is as the check read it.
             let as_read = open.get(file).is_none_or(|text| p.read.get(file) == Some(text));
             let s = shown(v.answer, FileFacts { as_read, faulty: v.faults.contains_key(file), reached: !unreached.iter().any(|f| file.starts_with(f)) });
             match s.faults {
-                Faults::Leave => {}
+                // Of one that the check did not get to, the panel says that.
+                Faults::Leave if s.notice => {}
+                Faults::Leave => {
+                    left.insert(file.clone());
+                }
                 Faults::Clear => {
                     p.marks.remove(file);
                 }
@@ -484,10 +692,10 @@ impl<W: Write> Server<W> {
         for file in files {
             self.publish(Some(top), &file)?;
         }
-        match tell {
-            Some(message) => self.notify("window/showMessage", json!({"type": 1, "message": message})),
-            None => Ok(()),
+        if let Some(message) = tell {
+            self.notify("window/showMessage", json!({"type": 1, "message": message}))?;
         }
+        Ok(left)
     }
 
     /// Sends a file's marks: its faults, why it is not checked, and what AnTT cannot read of it.
