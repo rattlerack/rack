@@ -943,6 +943,18 @@ fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
 // The catalog and the cans come from the registry's host and the toolchains from GitHub, whichever registry a rack was
 // built for. The addresses that the catalog gives of the toolchains are at the host that the build names.
 #[test]
+fn test_a_catalog_without_a_toolchain_for_this_computer_says_so() {
+    let mut res = rack_toolchain::ListResult { installed: vec![], available: Some(vec![]), catalog_sequence: 10 };
+    assert_eq!(available_text(&res), "catalog 10 lists no toolchain for this computer\n");
+    let json = |res: &rack_toolchain::ListResult| String::from_utf8(list_json(res).encode()).unwrap();
+    assert_eq!(json(&res), "{\"installed\":[],\"available\":[],\"catalogSequence\":10}\n");
+    res.available = Some(vec![rack_toolchain::AvailableToolchain { id: "0.1.0".into(), status: "active".into() }]);
+    assert_eq!(available_text(&res), "catalog 10 lists: 0.1.0 (active)\n");
+    res.available = None;
+    assert_eq!(json(&res), "{\"installed\":[],\"catalogSequence\":10}\n", "offline");
+}
+
+#[test]
 fn test_the_catalog_and_the_cans_come_from_the_registrys_host_and_the_toolchains_from_github() {
     let home = rack_registrytest::Home::new("cli-hosts");
     let path = home.path().to_str().unwrap().to_string();

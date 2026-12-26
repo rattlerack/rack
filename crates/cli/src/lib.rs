@@ -297,7 +297,7 @@ fn list_json(res: &rack_toolchain::ListResult) -> J {
             .collect(),
     );
     let mut members = vec![("installed".to_string(), installed)];
-    if let Some(available) = res.available.as_ref().filter(|a| !a.is_empty()) {
+    if let Some(available) = &res.available {
         members.push(("available".into(), J::Arr(available.iter().map(|a| J::obj([("id", J::str(&a.id)), ("status", J::str(&a.status))])).collect())));
     }
     members.push(("catalogSequence".into(), J::Int(res.catalog_sequence)));
@@ -315,12 +315,20 @@ fn list_text(res: &rack_toolchain::ListResult, s: &Session) -> String {
         b.push_str(&format!("{mark} {}  {}{more}\n", s.styles.out.paint(Paint::Name, &toolchain.id), toolchain.status));
     }
     if !s.global.offline {
-        let avail: Vec<String> = res.available.iter().flatten().map(|a| format!("{} ({})", a.id, a.status)).collect();
-        b.push_str(&format!("catalog {} lists: {}\n", res.catalog_sequence, avail.join(", ")));
+        b.push_str(&available_text(res));
     } else {
         b.push_str(&format!("statuses from cached catalog {}; offline, rack cannot learn of later revocations\n", res.catalog_sequence));
     }
     b
+}
+
+/// The catalog's toolchains that are out for this computer's platform: there may be none yet.
+fn available_text(res: &rack_toolchain::ListResult) -> String {
+    let available: Vec<String> = res.available.iter().flatten().map(|a| format!("{} ({})", a.id, a.status)).collect();
+    if available.is_empty() {
+        return format!("catalog {} lists no toolchain for this computer\n", res.catalog_sequence);
+    }
+    format!("catalog {} lists: {}\n", res.catalog_sequence, available.join(", "))
 }
 
 fn doctor(s: &Session) -> Result<Answer> {
