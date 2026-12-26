@@ -126,7 +126,7 @@ Each can has a page on [rattlerack.com](https://rattlerack.com):
 |---|---|
 | `/cans` | every can by its newest active version, with its description, licence, toolchains and status, and a search of names and descriptions |
 | `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, a link to its source at the published commit, versions, status and reason, licence, dependencies, dependents, toolchains, archive and proof reports |
-| `/cans/NAME/VERSION/docs` | the can's public interface with its contracts, read from its source |
+| `/cans/NAME/VERSION/docs` | the can's [reference](cli.md#reference-pages): its public items with their contracts, read from its source, as `rack doc` shows them |
 | `/cans/NAME/VERSION/source` | the files of its archive |
 
 HTML in a README or a description is shown as text.

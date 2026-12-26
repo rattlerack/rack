@@ -162,3 +162,8 @@ lsp --help
 --json lsp
 --offline lsp
 lsp now
+doc --help
+--json doc --help
+doc now
+registry reference --help
+registry reference --out /tmp/x

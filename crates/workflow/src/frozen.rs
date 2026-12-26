@@ -18,7 +18,7 @@ use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, froz
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::proofs::{Counts, Reusing};
-use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, test_staged};
+use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, roots, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
 /// lock (F09, F10).
@@ -61,7 +61,7 @@ impl Prepared {
 /// Bazel and upstream inputs; and every locked archive is cached, fetched online, and checked
 /// against its record. Nothing is re-locked.
 pub(crate) fn prepare(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
-    prepare_with(e, dir, offline, |o| o.picked(pick), needed(e, offline, Manager::use_toolchain))
+    prepare_with(e, dir, offline, |o| o.picked(pick), Some(needed(e, offline, Manager::use_toolchain)))
 }
 
 /// How a command takes the toolchain that its lock names: with `take`, once it is installed, which it is now
@@ -73,8 +73,13 @@ fn needed<'a>(e: &'a Env, offline: bool, take: fn(&Manager, &str) -> Result<Inst
     }
 }
 
-/// [`prepare`], with the members that `pick` names and the installed toolchain as `toolchain` takes it.
-fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> Result<Vec<String>>, toolchain: impl FnOnce(&str) -> Result<Installed>) -> Result<Prepared> {
+/// [`prepare`] for what reads the sources alone: it needs no toolchain, so none is installed or checked.
+pub(crate) fn prepare_sources(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
+    prepare_with(e, dir, offline, |o| o.picked(pick), None::<fn(&str) -> Result<Installed>>)
+}
+
+/// [`prepare`], with the members that `pick` names and the installed toolchain as `toolchain` takes it, if it is needed.
+fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> Result<Vec<String>>, toolchain: Option<impl FnOnce(&str) -> Result<Installed>>) -> Result<Prepared> {
     let step = e.progress.begin("inputs");
     let o = e.open(dir)?;
     let checked = (|| {
@@ -96,7 +101,8 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
     let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None, offline, asked: Default::default() };
     match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
-            step.done(format!("{}, toolchain {} and {} checked", rack_project::LOCK_FILE, pr.l.toolchain_id, count_of(pr.l.cans.len(), "can")));
+            let toolchain = if pr.inst.is_some() { format!(", toolchain {}", pr.l.toolchain_id) } else { String::new() };
+            step.done(format!("{}{toolchain} and {} checked", rack_project::LOCK_FILE, count_of(pr.l.cans.len(), "can")));
             Ok(pr)
         }
         Err(err) => {
@@ -106,7 +112,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
     }
 }
 
-fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: impl FnOnce(&str) -> Result<Installed>) -> Result<()> {
+fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl FnOnce(&str) -> Result<Installed>>) -> Result<()> {
     let l = pr.l.clone();
     if l.registry_id != e.manager.root.registry_id {
         return Err(Error::new(Code::Integrity, format!("rack.lock was made from registry {}, not this rack's {}", l.registry_id, e.manager.root.registry_id)));
@@ -127,24 +133,14 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: impl FnOnce(
     let Some(locked) = locked else {
         return Err(Error::new(Code::Integrity, format!("rack.lock's toolchain {} (archive {}) is not the one catalog {} lists", l.toolchain_id, l.toolchain_archive_sha256, l.catalog_sequence)));
     };
-    if let Some(warning) = latest.use_toolchain(&l.toolchain_id, &e.manager.host.platform(), Use::Locked(locked_state(locked.status)))? {
-        e.progress.warning(warning);
+    if let Some(take) = toolchain {
+        if let Some(warning) = latest.use_toolchain(&l.toolchain_id, &e.manager.host.platform(), Use::Locked(locked_state(locked.status)))? {
+            e.progress.warning(warning);
+        }
+        pr.inst = Some(take(&l.toolchain_id)?);
+        check_installed(e, &latest, &l, pr.inst())?;
     }
-    pr.inst = Some(toolchain(&l.toolchain_id)?);
-    let inst = pr.inst();
-    // A published file never changes, so the latest list serves every lock.
-    let archive = archive_here(e, &latest, &l.toolchain_id, &l.toolchain_archive_sha256)?;
-    if inst.record.archive_sha256 != archive {
-        return Err(Error::new(Code::Integrity, format!("installed toolchain {} came from archive {}, not the locked {archive}: reinstall it", l.toolchain_id, inst.record.archive_sha256))
-            .with("toolchain", l.toolchain_id.clone()));
-    }
-    if inst.manifest.bazel_version != l.bazel_version {
-        return Err(Error::new(Code::Integrity, format!("rack.lock pins Bazel {}, but toolchain {} has {}", l.bazel_version, l.toolchain_id, inst.manifest.bazel_version)));
-    }
-    if locked_inputs(e, &latest, inst)? != l.upstream_inputs_sha256 {
-        return Err(Error::new(Code::Integrity, format!("toolchain {}'s upstream inputs are not the ones rack.lock pins", l.toolchain_id)));
-    }
-    let roots = e.staged(&pr.p, &pr.w, pr.picked.clone(), inst, vec![], BTreeMap::new()).roots();
+    let roots = roots(&pr.w);
     let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
     for can in &l.cans {
         let key = rack_registry::key(&can.name, &can.version);
@@ -163,6 +159,23 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: impl FnOnce(
     pr.releases = frozen_releases(&d);
     pr.held = Some(fetch_and_check(e, &pr.p, &snapshot, &l.cans, offline)?);
     pr.snapshot = Some(snapshot);
+    Ok(())
+}
+
+/// Checks that the installed toolchain is the locked archive, with the locked Bazel and upstream inputs.
+fn check_installed(e: &Env, latest: &Catalog, l: &Lock, inst: &Installed) -> Result<()> {
+    // A published file never changes, so the latest list serves every lock.
+    let archive = archive_here(e, latest, &l.toolchain_id, &l.toolchain_archive_sha256)?;
+    if inst.record.archive_sha256 != archive {
+        return Err(Error::new(Code::Integrity, format!("installed toolchain {} came from archive {}, not the locked {archive}: reinstall it", l.toolchain_id, inst.record.archive_sha256))
+            .with("toolchain", l.toolchain_id.clone()));
+    }
+    if inst.manifest.bazel_version != l.bazel_version {
+        return Err(Error::new(Code::Integrity, format!("rack.lock pins Bazel {}, but toolchain {} has {}", l.bazel_version, l.toolchain_id, inst.manifest.bazel_version)));
+    }
+    if locked_inputs(e, latest, inst)? != l.upstream_inputs_sha256 {
+        return Err(Error::new(Code::Integrity, format!("toolchain {}'s upstream inputs are not the ones rack.lock pins", l.toolchain_id)));
+    }
     Ok(())
 }
 
@@ -528,7 +541,7 @@ pub struct CheckResult {
 /// Members are checked one after another, dependencies first, and the first that fails ends it.
 pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<CheckResult> {
     let picked = |o: &Open| if only.is_some() { o.picked_one(pick, "a check of some functions").map(|n| vec![n]) } else { o.picked(pick) };
-    let pr = prepare_with(e, dir, offline, picked, needed(e, offline, Manager::hold_toolchain))?;
+    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::hold_toolchain)))?;
     let result = check_prepared(e, &pr, only);
     pr.close()?;
     result
@@ -696,7 +709,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         }
         Ok(vec![name])
     };
-    let pr = prepare_with(e, dir, offline, picked, needed(e, offline, Manager::use_toolchain))?;
+    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
     let ran = (|| {
         let (pr, name) = (&pr, &pr.picked[0]);
         let built = build_prepared(e, pr)?;

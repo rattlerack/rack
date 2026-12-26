@@ -51,7 +51,9 @@ impl Names<'_> {
         }
         let Some(first) = rest.first() else { return if walked { vec![Found::Module(m)] } else { vec![] } };
         let mut found = self.named(m, first, open);
-        if found.is_empty() && !walked {
+        // `use left::left;` brings in a function, and the crate `left` keeps its name before a `::`.
+        let the_crate = rest.len() > 1 && matches!(&found[..], [Found::Other(p)] if p.len() > 1 && p[0] == *first);
+        if (found.is_empty() || the_crate) && !walked {
             return vec![Found::Other(rest.to_vec())];
         }
         for (n, name) in rest.iter().enumerate().skip(1) {

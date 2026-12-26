@@ -1,2 +1,2 @@
 error: unknown command "registry yank"
-hint: registry has init, plan, validate, build, publish, update, add-toolchain, add-platform, snapshot, sign, yank-toolchain, unyank-toolchain, revoke-toolchain
+hint: registry has init, plan, validate, build, publish, update, add-toolchain, add-platform, snapshot, reference, sign, yank-toolchain, unyank-toolchain, revoke-toolchain

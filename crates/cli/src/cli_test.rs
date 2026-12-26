@@ -54,6 +54,9 @@ struct Rack {
     terminal: bool,
     program: PathBuf,
     started: std::cell::Cell<usize>,
+    /// The page it showed, and whether there is no browser to show one.
+    browsed: std::cell::RefCell<Option<PathBuf>>,
+    no_browser: bool,
 }
 
 /// Runs rack in-process with `environment`, in `cwd`, as a build from source with no environment.
@@ -83,6 +86,10 @@ fn invoke_as(rack: &Rack, environment: Environment, cwd: &Path, args: &[&str]) -
         toolchain: rack.toolchain.as_ref().map_or(TOOLCHAIN, |(id, sha256)| ShippedToolchain { id, sha256 }),
         attached: Attached { stderr: rack.terminal, ..Attached::default() },
         background: &background,
+        browse: &|page| {
+            rack.browsed.replace(Some(page.to_path_buf()));
+            if rack.no_browser { Err(std::io::Error::other("no browser in this test")) } else { Ok(()) }
+        },
     };
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let code = run(&ctx, &args);
@@ -120,7 +127,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
+        "init", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "doc", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -206,6 +213,7 @@ fn test_no_trust_root_fails_closed() {
         toolchain: TOOLCHAIN,
         attached: Attached::default(),
         background: &|_| Ok(()),
+        browse: &|_| Ok(()),
     };
     let code = run(&ctx, &["--json".into(), "toolchain".into(), "install".into(), "0.1.0".into()]);
     let out = String::from_utf8(stdout.lock().unwrap().clone()).unwrap();
@@ -313,6 +321,61 @@ fn test_toolchain_commands_json_and_exit_statuses() {
     // each failed check.
     let out = f.cli(3, &["doctor"]);
     assert!(out.contains("\"code\":\"UNSUPPORTED_HOST\"") && out.contains("\"cgroups\":") && out.contains("\"sandbox\":"), "doctor: {out}");
+}
+
+/// Writes the lock of a project with no dependency, as rack lock does from the fixture's catalog.
+fn lock_by_hand(f: &Fixture, dir: &Path) {
+    let cancel = Cancel::new();
+    let manager = f.manager(&Progress::default()).unwrap();
+    let cat = manager.catalog(&cancel, false).unwrap();
+    let inst = manager.use_toolchain("0.1.0").unwrap();
+    let m = rack_project::read_manifest(dir).unwrap();
+    let generated = |file: &str| rack_project::sha256(&std::fs::read(dir.join(file)).unwrap());
+    let l = rack_schema::Lock {
+        members: vec![rack_schema::LockedMember {
+            folder: ".".into(),
+            name: m.name.clone(),
+            manifest_sha256: rack_project::manifest_sha256(&m).unwrap(),
+            generated_module_sha256: generated(rack_project::MODULE_FILE),
+            generated_build_sha256: generated(rack_project::BUILD_FILE),
+        }],
+        registry_id: cat.parsed.registry_id.clone(),
+        catalog_sequence: cat.parsed.sequence,
+        catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
+        toolchain_id: m.toolchain.clone(),
+        toolchain_archive_sha256: cat.parsed.toolchains[0].archive.sha256.clone(),
+        bazel_version: inst.manifest.bazel_version.clone(),
+        cans: vec![],
+        upstream_inputs_sha256: rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
+    };
+    std::fs::write(dir.join(rack_project::LOCK_FILE), rack_project::encode_lock(&l).unwrap()).unwrap();
+    inst.release().unwrap();
+}
+
+// rack doc says where its pages are, shows them when asked to, and says so when no browser can.
+#[test]
+fn test_doc_command() {
+    let f = Fixture::new("cli-doc");
+    f.serve(&[("0.1.0", Status::Active)]);
+    f.cli(0, &["toolchain", "install", "0.1.0"]);
+    f.cli(0, &["init", "mine", "--kind", "lib", "--toolchain", "0.1.0"]);
+    let dir = f.home.path().join("mine");
+    assert!(f.cli_in(&dir, 5, &["doc"]).contains("\"code\":\"STALE_LOCK\""), "no lock");
+    lock_by_hand(&f, &dir);
+    let index = dir.join(".rack/doc/index.html");
+    let version = rack_project::read_manifest(&dir).unwrap().version;
+    let want = format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"crates\":[{{\"name\":\"mine\",\"version\":\"{version}\",\"own\":true,\"path\":\"{}\"}}]}}}}", index.display(), dir.join(".rack/doc/crates/mine/docs.html").display());
+    assert_eq!(f.cli_in(&dir, 0, &["doc"]), want);
+
+    let env = |_: Getenv, progress: &Progress| f.manager(progress);
+    let mut rack = Rack::default();
+    assert_eq!(invoke_as(&rack, &env, &dir, &["doc"]).code, 0);
+    assert_eq!(rack.browsed.take(), None);
+    let ran = invoke_as(&rack, &env, &dir, &["doc", "--open"]);
+    assert_eq!((ran.code, rack.browsed.take()), (0, Some(index.clone())), "{}", ran.stderr);
+    rack.no_browser = true;
+    let ran = invoke_as(&rack, &env, &dir, &["doc", "--open"]);
+    assert!(ran.code == 7 && ran.stderr.contains(&format!("open {} in one", index.display())), "{} {}", ran.code, ran.stderr);
 }
 
 // T03: rack init's JSON results and exit statuses.

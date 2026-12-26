@@ -1,0 +1,2 @@
+error: registry reference needs --payload
+hint: usage: rack registry reference --payload FILE --archives DIR --out DIR

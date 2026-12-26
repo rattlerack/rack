@@ -281,6 +281,22 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             taken.into_iter().fold(a, Answer::more)
         }),
         "check" => check(s, &e, &dir, &pick),
+        "doc" => {
+            let r = rack_workflow::doc(&e, &dir, &pick, offline, line.on("private"))?;
+            let path = |p: &Path| p.to_string_lossy().into_owned();
+            let of = |c: &rack_workflow::Documented| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("own", J::Bool(c.own)), ("path", J::str(path(&c.path)))]);
+            let result = J::obj([("path", J::str(path(&r.index))), ("crates", J::Arr(r.crates.iter().map(of).collect()))]);
+            let named = |own: bool| r.crates.iter().filter(|c| c.own == own).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+            let cans = match named(false) {
+                none if none.is_empty() => String::new(),
+                cans => format!(", with its cans {cans}"),
+            };
+            let a = Answer::did(result, format!("wrote the reference of {}{cans}", named(true))).made(vec![path(&r.index)]);
+            if line.on("open") {
+                (ctx.browse)(&r.index).map_err(|e| Error::wrap(Code::Io, e, format!("the pages are written, and no browser could be started: open {} in one", r.index.display())))?;
+            }
+            Ok(a)
+        }
         "test" => rack_workflow::test(&e, &dir, &pick, offline, line.one("name")).map(|r| tested(&r)),
         _ => rack_workflow::verify(&e, &dir, &pick, offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();

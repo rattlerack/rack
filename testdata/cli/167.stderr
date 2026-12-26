@@ -1,0 +1,2 @@
+error: doc takes no argument, got 1
+hint: usage: rack doc [--member MEMBER] [--all] [--private] [--open]

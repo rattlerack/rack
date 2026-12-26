@@ -118,6 +118,18 @@ rack proofs import results.tar.gz --sha256 DIGEST   # on the other machine
 
 Import only [what you trust the maker of](../explanation/trust-and-proofs.md#whose-checks-you-take).
 
+## Look up what a can offers
+
+```sh
+rack doc --open
+```
+
+This opens the reference of your project and of every can that it uses, in the version it is locked to: each public item with
+its contract and documentation, and links to the source. The pages are files in `.rack/doc/`, and need no network.
+
+Run it again after you change the code or the lock. To see your own crate's private items too, add `--private`.
+[Reference pages](../reference/cli.md#reference-pages) says what they show, and what they do not.
+
 ## Change what the project uses
 
 ```sh

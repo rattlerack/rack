@@ -12,6 +12,7 @@ Work on a project:
   build   build from the lock
   run     build the program and run it confined
   verify  check every proof again from scratch
+  doc     write the reference pages of the project and its cans
   lsp     serve an editor: errors and unproved goals on their lines
 
 Its cans:

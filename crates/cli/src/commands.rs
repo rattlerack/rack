@@ -98,7 +98,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify", "lsp"]),
+    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "lsp"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
@@ -230,6 +230,20 @@ and each unproved goal on its line. It passes hover, definition, formatting and 
         more: "Checks every proof of the graph, taking no result that was kept, imported or published,
 and writes .rack/reports/trust-report.md: what was checked, and what that trusts.",
         result: "{toolchain, lockSha256, proofsChecked, trustReportPath}; in a workspace, members: [{name}]",
+        ..PLAIN
+    },
+    Command {
+        name: "doc",
+        flags: &[MEMBER, ALL, switch("private", "the private items of the project's own crates too"), switch("open", "show the pages in your browser")],
+        offline: true,
+        steps: &["inputs", "pages"],
+        what: "write the reference pages of the project and its cans",
+        more: "Writes .rack/doc/index.html and a page for each crate: its items with their contracts, as
+the source has them, their documentation, and its files. They are read from the sources
+that rack build proves, with links between the crates, and open with no server and no
+network. It needs a fresh lock and no toolchain, and proves nothing. What a macro writes
+is not shown: the page says where one is called.",
+        result: "{path, crates: [{name, version, own, path}]}",
         ..PLAIN
     },
     Command {
@@ -527,6 +541,21 @@ byte for byte. The index's entry must be the one the build was made from.",
         flags: &[REPO, flag("sequence", "N", true, "one more than the last signed snapshot's"), flag("out", "DIR", true, "where the payload goes")],
         what: "write the next catalog payload and its platform list",
         result: "{sequence, payloadPath, sha256, platformsPath, platformsSha256}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry reference",
+        flags: &[
+            flag("payload", "FILE", true, "a catalog's payload"),
+            flag("archives", "DIR", true, "the archive of each of its releases, each file named by its SHA-256"),
+            flag("out", "DIR", true, "where the pages go, a new folder"),
+        ],
+        what: "draw the reference and source pages of every release, for the registry's site",
+        more: "Writes the inside of each page, NAME/VERSION/docs.html, source.html and source/FILE.html,
+as rack doc draws it, with the site's addresses. The same payload and archives give the same
+bytes. A release whose archive is missing or cannot be read is an error that names it,
+and nothing is written.",
+        result: "{releases, out}",
         ..PLAIN
     },
     Command {

@@ -112,6 +112,20 @@ byte what the commit has, so that the commit gives the same can on every machine
 that are not. If line endings are the difference, git converted them: set `core.autocrlf` to `false` and check
 the files out again. The files beside the can may have changes.
 
+## Read its reference
+
+A can has a reference on [rattlerack.com](https://rattlerack.com/cans), made from its source: what a user reads first. See it before you
+publish:
+
+```sh
+rack doc --open
+```
+
+Look for an item that has no documentation, one that need not be public, and a contract that a reader cannot follow without
+the definitions in `specs/`: each name after `specs.` is a link to them. The comments are Markdown, in which HTML is shown as
+text and an image as a link. A relative link leads to a file of the crate here, and to that file in your repository once the can is
+published.
+
 ## Decide on tests
 
 A can needs no tests: the registry checks every proof, and the can's page says openly when there are no tests. A test still shows a

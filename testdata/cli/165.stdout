@@ -1,0 +1,16 @@
+Usage: rack doc [--member MEMBER] [--all] [--private] [--open]
+
+Write the reference pages of the project and its cans.
+
+Writes .rack/doc/index.html and a page for each crate: its items with their contracts, as
+the source has them, their documentation, and its files. They are read from the sources
+that rack build proves, with links between the crates, and open with no server and no
+network. It needs a fresh lock and no toolchain, and proves nothing. What a macro writes
+is not shown: the page says where one is called.
+
+  --member MEMBER  only the workspace's member of this name
+  --all            every member of the workspace, each after those it depends on
+  --private        the private items of the project's own crates too
+  --open           show the pages in your browser
+
+Every command also takes the flags that `rack --help` lists.

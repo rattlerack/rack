@@ -188,6 +188,15 @@ fn a_rust_dialect_file_may_name_a_thing_as_rattles_own_words() {
 }
 
 #[test]
+fn a_crate_keeps_its_name_beside_an_item_of_the_same() {
+    let files = files(&[("src/lib.rt", "use left::left;\nuse other::inner;\npub fn f() {}\n")]);
+    let c = read_crate(Source { name: "x", files: &files, program: false }).unwrap();
+    let to = |path: &str| c.target(0, &path.split("::").map(str::to_string).collect::<Vec<_>>(), &[]);
+    let other = |path: &str| Some(Target::Other(path.split("::").map(str::to_string).collect()));
+    assert_eq!([to("left"), to("left::left"), to("left::Thing"), to("inner::Thing")], [other("left::left"), other("left::left"), other("left::Thing"), other("other::inner::Thing")]);
+}
+
+#[test]
 fn a_cycle_of_uses_ends() {
     let files = files(&[("src/lib.rt", "pub mod a { pub use super::b::*; pub use super::b::Lost; }\npub mod b { pub use super::a::*; pub use super::a::Lost; pub struct Here; }")]);
     let all = read("x", &files, false);

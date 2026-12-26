@@ -201,6 +201,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `test [NAME]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, tests, notRun, passed, only}`: `tests` names each that ran, `notRun` counts those that NAME left out, and `only` is NAME or null; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
+| `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to `.rack/doc/`, in place of those there. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. | `{sha256, toolchainArchiveSha256, records, bytes}` |
@@ -237,6 +238,33 @@ The first check with a toolchain has Bazel prepare what every project's check re
 your project's does. Of the toolchain, a check then verifies the files that it reads, not all of them as other commands do.
 What it keeps is made again when it no longer fits or is damaged, and rack says so.
 
+### Reference pages
+
+`rack doc` writes files that a browser opens with no server and no network. `index.html` lists the project's crate, or the
+members of the workspace that the command is for with those they use, and every locked can that they use. Each crate has:
+
+- its reference: every module, and each item with its declaration, its documentation, whether it is total, and what it
+  implements, with the ghosts that an impl gives. A contract is word for word the source's;
+- its files, with numbered lines.
+
+A `source` link leads to an item's line, a name after `specs.` to its definition in the crate's specs, and the name of a type to its
+item, in another of the crates too. A name that the source does not settle, such as one that a macro brings in, has no link, and
+neither has one of Rattle's own library.
+
+rack reads the sources that `rack build` proves, without the compiler, and needs no toolchain. So:
+
+- the pages prove nothing: a contract of the project's own is proved once `rack build` passes;
+- what a macro writes is not on them: a page names each macro that is called where items stand, with its line;
+- an item under a condition, such as `#[cfg(feature = "wide")]`, is shown with it, whether it holds or not;
+- source whose items rack cannot read fails with `BUILD_FAILED` (exit 6), its place in [`failures`](#failure-reports), and the pages that were
+  there stay.
+
+The lock must be fresh, as for a build: one that is not fails with `STALE_LOCK`. Cans that are not cached are fetched, and with `--offline` that
+fails with `CACHE_MISS`. A page holds no script. HTML in an author's text is shown as text, a link in one goes to the web, to mail or to a file of the
+crate, and an image is a link to it.
+
+A can's reference and files are the same on [its page](registry.md#a-cans-page) on rattlerack.com.
+
 ### The language server
 
 `rack lsp` speaks version 3.17 of the Language Server Protocol, for an editor to start; [a guide](../how-to/use-an-editor.md)
@@ -259,14 +287,14 @@ one in the folder or above it. A project below a workspace that does not list it
 
 | Command | In a member's folder | At the top, when the top is no member |
 |---|---|---|
-| `check`, `build`, `test`, `verify` | for that member | for every member |
+| `check`, `build`, `test`, `verify`, `doc` | for that member | for every member |
 | `run`, `can list`, `can prepare`, `add`, `remove`, `update` | for that member | refused, but for `run --member NAME` |
 | `lock`, `deps`, `fetch`, `toolchain use` | for the whole workspace | for the whole workspace |
 
 | Flag | Meaning |
 |---|---|
-| `--member NAME` | With `check`, `build`, `test`, `verify` and `run`: only for the member NAME. |
-| `--all` | With `check`, `build`, `test` and `verify`: for every member. |
+| `--member NAME` | With `check`, `build`, `test`, `verify`, `doc` and `run`: only for the member NAME. |
+| `--all` | With `check`, `build`, `test`, `verify` and `doc`: for every member. |
 
 Outside a workspace both are refused. `check NAME`, which checks some functions, takes one member.
 
@@ -404,7 +432,7 @@ The logs hold what was written as it was, so they name files by their paths insi
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |
 | `PROJECT/MODULE.bazel`, `PROJECT/BUILD.bazel` | generated from the manifest and lock; commit them or regenerate them |
-| `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `editor/` (how AnTT finds the project's files for `rack lsp`, while it runs), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
+| `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `doc/` (the [reference pages](#reference-pages) that `rack doc` writes), `editor/` (how AnTT finds the project's files for `rack lsp`, while it runs), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
 
 In a workspace, `rack.lock` and `.rack/` are at its top, beside `rack-workspace.toml`, and members have neither. `fetch`
 also makes `.rack/bazel/` there, a module that depends on every member, to run Bazel in by hand.

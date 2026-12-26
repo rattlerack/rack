@@ -160,6 +160,7 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
             return Ok(Answer::did(J::sorted(vec![("path".into(), J::str(&path))]), "started the registry's catalog state").made(vec![path]).more("review and commit it"));
         }
         "sign" => return sign(session, opts, now),
+        "reference" => return reference(session.ctx, opts),
         _ => {}
     }
     let mut s = State::open(opts.path("repo"))?;
@@ -223,8 +224,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
     let get = |id: &str| toolchains.get(id);
     let (name, version) = (opt("name"), opt("version"));
     let listed = |index| Listed { index, name: &name, version: &version, clone: opts.path("source") };
-    // An empty TMPDIR is as one that is not set.
-    let scratch = (ctx.getenv)("TMPDIR").filter(|t| !t.is_empty()).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    let scratch = scratch(ctx);
     let uploads = |policy: &rack_transport::Policy| rack_publish::Uploads { policy: policy.clone(), scratch: scratch.clone(), cancel: ctx.cancel };
     match sub {
         "validate" => {
@@ -293,6 +293,19 @@ fn signing_policy(session: &Session, payload: &[u8], key: &[u8; 32]) -> Result<R
     }
     let root = &session.manager()?.root;
     Ok(if root.registry_id == payload.registry_id && &root.public_key == key { root.review } else { ReviewPolicy::Required })
+}
+
+/// The folder for what need not stay. An empty TMPDIR is as one that is not set.
+fn scratch(ctx: &Context) -> PathBuf {
+    (ctx.getenv)("TMPDIR").filter(|t| !t.is_empty()).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
+}
+
+fn reference(ctx: &Context, opts: &Opts) -> Result<Answer> {
+    let payload = rack_schema::Payload::parse(&opts.read("payload")?).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a catalog's payload", opts.shown("payload"))))?;
+    let out = opts.path("out");
+    let n = rack_workflow::registry_reference(&payload, opts.path("archives"), out, &scratch(ctx))?;
+    let result = J::sorted(vec![("releases".into(), J::Int(n as i64)), ("out".into(), J::str(shown(out)))]);
+    Ok(Answer::did(result, format!("drew the pages of {n} release{}", if n == 1 { "" } else { "s" })).made(vec![shown(out)]))
 }
 
 fn sign(session: &Session, opts: &Opts, now: Time) -> Result<Answer> {

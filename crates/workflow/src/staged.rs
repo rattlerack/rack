@@ -90,17 +90,21 @@ pub(crate) fn copy_regular(from: &Path, to: &Path, required: bool) -> Result<()>
     dst.write_all(&data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", from.display())))
 }
 
+/// What Bazel resolves from: the project's own dependencies, or every member of the workspace.
+pub(crate) fn roots(workspace: &Workspace) -> Roots {
+    if !workspace.listed {
+        return Roots::Project(workspace.members[0].manifest.dependencies.clone());
+    }
+    let member = |m: &Member| {
+        let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.dependencies.clone());
+        (m.manifest.name.clone(), RootMember { file, version, dependencies })
+    };
+    Roots::Members(workspace.members.iter().map(member).collect())
+}
+
 impl Staged {
-    /// What Bazel resolves from: the project's own dependencies, or every member of the workspace.
     pub(crate) fn roots(&self) -> Roots {
-        if !self.workspace.listed {
-            return Roots::Project(self.workspace.members[0].manifest.dependencies.clone());
-        }
-        let member = |m: &Member| {
-            let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.dependencies.clone());
-            (m.manifest.name.clone(), RootMember { file, version, dependencies })
-        };
-        Roots::Members(self.workspace.members.iter().map(member).collect())
+        roots(&self.workspace)
     }
 
     pub(crate) fn member(&self, name: &str) -> &Member {

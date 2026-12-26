@@ -1,2 +1,2 @@
-error: registry needs a command: init, plan, validate, build, publish, update, add-toolchain, add-platform, snapshot, sign, yank-toolchain, unyank-toolchain, revoke-toolchain
+error: registry needs a command: init, plan, validate, build, publish, update, add-toolchain, add-platform, snapshot, reference, sign, yank-toolchain, unyank-toolchain, revoke-toolchain
 hint: `rack registry --help` says what each does

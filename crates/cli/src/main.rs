@@ -41,6 +41,7 @@ fn main() {
         toolchain: rack_cli::TOOLCHAIN,
         attached: Attached::now(),
         background: &rack_cli::start_background_check,
+        browse: &rack_cli::browse,
     };
     let code = rack_cli::run(&ctx, &args[1..]);
     std::process::exit(code);

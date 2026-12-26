@@ -1,0 +1,14 @@
+Usage: rack registry reference --payload FILE --archives DIR --out DIR
+
+Draw the reference and source pages of every release, for the registry's site.
+
+Writes the inside of each page, NAME/VERSION/docs.html, source.html and source/FILE.html,
+as rack doc draws it, with the site's addresses. The same payload and archives give the same
+bytes. A release whose archive is missing or cannot be read is an error that names it,
+and nothing is written.
+
+  --payload FILE  a catalog's payload
+  --archives DIR  the archive of each of its releases, each file named by its SHA-256
+  --out DIR       where the pages go, a new folder
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.

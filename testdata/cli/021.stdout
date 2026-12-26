@@ -13,6 +13,8 @@ The registry maintainer's commands.
   registry add-toolchain     add a toolchain release
   registry add-platform      add a toolchain's file for a platform
   registry snapshot          write the next catalog payload and its platform list
+  registry reference         draw the reference and source pages of every release, for
+                             the registry's site
   registry sign              sign a payload or a platform list offline
   registry yank-toolchain    stop new use of a toolchain
   registry unyank-toolchain  restore a yanked toolchain

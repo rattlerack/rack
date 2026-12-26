@@ -1,0 +1,150 @@
+//! rack doc and rack registry reference, without a sandbox: neither runs anything.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Failure};
+
+use crate::workflow_test::{Fixture, lock_by_hand, want_code};
+use crate::*;
+
+/// Every file below a folder, by its path from it.
+fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(d) = open.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() { open.push(path) } else { _ = out.insert(path.strip_prefix(dir).unwrap().to_str().unwrap().to_string(), std::fs::read(&path).unwrap()) }
+        }
+    }
+    out
+}
+
+/// A library that calls the can `left`, locked.
+fn locked(f: &Fixture) -> PathBuf {
+    let dir = f.project("mine", "lib");
+    add(&f.env(), &dir, &["left@1.0.0".to_string()]).unwrap();
+    std::fs::write(dir.join("src/lib.rt"), "//! Mine.\nuse left::left;\n\n/// Says it.\npub fn mine(x: u8) -> u8\n    ensures { result ≡ x -- the same }\n    }\n{ x }\n\nfn within() {}\n\npub use left::left as again;\n").unwrap();
+    // As rack lock generates them for it.
+    let m = rack_project::read_manifest(&dir).unwrap();
+    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, false).unwrap()).unwrap();
+    lock_by_hand(f, &dir);
+    dir
+}
+
+#[test]
+fn the_pages_hold_the_project_and_all_its_locked_cans() {
+    let f = Fixture::new();
+    let dir = locked(&f);
+    let r = doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+    assert_eq!(r.index, dir.join(".rack/doc/index.html"));
+    assert!(r.crates[0].own && r.crates[0].name == "mine", "{:?}", r.crates);
+    let cans: Vec<&str> = r.crates[1..].iter().map(|c| c.name.as_str()).collect();
+    assert!(cans.contains(&"left") && cans.len() > 1 && r.crates[1..].iter().all(|c| !c.own), "{cans:?}");
+    let page = std::fs::read_to_string(&r.crates[0].path).unwrap();
+    assert!(page.contains("result ≡ x <span class=\"c\">-- the same }</span>") && page.contains("href=\"../left/docs.html#fn.left\""), "{page}");
+    assert!(!page.contains("within"));
+    // A can's own links lead to its published source.
+    assert!(r.crates.iter().all(|c| c.path.is_file()));
+
+    // What was there goes, and private items come when they are asked for. Offline, all is here.
+    std::fs::write(dir.join(".rack/doc/old.html"), "").unwrap();
+    let r = doc(&f.env(), &dir, &Pick::Here, true, true).unwrap();
+    assert!(!dir.join(".rack/doc/old.html").exists());
+    assert!(std::fs::read_to_string(&r.crates[0].path).unwrap().contains("within"));
+    let left: Vec<_> = std::fs::read_dir(dir.join(".rack")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains("doc-")).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn it_needs_no_toolchain_and_never_locks() {
+    let f = Fixture::new();
+    let dir = locked(&f);
+    doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+    let store = f.manager.dirs.installs();
+    std::fs::rename(f.manager.dirs.toolchains(), f.temp("away")).unwrap();
+    doc(&f.env(), &dir, &Pick::Here, true, false).unwrap();
+    assert!(!f.manager.dirs.toolchains().join("0.1.0").exists() && store.exists());
+    std::fs::remove_file(dir.join("rack.lock")).unwrap();
+    want_code("no lock", doc(&f.env(), &dir, &Pick::Here, true, false), Code::StaleLock, "rack lock");
+}
+
+#[test]
+fn source_that_cannot_be_read_is_named_and_the_old_pages_stay() {
+    let f = Fixture::new();
+    let dir = locked(&f);
+    doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+    let before = tree(&dir.join(".rack/doc"));
+    std::fs::write(dir.join("src/lib.rt"), "\npub fn broken(\n").unwrap();
+    let e = doc(&f.env(), &dir, &Pick::Here, false, false).unwrap_err();
+    assert_eq!(e.code, Code::BuildFailed);
+    let [Failure::Compiler { place: Some(place), .. }] = &e.failures[..] else { panic!("{:?}", e.failures) };
+    assert_eq!((place.file.as_str(), place.line), ("src/lib.rt", 2));
+    std::fs::write(dir.join("src/lib.rt"), [0xff, 0xfe]).unwrap();
+    want_code("no text", doc(&f.env(), &dir, &Pick::Here, false, false), Code::Io, "src/lib.rt is not UTF-8 text");
+    std::fs::remove_file(dir.join("src/lib.rt")).unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", dir.join("src/lib.rt")).unwrap();
+    want_code("a link", doc(&f.env(), &dir, &Pick::Here, false, false), Code::Io, "src/lib.rt is not a regular file");
+    assert_eq!(tree(&dir.join(".rack/doc")), before);
+}
+
+/// A folder with each archive of the fixture's catalog under its digest.
+fn archives(f: &Fixture) -> PathBuf {
+    let dir = f.temp("archives");
+    std::fs::create_dir_all(&dir).unwrap();
+    for l in rack_registrytest::fixtures("0.1.0", "0.9.0") {
+        let data = l.archive().unwrap();
+        std::fs::write(dir.join(rack_project::sha256(&data)), data).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_registrys_pages_are_of_every_release_whatever_their_order() {
+    let f = Fixture::new();
+    let (mut payload, archives) = (f.manager.catalog(&f.cancel, false).unwrap().parsed, archives(&f));
+    let (a, b, scratch) = (f.temp("a"), f.temp("b"), f.temp("scratch"));
+    std::fs::create_dir_all(&scratch).unwrap();
+    assert_eq!(registry_reference(&payload, &archives, &a, &scratch).unwrap(), payload.cans.len());
+    payload.cans.reverse();
+    registry_reference(&payload, &archives, &b, &scratch).unwrap();
+    let pages = tree(&a);
+    assert_eq!(pages, tree(&b));
+    for r in &payload.cans {
+        let page = String::from_utf8(pages[&format!("{}/{}/docs.html", r.name, r.version)].clone()).unwrap();
+        assert!(!page.contains("<html") && page.contains(&format!("href=\"/cans/{}/{}/source/src/lib.rt#L", r.name, r.version)), "{page}");
+        assert!(pages.contains_key(&format!("{}/{}/source/rack.toml.html", r.name, r.version)));
+    }
+    assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+}
+
+#[test]
+fn a_release_whose_archive_cannot_be_read_ends_the_run_with_its_name() {
+    let f = Fixture::new();
+    let (payload, archives) = (f.manager.catalog(&f.cancel, false).unwrap().parsed, archives(&f));
+    let (out, scratch) = (f.temp("out"), f.temp("scratch"));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let last = payload.cans.last().unwrap();
+    let (key, at) = (format!("{}@{}", last.name, last.version), archives.join(&last.archive.sha256));
+    let good = std::fs::read(&at).unwrap();
+    std::fs::write(&at, [&good[..], b"x"].concat()).unwrap();
+    want_code("a changed archive", registry_reference(&payload, &archives, &out, &scratch), Code::Integrity, &key);
+    std::fs::remove_file(&at).unwrap();
+    want_code("a missing archive", registry_reference(&payload, &archives, &out, &scratch), Code::Io, &key);
+
+    // An archive that is what the catalog names, and no can.
+    let mut bad = payload.clone();
+    let junk = b"no archive".to_vec();
+    bad.cans.last_mut().unwrap().archive.sha256 = rack_project::sha256(&junk);
+    std::fs::write(archives.join(rack_project::sha256(&junk)), junk).unwrap();
+    let e = registry_reference(&bad, &archives, &out, &scratch).unwrap_err();
+    assert!(e.to_string().contains(&format!("can {key} cannot be read")), "{e}");
+    assert!(!out.exists() && std::fs::read_dir(&scratch).unwrap().count() == 0);
+
+    std::fs::write(&at, good).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("old"), "").unwrap();
+    want_code("a folder in use", registry_reference(&payload, &archives, &out, &scratch), Code::InvalidArgument, "is not empty");
+}

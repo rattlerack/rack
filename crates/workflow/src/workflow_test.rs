@@ -318,13 +318,22 @@ fn test_fetch_takes_a_can_from_the_registrys_own_host() {
     p.close().unwrap();
 }
 
-/// Writes, for a project with no dependency, the lock rack lock writes from the fixture's
-/// catalog, so that the frozen checks pass in a test with no sandbox: an empty graph needs no
-/// resolution to know.
+/// Writes the lock rack lock writes from the fixture's catalog, so that the frozen checks pass in a test with no sandbox: for a
+/// project with no dependency, or whose graph asks for one version of each can, which is then the one that Bazel would choose.
 pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
     let m = rack_project::read_manifest(dir).unwrap();
-    assert!(m.dependencies.is_empty(), "lock_by_hand locks a project with no dependency");
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
+    let mut cans: BTreeMap<String, LockedCan> = BTreeMap::new();
+    let mut asked: Vec<(String, String)> = m.dependencies.clone().into_iter().collect();
+    while let Some((name, version)) = asked.pop() {
+        if let Some(c) = cans.get(&name) {
+            assert_eq!(c.version, version, "lock_by_hand locks a graph that asks for one version of {name}");
+            continue;
+        }
+        let r = crate::consumer::record_of(&cat, &name, &version).unwrap();
+        asked.extend(r.dependencies.clone());
+        cans.insert(name.clone(), LockedCan { name, version, archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
+    }
     let inst = f.manager.use_toolchain(&m.toolchain).unwrap();
     let p = rack_project::Project::open(dir, Duration::from_secs(2)).unwrap();
     let w = rack_project::Workspace::alone(m.clone(), vec![]).unwrap();
@@ -343,7 +352,7 @@ pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
         toolchain_id: m.toolchain.clone(),
         toolchain_archive_sha256: crate::consumer::toolchain_record_of(&cat, &m.toolchain).unwrap().archive.sha256.clone(),
         bazel_version: inst.manifest.bazel_version.clone(),
-        cans: vec![],
+        cans: cans.into_values().collect(),
         upstream_inputs_sha256: rack_toolchain::upstream_inputs_sha256(&inst.dir, &inst.manifest).unwrap(),
     };
     p.commit(&[(rack_project::LOCK_FILE.to_string(), rack_project::encode_lock(&l).unwrap())].into()).unwrap();
