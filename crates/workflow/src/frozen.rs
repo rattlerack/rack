@@ -18,6 +18,7 @@ use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, froz
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::proofs::{Counts, Reusing};
+use crate::reach::Reach;
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, roots, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
@@ -200,6 +201,8 @@ pub struct Built {
     pub name: String,
     pub target: String,
     pub artifact_path: PathBuf,
+    /// How far a program's verdict reaches, where it says so: on macOS.
+    pub reach: Option<Reach>,
 }
 
 /// rack build's result.
@@ -474,12 +477,24 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
             let target = dest.join(&base);
             rack_project::write_file_atomic(&target, &data, mode)?;
             match built.last_mut().filter(|b| b.name == *name) {
-                None => built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target }),
+                None => {
+                    let reach = run.reach.get(name).cloned();
+                    if reach.is_some() {
+                        let file = Reach::file_name(name);
+                        let from = a.with_file_name(&file);
+                        let said = fs::read(&from).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {file}")))?;
+                        rack_project::write_file_atomic(&dest.join(&file), &said, 0o644)?;
+                    }
+                    built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, reach })
+                }
                 Some(b) if base.ends_with(".rti") => b.artifact_path = target,
                 Some(_) => {}
             }
         }
         step.done(rack_project::STATE_DIR.to_string() + "/out");
+        for (name, reach) in &run.reach {
+            reach.of_threads().iter().for_each(|note| e.progress.note(format!("{name}: {note}")));
+        }
         Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, results })
     })();
     let _ = rack_project::remove_tree(&parent);
@@ -656,7 +671,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         let step = e.progress.begin("proofs");
         e.progress.working_on(pr.picked.join(", "));
         let (run, err) = check_staged(e.cancel, &*s, &st, &out);
-        let untested = run.as_ref().map(|r| r.untested.clone()).unwrap_or_default();
+        let (untested, reach) = run.as_ref().map(|r| (r.untested.clone(), r.reach.clone())).unwrap_or_default();
         let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
@@ -665,7 +680,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         let report = pr.p.state("reports/trust-report.md");
         let reports = report.parent().expect("the reports folder");
         fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
-        rack_project::write_file_atomic(&report, trust_report(pr, &untested).as_bytes(), 0o644)?;
+        rack_project::write_file_atomic(&report, trust_report(pr, &untested, &reach).as_bytes(), 0o644)?;
         step.done(".rack/reports/trust-report.md");
         e.progress.note(format!(
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
@@ -676,8 +691,9 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
 }
 
 /// What was checked and what it trusts. It holds no time or path, so the same inputs give the
-/// same report. `untested` are the members picked that have no tests.
-fn trust_report(pr: &Prepared, untested: &[String]) -> String {
+/// same report. `untested` are the members picked that have no tests, and `reach` says how far the verdicts
+/// of its programs reach, where they do not cover the whole.
+fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Reach>) -> String {
     let (l, toolchain) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
     let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
@@ -727,8 +743,15 @@ fn trust_report(pr: &Prepared, untested: &[String]) -> String {
         let report = record_of(snapshot, &can.name, &can.version).and_then(|r| r.proof_report_sha256_by_toolchain.get(&l.toolchain_id).cloned()).unwrap_or_default();
         b.push_str(&format!("- {}@{}: archive `{}`; publication proof report for toolchain {}: `{report}`\n", can.name, can.version, can.archive_sha256, l.toolchain_id));
     }
+    if !reach.is_empty() {
+        b.push_str("\n## What is not proved on macOS\n\nIn the compiler's words, of each program:\n\n");
+        for (name, r) in reach {
+            r.notes.iter().for_each(|note| b.push_str(&format!("- `{name}`, for {}: {note}.\n", r.target)));
+        }
+    }
     b.push_str("\n## Assumptions\n\n");
-    b.push_str("A proof here holds under the trust assumptions the toolchain's proof report states: the compiler, AnTT and their logic, the x86-64 and Linux models, and the axioms the standard library declares. Rattle is experimental research software, from a research preview that its maintainers caution against using in production or with untrusted code. This report is not a production-safety guarantee, and rack has not audited Rattle.\n");
+    let models = if toolchain.target == rack_schema::MACOS_ARM64 { "the models of Apple's processors and of macOS" } else { "the x86-64 and Linux models" };
+    b.push_str(&format!("A proof here holds under the trust assumptions the toolchain's proof report states: the compiler, AnTT and their logic, {models}, and the axioms the standard library declares. Rattle is experimental research software, from a research preview that its maintainers caution against using in production or with untrusted code. This report is not a production-safety guarantee, and rack has not audited Rattle.\n"));
     b
 }
 

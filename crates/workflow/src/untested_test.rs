@@ -16,12 +16,14 @@ const PLAIN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n 
 const TESTED: &str = "\n#[test]\nfn is_seven() {\n    assert!(seven() == 7);\n}\n";
 
 /// Bazel as it answers for a project with no dependency: every target builds and every test passes.
-#[derive(Clone)]
-struct Played {
+#[derive(Clone, Default)]
+pub(crate) struct Played {
     /// What the compiler writes as the theorem of the crate with its tests: nothing, when it has none.
-    theorem: &'static str,
+    pub theorem: &'static str,
+    /// What it writes of how far a program's verdict reaches, when it writes that file.
+    pub reach: Option<&'static str>,
     /// The command and targets of each run.
-    ran: Arc<Mutex<Vec<String>>>,
+    pub ran: Arc<Mutex<Vec<String>>>,
 }
 
 impl Confine for Played {
@@ -52,7 +54,11 @@ impl Confine for Played {
             write(format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { &events } else { "ok      wire::is_seven\n1 passed, 0 failed\n" });
         }
         for r in &spec.results {
-            write(format!("results/{r}"), if r.ends_with(".tests.theorem") { self.theorem } else { "built" });
+            match (r.ends_with(".verdict.reach.json"), self.reach) {
+                (true, None) => {}
+                (true, Some(reach)) => write(format!("results/{r}"), reach),
+                _ => write(format!("results/{r}"), if r.ends_with(".tests.theorem") { self.theorem } else { "built" }),
+            }
         }
         Ok(RunResult::default())
     }
@@ -77,7 +83,7 @@ fn write_generated(dir: &Path) {
 }
 
 fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> T) -> (T, Vec<String>) {
-    let played = Played { theorem, ran: Default::default() };
+    let played = Played { theorem, ..Played::default() };
     let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
     let result = run(&Env { sandbox: &sandbox, ..f.env() });
     let ran = played.ran.lock().unwrap().clone();

@@ -1,0 +1,80 @@
+//! How far a program's verdict reaches on macOS: what a build and a verify make of the file in which the compiler says it.
+//! Bazel is played here; the files are of the form that the compiler writes.
+
+use rack_bazel::Confine;
+use rack_failure::Code;
+
+use crate::reach::Reach;
+use crate::untested_test::Played;
+use crate::workflow_test::{Fixture, lock_by_hand, want_code};
+use crate::*;
+
+const PLAIN: &str = r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["No theorem covers the whole executable"]}"#;
+const THREADS: &str = r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["No theorem covers the whole executable", "this program can start threads. What they share is not proved"]}"#;
+
+#[test]
+fn a_reach_that_does_not_say_what_it_has_to_is_refused() {
+    let home = rack_registrytest::Home::new("reach");
+    let file = home.path().join("app.verdict.reach.json");
+    let read = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        Reach::read("app", &file)
+    };
+    want_code("a missing file", Reach::read("app", &file), Code::BuildFailed, "app.verdict.reach.json cannot be read");
+    let (plain, threads) = (read(PLAIN).unwrap(), read(THREADS).unwrap());
+    assert!(!plain.starts_threads && plain.of_threads().is_empty() && plain.target == "aarch64-macos");
+    assert_eq!(threads.of_threads(), &threads.notes[1..]);
+    // What a later compiler adds is passed over, and another form is not.
+    assert_eq!(read(&PLAIN.replace("\"notes\"", "\"more\": {}, \"notes\"")).unwrap(), plain);
+    for (text, why) in [
+        ("{".to_string(), "does not parse"),
+        (PLAIN.replace("\"starts_threads\": false, ", ""), "does not parse: missing field `starts_threads`"),
+        (PLAIN.replace("\"format\": 1", "\"format\": 2"), "has the form 2, and this rack reads 1"),
+        (PLAIN.replace("\"No theorem covers the whole executable\"", ""), "has no note"),
+        (PLAIN.replace("No theorem", "No\\ntheorem"), "no sentence"),
+        (PLAIN.replace("false", "true"), "nothing of what holds for them"),
+    ] {
+        want_code(&text, read(&text), Code::BuildFailed, why);
+    }
+}
+
+// A Mac's build keeps the file beside the program and says what holds for its threads; verify writes every note into the
+// trust report. Without the file neither passes. On Linux there is none, and nothing is said.
+#[test]
+fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
+    let f = Fixture::new();
+    let dir = f.project("app", "bin");
+    lock_by_hand(&f, &dir);
+    let (mac, _) = f.mac();
+    let beside = dir.join(".rack/out/app.verdict.reach.json");
+    let notes = |reach: &Reach| reach.notes.clone();
+
+    let on = |manager: &rack_toolchain::Manager, reach: Option<&'static str>, run: &dyn Fn(&Env)| {
+        let played = Played { theorem: "a theorem", reach, ..Played::default() };
+        let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
+        run(&Env { manager, sandbox: &sandbox, ..f.env() });
+    };
+    on(&mac, Some(THREADS), &|e| {
+        let r = build(e, &dir, &Pick::Here, false).unwrap();
+        let reach = r.built[0].reach.as_ref().expect("a Mac's program says how far its verdict reaches");
+        assert!(reach.starts_threads && notes(reach).len() == 2, "{reach:?}");
+        assert_eq!(std::fs::read_to_string(&beside).unwrap(), THREADS);
+        let said = f.said();
+        assert!(said.contains("app: this program can start threads. What they share is not proved") && !said.contains("No theorem covers"), "{said}");
+        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
+        for text in ["## What is not proved on macOS", "- `app`, for aarch64-macos: No theorem covers the whole executable.\n", "- `app`, for aarch64-macos: this program can start threads. What they share is not proved.\n", "the models of Apple's processors and of macOS"] {
+            assert!(report.contains(text), "no {text:?} in\n{report}");
+        }
+    });
+    on(&mac, None, &|e| {
+        want_code("a build without the file", build(e, &dir, &Pick::Here, false), Code::BuildFailed, "rack cannot tell what its verdict does not cover on macOS");
+        want_code("a verify without the file", verify(e, &dir, &Pick::Here, false).map(|r| r.verified), Code::BuildFailed, "app.verdict.reach.json");
+    });
+    std::fs::remove_file(&beside).unwrap();
+    on(&f.manager, None, &|e| {
+        assert_eq!(build(e, &dir, &Pick::Here, false).unwrap().built[0].reach, None);
+        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
+        assert!(!report.contains("not proved on macOS") && report.contains("the x86-64 and Linux models"), "{report}");
+    });
+    assert!(!beside.exists(), "Linux has no such file");
+}

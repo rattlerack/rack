@@ -121,6 +121,41 @@ impl Fixture {
         (0..).map(|n| self.home.path().join(format!("{stem}-{n}"))).find(|p| !p.exists()).unwrap()
     }
 
+    /// A Mac with nothing installed, and the catalog that is served from now on, whose list has Linux's file of
+    /// toolchain 0.1.0 and then the Mac's.
+    pub fn mac(&self) -> (Manager, Catalog) {
+        use rack_schema::{LINUX_X86_64, MACOS_ARM64};
+        // The Mac's toolchain has another compiler and other bundled inputs than Linux's.
+        let (linux, mut own) = (SyntheticToolchain::new("0.1.0"), SyntheticToolchain::new("0.1.0"));
+        own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
+        own.entries.insert("distfiles/rules.tar.gz".into(), Entry::file("a Mac's"));
+        own.manifest.compiler_sha256 = rack_registrytest::digest(&own.entries["bin/rattle"].body);
+        own.manifest.target = MACOS_ARM64.into();
+        let file = |s: &SyntheticToolchain, platform| rack_registrytest::platform_record(&s.manifest, &s.archive(), platform, self.catalog.issued);
+        let (of_linux, of_mac) = (file(&linux, LINUX_X86_64), file(&own, MACOS_ARM64));
+        self.origin.put_file(&of_mac, own.archive());
+        let next = Catalog { files: vec![of_linux, of_mac], before: None, ..self.catalog.next() };
+        next.serve(&self.origin);
+
+        let (home, mut host) = (self.temp("mac"), fake_host(&self.temp("mac-host")));
+        (host.os, host.arch) = ("macos".into(), "arm64".into());
+        let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = self.origin.policies();
+        let manager = Manager {
+            dirs: Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&home))).unwrap(),
+            root: root(),
+            catalog_policy,
+            archive_policy,
+            toolchain_policy,
+            recorded_policy,
+            host,
+            now: None,
+            lock_wait: Duration::from_secs(2),
+            progress: Default::default(),
+            told_old: Default::default(),
+        };
+        (manager, next)
+    }
+
     /// A project of this kind made with the templates.
     pub fn project(&self, name: &str, kind: &str) -> PathBuf {
         let parent = self.temp("projects");
@@ -366,7 +401,6 @@ pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
 // made before the registry had such a list is served by the first one, since a published file never changes.
 #[test]
 fn test_a_lock_is_one_for_every_platform() {
-    use rack_schema::{LINUX_X86_64, MACOS_ARM64};
     let f = Fixture::new();
     let dir = f.project("app", "bin");
     lock_by_hand(&f, &dir);
@@ -376,35 +410,9 @@ fn test_a_lock_is_one_for_every_platform() {
     f.origin.remove(&format!("{}/catalog/platforms/1.json", rack_registrytest::ORIGIN));
     std::fs::remove_file(f.manager.dirs.cache.join("platforms/1.json")).unwrap();
 
-    // The Mac's toolchain has another compiler and other bundled inputs than Linux's.
-    let (linux, mut own) = (SyntheticToolchain::new("0.1.0"), SyntheticToolchain::new("0.1.0"));
-    own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
-    own.entries.insert("distfiles/rules.tar.gz".into(), Entry::file("a Mac's"));
-    own.manifest.compiler_sha256 = rack_registrytest::digest(&own.entries["bin/rattle"].body);
-    own.manifest.target = MACOS_ARM64.into();
-    let file = |s: &SyntheticToolchain, platform| rack_registrytest::platform_record(&s.manifest, &s.archive(), platform, f.catalog.issued);
-    let (of_linux, of_mac) = (file(&linux, LINUX_X86_64), file(&own, MACOS_ARM64));
-    f.origin.put_file(&of_mac, own.archive());
-    let next = Catalog { files: vec![of_linux.clone(), of_mac.clone()], before: None, ..f.catalog.next() };
-    next.serve(&f.origin);
-
     // Another person's computer, a Mac, with nothing installed.
-    let (home, mut host) = (f.temp("mac"), fake_host(&f.temp("mac-host")));
-    (host.os, host.arch) = ("macos".into(), "arm64".into());
-    let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = f.origin.policies();
-    let mac = Manager {
-        dirs: Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&home))).unwrap(),
-        root: root(),
-        catalog_policy,
-        archive_policy,
-        toolchain_policy,
-        recorded_policy,
-        host,
-        now: None,
-        lock_wait: Duration::from_secs(2),
-        progress: Default::default(),
-        told_old: Default::default(),
-    };
+    let (mac, next) = f.mac();
+    let of_mac = next.files[1].clone();
     let e = Env { manager: &mac, progress: Default::default(), ..f.env() };
     fetch(&e, &dir).expect("the lock on a Mac");
     let inst = mac.use_toolchain("0.1.0").unwrap();

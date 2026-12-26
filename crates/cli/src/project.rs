@@ -299,7 +299,12 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         }),
         "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| {
             let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
-            let of = |b: &rack_workflow::Built| vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
+            let of = |b: &rack_workflow::Built| {
+                let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
+                // Only a macOS program's verdict says how far it reaches.
+                members.extend(b.reach.as_ref().map(|r| ("reach", J::obj([("target", J::str(&r.target)), ("startsThreads", J::Bool(r.starts_threads)), ("notes", J::strs(&r.notes))]))));
+                members
+            };
             let count = |n: usize| J::Int(n as i64);
             let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
             let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts)]);

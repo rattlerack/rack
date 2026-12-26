@@ -15,6 +15,7 @@ use rack_schema::{LockedCan, ToolchainManifest};
 use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
+use crate::reach::Reach;
 
 /// A project, or members of a workspace, to resolve, build or test in the sandbox: the workspace
 /// with its folder, which of its members are asked for, the installed toolchain, the registry of can releases Bazel may read, and the folder that holds their
@@ -281,9 +282,9 @@ impl Staged {
                 Code::StaleLock,
                 format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&res.graph), graph_text(expect)),
             );
-            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new() }), Err(err));
+            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new() }), Err(err));
         }
-        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new() };
+        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new() };
         let w = self.bazel_workspace(input);
         let crates: Vec<String> = self.targets.iter().map(|n| self.label(n, n)).collect();
         // From the stage, which is what Bazel reads.
@@ -297,14 +298,17 @@ impl Staged {
         }
         let tests: Vec<String> = tested.iter().map(|n| self.label(n, &rack_project::test_target(n))).collect();
         let theorems: Vec<String> = r.untested.iter().map(|n| self.tests_theorem(n)).collect();
+        // What says how far a verdict reaches comes with every run that makes one for its own sake.
+        let reaches: Vec<String> = if matches!(kind, RunKind::Test) { vec![] } else { self.reaching().map(|n| self.reach_file(n)).collect() };
+        let beside = [theorems.as_slice(), &reaches].concat();
         let (outcome, err) = match kind {
             // Bazel's test command refuses to run no test.
             RunKind::Test if tests.is_empty() => rack_bazel::build(cancel, s, &w, &crates, &theorems, export_dir),
             RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, &theorems, export_dir),
-            RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &theorems, export_dir),
+            RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &beside, export_dir),
             RunKind::Build => {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
-                let paths: Vec<String> = results.iter().map(|(_, p)| p).chain(&theorems).cloned().collect();
+                let paths: Vec<String> = results.iter().map(|(_, p)| p).chain(&beside).cloned().collect();
                 let (outcome, err) = rack_bazel::build(cancel, s, &w, &crates, &paths, export_dir);
                 if err.is_ok() {
                     r.artifacts = results.into_iter().map(|(n, p)| (n, export_dir.join("results").join(p))).collect();
@@ -313,6 +317,12 @@ impl Staged {
             }
         };
         let err = err.and_then(|()| r.untested.iter().try_for_each(|n| self.confirm_untested(n, export_dir)));
+        let err = err.and_then(|()| {
+            if matches!(kind, RunKind::Test) {
+                return Ok(());
+            }
+            self.reaching().try_for_each(|n| Reach::read(n, &export_dir.join("results").join(self.reach_file(n))).map(|reach| { r.reach.insert(n.into(), reach); }))
+        });
         let err = match (&self.only, &outcome) {
             (Some(only), Some(o)) if matches!(kind, RunKind::Test) => crate::named::check(only, &self.targets, o, err).map(|left| {
                 r.left_out = self.targets.iter().filter_map(|n| Some((n.clone(), *left.get(&self.label(n, &rack_project::test_target(n)))?))).collect();
@@ -347,6 +357,17 @@ impl Staged {
             return Ok(());
         }
         Err(Error::new(Code::TestFailed, format!("{name} has code for its tests, and its sources show no #[test], so its tests would not run: a macro of another crate may write them. Write #[test] on a function in its src/, then run `rack lock`")))
+    }
+
+    /// The members whose verdict says how far it reaches: a macOS toolchain's programs.
+    fn reaching(&self) -> impl Iterator<Item = &str> {
+        let macos = self.toolchain.target == rack_schema::MACOS_ARM64;
+        self.targets.iter().map(String::as_str).filter(move |n| macos && self.member(n).manifest.kind == "bin")
+    }
+
+    /// The file, under /scratch, in which the compiler says how far the verdict of a program reaches.
+    fn reach_file(&self, name: &str) -> String {
+        format!("{}/{}", self.built(name), Reach::file_name(name))
     }
 
     /// The files, under /scratch, that a build of a member exports: the program, or the library's
@@ -462,6 +483,8 @@ pub struct StagedRun {
     pub untested: Vec<String>,
     /// Of a run of the tests that a name names, which passed: how many tests of each member it left out.
     pub left_out: BTreeMap<String, usize>,
+    /// How far the verdict of each program reaches, by its member's name, where the toolchain's verdicts say so.
+    pub reach: BTreeMap<String, Reach>,
 }
 
 /// The files of a compiled library crate that rack build exports: its interface, codegen
