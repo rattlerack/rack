@@ -235,3 +235,59 @@ fn a_question_ends_soon() {
         assert!(start.elapsed() < std::time::Duration::from_secs(10), "it took {:?}", start.elapsed());
     }
 }
+
+/// Asks for the name in each text, made by repeating a piece, and fails for those that take long. The time that a stranger's file of its size may need
+/// has room for a build without optimizations on a busy computer; where a piece makes every other be read again it is minutes.
+#[track_caller]
+fn all_end_soon(shapes: &[(&str, &str, &str)]) {
+    const SIZE: usize = 1 << 19;
+    let mut slow = Vec::new();
+    for (before, piece, after) in shapes {
+        // `N#` is another number in each.
+        let code = match piece.split_once("N#") {
+            None => format!("{before}{}{after}", piece.repeat(SIZE / piece.len())),
+            Some((one, two)) => format!("{before}{}{after}", (0..SIZE / piece.len()).map(|n| format!("{one}{n}{}", two.replace("N#", &n.to_string()))).collect::<String>()),
+        };
+        let (send, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            leads(&code);
+            let _ = send.send(());
+        });
+        if ended.recv_timeout(std::time::Duration::from_secs(8)).is_err() {
+            slow.push(format!("{before}{piece}…{after}"));
+        }
+    }
+    assert!(slow.is_empty(), "these take too long, or panic:\n{}", slow.join("\n"));
+}
+
+#[test]
+fn items_that_do_not_end_are_read_soon() {
+    let after = "fn t() { ^x() }";
+    let pieces = ["fn a(\n", "fn a<\n", "fn a() ->\n", "mod a {\n", "impl a {\n", "impl a\n", "const a: u8 =\n", "extern \"C\" {\n", "#[a\n", "#[a]\n", "struct a(\n", "use a::{\n", "enum a { b,\n"];
+    all_end_soon(&pieces.map(|p| ("", p, after)));
+    all_end_soon(&[("impl a {\n", "  fn a(\n", "  fn t() { ^x() }\n}")]);
+}
+
+#[test]
+fn code_that_repeats_is_read_soon() {
+    let pieces = ["(", "{", "use a::b; {", "vec!{", "assert!(", "a => ", "let x ", "(|x ", "for x ", "fn a< ", "fn a( ", "fn x ", "use a::b; ", "use a::*; ", "{} use a ", "{} use x ", "m!(x); ", "a::", "a::<"];
+    all_end_soon(&pieces.map(|p| ("fn t() { ", p, "^x() }")));
+    all_end_soon(&[("fn t() { match a { ", "a => ", "^x } }")]);
+}
+
+#[test]
+fn macros_that_repeat_are_read_soon() {
+    let after = " }; } m!(); use b::*; mod b { pub fn x() {} } fn t() { ^x() }";
+    all_end_soon(&["fn ", "impl ", "use ", "a!(", "m!(); ", "a::"].map(|p| ("macro_rules! m { () => { ", p, after)));
+    all_end_soon(&[("", "macro_rules! mN# { () => { macro_rules! n } } mN#!(wN#); ", " fn t() { ^y!() }"), ("struct T; ", "impl T { fn x() {} } ", " fn t() { T::^x() }"), ("", "use a::*; ", " mod a {} fn t() { ^x() }")]);
+}
+
+/// A block that does not read whole leaves nothing twice.
+#[test]
+fn a_block_of_foreign_functions_reads_what_it_can() {
+    all(&[
+        ("extern \"C\" {\n    fn f();\n    fn g(\n}\nfn t() { ^f() }\n", "own::f"),
+        ("extern \"C\" {\n    fn f();\n    fn drop(\n}\nfn t() { ^drop() }\n", "nothing"),
+        ("extern \"C\" {\nextern \"C\" {\nfn f();\n}\nfn t() { ^f() }\n", "own::f"),
+    ]);
+}

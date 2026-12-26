@@ -15,10 +15,9 @@ use rack_schema::{Lock, LockedCan};
 use rack_source::{Known, Led, Library, World};
 use rack_transport::Cas;
 
+use crate::folders::{self, CANS, Found, is_folder};
 use crate::goals::{Member, Texts};
 
-/// Where a project keeps its cans' files for the editor.
-const CANS: &str = ".rack/editor/cans";
 /// What the folder starts with in which a can is laid out before it gets its name.
 const NEW: &str = ".new-";
 /// How many cans this process has begun to lay out.
@@ -42,7 +41,7 @@ pub fn is_laid_out(file: &Path, stores: &Stores) -> bool {
 
 /// The project that a can's file was laid out in, by its top.
 pub fn laid_out_in(file: &Path) -> Option<&Path> {
-    file.ancestors().find(|d| d.ends_with(CANS)).and_then(|d| d.ancestors().nth(Path::new(CANS).components().count()))
+    file.ancestors().find(|d| d.ends_with(CANS.iter().collect::<PathBuf>())).and_then(|d| d.ancestors().nth(CANS.len()))
 }
 
 /// The toolchain that a file is of, by its name.
@@ -117,19 +116,17 @@ fn folder(can: &LockedCan) -> String {
 
 /// Lays a can's files out from its archive, which is checked against its digest, and reads them. Another server may do the same at the same time, so
 /// they get their place at once and whole.
-fn lay_out(top: &Path, can: &LockedCan, cache: &Cas) -> Result<BTreeMap<String, String>, String> {
+fn lay_out(all: &Path, can: &LockedCan, cache: &Cas) -> Result<BTreeMap<String, String>, String> {
     let key = format!("{}@{}", can.name, can.version);
     let size = fs::metadata(cache.path(&can.archive_sha256)).map_err(|_| format!("{key} is not in the cache: run `rack fetch`"))?.len();
     let archive = cache.open(&can.archive_sha256, size).map_err(|e| format!("{key}: {e}"))?;
-    let all = top.join(CANS);
     let (place, new) = (all.join(folder(can)), all.join(format!("{NEW}{}-{}", std::process::id(), LAID_OUT.fetch_add(1, Ordering::Relaxed))));
     let cannot = |e: &dyn std::fmt::Display| format!("cannot lay out {key} in {}: {e}", all.display());
-    fs::create_dir_all(&all).map_err(|e| cannot(&e))?;
     let read = (|| {
         rack_project::remove_tree(&new).map_err(|e| cannot(&e))?;
         rack_transport::extract_unsynced(archive, &new, rack_transport::CAN_LIMITS, &format!("{}-{}", can.name, can.version)).map_err(|e| cannot(&e))?;
         let read = texts(&new);
-        if place.exists() && texts(&place) == read {
+        if is_folder(&place) && texts(&place) == read {
             return Ok(read);
         }
         rack_toolchain::make_read_only(&new).map_err(|e| cannot(&e))?;
@@ -145,8 +142,8 @@ fn lay_out(top: &Path, can: &LockedCan, cache: &Cas) -> Result<BTreeMap<String, 
 }
 
 /// Removes the files of cans that the lock does not name, and what a server that was killed left half laid out.
-fn clear(top: &Path, cans: &[LockedCan]) {
-    for e in fs::read_dir(top.join(CANS)).into_iter().flatten().flatten() {
+fn clear(all: &Path, cans: &[LockedCan]) {
+    for e in fs::read_dir(all).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let kept = match name.strip_prefix(NEW) {
             // SAFETY: signal 0 is sent to no process; it only asks whether one is there.
@@ -181,6 +178,8 @@ pub struct Names {
     cans: HashMap<String, Rc<Known>>,
     /// The files that decide what is read, as they were then.
     looked: Vec<(PathBuf, Stamp)>,
+    /// What is in the place of the folder for the cans, or of one around it, and is none.
+    refused: Option<PathBuf>,
     /// What could not be read, and why.
     pub missing: Vec<String>,
 }
@@ -201,7 +200,7 @@ fn sources(m: &Member, texts: &Texts) -> Texts {
 impl Names {
     /// Whether the lock, its cans and the toolchain are as they were read.
     pub fn are_current(&self) -> bool {
-        self.looked.iter().all(|(p, was)| stamp(p) == *was)
+        self.looked.iter().all(|(p, was)| stamp(p) == *was) && self.refused.as_ref().is_none_or(|at| fs::symlink_metadata(at).is_ok_and(|m| !m.is_dir()))
     }
 
     /// Whether these are still what the project at hand has.
@@ -222,28 +221,46 @@ impl Names {
         let cans = lock.map(|l| l.cans).unwrap_or_default();
         let (kept_own, kept_cans) = before.map_or_else(Default::default, |b| (b.own, b.cans));
         let mut known_cans = HashMap::new();
+        let mut refused = None;
+        // Nothing is made for a project that has no cans, but what it had is cleared.
+        let all = match folders::find(top, &CANS) {
+            Found::None if !cans.is_empty() => folders::make(top, &CANS).map_err(|at| refused = Some(at)).ok(),
+            Found::None => None,
+            Found::Folder(all) => Some(all),
+            Found::Refused(at) => {
+                refused = Some(at);
+                None
+            }
+        };
+        missing.extend(refused.as_ref().map(|at| folders::refused(at)));
         for can in &cans {
             let archive = stores.cache.path(&can.archive_sha256);
             looked.push((archive.clone(), stamp(&archive)));
-            let kept = kept_cans.get(&can.archive_sha256).filter(|_| top.join(CANS).join(folder(can)).is_dir()).cloned();
-            let read = kept.map_or_else(|| lay_out(top, can, &stores.cache).and_then(|files| Known::read(&can.name, files, false).map(Rc::new).map_err(|e| format!("{}@{} does not read: {}:{}: {}", can.name, can.version, e.place.file, e.place.line, e.why))), Ok);
+            let Some(all) = &all else { continue };
+            let kept = kept_cans.get(&can.archive_sha256).filter(|_| is_folder(&all.join(folder(can)))).cloned();
+            let read = kept.map_or_else(|| lay_out(all, can, &stores.cache).and_then(|files| Known::read(&can.name, files, false).map(Rc::new).map_err(|e| format!("{}@{} does not read: {}:{}: {}", can.name, can.version, e.place.file, e.place.line, e.why))), Ok);
             match read {
                 Ok(known) => drop(known_cans.insert(can.archive_sha256.clone(), known)),
                 Err(why) => missing.push(why),
             }
         }
-        clear(top, &cans);
+        if let Some(all) = &all {
+            clear(all, &cans);
+        }
         let own = members.into_iter().map(|member| {
             let texts = sources(&member, texts);
             let known = kept_own.iter().find(|o| o.member == member && o.texts == texts).map(|o| o.known.clone());
             let known = known.unwrap_or_else(|| {
                 let files = texts.iter().filter_map(|(p, t)| Some((p.strip_prefix(&member.dir).ok()?.to_str()?.to_string(), t.to_string()))).collect();
-                Known::read(&member.name, files, member.program).ok().map(Rc::new)
+                let read = Known::read(&member.name, files, member.program);
+                read.map_err(|e| missing.push(format!("{} cannot be read: {}", member.name, e.why))).ok().map(Rc::new)
             });
             Own { member, texts, known }
         });
         let own = own.collect();
-        Names::joined(top, toolchain, stores, libraries, own, &cans, known_cans, looked, missing)
+        let mut names = Names::joined(top, toolchain, stores, libraries, own, &cans, known_cans, looked, missing);
+        names.refused = refused;
+        names
     }
 
     /// Those of a toolchain's library alone.
@@ -278,7 +295,7 @@ impl Names {
         for can in cans {
             if let Some(known) = known_cans.get(&can.archive_sha256) {
                 others.push((can.name.clone(), known.clone(), can.dependencies.keys().cloned().collect()));
-                places.push((top.join(CANS).join(folder(can)), format!("{} {}", can.name, can.version), Whose::Can));
+                places.push((top.join(CANS.iter().collect::<PathBuf>()).join(folder(can)), format!("{} {}", can.name, can.version), Whose::Can));
             }
         }
         for o in &own {
@@ -295,7 +312,7 @@ impl Names {
             let uses = library.chain(dependencies.iter().map(|d| (d.clone(), by_name.get(d.as_str()).copied()))).collect();
             all.push((known.clone(), uses, as_seen(of("std"))));
         }
-        Names { world: World::new(all), places, own, cans: known_cans, looked, missing }
+        Names { world: World::new(all), places, own, cans: known_cans, looked, refused: None, missing }
     }
 
     /// What the name at a byte of a file leads to, when the source settles it. `text` is the file as the editor has it: another than was read has no answer.

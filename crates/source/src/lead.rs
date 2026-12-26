@@ -9,6 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::items::{Called, Crate, Item, Kind, Member, Part, Seen, Source, Span, Unread, read_leniently};
@@ -34,7 +35,8 @@ struct Rules {
     declares: HashSet<String>,
     /// It declares a name that it is given.
     declares_given: bool,
-    calls: Vec<Called>,
+    /// None when it is not known.
+    calls: Option<Vec<Called>>,
 }
 
 /// The words after which an item's name stands.
@@ -43,10 +45,13 @@ const DECLARES: [&str; 11] = ["const", "enum", "fn", "macro_rules", "mod", "stat
 impl Rules {
     /// Reads what follows `macro_rules! name`.
     fn read(text: &str) -> Rules {
-        let tokens: Vec<Lexed> = plain(text).into_iter().skip_while(|t| t.text != "!").skip(2).collect();
-        let words = tokens.iter().filter(|t| t.kind == Lexeme::Word).map(|t| t.text.to_string()).collect();
+        let code = Code::read(text);
+        let tokens = &code.tokens;
+        let start = tokens.iter().position(|t| t.text == "!").map_or(tokens.len(), |i| i + 2);
+        let words = tokens.iter().skip(start).filter(|t| t.kind == Lexeme::Word).map(|t| t.text.to_string()).collect();
         let (mut declares, mut declares_given) = (HashSet::new(), false);
-        let mut i = 0;
+        let ends = code.next_anywhere(|t| matches!(t.text, "{" | ";" | "=>"));
+        let mut i = start;
         while i < tokens.len() {
             let t = &tokens[i];
             i += 1;
@@ -55,19 +60,20 @@ impl Rules {
             }
             // What is in an impl is no item of the module.
             if t.text == "impl" {
-                let open = (i..tokens.len()).find(|n| matches!(tokens[*n].text, "{" | ";" | "=>")).filter(|n| tokens[*n].text == "{");
-                i = open.map_or(i, |open| closing(&tokens, open));
+                if code.text(ends[i]) == "{" {
+                    i = code.after[ends[i]];
+                }
             } else if DECLARES.contains(&t.text) {
-                // To the end of the name, or of all that a `use` brings.
+                // To the end of the name, or of all that a `use` brings; or to the next such word, which has its own.
                 let ends: &[&str] = if t.text == "use" { &[";"] } else { &[";", ":", "=", "(", "<", "{", ",", ")"] };
-                let name = tokens[i..].iter().take_while(|t| !ends.contains(&t.text));
-                for t in name {
-                    declares_given |= t.text == "$";
-                    declares.insert(t.text.to_string());
+                while i < tokens.len() && !ends.contains(&tokens[i].text) && !DECLARES.contains(&tokens[i].text) {
+                    declares_given |= tokens[i].text == "$";
+                    declares.insert(tokens[i].text.to_string());
+                    i += 1;
                 }
             }
         }
-        Rules { words, declares, declares_given, calls: calls(&tokens) }
+        Rules { words, declares, declares_given, calls: code.calls() }
     }
 
     /// Whether it may declare a name, given these words.
@@ -105,25 +111,96 @@ impl Known {
     }
 }
 
-/// The tokens of a text but its spaces and comments.
-fn plain(code: &str) -> Vec<Lexed<'_>> {
-    lex(code).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc)).collect()
+/// The tokens of a text but its spaces and comments, with what is asked of them again and again found once: a stranger's text may be made so that each
+/// of its tokens asks for the same far one.
+struct Code<'a> {
+    tokens: Vec<Lexed<'a>>,
+    /// By the token of a bracket the one after its end, whatever closes it: the last where nothing does.
+    after: Vec<usize>,
+    /// By the token of a bracket that closes one, that one.
+    opened: Vec<Option<usize>>,
+    /// Where each word is.
+    words: HashMap<&'a str, Vec<usize>>,
 }
 
-/// The macros that a text calls.
-fn calls(tokens: &[Lexed]) -> Vec<Called> {
-    let mut out = Vec::new();
-    for (i, t) in tokens.iter().enumerate() {
-        if t.text != "!" || i == 0 || !is_word(&tokens[i - 1]) || !tokens.get(i + 1).is_some_and(|n| matches!(n.text, "(" | "[" | "{")) {
-            continue;
+/// How many brackets may be open around a name, and how many calls of macros in each other: people write a dozen.
+const NESTED: usize = 128;
+
+impl<'a> Code<'a> {
+    fn read(text: &'a str) -> Code<'a> {
+        let tokens: Vec<Lexed> = lex(text).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc)).collect();
+        let (mut after, mut opened, mut words) = (vec![tokens.len(); tokens.len()], vec![None; tokens.len()], HashMap::<&str, Vec<usize>>::new());
+        let mut open = Vec::new();
+        for (i, t) in tokens.iter().enumerate() {
+            if opens(t) {
+                open.push(i);
+            } else if closes(t) && let Some(o) = open.pop() {
+                (after[o], opened[i]) = (i + 1, Some(o));
+            } else if t.kind == Lexeme::Word {
+                words.entry(t.text).or_default().push(i);
+            }
         }
-        let mut from = i - 1;
-        while from >= 2 && tokens[from - 1].text == "::" && is_word(&tokens[from - 2]) {
-            from -= 2;
-        }
-        out.push(called(&tokens[from..closing(tokens, i + 1).min(tokens.len())]));
+        Code { tokens, after, opened, words }
     }
-    out
+
+    /// The text of the token so many places after another.
+    fn text(&self, i: usize) -> &'a str {
+        self.tokens.get(i).map_or("", |t| t.text)
+    }
+
+    /// Whether a word is among some tokens.
+    fn has(&self, word: &str, within: &Range<usize>) -> bool {
+        self.words.get(word).is_some_and(|at| at.get(at.partition_point(|i| *i < within.start)).is_some_and(|i| *i < within.end))
+    }
+
+    /// By each token the first from it on that `is`, or that closes the bracket around it, not looking into other brackets.
+    fn next(&self, is: impl Fn(&Lexed) -> bool) -> Vec<usize> {
+        let mut out = vec![self.tokens.len(); self.tokens.len() + 1];
+        for (i, t) in self.tokens.iter().enumerate().rev() {
+            out[i] = if is(t) || closes(t) { i } else if opens(t) { out[self.after[i]] } else { out[i + 1] };
+        }
+        out
+    }
+
+    /// The same, wherever it is.
+    fn next_anywhere(&self, is: impl Fn(&Lexed) -> bool) -> Vec<usize> {
+        let mut out = vec![self.tokens.len(); self.tokens.len() + 1];
+        for (i, t) in self.tokens.iter().enumerate().rev() {
+            out[i] = if is(t) { i } else { out[i + 1] };
+        }
+        out
+    }
+
+    /// By each token the first of its statement, or itself.
+    fn statements(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::with_capacity(self.tokens.len());
+        for i in 0..self.tokens.len() {
+            out.push(if i == 0 || matches!(self.tokens[i - 1].text, ";" | "{" | "}") { i } else { out[i - 1] });
+        }
+        out
+    }
+
+    /// The macros that it calls; none when their calls nest too deep to be told.
+    fn calls(&self) -> Option<Vec<Called>> {
+        let (tokens, mut around) = (&self.tokens, Vec::new());
+        let mut out = Vec::new();
+        for (i, t) in tokens.iter().enumerate() {
+            if t.text != "!" || i == 0 || !is_word(&tokens[i - 1]) || !tokens.get(i + 1).is_some_and(opens) {
+                continue;
+            }
+            let mut from = i - 1;
+            while from >= 2 && tokens[from - 1].text == "::" && is_word(&tokens[from - 2]) {
+                from -= 2;
+            }
+            around.retain(|end| *end > i);
+            around.push(self.after[i + 1]);
+            if around.len() > NESTED {
+                return None;
+            }
+            out.push(called(&tokens[from..self.after[i + 1]]));
+        }
+        Some(out)
+    }
 }
 
 fn is_word(t: &Lexed) -> bool {
@@ -136,22 +213,6 @@ fn opens(t: &Lexed) -> bool {
 
 fn closes(t: &Lexed) -> bool {
     !t.antt && matches!(t.kind, Lexeme::Mark | Lexeme::CloseAntt) && matches!(t.text, ")" | "]" | "}")
-}
-
-/// The token after the bracket that closes the one at `open`, or after the last.
-fn closing(tokens: &[Lexed], open: usize) -> usize {
-    let mut depth = 0usize;
-    for (i, t) in tokens.iter().enumerate().skip(open) {
-        if opens(t) {
-            depth += 1;
-        } else if closes(t) {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                return i + 1;
-            }
-        }
-    }
-    tokens.len()
 }
 
 /// Something that a name leads to: by indices into its crate's modules, and into what the module has.
@@ -204,7 +265,7 @@ pub struct World {
 }
 
 /// How much work one question may take: Rattle's own library takes a few thousand.
-const WORK: usize = 2_000_000;
+const WORK: usize = 300_000;
 /// How many names may each lead to the next.
 const DEPTH: usize = 48;
 
@@ -247,7 +308,7 @@ const PRIMITIVES: [&str; 17] = ["bool", "char", "f32", "f64", "i8", "i16", "i32"
 struct Here<'a> {
     known: usize,
     span: &'a Span,
-    tokens: Vec<Lexed<'a>>,
+    code: Code<'a>,
     /// The blocks that are open, from the outermost.
     blocks: Vec<Block>,
 }
@@ -256,8 +317,11 @@ struct Here<'a> {
 #[derive(Default)]
 struct Block {
     uses: Vec<Use>,
+    /// How many of those give each name.
+    used: HashMap<String, usize>,
     items: HashSet<String>,
-    calls: Vec<Called>,
+    /// The macros that it calls, each with the tokens of what it is given.
+    calls: Vec<(Vec<String>, Range<usize>)>,
 }
 
 impl World {
@@ -320,8 +384,8 @@ impl World {
         q.open.insert(asked.clone(), depth);
         let (found, waits) = q.waits(depth, |q| self.look_in(k, m, space, name, by, q));
         q.open.remove(&asked);
-        // Within a cycle an answer is not whole yet.
-        if !waits {
+        // Within a cycle an answer is not whole yet, nor is it once the work is over.
+        if !waits && q.work.get() <= WORK {
             self.found.borrow_mut().insert(asked, found.clone());
         }
         found
@@ -409,7 +473,8 @@ impl World {
     fn any_writes(&self, k: usize, m: usize, calls: &[Called], space: Space, name: &str, q: &mut Question) -> bool {
         // Macros are looked up to answer this, so a macro that writes macros is not followed.
         if space == Space::Macro {
-            return self.crates[k].writes_macros && calls.iter().any(|c| c.words.contains(name) || self.crates[k].rules.values().any(|r| r.words.contains(name)));
+            let c = &self.crates[k];
+            return c.writes_macros && !calls.is_empty() && (c.rules.values().any(|r| r.words.contains(name)) || calls.iter().any(|c| c.words.contains(name)));
         }
         calls.iter().any(|c| self.writes(k, m, c, name, 0, q))
     }
@@ -430,11 +495,13 @@ impl World {
             return true;
         }
         // The library's declare nothing but what they are given.
-        !self.is_library(known)
-            && rules.calls.iter().any(|next| {
-                let words = next.words.iter().chain(&call.words).cloned().collect();
-                self.writes(known, of, &Called { path: next.path.clone(), words }, name, depth + 1, q)
-            })
+        let Some(calls) = rules.calls.as_ref().filter(|_| !self.is_library(known)) else { return !self.is_library(known) };
+        calls.iter().any(|next| {
+            // Of all that it is given, only these words matter.
+            let given = |w: &&str| next.words.contains(*w) || call.words.contains(*w);
+            let words = DECLARES.iter().copied().chain([name]).filter(|w| given(w)).map(str::to_string).collect();
+            self.writes(known, of, &Called { path: next.path.clone(), words }, name, depth + 1, q)
+        })
     }
 
     /// The macro that a path leads to in a module: one is seen in the modules inside its own too.
@@ -619,7 +686,8 @@ fn before<'a>(tokens: &[Lexed<'a>], i: usize, n: usize) -> &'a str {
 }
 
 /// The words of a path to the one at `i`, and whether it starts with `::`. `None` for one that starts with a type in `<…>`.
-fn path_to(tokens: &[Lexed], i: usize) -> Option<(Vec<String>, bool, usize)> {
+fn path_to(tokens: &[Lexed], i: usize) -> Option<(Vec<String>, bool)> {
+    // From its last word back.
     let (mut path, mut at) = (vec![tokens[i].text.to_string()], i);
     while before(tokens, at, 1) == "::" {
         let mut j = at - 1;
@@ -647,14 +715,19 @@ fn path_to(tokens: &[Lexed], i: usize) -> Option<(Vec<String>, bool, usize)> {
         }
         match j.checked_sub(1).map(|n| &tokens[n]) {
             Some(t) if is_word(t) => {
-                path.insert(0, t.text.to_string());
+                path.push(t.text.to_string());
                 at = j - 1;
             }
-            _ if j == at - 1 => return Some((path, true, at - 1)),
+            _ if j == at - 1 => return Some((reversed(path), true)),
             _ => return None,
         }
     }
-    Some((path, false, at))
+    Some((reversed(path), false))
+}
+
+fn reversed(mut path: Vec<String>) -> Vec<String> {
+    path.reverse();
+    path
 }
 
 /// The path that the word at `i` ends in the `use` it is in, whether that starts with `::`, and where the `use` is.
@@ -685,123 +758,128 @@ fn import_to(tokens: &[Lexed], i: usize) -> Option<(Vec<String>, bool, usize)> {
     (!path.is_empty()).then(|| (path, before(tokens, from + 2, 1) == "::", from))
 }
 
-/// The tokens that stand where a pattern may name a value, each `from..to`.
-fn patterns(tokens: &[Lexed]) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    // To the first of `ends` outside every bracket from `from` on.
-    let until = |from: usize, ends: &[&str]| {
-        let mut i = from;
-        while i < tokens.len() && !(ends.contains(&tokens[i].text) || closes(&tokens[i])) {
-            i = if opens(&tokens[i]) { closing(tokens, i) } else { i + 1 };
+/// By each token, whether it stands where a pattern may name a value.
+fn patterns(code: &Code) -> Vec<bool> {
+    let tokens = &code.tokens;
+    // How many such places start at each token, less those that end there.
+    let mut edges = vec![0i64; tokens.len() + 1];
+    let mut place = |from: usize, to: usize| {
+        if from < to {
+            edges[from] += 1;
+            edges[to] -= 1;
         }
-        i.min(tokens.len())
     };
+    let ends_let = code.next(|t| matches!(t.text, "=" | ";" | ":"));
+    let ends_for = code.next(|t| matches!(t.text, "in" | "{" | ";"));
+    let ends_closure = code.next(|t| matches!(t.text, "|" | ";"));
+    let ends_name = code.next_anywhere(|t| matches!(t.text, "(" | "{" | ";"));
+    // Where the pattern starts that would end before each token: after the arm before it.
+    let mut arms: Vec<usize> = Vec::with_capacity(tokens.len());
+    for i in 0..tokens.len() {
+        let from = match i.checked_sub(1).map(|n| &tokens[n]) {
+            None => i,
+            Some(b) if opens(b) || b.text == "," => i,
+            // A block that ends the arm before, and not a pattern's own braces.
+            Some(b) if b.text == "}" && !matches!(tokens[i].text, "=>" | "|" | "if" | "@" | "," | ")" | "]") => i,
+            Some(b) if closes(b) => code.opened[i - 1].map_or(0, |o| arms[o]),
+            Some(_) => arms[i - 1],
+        };
+        arms.push(from);
+    }
     for (i, t) in tokens.iter().enumerate().filter(|(_, t)| !t.antt) {
         match t.text {
-            "let" => out.push((i + 1, until(i + 1, &["=", ";", ":"]))),
-            "for" => out.push((i + 1, until(i + 1, &["in", "{", ";"]))),
-            "|" if i == 0 || matches!(tokens[i - 1].text, "(" | "," | "=" | "{" | ";" | "}" | "=>" | "move" | "return" | "&&" | "||" | "[" | ":" | "else" | "in") => out.push((i + 1, until(i + 1, &["|", ";"]))),
-            "fn" => {
-                let open = (i + 1..tokens.len()).find(|n| matches!(tokens[*n].text, "(" | "{" | ";"));
-                if let Some(open) = open.filter(|n| tokens[*n].text == "(") {
-                    out.push((open + 1, closing(tokens, open)));
-                }
-            }
-            "=>" => {
-                let (mut depth, mut from) = (0usize, i);
-                while from > 0 {
-                    let b = &tokens[from - 1];
-                    // A block that ends the arm before, and not a pattern's own braces.
-                    let ends = b.text == "}" && !matches!(tokens[from].text, "=>" | "|" | "if" | "@" | "," | ")" | "]");
-                    if depth == 0 && (opens(b) || b.text == "," || ends) {
-                        break;
-                    }
-                    if closes(b) {
-                        depth += 1;
-                    } else if opens(b) {
-                        depth -= 1;
-                    }
-                    from -= 1;
-                }
-                out.push((from, i));
-            }
+            "let" => place(i + 1, ends_let[i + 1]),
+            "for" => place(i + 1, ends_for[i + 1]),
+            "|" if i == 0 || matches!(tokens[i - 1].text, "(" | "," | "=" | "{" | ";" | "}" | "=>" | "move" | "return" | "&&" | "||" | "[" | ":" | "else" | "in") => place(i + 1, ends_closure[i + 1]),
+            "fn" if code.text(ends_name[i + 1]) == "(" => place(ends_name[i + 1] + 1, code.after[ends_name[i + 1]]),
+            "=>" => place(arms[i], i),
             _ => {}
         }
     }
-    out
+    let mut open = 0;
+    edges[..tokens.len()].iter().map(|e| { open += e; open > 0 }).collect()
 }
 
 /// Whether a piece of code may give a name to a value of its own: a parameter, or what a pattern takes apart.
-fn binds(tokens: &[Lexed], name: &str) -> bool {
-    let all: Vec<usize> = (0..tokens.len()).filter(|i| tokens[*i].text == name && !tokens[*i].antt).collect();
-    let next = |i: usize| tokens.get(i + 1).map_or("", |t| t.text);
-    if all.iter().any(|i| matches!(next(*i), ":" | "@") || matches!(before(tokens, *i, 1), "let" | "mut" | "ref")) {
-        return true;
+fn binds(code: &Code, name: &str) -> bool {
+    let tokens = &code.tokens;
+    let Some(all) = code.words.get(name) else { return false };
+    let mut all = all.iter().copied().filter(|i| !tokens[*i].antt).peekable();
+    if all.peek().is_none() {
+        return false;
     }
-    let places = patterns(tokens);
-    all.iter().any(|i| before(tokens, *i, 1) != "::" && !matches!(next(*i), "(" | "{" | "::" | "!") && places.iter().any(|(from, to)| (from..to).contains(&i)))
+    let places = patterns(code);
+    all.any(|i| {
+        let (next, last) = (code.text(i + 1), before(tokens, i, 1));
+        matches!(next, ":" | "@") || matches!(last, "let" | "mut" | "ref") || (places[i] && last != "::" && !matches!(next, "(" | "{" | "::" | "!"))
+    })
 }
 
 /// Whether a piece of code has a generic parameter of a name, beside those of its own item.
-fn has_generic(tokens: &[Lexed], name: &str) -> bool {
-    let starts = (0..tokens.len()).filter(|i| tokens[*i].text == "<" && (before(tokens, *i, 2) == "fn" || matches!(before(tokens, *i, 1), "impl" | "for") || matches!(before(tokens, *i, 2), "struct" | "enum" | "trait" | "type" | "union")));
-    starts.into_iter().any(|from| tokens[from..].iter().take_while(|t| !matches!(t.text, "{" | "(" | ";")).any(|t| t.text == name))
+fn has_generic(code: &Code, name: &str) -> bool {
+    let tokens = &code.tokens;
+    let starts = |i: usize| tokens[i].text == "<" && (matches!(before(tokens, i, 1), "impl" | "for") || matches!(before(tokens, i, 2), "fn" | "struct" | "enum" | "trait" | "type" | "union"));
+    if !code.words.contains_key(name) {
+        return false;
+    }
+    let ends = code.next_anywhere(|t| matches!(t.text, "{" | "(" | ";"));
+    (0..tokens.len()).any(|i| starts(i) && code.has(name, &(i..ends[i])))
 }
 
-/// What the block whose `{` is at `open` declares, as far as its statements say.
-fn block(code: &str, tokens: &[Lexed], open: usize) -> Block {
+/// What the block whose `{` is at `open` declares, as far as its statements say. `ends` has the `;` after each token.
+fn block(text: &str, code: &Code, open: usize, ends: &[usize]) -> Block {
+    let tokens = &code.tokens;
     let mut out = Block::default();
     let mut i = open + 1;
     let (mut starts, mut conditional) = (true, false);
     while i < tokens.len() && !closes(&tokens[i]) {
         let t = &tokens[i];
-        if starts && t.text == "#" && tokens.get(i + 1).is_some_and(|n| n.text == "[") {
-            conditional |= tokens.get(i + 2).is_some_and(|n| n.text == "cfg");
-            i = closing(tokens, i + 1);
+        if starts && t.text == "#" && code.text(i + 1) == "[" {
+            conditional |= code.text(i + 2) == "cfg";
+            i = code.after[i + 1];
             continue;
         }
         if starts && !t.antt && t.kind == Lexeme::Word {
             // The words before an item's own.
             let mut at = i;
-            while tokens.get(at).is_some_and(|t| matches!(t.text, "pub" | "unsafe" | "async" | "final" | "extern") || (t.text == "const" && tokens.get(at + 1).is_some_and(|n| matches!(n.text, "fn" | "unsafe" | "async")))) {
+            while matches!(code.text(at), "pub" | "unsafe" | "async" | "final" | "extern") || (code.text(at) == "const" && matches!(code.text(at + 1), "fn" | "unsafe" | "async")) {
                 at += 1;
-                if tokens.get(at).is_some_and(|t| t.text == "(") {
-                    at = closing(tokens, at);
+                if code.text(at) == "(" {
+                    at = code.after[at];
                 } else if tokens.get(at).is_some_and(|t| t.kind == Lexeme::Quoted) {
                     at += 1;
                 }
             }
-            let word = |n: usize| tokens.get(at + n).map_or("", |t| t.text);
-            match word(0) {
+            match code.text(at) {
                 "use" => {
-                    let end = (at..tokens.len()).find(|n| tokens[*n].text == ";").map_or(tokens.len(), |n| n + 1);
-                    match imports_of(code, &tokens[at..end], conditional) {
+                    let end = (ends[at] + 1).min(tokens.len());
+                    match imports_of(text, &tokens[at..end], conditional) {
                         Some(found) => out.uses.extend(found),
                         None => out.items.extend(tokens[at..end].iter().filter(|t| t.kind == Lexeme::Word).map(|t| t.text.to_string())),
                     }
+                    (i, starts, conditional) = (end, true, false);
+                    continue;
                 }
-                "fn" | "struct" | "enum" | "union" | "trait" | "type" | "mod" => drop(out.items.insert(word(1).to_string())),
-                "const" | "static" => drop(out.items.insert(word(if word(1) == "mut" { 2 } else { 1 }).to_string())),
-                "macro_rules" => drop(out.items.insert(word(2).to_string())),
+                "fn" | "struct" | "enum" | "union" | "trait" | "type" | "mod" => drop(out.items.insert(code.text(at + 1).to_string())),
+                "const" | "static" => drop(out.items.insert(code.text(if code.text(at + 1) == "mut" { at + 2 } else { at + 1 }).to_string())),
+                "macro_rules" => drop(out.items.insert(code.text(at + 2).to_string())),
                 _ => {
                     let mut end = i;
-                    while tokens.get(end + 1).is_some_and(|t| t.text == "::") && tokens.get(end + 2).is_some_and(is_word) {
+                    while code.text(end + 1) == "::" && tokens.get(end + 2).is_some_and(is_word) {
                         end += 2;
                     }
-                    if is_word(t) && tokens.get(end + 1).is_some_and(|t| t.text == "!") && tokens.get(end + 2).is_some_and(opens) {
-                        out.calls.push(called(&tokens[i..closing(tokens, end + 2)]));
+                    if is_word(t) && code.text(end + 1) == "!" && tokens.get(end + 2).is_some_and(opens) {
+                        out.calls.push((tokens[i..=end].iter().step_by(2).map(|t| t.text.to_string()).collect(), end + 2..code.after[end + 2]));
                     }
                 }
             }
         }
         starts = matches!(t.text, ";" | "{") && !t.antt;
         conditional = false;
-        i = if opens(t) {
-            starts = t.text == "{";
-            closing(tokens, i)
-        } else {
-            i + 1
-        };
+        i = if opens(t) { code.after[i] } else { i + 1 };
+    }
+    for u in &out.uses {
+        *out.used.entry(u.name.clone()).or_default() += 1;
     }
     out
 }
@@ -818,8 +896,13 @@ impl World {
                 named = beside(named, if u.conditional { to.if_there() } else { to });
             }
             let globs = b.uses.iter().filter(|u| u.name == "*");
-            let own_macro = b.calls.iter().any(|c| here.blocks.iter().any(|b| c.path.first().is_some_and(|p| b.items.contains(p))));
-            let far = if own_macro || self.any_writes(k, m, &b.calls, space, name, q) { Finds::Unclear } else { self.by_globs((k, m), globs, space, name, None, q) };
+            q.work.set(q.work.get() + b.calls.len() + b.uses.len());
+            let calls: Vec<Called> = b.calls.iter().map(|(path, given)| {
+                let words = DECLARES.iter().copied().chain([name]).filter(|w| here.code.has(w, given)).map(str::to_string).collect();
+                Called { path: path.clone(), words }
+            }).collect();
+            let own_macro = calls.iter().any(|c| here.blocks.iter().any(|b| c.path.first().is_some_and(|p| b.items.contains(p))));
+            let far = if own_macro || self.any_writes(k, m, &calls, space, name, q) { Finds::Unclear } else { self.by_globs((k, m), globs, space, name, None, q) };
             found = nearer(nearer(named, far), found);
         }
         found
@@ -828,7 +911,7 @@ impl World {
     /// What an import inside a function leads to. One whose first name the function declares itself is not followed.
     fn imported_in(&self, here: &Here, u: &Use, space: Space, q: &mut Question) -> Found {
         let first = u.path.first().map_or("", String::as_str);
-        let own = !u.global && here.blocks.iter().any(|b| b.items.contains(first) || b.uses.iter().any(|o| o.name == first && !std::ptr::eq(o, u)));
+        let own = !u.global && here.blocks.iter().any(|b| b.items.contains(first) || b.used.get(first).is_some_and(|n| *n > usize::from(u.name == first)));
         if own { Finds::Unclear } else { self.imported(here.known, here.span.module, u, space, q) }
     }
 
@@ -841,9 +924,10 @@ impl World {
         let spans = known.source.left.spans.iter().filter(|s| s.file == file && s.bytes.start <= byte && byte <= s.bytes.end);
         let span = spans.min_by_key(|s| s.bytes.len()).filter(|s| s.part != Part::Rules)?;
         let whole = known.files.get(file)?;
-        let code = whole.get(span.bytes.clone())?;
+        let text = whole.get(span.bytes.clone())?;
         // AnTT is told by what comes before it, which the span starts early enough for.
-        let tokens = plain(code);
+        let code = Code::read(text);
+        let tokens = &code.tokens;
         let byte = byte - span.bytes.start;
         let touches = |t: &&Lexed| !t.antt && is_word(t) && t.at <= byte && byte <= t.at + t.text.len();
         let i = tokens.iter().position(|t| touches(&t))?;
@@ -857,14 +941,18 @@ impl World {
                 open.pop();
             }
         }
+        if open.len() > NESTED {
+            return None;
+        }
         // The blocks and, in a part that does not read, what else starts with a `{`.
-        let blocks = open.iter().filter(|b| tokens[**b].text == "{").map(|b| block(code, &tokens, *b)).collect();
-        let here = Here { known: k, span, tokens, blocks };
+        let ends = code.next_anywhere(|t| t.text == ";");
+        let blocks = open.iter().filter(|b| tokens[**b].text == "{").map(|b| block(text, &code, *b, &ends)).collect();
+        let here = Here { known: k, span, code, blocks };
         self.told_at(&here, i, &open, &mut q).filter(|_| q.work.get() <= WORK)
     }
 
     fn told_at(&self, here: &Here, i: usize, open: &[usize], q: &mut Question) -> Option<Led> {
-        let (k, m, tokens) = (here.known, here.span.module, &here.tokens[..]);
+        let (k, m, tokens) = (here.known, here.span.module, &here.code.tokens[..]);
         let next = |n: usize| tokens.get(i + n).map_or("", |t| t.text);
         let one = |found: Vec<Found>| found.into_iter().fold(Finds::Nothing, beside).told();
         if let Some((path, global, from)) = import_to(tokens, i) {
@@ -882,13 +970,14 @@ impl World {
                 return None;
             }
         }
+        let statements = here.code.statements();
         for b in open {
             match before(tokens, *b, 1) {
                 // An attribute.
                 "#" => return None,
                 "!" if tokens[*b].text == "[" && before(tokens, *b, 2) == "#" => return None,
                 "!" => {
-                    let (path, ..) = path_to(tokens, b.checked_sub(2).filter(|n| is_word(&tokens[*n]))?)?;
+                    let (path, _) = path_to(tokens, b.checked_sub(2).filter(|n| is_word(&tokens[*n]))?)?;
                     if !self.takes_code(here, &path, q) {
                         return None;
                     }
@@ -897,7 +986,7 @@ impl World {
                 _ => {}
             }
             // An impl or a trait inside a function has a `Self` and generics of its own.
-            let statement = (0..*b).rev().take_while(|n| !matches!(tokens[*n].text, ";" | "{" | "}")).last().map_or("", |n| tokens[n].text);
+            let statement = tokens[statements[*b]].text;
             if matches!(statement, "impl" | "trait") {
                 return None;
             }
@@ -911,7 +1000,7 @@ impl World {
             "crate" if before(tokens, i, 2) == "extern" => return self.a_crate(k, name).told(),
             _ => {}
         }
-        let (path, global, _) = path_to(tokens, i)?;
+        let (path, global) = path_to(tokens, i)?;
         let single = path.len() == 1 && !global;
         // A field, a parameter or an associated type.
         if single && (next(1) == ":" || (next(1) == "=" && matches!(before(tokens, i, 1), "<" | ","))) {
@@ -924,7 +1013,7 @@ impl World {
             _ => &[Space::Type, Space::Value],
         };
         let first = path[0].as_str();
-        if !global && (here.span.generics.has(first) || has_generic(tokens, first)) {
+        if !global && (here.span.generics.has(first) || has_generic(&here.code, first)) {
             return None;
         }
         if single && last && PRIMITIVES.contains(&name) {
@@ -937,7 +1026,7 @@ impl World {
                 Finds::Sure(l) | Finds::Maybe(l) if last && matches!(l.def, Def::Module(_)) => Finds::Nothing,
                 // Only a function gives way to a local of its name.
                 Finds::Sure(l) if self.is_no_function(*l) => found,
-                _ if single && *space == Space::Value && binds(tokens, name) => Finds::Unclear,
+                _ if single && *space == Space::Value && binds(&here.code, name) => Finds::Unclear,
                 _ => found,
             }
         });
@@ -1006,7 +1095,7 @@ pub struct Named {
     /// The line that its declaration starts on, from 1.
     pub line: usize,
     /// Where its name is in the file, in bytes. A module's is the start of its file.
-    pub at: std::ops::Range<usize>,
+    pub at: Range<usize>,
 }
 
 /// A declaration's text.
