@@ -1,6 +1,8 @@
-//! An editor of a rack lsp that runs in this process. In place of rack's check the server runs a script that gives the answer it is told to.
+//! An editor of a rack lsp that runs in this process. In place of rack's check the server runs a script that gives the answer it is told to, and
+//! in place of a toolchain's rattle-names the script `types` of the editor's folder, where a test puts one.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, PipeWriter, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -8,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use rack_registrytest::{Entry, Library, digest, inventory};
+use rack_schema::{Lock, LockedCan, LockedMember};
 use serde_json::{Value, json};
 
 pub fn text(v: &Value) -> &str {
@@ -46,7 +50,7 @@ impl Editor {
         fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let program = dir.join("rack");
-        let script = format!("#!/bin/sh\ncase \"$*\" in *--antt*) exec cat > /dev/null;; esac\nwhile [ -e '{0}/hold' ]; do sleep 0.01; done\necho \"$PWD\" >> '{0}/runs'\ncat '{0}/answer'\n", dir.display());
+        let script = format!("#!/bin/sh\ncase \"$*\" in *--antt*) exec cat > /dev/null;; *--types*) [ -e '{0}/types' ] || {{ echo 'nothing is prepared' >&2; exit 75; }}; exec bash '{0}/types' '{0}';; esac\nwhile [ -e '{0}/hold' ]; do sleep 0.01; done\necho \"$PWD\" >> '{0}/runs'\ncat '{0}/answer'\n", dir.display());
         fs::write(&program, script).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let mut e = Editor::start(dir, can);
@@ -257,3 +261,44 @@ pub fn line(place: &Value) -> usize {
     place["range"]["start"]["line"].as_u64().unwrap() as usize + 1
 }
 
+/// The cans given, each with its archive in the cache, and a lock of them.
+pub fn lock(e: &Editor, toolchain: &str, cans: &[Library]) {
+    let locked = cans.iter().map(|c| {
+        let archive = c.archive().unwrap();
+        let sha = digest(&archive);
+        fs::create_dir_all(e.dir.join("cache/sha256")).unwrap();
+        fs::write(e.dir.join("cache/sha256").join(&sha), archive).unwrap();
+        LockedCan { name: c.name.clone(), version: c.version.clone(), archive_sha256: sha, dependencies: c.deps.clone() }
+    });
+    let some = "0".repeat(64);
+    let l = Lock {
+        members: vec![LockedMember { folder: ".".into(), name: "own".into(), manifest_sha256: some.clone(), generated_module_sha256: some.clone(), generated_build_sha256: some.clone() }],
+        registry_id: "11111111-1111-4111-8111-111111111111".into(),
+        catalog_sequence: 1,
+        catalog_payload_sha256: some.clone(),
+        toolchain_id: toolchain.into(),
+        toolchain_archive_sha256: some.clone(),
+        bazel_version: "8.1.0".into(),
+        cans: locked.collect(),
+        upstream_inputs_sha256: some,
+    };
+    fs::write(e.dir.join("p/rack.lock"), rack_project::encode_lock(&l).unwrap()).unwrap();
+}
+
+/// Installs a toolchain that has nothing but the library, whose `Option` has these words.
+pub fn install(e: &Editor, id: &str, about: &str) {
+    let files = [
+        ("core/src/lib.rt", "pub mod prelude; pub mod option;".to_string()),
+        ("core/src/prelude.rt", "pub use crate::option::Option::{self, None, Some};".into()),
+        ("core/src/option.rt", format!("/// {about}\npub enum Option<T> {{\n    /// Nothing.\n    None,\n    Some(T),\n}}\n")),
+        ("std/src/lib.rt", "pub mod prelude;".into()),
+        ("std/src/prelude.rt", "pub mod unconfined {}".into()),
+    ];
+    let entries: BTreeMap<String, Entry> = files.into_iter().map(|(f, t)| (format!("rattle/library/{f}"), Entry::file(t))).collect();
+    let dir = e.dir.join("toolchains").join(id);
+    for (f, entry) in &entries {
+        fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+        fs::write(dir.join(f), &entry.body).unwrap();
+    }
+    fs::write(dir.join("files.sha256"), inventory(&entries)).unwrap();
+}

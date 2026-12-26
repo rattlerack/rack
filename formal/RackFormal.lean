@@ -24,3 +24,5 @@ import RackFormal.Editor
 import RackFormal.EditorLaws
 import RackFormal.Names
 import RackFormal.NamesLaws
+import RackFormal.Types
+import RackFormal.TypesLaws

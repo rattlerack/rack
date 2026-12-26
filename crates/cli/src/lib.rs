@@ -207,6 +207,8 @@ fn read_input(from: &str) -> Result<Vec<u8>> {
 
 /// The flag with which rack lsp starts AnTT's server for a project.
 const ANTT: &str = "antt";
+/// The one with which it starts the toolchain's rattle-names for the crate of the current folder.
+const TYPES: &str = "types";
 
 /// Serves an editor on stdin and stdout, and returns the status to exit with, as the protocol has it.
 fn lsp(s: &Session) -> Result<i32> {
@@ -218,6 +220,9 @@ fn lsp(s: &Session) -> Result<i32> {
     let stdin = std::io::BufReader::new(std::io::stdin());
     if s.line.on(ANTT) {
         return rack_lsp::session::serve(&project::workflow_env(ctx, m), &ctx.cwd()?, stdin, std::io::stdout()).map(|()| 0);
+    }
+    if s.line.on(TYPES) {
+        return rack_lsp::typing::confined::serve(&project::workflow_env(ctx, m), &ctx.cwd()?, stdin, std::io::stdout());
     }
     let program = ctx.program.clone().map_err(|e| Error::new(Code::Io, format!("cannot find the rack that runs: {e}")))?;
     let cancel = ctx.cancel.clone();

@@ -577,6 +577,40 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
     Ok(CheckResult { workspace: pr.w.listed, checked, only: only.map(str::to_string), toolchain: pr.l.toolchain_id.clone() })
 }
 
+/// A crate as the compiler is given it, for a program of its toolchain that reads the crate's sources itself.
+pub struct Compiled {
+    pub name: String,
+    /// Its root's path, from its folder.
+    pub root: String,
+    /// The contents of the interfaces that it is compiled with, each by its crate's name, in the compiler's order.
+    pub interfaces: Vec<(String, Vec<u8>)>,
+}
+
+/// The crate of the folder `dir`, with the interfaces that the last `rack check` prepared for its lock; nothing if none has prepared them
+/// since the lock or the toolchain changed. It prepares nothing, and does not use the network.
+pub fn compiled(e: &Env, dir: &Path) -> Result<Option<Compiled>> {
+    let pr = prepare_with(e, dir, true, |o: &Open| o.picked_one(&Pick::Here, "what its names are").map(|n| vec![n]), Some(needed(e, true, Manager::hold_toolchain)))?;
+    let read = (|| {
+        let st = frozen_staged(e, &pr);
+        let st = Staged { targets: pr.picked.clone(), ..st };
+        let inventory = pr.inst().inventory()?;
+        let prepared = e.manager.dirs.prepared();
+        let q = Quick::new(&st, &inventory, &|| Ok(()), &prepared, &pr.inst().record.archive_sha256, &pr.lock_bytes, &|_| {})?;
+        let Some(_held) = q.hold(&prepared)? else { return Ok(None) };
+        let Some(paths) = q.interfaces()? else { return Ok(None) };
+        let interfaces = paths.into_iter().map(|(name, path)| {
+            fs::read(&path).map(|data| (name, data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", path.display())))
+        });
+        let m = st.member(&pr.picked[0]);
+        let base = if m.manifest.kind == "bin" { "src/main" } else { "src/lib" };
+        let is_rs = !dir.join(format!("{base}.rt")).exists() && dir.join(format!("{base}.rs")).exists();
+        let root = format!("{base}.{}", if is_rs { "rs" } else { "rt" });
+        Ok(Some(Compiled { name: pr.picked[0].clone(), root, interfaces: interfaces.collect::<Result<_>>()? }))
+    })();
+    pr.close()?;
+    read
+}
+
 /// Checks the one target of `st`.
 fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, inventory: &rack_toolchain::Inventory, check_toolchain: &dyn Fn() -> Result<()>, only: Option<&str>) -> Result<()> {
     let name = &st.targets[0];
