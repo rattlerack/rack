@@ -196,6 +196,8 @@ pub struct Crate {
     /// For an editor: what does not read is left out, and [`Crate::left`] says what that was.
     pub(crate) lenient: bool,
     pub(crate) left: Left,
+    /// Where each function with a body starts that says nothing of inlining, after its attributes: its file, and the byte there.
+    pub(crate) apart: Vec<(String, usize)>,
     /// The items that each import brings, by its module and its place there; none for one that only its module sees.
     brought: Vec<Vec<Vec<Brought>>>,
 }
@@ -282,7 +284,7 @@ pub(crate) fn declared(source: Source, lenient: bool) -> Result<Crate, Unread> {
         [] => return Err(Unread { place: Place { file: format!("{base}.rt"), line: 1 }, why: format!("the crate has neither {base}.rt nor {base}.rs") }),
         _ => return Err(Unread { place: Place { file: roots[0].clone(), line: 1 }, why: format!("the crate has both {base}.rt and {base}.rs") }),
     };
-    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), lenient, left: Left::default(), brought: vec![] };
+    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), lenient, left: Left::default(), apart: vec![], brought: vec![] };
     c.modules.push(Declared {
         module: Module {
             index: 0,

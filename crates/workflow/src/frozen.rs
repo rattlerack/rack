@@ -73,6 +73,18 @@ fn needed<'a>(e: &'a Env, offline: bool, take: fn(&Manager, &str) -> Result<Inst
     }
 }
 
+/// [`prepare`] for a command that runs one program: `what` names it, such as `a run`. A library has nothing to run.
+pub(crate) fn prepare_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, what: &str) -> Result<Prepared> {
+    let picked = |o: &Open| {
+        let name = o.picked_one(pick, what)?;
+        if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
+            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
+        }
+        Ok(vec![name])
+    };
+    prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))
+}
+
 /// [`prepare`] for what reads the sources alone: it needs no toolchain, so none is installed or checked.
 pub(crate) fn prepare_sources(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
     prepare_with(e, dir, offline, |o| o.picked(pick), None::<fn(&str) -> Result<Installed>>)
@@ -298,7 +310,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
 
 /// A fresh path under the project's state folder for a run's exports, and the folder that holds
 /// it, to remove afterwards.
-fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
+pub(crate) fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
     let parent = temp_dir(&p.state(""), "export-").map_err(|e| Error::wrap(Code::Io, e, "cannot make an export folder"))?;
     Ok((parent.join("out"), parent))
 }
@@ -443,7 +455,7 @@ pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildRes
     with_prepared(e, dir, pick, offline, |pr| build_prepared(e, pr))
 }
 
-fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
+pub(crate) fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let s = (e.sandbox)()?;
     let (out, parent) = export_dir(&pr.p)?;
     let mut st = frozen_staged(e, pr);
@@ -734,16 +746,9 @@ fn trust_report(pr: &Prepared, untested: &[String]) -> String {
 
 /// Builds the program frozen from its lock and runs it in the sandbox with `args`, its output on
 /// stdout and stderr (rack run). It returns the program's exit status: its own from 0, or 128
-/// plus the signal that ended it. A library has nothing to run.
+/// plus the signal that ended it.
 pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
-    let picked = |o: &Open| {
-        let name = o.picked_one(pick, "a run")?;
-        if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
-            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
-        }
-        Ok(vec![name])
-    };
-    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
+    let pr = prepare_program(e, dir, pick, offline, "a run")?;
     let ran = (|| {
         let (pr, name) = (&pr, &pr.picked[0]);
         let built = build_prepared(e, pr)?;

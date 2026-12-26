@@ -127,7 +127,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "skills", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "doc", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
+        "init", "skills", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "trace", "doc", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -510,6 +510,9 @@ fn test_project_commands_reject_invalid_invocations() {
         &["build", "--", "x"],
         &["test", "now", "then"],
         &["--json", "run"],
+        &["trace", "x"],
+        &["trace", "--rows", "0"],
+        &["trace", "--rows", "many"],
         &["--json", "lsp"],
         &["cache"],
         &["cache", "clean"],
@@ -1066,7 +1069,7 @@ fn test_an_old_catalog_warns_and_succeeds() {
 #[test]
 fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
     let asks = |line: &str| crate::confines(&line.split(' ').map(String::from).collect::<Vec<_>>());
-    for line in ["doctor", "lock", "update hexbite@1.0.0", "check", "--json build", "test --all", "verify", "run -- x", "can prepare --out d", "lsp --antt", "lsp --types"] {
+    for line in ["doctor", "lock", "update hexbite@1.0.0", "check", "--json build", "test --all", "verify", "run -- x", "trace --rows 5 -- x", "can prepare --out d", "lsp --antt", "lsp --types"] {
         assert!(asks(line), "{line}");
     }
     for line in ["lsp", "search", "info hexbite", "fetch", "deps", "can list", "self check", "--version", "build --help", "build --nonsense", "nonsense"] {

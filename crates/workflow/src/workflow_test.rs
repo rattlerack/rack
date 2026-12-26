@@ -69,7 +69,11 @@ impl Fixture {
         let progress = Arc::new(Mutex::new(Vec::new()));
         let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
         for id in ["0.1.0", "0.9.0"] {
-            let syn = SyntheticToolchain::new(id);
+            let mut syn = SyntheticToolchain::new(id);
+            // One toolchain has a tracer, and one, as before there was any, has none.
+            if id == "0.1.0" {
+                syn.entries.insert(crate::TRACER.into(), rack_registrytest::Entry::exe("#!/bin/sh\nexit 1\n"));
+            }
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
             origin.put_toolchain(&r, archive);

@@ -41,9 +41,8 @@ pub struct Staged {
     pub jobs: i32,
     pub memory_mb: i64,
     pub limits: Limits,
-    /// Replace managed files (rack.toml, rack.lock, MODULE.bazel, BUILD.bazel), by path from the
-    /// top, with
-    /// new bytes not yet committed, as rack lock stages the files it is about to write.
+    /// Replace managed files (rack.toml, rack.lock, MODULE.bazel, BUILD.bazel) and sources, by path from the
+    /// top, with other bytes, as rack lock stages the files it is about to write.
     pub overrides: BTreeMap<String, Vec<u8>>,
     /// The graph the lock pins: a build or test fails with STALE_LOCK before Bazel builds
     /// anything if the resolution differs (section 8.3).
@@ -205,6 +204,9 @@ impl Staged {
             return Ok(());
         }
         if meta.file_type().is_file() {
+            if let Some(data) = self.overrides.get(shown) {
+                return fs::write(to, data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {shown}")));
+            }
             return copy_regular(from, to, true);
         }
         Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown))
@@ -290,6 +292,7 @@ impl Staged {
         let mut tested = Vec::new();
         for n in &self.targets {
             match rack_project::project_shows_tests(&input.join(self.staged_folder(n))) {
+                _ if matches!(kind, RunKind::Unproved) => {}
                 Ok(true) => tested.push(n),
                 Ok(false) => r.untested.push(n.clone()),
                 Err(e) => return (None, Err(e)),
@@ -302,7 +305,7 @@ impl Staged {
             RunKind::Test if tests.is_empty() => rack_bazel::build(cancel, s, &w, &crates, &theorems, export_dir),
             RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, &theorems, export_dir),
             RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &theorems, export_dir),
-            RunKind::Build => {
+            RunKind::Build | RunKind::Unproved => {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
                 let paths: Vec<String> = results.iter().map(|(_, p)| p).chain(&theorems).cloned().collect();
                 let (outcome, err) = rack_bazel::build(cancel, s, &w, &crates, &paths, export_dir);
@@ -471,6 +474,8 @@ pub const LIBRARY_OUTPUTS: [&str; 6] = [".rti", ".rtg", ".rtb", ".rto", ".rtc", 
 #[derive(Debug, Clone, Copy)]
 enum RunKind {
     Build,
+    /// The crates alone, as their BUILD.bazel has them: nothing is said of their tests or proofs.
+    Unproved,
     Test,
     Check,
 }
@@ -480,6 +485,11 @@ enum RunKind {
 /// every pass (o3).
 pub fn build_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Build)
+}
+
+/// Builds the crate of a project whose BUILD.bazel has it unproved, as [`build_staged`] does, with no proof checked.
+pub(crate) fn build_unproved(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+    st.run(cancel, s, export_dir, RunKind::Unproved)
 }
 
 /// Resolves the project's graph and runs its tests, NAME_test, in the sandbox with every proof

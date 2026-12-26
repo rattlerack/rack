@@ -71,6 +71,8 @@ pub const TOOLCHAIN_PATH: &str = "/toolchain";
 pub const INPUT_PATH: &str = "/input";
 pub const CAS_PATH: &str = "/cas";
 pub const GIVEN_PATH: &str = "/given";
+/// The one file of the host's that a command may write, where it is given one ([`Spec::kept`]).
+pub const KEPT_PATH: &str = "/kept/trace";
 pub const SCRATCH_PATH: &str = "/scratch";
 pub const WORKSPACE_PATH: &str = "/scratch/workspace";
 pub const HOME_PATH: &str = "/scratch/home";
@@ -116,6 +118,9 @@ pub struct Spec {
     /// Folders of regular files the init copies into the scratch, where the command may write:
     /// by path under /scratch, the absolute path inside the sandbox that each is copied from.
     pub copies: BTreeMap<String, String>,
+    /// A regular file of the host's that the command may write at /kept/trace, so that what it wrote outlasts
+    /// it, however it ended. `limits.file_bytes` bounds it. Linux's sandbox alone gives one.
+    pub kept: Option<PathBuf>,
     /// The program and its arguments, run with no shell.
     pub command: Vec<String>,
     /// Adds variables to the sandbox's fixed environment.
@@ -148,6 +153,16 @@ pub struct Spec {
 }
 
 impl Spec {
+    /// The host file that the command may write, which must be an absolute path and a regular file, and no link to one.
+    pub fn kept_file(&self) -> Result<Option<&Path>> {
+        match self.kept.as_deref() {
+            Some(file) if !file.is_absolute() || !fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) => {
+                Err(Error::new(Code::Internal, format!("{} is not an absolute path to a regular file that a sandbox may write", file.display())))
+            }
+            file => Ok(file),
+        }
+    }
+
     /// The host folders it binds, each with the path it has inside. Each must be an absolute folder: whoever
     /// takes a path from a person reads it against the current folder first.
     pub fn folders(&self) -> Result<Vec<(&Path, String)>> {

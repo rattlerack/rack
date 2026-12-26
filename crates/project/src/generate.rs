@@ -180,6 +180,17 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// (o3); and, when the crate `has_tests`, its tests, NAME_test, run by upstream's harness, which
 /// refuses a crate without one. [`crate::project_shows_tests`] says whether a project has any.
 pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
+    build_file(m, has_tests, false)
+}
+
+/// The BUILD.bazel of a crate whose program is built for a trace: with every pass over the program as a whole, as a
+/// verdict's is, but with no proof checked, and without its tests. It is written where the build is staged, never
+/// among the project's files.
+pub fn generate_unproved_build(m: &Manifest) -> Result<Vec<u8>> {
+    build_file(m, false, true)
+}
+
+fn build_file(m: &Manifest, has_tests: bool, unproved: bool) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
@@ -196,6 +207,9 @@ pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
     }
     if m.kind == "bin" {
         b.push_str("    o3 = True,\n");
+        if unproved {
+            b.push_str("    proved = False,\n    whole_program = True,\n");
+        }
     }
     b.push_str(")\n");
     if has_tests {

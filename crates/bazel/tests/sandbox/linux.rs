@@ -19,7 +19,7 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 14] = [
+pub const TESTS: [Test; 15] = [
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("unsupported_host_fails_closed", unsupported_host_fails_closed),
     ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -28,6 +28,7 @@ pub const TESTS: [Test; 14] = [
     ("t08_malicious_command_is_contained", t08_malicious_command_is_contained),
     ("watchdog_leaves_no_child", watchdog_leaves_no_child),
     ("limits_hold", limits_hold),
+    ("one_file_outlasts_the_command_and_nothing_beside_it", one_file_outlasts_the_command_and_nothing_beside_it),
     ("operation_bounds_swap", operation_bounds_swap),
     ("build_checks_proofs_and_tests_run", build_checks_proofs_and_tests_run),
     ("false_proof_fails_as_proof_failure", false_proof_fails_as_proof_failure),
@@ -230,6 +231,31 @@ fn limits_hold() -> Outcome {
         }
         nothing_left(&s);
     }
+    Ok(())
+}
+
+// What a killed command wrote in the file it was given is there afterwards, up to the limit of a file; its folder is out
+// of reach, and a link in the file's place is refused.
+fn one_file_outlasts_the_command_and_nothing_beside_it() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("kept");
+    let (file, link) = (dir.path().join("given"), dir.path().join("link"));
+    fs::write(&file, "").unwrap();
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let spec = |script: &str, limits: Limits, file: &Path| Spec { command: cmd(script), kept: Some(file.to_path_buf()), limits, ..Spec::default() };
+    let short = Limits { timeout: Duration::from_secs(1), ..test_limits() };
+    let (res, _, _) = run(&s, spec("echo written > /kept/trace; sleep 30", short, &file));
+    assert!(res.timed_out, "{res:?}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "written\n");
+    let (_, out, errs) = run(&s, spec("echo x > /kept/other; rm /kept/trace; echo tried", test_limits(), &file));
+    assert!(out.contains("tried") && errs.contains("Read-only file system"), "{out}{errs}");
+    let small = Limits { file_bytes: 1 << 20, ..test_limits() };
+    run(&s, spec("head -c 4M /dev/zero > /kept/trace", small, &file));
+    assert_eq!(fs::metadata(&file).unwrap().len(), 1 << 20);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    let err = s.run(&Cancel::new(), &spec("true", test_limits(), &link)).expect_err("a link");
+    assert_eq!(err.code, Code::Internal, "{err}");
+    nothing_left(&s);
     Ok(())
 }
 

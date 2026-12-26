@@ -171,3 +171,6 @@ skills --help
 --json skills --help
 skills now
 --offline skills
+trace --help
+--json trace --help
+trace x

@@ -103,6 +103,13 @@ impl Preamble<'_> {
     }
 }
 
+impl Preamble<'_> {
+    /// Whether an attribute says how the function is inlined, under a condition or not.
+    fn says_inline(&self) -> bool {
+        self.attributes.iter().any(|a| a.name == "inline" || (a.name == "cfg_attr" && a.rest.iter().any(|w| w == "inline")))
+    }
+}
+
 fn only_tests(a: &Attribute) -> bool {
     a.name == "cfg" && a.rest == ["(", "test", ")"]
 }
@@ -154,6 +161,8 @@ struct Parser<'a> {
     spans: Vec<Span>,
     /// The words that do not read, each part's by its module.
     lost: Vec<(usize, HashSet<String>)>,
+    /// Where the functions start that may be marked: see [`Crate::apart`].
+    apart: Vec<usize>,
 }
 
 /// Reads a file, and the files of the modules that it declares, into the module that `around` names.
@@ -163,6 +172,7 @@ pub(crate) fn parse_file(c: &mut Crate, files: &BTreeMap<String, String>, file: 
     let mut p = Parser::new(code, file, tokens, c.tests, c.lenient);
     p.items(c, files, around, None)?;
     c.left.spans.append(&mut p.spans);
+    c.apart.extend(p.apart.iter().map(|at| (file.to_string(), *at)));
     for (module, words) in p.lost {
         c.left.lost.entry(module).or_default().extend(words);
     }
@@ -223,7 +233,7 @@ impl<'a> Parser<'a> {
         let lines = std::iter::once(0).chain(code.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1)).collect();
         let end = tokens.len();
         let closers = closers(&tokens);
-        Parser { code, file, tokens, closers, indent: 0, ends: None, i: 0, lines, foreign: 0, tests, end, named: 0, lenient, generics: Generics::default(), of: None, spans: vec![], lost: vec![] }
+        Parser { code, file, tokens, closers, indent: 0, ends: None, i: 0, lines, foreign: 0, tests, end, named: 0, lenient, generics: Generics::default(), of: None, spans: vec![], lost: vec![], apart: vec![] }
     }
 
     fn ahead(&self, n: usize) -> Option<&Lexed<'a>> {
@@ -519,12 +529,17 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads a function's header, from its `fn` on: its name, its generic parameters, and to its body or `;`, which it goes past.
-    fn function(&mut self, start: &Lexed) -> Result<(String, Vec<String>, String)> {
+    fn function(&mut self, p: &Preamble) -> Result<(String, Vec<String>, String)> {
+        // The compiler never inlines an `asm fn`.
+        let settled = p.says_inline() || (self.i > 0 && self.tokens[self.i - 1].text == "asm");
         self.expect("fn")?;
         let name = self.name()?;
         let generics = self.generics()?;
         self.header(&["{", ";"])?;
-        let text = self.since(start);
+        let text = self.since(&p.start);
+        if !settled && !self.is(";") {
+            self.apart.push(p.start.at);
+        }
         self.body()?;
         Ok((name, generics, text))
     }
@@ -771,7 +786,7 @@ impl<'a> Parser<'a> {
         let at;
         let (kind, name, generics, text, mut open_text, mut members) = match self.now() {
             _ if self.is("fn") => {
-                let (name, generics, text) = self.function(&p.start)?;
+                let (name, generics, text) = self.function(&p)?;
                 at = self.named;
                 (Kind::Function, name, generics, text, None, vec![])
             }
@@ -1159,7 +1174,7 @@ impl<'a> Parser<'a> {
         }
         self.modifiers();
         let (kind, name, at, own, text) = if self.is("fn") {
-            let (name, own, text) = self.function(&p.start)?;
+            let (name, own, text) = self.function(&p)?;
             (Kind::Function, name, self.named, own, text)
         } else {
             let kind = if self.eat("const") {

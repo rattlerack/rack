@@ -252,6 +252,51 @@ pub(crate) fn run(s: &Session) -> Result<i32> {
     Ok(status)
 }
 
+/// Runs a copy of the project's program with probes, and shows what the trace says.
+pub(crate) fn trace(s: &Session) -> Result<Answer> {
+    let (ctx, line) = (s.ctx, s.line);
+    let dir = ctx.cwd()?;
+    let rows = line.one("rows").map(|n| match n.parse::<u64>() {
+        Ok(rows) if rows > 0 => Ok(rows),
+        _ => Err(Error::new(Code::InvalidArgument, format!("--rows {} is not a number from 1", rack_publish::go_quote(n)))),
+    });
+    let file = |flag: &str| line.one(flag).map(|path| dir.join(path));
+    let asked = rack_workflow::Asked { args: line.rest.clone(), as_built: line.on("as-built"), probes: file("probes"), viewer: file("viewer"), rows: rows.transpose()? };
+    let m = s.manager()?;
+    let pick = program(s, &dir)?;
+    // Its report is the command's answer, so what the program writes is kept apart from it.
+    let t = rack_workflow::trace(&workflow_env(ctx, m), &dir, &pick, s.global.offline, &asked, ctx.stderr.clone(), ctx.stderr.clone())?;
+    let viewer = t.viewer.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let result = J::obj([
+        ("program", J::str(&t.program)),
+        ("status", J::Int(t.status.into())),
+        ("stopped", t.stopped.as_ref().map_or(J::Null, J::str)),
+        ("asBuilt", J::Bool(t.as_built)),
+        ("proved", J::Bool(false)),
+        ("notes", J::strs(&t.notes)),
+        ("report", J::str(&t.report)),
+        ("viewer", viewer.as_ref().map_or(J::Null, J::str)),
+    ]);
+    Ok(Answer::shows(result, traced(&t, viewer.as_deref())))
+}
+
+/// A trace for a person: what ran and what no proof says of it, how it ended, and the report.
+fn traced(t: &rack_workflow::Traced, viewer: Option<&str>) -> String {
+    let name = &t.program;
+    let mut text = match t.as_built {
+        true => format!("No proof covers what ran here: a copy of .rack/out/{name} with probes added. .rack/out/{name} itself has none.\n"),
+        false => format!("No proof covers what ran here: a build of {name} for the trace, with its functions kept apart. .rack/out is unchanged.\n"),
+    };
+    match &t.stopped {
+        Some(why) => text.push_str(&format!("{name} was ended: {why}. The report covers what ran until then.\n")),
+        None if t.status != 0 => text.push_str(&format!("{name} exited with status {}.\n", t.status)),
+        None => {}
+    }
+    text.extend(t.notes.iter().map(|n| format!("note: {n}\n")));
+    text.extend(viewer.map(|path| format!("The trace for a viewer is {path}.\n")));
+    text + "\n" + &t.report
+}
+
 pub(crate) fn project_command(s: &Session) -> Result<Answer> {
     let (ctx, line, offline) = (s.ctx, s.line, s.global.offline);
     let pick = match (line.one("member"), line.on("all")) {

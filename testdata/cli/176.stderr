@@ -1,0 +1,2 @@
+error: trace takes no argument, got 1
+hint: usage: rack trace [--member MEMBER] [--as-built] [--probes FILE] [--rows N] [--viewer FILE] [-- ARGUMENTS...]

@@ -30,7 +30,7 @@ fn io_err(what: impl Into<String>) -> impl FnOnce(std::io::Error) -> Error {
 }
 
 /// Reads a crate's files, each by its path from the crate's folder, whose own path `shown` leads to it in an error.
-fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
+pub(crate) fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
     fn walk(at: &Path, path: &str, shown: &str, out: &mut BTreeMap<String, String>) -> Result<()> {
         let named = member_path(shown, path);
         let meta = match fs::symlink_metadata(at) {
@@ -84,7 +84,7 @@ fn can_subject(r: &CanRecord, files: BTreeMap<String, String>, dependencies: BTr
 }
 
 /// A crate whose source rack cannot read: the project's own is the user's to mend.
-fn unread(u: &Unshown, own: Option<&str>) -> Error {
+pub(crate) fn unread(u: &Unshown, own: Option<&str>) -> Error {
     let at = &u.unread.place;
     match own {
         Some(folder) => {

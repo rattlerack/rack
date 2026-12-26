@@ -147,6 +147,9 @@ impl Sandbox {
     }
 
     fn run_as(&self, cancel: &Cancel, spec: &Spec, probe: bool) -> Result<RunResult> {
+        if spec.kept.is_some() {
+            return Err(Error::new(Code::Internal, "a Mac's sandbox gives a command no file of the host's to write"));
+        }
         let (cfg, env) = configure(self.root(), spec, probe)?;
         let folders = spec.folders()?;
         let args = self.args(&folders, &cfg)?;

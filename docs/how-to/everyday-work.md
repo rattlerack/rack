@@ -107,6 +107,28 @@ time .rack/out/NAME
 
 `rack run` builds before it runs, so its time is not the program's.
 
+## Find what makes a program slow
+
+```sh
+rack trace -- ARGUMENTS
+```
+
+rack runs the program with a probe on each of your functions and shows where the time went. No proof covers what runs here;
+`.rack/out/NAME` stays as it is. Read it from the top:
+
+1. **Phases** says how busy the threads were. Much time in `locks` means that they wait for each other.
+2. **The longest chain** names what the whole run waited for. Only work on it makes the program end sooner.
+3. **Zones** lists your functions, the one with the most time of its own first.
+
+To see each call on a time line, write the trace to a file and open that in `chrome://tracing` or a viewer like it:
+
+```sh
+rack trace --viewer trace.json -- ARGUMENTS
+```
+
+A program that runs long is ended after 60 seconds, or by you with Ctrl-C, and the report covers what ran until then. The
+[reference](../reference/cli.md#a-trace) says what each part of the report means and how to choose what is timed.
+
 ## Take proof results to another machine
 
 A build keeps what it proved, and your other projects on this machine take it by themselves. To take it to

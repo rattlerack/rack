@@ -98,7 +98,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "lsp", "skills"]),
+    ("Work on a project", &["check", "test", "build", "run", "trace", "verify", "doc", "lsp", "skills"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
@@ -207,6 +207,28 @@ never locks again on its own: a stale lock fails with status 5.",
         what: "build the program and run it confined",
         more: "Its output is the program's, and so are Ctrl-C and the exit status once it has started:
 rack exits with its status, or 128 plus the signal that ended it.",
+        ..PLAIN
+    },
+    Command {
+        name: "trace",
+        confines: true,
+        flags: &[
+            MEMBER,
+            switch("as-built", "trace a copy of the finished program, without the functions that were inlined"),
+            flag("probes", "FILE", false, "what to time and count, in the tracer's own lines; by default, each function of your crates"),
+            flag("rows", "N", false, "the most rows of each table; by default, 26"),
+            flag("viewer", "FILE", false, "write the trace to FILE too, for a viewer such as chrome://tracing"),
+        ],
+        offline: true,
+        rest: true,
+        steps: &["inputs", "proof results", "build", "result", "copy", "report"],
+        what: "run the program confined and show where its time goes",
+        more: "It builds the program with your functions kept apart, runs it with probes, and shows the time
+of each phase and function, what each thread waited for, and the longest chain of waits. No
+proof covers what runs, and .rack/out stays as it is. The program's own output goes to
+stderr. It has 60 seconds and 1 GiB of trace; when either ends, or you press Ctrl-C, the
+report covers what ran until then.",
+        result: "{program, status, stopped, asBuilt, proved, notes, report, viewer}",
         ..PLAIN
     },
     Command {

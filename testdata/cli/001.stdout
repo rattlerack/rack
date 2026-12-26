@@ -11,6 +11,7 @@ Work on a project:
   test    run the tests from the lock
   build   build from the lock
   run     build the program and run it confined
+  trace   run the program confined and show where its time goes
   verify  check every proof again from scratch
   doc     write the reference pages of the project and its cans
   lsp     serve an editor: errors and unproved goals on their lines

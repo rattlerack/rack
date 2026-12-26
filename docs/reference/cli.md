@@ -201,6 +201,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `test [NAME]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, tests, notRun, passed, only}`: `tests` names each that ran, `notRun` counts those that NAME left out, and `only` is NAME or null; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
+| `trace [--as-built] [--probes FILE] [--rows N] [--viewer FILE] [-- ARGS...]` | Runs the program in the sandbox with ARGS and probes added, and shows [where its time went](#a-trace). No proof covers what runs. What the program writes goes to stderr. | `{program, status, stopped, asBuilt, proved, notes, report, viewer}`: `stopped` is why the program was ended early, or null; `proved` is `false`; `report` is the text; `viewer` is FILE, or null |
 | `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to `.rack/doc/`, in place of those there. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `skills` | Writes [the skills of an AI agent](#an-agents-skills) into the project, or at the top of its workspace, for its toolchain. Uses no network. | `{toolchain, written, unchanged, removed}`: the paths of the files and links written, of those that were right already, and of those that an earlier rack wrote and this one does not have |
@@ -219,7 +220,7 @@ nothing re-locks on its own.
 
 ### A missing toolchain
 
-`init`, `lock`, `update`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `can prepare` and `toolchain use` install the toolchain
+`init`, `lock`, `update`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `trace`, `can prepare` and `toolchain use` install the toolchain
 they need when it is not installed, and then go on. rack says first which one it fetches, from where and how large the
 download is. It asks nothing, in scripts too. It takes exactly the toolchain that `rack.toml` and the lock name, never a newer one,
 and checks it as `toolchain install` does: one that the catalog revokes, yanks or does not list is refused before it is
@@ -238,6 +239,44 @@ contracts of the project's cans are taken as they are, no test runs, and nothing
 The first check with a toolchain has Bazel prepare what every project's check reads, and the first with a lock what
 your project's does. Of the toolchain, a check then verifies the files that it reads, not all of them as other commands do.
 What it keeps is made again when it no longer fits or is damaged, and rack says so.
+
+### A trace
+
+`rack trace` shows how long each phase and function took, what each thread did and waited for, and *the longest chain*: from
+the end of the run back, always along the thread that the others waited for. It needs a toolchain with the tracer,
+`bin/rattle-trace`, which is Linux's alone; with another it fails with `TOOLCHAIN_MISSING`.
+
+A finished program has few functions left, since most calls are inlined, and what was inlined cannot be timed. So rack
+builds the program once more for the trace: with every optimization, but with each function of your own crates kept apart, and
+with no proof checked. It is close to the finished program and not the same. A function with an `inline` attribute stays as
+you wrote it. Functions that a macro writes, or that stand inside another's body, are not kept apart, nor are those of cans.
+`--as-built` traces a copy of `.rack/out/NAME` instead, which has the finished program's own code.
+
+| Part of the report | What it has |
+|---|---|
+| Phases | Wall time, split among the busy threads, for `main` and for the threads that it starts; the time that Linux ran them (`cpu`); system calls (`kernel`); and waits for a `Mutex` (`locks`) |
+| Threads | A timeline for each: a letter for a phase, `#` for a lock and `.` for a wait |
+| The longest chain | What to make faster for the whole run to end sooner |
+| Zones | For each function and system call, its time with (`total`) and without (`own`) those that it calls, its longest call and the number of calls |
+
+A timed call costs some 40 nanoseconds, so small functions that are called often look slower than they are.
+
+`--probes FILE` names what to time and count instead of your functions, a line for each: `KIND PATTERN [WORD] [as NAME]`. The
+pattern is a function's name with its crate and modules, and `*` stands for any text. `WORD` is one of the six registers for
+arguments, from 0, or `result`. A wrong one gives nonsense, or crashes the traced program.
+
+| Kind | What each call does |
+|---|---|
+| `zone`, `phase` | It is timed; a phase is a row of the first table too |
+| `count`, `sum` | It adds 1, or `WORD`, to a counter |
+| `label` | The `&str` at `WORD` labels the function's zone |
+| `allocate`, `free` | It takes or frees `WORD` bytes |
+
+`--viewer FILE` also writes the trace as Trace Event Format JSON, without what took under 10 microseconds, and replaces FILE.
+
+The program has 60 seconds, as with `rack run`, and no file may pass 1 GiB, the trace among them, which is about 67 million
+timed calls. When it reaches either, or you press Ctrl-C, the report covers what ran until then and says why it ended. rack
+exits with 0 once there is a report, whatever the program's own status, which the report names.
 
 ### An agent's skills
 

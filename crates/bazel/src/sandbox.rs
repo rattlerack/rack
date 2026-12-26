@@ -18,7 +18,7 @@ use rack_transport::Cancel;
 
 use crate::cgroup::{Cgroups, Op, delegated};
 use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, stdin, take};
-use crate::spec::{Confine, HOME_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
+use crate::spec::{Confine, HOME_PATH, KEPT_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
 
 pub(crate) const INIT_PATH: &str = "/rack/init";
 
@@ -129,7 +129,10 @@ impl Sandbox {
         for (host, inside) in spec.folders()? {
             push(&["--ro-bind".as_ref(), host.as_os_str(), OsStr::new(&inside)]);
         }
-        // Only the scratch tmpfs is writable: bubblewrap's own root is made read-only.
+        if let Some(file) = spec.kept_file()? {
+            push(&["--bind".as_ref(), file.as_os_str(), KEPT_PATH.as_ref()]);
+        }
+        // Only the scratch tmpfs is writable, and the one file given: bubblewrap's own root is made read-only.
         push(&[
             "--ro-bind".as_ref(),
             self.self_exe.as_os_str(),
