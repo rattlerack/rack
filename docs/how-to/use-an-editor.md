@@ -184,7 +184,8 @@ In a `.rt` or `.rs` file the editor offers the names that fit where you are typi
 The best come first. VS Code shows the list as you type, and Ctrl+Space asks for it; in Neovim, Ctrl-X Ctrl-O does. Look at one entry to read its contract
 and its documentation. Choosing one writes the name and nothing else: a `use` line that it needs is yours to write.
 
-It works on the text as you type it, not saved and with errors elsewhere in the file too. In a crate of 750 lines, 95 of 100 lists are there within 100 ms.
+It works on the text as you type it, not saved and with errors elsewhere in the file too. In a crate of 750 lines, 95 of 100 lists are there within 100 ms;
+a crate of many thousand lines takes longer.
 At most 200 names are offered: type another letter for those that are not among them. The letters need not be next to each other: `gfm` finds
 `get_first_mut`.
 
