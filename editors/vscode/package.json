@@ -2,7 +2,7 @@
   "name": "rack",
   "displayName": "RattleRack",
   "description": "Errors and unproved goals of Rattle projects on their lines, and colors for Rattle, AnTT and rack.toml",
-  "publisher": "rattlerack",
+  "publisher": "BahramJoharshamshiri",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
