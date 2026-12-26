@@ -40,6 +40,7 @@ fn main() {
         toolchain: ShippedToolchain { id: "0.1.0", sha256: &registry.toolchain },
         attached: Attached::now(),
         background: &|_: &Path| Ok(()),
+        browse: &|_: &Path| Err(std::io::Error::other("a journey has no browser")),
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let status = rack_cli::run(&ctx, &args);
