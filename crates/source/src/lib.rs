@@ -11,7 +11,7 @@ mod lex;
 mod names;
 mod parse;
 
-pub use code::{Token, shows_tests, tokens};
+pub use code::shows_tests;
 pub use items::{Call, Crate, Declaration, Impl, Item, Kind, Member, Module, Place, Reexport, Seen, Source, Unread, read_crate};
 pub use lex::{Lexeme, Lexed, is_keyword, lex, lex_antt};
 pub use names::{Generics, Target, spec_names};

@@ -11,7 +11,7 @@ use crate::lex::{Lexeme, Unclosed, rattle_token};
 
 /// A piece of source outside comments and literals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Token<'a> {
+enum Token<'a> {
     /// A name or a keyword.
     Word(&'a [u8]),
     /// Punctuation, or bytes that have no place in the language.
@@ -19,7 +19,7 @@ pub enum Token<'a> {
 }
 
 /// The tokens of `source`, each with its line, from 1. A lifetime and a number are neither.
-pub fn tokens(source: &[u8]) -> impl Iterator<Item = (usize, Token<'_>)> {
+fn tokens(source: &[u8]) -> impl Iterator<Item = (usize, Token<'_>)> {
     let (mut i, mut line, mut unclosed) = (0, 1, Unclosed::default());
     std::iter::from_fn(move || {
         while i < source.len() {
