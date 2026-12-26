@@ -142,9 +142,9 @@ impl Context<'_> {
 }
 
 /// Whether `args` ask for a command that runs something in the sandbox, and not for its help. rack lsp itself runs nothing
-/// there, and has no scope: the rack that it starts for AnTT, with a flag of its own, does.
+/// there, and has no scope: those that it starts for AnTT and for types, each with a flag of its own, do.
 pub fn confines(args: &[String]) -> bool {
-    matches!(parse(args).asks, Ok(Asks::Run(line)) if line.command.confines || line.on(ANTT))
+    matches!(parse(args).asks, Ok(Asks::Run(line)) if line.command.confines || line.on(ANTT) || line.on(TYPES))
 }
 
 /// Executes one rack invocation and returns its exit status.
