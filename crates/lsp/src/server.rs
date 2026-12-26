@@ -188,7 +188,7 @@ impl<W: Write> Server<W> {
                 Ok(Event::Gone(end)) => return end.map(|()| self.shut),
                 Ok(Event::Record(top, record)) => self.record(&top, record)?,
                 Ok(Event::CheckEnded(top)) => self.check_ended(&top)?,
-                Ok(Event::Antt(top, number, m)) => self.from_antt(&top, number, m)?,
+                Ok(Event::Antt(top, number, m)) => self.antt_said(&top, number, m)?,
                 Ok(Event::AnttEnded(top, number, why)) => self.antt_ended(&top, number, &why)?,
                 Err(RecvTimeoutError::Timeout) => self.look()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(self.shut),
@@ -617,7 +617,7 @@ impl<W: Write> Server<W> {
         Ok(())
     }
 
-    fn from_antt(&mut self, top: &Path, number: u64, mut m: Value) -> io::Result<()> {
+    fn antt_said(&mut self, top: &Path, number: u64, mut m: Value) -> io::Result<()> {
         let Some(a) = self.projects.get_mut(top).and_then(|p| p.antt.as_mut()).filter(|a| a.number == number) else { return Ok(()) };
         let Some(id) = m["id"].as_i64() else {
             // What AnTT shows or logs is about itself.
@@ -668,7 +668,7 @@ fn in_our_legend(data: &Value, legend: &[String]) -> Vec<u64> {
     let numbers: Vec<u64> = data.as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
     let mut out = Vec::with_capacity(numbers.len());
     let (mut lines, mut units) = (0, 0);
-    for t in numbers.chunks_exact(5) {
+    for t in numbers.as_chunks::<5>().0 {
         units = if t[0] > 0 { t[1] } else { units + t[1] };
         lines += t[0];
         let Some(kind) = legend.get(t[3] as usize).and_then(|n| TOKENS.iter().position(|o| o == n)) else { continue };
