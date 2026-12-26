@@ -137,13 +137,39 @@ In a `.rt` file, point at the name of a function, a type or another item, where 
 This works for the items of your project, of the cans in `rack.lock`, and of Rattle's own library. It needs no check and reads the text as
 you type it, so also a file that is not saved or whose code is not complete.
 
-It reads only the source, and shows nothing where that does not settle which item is meant:
+The source alone does not settle which item each of these means. [The types](#see-the-type-of-what-is-at-the-cursor) tell the first two:
 
 - **A method or a field** after a `.`: that depends on the type of what is before it. `Type::name` is shown.
 - **A local, a parameter or a generic parameter**, and a function whose name one of them may have.
 - **Two items of one name**, such as two under different `#[cfg(…)]`, or `assert!`, of which the library has two.
 - **What a macro may write**, and names inside a macro's call, except in the library's own such as `format!`.
 - **Names inside `requires` and `ensures`.**
+
+### See the type of what is at the cursor
+
+Point at a method, a field, a local, a `let` without a type or any other expression in the body of a function. The editor shows its type, and
+of a method its declaration too. **Go to Definition** opens the method, the field, or the place where the local is declared. This works on the
+text as you type it, with an error elsewhere in the file too.
+
+It needs two things:
+
+- **A toolchain with `bin/rattle-names`.** Toolchain 0.3.58 and those before it have none, and the source alone answers.
+- **A check of the project**, since you last changed `rack.lock` or the toolchain. The editor starts one when you open a file; the types come once
+  it has prepared what your code uses.
+
+An error in a declaration, such as a missing brace, can keep the declarations of the crate from being read. What is shown then rests on
+those from before it, and says so: *From before the error in …*. What the types cannot tell is not shown:
+
+- the type of a function that returns `impl Trait`, or one with a length that is computed
+- anything in a crate where a macro writes a `mod name;`
+- where a method or a function is declared that a macro writes, such as those of the numbers
+
+The program that finds the types is not proved, and neither a check nor a build reads what it says.
+
+### When nothing is shown
+
+If types are missing, look in the log of the editor's language server: it says why, once. After the program has ended too often on a text, it is left alone until you save a
+file.
 
 If the names of a can show nothing, run `rack fetch` in the project's folder: the server downloads nothing. A can's file opens read-only.
 

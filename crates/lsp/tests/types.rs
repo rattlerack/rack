@@ -231,3 +231,85 @@ fn before_a_check_the_names_alone_answer() {
     e.save("p/src/lib.rt", LIB);
     assert!(hover(&mut e, LIB, "tooth.^grow").unwrap().contains("Grows it."));
 }
+
+/// At every word of a crate the source and the real program are asked what it means, and they never name different items. It runs where
+/// RACK_TEST_NAMES names a folder with the program, `rattle-names`, and what it is given before any question, `given`: the commit, the crate and
+/// its interfaces. RACK_TEST_PROJECT is the crate's project, without cans, RACK_TEST_TOOLCHAIN the unpacked toolchain that its rack.toml names, and
+/// RACK_TEST_PLACES how many words are asked about at most.
+#[test]
+fn the_names_and_the_types_agree_on_a_crate() {
+    let folder = |name: &str| std::env::var_os(name).map(|f| fs::canonicalize(f).unwrap());
+    let (Some(names), Some(project), Some(toolchain)) = (folder("RACK_TEST_NAMES"), folder("RACK_TEST_PROJECT"), folder("RACK_TEST_TOOLCHAIN")) else {
+        println!("skipped: it needs RACK_TEST_NAMES, RACK_TEST_PROJECT and RACK_TEST_TOOLCHAIN");
+        return;
+    };
+    let most: usize = std::env::var("RACK_TEST_PLACES").map_or(usize::MAX, |n| n.parse().unwrap());
+    let mut e = Editor::new("types-agree", able());
+    let mut files = Vec::new();
+    let mut open = vec![project.clone()];
+    while let Some(dir) = open.pop() {
+        for f in fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path()) {
+            let name = f.strip_prefix(&project).unwrap().to_str().unwrap().to_string();
+            if f.is_dir() && (dir != project || name == "src") {
+                open.push(f);
+            } else if name == "rack.toml" || name.ends_with(".rt") || name.ends_with(".rs") {
+                e.put(&format!("p/{name}"), &fs::read_to_string(&f).unwrap());
+                files.extend(name.starts_with("src/").then_some(name));
+            }
+        }
+    }
+    fs::create_dir_all(e.dir.join("toolchains")).unwrap();
+    std::os::unix::fs::symlink(&toolchain, e.dir.join("toolchains").join(toolchain.file_name().unwrap())).unwrap();
+    // The crate is one without cans: the lock says only which toolchain.
+    lock(&e, toolchain.file_name().unwrap().to_str().unwrap(), &[]);
+    // Its first line says what it is, which rack's confined run takes off.
+    e.put("types", &format!("{{ cat '{0}/given'; exec cat; }} | '{0}/rattle-names' | {{ IFS= read -r first; exec cat; }}\n", names.display()));
+    e.answers(json!({"type": "result", "ok": true, "data": {}}));
+
+    files.sort();
+    let mut places = Vec::new();
+    for file in &files {
+        let source = e.text(&format!("p/{file}"));
+        let (mut line, mut start) = (0, 0);
+        for t in rack_source::lex(&source) {
+            if t.kind == rack_source::Lexeme::Word && !t.antt && !rack_source::is_keyword(&t) {
+                line += source[start..t.at].matches('\n').count();
+                start = source[..t.at].rfind('\n').map_or(0, |i| i + 1);
+                places.push((file.clone(), line, source[start..t.at].encode_utf16().count(), t.text.to_string()));
+            }
+        }
+    }
+    // Spread over the crate evenly.
+    let every = places.len().div_ceil(most).max(1);
+    let (mut times, mut shown, mut both, mut apart, mut opened) = (vec![], 0, 0, vec![], String::new());
+    for (file, line, character, word) in places.iter().step_by(every) {
+        let at = format!("p/{file}");
+        if *file != opened {
+            e.open(&at);
+            opened = file.clone();
+        }
+        let params = json!({"textDocument": {"uri": e.uri(&at)}, "position": {"line": line, "character": character}});
+        let begin = Instant::now();
+        let id = e.send("textDocument/hover", params);
+        loop {
+            let m = e.hear("answer", |m| m["method"] == "window/logMessage" || (m["id"] == id && m["method"].is_null()));
+            if m["id"] == id {
+                let h = m["result"]["contents"]["value"].as_str().unwrap_or("");
+                shown += usize::from(!h.is_empty());
+                // What a source says of an item, and the type after it.
+                both += usize::from(h.contains(" · ") && h.contains(" here"));
+                break;
+            }
+            let said = text(&m["params"]["message"]).to_string();
+            if !said.starts_with("What names lead to") {
+                apart.push(format!("{file}:{}: {word}: {said}", line + 1));
+            }
+        }
+        times.push(begin.elapsed());
+    }
+    let first = times[0];
+    times.sort();
+    println!("{} words: {shown} shown, {both} of them by both; the first in {first:?}, 95 of 100 within {:?}, the last in {:?}", times.len(), times[times.len() * 95 / 100], times[times.len() - 1]);
+    assert!(apart.is_empty(), "{} differ:\n{}", apart.len(), apart[..apart.len().min(40)].join("\n"));
+    assert!(both > 0);
+}
