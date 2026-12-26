@@ -128,7 +128,7 @@ impl Catalog {
 }
 
 /// A payload signed with the fixture key.
-fn sign(payload: Vec<u8>) -> Vec<u8> {
+pub fn sign(payload: Vec<u8>) -> Vec<u8> {
     let k = key();
     let e = Envelope { key_id: digest(&k.verifying_key().to_bytes()), signature: k.sign(&payload).to_bytes().to_vec(), payload };
     rack_schema::canonical(&e.value()).expect("a fixture envelope encodes")

@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticToolchain, pack, record, root};
-use rack_schema::{Envelope, Manifest, Mode, Status, Time, canonical, canonical_bytes, parse, parse_https_url, parse_release_url};
+use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticToolchain, digest, linux_file, pack, record, root, sign};
+use rack_schema::{Envelope, MACOS_ARM64, Manifest, Mode, PlatformFile, PlatformProof, Platforms, Status, Time, canonical, canonical_bytes, parse, parse_https_url, parse_release_url};
 use rack_transport::{Limits, extract};
 use rack_trust::Store;
 
@@ -17,7 +18,7 @@ pub type Target = (&'static str, fn(&[u8]), Vec<Vec<u8>>);
 
 /// Every target.
 pub fn targets() -> Vec<Target> {
-    vec![("json", json, json_seeds()), ("tar", tar, tar_seeds()), ("envelope", envelope, envelope_seeds()), ("uri", uri, uri_seeds()), ("manifest", manifest, manifest_seeds())]
+    vec![("json", json, json_seeds()), ("tar", tar, tar_seeds()), ("envelope", envelope, envelope_seeds()), ("platforms", platforms, platforms_seeds()), ("uri", uri, uri_seeds()), ("manifest", manifest, manifest_seeds())]
 }
 
 /// Any input either fails to parse or has a canonical form that parses back to itself.
@@ -134,6 +135,46 @@ fn envelope_seeds() -> Vec<Vec<u8>> {
     vec![valid, unsigned.into_bytes(), b"{}".to_vec()]
 }
 
+/// The catalog that a platform list is taken beside.
+static BESIDE: LazyLock<Catalog> = LazyLock::new(valid_catalog);
+
+/// A platform list that parses is the canonical form of what was read. No list is taken with a catalog
+/// unless the trusted key signed it and it was made with that catalog, and a refusal of it never
+/// writes trust state. The input is tried as the served file, and as a payload that the trusted key
+/// signed, whose reading no signature keeps an input from.
+pub fn platforms(data: &[u8]) {
+    if let Ok(list) = Platforms::parse(data) {
+        assert!(canonical(&list.value()).expect("a parsed list encodes") == data, "a platform list's round trip differs");
+    }
+    for served in [data.to_vec(), sign(data.to_vec())] {
+        let scratch = Scratch::new();
+        let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
+        if store.accept(&BESIDE.envelope(), Some(&served), NOW).is_err() {
+            assert!(store.current().is_err(), "a catalog whose platform list was refused is trusted");
+            continue;
+        }
+        let e = Envelope::parse(&served).expect("a list that was taken parses");
+        assert!(rack_trust::verify_signature(&root().public_key, &e.payload, &e.signature) && e.key_id == root().key_id(), "took a platform list without a valid signature by the trusted key");
+        let list = Platforms::parse(&e.payload).expect("a list that was taken parses");
+        let beside = (REGISTRY_ID, BESIDE.sequence, digest(&BESIDE.payload()));
+        assert!((list.registry_id.as_str(), list.sequence, list.catalog_payload_sha256) == beside, "took a platform list that was not made with its catalog");
+    }
+}
+
+fn platforms_seeds() -> Vec<Vec<u8>> {
+    // The first list that the registry served, of another key: as it was served, and what it signs.
+    let served = include_bytes!("../served/platforms-10.json");
+    let payload = Envelope::parse(served).expect("the served list parses").payload;
+    // One beside the target's catalog, and one with another platform and a proof on it.
+    let own = BESIDE.platforms();
+    let linux = linux_file(&BESIDE.toolchains[0]);
+    let mut more = own.clone();
+    more.files.push(PlatformFile { platform: MACOS_ARM64.into(), status: Status::Revoked, ..linux.clone() });
+    more.proofs.push(PlatformProof { name: "tincan".into(), version: "1.0.0".into(), toolchain: linux.toolchain, platform: MACOS_ARM64.into(), report_sha256: "0".repeat(64), report_url: "https://registry.rattlerack.test/tincan/proof.json".into() });
+    let encoded = [&own, &more].map(|l| canonical(&l.value()).expect("a seed encodes"));
+    [vec![served.to_vec(), payload, BESIDE.platforms_envelope()], encoded.to_vec()].concat()
+}
+
 /// An accepted URL is https, has a host, and carries no user information or fragment; a release
 /// URL also has no port and no query.
 pub fn uri(data: &[u8]) {
@@ -191,6 +232,16 @@ fn manifest_seeds() -> Vec<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    // The platform lists' target starts from one that is taken, so its inputs reach every decision on a list.
+    #[test]
+    fn a_seed_of_the_platform_lists_is_taken() {
+        let scratch = super::Scratch::new();
+        let store = super::Store { root: super::root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
+        let list = super::BESIDE.platforms_envelope();
+        assert!(super::platforms_seeds().contains(&list));
+        store.accept(&super::BESIDE.envelope(), Some(&list), super::NOW).unwrap();
+    }
+
     // Each target holds of its seeds and of every input a past run failed on (regressions/TARGET/).
     #[test]
     fn targets_hold_of_seeds_and_regressions() {

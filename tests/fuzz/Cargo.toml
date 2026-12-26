@@ -4,7 +4,7 @@
 
 [package]
 name = "rack-fuzz"
-description = "rack's fuzz targets: JSON, archives, signed envelopes, URLs and manifests"
+description = "rack's fuzz targets: JSON, archives, signed envelopes, platform lists, URLs and manifests"
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -40,6 +40,11 @@ test = false
 [[bin]]
 name = "envelope"
 path = "src/bin/envelope.rs"
+test = false
+
+[[bin]]
+name = "platforms"
+path = "src/bin/platforms.rs"
 test = false
 
 [[bin]]
