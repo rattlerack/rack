@@ -224,7 +224,7 @@ fn an_answer_to_what_is_no_longer_there_is_not_shown() {
 
 #[test]
 fn a_program_that_ends_hangs_or_lies_never_ends_the_server() {
-    for (name, does) in [("ends", "exit 1"), ("hangs", "sleep 1000"), ("lies", "echo '{\"n\":999}'"), ("noise", "head -c 600000 /dev/zero; continue")] {
+    for (name, does) in [("ends", "exit 1"), ("hangs", "exec sleep 1000"), ("lies", "echo '{\"n\":999}'"), ("noise", "head -c 600000 /dev/zero; continue")] {
         let mut e = open(name);
         e.put("does", does);
         let begin = Instant::now();
