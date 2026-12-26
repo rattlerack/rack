@@ -1,0 +1,40 @@
+error: change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+  --> proofs/Lib.antt:11:21
+   |
+11 | two-returns known = grind_qf
+   |                     ^^^^^^^^
+      The hypotheses hold, and the goal fails, where it asks for `two-ensures-value {𝓁} record {} known.this-call known.args.value known.args.low known.if-value-low.value`, at `known.args.value` = `0`
+      `known.if-value-low.value` = `1`, `known.args.low` = `1`
+      (to paste this, add: from Rattle.goals.contracts use two-ensures-value)
+
+error: `two` has goals that its tactic doesn't prove
+ --> src/lib.rt:5:1
+  |
+5 | pub fn two(value: u8, low: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { value : ℕ; low : ℕ; }
+      ranges : { value : args.value < (2 ^ 8); low : args.low < (2 ^ 8); }
+      if-value-low : { value : ℕ; branch :
+      | inl way
+        if-value-low : { is : args.value ≤ args.low; }
+        value-is : if-value-low.value ≡ args.low
+      | inr way
+        if-value-low : { is : args.low < args.value; }
+        value-is : if-value-low.value ≡ args.value
+      }
+      ranges-if-value-low : { value : if-value-low.value < (2 ^ 8); }
+    goal returns-clause-small, line 9 : ⟦result ≤ 3⟧ where result = if-value-low.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.goals.contracts.two-ensures-small {𝓁} record {} known.this-call known.args.value known.args.low known.if-value-low.value`
+      -- at `known.if-value-low.value` = `4`, `known.args.low` = `4`, `known.args.value` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.goals.crate.needs use two-returns-clause-small-goal
+      pub two-returns-clause-small {𝓁} : two-returns-clause-small-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      two-returns-clause-small known = grind_qf
+
+found 2 errors

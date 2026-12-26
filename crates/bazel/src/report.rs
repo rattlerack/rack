@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Read};
 
-use rack_failure::{Error, Failure, Goal, Place};
+use rack_failure::{Error, Failure, Goal, GoalParts, Place};
 
 use crate::spec::without_root;
 
@@ -15,6 +15,9 @@ const MAX_FAILURES: usize = 20;
 const MAX_GOALS: usize = 10;
 const MAX_LINES: usize = 20;
 const MAX_LINE_CHARS: usize = 400;
+/// The most lines of one part of a goal, for a program, and the longest of them.
+const MAX_PART_LINES: usize = 200;
+const MAX_PART_LINE_CHARS: usize = 4000;
 
 /// The failures found in an output.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -167,8 +170,8 @@ fn ends_message(line: &str) -> bool {
 }
 
 /// The errors that Rattle's compiler reports in Bazel's output: each `error: MESSAGE`, its
-/// `--> FILE:LINE:COLUMN`, and each `goal NAME, line N : STATEMENT` with the lines below it that
-/// say why it does not hold.
+/// `--> FILE:LINE:COLUMN`, and each `goal NAME, line N : STATEMENT` with the lines above it that say what is known there,
+/// and those below it that say why it does not hold.
 pub(crate) fn compiler_failures(output: &str) -> Found {
     let text = plain(output);
     let lines: Vec<&str> = text.lines().collect();
@@ -204,34 +207,128 @@ fn in_words(message: &str, name: &str, line: Option<u32>, statement: &str) -> [S
     [format!("not proved{place}: {stated}"), format!("  goal {name}{known}")]
 }
 
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// Lines without the indent that they share, and whether some are left out or cut, which the text then says too.
+fn part(lines: &[&str]) -> (String, bool) {
+    let indent = lines.iter().filter(|l| !l.trim().is_empty()).map(|l| indent_of(l)).min().unwrap_or(0);
+    let mut cut = lines.len() > MAX_PART_LINES;
+    let mut shown = Vec::new();
+    for l in lines.iter().take(MAX_PART_LINES) {
+        let l = l.get(indent..).unwrap_or("");
+        match l.char_indices().nth(MAX_PART_LINE_CHARS) {
+            Some((at, _)) => {
+                cut = true;
+                shown.push(format!("{} …", &l[..at]));
+            }
+            None => shown.push(l.trim_end().to_string()),
+        }
+    }
+    if lines.len() > MAX_PART_LINES {
+        shown.push(format!("… {} more lines in the log", lines.len() - MAX_PART_LINES));
+    }
+    (shown.join("\n"), cut)
+}
+
+/// The parts of the goal at `body[at]`, whose line says `statement` after its name and place, with what is known there; and
+/// the line after its reasons, where the facts of the next goal start. Lines of its own end before `end`.
+fn goal_parts<'a>(body: &[&'a str], at: usize, end: usize, statement: &'a str, known: &[&'a str]) -> (GoalParts, usize) {
+    // A statement may go on, up to the mark that closes it.
+    let mut stated = vec![statement];
+    let mut i = at + 1;
+    while statement.starts_with('⟦') && i < end && !stated.iter().any(|l| l.contains('⟧')) {
+        stated.push(body[i]);
+        i += 1;
+    }
+    let mut names = "";
+    if let Some((before, rest)) = stated.last().and_then(|l| l.rsplit_once('⟧')) {
+        names = rest.strip_prefix(" where ").unwrap_or("");
+        *stated.last_mut().expect("it has a line") = before;
+    }
+    stated[0] = stated[0].strip_prefix('⟦').unwrap_or(stated[0]);
+    // The reasons are comments. One that says what is no longer known belongs to the facts below it.
+    let reasons = i;
+    while i < end && body[i].trim_start().starts_with("--") && !body[i].trim_start().starts_with("-- no longer known") {
+        i += 1;
+    }
+    let why: Vec<&str> = body[reasons..i].iter().map(|l| l.trim_start().trim_start_matches("--").trim_start()).collect();
+    let (first, more) = (part(&stated[..1]), part(&stated[1..]));
+    let (names, why, known) = (part(&[names]), part(&why), part(known));
+    let cut = first.1 || more.1 || names.1 || why.1 || known.1;
+    let statement = if stated.len() > 1 { format!("{}\n{}", first.0, more.0) } else { first.0 };
+    (GoalParts { statement, names: names.0, why: why.0, known: known.0, cut, start: None }, i)
+}
+
+/// Gives a goal the start of its proof that `tail`, the text below the goals, has for it; and gives the rest of that text.
+fn take_start(message: &str, goals: &mut [Goal], tail: &[&str]) -> String {
+    let function = message.strip_prefix('`').and_then(|m| m.split_once("` has goals")).map(|(f, _)| f);
+    let mut left = Vec::new();
+    let mut i = 0;
+    while i < tail.len() {
+        let (line, indent) = (tail[i].trim(), indent_of(tail[i]));
+        i += 1;
+        if line.ends_with(" goal in proofs/, like this:") {
+            let lines: Vec<&str> = tail[i..].iter().take_while(|l| indent_of(l) > indent).copied().collect();
+            let own = lines.iter().map(|l| indent_of(l)).min().unwrap_or(0);
+            let start: Vec<&str> = lines.iter().map(|l| &l[own..]).collect();
+            let of = start.iter().find_map(|l| l.strip_prefix("pub ")?.split_once(' ')?.0.strip_prefix(function?)?.strip_prefix('-'));
+            if let Some(goal) = of.and_then(|name| goals.iter_mut().find(|g| g.name == name)) {
+                goal.parts.start = Some(start.join("\n"));
+                i += lines.len();
+                continue;
+            }
+        }
+        if line != "if a goal is false, fix the code, its contract or an invariant" {
+            left.push(tail[i - 1]);
+        }
+    }
+    let end = left.iter().rposition(|l| !l.trim().is_empty()).map_or(0, |i| i + 1);
+    part(&left[..end]).0
+}
+
+/// Whether a line is of the source that the compiler draws below an error's place.
+fn is_drawn(line: &str) -> bool {
+    line.split_once('|').is_some_and(|(number, _)| number.trim().chars().all(|c| c.is_ascii_digit()))
+}
+
 fn compiler_failure(message: &str, body: &[&str]) -> Failure {
     // A message may have lines of its own before its place.
     let arrow = body.iter().position(|l| l.trim_start().starts_with("--> "));
     let place = arrow.and_then(|i| place(body[i].trim_start().trim_start_matches("--> ")));
     let mut goals = Vec::new();
     let mut more = 0;
+    // What is known at a goal is all that is stated above it, from below the source line that the place comes with.
+    let mut facts = arrow.map_or(0, |i| i + 1);
+    facts += body[facts..].iter().take_while(|l| is_drawn(l)).count();
+    let mut known: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < body.len() {
         let line = body[i];
-        let indent = line.len() - line.trim_start_matches(' ').len();
+        let indent = indent_of(line);
         let stated = line[indent..].strip_prefix("goal ").and_then(|l| l.split_once(" : ")).filter(|_| indent > 0);
         let Some((head, statement)) = stated else {
             i += 1;
             continue;
         };
-        let end = (i + 1..body.len()).find(|j| body[*j].len() - body[*j].trim_start_matches(' ').len() <= indent).unwrap_or(body.len());
+        let end = (i + 1..body.len()).find(|j| indent_of(body[*j]) <= indent).unwrap_or(body.len());
+        known.extend(body.get(facts..i).unwrap_or_default());
+        let parts;
+        (parts, facts) = goal_parts(body, i, end, statement, &known);
         if goals.len() < MAX_GOALS {
             let (name, line) = head.split_once(", line ").unwrap_or((head, ""));
             let digits = line.find(|c: char| !c.is_ascii_digit()).unwrap_or(line.len());
             let line = line[..digits].parse().ok();
             let [what, which] = in_words(message, name, line, statement);
             let text: Vec<&str> = [what.as_str(), &which].into_iter().chain(body[i + 1..end].iter().map(|l| l.get(indent..).unwrap_or(""))).collect();
-            goals.push(Goal { name: name.into(), line, text: bounded(&text) });
+            goals.push(Goal { name: name.into(), line, text: bounded(&text), parts });
         } else {
             more += 1;
         }
         i = end;
     }
+    let advice = if goals.is_empty() { String::new() } else { take_start(message, &mut goals, &body[facts..]) };
     if more > 0 {
         goals.last_mut().expect("the goals before the ones left out").text.push_str(&format!("\n… {more} more goals in the log"));
     }
@@ -242,7 +339,7 @@ fn compiler_failure(message: &str, body: &[&str]) -> Failure {
     } else {
         String::new()
     };
-    Failure::Compiler { message: clip(message), place, goals, text }
+    Failure::Compiler { message: clip(message), place, goals, text, advice, more_goals: more }
 }
 
 /// `err` with what the compiler reports in `output`, or, when it reports nothing there, the start of
@@ -369,7 +466,7 @@ mod tests {
     fn a_proofs_error_gives_its_place_and_goal_whatever_its_length() {
         for (facts, reasons) in [(2, 3), (5000, 3), (3, 5000)] {
             let found = compiler_failures(&false_contract(facts, reasons));
-            let [Failure::Compiler { message, place, goals, text }] = &found.failures[..] else { panic!("{found:?}") };
+            let [Failure::Compiler { message, place, goals, text, .. }] = &found.failures[..] else { panic!("{found:?}") };
             assert_eq!(message, "`frame-body_length` has goals that its tactic doesn't prove");
             assert_eq!(*place, at("src/frame.rt", 19, 1));
             assert_eq!((goals.len(), goals[0].name.as_str(), goals[0].line), (1, "returns-clause-fits", Some(28)));
@@ -379,12 +476,72 @@ mod tests {
         }
     }
 
+    /// The one failure in src/ of a log that rack check kept, with its goals.
+    fn kept(log: &str) -> (Vec<Goal>, String) {
+        let of_source = compiler_failures(log).failures.into_iter().find_map(|f| match f {
+            Failure::Compiler { goals, advice, place: Some(p), .. } if p.file.starts_with("src/") => Some((goals, advice)),
+            _ => None,
+        });
+        of_source.expect("a failure in src/")
+    }
+
+    #[test]
+    fn a_goals_parts_are_the_compilers_words() {
+        let (goals, advice) = kept(include_str!("../../../testdata/check-logs/two-goals.log"));
+        let [first, second] = &goals[..] else { panic!("{goals:?}") };
+        let known = "this-call : ThisCall\nargs : { value : ℕ; low : ℕ; }\nranges : { value : args.value < (2 ^ 8); low : args.low < (2 ^ 8); }\nif-value-low : { value : ℕ; branch :\n| inl way\n  if-value-low : { is : args.value ≤ args.low; }";
+        assert!(first.parts.known.starts_with(known) && first.parts.known.ends_with("ranges-if-value-low : { value : if-value-low.value < (2 ^ 8); }"), "{}", first.parts.known);
+        assert_eq!((first.parts.statement.as_str(), first.parts.names.as_str()), ("result ≡ value", "value = args.value, result = if-value-low.value"));
+        assert!(first.parts.why.starts_with("change the statement") && first.parts.why.contains("\nat `known.") && !first.parts.why.contains("--"), "{}", first.parts.why);
+        // The second knows no more, and only the first has a start.
+        assert_eq!((second.parts.statement.as_str(), &second.parts.known, second.parts.cut), ("result ≤ 3", &first.parts.known, false));
+        assert_eq!(second.parts.start, None);
+        assert_eq!(
+            first.parts.start.as_deref().unwrap().lines().collect::<Vec<_>>(),
+            [
+                "from RattleGenerated.Prelude use ThisTarget",
+                "mod proofs ⦃this_target : ThisTarget⦄ where",
+                "from Rattle.goals.crate.needs use two-returns-goal",
+                "pub two-returns {𝓁} : two-returns-goal {𝓁}",
+                "-- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.",
+                "two-returns known = grind_qf",
+            ]
+        );
+        assert_eq!(advice, "");
+    }
+
+    #[test]
+    fn what_a_goal_knows_grows_and_an_invariant_that_is_missing_is_advice() {
+        let (goals, advice) = kept(include_str!("../../../testdata/check-logs/loop.log"));
+        assert!(goals.len() > 2 && goals.windows(2).all(|g| g[1].parts.known.starts_with(&g[0].parts.known)), "{goals:?}");
+        assert!(goals.last().unwrap().parts.known.len() > goals[0].parts.known.len());
+        assert_eq!(goals.iter().filter(|g| g.parts.start.is_some()).map(|g| g.name.as_str()).collect::<Vec<_>>(), [goals[0].name.as_str()]);
+        assert!(advice.starts_with("give those in proofs/Invariants.antt, like this:\n  from RattleGenerated") && advice.ends_with("= record { loop-i = ..; loop-i-measure = ..; }"), "{advice}");
+    }
+
+    #[test]
+    fn a_part_that_is_cut_says_so() {
+        for (facts, reasons, cut) in [(2, 3, false), (5000, 3, true), (3, 5000, true)] {
+            let found = compiler_failures(&false_contract(facts, reasons));
+            let Failure::Compiler { goals, .. } = &found.failures[0] else { panic!("{found:?}") };
+            let parts = &goals[0].parts;
+            assert_eq!(parts.cut, cut, "{facts} {reasons}");
+            assert!(parts.known.lines().count() <= MAX_PART_LINES + 1 && parts.why.lines().count() <= MAX_PART_LINES + 1);
+            assert_eq!(parts.known.ends_with(&format!("… {} more lines in the log", facts - facts.min(MAX_PART_LINES))), facts > MAX_PART_LINES);
+        }
+        let long = "x".repeat(MAX_PART_LINE_CHARS + 1);
+        let failure = compiler_failure("`f` has goals", &["  --> src/lib.rt:3:1", &format!("      {long}"), "    goal returns : ⟦a", "      ≡ b⟧ where a = args.a"]);
+        let Failure::Compiler { goals, .. } = failure else { panic!() };
+        assert!(goals[0].parts.cut && goals[0].parts.known.ends_with("x …"));
+        assert_eq!((goals[0].parts.statement.as_str(), goals[0].parts.names.as_str()), ("a\n≡ b", "a = args.a"));
+    }
+
     #[test]
     fn an_error_without_a_goal_keeps_its_source_lines() {
         let output = "error: expected `u8`, found `bool`\n  --> bodies.rt:11:5\n   |\n11 |     true\n   |     ^^^^\n\nerror: there is no crate\n\nfound 2 errors\n";
         let want = [
-            Failure::Compiler { message: "expected `u8`, found `bool`".into(), place: at("bodies.rt", 11, 5), goals: vec![], text: "|\n11 |     true\n|     ^^^^".into() },
-            Failure::Compiler { message: "there is no crate".into(), place: None, goals: vec![], text: String::new() },
+            Failure::Compiler { message: "expected `u8`, found `bool`".into(), place: at("bodies.rt", 11, 5), goals: vec![], text: "|\n11 |     true\n|     ^^^^".into(), advice: String::new(), more_goals: 0 },
+            Failure::Compiler { message: "there is no crate".into(), place: None, goals: vec![], text: String::new(), advice: String::new(), more_goals: 0 },
         ];
         assert_eq!(compiler_failures(output).failures, want);
     }
