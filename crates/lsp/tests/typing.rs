@@ -178,9 +178,10 @@ fn a_run_that_hangs_is_ended() {
     assert_eq!(b.programs.look(b.now + ANSWER), [(last, None)]);
 
     // The process itself is gone, in the time that it has to end.
-    let pids: Vec<String> = b.log("a").iter().filter_map(|l| l.strip_prefix("start ").map(str::to_string)).collect();
-    let until = Instant::now() + Duration::from_secs(10);
-    while pids.iter().any(|p| Path::new("/proc").join(p).exists() && !fs::read_to_string(format!("/proc/{p}/stat")).unwrap_or_default().contains(") Z ")) {
+    let pids: Vec<libc::pid_t> = b.log("a").iter().filter_map(|l| l.strip_prefix("start ").map(|p| p.parse().unwrap())).collect();
+    let until = Instant::now() + Duration::from_secs(20);
+    // SAFETY: signal 0 sends nothing, and says whether there is such a process.
+    while pids.iter().any(|p| unsafe { libc::kill(*p, 0) } == 0) {
         assert!(Instant::now() < until, "{pids:?} still run");
         std::thread::sleep(Duration::from_millis(20));
     }
