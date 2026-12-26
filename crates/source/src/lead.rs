@@ -1,0 +1,1135 @@
+//! What the name at a place of a crate's source leads to, in that crate or in another: for an editor, whose text may not be
+//! saved, or not be whole.
+//!
+//! An item is told only when the source settles that it is meant. Macros are not expanded and conditions not decided, so of what a
+//! place declares only a part is known; [`crate::settle`] says what follows from that. A [`World`] is the crates that see each
+//! other, each read once.
+//!
+//! The source may be a stranger's, so all the work of one question has a budget, after which nothing is told.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+
+use crate::items::{Called, Crate, Item, Kind, Member, Part, Seen, Source, Span, Unread, read_leniently};
+use crate::lex::{Lexed, Lexeme, is_name, lex};
+use crate::parse::{Use, called, imports_of};
+use crate::settle::{Finds, beside, nearer};
+
+/// A crate as an editor has it.
+pub struct Known {
+    pub name: String,
+    files: BTreeMap<String, String>,
+    source: Crate,
+    /// What the macros of the crate say, by the macro.
+    rules: HashMap<(usize, usize), Rules>,
+    /// Some macro of the crate writes macros.
+    writes_macros: bool,
+}
+
+/// What a macro may write, by its own text.
+struct Rules {
+    words: HashSet<String>,
+    /// The names that it declares as they stand in it.
+    declares: HashSet<String>,
+    /// It declares a name that it is given.
+    declares_given: bool,
+    calls: Vec<Called>,
+}
+
+/// The words after which an item's name stands.
+const DECLARES: [&str; 11] = ["const", "enum", "fn", "macro_rules", "mod", "static", "struct", "trait", "type", "union", "use"];
+
+impl Rules {
+    /// Reads what follows `macro_rules! name`.
+    fn read(text: &str) -> Rules {
+        let tokens: Vec<Lexed> = plain(text).into_iter().skip_while(|t| t.text != "!").skip(2).collect();
+        let words = tokens.iter().filter(|t| t.kind == Lexeme::Word).map(|t| t.text.to_string()).collect();
+        let (mut declares, mut declares_given) = (HashSet::new(), false);
+        let mut i = 0;
+        while i < tokens.len() {
+            let t = &tokens[i];
+            i += 1;
+            if t.antt || t.kind != Lexeme::Word {
+                continue;
+            }
+            // What is in an impl is no item of the module.
+            if t.text == "impl" {
+                let open = (i..tokens.len()).find(|n| matches!(tokens[*n].text, "{" | ";" | "=>")).filter(|n| tokens[*n].text == "{");
+                i = open.map_or(i, |open| closing(&tokens, open));
+            } else if DECLARES.contains(&t.text) {
+                // To the end of the name, or of all that a `use` brings.
+                let ends: &[&str] = if t.text == "use" { &[";"] } else { &[";", ":", "=", "(", "<", "{", ",", ")"] };
+                let name = tokens[i..].iter().take_while(|t| !ends.contains(&t.text));
+                for t in name {
+                    declares_given |= t.text == "$";
+                    declares.insert(t.text.to_string());
+                }
+            }
+        }
+        Rules { words, declares, declares_given, calls: calls(&tokens) }
+    }
+
+    /// Whether it may declare a name, given these words.
+    fn may_declare(&self, name: &str, given: &HashSet<String>) -> bool {
+        // Given a word that declares, it may write that before any other that it is given.
+        self.declares.contains(name) || (given.contains(name) && (self.declares_given || DECLARES.iter().any(|d| given.contains(*d))))
+    }
+}
+
+impl Known {
+    /// Reads a crate, and leaves out what of it does not read.
+    pub fn read(name: &str, files: BTreeMap<String, String>, program: bool) -> Result<Known, Unread> {
+        let source = read_leniently(Source { name, files: &files, program, tests: true })?;
+        let mut rules = HashMap::new();
+        for (m, declared) in source.modules.iter().enumerate() {
+            for (i, item) in declared.module.items.iter().enumerate().filter(|(_, i)| i.kind == Kind::Macro) {
+                rules.insert((m, i), Rules::read(&item.text));
+            }
+        }
+        let writes_macros = rules.values().any(|r| r.words.contains("macro_rules"));
+        Ok(Known { name: name.into(), files, source, rules, writes_macros })
+    }
+
+    pub fn file(&self, file: &str) -> Option<&str> {
+        self.files.get(file).map(String::as_str)
+    }
+
+    fn item(&self, m: usize, i: usize) -> &Item {
+        &self.source.modules[m].module.items[i]
+    }
+
+    /// Whether a part of the crate that does not read has a name.
+    fn lost(&self, name: &str) -> bool {
+        self.source.left.lost.values().any(|words| words.contains(name))
+    }
+}
+
+/// The tokens of a text but its spaces and comments.
+fn plain(code: &str) -> Vec<Lexed<'_>> {
+    lex(code).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc)).collect()
+}
+
+/// The macros that a text calls.
+fn calls(tokens: &[Lexed]) -> Vec<Called> {
+    let mut out = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        if t.text != "!" || i == 0 || !is_word(&tokens[i - 1]) || !tokens.get(i + 1).is_some_and(|n| matches!(n.text, "(" | "[" | "{")) {
+            continue;
+        }
+        let mut from = i - 1;
+        while from >= 2 && tokens[from - 1].text == "::" && is_word(&tokens[from - 2]) {
+            from -= 2;
+        }
+        out.push(called(&tokens[from..closing(tokens, i + 1).min(tokens.len())]));
+    }
+    out
+}
+
+fn is_word(t: &Lexed) -> bool {
+    !t.antt && t.kind == Lexeme::Word && (is_name(t) || matches!(t.text, "crate" | "self" | "super" | "Self"))
+}
+
+fn opens(t: &Lexed) -> bool {
+    !t.antt && matches!(t.kind, Lexeme::Mark | Lexeme::OpenAntt) && matches!(t.text, "(" | "[" | "{")
+}
+
+fn closes(t: &Lexed) -> bool {
+    !t.antt && matches!(t.kind, Lexeme::Mark | Lexeme::CloseAntt) && matches!(t.text, ")" | "]" | "}")
+}
+
+/// The token after the bracket that closes the one at `open`, or after the last.
+fn closing(tokens: &[Lexed], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, t) in tokens.iter().enumerate().skip(open) {
+        if opens(t) {
+            depth += 1;
+        } else if closes(t) {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return i + 1;
+            }
+        }
+    }
+    tokens.len()
+}
+
+/// Something that a name leads to: by indices into its crate's modules, and into what the module has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Def {
+    Module(usize),
+    Item(usize, usize),
+    Variant(usize, usize, usize),
+    /// A member of an impl, or of a trait.
+    OfImpl(usize, usize, usize),
+    OfTrait(usize, usize, usize),
+}
+
+/// What a name leads to, in a [`World`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Led {
+    /// The crate's index.
+    pub known: usize,
+    def: Def,
+}
+
+type Found = Finds<Led>;
+
+/// What a name may stand for beside another of the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Space {
+    Type,
+    Value,
+    Macro,
+}
+
+const SPACES: [Space; 3] = [Space::Type, Space::Value, Space::Macro];
+
+/// What the library's crates are to one that uses them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Library {
+    pub core: usize,
+    pub std: Option<usize>,
+}
+
+/// The crates that one uses, by the name it has for them; `None` for one whose source is not there.
+pub type Uses = HashMap<String, Option<usize>>;
+
+/// Crates that see each other.
+pub struct World {
+    crates: Vec<Rc<Known>>,
+    uses: Vec<Uses>,
+    libraries: Vec<Option<Library>>,
+    found: RefCell<HashMap<Asked, Found>>,
+}
+
+/// How much work one question may take: Rattle's own library takes a few thousand.
+const WORK: usize = 2_000_000;
+/// How many names may each lead to the next.
+const DEPTH: usize = 48;
+
+/// A name asked of a module, and by which module's `use …::*`, if by one: it sees only some.
+type Asked = (usize, usize, Space, String, Option<(usize, usize)>);
+
+struct Question {
+    /// What is being asked for it, each by how many were open before.
+    open: HashMap<Asked, usize>,
+    /// The first of those that was asked again before it had its answer, since this was last looked at.
+    back: usize,
+    work: Cell<usize>,
+}
+
+impl Question {
+    fn new() -> Question {
+        Question { open: HashMap::new(), back: usize::MAX, work: Cell::new(0) }
+    }
+
+    /// Asks something, and says whether what was found is without the answer to one of the first `open` questions: it waits for this.
+    fn waits<T>(&mut self, open: usize, ask: impl FnOnce(&mut Question) -> T) -> (T, bool) {
+        let before = std::mem::replace(&mut self.back, usize::MAX);
+        let found = ask(self);
+        let waits = self.back < open;
+        self.back = self.back.min(before);
+        (found, waits)
+    }
+}
+
+/// The macros of the library whose arguments are code as it stands, and declare nothing.
+const TAKES_CODE: [&str; 22] = [
+    "assert", "assert_eq", "assert_ne", "dbg", "debug_assert", "debug_assert_eq", "debug_assert_ne", "eprint", "eprintln", "format", "format_args", "panic", "print", "println", "todo",
+    "unimplemented", "unreachable", "vec", "write", "writeln", "join", "ready",
+];
+
+/// Types that no source declares.
+const PRIMITIVES: [&str; 17] = ["bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str", "u8", "u16", "u32", "u64", "u128", "usize"];
+
+/// Where code stands: its crate, the tokens of the item it is in, and the blocks around it there.
+struct Here<'a> {
+    known: usize,
+    span: &'a Span,
+    tokens: Vec<Lexed<'a>>,
+    /// The blocks that are open, from the outermost.
+    blocks: Vec<Block>,
+}
+
+/// What a block of code declares.
+#[derive(Default)]
+struct Block {
+    uses: Vec<Use>,
+    items: HashSet<String>,
+    calls: Vec<Called>,
+}
+
+impl World {
+    /// Each crate with those that it uses, by the name it has for them, and what the library is to it.
+    pub fn new(all: Vec<(Rc<Known>, Uses, Option<Library>)>) -> World {
+        let mut w = World { crates: vec![], uses: vec![], libraries: vec![], found: RefCell::default() };
+        for (known, uses, library) in all {
+            w.crates.push(known);
+            w.uses.push(uses);
+            w.libraries.push(library);
+        }
+        w
+    }
+
+    pub fn known(&self, n: usize) -> &Known {
+        &self.crates[n]
+    }
+
+    /// The crate by which another knows the library is the library's own.
+    fn is_library(&self, k: usize) -> bool {
+        self.libraries.iter().flatten().any(|l| l.core == k || l.std == Some(k)) || self.libraries[k].is_some_and(|l| l.std.is_none())
+    }
+
+    /// Whether a module sees a thing that another declares: surely, perhaps or not.
+    fn sees(&self, (k, m): (usize, usize), seen: Seen, by: Option<(usize, usize)>) -> Option<bool> {
+        let Some((bk, bm)) = by else { return Some(true) };
+        let within = |top: usize| {
+            let mut at = Some(bm);
+            std::iter::from_fn(|| {
+                let now = at?;
+                at = self.crates[k].source.modules[now].parent;
+                Some(now)
+            })
+            .any(|now| now == top)
+        };
+        match seen {
+            Seen::Public => Some(true),
+            _ if bk == k && within(m) => Some(true),
+            Seen::Private => None,
+            // `pub(crate)` and its like, or hidden from the documentation.
+            Seen::Restricted => Some(false),
+        }
+    }
+
+    /// What a module has for a name, for itself or for the `use …::*` of `by`.
+    fn in_module(&self, k: usize, m: usize, space: Space, name: &str, by: Option<(usize, usize)>, q: &mut Question) -> Found {
+        let asked: Asked = (k, m, space, name.to_string(), by);
+        if let Some(found) = self.found.borrow().get(&asked) {
+            return found.clone();
+        }
+        q.work.set(q.work.get() + 1);
+        let depth = q.open.len();
+        if depth >= DEPTH || q.work.get() > WORK {
+            return Finds::Unclear;
+        }
+        if let Some(at) = q.open.get(&asked) {
+            q.back = q.back.min(*at);
+            return Finds::Nothing;
+        }
+        q.open.insert(asked.clone(), depth);
+        let (found, waits) = q.waits(depth, |q| self.look_in(k, m, space, name, by, q));
+        q.open.remove(&asked);
+        // Within a cycle an answer is not whole yet.
+        if !waits {
+            self.found.borrow_mut().insert(asked, found.clone());
+        }
+        found
+    }
+
+    fn look_in(&self, k: usize, m: usize, space: Space, name: &str, by: Option<(usize, usize)>, q: &mut Question) -> Found {
+        let c = &self.crates[k].source;
+        let (declared, names) = (&c.modules[m], &c.index.modules[m]);
+        let none: Vec<usize> = Vec::new();
+        let of = |all: &HashMap<String, Vec<usize>>| all.get(name).unwrap_or(&none).clone();
+        let there = |seen: Seen, conditional: bool, def: Def| match self.sees((k, m), seen, by) {
+            None => Finds::Nothing,
+            Some(true) if !conditional => Finds::Sure(Led { known: k, def }),
+            Some(_) => Finds::Maybe(Led { known: k, def }),
+        };
+        let mut named = Finds::Nothing;
+        for i in of(&names.items) {
+            let item = &declared.module.items[i];
+            if is_in(item, space) {
+                // A macro counts from its rules on, which its own crate may come before.
+                let conditional = !item.conditions.is_empty() || (space == Space::Macro && !self.is_library(k));
+                named = beside(named, there(item.seen, conditional, Def::Item(m, i)));
+            }
+        }
+        if space == Space::Type {
+            for child in of(&names.children) {
+                let module = &c.modules[child].module;
+                named = beside(named, there(module.seen, !module.conditions.is_empty(), Def::Module(child)));
+            }
+        }
+        for u in of(&names.uses) {
+            let u = &declared.uses[u];
+            let Some(sure) = self.sees((k, m), u.seen, by) else { continue };
+            let found = self.imported(k, m, u, space, q);
+            named = beside(named, if sure && !u.conditional { found } else { found.if_there() });
+        }
+        if matches!(named, Finds::Sure(_)) {
+            return named;
+        }
+        let far = if self.may_write(k, m, space, name, q) { Finds::Unclear } else { self.by_globs((k, m), names.globs.iter().map(|u| &declared.uses[*u]), space, name, by, q) };
+        nearer(named, far)
+    }
+
+    /// What the `use …::*` of a module bring for a name, to it or to `by`.
+    fn by_globs<'a>(&self, (k, m): (usize, usize), globs: impl Iterator<Item = &'a Use>, space: Space, name: &str, by: Option<(usize, usize)>, q: &mut Question) -> Found {
+        let mut out = Finds::Nothing;
+        for u in globs {
+            let Some(sure) = self.sees((k, m), u.seen, by) else { continue };
+            let (from, waits) = q.waits(q.open.len(), |q| self.path(k, m, u.global, &u.path, Space::Type, q));
+            let certain = matches!(from, Finds::Sure(_));
+            let found = match from {
+                Finds::Nothing if waits => Finds::Nothing,
+                // It leads somewhere that is not known.
+                Finds::Nothing | Finds::Unclear => Finds::Unclear,
+                Finds::Sure(to) | Finds::Maybe(to) => match to.def {
+                    Def::Module(of) => self.in_module(to.known, of, space, name, Some((k, m)), q),
+                    Def::Item(of, i) => self.variant(to.known, of, i, name),
+                    _ => Finds::Unclear,
+                },
+            };
+            out = beside(out, if sure && certain && !u.conditional { found } else { found.if_there() });
+        }
+        out
+    }
+
+    /// What an import of the module leads to.
+    fn imported(&self, k: usize, m: usize, u: &Use, space: Space, q: &mut Question) -> Found {
+        let open = q.open.len();
+        let (found, waits) = q.waits(open, |q| self.path(k, m, u.global, &u.path, space, q));
+        if found != Finds::Nothing || waits {
+            return found;
+        }
+        // It brings something, so what is not known is what that is.
+        let elsewhere = SPACES.iter().filter(|s| **s != space).any(|s| {
+            let (found, waits) = q.waits(open, |q| self.path(k, m, u.global, &u.path, *s, q));
+            found != Finds::Nothing || waits
+        });
+        if elsewhere { Finds::Nothing } else { Finds::Unclear }
+    }
+
+    /// Whether what is not read of a module may declare a name: a part that does not read, or a macro that it calls.
+    fn may_write(&self, k: usize, m: usize, space: Space, name: &str, q: &mut Question) -> bool {
+        let left = &self.crates[k].source.left;
+        if left.lost.get(&m).is_some_and(|words| words.contains(name)) {
+            return true;
+        }
+        let calls = left.calls.get(&m).map_or(&[][..], Vec::as_slice);
+        self.any_writes(k, m, calls, space, name, q)
+    }
+
+    fn any_writes(&self, k: usize, m: usize, calls: &[Called], space: Space, name: &str, q: &mut Question) -> bool {
+        // Macros are looked up to answer this, so a macro that writes macros is not followed.
+        if space == Space::Macro {
+            return self.crates[k].writes_macros && calls.iter().any(|c| c.words.contains(name) || self.crates[k].rules.values().any(|r| r.words.contains(name)));
+        }
+        calls.iter().any(|c| self.writes(k, m, c, name, 0, q))
+    }
+
+    /// Whether a macro that is called in a module may declare a name.
+    fn writes(&self, k: usize, m: usize, call: &Called, name: &str, depth: usize, q: &mut Question) -> bool {
+        q.work.set(q.work.get() + 1);
+        if depth > 8 || q.work.get() > WORK {
+            return true;
+        }
+        let found = self.a_macro(k, m, &call.path, q);
+        if self.is_librarys_code(k, m, &call.path, &found, q) {
+            return false;
+        }
+        let Some(Led { known, def: Def::Item(of, i) }) = found.told() else { return true };
+        let Some(rules) = self.crates[known].rules.get(&(of, i)) else { return true };
+        if rules.may_declare(name, &call.words) {
+            return true;
+        }
+        // The library's declare nothing but what they are given.
+        !self.is_library(known)
+            && rules.calls.iter().any(|next| {
+                let words = next.words.iter().chain(&call.words).cloned().collect();
+                self.writes(known, of, &Called { path: next.path.clone(), words }, name, depth + 1, q)
+            })
+    }
+
+    /// The macro that a path leads to in a module: one is seen in the modules inside its own too.
+    fn a_macro(&self, k: usize, m: usize, path: &[String], q: &mut Question) -> Found {
+        let [name] = path else { return self.path(k, m, false, path, Space::Macro, q) };
+        nearer(self.around(k, m, name, q), nearer(self.in_module(k, m, Space::Macro, name, None, q), self.prelude(k, Space::Macro, name, q)))
+    }
+
+    /// The macro that the modules around one have by its rules.
+    fn around(&self, k: usize, m: usize, name: &str, q: &mut Question) -> Found {
+        let c = &self.crates[k].source;
+        let (mut at, mut out) = (c.modules[m].parent, Finds::Nothing);
+        while let Some(m) = at {
+            q.work.set(q.work.get() + 1);
+            for i in c.index.modules[m].items.get(name).into_iter().flatten().filter(|i| c.modules[m].module.items[**i].kind == Kind::Macro) {
+                out = beside(out, Finds::Maybe(Led { known: k, def: Def::Item(m, *i) }));
+            }
+            at = c.modules[m].parent;
+        }
+        out
+    }
+
+    /// What another crate's name leads to.
+    fn a_crate(&self, k: usize, name: &str) -> Found {
+        match self.uses[k].get(name) {
+            None => Finds::Nothing,
+            Some(None) => Finds::Unclear,
+            Some(Some(to)) => Finds::Sure(Led { known: *to, def: Def::Module(0) }),
+        }
+    }
+
+    /// What the library's prelude has for a name.
+    fn prelude(&self, k: usize, space: Space, name: &str, q: &mut Question) -> Found {
+        let Some(library) = self.libraries[k] else { return Finds::Nothing };
+        let mut of = |known: usize, path: &[&str]| {
+            let path: Vec<String> = ["crate"].iter().chain(path).map(|p| p.to_string()).collect();
+            match self.path(known, 0, false, &path, Space::Type, q) {
+                Finds::Sure(Led { known, def: Def::Module(m) }) => self.in_module(known, m, space, name, Some((k, 0)), q),
+                _ => Finds::Unclear,
+            }
+        };
+        let core = of(library.core, &["prelude"]);
+        let Some(std) = library.std else { return core };
+        // Only a crate that is not confined has the last ones, before the others.
+        nearer(of(std, &["prelude", "unconfined"]).if_there(), beside(core, of(std, &["prelude"])))
+    }
+
+    /// What a name without a path leads to in a module.
+    fn in_scope(&self, k: usize, m: usize, space: Space, name: &str, q: &mut Question) -> Found {
+        if space == Space::Macro {
+            return self.a_macro(k, m, &[name.to_string()], q);
+        }
+        let near = self.in_module(k, m, space, name, None, q);
+        if matches!(near, Finds::Sure(_)) {
+            return near;
+        }
+        let of_crates = if space == Space::Type { self.a_crate(k, name) } else { Finds::Nothing };
+        nearer(near, nearer(of_crates, self.prelude(k, space, name, q)))
+    }
+
+    /// What a path leads to in a module.
+    fn path(&self, k: usize, m: usize, global: bool, path: &[String], space: Space, q: &mut Question) -> Found {
+        self.path_by(k, m, global, path, space, q, |w, space, name, q| w.in_scope(k, m, space, name, q))
+    }
+
+    /// The same, where `first` says what its first name leads to.
+    #[allow(clippy::too_many_arguments)]
+    fn path_by(&self, k: usize, m: usize, global: bool, path: &[String], space: Space, q: &mut Question, first: impl FnOnce(&World, Space, &str, &mut Question) -> Found) -> Found {
+        q.work.set(q.work.get() + path.len());
+        let (mut at, mut rest) = (m, path);
+        while let Some(word) = rest.first() {
+            match word.as_str() {
+                "crate" => at = 0,
+                "self" => {}
+                "super" => match self.crates[k].source.modules[at].parent {
+                    Some(p) => at = p,
+                    None => return Finds::Unclear,
+                },
+                _ => break,
+            }
+            rest = &rest[1..];
+        }
+        let walked = rest.len() < path.len();
+        let module = Finds::Sure(Led { known: k, def: Def::Module(at) });
+        let Some(name) = rest.first() else { return if space == Space::Type && walked { module } else { Finds::Nothing } };
+        let of = |n: usize| if n + 1 == rest.len() { space } else { Space::Type };
+        let mut found = match () {
+            () if walked => self.step(module, of(0), name, q),
+            () if global => self.a_crate(k, name),
+            () => first(self, of(0), name, q),
+        };
+        for (n, name) in rest.iter().enumerate().skip(1) {
+            found = self.step(found, of(n), name, q);
+        }
+        found
+    }
+
+    /// What a name after `::` leads to.
+    fn step(&self, from: Found, space: Space, name: &str, q: &mut Question) -> Found {
+        let (to, sure) = match from {
+            Finds::Sure(to) => (to, true),
+            Finds::Maybe(to) => (to, false),
+            other => return other,
+        };
+        let k = to.known;
+        let found = match to.def {
+            Def::Module(m) => self.in_module(k, m, space, name, None, q),
+            Def::Item(m, i) => match self.crates[k].item(m, i).kind {
+                Kind::Enum => nearer(self.variant(k, m, i, name), self.own_member(k, m, i, space, name, q)),
+                Kind::Struct | Kind::Union => self.own_member(k, m, i, space, name, q),
+                Kind::Trait => members(&self.crates[k].item(m, i).members, space, name, |n| Led { known: k, def: Def::OfTrait(m, i, n) }),
+                // Another name of a type.
+                Kind::Type => Finds::Unclear,
+                _ => Finds::Nothing,
+            },
+            Def::Variant(..) | Def::OfImpl(..) | Def::OfTrait(..) => Finds::Nothing,
+        };
+        if sure { found } else { found.if_there() }
+    }
+
+    fn variant(&self, k: usize, m: usize, i: usize, name: &str) -> Found {
+        let all = self.crates[k].item(m, i).variants.iter().enumerate().filter(|(_, v)| v.name == name);
+        let found = all.fold(Finds::Nothing, |out, (n, v)| {
+            let to = Led { known: k, def: Def::Variant(m, i, n) };
+            beside(out, if v.conditions.is_empty() { Finds::Sure(to) } else { Finds::Maybe(to) })
+        });
+        if found == Finds::Nothing && self.crates[k].lost(name) { Finds::Unclear } else { found }
+    }
+
+    /// What a type has by a name itself, and by no trait.
+    fn own_member(&self, k: usize, m: usize, i: usize, space: Space, name: &str, q: &mut Question) -> Found {
+        let c = &self.crates[k];
+        if c.lost(name) {
+            return Finds::Unclear;
+        }
+        let of = Led { known: k, def: Def::Item(m, i) };
+        let mut out = Finds::Nothing;
+        for (at, declared) in c.source.modules.iter().enumerate() {
+            q.work.set(q.work.get() + declared.impls.len());
+            for (n, x) in declared.impls.iter().enumerate().filter(|(_, x)| x.of_trait.is_none() && x.of.last() == Some(&c.item(m, i).name)) {
+                let found = members(&x.members, space, name, |member| Led { known: k, def: Def::OfImpl(at, n, member) });
+                if found == Finds::Nothing {
+                    continue;
+                }
+                match self.path(k, at, false, &x.of, Space::Type, q) {
+                    Finds::Sure(to) | Finds::Maybe(to) if to != of => {}
+                    Finds::Sure(_) if x.conditions.is_empty() => out = beside(out, found),
+                    Finds::Sure(_) | Finds::Maybe(_) => out = beside(out, found.if_there()),
+                    Finds::Nothing | Finds::Unclear => out = Finds::Unclear,
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Whether an item is one of those that a name may stand for.
+fn is_in(item: &Item, space: Space) -> bool {
+    match item.kind {
+        Kind::Macro => space == Space::Macro,
+        // `struct Unit;` and `struct Pair(u8, u8);` are values too.
+        Kind::Struct => space == Space::Type || (space == Space::Value && item.text.ends_with(';')),
+        Kind::Enum | Kind::Union | Kind::Trait | Kind::Type => space == Space::Type,
+        Kind::Function | Kind::Const | Kind::Static => space == Space::Value,
+        Kind::Ghost => false,
+    }
+}
+
+fn members(all: &[Member], space: Space, name: &str, led: impl Fn(usize) -> Led) -> Found {
+    let is = |m: &Member| m.name == name && match m.kind {
+        Kind::Function | Kind::Const => space == Space::Value,
+        Kind::Type => space == Space::Type,
+        _ => false,
+    };
+    let found = all.iter().enumerate().filter(|(_, m)| is(m));
+    found.fold(Finds::Nothing, |out, (n, m)| beside(out, if m.conditions.is_empty() { Finds::Sure(led(n)) } else { Finds::Maybe(led(n)) }))
+}
+
+/// The token before another, or an empty one.
+fn before<'a>(tokens: &[Lexed<'a>], i: usize, n: usize) -> &'a str {
+    i.checked_sub(n).map_or("", |i| tokens[i].text)
+}
+
+/// The words of a path to the one at `i`, and whether it starts with `::`. `None` for one that starts with a type in `<…>`.
+fn path_to(tokens: &[Lexed], i: usize) -> Option<(Vec<String>, bool, usize)> {
+    let (mut path, mut at) = (vec![tokens[i].text.to_string()], i);
+    while before(tokens, at, 1) == "::" {
+        let mut j = at - 1;
+        if matches!(before(tokens, j, 1), ">" | ">>") {
+            // The arguments of a type, as in `Vec::<u8>::new`.
+            let mut depth = 0i32;
+            loop {
+                j = j.checked_sub(1)?;
+                match tokens[j].text {
+                    ">" => depth += 1,
+                    ">>" => depth += 2,
+                    "<" => depth -= 1,
+                    "<<" => depth -= 2,
+                    ";" | "{" | "}" => return None,
+                    _ => {}
+                }
+                if depth <= 0 {
+                    break;
+                }
+            }
+            if before(tokens, j, 1) != "::" {
+                return None;
+            }
+            j -= 1;
+        }
+        match j.checked_sub(1).map(|n| &tokens[n]) {
+            Some(t) if is_word(t) => {
+                path.insert(0, t.text.to_string());
+                at = j - 1;
+            }
+            _ if j == at - 1 => return Some((path, true, at - 1)),
+            _ => return None,
+        }
+    }
+    Some((path, false, at))
+}
+
+/// The path that the word at `i` ends in the `use` it is in, whether that starts with `::`, and where the `use` is.
+fn import_to(tokens: &[Lexed], i: usize) -> Option<(Vec<String>, bool, usize)> {
+    let mut from = i;
+    while tokens[from].text != "use" {
+        from = from.checked_sub(1)?;
+        let t = &tokens[from];
+        if t.antt || !(t.kind == Lexeme::Word || matches!(t.text, "::" | "{" | "}" | "," | "*")) {
+            return None;
+        }
+    }
+    let (mut path, mut open): (Vec<String>, Vec<Vec<String>>) = (vec![], vec![]);
+    let mut n = from + 1;
+    while n <= i {
+        match tokens[n].text {
+            "::" | "*" => {}
+            "{" => open.push(path.clone()),
+            "}" => path = open.pop()?,
+            "," => path = open.last()?.clone(),
+            // The name that it gets here is the item's too.
+            "as" => n += 1,
+            "self" if !path.is_empty() => {}
+            word => path.push(word.to_string()),
+        }
+        n += 1;
+    }
+    (!path.is_empty()).then(|| (path, before(tokens, from + 2, 1) == "::", from))
+}
+
+/// The tokens that stand where a pattern may name a value, each `from..to`.
+fn patterns(tokens: &[Lexed]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    // To the first of `ends` outside every bracket from `from` on.
+    let until = |from: usize, ends: &[&str]| {
+        let mut i = from;
+        while i < tokens.len() && !(ends.contains(&tokens[i].text) || closes(&tokens[i])) {
+            i = if opens(&tokens[i]) { closing(tokens, i) } else { i + 1 };
+        }
+        i.min(tokens.len())
+    };
+    for (i, t) in tokens.iter().enumerate().filter(|(_, t)| !t.antt) {
+        match t.text {
+            "let" => out.push((i + 1, until(i + 1, &["=", ";", ":"]))),
+            "for" => out.push((i + 1, until(i + 1, &["in", "{", ";"]))),
+            "|" if i == 0 || matches!(tokens[i - 1].text, "(" | "," | "=" | "{" | ";" | "}" | "=>" | "move" | "return" | "&&" | "||" | "[" | ":" | "else" | "in") => out.push((i + 1, until(i + 1, &["|", ";"]))),
+            "fn" => {
+                let open = (i + 1..tokens.len()).find(|n| matches!(tokens[*n].text, "(" | "{" | ";"));
+                if let Some(open) = open.filter(|n| tokens[*n].text == "(") {
+                    out.push((open + 1, closing(tokens, open)));
+                }
+            }
+            "=>" => {
+                let (mut depth, mut from) = (0usize, i);
+                while from > 0 {
+                    let b = &tokens[from - 1];
+                    // A block that ends the arm before, and not a pattern's own braces.
+                    let ends = b.text == "}" && !matches!(tokens[from].text, "=>" | "|" | "if" | "@" | "," | ")" | "]");
+                    if depth == 0 && (opens(b) || b.text == "," || ends) {
+                        break;
+                    }
+                    if closes(b) {
+                        depth += 1;
+                    } else if opens(b) {
+                        depth -= 1;
+                    }
+                    from -= 1;
+                }
+                out.push((from, i));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether a piece of code may give a name to a value of its own: a parameter, or what a pattern takes apart.
+fn binds(tokens: &[Lexed], name: &str) -> bool {
+    let all: Vec<usize> = (0..tokens.len()).filter(|i| tokens[*i].text == name && !tokens[*i].antt).collect();
+    let next = |i: usize| tokens.get(i + 1).map_or("", |t| t.text);
+    if all.iter().any(|i| matches!(next(*i), ":" | "@") || matches!(before(tokens, *i, 1), "let" | "mut" | "ref")) {
+        return true;
+    }
+    let places = patterns(tokens);
+    all.iter().any(|i| before(tokens, *i, 1) != "::" && !matches!(next(*i), "(" | "{" | "::" | "!") && places.iter().any(|(from, to)| (from..to).contains(&i)))
+}
+
+/// Whether a piece of code has a generic parameter of a name, beside those of its own item.
+fn has_generic(tokens: &[Lexed], name: &str) -> bool {
+    let starts = (0..tokens.len()).filter(|i| tokens[*i].text == "<" && (before(tokens, *i, 2) == "fn" || matches!(before(tokens, *i, 1), "impl" | "for") || matches!(before(tokens, *i, 2), "struct" | "enum" | "trait" | "type" | "union")));
+    starts.into_iter().any(|from| tokens[from..].iter().take_while(|t| !matches!(t.text, "{" | "(" | ";")).any(|t| t.text == name))
+}
+
+/// What the block whose `{` is at `open` declares, as far as its statements say.
+fn block(code: &str, tokens: &[Lexed], open: usize) -> Block {
+    let mut out = Block::default();
+    let mut i = open + 1;
+    let (mut starts, mut conditional) = (true, false);
+    while i < tokens.len() && !closes(&tokens[i]) {
+        let t = &tokens[i];
+        if starts && t.text == "#" && tokens.get(i + 1).is_some_and(|n| n.text == "[") {
+            conditional |= tokens.get(i + 2).is_some_and(|n| n.text == "cfg");
+            i = closing(tokens, i + 1);
+            continue;
+        }
+        if starts && !t.antt && t.kind == Lexeme::Word {
+            // The words before an item's own.
+            let mut at = i;
+            while tokens.get(at).is_some_and(|t| matches!(t.text, "pub" | "unsafe" | "async" | "final" | "extern") || (t.text == "const" && tokens.get(at + 1).is_some_and(|n| matches!(n.text, "fn" | "unsafe" | "async")))) {
+                at += 1;
+                if tokens.get(at).is_some_and(|t| t.text == "(") {
+                    at = closing(tokens, at);
+                } else if tokens.get(at).is_some_and(|t| t.kind == Lexeme::Quoted) {
+                    at += 1;
+                }
+            }
+            let word = |n: usize| tokens.get(at + n).map_or("", |t| t.text);
+            match word(0) {
+                "use" => {
+                    let end = (at..tokens.len()).find(|n| tokens[*n].text == ";").map_or(tokens.len(), |n| n + 1);
+                    match imports_of(code, &tokens[at..end], conditional) {
+                        Some(found) => out.uses.extend(found),
+                        None => out.items.extend(tokens[at..end].iter().filter(|t| t.kind == Lexeme::Word).map(|t| t.text.to_string())),
+                    }
+                }
+                "fn" | "struct" | "enum" | "union" | "trait" | "type" | "mod" => drop(out.items.insert(word(1).to_string())),
+                "const" | "static" => drop(out.items.insert(word(if word(1) == "mut" { 2 } else { 1 }).to_string())),
+                "macro_rules" => drop(out.items.insert(word(2).to_string())),
+                _ => {
+                    let mut end = i;
+                    while tokens.get(end + 1).is_some_and(|t| t.text == "::") && tokens.get(end + 2).is_some_and(is_word) {
+                        end += 2;
+                    }
+                    if is_word(t) && tokens.get(end + 1).is_some_and(|t| t.text == "!") && tokens.get(end + 2).is_some_and(opens) {
+                        out.calls.push(called(&tokens[i..closing(tokens, end + 2)]));
+                    }
+                }
+            }
+        }
+        starts = matches!(t.text, ";" | "{") && !t.antt;
+        conditional = false;
+        i = if opens(t) {
+            starts = t.text == "{";
+            closing(tokens, i)
+        } else {
+            i + 1
+        };
+    }
+    out
+}
+
+impl World {
+    /// What a name leads to in code: from the blocks around it out.
+    fn in_code(&self, here: &Here, space: Space, name: &str, q: &mut Question) -> Found {
+        let (k, m) = (here.known, here.span.module);
+        let mut found = self.in_scope(k, m, space, name, q);
+        for b in &here.blocks {
+            let mut named = if b.items.contains(name) { Finds::Unclear } else { Finds::Nothing };
+            for u in b.uses.iter().filter(|u| u.name == name) {
+                let to = if u.path.len() == 1 && u.path[0] == name { self.path(k, m, u.global, &u.path, space, q) } else { self.imported_in(here, u, space, q) };
+                named = beside(named, if u.conditional { to.if_there() } else { to });
+            }
+            let globs = b.uses.iter().filter(|u| u.name == "*");
+            let own_macro = b.calls.iter().any(|c| here.blocks.iter().any(|b| c.path.first().is_some_and(|p| b.items.contains(p))));
+            let far = if own_macro || self.any_writes(k, m, &b.calls, space, name, q) { Finds::Unclear } else { self.by_globs((k, m), globs, space, name, None, q) };
+            found = nearer(nearer(named, far), found);
+        }
+        found
+    }
+
+    /// What an import inside a function leads to. One whose first name the function declares itself is not followed.
+    fn imported_in(&self, here: &Here, u: &Use, space: Space, q: &mut Question) -> Found {
+        let first = u.path.first().map_or("", String::as_str);
+        let own = !u.global && here.blocks.iter().any(|b| b.items.contains(first) || b.uses.iter().any(|o| o.name == first && !std::ptr::eq(o, u)));
+        if own { Finds::Unclear } else { self.imported(here.known, here.span.module, u, space, q) }
+    }
+
+    /// What the name at a byte of a crate's file leads to, when the source settles it.
+    pub fn at(&self, k: usize, file: &str, byte: usize) -> Option<Led> {
+        let known = &self.crates[k];
+        if let Some(def) = known.declared_at(file, byte) {
+            return Some(Led { known: k, def });
+        }
+        let spans = known.source.left.spans.iter().filter(|s| s.file == file && s.bytes.start <= byte && byte <= s.bytes.end);
+        let span = spans.min_by_key(|s| s.bytes.len()).filter(|s| s.part != Part::Rules)?;
+        let whole = known.files.get(file)?;
+        let code = whole.get(span.bytes.clone())?;
+        // AnTT is told by what comes before it, which the span starts early enough for.
+        let tokens = plain(code);
+        let byte = byte - span.bytes.start;
+        let touches = |t: &&Lexed| !t.antt && is_word(t) && t.at <= byte && byte <= t.at + t.text.len();
+        let i = tokens.iter().position(|t| touches(&t))?;
+        let mut q = Question::new();
+
+        let mut open: Vec<usize> = Vec::new();
+        for (n, t) in tokens[..i].iter().enumerate() {
+            if opens(t) {
+                open.push(n);
+            } else if closes(t) {
+                open.pop();
+            }
+        }
+        // The blocks and, in a part that does not read, what else starts with a `{`.
+        let blocks = open.iter().filter(|b| tokens[**b].text == "{").map(|b| block(code, &tokens, *b)).collect();
+        let here = Here { known: k, span, tokens, blocks };
+        self.told_at(&here, i, &open, &mut q).filter(|_| q.work.get() <= WORK)
+    }
+
+    fn told_at(&self, here: &Here, i: usize, open: &[usize], q: &mut Question) -> Option<Led> {
+        let (k, m, tokens) = (here.known, here.span.module, &here.tokens[..]);
+        let next = |n: usize| tokens.get(i + n).map_or("", |t| t.text);
+        let one = |found: Vec<Found>| found.into_iter().fold(Finds::Nothing, beside).told();
+        if let Some((path, global, from)) = import_to(tokens, i) {
+            if from > 0 && here.span.part == Part::Lost && !matches!(before(tokens, from, 1), "pub" | ")" | "]" | ";" | "{" | "}") {
+                return None;
+            }
+            let u = Use { global, name: String::new(), path, docs: String::new(), place: crate::Place { file: String::new(), line: 0 }, seen: Seen::Private, conditional: false };
+            let spaces = if next(1) == "::" { &SPACES[..1] } else { &SPACES[..] };
+            return one(spaces.iter().map(|s| if here.blocks.is_empty() { self.path(k, m, u.global, &u.path, *s, q) } else { self.imported_in_place(here, &u, *s, q) }).collect());
+        }
+        // Of a part that does not read, only code is taken for code.
+        if here.span.part == Part::Lost {
+            let first = tokens.iter().scan(false, |skip, t| Some((std::mem::replace(skip, t.text == "#"), t))).find(|(_, t)| matches!(t.text, "fn" | "impl" | "trait" | "struct" | "enum" | "mod" | "use" | "macro_rules" | "type" | "union" | "ghost"));
+            if first.is_none_or(|(_, t)| t.text != "fn") {
+                return None;
+            }
+        }
+        for b in open {
+            match before(tokens, *b, 1) {
+                // An attribute.
+                "#" => return None,
+                "!" if tokens[*b].text == "[" && before(tokens, *b, 2) == "#" => return None,
+                "!" => {
+                    let (path, ..) = path_to(tokens, b.checked_sub(2).filter(|n| is_word(&tokens[*n]))?)?;
+                    if !self.takes_code(here, &path, q) {
+                        return None;
+                    }
+                }
+                name if before(tokens, *b, 2) == "!" && !name.is_empty() && before(tokens, *b, 3) == "macro_rules" => return None,
+                _ => {}
+            }
+            // An impl or a trait inside a function has a `Self` and generics of its own.
+            let statement = (0..*b).rev().take_while(|n| !matches!(tokens[*n].text, ";" | "{" | "}")).last().map_or("", |n| tokens[n].text);
+            if matches!(statement, "impl" | "trait") {
+                return None;
+            }
+        }
+        let name = tokens[i].text;
+        let last = next(1) != "::" || next(2) == "<";
+        match before(tokens, i, 1) {
+            // A method, a field, or what is being declared.
+            "." | "$" | "fn" | "struct" | "enum" | "union" | "trait" | "type" | "static" | "mod" | "ghost" | "const" | "macro_rules" => return None,
+            "!" if before(tokens, i, 2) == "macro_rules" => return None,
+            "crate" if before(tokens, i, 2) == "extern" => return self.a_crate(k, name).told(),
+            _ => {}
+        }
+        let (path, global, _) = path_to(tokens, i)?;
+        let single = path.len() == 1 && !global;
+        // A field, a parameter or an associated type.
+        if single && (next(1) == ":" || (next(1) == "=" && matches!(before(tokens, i, 1), "<" | ","))) {
+            return None;
+        }
+        let spaces: &[Space] = match next(1) {
+            "::" if !last => &[Space::Type],
+            "!" if matches!(next(2), "(" | "[" | "{") => &[Space::Macro],
+            "(" => &[Space::Value],
+            _ => &[Space::Type, Space::Value],
+        };
+        let first = path[0].as_str();
+        if !global && (here.span.generics.has(first) || has_generic(tokens, first)) {
+            return None;
+        }
+        if single && last && PRIMITIVES.contains(&name) {
+            return None;
+        }
+        let found = spaces.iter().map(|space| {
+            let found = if first == "Self" { self.of_self(here, &path[1..], *space, q) } else { self.path_by(k, m, global, &path, *space, q, |w, s, name, q| w.in_code(here, s, name, q)) };
+            match &found {
+                // A module is neither a type nor a value.
+                Finds::Sure(l) | Finds::Maybe(l) if last && matches!(l.def, Def::Module(_)) => Finds::Nothing,
+                // Only a function gives way to a local of its name.
+                Finds::Sure(l) if self.is_no_function(*l) => found,
+                _ if single && *space == Space::Value && binds(tokens, name) => Finds::Unclear,
+                _ => found,
+            }
+        });
+        one(found.collect())
+    }
+
+    /// What the path of a `use` that stands in a block leads to.
+    fn imported_in_place(&self, here: &Here, u: &Use, space: Space, q: &mut Question) -> Found {
+        let first = u.path.first().map_or("", String::as_str);
+        if !u.global && here.blocks.iter().any(|b| b.items.contains(first)) { Finds::Unclear } else { self.path(here.known, here.span.module, u.global, &u.path, space, q) }
+    }
+
+    fn is_no_function(&self, l: Led) -> bool {
+        match l.def {
+            Def::Item(m, i) => self.crates[l.known].item(m, i).kind != Kind::Function,
+            Def::Variant(..) => true,
+            _ => false,
+        }
+    }
+
+    /// What `Self`, and a path from it, leads to: the type that the impl is for.
+    fn of_self(&self, here: &Here, rest: &[String], space: Space, q: &mut Question) -> Found {
+        let (k, m) = (here.known, here.span.module);
+        let Some(of) = here.span.of.and_then(|n| self.crates[k].source.modules[m].impls.get(n)).map(|x| &x.of).filter(|of| !of.is_empty()) else { return Finds::Unclear };
+        if rest.is_empty() && space != Space::Type {
+            return Finds::Nothing;
+        }
+        let found = self.path(k, m, false, of, Space::Type, q);
+        rest.iter().enumerate().fold(found, |found, (n, name)| self.step(found, if n + 1 == rest.len() { space } else { Space::Type }, name, q))
+    }
+
+    /// Whether a macro that is called in code is one of the library's whose arguments are code as it stands.
+    fn takes_code(&self, here: &Here, path: &[String], q: &mut Question) -> bool {
+        let (k, m) = (here.known, here.span.module);
+        let found = self.path_by(k, m, false, path, Space::Macro, q, |w, s, name, q| w.in_code(here, s, name, q));
+        let own = here.blocks.iter().any(|b| !b.uses.is_empty() || path.first().is_some_and(|p| b.items.contains(p)));
+        (found != Finds::Unclear || !own) && self.is_librarys_code(k, m, path, &found, q)
+    }
+
+    /// Whether a path in a module that leads to `found` is one of those macros. The library has two of some, one for a crate that is confined: then it is
+    /// enough that no other comes before them.
+    fn is_librarys_code(&self, k: usize, m: usize, path: &[String], found: &Found, q: &mut Question) -> bool {
+        let Some(name) = path.last().filter(|n| TAKES_CODE.contains(&n.as_str())) else { return false };
+        match found {
+            Finds::Sure(l) | Finds::Maybe(l) => self.is_library(l.known),
+            Finds::Nothing => false,
+            Finds::Unclear => path.len() == 1 && nearer(self.around(k, m, name, q), self.in_module(k, m, Space::Macro, name, None, q)) == Finds::Nothing,
+        }
+    }
+}
+
+/// What a name leads to, for a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    /// Its path, from its crate's name.
+    pub path: Vec<String>,
+    /// Its declaration as it is written, with its contract.
+    pub text: Text,
+    /// The header of the impl that it is in.
+    pub header: Option<String>,
+    pub conditions: Vec<String>,
+    /// A function that has to be proved to end without a panic.
+    pub total: bool,
+    pub docs: String,
+    pub file: String,
+    /// The line that its declaration starts on, from 1.
+    pub line: usize,
+    /// Where its name is in the file, in bytes. A module's is the start of its file.
+    pub at: std::ops::Range<usize>,
+}
+
+/// A declaration's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    pub whole: String,
+    /// What its users see of it, where that is less.
+    pub open: Option<String>,
+}
+
+impl World {
+    /// Describes what a name leads to.
+    pub fn named(&self, led: Led) -> Named {
+        let known = &self.crates[led.known];
+        let modules = &known.source.modules;
+        let at = |at: usize, name: &str| at..at + name.len();
+        let within = |m: usize, names: &[&str]| modules[m].module.path.iter().map(String::as_str).chain(names.iter().copied()).map(str::to_string).collect();
+        let member = |m: usize, of: &str, header: Option<String>, conditions: &[String], x: &Member| Named {
+            path: within(m, &[of, &x.name]),
+            text: Text { whole: x.text.clone(), open: None },
+            header,
+            conditions: conditions.iter().chain(&x.conditions).cloned().collect(),
+            total: x.total,
+            docs: x.docs.clone(),
+            file: x.place.file.clone(),
+            line: x.place.line,
+            at: at(x.at, &x.name),
+        };
+        match led.def {
+            Def::Module(m) => {
+                let module = &modules[m].module;
+                let name = module.path.last().map_or("", String::as_str);
+                // One in braces is where its name is, and another is its file.
+                let inline = module.named.as_ref().filter(|(file, _)| *file == module.place.file);
+                Named {
+                    path: module.path.clone(),
+                    text: Text { whole: format!("{} {name}", if m == 0 { "crate" } else { "mod" }), open: None },
+                    header: None,
+                    conditions: module.conditions.clone(),
+                    total: false,
+                    docs: module.docs.clone(),
+                    file: module.place.file.clone(),
+                    line: module.place.line,
+                    at: inline.map_or(0..0, |(_, n)| at(*n, name)),
+                }
+            }
+            Def::Item(m, i) => {
+                let item = known.item(m, i);
+                Named {
+                    path: within(m, &[&item.name]),
+                    text: Text { whole: item.text.clone(), open: item.open_text.clone() },
+                    header: None,
+                    conditions: item.conditions.clone(),
+                    total: item.total,
+                    docs: item.docs.clone(),
+                    file: item.place.file.clone(),
+                    line: item.place.line,
+                    at: at(item.at, &item.name),
+                }
+            }
+            Def::Variant(m, i, n) => {
+                let (item, v) = (known.item(m, i), &known.item(m, i).variants[n]);
+                Named {
+                    path: within(m, &[&item.name, &v.name]),
+                    text: Text { whole: v.text.clone(), open: None },
+                    header: Some(format!("enum {}", item.name)),
+                    conditions: v.conditions.clone(),
+                    total: false,
+                    docs: v.docs.clone(),
+                    file: v.place.file.clone(),
+                    line: v.place.line,
+                    at: at(v.at, &v.name),
+                }
+            }
+            Def::OfImpl(m, i, n) => {
+                let x = &modules[m].impls[i];
+                member(m, x.of.last().map_or("", String::as_str), Some(x.header.clone()), &x.conditions, &x.members[n])
+            }
+            Def::OfTrait(m, i, n) => {
+                let item = known.item(m, i);
+                member(m, &item.name, Some(item.text.clone()), &item.conditions, &item.members[n])
+            }
+        }
+    }
+
+    /// Whether an item is a macro or a trait, which are shown without what is in them.
+    pub fn is_shown_closed(&self, led: Led) -> bool {
+        matches!(led.def, Def::Item(m, i) if matches!(self.crates[led.known].item(m, i).kind, Kind::Macro | Kind::Trait))
+    }
+}
+
+impl Known {
+    /// What a name that is declared at a byte of a file is the name of.
+    fn declared_at(&self, file: &str, byte: usize) -> Option<Def> {
+        let holds = |at: usize, name: &str| (at..=at + name.len()).contains(&byte);
+        for (m, declared) in self.source.modules.iter().enumerate() {
+            let module = &declared.module;
+            if module.named.as_ref().is_some_and(|(f, at)| f == file && holds(*at, module.path.last().map_or("", String::as_str))) {
+                return Some(Def::Module(m));
+            }
+            for (i, item) in module.items.iter().enumerate().filter(|(_, i)| i.place.file == file) {
+                if holds(item.at, &item.name) {
+                    return Some(Def::Item(m, i));
+                }
+                if let Some(n) = item.variants.iter().position(|v| holds(v.at, &v.name)) {
+                    return Some(Def::Variant(m, i, n));
+                }
+                if let Some(n) = item.members.iter().position(|x| x.kind != Kind::Macro && holds(x.at, &x.name)) {
+                    return Some(Def::OfTrait(m, i, n));
+                }
+            }
+            for (i, x) in declared.impls.iter().enumerate().filter(|(_, x)| x.place.file == file) {
+                if let Some(n) = x.members.iter().position(|x| x.kind != Kind::Macro && holds(x.at, &x.name)) {
+                    return Some(Def::OfImpl(m, i, n));
+                }
+            }
+        }
+        None
+    }
+}

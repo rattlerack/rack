@@ -25,3 +25,4 @@ rack-release.workspace = true
 rack-terminal.workspace = true
 rack-lsp.workspace = true
 rack-schema.workspace = true
+rack-source.workspace = true

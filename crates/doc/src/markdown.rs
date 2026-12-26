@@ -19,6 +19,45 @@ pub(crate) struct Fit<'a> {
     pub prefix: &'a str,
 }
 
+/// Documentation as Markdown that an editor may draw as it is: HTML in it is text, an image is a link to it, and so is a link that leads to
+/// the web or to mail; any other is text.
+pub fn tame(docs: &str) -> String {
+    let mut text = docs.to_string();
+    // What is mended may come to be read another way, so it is read again.
+    for _ in 0..4 {
+        let edits = wild(&text);
+        if edits.is_empty() {
+            return text;
+        }
+        for (at, taken, put) in edits.into_iter().rev() {
+            text.replace_range(at..at + taken, put);
+        }
+    }
+    let longest = docs.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}text\n{docs}\n{fence}")
+}
+
+/// What in a Markdown text is HTML, an image or a link elsewhere: where each has a character to change, how many there go, and what comes in their place.
+fn wild(text: &str) -> Vec<(usize, usize, &'static str)> {
+    let mut out = Vec::new();
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH).into_offset_iter() {
+        match event {
+            Event::Html(_) | Event::InlineHtml(_) => out.extend(text[range.clone()].match_indices('<').map(|(i, _)| (range.start + i, 1, "&lt;"))),
+            Event::Start(Tag::Image { dest_url, .. }) if external(&dest_url).is_some() => out.push((range.start, 1, "")),
+            Event::Start(Tag::Image { dest_url: to, .. } | Tag::Link { dest_url: to, .. }) if external(&to).is_none() => match text[range.clone()].find(['[', '<']) {
+                Some(i) if text.as_bytes()[range.start + i] == b'<' => out.push((range.start + i, 1, "&lt;")),
+                Some(i) => out.push((range.start + i, 0, "\\")),
+                None => {}
+            },
+            _ => {}
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// The id that GitHub gives a heading.
 fn slug(text: &str) -> String {
     text.trim().to_lowercase().chars().filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' ')).map(|c| if c == ' ' { '-' } else { c }).collect()
@@ -250,5 +289,16 @@ mod tests {
             shown(&source);
         }
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn what_an_editor_draws_has_no_html_no_image_and_no_link_elsewhere() {
+        assert_eq!(tame("Plain `<b>` and [a](https://a.b/c), <https://a.b>.\n\n```\n<b>\n```"), "Plain `<b>` and [a](https://a.b/c), <https://a.b>.\n\n```\n<b>\n```");
+        assert_eq!(tame("a <img src=x onerror=y> b\n\n<div>\nx\n</div>"), "a &lt;img src=x onerror=y> b\n\n&lt;div>\nx\n&lt;/div>");
+        assert_eq!(tame("![p](https://a.b/p.png)"), "[p](https://a.b/p.png)");
+        for (wild, no) in [("[a](command:run)", "command:"), ("[a](../b.md)", "../b.md"), ("![a](javascript:x)", "javascript:"), ("[![a](javascript:x)](https://ok)", "javascript:"), ("<javascript:x>", "javascript:"), ("[a][b]\n\n[b]: command:run", "command:")] {
+            let html = html(&tame(wild), &Fit { target: &|to| Some(to.to_string()), top: 1, prefix: "" }).into_string();
+            assert!(!html.contains(&format!("href=\"{no}")) && !html.contains("<img"), "{wild} became {html}");
+        }
     }
 }
