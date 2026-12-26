@@ -42,7 +42,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/progress` | What a command reports while it works: its steps, how far each is, notes and warnings |
 | `crates/terminal` | How rack speaks to a person: the live view, lines, questions, colours and marks, and what Ctrl-C does |
 | `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document that rack and its registry exchange |
-| `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, and a crate's items with their contracts and documentation |
+| `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, a crate's items with their contracts and documentation, and which item a name leads to |
 | `crates/doc` | The reference pages of crates, drawn from their source: the files of `rack doc`, and what `rack registry reference` writes, with their stylesheet and fonts |
 | `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
@@ -74,7 +74,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step`, `usable` and `old`,
 `crates/publish` its `Rack.Ledger.apply`, `crates/toolchain` its `Rack.ToolchainStore`
 decisions, `crates/project` its `Rack.Project.decideFresh` and
-`decideGenerated` and `Rack.Check.decide`, `crates/release` its `Rack.SelfUpdate` decisions, `crates/lsp` its `Rack.Editor` decisions, and `crates/registry` its `Rack.Project.wanted`, definition
+`decideGenerated` and `Rack.Check.decide`, `crates/release` its `Rack.SelfUpdate` decisions, `crates/lsp` its `Rack.Editor` decisions, `crates/source` its `Rack.Names`, and `crates/registry` its `Rack.Project.wanted`, definition
 by definition. A defect in them is fixed in the
 model first.
 
