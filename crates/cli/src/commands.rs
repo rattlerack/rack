@@ -193,7 +193,7 @@ all that it reads are the same: the result of an earlier build of yours, one you
 imported, or the one the registry publishes with a can. rack says how many it took. A
 program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. rack
 never locks again on its own: a stale lock fails with status 5.",
-        result: "{target, artifactPath, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}}; in a workspace, members: [{name, target, artifactPath}]",
+        result: "{target, artifactPath, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}}, reach only of a Mac's program: {target, startsThreads, notes}; in a workspace, members: [{name, target, artifactPath, reach}]",
         ..PLAIN
     },
     Command {
