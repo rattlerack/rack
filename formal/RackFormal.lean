@@ -26,3 +26,5 @@ import RackFormal.Names
 import RackFormal.NamesLaws
 import RackFormal.Types
 import RackFormal.TypesLaws
+import RackFormal.Skills
+import RackFormal.SkillsLaws

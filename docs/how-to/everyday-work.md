@@ -190,6 +190,8 @@ The setting is for the crate that has the constant. A project that depends on it
 
 ## Use rack from a script or an agent
 
+To have an AI agent know Rattle and these commands, [write its skills into the project](work-with-an-ai-agent.md).
+
 Give `--json`. rack then prints one JSON object a line on stdout, never asks anything, and exits with a
 [status that says what kind of failure it was](../reference/cli.md#exit-statuses-and-error-codes):
 

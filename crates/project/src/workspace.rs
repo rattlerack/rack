@@ -13,6 +13,7 @@ use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
 use crate::Wait;
+use crate::skills::Skills;
 use crate::members::{MemberInfo, Refusal, decide_workspace};
 
 /// The workspace's file, at its top.
@@ -134,8 +135,9 @@ fn listing(top: &Path, parent: &Path, m: &Manifest) -> Result<Vec<u8>> {
 
 /// Makes the project `name` in a new folder in `parent`, as [`init`] does, as a member of the
 /// workspace at `top`. The members are decided on with it first, and the list written with it: what
-/// is refused leaves the workspace as it was, with nothing made.
-pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest, wait: Wait) -> Result<InitResult> {
+/// is refused leaves the workspace as it was, with nothing made. An agent's skills, when they are given, go to the top, where one set is for
+/// every member.
+pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest, skills: Option<&Skills>, wait: Wait) -> Result<InitResult> {
     let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
     let m = new_manifest(name, kind, &toolchain.id)?;
     listing(top, &parent, &m)?;
@@ -143,11 +145,17 @@ pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, toolchain:
     let result = (|| {
         // Again, now that no other operation changes the workspace.
         let listed = listing(top, &parent, &m)?;
-        let made = init(&parent, name, kind, toolchain)?;
+        if let Some(skills) = skills {
+            skills.plan(top)?;
+        }
+        let mut made = init(&parent, name, kind, toolchain)?;
         p.commit(&[(WORKSPACE_FILE.to_string(), listed)].into()).map_err(|e| {
             let code = e.code;
             Error::wrap(code, e, format!("made {}, and could not list it: add its folder to {WORKSPACE_FILE}", made.path.display()))
         })?;
+        if let Some(skills) = skills {
+            made.skills = p.write_skills(skills)?.written.iter().map(|path| top.join(path)).collect();
+        }
         Ok(made)
     })();
     p.close()?;

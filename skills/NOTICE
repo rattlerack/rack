@@ -1,0 +1,13 @@
+Rattle
+Copyright 2026 Anthropic PBC
+
+This product includes software developed at Anthropic PBC.
+
+The skills in the folders rattle and antt were adapted from the skills of Rattle,
+its guide and its reference, by RattleRack contributors, for projects of rack:
+{{source}}
+Each changed file says so and names its original. They are licensed under the
+Apache License, Version 2.0 (LICENSE, beside this file).
+
+RattleRack is independent tooling. It is not affiliated with or endorsed by the
+authors of the Rattle language, and it is not an Anthropic product.

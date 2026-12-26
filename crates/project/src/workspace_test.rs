@@ -11,7 +11,7 @@ use crate::{crash, BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_mo
 
 /// rack init of a library below the workspace at `top`, in `parent`.
 fn init_below(top: &Path, parent: &str, name: &str) -> Result<()> {
-    init_member(top, &top.join(parent), name, "lib", &crate::generate_test::test_toolchain(), crate::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false }).map(drop)
+    init_member(top, &top.join(parent), name, "lib", &crate::generate_test::test_toolchain(), None, crate::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false }).map(drop)
 }
 
 /// Every file and folder below `dir`, with each file's content.

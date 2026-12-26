@@ -245,6 +245,7 @@ fn dispatch(s: &Session) -> Result<Ended> {
             Some(_) => project::cache_prune(s),
             None => match name {
                 "init" => project::init(s),
+                "skills" => project::skills(s),
                 "setup" => updates::setup_command(s),
                 "doctor" => doctor(s),
                 "search" => discover::search(s),
@@ -305,7 +306,9 @@ fn toolchain_command(s: &Session, sub: &str) -> Result<Answer> {
             let id = s.choose("id", "the project's toolchain", false, NONE, || installed(s.manager()?, false))?;
             let env = project::workflow_env(ctx, s.manager()?);
             let res = rack_workflow::use_toolchain(&env, &ctx.cwd()?, &id)?;
-            Ok(project::stale_note(Answer::did(J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale))]), format!("the project now uses toolchain {}", res.id)), res.lock_stale))
+            let result = J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale)), ("skillsStale", J::Bool(res.skills_stale))]);
+            let a = project::stale_note(Answer::did(result, format!("the project now uses toolchain {}", res.id)), res.lock_stale);
+            Ok(if res.skills_stale { a.more("the skills for an AI agent are another toolchain's now: run `rack skills`") } else { a })
         }
         _ => {
             let id = s.choose("id", "a toolchain to remove", false, "no toolchain but the default is installed", || installed(s.manager()?, true))?;

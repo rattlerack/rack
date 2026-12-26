@@ -167,3 +167,7 @@ doc --help
 doc now
 registry reference --help
 registry reference --out /tmp/x
+skills --help
+--json skills --help
+skills now
+--offline skills

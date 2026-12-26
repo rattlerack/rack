@@ -98,7 +98,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "lsp"]),
+    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "lsp", "skills"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
@@ -109,7 +109,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
         params: &[needed("name", "NAME", "the project's name, and its new folder's: a-z, then up to 47 of a-z, 0-9 and _, the last not _")],
-        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library crate"), flag("toolchain", "ID", false, "the toolchain to use, installed first if it is not; by default, the workspace's, or else the default toolchain")],
+        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library crate"), flag("toolchain", "ID", false, "the toolchain to use, installed first if it is not; by default, the workspace's, or else the default toolchain"), switch("skills", "with the skills for an AI agent, as rack skills writes them")],
         what: "make a new project in the folder NAME",
         more: "Makes rack.toml, the kind's template (src/main.rt for bin, src/lib.rt with LICENSE for
 lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a .gitignore and a
@@ -119,7 +119,7 @@ made.
 
 A name that is Rattle's, its library's, a Bazel module's in the toolchain or rack's own is
 refused, so that a crate can be published as a can under the name it has.",
-        result: "{path, name, toolchain}",
+        result: "{path, name, toolchain}; with --skills, skills: the files of the skills that it wrote",
         ..PLAIN
     },
     Command {
@@ -219,6 +219,19 @@ file of a project is opened or saved, it runs `rack --offline check` and marks e
 and each unproved goal on its line. In .rt files it answers hover and definition from the
 sources. It passes hover, definition, formatting and colours of .antt files on to the AnTT
 of the project's toolchain.",
+        ..PLAIN
+    },
+    Command {
+        name: "skills",
+        what: "tell an AI agent how to work here: write its skills into the project",
+        more: "Writes three skills in the Agent Skills format, for the project's toolchain: rattle and
+antt for the language and its proofs, and rack for these commands. They go to
+.agents/skills, with links to them in .claude/skills. In a workspace they go to its top.
+Commit them with the project.
+
+Run it again after `rack toolchain use`, or with a newer rack, to bring them up to date.
+When a file is not as rack wrote it, rack writes nothing and names it.",
+        result: "{toolchain, written, unchanged, removed}: the files' paths",
         ..PLAIN
     },
     Command {
@@ -388,7 +401,7 @@ installed from the same archive is checked again.",
         steps: &["catalog", "check"],
         what: "select an installed toolchain for the project here",
         more: "Changes rack.toml, or that of every member of the workspace; the lock is then stale.",
-        result: "{id, lockStale}",
+        result: "{id, lockStale, skillsStale}",
         ..PLAIN
     },
     Command {

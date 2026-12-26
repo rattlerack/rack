@@ -1,0 +1,87 @@
+---
+name: rack
+description: Check, build, test and run a Rattle project with rack, read a failed proof as data, and change its dependencies. Use in a folder with a rack.toml or rack-workspace.toml, and for rack's errors.
+license: Apache-2.0 (LICENSE and NOTICE, beside this file)
+metadata:
+  toolchain: "{{toolchain}}"
+---
+
+# Working in a project of rack
+
+rack is the package manager and build tool of this project, which uses Rattle toolchain {{toolchain}}. This page has its commands. For Rattle code, contracts and proofs, use the `rattle` skill, and for AnTT's syntax and tactics the `antt` skill.
+
+## The files
+
+| Path | What it holds |
+|---|---|
+| `rack.toml` | The project's name, kind (`bin` or `lib`), version, toolchain and dependencies |
+| `src/`, `specs/`, `proofs/`, `lemmas/` | The code with its contracts, what the contracts say, their proofs, and lemmas for other crates |
+| `rack.lock`, `MODULE.bazel`, `BUILD.bazel` | Written by `rack lock`. Never edit them. Commit them with `rack.toml`. |
+| `.rack/` | rack's own, and not committed: `out/` has what was built, `reports/` the logs, and `toolchain` leads to the toolchain, with the library's sources |
+| `rack-workspace.toml` | In a folder above, if several projects share one lock. `rack.lock` and `.rack/` are then beside it. |
+
+rack is the only way to build here. It runs the compiler and the proof checker in a sandbox of its own, so don't call them yourself.
+
+## The loop
+
+Run every command in the project's folder.
+
+1. A project with no `rack.lock` needs `rack lock` first.
+2. After each edit: `rack --json --progress none check`, or `rack --json --progress none check PREFIX` for the functions whose names start with PREFIX, and what they use. It checks types, contracts and proofs, the tests' too.
+3. When nothing is open: `rack test`, or `rack test NAME` for the tests whose names contain NAME. It proves everything, then runs the tests.
+4. Before you say that something is proved: `rack build` and `rack test`, with no NAME. A pass of `rack check` is no proof of the project, and its answer says so: `"proofsChecked":false`.
+
+`rack verify` proves everything again from scratch, taking no result that was kept. It is for a release, not for each edit.
+
+## Read a failure
+
+With `--json`, the last line of stdout is the answer: `{"type":"result","ok":true,"result":{..}}` or `{"type":"result","ok":false,"error":{"code":..,"message":..,"details":{..}}}`. For a proof that fails, `error.details.failures` has an entry for each function, with `file`, `line`, `message` and its `goals`:
+
+| Field of a goal | What it says |
+|---|---|
+| `name` | Which goal it is, such as `returns`. An answer to it in `proofs/` is named after the function and the goal, as `clamp-returns`. |
+| `line` | The line of the code that has to meet it |
+| `statement`, `names` | What has to hold, and what its names stand for |
+| `why` | Why it is open. Where it is false, values that break it. |
+| `known` | The facts there that the goals before it did not have. With theirs, it is all that is known. |
+| `start` | Text to start its proof from, for `proofs/Lib.antt` |
+| `text` | The same for a person, cut at 20 lines |
+
+Read `why` first. Values that can happen mean that the code or the contract is wrong, so mend that. Values that can't happen mean that a fact is missing: an invariant, a callee's `ensures` or a lemma. If it shows no values, the tactic may only need a lemma.
+
+An answer that cites goals needs these two lines on top of `proofs/Lib.antt`, above the imports. A new project's file lacks them.
+
+```antt
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+```
+
+`error.details.log` names the file with all that the compiler wrote.
+
+## Other commands
+
+| To | Run |
+|---|---|
+| Run the program, confined | `rack run -- ARGUMENTS` |
+| Get the program's file | `rack build`, then `.rack/out/NAME` |
+| Read the library's sources, with their contracts | `rack fetch` once, then search below `.rack/toolchain/rattle/library/` |
+| Find a verified library, a can | `rack search WORDS`, `rack info NAME` |
+| Use one | `rack add NAME@VERSION`, then `rack lock` |
+| See what the cans of the project offer | `rack doc`, which writes pages to `.rack/doc/` |
+| Compute a constant with another crate's code | `const-eval = true` in `rack.toml`, above `[dependencies]`, then `rack lock` |
+| Make a project | `rack init NAME --kind bin` or `--kind lib` |
+| Learn a command's arguments, flags and result | `rack --json COMMAND --help` |
+
+## When a command is refused
+
+| Code | Do |
+|---|---|
+| `STALE_LOCK` | Run `rack lock`. It is needed after a change of `rack.toml`, and after the first test is written or the last one removed. |
+| `STALE_LOCK`, and a generated file was edited by hand | Put what you wanted into `rack.toml`, then run `rack lock --regenerate`, which keeps a copy of the edit |
+| `PROOF_FAILED`, `BUILD_FAILED`, `TEST_FAILED` | Read `error.details.failures` |
+| `INVALID_MANIFEST`, `INVALID_ARGUMENT` | The message names the field or the flag |
+| `UNSUPPORTED_HOST` | rack can't make its sandbox. If your tool runs commands in a sandbox too, ask the person to let `rack` run outside it. |
+| `NETWORK` | `rack lock`, `rack add` and a first `rack fetch` need the network. After that, `rack --offline check` and `rack --offline build` need none. |
+| `LOCKED` | Another rack works in the project, perhaps an editor's. Wait, and run it again. |
+
+If a claim can't be proved, say which goal is open and why. Don't weaken a contract, or take a claim or a test away, to get a pass.

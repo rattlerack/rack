@@ -45,7 +45,7 @@ fn init_makes_bin_and_lib_projects() {
     for (name, kind, want_files) in cases {
         let parent = temp_dir("init");
         let res = init(&parent, name, kind, &test_toolchain()).unwrap();
-        assert_eq!(res, InitResult { path: parent.join(name), name: name.into(), toolchain: "0.1.0".into() }, "{kind}");
+        assert_eq!(res, InitResult { path: parent.join(name), name: name.into(), toolchain: "0.1.0".into(), skills: vec![] }, "{kind}");
         let files: Vec<String> = tree(&res.path).into_keys().filter(|p| !p.ends_with('/')).collect();
         assert_eq!(files, want_files, "{kind}: files");
         let mut want = manifest(name, kind, "0.1.0", "0.1.0", &[]);
