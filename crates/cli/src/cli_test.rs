@@ -959,6 +959,33 @@ fn test_can_list() {
     assert!(ran.code == 0 && ran.stdout.contains("the can has no NOTICE, and its repository has") && ran.stdout.contains("no commit yet"), "{} {}", ran.stdout, ran.stderr);
 }
 
+// With a recipe, can list tells the author's own Bazel file, which is left out, from the one that rack makes, and
+// which files are the root's.
+#[test]
+fn test_can_list_by_a_recipe() {
+    let home = Home::new("cli-can-list-recipe");
+    let toolchain = rack_workflow::generation_toolchain("0.1.0");
+    let made = rack_project::init(home.path(), "example", "lib", &toolchain).unwrap().path;
+    let (clone, recipe) = (home.path().join("clone"), home.path().join("0.1.0.toml"));
+    let lib = clone.join("lib");
+    std::fs::create_dir(&clone).unwrap();
+    std::fs::rename(&made, &lib).unwrap();
+    std::fs::rename(lib.join("rack.toml"), &recipe).unwrap();
+    std::fs::rename(lib.join("LICENSE"), clone.join("LICENSE")).unwrap();
+    std::fs::remove_file(lib.join("MODULE.bazel")).unwrap();
+    std::fs::write(lib.join("BUILD.bazel"), "# the author's\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "one"]] {
+        let run = std::process::Command::new("git").arg("-C").arg(&clone).args(args).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").status();
+        assert!(run.unwrap().success(), "git {args:?}");
+    }
+    let ran = invoke_in(&no_env, &lib, &["can", "list", "--recipe", "../../0.1.0.toml"]);
+    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE  (from the root of the author's repository)\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  BUILD.bazel  (the author's own)\n";
+    assert_eq!((ran.code, ran.stdout.as_str(), ran.stderr.as_str()), (0, want, ""));
+    let ran = invoke_in(&no_env, &lib, &["--json", "can", "list", "--recipe", "../../0.1.0.toml"]);
+    let v: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+    assert_eq!(v["result"]["fromRoot"], serde_json::json!(["LICENSE"]), "{v}");
+}
+
 // On a catalog a year old the commands that read it succeed, and say once how old it is: on stderr,
 // or with --json in a record of its own.
 #[test]
