@@ -107,7 +107,7 @@ The model tests' build script compiles `formal/` with Lean 4.35.0 through elan
 (`ELAN_HOME`) and generates the model's Rust package with lungo-build 1.132.0,
 the release `formal/lake-manifest.json` pins. A build never fetches the Lean
 project's dependencies: materialize them once, from the committed manifest,
-with `lake resolve-deps` in `formal/`.
+with `lake resolve-deps` in `formal/`, with `lake` on the `PATH` (elan puts it in `$ELAN_HOME/bin`).
 
 The sandbox's tests that need a supported host (one that `rack doctor` passes, rack
 started as the only process of a delegated cgroup scope) run when
