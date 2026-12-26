@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::canonical::canonical;
-use crate::documents::{Archive, MAX_CAN_RELEASES, MAX_PAYLOAD_BYTES, MAX_TOOLCHAIN_ARCHIVE_BYTES, MAX_TOOLCHAIN_NOTES_BYTES, Status, check_status};
+use crate::documents::{Archive, MAX_CAN_RELEASES, MAX_PAYLOAD_BYTES, MAX_TOOLCHAIN_ARCHIVE_BYTES, MAX_TOOLCHAIN_NOTES_BYTES, Status, TOOLCHAIN_TARGET, check_status};
 use crate::encode::{m, nullable};
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
@@ -22,6 +22,16 @@ pub const MACOS_ARM64: &str = "macos-arm64";
 
 /// The platforms that this rack's registry commands publish for. A client takes any well-formed name.
 pub const PLATFORMS: &[&str] = &[LINUX_X86_64, MACOS_ARM64];
+
+/// What the toolchain.json of a platform's toolchain calls its target, or `None` for a platform that this rack
+/// does not know. The catalog's own records have Linux's.
+pub fn toolchain_target(platform: &str) -> Option<&'static str> {
+    match platform {
+        LINUX_X86_64 => Some(TOOLCHAIN_TARGET),
+        MACOS_ARM64 => Some(MACOS_ARM64),
+        _ => None,
+    }
+}
 
 /// The most files a list may have: 1,024 toolchains for 8 platforms.
 const MAX_FILES: usize = 1024 * 8;
