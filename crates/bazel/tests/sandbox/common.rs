@@ -1,0 +1,270 @@
+//! What a sandbox does on every platform: it ends in time, takes signals and exports.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use rack_bazel::*;
+use rack_registrytest::{Outcome, Test};
+use rack_transport::Cancel;
+
+use crate::Scratch;
+use crate::platform::{nothing_left, sandbox};
+
+pub const TESTS: [Test; 6] = [
+    ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
+    ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
+    ("a_frozen_sandbox_stands_still", a_frozen_sandbox_stands_still),
+    ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
+    ("export_of_a_folder", export_of_a_folder),
+    ("gathered_folders_come_out_of_a_failure_too", gathered_folders_come_out_of_a_failure_too),
+];
+
+/// Small enough for a test host, and short.
+pub fn test_limits() -> Limits {
+    Limits { memory_bytes: 1 << 30, pids: 64, cpus: 2, scratch_bytes: 256 << 20, file_bytes: 128 << 20, output_bytes: 1 << 20, timeout: Duration::from_secs(60) }
+}
+
+/// A host folder to bind, holding the files given.
+pub fn input(s: &Scratch, name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = s.path().join(name);
+    for (f, content) in files {
+        let path = dir.join(f);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, content).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+pub fn run(s: &Sandbox, mut spec: Spec) -> (RunResult, String, String) {
+    if let [shell, _, script] = &mut spec.command[..]
+        && shell == "bash" {
+            // A script names the sandbox's paths as they are without its root.
+            for path in [SCRATCH_PATH, TOOLCHAIN_PATH, GIVEN_PATH] {
+                *script = script.replace(path, &format!("{}{path}", s.root()));
+            }
+        }
+    let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let err = Arc::new(Mutex::new(Vec::<u8>::new()));
+    spec.stdout = Some(out.clone() as Sink);
+    spec.stderr = Some(err.clone() as Sink);
+    let res = s.run(&Cancel::new(), &spec).unwrap_or_else(|e| panic!("the sandbox failed: {e}\nstderr: {}", String::from_utf8_lossy(&err.lock().unwrap())));
+    let text = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap()).into_owned();
+    (res, text(&out), text(&err))
+}
+
+pub fn cmd(script: &str) -> Vec<String> {
+    vec!["bash".into(), "-c".into(), script.into()]
+}
+
+fn watchdog_ends_timed_out_and_cancelled_runs() -> Outcome {
+    let s = sandbox()?;
+    let mut l = test_limits();
+    l.timeout = Duration::from_secs(2);
+    let started = Instant::now();
+    let (res, _, _) = run(&s, Spec { command: cmd("sleep 600 & sleep 600 & wait"), limits: l, ..Spec::default() });
+    assert!(res.timed_out && res.exit_code != 0, "timed out {}, exit {}", res.timed_out, res.exit_code);
+    assert!(started.elapsed() <= l.timeout + Duration::from_secs(5), "the timed-out run took {:?} to end", started.elapsed());
+    nothing_left(&s);
+
+    let cancel = Cancel::new();
+    let c = cancel.clone();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        tx.send(Instant::now()).unwrap();
+        c.cancel();
+    });
+    let res = s.run(&cancel, &Spec { command: cmd("sleep 600 & sleep 600 & wait"), limits: test_limits(), ..Spec::default() }).unwrap();
+    let cancelled_at = rx.recv().unwrap();
+    assert!(res.cancelled, "the run was not marked cancelled");
+    // N08: the process tree ends within five seconds of cancellation.
+    assert!(cancelled_at.elapsed() <= Duration::from_secs(5), "the cancelled run took {:?} to end", cancelled_at.elapsed());
+    nothing_left(&s);
+    Ok(())
+}
+
+/// Runs `script` announced, as rack run runs a program, and calls `then` with its token once it wrote
+/// "ready".
+pub fn announced(s: &Sandbox, script: &str, limits: Limits, then: impl FnOnce(&Cancel) + Send + 'static) -> (RunResult, String) {
+    let (out, cancel) = (Arc::new(Mutex::new(Vec::<u8>::new())), Cancel::new());
+    let (written, token) = (out.clone(), cancel.clone());
+    let acting = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !String::from_utf8_lossy(&written.lock().unwrap()).contains("ready") {
+            assert!(Instant::now() < deadline, "the program never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        then(&token);
+    });
+    let res = s.run(&cancel, &Spec { command: cmd(script), stdout: Some(out.clone() as Sink), announce: true, limits, ..Spec::default() }).unwrap();
+    acting.join().unwrap();
+    let said = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+    (res, said)
+}
+
+// Ctrl-C reaches the user's program and what it started, which end as they like; neither rack's init
+// nor bubblewrap ends them.
+fn an_interrupt_is_the_programs() -> Outcome {
+    let s = sandbox()?;
+    let handles = "trap 'echo caught; exit 7' INT; echo ready; while :; do sleep 0.05; done";
+    let (res, said) = announced(&s, handles, test_limits(), |c| assert!(c.interrupt(), "the program does not take interrupts"));
+    assert!(res.exit_code == 7 && !res.cancelled && said == "ready\ncaught\n", "{res:?} {said:?}");
+    let (res, _) = announced(&s, "echo ready; exec sleep 600", test_limits(), |c| assert!(c.interrupt()));
+    assert_eq!(res.exit_code, 128 + libc::SIGINT, "a program that leaves the interrupt to the system: {res:?}");
+    // A build is rack's: an interrupt is not passed on, and cancels it instead.
+    let cancel = Cancel::new();
+    let token = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!token.interrupt(), "an interrupt was passed on to a build");
+        token.cancel();
+    });
+    let res = s.run(&cancel, &Spec { command: cmd("sleep 600"), limits: test_limits(), ..Spec::default() }).unwrap();
+    assert!(res.cancelled && !cancel.interrupt(), "{res:?}");
+    nothing_left(&s);
+    Ok(())
+}
+
+// Stopped with rack, a sandbox does nothing, and its time limit does not run.
+fn a_frozen_sandbox_stands_still() -> Outcome {
+    let s = sandbox()?;
+    let limits = Limits { timeout: Duration::from_secs(4), ..test_limits() };
+    let counts = "echo ready; for i in $(seq 20); do echo $i; sleep 0.1; done";
+    let started = Instant::now();
+    let (res, said) = announced(&s, counts, limits, |c| {
+        c.freeze(true);
+        std::thread::sleep(Duration::from_secs(5));
+        c.freeze(false);
+    });
+    assert!(started.elapsed() > Duration::from_secs(5) && !res.timed_out && res.exit_code == 0, "{res:?}");
+    assert!(said.ends_with("20\n") && res.duration < limits.timeout, "{res:?} {said:?}");
+    nothing_left(&s);
+    Ok(())
+}
+
+fn export_only_results_of_success_and_no_links() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("export");
+    let toolchain = input(&dir, "toolchain", &[("tool", "toolchain file")]);
+    let dest = dir.path().join("out");
+    let (res, _, errs) = run(
+        &s,
+        Spec {
+            toolchain: Some(toolchain.clone()),
+            command: cmd("mkdir -p out && echo built > out/artifact && echo log > /scratch/build.log && ln -s artifact out/link"),
+            results: vec!["workspace/out/artifact".into(), "workspace/out/link".into()],
+            logs: vec!["build.log".into(), "missing.log".into()],
+            export_dir: Some(dest.clone()),
+            limits: test_limits(),
+            ..Spec::default()
+        },
+    );
+    assert_eq!(res.exit_code, 0, "exit {}: {errs}", res.exit_code);
+    for (path, want) in [("results/workspace/out/artifact", "built\n"), ("results/workspace/out/link", "built\n"), ("logs/build.log", "log\n")] {
+        assert_eq!(fs::read_to_string(dest.join(path)).unwrap(), want, "{path}");
+        assert!(fs::symlink_metadata(dest.join(path)).unwrap().is_file(), "{path} is not a regular file");
+    }
+
+    // A result that resolves out of the scratch is refused.
+    let (res, _, _) = run(
+        &s,
+        Spec { toolchain: Some(toolchain), command: cmd("ln -s /toolchain/tool escape"), results: vec!["workspace/escape".into()], export_dir: Some(dir.path().join("out2")), limits: test_limits(), ..Spec::default() },
+    );
+    assert_ne!(res.exit_code, 0, "a result linking out of the scratch was exported");
+
+    // A failed command exports logs but no result.
+    let dest = dir.path().join("out3");
+    let (res, _, _) = run(
+        &s,
+        Spec {
+            command: cmd("echo built > artifact; echo log > /scratch/build.log; exit 3"),
+            results: vec!["workspace/artifact".into()],
+            logs: vec!["build.log".into()],
+            export_dir: Some(dest.clone()),
+            limits: test_limits(),
+            ..Spec::default()
+        },
+    );
+    assert_eq!(res.exit_code, 3);
+    assert!(!dest.join("results").exists(), "a failed command's result was exported");
+    assert!(dest.join("logs/build.log").exists(), "a failed command's log was not exported");
+    Ok(())
+}
+
+// A folder is exported whole: its files' bytes, also those it links to elsewhere in the scratch,
+// and its links into the toolchain and the workspace, which the host has itself. A folder kept for a
+// failure comes with one, the other does not; a link to anywhere else fails the export.
+fn export_of_a_folder() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("tree");
+    let (toolchain, project) = (input(&dir, "toolchain", &[("lib/std", "std")]), input(&dir, "project", &[("src/lib.rt", "own")]));
+    let tree = |path: &str, always: bool| Tree { path: path.into(), always };
+    let make = "mkdir -p /scratch/made/deep /scratch/t/sub /scratch/kept && printf a > /scratch/t/plain && printf b > /scratch/made/deep/file && ln -s /scratch/made /scratch/t/sub/folder && ln -s /scratch/made/deep/file /scratch/t/one && ln -s /toolchain/lib/std /scratch/t/std && ln -s /scratch/workspace/src/lib.rt /scratch/t/own && printf k > /scratch/kept/k";
+    let spec = |script: String, out: &str| Spec {
+        toolchain: Some(toolchain.clone()),
+        input: Some(project.clone()),
+        command: cmd(&script),
+        trees: vec![tree("t", false), tree("kept", true)],
+        export_dir: Some(dir.path().join(out)),
+        limits: test_limits(),
+        ..Spec::default()
+    };
+    let (res, _, stderr) = run(&s, spec(make.into(), "out"));
+    assert_eq!(res.exit_code, 0, "{stderr}");
+    let out = dir.path().join("out");
+    for (file, want) in [("t/plain", "a"), ("t/one", "b"), ("t/sub/folder/deep/file", "b"), ("kept/k", "k")] {
+        assert_eq!(fs::read_to_string(out.join("trees").join(file)).ok().as_deref(), Some(want), "trees/{file}");
+    }
+    assert!(!out.join("trees/t/std").exists() && !out.join("trees/t/own").exists(), "the toolchain's and the project's own files were exported");
+    let links = read_links(&out, "t").unwrap();
+    assert_eq!(links, BTreeMap::from([("own".to_string(), "/scratch/workspace/src/lib.rt".to_string()), ("std".to_string(), "/toolchain/lib/std".to_string())]));
+
+    let (res, _, _) = run(&s, spec(format!("{make}; exit 3"), "failed"));
+    assert_eq!(res.exit_code, 3);
+    assert!(dir.path().join("failed/trees/kept/k").exists(), "the folder kept for a failure was not exported");
+    assert!(!dir.path().join("failed/trees/t").exists(), "a failed command's folder was exported");
+
+    for (name, bad) in [("host", "ln -s /etc/passwd /scratch/t/x"), ("dangling", "ln -s /scratch/none /scratch/t/x"), ("loop", "ln -s /scratch/t /scratch/t/x")] {
+        let (res, _, stderr) = run(&s, spec(format!("{make} && {bad}"), name));
+        assert!(res.exit_code == 125 && stderr.contains("cannot export"), "{name}: exit {}, {stderr}", res.exit_code);
+        assert!(!dir.path().join(name).exists(), "{name}: something was exported");
+    }
+    Ok(())
+}
+
+// The folders with a suffix are exported wherever they lie, by a command that fails too; no link is
+// followed to one, and a folder given to the sandbox cannot be written.
+fn gathered_folders_come_out_of_a_failure_too() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("gather");
+    let kept = input(&dir, "kept", &[("a.tar", "kept")]);
+    let spec = |script: &str, out: &str| Spec {
+        command: cmd(script),
+        given: BTreeMap::from([("own".to_string(), kept.clone())]),
+        gather: Some(Gather { under: "link".into(), suffix: ".record".into() }),
+        export_dir: Some(dir.path().join(out)),
+        limits: test_limits(),
+        ..Spec::default()
+    };
+    let make = "mkdir -p /scratch/bin/x/a.record /scratch/bin/b.record /scratch/else/c.record && ln -s bin /scratch/link && printf a > /scratch/bin/x/a.record/a && printf b > /scratch/bin/b.record/b && printf c > /scratch/else/c.record/c && ln -s /scratch/else /scratch/bin/else && printf n > /scratch/bin/plain";
+    let (res, _, stderr) = run(&s, spec(&format!("{make}; echo forged > /given/own/a.tar; echo forged > /given/own/b.tar; rm -f /given/own/a.tar; exit 3"), "out"));
+    assert_eq!(res.exit_code, 3, "{stderr}");
+    let out = dir.path().join("out").join(GATHERED);
+    let read = |file: &str| fs::read_to_string(out.join(file)).ok();
+    assert_eq!((read("x/a.record/a"), read("b.record/b")), (Some("a".into()), Some("b".into())));
+    assert!(!out.join("else").exists() && !out.join("plain").exists(), "more was exported than the folders with the suffix");
+    assert!(fs::read_to_string(kept.join("a.tar")).unwrap() == "kept" && !kept.join("b.tar").exists(), "a folder given to the sandbox was written");
+    // With nothing to look in, nothing is there.
+    let (res, _, stderr) = run(&s, spec("true", "none"));
+    assert!(res.exit_code == 0 && !dir.path().join("none").join(GATHERED).exists(), "{stderr}");
+    // A link in such a folder is refused, and nothing is exported.
+    let (res, _, stderr) = run(&s, spec(&format!("{make}; ln -s /given/own/a.tar /scratch/bin/b.record/l"), "linked"));
+    assert!(res.exit_code == 125 && stderr.contains("is not a regular file") && !dir.path().join("linked").exists(), "exit {}, {stderr}", res.exit_code);
+    Ok(())
+}

@@ -200,7 +200,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
 fn a_stage_holds_the_sources_of_a_member_and_those_below() {
     let home = Home::new("stage-members");
     let top = workspace(home.path());
-    let stage = staged(&top, &["mid"]).stage().unwrap();
+    let stage = staged(&top, &["mid"]).stage("").unwrap();
     let has = |p: &str| stage.join(p).exists();
     for p in ["MODULE.bazel", "BUILD.bazel", ".rack/registry/bazel_registry.json", ".rack/members/app/MODULE.bazel", ".rack/members/floor/src/lib.rt", ".rack/members/mid/proofs/Lib.antt", ".rack/members/mid/rack.toml"] {
         assert!(has(p), "the stage lacks {p}");
@@ -273,7 +273,7 @@ fn a_path_is_named_from_the_top_once() {
         assert_eq!(named(own), own);
     }
     // The stage's own folder of a member, as a message that leads through it gives it.
-    let stage = st.stage().unwrap();
+    let stage = st.stage("").unwrap();
     let in_stage = |name: &str| st.staged_folder(name);
     assert!(stage.join(in_stage("mid")).join("src/lib.rt").exists());
     assert_eq!(named(&format!("({}/src/lib.rt)", in_stage("mid"))), "(crates/b/src/lib.rt)");

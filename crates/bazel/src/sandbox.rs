@@ -5,44 +5,25 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::fs;
+use std::io::{self, Write};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use rack_failure::{Code, Error, Result};
-use rack_transport::{Cancel, Running};
-use serde::{Deserialize, Serialize};
+use rack_transport::Cancel;
 
 use crate::cgroup::{Cgroups, Op, delegated};
-use crate::spec::{Confine, Gather, HOME_PATH, Limits, PROGRAMS_PATH, RunResult, SCRATCH_PATH, Sink, Spec, TEMP_PATH, Tree, WORKSPACE_PATH, look_path, valid_link};
-
-impl Limits {
-    fn validate(&self) -> Result<()> {
-        if self.memory_bytes <= 0 || self.pids <= 0 || self.cpus <= 0 || self.scratch_bytes <= 0 || self.file_bytes <= 0 || self.output_bytes <= 0 || self.timeout.is_zero() {
-            return Err(Error::new(Code::Internal, format!("sandbox limits must all be positive: {self:?}")));
-        }
-        Ok(())
-    }
-}
+use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, take};
+use crate::spec::{Confine, HOME_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
 
 pub(crate) const INIT_PATH: &str = "/rack/init";
 
-/// The argument with which rack's executable runs as the sandbox's init. It is not a command for
-/// people.
-pub const INIT_COMMAND: &str = "__rack-sandbox-init";
-
 /// The host name inside the sandbox.
 pub(crate) const SANDBOX_HOSTNAME: &str = "rack-sandbox";
-
-/// What the init writes on the export descriptor, when asked to announce, once the command has
-/// started.
-pub(crate) const STARTED_BYTE: u8 = b'S';
 
 /// Runs commands confined.
 #[derive(Debug, Clone)]
@@ -77,110 +58,6 @@ impl Confine for Sandbox {
     }
 }
 
-/// A sandbox under way, as signals of the terminal reach it.
-struct Under {
-    /// The operation's cgroup.
-    dir: PathBuf,
-    /// bubblewrap, which ends the sandbox when it ends.
-    bwrap: libc::pid_t,
-    /// Whether its command is the user's own program, and has started.
-    program: bool,
-    started: Arc<AtomicBool>,
-    /// Since when it is frozen, and how long it was before that.
-    frozen: Mutex<(Option<Instant>, Duration)>,
-}
-
-impl Under {
-    fn frozen(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Duration)> {
-        self.frozen.lock().expect("a freeze never panics")
-    }
-}
-
-impl Running for Under {
-    /// A terminal interrupts every process of the job in its foreground, and the program's are not
-    /// of rack's job: rack passes it on to each. The init and bubblewrap's own ignore it.
-    fn interrupt(&self) -> bool {
-        if !self.program || !self.started.load(Ordering::SeqCst) {
-            return false;
-        }
-        let procs = fs::read_to_string(self.dir.join("cgroup.procs")).unwrap_or_default();
-        for pid in procs.lines().filter_map(|l| l.parse::<libc::pid_t>().ok()).filter(|p| *p > 0 && *p != self.bwrap) {
-            // SAFETY: sending a signal has no memory effects here; the process is of this sandbox's cgroup.
-            unsafe { libc::kill(pid, libc::SIGINT) };
-        }
-        true
-    }
-
-    fn freeze(&self, frozen: bool) {
-        let mut f = self.frozen();
-        if frozen != f.0.is_some() {
-            if let Some(since) = f.0.take() {
-                f.1 += since.elapsed();
-            } else {
-                f.0 = Some(Instant::now());
-            }
-            let _ = fs::write(self.dir.join("cgroup.freeze"), if frozen { "1" } else { "0" });
-        }
-    }
-}
-
-/// The most files and folders one export may hold.
-pub(crate) const MAX_EXPORTED: usize = 16384;
-
-/// `^[A-Z_][A-Z0-9_]{0,63}$`.
-fn env_name(s: &str) -> bool {
-    let b = s.as_bytes();
-    !b.is_empty() && b.len() <= 64 && (b[0].is_ascii_uppercase() || b[0] == b'_') && b[1..].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
-}
-
-/// The whole environment of a sandbox: nothing is inherited.
-fn base_env() -> BTreeMap<String, String> {
-    [
-        ("PATH", PROGRAMS_PATH),
-        ("HOME", HOME_PATH),
-        ("TMPDIR", TEMP_PATH),
-        ("USER", "rack"),
-        ("LOGNAME", "rack"),
-        ("SHELL", "/bin/sh"),
-        ("LANG", "C.UTF-8"),
-        ("LC_ALL", "C.UTF-8"),
-        ("TERM", "dumb"),
-        ("DBUS_SESSION_BUS_ADDRESS", "disabled:"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect()
-}
-
-/// What the init reads from its argument.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct InitConfig {
-    #[serde(default)]
-    pub command: Vec<String>,
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    #[serde(default)]
-    pub results: Vec<String>,
-    #[serde(default)]
-    pub logs: Vec<String>,
-    #[serde(default)]
-    pub trees: Vec<Tree>,
-    #[serde(default)]
-    pub gather: Option<Gather>,
-    #[serde(rename = "fileBytes", default)]
-    pub file_bytes: i64,
-    #[serde(default)]
-    pub export: bool,
-    #[serde(default)]
-    pub probe: bool,
-    #[serde(default)]
-    pub links: BTreeMap<String, String>,
-    #[serde(default)]
-    pub copies: BTreeMap<String, String>,
-    #[serde(default)]
-    pub announce: bool,
-}
-
 /// The host's read-only system folders the sandbox sees: the C toolchain and system libraries
 /// (S05), with the merged-/usr links.
 const HOST_ROOTS: [&str; 7] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"];
@@ -195,14 +72,8 @@ const PASSWD_FD: RawFd = 4;
 const GROUP_FD: RawFd = 5;
 const SECCOMP_FD: RawFd = 6;
 
-/// A clean path relative to /scratch, without '..'.
-pub(crate) fn check_scratch_path(p: &str) -> std::result::Result<(), String> {
-    let clean = !p.is_empty() && !p.starts_with('/') && p != "." && p != ".." && !p.starts_with("../") && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
-    if clean { Ok(()) } else { Err(format!("{p:?} is not a clean path under {SCRATCH_PATH}")) }
-}
-
 impl Sandbox {
-    fn args(&self, spec: &Spec, limits: &Limits, cfg: &str) -> Result<Vec<OsString>> {
+    fn args(&self, spec: &Spec, cfg: &str) -> Result<Vec<OsString>> {
         let mut a: Vec<OsString> = [
             "--unshare-user",
             "--unshare-ipc",
@@ -239,7 +110,7 @@ impl Sandbox {
                 push(&["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
             }
         }
-        let scratch = limits.scratch_bytes.to_string();
+        let scratch = spec.limits.scratch_bytes.to_string();
         let (passwd, group, seccomp) = (PASSWD_FD.to_string(), GROUP_FD.to_string(), SECCOMP_FD.to_string());
         for s in [
             &["--ro-bind-data", passwd.as_str(), "/etc/passwd"][..],
@@ -276,63 +147,9 @@ impl Sandbox {
     }
 
     pub(crate) fn run_as(&self, cancel: &Cancel, spec: &Spec, probe: bool) -> Result<RunResult> {
-        let limits = spec.limits;
-        limits.validate()?;
-        if spec.command.is_empty() && !probe {
-            return Err(Error::new(Code::Internal, "a sandboxed command needs a program"));
-        }
-        let mut env = base_env();
-        for (k, v) in &spec.env {
-            if !env_name(k) {
-                return Err(Error::new(Code::Internal, format!("{k:?} is not a sandbox variable name")));
-            }
-            if env.contains_key(k) {
-                return Err(Error::new(Code::Internal, format!("the sandbox fixes {k}")));
-            }
-            env.insert(k.clone(), v.clone());
-        }
-        if spec.announce && spec.export_dir.is_some() {
-            return Err(Error::new(Code::Internal, "a sandboxed command cannot both announce and export"));
-        }
-        for (rel, target) in &spec.links {
-            if !valid_link(rel, target) {
-                return Err(Error::new(Code::Internal, format!("{rel:?} to {target:?} is not a workspace link")));
-            }
-        }
-        for name in spec.given.keys() {
-            if check_scratch_path(name).is_err() || name.contains('/') {
-                return Err(Error::new(Code::Internal, format!("{name:?} cannot name a folder given to the sandbox")));
-            }
-        }
-        for (to, from) in &spec.copies {
-            if !valid_link(to, from) {
-                return Err(Error::new(Code::Internal, format!("{from:?} to {to:?} is not a copy into the scratch")));
-            }
-        }
-        for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)) {
-            check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
-        }
-        if let Some(dir) = &spec.export_dir
-            && fs::symlink_metadata(dir).is_ok() {
-                return Err(Error::new(Code::Io, format!("{} already exists", dir.display())));
-            }
-        let cfg = serde_json::to_string(&InitConfig {
-            command: spec.command.clone(),
-            env: env.clone(),
-            results: spec.results.clone(),
-            logs: spec.logs.clone(),
-            trees: spec.trees.clone(),
-            gather: spec.gather.clone(),
-            file_bytes: limits.file_bytes,
-            export: spec.export_dir.is_some(),
-            probe,
-            links: spec.links.clone(),
-            copies: spec.copies.clone(),
-            announce: spec.announce,
-        })
-        .map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the sandbox's configuration"))?;
-        let mut op = self.cgroups.new_op(&limits)?;
-        let mut result = self.run_in(cancel, &op, spec, &limits, &cfg, &env);
+        let (cfg, env) = configure(self.root(), spec, probe)?;
+        let mut op = self.cgroups.new_op(&spec.limits)?;
+        let mut result = self.run_in(cancel, &op, spec, &cfg, &env);
         if let Ok(r) = &mut result {
             r.oom_kills = op.oom_kills();
             r.pids_denied = op.pids_denied();
@@ -341,32 +158,19 @@ impl Sandbox {
         result
     }
 
-    fn run_in(&self, cancel: &Cancel, op: &Op, spec: &Spec, limits: &Limits, cfg: &str, env: &BTreeMap<String, String>) -> Result<RunResult> {
+    fn run_in(&self, cancel: &Cancel, op: &Op, spec: &Spec, cfg: &str, env: &BTreeMap<String, String>) -> Result<RunResult> {
         let pipe_err = |e: io::Error| Error::wrap(Code::Io, e, "cannot make a pipe");
         let (passwd, group) = passwd_for();
-        let passwd_r = data_pipe(passwd.into_bytes()).map_err(pipe_err)?;
-        let group_r = data_pipe(group.into_bytes()).map_err(pipe_err)?;
-        let seccomp_r = data_pipe(crate::seccomp::user_namespace_filter()).map_err(pipe_err)?;
-        let (export_r, export_w) = pipe().map_err(pipe_err)?;
-        let args = self.args(spec, limits, cfg)?;
-
-        // Each descriptor the child keeps is first raised above the ones it is moved to, so that
-        // moving one never closes another.
-        let high = |fd: &OwnedFd| -> io::Result<OwnedFd> {
-            // SAFETY: fd is open; F_DUPFD_CLOEXEC returns a new descriptor or -1.
-            let n = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10) };
-            if n < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // SAFETY: n is a descriptor this process now owns alone.
-            Ok(unsafe { OwnedFd::from_raw_fd(n) })
-        };
-        let moves = [(high(&export_w), EXPORT_FD), (high(&passwd_r), PASSWD_FD), (high(&group_r), GROUP_FD), (high(&seccomp_r), SECCOMP_FD)];
-        let mut kept = Vec::new();
-        for (fd, to) in moves {
-            kept.push((fd.map_err(pipe_err)?, to));
-        }
-        let raw: Vec<(RawFd, RawFd)> = kept.iter().map(|(fd, to)| (fd.as_raw_fd(), *to)).collect();
+        let (export_r, export_w) = pipe()?;
+        let given = Given::new(vec![
+            (export_w.into(), EXPORT_FD),
+            (data_pipe(passwd.into_bytes())?, PASSWD_FD),
+            (data_pipe(group.into_bytes())?, GROUP_FD),
+            (data_pipe(crate::seccomp::user_namespace_filter())?, SECCOMP_FD),
+        ])
+        .map_err(pipe_err)?;
+        let args = self.args(spec, cfg)?;
+        let moves = given.moves();
         let procs = op.procs.as_ref().map(|f| f.as_raw_fd()).ok_or_else(|| Error::new(Code::Internal, "the operation's cgroup is not open"))?;
 
         let mut cmd = Command::new(&self.bwrap);
@@ -394,170 +198,44 @@ impl Sandbox {
                 if libc::write(procs, digits[i..].as_ptr().cast(), digits.len() - i) < 0 {
                     return Err(io::Error::last_os_error());
                 }
-                for (from, to) in &raw {
-                    if libc::dup2(*from, *to) < 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                Ok(())
+                take(&moves)
             });
         }
 
-        // The export stream is read while the sandbox runs, into a bounded file.
-        let export_file = match &spec.export_dir {
-            Some(dir) => {
-                let parent = dir.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-                let (f, path) = temp_file(parent, &format!("{}export-", rack_project::TEMP_PREFIX)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write beside {}", dir.display())))?;
-                Some((f, TempPath(path)))
-            }
-            None => None,
-        };
-        let announced = Arc::new(AtomicBool::new(false));
-        let scratch_limit = limits.scratch_bytes as u64;
-        let mut export_reader = File::from(export_r);
-        let export_thread = {
-            let sink = export_file.as_ref().map(|(f, _)| f.try_clone()).transpose().map_err(|e| Error::wrap(Code::Io, e, "cannot write the sandbox's exported files"))?;
-            let (announced, announce) = (announced.clone(), spec.announce);
-            std::thread::spawn(move || -> io::Result<()> {
-                match sink {
-                    Some(mut f) => {
-                        let n = io::copy(&mut (&mut export_reader).take(scratch_limit + 1), &mut f);
-                        let _ = io::copy(&mut export_reader, &mut io::sink());
-                        match n {
-                            Ok(n) if n > scratch_limit => Err(io::Error::other(format!("the sandbox exported more than {scratch_limit} bytes"))),
-                            Ok(_) => Ok(()),
-                            Err(e) => Err(e),
-                        }
-                    }
-                    None => {
-                        let mut first = [0u8; 1];
-                        if export_reader.read(&mut first).ok() == Some(1) && first[0] == STARTED_BYTE && announce {
-                            announced.store(true, Ordering::SeqCst);
-                        }
-                        let _ = io::copy(&mut export_reader, &mut io::sink());
-                        Ok(())
-                    }
-                }
-            })
-        };
+        drive(cancel, spec, cmd, given, export_r, Arc::new(Cgroup { dir: op.dir.clone() }), "bubblewrap")
+    }
+}
 
-        let started = Instant::now();
-        let spawned = cmd.spawn();
-        // The child has its copies; the write end must close here for the stream to end.
-        drop(kept);
-        drop(export_w);
-        drop((passwd_r, group_r, seccomp_r));
-        let mut child = match spawned {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = export_thread.join();
-                return Err(Error::wrap(Code::UnsupportedHost, e, "cannot start bubblewrap").with("check", "sandbox"));
-            }
-        };
-        let out = Arc::new(Bounded { limit: limits.output_bytes as u64, written: AtomicU64::new(0), exceeded: AtomicBool::new(false) });
-        let pumps = [
-            pump(child.stdout.take().expect("stdout is piped"), spec.stdout.clone(), out.clone()),
-            pump(child.stderr.take().expect("stderr is piped"), spec.stderr.clone(), out.clone()),
-        ];
+/// The hold on a sandbox by its cgroup, which holds its every process and, by itself, its limits.
+struct Cgroup {
+    dir: PathBuf,
+}
 
-        let mut result = RunResult::default();
-        let pgid = child.id() as libc::pid_t;
-        let kill = || {
+impl Hold for Cgroup {
+    /// [`Op::remove`] checks that none is left.
+    fn kill(&self, first: Option<libc::pid_t>) -> Result<()> {
+        if let Some(bwrap) = first {
             // SAFETY: killing a process group by its id has no memory-safety preconditions.
-            unsafe { libc::kill(-pgid, libc::SIGKILL) };
-            let _ = op.kill();
-        };
-        let under = Arc::new(Under { dir: op.dir.clone(), bwrap: pgid, program: spec.announce, started: announced.clone(), frozen: Mutex::default() });
-        let known = cancel.runs(under.clone());
-        // How long it ran, or None while it is frozen.
-        let ran = || {
-            let f = under.frozen();
-            f.0.is_none().then(|| started.elapsed().saturating_sub(f.1))
-        };
-        let (mut cancel_seen, mut exceeded_seen) = (false, false);
-        let status: ExitStatus = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {}
-                Err(e) => {
-                    kill();
-                    let _ = child.wait();
-                    return Err(Error::wrap(Code::Io, e, "cannot wait for the sandbox"));
-                }
-            }
-            if !result.timed_out && ran().is_some_and(|t| t >= limits.timeout) {
-                result.timed_out = true;
-                kill();
-            }
-            if !cancel_seen && cancel.is_cancelled() {
-                cancel_seen = true;
-                if !result.timed_out {
-                    result.cancelled = true;
-                }
-                kill();
-            }
-            if !exceeded_seen && out.exceeded.load(Ordering::SeqCst) {
-                exceeded_seen = true;
-                result.output_exceeded = true;
-                kill();
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        drop(known);
-        result.duration = started.elapsed().saturating_sub(under.frozen().1);
-        // Whatever the command left behind ends with it.
-        let _ = op.kill();
-        for p in pumps {
-            let _ = p.join();
+            unsafe { libc::kill(-bwrap, libc::SIGKILL) };
         }
-        let export_result = export_thread.join().unwrap_or_else(|_| Err(io::Error::other("the export reader failed")));
-
-        result.exit_code = match status.signal() {
-            Some(sig) => 128 + sig,
-            None => status.code().unwrap_or(128 + libc::SIGKILL),
-        };
-        result.started = announced.load(Ordering::SeqCst);
-        if let (Some(dir), Some((mut f, _path))) = (&spec.export_dir, export_file)
-            && result.ended().is_none() && status.signal().is_none() {
-                export_result.map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
-                f.seek(SeekFrom::Start(0)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
-                let size = f.metadata().map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?.len();
-                if size > 0 {
-                    let limits = rack_transport::Limits { files: MAX_EXPORTED, bytes: scratch_limit, file_bytes: scratch_limit };
-                    // What a command keeps of its exports it writes, and syncs, itself.
-                    match rack_transport::extract_unsynced(&mut f, dir, limits, "") {
-                        // The init could not export everything, and said why: nothing is taken.
-                        Err(e) if e.code == Code::Integrity && result.exit_code == crate::init::FAILED => {}
-                        other => {
-                            other?;
-                        }
-                    }
-                }
-            }
-        Ok(result)
+        let _ = fs::write(self.dir.join("cgroup.kill"), "1");
+        Ok(())
     }
-}
 
-/// A temporary file removed when dropped.
-struct TempPath(PathBuf);
-
-impl Drop for TempPath {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
-fn temp_file(dir: &Path, prefix: &str) -> io::Result<(File, PathBuf)> {
-    use std::hash::{BuildHasher, Hasher};
-    use std::os::unix::fs::OpenOptionsExt;
-    loop {
-        let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
-        let path = dir.join(format!("{prefix}{n}"));
-        match fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path) {
-            Ok(f) => return Ok((f, path)),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+    fn interrupt(&self, bwrap: libc::pid_t) {
+        let procs = fs::read_to_string(self.dir.join("cgroup.procs")).unwrap_or_default();
+        for pid in procs.lines().filter_map(|l| l.parse::<libc::pid_t>().ok()).filter(|p| *p > 0 && *p != bwrap) {
+            // SAFETY: sending a signal has no memory effects here; the process is of this sandbox's cgroup.
+            unsafe { libc::kill(pid, libc::SIGINT) };
         }
+    }
+
+    fn freeze(&self, _: libc::pid_t, frozen: bool) {
+        let _ = fs::write(self.dir.join("cgroup.freeze"), if frozen { "1" } else { "0" });
+    }
+
+    fn over(&self, _: libc::pid_t, _: &Limits) -> Result<Option<Over>> {
+        Ok(None)
     }
 }
 
@@ -569,53 +247,12 @@ fn passwd_for() -> (String, String) {
     (format!("rack:x:{uid}:{gid}:rack:{HOME_PATH}:/bin/sh\n"), format!("rack:x:{gid}:\n"))
 }
 
-fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0; 2];
-    // SAFETY: fds is an array of two descriptors for the call to fill.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: both descriptors were just made and belong to this process alone.
-    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
-}
-
 /// A pipe whose reader receives `content`, written by a thread of its own.
-fn data_pipe(content: Vec<u8>) -> io::Result<OwnedFd> {
-    let (r, w) = pipe()?;
+fn data_pipe(content: Vec<u8>) -> Result<OwnedFd> {
+    let (r, mut w) = pipe()?;
     std::thread::spawn(move || {
-        let mut w = File::from(w);
         let _ = w.write_all(&content);
     });
-    Ok(r)
+    Ok(r.into())
 }
 
-/// The sandbox's output, bounded: passed on until the two streams together pass the limit, then
-/// dropped, and the watchdog told.
-struct Bounded {
-    limit: u64,
-    written: AtomicU64,
-    exceeded: AtomicBool,
-}
-
-fn pump(mut from: impl Read + Send + 'static, to: Option<Sink>, b: Arc<Bounded>) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 16 << 10];
-        loop {
-            let n = match from.read(&mut buf) {
-                Ok(0) => return,
-                Ok(n) => n as u64,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return,
-            };
-            let before = b.written.fetch_add(n, Ordering::SeqCst);
-            let room = b.limit.saturating_sub(before).min(n) as usize;
-            if room > 0
-                && let Some(to) = &to {
-                    let _ = to.lock().expect("an output sink's lock is never poisoned").write_all(&buf[..room]);
-                }
-            if before + n > b.limit {
-                b.exceeded.store(true, Ordering::SeqCst);
-            }
-        }
-    })
-}

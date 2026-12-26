@@ -17,13 +17,14 @@ use serde::{Deserialize, Serialize};
 /// Bounds one sandboxed operation (S05, N10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Limits {
-    /// memory.max: the sandbox's memory, its tmpfs included.
+    /// The sandbox's memory: on Linux memory.max, its tmpfs included; on a Mac what its processes hold
+    /// together, which rack watches.
     pub memory_bytes: i64,
-    /// pids.max: the most processes and threads at once.
+    /// The most processes and threads at once: on Linux pids.max; on a Mac rack watches them.
     pub pids: i64,
-    /// cpu.max's quota, in whole CPUs.
+    /// cpu.max's quota, in whole CPUs. A Mac has no such limit.
     pub cpus: i32,
-    /// Bounds the tmpfs that holds every writable path.
+    /// Bounds the tmpfs, or on a Mac the disk image, that holds every writable path.
     pub scratch_bytes: i64,
     /// RLIMIT_FSIZE: the largest file a process may write.
     pub file_bytes: i64,
@@ -61,8 +62,10 @@ pub const RUN_LIMITS: Limits = Limits { timeout: Duration::from_secs(60), ..BUIL
 /// establishes exactly the limits a build gets.
 pub const PROBE_LIMITS: Limits = Limits { timeout: Duration::from_secs(10), ..BUILD_LIMITS };
 
-// Paths inside the sandbox. They are fixed, so that builds are reproducible wherever the toolchain
-// and the project lie on the host (S05).
+// Paths inside the sandbox. On Linux they are fixed, so that builds are reproducible wherever the
+// toolchain and the project lie on the host (S05). A Mac cannot give a process a file system of its own:
+// there each lies under the sandbox's root ([`Confine::root`]). A specification names them as they
+// are here, all but what the command reads itself: its arguments, its variables and its files.
 pub const TOOLCHAIN_PATH: &str = "/toolchain";
 pub const INPUT_PATH: &str = "/input";
 pub const CAS_PATH: &str = "/cas";
@@ -73,7 +76,10 @@ pub const HOME_PATH: &str = "/scratch/home";
 pub const TEMP_PATH: &str = "/scratch/tmp";
 
 /// The folders, as PATH names them, where a sandboxed command finds the host's programs.
+#[cfg(not(target_os = "macos"))]
 pub const PROGRAMS_PATH: &str = "/usr/bin:/bin";
+#[cfg(target_os = "macos")]
+pub const PROGRAMS_PATH: &str = crate::macos::PATH;
 
 /// Finds a program on a PATH, as Go's exec.LookPath does: the first executable regular file of
 /// that name in the PATH's folders.
@@ -83,6 +89,11 @@ pub fn look_path(name: &str, path: &OsStr) -> Option<PathBuf> {
 
 /// What confines a command: [`Sandbox`](crate::Sandbox), or, in rack's own tests, what stands in for it.
 pub trait Confine: Send + Sync {
+    /// What the paths inside lie under for the command itself: nothing where they are fixed.
+    fn root(&self) -> &str {
+        ""
+    }
+
     /// Runs `spec`'s command confined and returns how it ended. An error means that the confinement
     /// itself could not be made or cleaned up, never that the command failed.
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult>;
@@ -181,6 +192,9 @@ pub struct RunResult {
     pub timed_out: bool,
     pub cancelled: bool,
     pub output_exceeded: bool,
+    /// The limit that it was found over, where rack watches what the system does not limit: the
+    /// watchdog ended it.
+    pub over: Option<Over>,
     /// What the cgroup's limits refused.
     pub oom_kills: i64,
     pub pids_denied: i64,
@@ -188,6 +202,13 @@ pub struct RunResult {
     /// not the sandbox's.
     pub started: bool,
     pub duration: Duration,
+}
+
+/// A limit that rack watches on a Mac, and Linux holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    Memory,
+    Processes,
 }
 
 impl RunResult {
@@ -219,9 +240,22 @@ impl RunResult {
         } else if self.output_exceeded {
             Some("it wrote more output than its limit")
         } else {
-            None
+            self.over.map(|over| match over {
+                Over::Memory => "it used more memory than its limit",
+                Over::Processes => "it had more processes and threads than its limit",
+            })
         }
     }
+}
+
+/// A path inside the sandbox as a specification names it, from how the command names it: without the
+/// root it lies under on a Mac ([`Confine::root`]).
+pub fn without_root(path: &str) -> &str {
+    #[cfg(target_os = "macos")]
+    if let Some(rest) = crate::slot::strip(path) {
+        return rest;
+    }
+    path
 }
 
 /// A link at a clean relative path to a clean absolute one.

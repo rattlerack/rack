@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
-use crate::init::Facts;
+use crate::inside::Facts;
 use crate::sandbox::Sandbox;
 use crate::spec::{Limits, SCRATCH_PATH, Sink, Spec};
 

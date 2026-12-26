@@ -693,7 +693,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
             e.progress.hand_over();
-            let mut command = vec![format!("{}/{}", rack_bazel::WORKSPACE_PATH, name)];
+            let mut command = vec![format!("{}{}/{}", s.root(), rack_bazel::WORKSPACE_PATH, name)];
             command.extend(args.iter().cloned());
             let spec = rack_bazel::Spec {
                 input: Some(input.clone()),

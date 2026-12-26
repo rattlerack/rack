@@ -26,6 +26,8 @@ pub const HOST_LIBRARIES: [(&str, &str); 5] = [
 ];
 /// The first bubblewrap that can bound a tmpfs (--size), its major and minor version.
 pub const MIN_BUBBLEWRAP: (u64, u64) = (0, 7);
+/// The oldest macOS that rack supports.
+pub const HOST_MACOS: u32 = 27;
 /// The memory section 1.3 asks of a host: what a checked build of the example program needs. At
 /// 12 jobs, the most confined operations run with, its largest operation peaked at 7.7 GiB, page
 /// cache included; 12 GiB leaves the system and rack itself more than 4 GiB beside it.
@@ -59,6 +61,8 @@ pub struct Host {
     pub look_path: LookPath,
     /// Finds a program where a build does, in the sandbox.
     pub look_sandboxed: LookPath,
+    /// The memory of a Mac, in bytes. Linux says it in a file.
+    pub mac_memory: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
     /// Prepares rack's delegated cgroups, and names the cgroup that holds them.
     pub cgroups: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
     /// Makes the sandbox the doctor probes.
@@ -77,6 +81,21 @@ fn cgroups() -> Result<PathBuf> {
 #[cfg(target_os = "macos")]
 fn cgroups() -> Result<PathBuf> {
     Err(Error::new(Code::UnsupportedHost, "macOS has no cgroups").with("check", "cgroups"))
+}
+
+#[cfg(target_os = "macos")]
+fn mac_memory() -> io::Result<u64> {
+    let (mut bytes, mut len) = (0u64, size_of::<u64>());
+    // SAFETY: the name is a NUL-terminated string, and bytes has the length given.
+    if unsafe { libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut bytes).cast(), &mut len, std::ptr::null_mut(), 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn mac_memory() -> io::Result<u64> {
+    Err(io::Error::other("this host is no Mac"))
 }
 
 /// Go's name of an architecture.
@@ -98,6 +117,7 @@ impl Host {
             arch: go_arch(std::env::consts::ARCH).into(),
             look_path: Box::new(|name| rack_bazel::look_path(name, &std::env::var_os("PATH").unwrap_or_default())),
             look_sandboxed: Box::new(|name| rack_bazel::look_path(name, PROGRAMS_PATH.as_ref())),
+            mac_memory: Box::new(mac_memory),
             cgroups: Box::new(cgroups),
             sandbox: Box::new(Sandbox::new),
             probe_limits: PROBE_LIMITS,
@@ -134,6 +154,18 @@ impl Host {
         Ok((id, version))
     }
 
+    /// Whether this host is a Mac.
+    pub(crate) fn is_mac(&self) -> bool {
+        self.os == "macos"
+    }
+
+    /// The version of macOS, from the file in which the system names it.
+    pub(crate) fn macos_version(&self) -> io::Result<String> {
+        let data = fs::read_to_string(self.file("System/Library/CoreServices/SystemVersion.plist"))?;
+        let version = data.split_once("<key>ProductVersion</key>").and_then(|(_, rest)| rest.split_once("<string>")).and_then(|(_, rest)| rest.split_once("</string>"));
+        version.map(|(v, _)| v.trim().to_string()).ok_or_else(|| io::Error::other("SystemVersion.plist names no version"))
+    }
+
     /// Checks that toolchains can run here: on Linux on x86-64 with AVX2, or on a Mac with Apple silicon.
     /// Whether one is out for this platform is the platform list's to say.
     pub fn check_cpu(&self) -> Result<()> {
@@ -156,6 +188,9 @@ impl Host {
     }
 
     pub(crate) fn mem_total(&self) -> io::Result<u64> {
+        if self.is_mac() {
+            return (self.mac_memory)();
+        }
         let data = fs::read_to_string(self.file("proc/meminfo"))?;
         for line in data.split('\n') {
             if let Some(v) = line.strip_prefix("MemTotal:") {

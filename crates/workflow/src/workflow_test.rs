@@ -678,7 +678,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         progress: Default::default(),
         results: None,
     };
-    let staged = st.stage().unwrap();
+    let staged = st.stage("").unwrap();
     let mut files = Vec::new();
     fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).unwrap() {
@@ -701,7 +701,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
 
     // A link among the sources is refused, and the failed stage removes what it made.
     std::os::unix::fs::symlink("/etc/passwd", dir.join("src/secret.rt")).unwrap();
-    assert_eq!(st.stage().map_err(|e| e.code).err(), Some(Code::Io), "a link");
+    assert_eq!(st.stage("").map_err(|e| e.code).err(), Some(Code::Io), "a link");
     let leftovers: Vec<_> = std::fs::read_dir(dir.join(".rack")).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().starts_with(rack_project::TEMP_PREFIX)).collect();
     assert!(leftovers.is_empty(), "a failed stage left {leftovers:?}");
 }
