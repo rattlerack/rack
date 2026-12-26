@@ -50,6 +50,9 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Editor.start",
         "Rack.Names.nearer",
         "Rack.Names.beside",
+        "Rack.Names.ifThere",
+        "Rack.Names.imported",
+        "Rack.Names.brought",
         "Rack.Names.told",
     ] {
         build = build.require_claims(claim);
