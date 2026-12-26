@@ -5,6 +5,9 @@ file, and colors for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
 
 - **Errors and goals**: what [`rack check`](https://rattlerack.com) finds is marked where it is. Point at an unproved goal
   to read it, with values that break it when it is false.
+- **The goals at the cursor**: a panel beside the code shows the open goals of the function you are in, what is known there and the values
+  that break them, and starts a proof that is missing in `proofs/`.
+- **From a function to its proofs**: Go to Implementations; and Go to Declaration from a proof to its function.
 - **Specs and proofs**: hover, Go to Definition and Format Document in `.antt` files, by the AnTT of the project's own
   toolchain.
 - **Not checked is not right**: when rack cannot check a project, for a stale `rack.lock` say, every open file says so,
