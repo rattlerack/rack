@@ -548,7 +548,9 @@ fn a_platform_installs_its_own_file() {
     next.files = vec![file.clone(), unknown];
     next.serve(&f.origin);
     f.origin.put_file(&file, archive.clone());
-    assert_eq!(f.m.install(&no_cancel(), "0.1.0").unwrap().sha256, digest(&archive));
+    // A rack names the toolchain it ships with by Linux's archive everywhere; the Mac's digest is no name of it.
+    want_code("the Mac's digest", f.m.install_shipped(&no_cancel(), "0.1.0", &digest(&archive)), Code::Integrity);
+    assert_eq!(f.m.install_shipped(&no_cancel(), "0.1.0", &digest(&of_linux)).unwrap().sha256, digest(&archive));
     assert_eq!((f.origin.hits(&download_url(&digest(&archive))), f.origin.hits(&download_url(&digest(&of_linux)))), (1, 0));
     f.m.remove(&no_cancel(), "0.1.0").unwrap();
 

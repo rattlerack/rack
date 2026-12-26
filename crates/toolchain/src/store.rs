@@ -374,6 +374,7 @@ impl Manager {
 
     /// Installs the toolchain a rack ships with, as [`Manager::install`] does, from the one archive that rack
     /// was built for: a catalog that lists another archive for `id` is refused before anything is fetched.
+    /// `sha256` is the catalog's own archive, Linux's, on every platform.
     pub fn install_shipped(&self, cancel: &Cancel, id: &str, sha256: &str) -> Result<InstallResult> {
         self.install_from(cancel, id, Some(sha256))
     }

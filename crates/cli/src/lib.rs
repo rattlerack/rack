@@ -110,6 +110,8 @@ pub struct ShippedToolchain<'a> {
 }
 
 /// The toolchain this rack ships with, which rack setup installs: the published archive toolchain.txt names.
+/// That is Linux's archive in a rack for every platform, as in a lock: it is compared with the catalog's
+/// record, and the file for another platform is then the one that the signed platform list gives.
 pub const TOOLCHAIN: ShippedToolchain<'static> = ShippedToolchain { id: env!("RACK_TOOLCHAIN_ID"), sha256: env!("RACK_TOOLCHAIN_SHA256") };
 
 impl Context<'_> {
