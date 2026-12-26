@@ -108,7 +108,7 @@ fn crates(e: &Env, top: &Path, w: &rack_project::Workspace, l: &rack_schema::Loc
     Ok(all)
 }
 
-/// The same files as the host names them, and as AnTT does.
+/// The same files as the editor names them, and as AnTT does.
 struct Paths {
     /// What the sandbox's paths lie under. The others are without it.
     root: String,
@@ -121,13 +121,10 @@ struct Paths {
 }
 
 impl Paths {
-    fn inside_path(&self, path: &Path) -> Option<PathBuf> {
-        let at = format!("{}/{}", given(PROJECT), path.strip_prefix(&self.top).ok()?.to_str()?);
-        Some(format!("{}{}", self.root, self.called.get(&at).unwrap_or(&at)).into())
-    }
-
     fn inside(&self, uri: &str) -> Option<String> {
-        self.inside_path(&place::path_of(uri)?).map(|p| place::uri_of(&p))
+        let path = place::path_of(uri)?;
+        let at = format!("{}/{}", given(PROJECT), path.strip_prefix(&self.top).ok()?.to_str()?);
+        Some(place::uri_of(Path::new(&format!("{}{}", self.root, self.called.get(&at).unwrap_or(&at)))))
     }
 
     /// `None` for what is no file of the host, such as AnTT's prelude.
@@ -143,48 +140,6 @@ impl Paths {
         let below = |inside: &str, host: &Path| Path::new(path).strip_prefix(inside).ok().map(|rest| place::uri_of(&host.join(rest)));
         below(TOOLCHAIN_PATH, &self.toolchain).or_else(|| below(&given(PROJECT), &self.top)).or_else(|| below(&given(EDITOR), &self.dir))
     }
-}
-
-/// A project or workspace laid out for a run of AnTT in the sandbox, until it is dropped.
-pub struct Laid {
-    folder: Folder,
-    paths: Arc<Paths>,
-    toolchain: PathBuf,
-}
-
-impl Laid {
-    /// A run of the toolchain's `antt` with these arguments, which name files as [`Laid::inside`] does: it sees the project
-    /// and the toolchain, and can write neither.
-    pub fn spec(&self, args: impl IntoIterator<Item = String>) -> Spec {
-        Spec {
-            toolchain: Some(self.toolchain.clone()),
-            given: BTreeMap::from([(EDITOR.to_string(), self.folder.dir.clone()), (PROJECT.to_string(), self.paths.top.clone())]),
-            command: [format!("{}{TOOLCHAIN_PATH}/bin/antt", self.paths.root)].into_iter().chain(args).collect(),
-            limits: LIMITS,
-            ..Spec::default()
-        }
-    }
-
-    /// What AnTT calls a file of the project, by its absolute path on the host; `None` for one outside it.
-    pub fn inside(&self, file: &Path) -> Option<PathBuf> {
-        self.paths.inside_path(file)
-    }
-}
-
-/// Lays out the project or workspace at `at` for AnTT, with the crates of its lock `l` and of the toolchain `inst`, whose
-/// files that AnTT reads are checked first, and for a sandbox whose paths lie under `root`. It holds nothing of the project.
-pub fn lay_out(e: &Env, root: &str, at: &rack_project::Place, l: &rack_schema::Lock, inst: &Installed) -> Result<Laid> {
-    let w = at.read()?;
-    let inventory = inst.inventory()?;
-    check(inst, &inventory)?;
-    let folder = Folder::new(&at.top)?;
-    let crates = crates(e, &at.top, &w, l, inst, &inventory, &folder.dir)?;
-    let layout = Layout::new(&crates, inventory.keys().map(String::as_str), &inst.dir)?;
-    layout.write(&folder.dir, root)?;
-    let called: BTreeMap<String, String> = layout.links().map(|(called, is)| (is.to_string(), called)).collect();
-    let is = called.iter().map(|(is, called)| (called.clone(), is.clone())).collect();
-    let paths = Arc::new(Paths { root: root.into(), top: at.top.clone(), toolchain: inst.dir.clone(), dir: folder.dir.clone(), called, is });
-    Ok(Laid { folder, paths, toolchain: inst.dir.clone() })
 }
 
 /// Writes messages to the pipe that AnTT reads. The texts it is given lack the imports of what the compiler writes; but a
@@ -280,13 +235,21 @@ impl<W: Write> Write for FromAntt<W> {
 /// Runs AnTT's server for the project or workspace of `dir` until `input` ends, or it does.
 pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, output: impl Write + Send + 'static) -> Result<()> {
     let at = rack_project::locate(dir)?;
+    let w = at.read()?;
     let Some((l, _)) = rack_project::read_lock(&at.top)? else {
         return Err(Error::new(Code::StaleLock, "the project has no rack.lock: run `rack lock`").with("lock", rack_project::LOCK_FILE));
     };
     let inst = e.manager.hold_toolchain(&l.toolchain_id)?;
+    let inventory = inst.inventory()?;
+    check(&inst, &inventory)?;
     let sandbox = (e.sandbox)()?;
-    let laid = lay_out(e, sandbox.root(), &at, &l, &inst)?;
-    let paths = laid.paths.clone();
+    let folder = Folder::new(&at.top)?;
+    let crates = crates(e, &at.top, &w, &l, &inst, &inventory, &folder.dir)?;
+    let layout = Layout::new(&crates, inventory.keys().map(String::as_str), &inst.dir)?;
+    layout.write(&folder.dir, sandbox.root())?;
+    let called: BTreeMap<String, String> = layout.links().map(|(called, is)| (is.to_string(), called)).collect();
+    let is = called.iter().map(|(is, called)| (called.clone(), is.clone())).collect();
+    let paths = Arc::new(Paths { root: sandbox.root().into(), top: at.top.clone(), toolchain: inst.dir.clone(), dir: folder.dir.clone(), called, is });
 
     let (reads, writes) = io::pipe().map_err(io_err("cannot make a pipe"))?;
     let mut to = ToAntt { out: writes, paths: paths.clone(), whole: BTreeMap::new() };
@@ -306,13 +269,17 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, outp
         }
     });
     let spec = Spec {
+        toolchain: Some(inst.dir.clone()),
+        given: BTreeMap::from([(EDITOR.to_string(), folder.dir.clone()), (PROJECT.to_string(), at.top.clone())]),
+        command: vec![format!("{}{TOOLCHAIN_PATH}/bin/antt", sandbox.root()), "lsp".into()],
         stdin: Some(Arc::new(reads.into())),
         stdout: Some(Arc::new(Mutex::new(FromAntt { held: Vec::new(), out: output, paths }))),
         stderr: Some(Arc::new(Mutex::new(io::stderr()))),
-        ..laid.spec(["lsp".into()])
+        limits: LIMITS,
+        ..Spec::default()
     };
     let ran = sandbox.run(e.cancel, &spec)?;
-    drop(laid);
+    drop(folder);
     inst.release()?;
     if ran.cancelled {
         return Err(Error::new(Code::Cancelled, "AnTT's server was ended"));
