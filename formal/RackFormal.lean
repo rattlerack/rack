@@ -22,3 +22,5 @@ import RackFormal.Proofs
 import RackFormal.ProofsLaws
 import RackFormal.Editor
 import RackFormal.EditorLaws
+import RackFormal.Names
+import RackFormal.NamesLaws

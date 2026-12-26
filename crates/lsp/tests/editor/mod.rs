@@ -1,0 +1,259 @@
+//! An editor of a rack lsp that runs in this process. In place of rack's check the server runs a script that gives the answer it is told to.
+#![allow(dead_code)]
+
+use std::fs;
+use std::io::{BufRead, BufReader, PipeWriter, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+pub fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_else(|| panic!("{v} is no text"))
+}
+
+pub fn uri(file: &Path) -> String {
+    format!("file://{}", file.display())
+}
+
+/// All that an editor can do for this server.
+pub fn able() -> Value {
+    json!({
+        "window": {"showDocument": {"support": true}},
+        "workspace": {"applyEdit": true, "workspaceEdit": {"documentChanges": true, "resourceOperations": ["create"]}},
+        "experimental": {"rackGoals": true},
+    })
+}
+
+/// A project and an editor of it.
+pub struct Editor {
+    pub dir: PathBuf,
+    to: Option<PipeWriter>,
+    from: Receiver<Value>,
+    server: Option<std::thread::JoinHandle<()>>,
+    next: i64,
+    pub said: Value,
+    /// It made the folder, and removes it.
+    made: bool,
+}
+
+impl Editor {
+    pub fn new(name: &str, can: Value) -> Editor {
+        let dir = std::env::temp_dir().join(format!("rack-goals-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let program = dir.join("rack");
+        let script = format!("#!/bin/sh\ncase \"$*\" in *--antt*) exec cat > /dev/null;; esac\nwhile [ -e '{0}/hold' ]; do sleep 0.01; done\necho \"$PWD\" >> '{0}/runs'\ncat '{0}/answer'\n", dir.display());
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut e = Editor::start(dir, can);
+        e.made = true;
+        e
+    }
+
+    /// Another editor of the same folder, with a server of its own.
+    pub fn beside(&self, can: Value) -> Editor {
+        Editor::start(self.dir.clone(), can)
+    }
+
+    fn start(dir: PathBuf, can: Value) -> Editor {
+        let program = dir.join("rack");
+        let ((input, to), (output, out)) = (std::io::pipe().unwrap(), std::io::pipe().unwrap());
+        let installs = dir.join("installs");
+        let stores = rack_lsp::Stores { cache: rack_transport::Cas::new(dir.join("cache")), toolchains: dir.join("toolchains") };
+        let server = std::thread::spawn(move || {
+            let setup = rack_lsp::Setup { program, version: "1", installs, stores, stop: Box::new(|| false) };
+            rack_lsp::serve(setup, BufReader::new(input), out).unwrap();
+        });
+        let (send, from) = channel();
+        std::thread::spawn(move || {
+            let mut output = BufReader::new(output);
+            while let Some(m) = read(&mut output) {
+                if send.send(m).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut e = Editor { dir, to: Some(to), from, server: Some(server), next: 0, said: Value::Null, made: false };
+        e.said = e.ask("initialize", json!({"capabilities": can}))["capabilities"].take();
+        e.tell("initialized", json!({}));
+        e
+    }
+
+    /// One with the project `goals`, its source open and checked.
+    pub fn of(name: &str, source: &str, lib: Option<&str>, answer: Value) -> Editor {
+        let mut e = Editor::new(name, able());
+        e.project("p", "goals");
+        e.put("p/src/lib.rt", source);
+        if let Some(lib) = lib {
+            e.put("p/proofs/Lib.antt", lib);
+        }
+        e.answers(answer);
+        e.open("p/src/lib.rt");
+        e.checked();
+        e
+    }
+
+    pub fn project(&self, folder: &str, name: &str) {
+        self.put(&format!("{folder}/rack.toml"), &format!("schema = 1\nname = \"{name}\"\nkind = \"lib\"\nversion = \"0.1.0\"\ntoolchain = \"0.3.58\"\ndescription = \"d\"\nhomepage = \"https://example.test/x\"\nlicense = \"Apache-2.0\"\n\n[dependencies]\n"));
+    }
+
+    pub fn put(&self, file: &str, text: &str) {
+        let at = self.dir.join(file);
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(at, text).unwrap();
+    }
+
+    pub fn text(&self, file: &str) -> String {
+        fs::read_to_string(self.dir.join(file)).unwrap()
+    }
+
+    pub fn uri(&self, file: &str) -> String {
+        uri(&self.dir.join(file))
+    }
+
+    /// What the next checks answer.
+    pub fn answers(&self, answer: Value) {
+        self.put("answer", &format!("{answer}\n"));
+    }
+
+    pub fn write(&mut self, m: Value) {
+        let body = m.to_string();
+        write!(self.to.as_mut().unwrap(), "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    }
+
+    pub fn tell(&mut self, method: &str, params: Value) {
+        self.write(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    pub fn hear(&mut self, what: &str, is: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let m = self.from.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|e| panic!("no {what}: {e}"));
+            if is(&m) {
+                return m;
+            }
+        }
+    }
+
+    pub fn send(&mut self, method: &str, params: Value) -> i64 {
+        self.next += 1;
+        self.write(json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params}));
+        self.next
+    }
+
+    /// The whole answer to a request, an error too.
+    pub fn answer(&mut self, id: i64) -> Value {
+        self.hear("answer", |m| m["id"] == id && m["method"].is_null())
+    }
+
+    pub fn ask(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params);
+        let m = self.answer(id);
+        assert!(m["error"].is_null(), "{method}: {m}");
+        m["result"].clone()
+    }
+
+    pub fn open(&mut self, file: &str) {
+        let (uri, text) = (self.uri(file), self.text(file));
+        self.tell("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "x", "version": 1, "text": text}}));
+    }
+
+    pub fn change(&mut self, file: &str, version: i64, text: &str) {
+        let uri = self.uri(file);
+        self.tell("textDocument/didChange", json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]}));
+    }
+
+    pub fn save(&mut self, file: &str, text: &str) {
+        self.change(file, 2, text);
+        self.put(file, text);
+        let uri = self.uri(file);
+        self.tell("textDocument/didSave", json!({"textDocument": {"uri": uri}}));
+        self.checked();
+    }
+
+    pub fn changed(&mut self) {
+        self.hear("rack/goalsChanged", |m| m["method"] == "rack/goalsChanged");
+    }
+
+    /// Waits until a check began and ended.
+    pub fn checked(&mut self) {
+        self.changed();
+        self.changed();
+    }
+
+    pub fn at(&self, file: &str, line: usize) -> Value {
+        json!({"textDocument": {"uri": self.uri(file)}, "position": {"line": line - 1, "character": 0}})
+    }
+
+    /// The panel at a line, from 1.
+    pub fn panel(&mut self, file: &str, line: usize) -> Value {
+        let at = self.at(file, line);
+        self.ask("rack/goals", at)
+    }
+
+    pub fn state(&mut self, line: usize) -> String {
+        text(&self.panel("p/src/lib.rt", line)["state"]).to_string()
+    }
+
+    pub fn actions(&mut self, file: &str, line: usize) -> Vec<Value> {
+        let at = json!({"line": line - 1, "character": 0});
+        let params = json!({"textDocument": {"uri": self.uri(file)}, "range": {"start": at, "end": at}, "context": {"diagnostics": []}});
+        self.ask("textDocument/codeAction", params).as_array().unwrap().clone()
+    }
+
+    pub fn starts(&mut self, proof: &str) -> i64 {
+        let uri = self.uri("p/src/lib.rt");
+        self.send("workspace/executeCommand", json!({"command": "rack.startProof", "arguments": [{"uri": uri, "proof": proof}]}))
+    }
+
+    /// Why a proof is not started. Nothing is asked of the editor then, and every file is as it was.
+    pub fn refused(&mut self, proof: &str) -> String {
+        let files = |e: &Editor| {
+            let all = fs::read_dir(e.dir.join("p/proofs")).into_iter().flatten().flatten().map(|f| (f.path(), fs::read(f.path()).unwrap()));
+            all.collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = files(self);
+        let id = self.starts(proof);
+        let m = self.hear("answer or edit", |m| m["id"] == id || m["method"] == "workspace/applyEdit");
+        assert_eq!(files(self), before);
+        text(&m["error"]["message"]).to_string()
+    }
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        self.to = None;
+        let ended = self.server.take().unwrap().join();
+        if self.made {
+            // What is laid out there is read-only.
+            let _ = rack_project::remove_tree(&self.dir);
+        }
+        assert!(ended.is_ok() || std::thread::panicking());
+    }
+}
+
+pub fn read(from: &mut impl BufRead) -> Option<Value> {
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if from.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        match line.trim_end().split_once(": ") {
+            Some((_, n)) => length = n.parse().unwrap(),
+            None => break,
+        }
+    }
+    let mut body = vec![0; length];
+    from.read_exact(&mut body).ok()?;
+    Some(serde_json::from_slice(&body).unwrap())
+}
+
+/// The line that a place starts on, from 1.
+pub fn line(place: &Value) -> usize {
+    place["range"]["start"]["line"].as_u64().unwrap() as usize + 1
+}
+

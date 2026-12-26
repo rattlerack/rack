@@ -56,18 +56,18 @@ const NAMESAKES: usize = 64;
 
 /// The names of one module.
 #[derive(Default)]
-struct Names {
-    items: HashMap<String, Vec<usize>>,
-    children: HashMap<String, Vec<usize>>,
-    uses: HashMap<String, Vec<usize>>,
+pub(crate) struct Names {
+    pub items: HashMap<String, Vec<usize>>,
+    pub children: HashMap<String, Vec<usize>>,
+    pub uses: HashMap<String, Vec<usize>>,
     /// The `use …::*`.
-    globs: Vec<usize>,
+    pub globs: Vec<usize>,
 }
 
 /// Every name that a crate declares, and what has been found of them.
 #[derive(Default)]
 pub(crate) struct Index {
-    modules: Vec<Names>,
+    pub modules: Vec<Names>,
     /// Every name that some module has: any other is found nowhere.
     known: HashSet<String>,
     found: RefCell<HashMap<(usize, String), Vec<Found>>>,

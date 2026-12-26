@@ -4,17 +4,22 @@
 //! that answers: so a check has the confinement, the locks and the words it has anywhere. It hands hover, definition,
 //! formatting and colours of .antt files to the AnTT of the project's own toolchain, which [`session`] runs confined.
 //!
+//! In .rt files it answers hover and definition itself, from the sources: [`rack_source::World`] says what a name leads to.
+//!
 //! It also says what is open in the function at a place, for a panel beside the code, leads from a function to its proofs and
 //! back, and has the editor write the start of a proof that is missing.
 
 pub mod decide;
 mod goals;
+mod hover;
 mod layout;
 mod marks;
 mod place;
 mod proofs;
 mod server;
 pub mod session;
+mod sources;
 mod wire;
 
 pub use server::{Setup, serve};
+pub use sources::Stores;

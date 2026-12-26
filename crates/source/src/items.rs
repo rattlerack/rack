@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 
 use crate::names::{Brought, Found, Generics, Index};
 use crate::parse::{Impled, Use, parse_file};
@@ -70,6 +71,8 @@ pub struct Member {
     /// Its declaration as it is written, with its contract and without its body. Only the indent it had is taken off its lines.
     pub text: String,
     pub place: Place,
+    /// Where its name is in its file, in bytes.
+    pub at: usize,
     pub lines: Lines,
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
@@ -77,6 +80,18 @@ pub struct Member {
     pub generics: Generics,
     /// The module it is written in, by its index: that of its impl, which may be another than its type's.
     pub home: usize,
+}
+
+/// A variant of an enum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    pub name: String,
+    pub docs: String,
+    pub conditions: Vec<String>,
+    /// As it is written, its fields with it.
+    pub text: String,
+    pub place: Place,
+    pub at: usize,
 }
 
 /// A trait that a type implements.
@@ -105,7 +120,11 @@ pub struct Item {
     /// What a page shows in the text's place: a struct as its users see it, when some of its fields are not public, or a trait or a
     /// macro with `{ … }` for what is in it.
     pub open_text: Option<String>,
+    /// Those of an enum.
+    pub variants: Vec<Variant>,
     pub place: Place,
+    /// Where its name is in its file, in bytes.
+    pub at: usize,
     pub lines: Lines,
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
@@ -145,6 +164,8 @@ pub struct Module {
     pub docs: String,
     pub conditions: Vec<String>,
     pub place: Place,
+    /// Where its name is declared: the file and the byte there. The crate's root has none.
+    pub named: Option<(String, usize)>,
     pub seen: Seen,
     pub items: Vec<Item>,
     pub reexports: Vec<Reexport>,
@@ -172,8 +193,49 @@ pub struct Crate {
     /// How many bytes its modules' and imports' paths have, as they are read.
     pub(crate) paths: Cell<usize>,
     pub(crate) index: Index,
+    /// For an editor: what does not read is left out, and [`Crate::left`] says what that was.
+    pub(crate) lenient: bool,
+    pub(crate) left: Left,
     /// The items that each import brings, by its module and its place there; none for one that only its module sees.
     brought: Vec<Vec<Vec<Brought>>>,
+}
+
+/// What a lenient reading keeps beside the items.
+#[derive(Default)]
+pub(crate) struct Left {
+    pub spans: Vec<Span>,
+    /// The words of the parts of each module that do not read, by the module.
+    pub lost: BTreeMap<usize, HashSet<String>>,
+    /// The macros that each module calls where items stand, each by its path and the words it is given.
+    pub calls: BTreeMap<usize, Vec<Called>>,
+}
+
+/// A macro's call that may write items.
+#[derive(Debug, Clone)]
+pub(crate) struct Called {
+    pub path: Vec<String>,
+    /// What it is given.
+    pub words: HashSet<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    Read,
+    /// A macro's own rules.
+    Rules,
+    Lost,
+}
+
+/// A piece of a file and what its names are read by. Of those that hold a place the shortest counts.
+#[derive(Debug, Clone)]
+pub(crate) struct Span {
+    pub file: String,
+    pub bytes: Range<usize>,
+    pub module: usize,
+    pub part: Part,
+    pub generics: Generics,
+    /// The impl it is in, by its place among the module's.
+    pub of: Option<usize>,
 }
 
 /// A module as it is declared.
@@ -194,7 +256,7 @@ pub(crate) struct Around {
 
 /// Reads a crate from its files. A module's file is found as the compiler finds it.
 pub fn read_crate(source: Source) -> Result<Crate, Unread> {
-    let mut c = declared(source)?;
+    let mut c = declared(source, false)?;
     c.index = Index::of(&c.modules).map_err(|(place, why)| Unread { place, why })?;
     c.lead();
     c.followed(&c.modules[0].module.place)?;
@@ -203,8 +265,16 @@ pub fn read_crate(source: Source) -> Result<Crate, Unread> {
     Ok(c)
 }
 
+/// Reads a crate while it is written: what does not read is left out, and what is around it is read. Only a crate with no root, or one that is made to be
+/// slow to read, is an error.
+pub(crate) fn read_leniently(source: Source) -> Result<Crate, Unread> {
+    let mut c = declared(source, true)?;
+    c.index = Index::of(&c.modules).map_err(|(place, why)| Unread { place, why })?;
+    Ok(c)
+}
+
 /// Reads what each module of a crate declares, and follows no name.
-pub(crate) fn declared(source: Source) -> Result<Crate, Unread> {
+pub(crate) fn declared(source: Source, lenient: bool) -> Result<Crate, Unread> {
     let base = if source.program { "src/main" } else { "src/lib" };
     let roots: Vec<String> = [".rt", ".rs"].iter().map(|e| format!("{base}{e}")).filter(|f| source.files.contains_key(f)).collect();
     let root = match &roots[..] {
@@ -212,7 +282,7 @@ pub(crate) fn declared(source: Source) -> Result<Crate, Unread> {
         [] => return Err(Unread { place: Place { file: format!("{base}.rt"), line: 1 }, why: format!("the crate has neither {base}.rt nor {base}.rs") }),
         _ => return Err(Unread { place: Place { file: roots[0].clone(), line: 1 }, why: format!("the crate has both {base}.rt and {base}.rs") }),
     };
-    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), brought: vec![] };
+    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), lenient, left: Left::default(), brought: vec![] };
     c.modules.push(Declared {
         module: Module {
             index: 0,
@@ -220,6 +290,7 @@ pub(crate) fn declared(source: Source) -> Result<Crate, Unread> {
             docs: String::new(),
             conditions: vec![],
             place: Place { file: root.clone(), line: 1 },
+            named: None,
             seen: Seen::Public,
             items: vec![],
             reexports: vec![],

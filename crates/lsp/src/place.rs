@@ -74,6 +74,30 @@ pub fn range(text: &str, line: u32, column: Option<u32>) -> Value {
     json!({"start": {"line": at, "character": unit(start)}, "end": {"line": at, "character": unit(end)}})
 }
 
+/// The byte of a text that a position names, if the text has it.
+pub fn byte_of(text: &str, line: usize, character: usize) -> Option<usize> {
+    let start = if line == 0 { 0 } else { text.match_indices('\n').nth(line - 1)?.0 + 1 };
+    let whole = text[start..].split('\n').next()?;
+    let mut units = 0;
+    for (i, c) in whole.char_indices() {
+        if units >= character {
+            return Some(start + i);
+        }
+        units += c.len_utf16();
+    }
+    (units >= character).then_some(start + whole.len())
+}
+
+/// The range that some bytes of a text take.
+pub fn span(text: &str, bytes: std::ops::Range<usize>) -> Value {
+    let at = |byte: usize| {
+        let before = &text[..byte];
+        let start = before.rfind('\n').map_or(0, |i| i + 1);
+        json!({"line": before.matches('\n').count(), "character": utf16(&before[start..])})
+    };
+    json!({"start": at(bytes.start), "end": at(bytes.end)})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +127,15 @@ mod tests {
         assert_eq!(r(3, Some(1)), (2, 0, 0), "an empty line");
         assert_eq!(r(99, Some(99)), (3, 1, 1), "past the end");
         assert_eq!(range("", 1, None), json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}));
+    }
+
+    #[test]
+    fn a_position_is_a_byte_and_back() {
+        let text = "fn f() {\n    𝓁 ≤ valu\n}";
+        let at = text.find("valu").unwrap();
+        assert_eq!(span(text, at..at + 4), json!({"start": {"line": 1, "character": 9}, "end": {"line": 1, "character": 13}}));
+        assert_eq!([byte_of(text, 1, 9), byte_of(text, 0, 0), byte_of(text, 2, 1)], [Some(at), Some(0), Some(text.len())]);
+        assert_eq!([byte_of(text, 1, 99), byte_of(text, 9, 0)], [None, None]);
     }
 
     #[test]

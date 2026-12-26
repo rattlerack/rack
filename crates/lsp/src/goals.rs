@@ -24,13 +24,17 @@ pub struct Member {
     pub name: String,
     pub dir: PathBuf,
     pub program: bool,
+    pub version: String,
+    pub toolchain: String,
+    /// The cans and members that it names.
+    pub dependencies: Vec<String>,
 }
 
 /// The project at `top`, or its members. None when they cannot be told, which the check says.
 pub fn members(top: &Path) -> Vec<Member> {
     let Ok(w) = rack_project::locate(top).and_then(|at| at.read()) else { return Vec::new() };
     let dir = |folder: &str| if folder == "." { top.to_path_buf() } else { top.join(folder) };
-    w.members.iter().map(|m| Member { name: m.manifest.name.clone(), dir: dir(&m.folder), program: m.manifest.kind == "bin" }).collect()
+    w.members.iter().map(|m| Member { name: m.manifest.name.clone(), dir: dir(&m.folder), program: m.manifest.kind == "bin", version: m.manifest.version.clone(), toolchain: m.manifest.toolchain.clone(), dependencies: m.manifest.dependencies.keys().cloned().collect() }).collect()
 }
 
 /// The texts of source files, by path.
@@ -217,7 +221,7 @@ struct LastSeen {
 
 /// The sources of a project as they are now.
 pub struct Now {
-    members: Vec<Member>,
+    pub members: Vec<Member>,
     pub texts: Texts,
     functions: BTreeMap<PathBuf, Rc<Result<Vec<Function>, Unread>>>,
     /// The files of proofs/.

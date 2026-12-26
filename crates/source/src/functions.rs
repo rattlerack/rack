@@ -29,7 +29,7 @@ struct Named {
 
 /// Reads a crate's functions from its files, by file and line. It follows no name, so it takes less than [`crate::read_crate`].
 pub fn read_functions(source: Source) -> Result<Vec<Function>, Unread> {
-    declared(source).map(|c| c.functions())
+    declared(source, false).map(|c| c.functions())
 }
 
 impl Crate {
