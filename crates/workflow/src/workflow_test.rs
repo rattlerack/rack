@@ -122,9 +122,11 @@ impl Fixture {
     }
 
     /// A Mac with nothing installed, and the catalog that is served from now on, whose list has Linux's file of
-    /// toolchain 0.1.0 and then the Mac's.
+    /// toolchain 0.1.0 and then the Mac's. It is the registry's first list: the catalog before it was signed with none.
     pub fn mac(&self) -> (Manager, Catalog) {
         use rack_schema::{LINUX_X86_64, MACOS_ARM64};
+        self.origin.remove(&format!("{}/catalog/platforms/1.json", rack_registrytest::ORIGIN));
+        std::fs::remove_file(self.manager.dirs.cache.join("platforms/1.json")).unwrap();
         // The Mac's toolchain has another compiler and other bundled inputs than Linux's.
         let (linux, mut own) = (SyntheticToolchain::new("0.1.0"), SyntheticToolchain::new("0.1.0"));
         own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
@@ -406,11 +408,8 @@ fn test_a_lock_is_one_for_every_platform() {
     lock_by_hand(&f, &dir);
     let lock = std::fs::read(dir.join(rack_project::LOCK_FILE)).unwrap();
     let written = rack_schema::Lock::parse(&lock).unwrap();
-    // The catalog that the lock names was signed with no list beside it.
-    f.origin.remove(&format!("{}/catalog/platforms/1.json", rack_registrytest::ORIGIN));
-    std::fs::remove_file(f.manager.dirs.cache.join("platforms/1.json")).unwrap();
 
-    // Another person's computer, a Mac, with nothing installed.
+    // Another person's computer, a Mac, with nothing installed. The catalog that the lock names had no list beside it.
     let (mac, next) = f.mac();
     let of_mac = next.files[1].clone();
     let e = Env { manager: &mac, progress: Default::default(), ..f.env() };
