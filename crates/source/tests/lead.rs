@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use rack_source::{Known, Library, Named, World};
+use rack_source::{Known, Library, Named, Stand, What, World};
 
 const CORE: &str = "pub mod prelude; pub mod option; pub mod mem; mod macros;";
 const CORE_PRELUDE: &str = "pub use crate::option::Option::{self, None, Some}; pub use crate::mem::{drop, size_of}; pub use crate::assert;";
@@ -232,6 +232,7 @@ fn a_question_ends_soon() {
     for code in [format!("{chain}fn t() {{ m0::^x() }}"), format!("{web}use m0::*;\nfn t() {{ ^x() }}"), format!("{macros}r0!();\nfn t() {{ ^x() }}")] {
         let start = std::time::Instant::now();
         assert_eq!(leads(&code), "nothing");
+        stand_in(&[("src/lib.rt", &code.replace("^x()", "^"))]);
         assert!(start.elapsed() < std::time::Duration::from_secs(10), "it took {:?}", start.elapsed());
     }
 }
@@ -251,7 +252,11 @@ fn all_end_soon(shapes: &[(&str, &str, &str)]) {
         };
         let (send, ended) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            leads(&code);
+            // Read once, as an editor has it: what the name leads to, and what else could stand there.
+            let byte = code.find('^').expect("it has the mark");
+            let w = world(&[("src/lib.rt", &code.replace('^', ""))]);
+            w.at(3, "src/lib.rt", byte);
+            w.names_at(3, "src/lib.rt", byte, false);
             let _ = send.send(());
         });
         if ended.recv_timeout(std::time::Duration::from_secs(8)).is_err() {
@@ -342,4 +347,186 @@ fn twice() {}";
     assert_eq!((field(one, "second"), field(kind, "first")), (Some((4, "second")), None));
     assert_eq!((field(w.variant_of(kind, "Two").unwrap(), "0"), field(by(&["Pair"]).unwrap(), "0")), (None, None));
     assert!(w.variant_of(kind, "Three").is_none());
+}
+
+/// What the source offers at the `^`, in a crate of these files.
+fn stand_in(files: &[(&str, &str)]) -> Option<Stand> {
+    let (file, byte) = files.iter().find_map(|(f, t)| Some((*f, t.find('^')?))).expect("a file has the mark");
+    let bare: Vec<(&str, String)> = files.iter().map(|(f, t)| (*f, t.replace('^', ""))).collect();
+    world(&bare.iter().map(|(f, t)| (*f, t.as_str())).collect::<Vec<_>>()).names_at(3, file, byte, false)
+}
+
+/// Each code with names that have to be offered at its `^`, and some that must not be, after a `-`. A macro's name has a `!`.
+#[track_caller]
+fn offers(cases: &[(&str, &str)]) {
+    let mut wrong = Vec::new();
+    for (code, want) in cases {
+        let names: Vec<String> = stand_in(&[("src/lib.rt", code)]).map(|s| s.names).unwrap_or_default().into_iter().map(|n| if n.what == What::Macro { n.name + "!" } else { n.name }).collect();
+        for w in want.split(' ').filter(|w| !w.is_empty()) {
+            let (w, there) = w.strip_prefix('-').map_or((w, true), |w| (w, false));
+            let found = if w == "*" { !names.is_empty() } else { names.iter().any(|n| n == w) };
+            if found != there {
+                wrong.push(format!("{code}\n  {} {w} among {names:?}", if there { "has no" } else { "has" }));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The library has `assert!` twice, and a crate sees one of them.
+#[test]
+fn macros_are_offered_where_one_is_surely_there() {
+    offers(&[
+        ("fn t() { ^ }", "assert! println!"),
+        ("fn t() { asse^ }", "assert! -println!"),
+        ("fn t() { asse^!(true) }", "assert! -t"),
+        ("fn t(x: ^) {}", "-assert! -println!"),
+        ("fn t() { assert!(^) }", "assert! t"),
+        // The compiler takes a macro before its rules and after, in its module and in those inside.
+        ("fn t() { ^ } macro_rules! chew { () => {}; }", "chew!"),
+        ("macro_rules! chew { () => {}; } mod a { mod b { fn t() { ^ } } }", "chew!"),
+        ("mod a { macro_rules! chew { () => {}; } } fn t() { ^ }", "-chew!"),
+        ("mod a { macro_rules! chew { () => {}; } } mod b { fn t() { ^ } }", "-chew!"),
+        ("mod a { #[macro_export] macro_rules! chew { () => {}; } } fn t() { ^ }", "chew!"),
+        ("mod a { #[macro_export] macro_rules! chew { () => {}; } } mod b { fn t() { ^ } }", "-chew!"),
+        ("mod a { #[macro_export] macro_rules! chew { () => {}; } fn t() { ^ } }", "chew!"),
+        ("#[cfg(x)] macro_rules! chew { () => {}; } fn t() { ^ }", "-chew!"),
+        ("fn t() { ^ macro_rules! chew { () => {}; } }", "-chew!"),
+        // By a path there is only an exported one.
+        ("macro_rules! chew { () => {}; } mod a { fn t() { crate::^ } }", "-chew! a -t"),
+        ("mod a { #[macro_export] macro_rules! chew { () => {}; } } mod b { fn t() { crate::^ } }", "chew!"),
+        // A derive is called by no `!`.
+        ("macro_rules! Show { derive() ($i:item) => {}; } fn t() { ^ }", "-Show!"),
+    ]);
+}
+
+#[test]
+fn a_place_is_offered_what_it_takes() {
+    let all = "struct Tooth { n: u8 } struct Unit; enum Bite { Soft } trait Chew {} fn f() {} const N: u8 = 1; static S: u8 = 1; mod deep {} ";
+    let cases = [
+        ("fn t(x: ^) {}", "Tooth Bite deep Vec Option -Chew -f -N -S -t"),
+        ("fn t(x: &mut ^) {}", "Tooth -f"),
+        ("fn t(x: Vec<^>) {}", "Tooth -f"),
+        ("fn t(x: (u8, ^)) {}", "Tooth -f"),
+        ("fn t(^) {}", "-*"),
+        ("fn t(x: u8, ^) {}", "-*"),
+        ("fn t<^>() {}", "-*"),
+        ("fn ^() {}", "-*"),
+        ("fn t<T: ^>() {}", "Chew deep -Tooth -f"),
+        ("fn t<T>() where T: ^ {}", "Chew -Tooth"),
+        ("fn t(x: impl ^) {}", "Chew -Tooth"),
+        ("fn t(x: &dyn ^) {}", "Chew -Tooth"),
+        ("fn t() -> ^ {}", "Tooth -f -Chew"),
+        ("struct A { x: ^ }", "Tooth -f"),
+        ("struct A { ^ }", "-*"),
+        ("struct A(^);", "Tooth -f"),
+        ("struct A(pub ^);", "Tooth -f"),
+        ("enum A { B(^) }", "Tooth -f"),
+        ("enum A { ^ }", "-*"),
+        ("type A = ^;", "Tooth -f"),
+        ("const A: ^ = 1;", "Tooth -f"),
+        ("const A: u8 = ^;", "N S Tooth -f"),
+        ("impl ^ {}", "Tooth Chew -f"),
+        ("impl<T> ^ {}", "Tooth Chew -f"),
+        ("impl Chew for ^ {}", "Tooth -Chew -f"),
+        ("impl Tooth { ^ }", "-*"),
+        ("impl Tooth { fn u(&self) -> ^ {} }", "Tooth -f"),
+        ("fn t() { ^ }", "f N S Tooth Unit Bite deep Vec Some drop core hexbite -unconfined"),
+        ("fn t() { let x: ^ = 1; }", "Tooth -f"),
+        ("fn t() { let x = ^; }", "f N Tooth"),
+        ("fn t() { let x = Vec::<^>::new(); }", "Tooth -f"),
+        ("fn t() { let ^ = 1; }", "N Bite -f -S"),
+        ("fn t(x: u8) { match x { ^ => 1 } }", "N Bite -f -S"),
+        ("fn t(x: u8) { x as ^ }", "Tooth -f"),
+        ("fn t(x: u8) { x ^ }", "-*"),
+        ("fn t(x: u8) { x.^ }", "-*"),
+        ("fn t() { Tooth { ^ } }", "-*"),
+        ("fn t() { // ^\n }", "-*"),
+        ("fn t() { \"^\" }", "-*"),
+        ("fn t() requires { ^ } {}", "-*"),
+        ("#[derive(^)] struct A;", "-*"),
+        ("fn t() { let a = 1^; }", "-*"),
+        ("macro_rules! m { () => { ^ }; }", "-*"),
+        ("macro_rules! m { ($e:expr) => {}; } fn t() { m!(^) }", "-*"),
+        ("^", "-*"),
+    ];
+    let whole: Vec<(String, &str)> = cases.iter().map(|(c, w)| (format!("{all}{c}"), *w)).collect();
+    offers(&whole.iter().map(|(c, w)| (c.as_str(), *w)).collect::<Vec<_>>());
+}
+
+#[test]
+fn only_what_is_seen_from_there_is_offered() {
+    offers(&[
+        ("mod a { fn p() {} pub fn q() {} pub(crate) fn r() {} } fn t() { a::^ }", "q r -p"),
+        ("mod a { pub mod c { pub(super) fn p() {} pub fn q() {} } } fn t() { a::c::^ }", "q -p"),
+        ("mod a { fn p() {} mod b { fn t() { super::^ } } }", "p"),
+        ("mod a { pub struct T; impl T { fn p() {} pub fn new() {} } } fn t() { a::T::^ }", "new -p"),
+        ("fn t() { hexbite::^ }", "decode HexError -digits"),
+        ("fn t() { Option::^ }", "Some None -is_none"),
+        ("enum E { Round, Flat } fn t() { E::^ }", "Round Flat"),
+        ("struct T; impl T { fn new() {} fn u() { Self::^ } }", "new u"),
+        ("trait N { fn name(); } fn t() { N::^ }", "name"),
+        ("struct T; type A = T; impl T { fn new() {} } fn t() { A::^ }", "-*"),
+        // A generic parameter, a parameter and a local hide what has their name.
+        ("struct T; fn t<T>(x: ^) {}", "-T Vec"),
+        ("fn f() {} fn t(f: u8) { ^ }", "-f t"),
+        ("fn f() {} fn t() { let f = 1; ^ }", "-f t"),
+        // What may be another, or is not there under every condition, is left out.
+        ("#[cfg(x)] fn f() {} fn t() { ^ }", "-f t"),
+        ("mod a { pub fn f() {} } use a::*; macro_rules! mk { ($n:ident) => { fn $n() {} }; } mk!(f); fn t() { ^ }", "-f t"),
+        ("use gone::thing; fn t() { ^ }", "-thing t"),
+        // The compiler wants a block for the one, and only its like in a constant.
+        ("unsafe fn f() {} fn g() {} fn t() { ^ }", "-f g"),
+        ("const fn f() -> u8 { 1 } fn g() -> u8 { 1 } const C: u8 = ^;", "f -g"),
+    ]);
+}
+
+#[test]
+fn an_import_is_offered_what_it_can_bring() {
+    offers(&[
+        ("use hexbite::^;", "decode HexError -digits"),
+        ("use hexbite::{decode, ^};", "HexError -decode"),
+        ("use hexbite::deco^;", "decode -HexError"),
+        ("use hexbite::deco^de;", "decode"),
+        ("mod a { fn p() {} pub fn q() {} } use a::^;", "q -p"),
+        ("enum E { Round } use E::^;", "Round"),
+        ("struct S; impl S { pub fn n() {} } use S::^;", "-*"),
+        ("macro_rules! chew { () => {}; } mod a { use crate::^; }", "-chew!"),
+        ("use ^;", "core std hexbite"),
+        ("pub use std::^;", "vec println!"),
+        ("fn t() { use hexbite::^; }", "decode"),
+    ]);
+}
+
+/// While one types, the text seldom reads: the rest of the crate is offered all the same.
+#[test]
+fn a_text_with_an_error_is_offered_names_too() {
+    offers(&[
+        ("fn f() {}\nfn t() { let x = ( ; }\nfn u() { ^ }", "f u"),
+        ("fn f() {}\nfn t() { ^\n\nfn u() {}", "f"),
+        ("struct T;\nfn f(x: ^\n\nfn g() {}", "T Vec -g"),
+        ("fn f() { let x = Vec::^\n\nfn g() {}", "new"),
+        ("mod a { pub fn f() {} }\nuse a::*;\nmk!(f\nfn t() { ^ }", "-f t"),
+        ("mod a { pub fn q() {} }\nuse a::^\n\nfn g() {}", "q"),
+    ]);
+    let s = stand_in(&[("src/lib.rt", "struct Tooth; fn t(x: Too^th) {}")]).unwrap();
+    assert_eq!((s.word, s.names.iter().map(|n| n.name.as_str()).collect::<Vec<_>>()), (22..27, vec!["Tooth"]));
+}
+
+/// Many names, each of which might cost a look at all the others.
+#[test]
+fn a_list_of_many_names_ends_soon() {
+    let many = |each: &dyn Fn(usize) -> String| (0..20_000).map(each).collect::<String>();
+    all_end_soon(&[
+        ("", "fn fN#() {} ", "fn t() { ^x() }"),
+        ("", "use a::bN#; ", "fn t() { ^x() }"),
+        ("fn t() { ", "use a::bN#; ", "^x() }"),
+        ("fn t() { ", "let aN# = 1; ", "^x() }"),
+        ("struct T; ", "impl T { fn mN#() {} } ", "fn t() { T::^x() }"),
+        ("struct T; impl T { ", "fn mN#() {} ", "} fn t() { T::^x() }"),
+    ]);
+    let code = format!("{}{} fn t({}) {{ ^ }}", many(&|n| format!("fn f{n}() {{}} ")), many(&|n| format!("struct S{n}; ")), many(&|n| format!("f{n}: S{n}, ")));
+    let start = std::time::Instant::now();
+    stand_in(&[("src/lib.rt", &code)]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(10), "it took {:?}", start.elapsed());
 }

@@ -7,7 +7,7 @@
 //!
 //! The source may be a stranger's, so all the work of one question has a budget, after which nothing is told.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -16,6 +16,8 @@ use crate::items::{Called, Crate, Item, Kind, Member, Part, Seen, Source, Span, 
 use crate::lex::{Lexed, Lexeme, is_name, lex};
 use crate::parse::{Use, called, imports_of};
 use crate::settle::{Finds, beside, brought, imported, nearer};
+
+pub mod offer;
 
 /// A crate as an editor has it.
 pub struct Known {
@@ -26,6 +28,8 @@ pub struct Known {
     rules: HashMap<(usize, usize), Rules>,
     /// Some macro of the crate writes macros.
     writes_macros: bool,
+    /// The impls that are of no trait, by the last name of their type: each by its module and its place there.
+    impls: HashMap<String, Vec<(usize, usize)>>,
 }
 
 /// What a macro may write, by its own text.
@@ -40,7 +44,7 @@ struct Rules {
 }
 
 /// The words after which an item's name stands.
-const DECLARES: [&str; 11] = ["const", "enum", "fn", "macro_rules", "mod", "static", "struct", "trait", "type", "union", "use"];
+pub(crate) const DECLARES: [&str; 11] = ["const", "enum", "fn", "macro_rules", "mod", "static", "struct", "trait", "type", "union", "use"];
 
 impl Rules {
     /// Reads what follows `macro_rules! name`.
@@ -94,7 +98,13 @@ impl Known {
             }
         }
         let writes_macros = rules.values().any(|r| r.words.contains("macro_rules"));
-        Ok(Known { name: name.into(), files, source, rules, writes_macros })
+        let mut impls: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        for (m, declared) in source.modules.iter().enumerate() {
+            for (i, x) in declared.impls.iter().enumerate().filter(|(_, x)| x.of_trait.is_none()) {
+                impls.entry(x.of.last().cloned().unwrap_or_default()).or_default().push((m, i));
+            }
+        }
+        Ok(Known { name: name.into(), files, source, rules, writes_macros, impls })
     }
 
     pub fn file(&self, file: &str) -> Option<&str> {
@@ -103,6 +113,12 @@ impl Known {
 
     fn item(&self, m: usize, i: usize) -> &Item {
         &self.source.modules[m].module.items[i]
+    }
+
+    /// What the names at a byte of a file are read by: nothing in a macro's rules.
+    fn span_at(&self, file: &str, byte: usize) -> Option<&Span> {
+        let spans = self.source.left.spans.iter().filter(|s| s.file == file && s.bytes.start <= byte && byte <= s.bytes.end);
+        spans.min_by_key(|s| s.bytes.len()).filter(|s| s.part != Part::Rules)
     }
 
     /// Whether a part of the crate that does not read has a name.
@@ -121,6 +137,9 @@ struct Code<'a> {
     opened: Vec<Option<usize>>,
     /// Where each word is.
     words: HashMap<&'a str, Vec<usize>>,
+    /// By each token whether a pattern may name a value there, and the first after it that ends what has generic parameters: once asked for.
+    patterns: OnceCell<Vec<bool>>,
+    generic_ends: OnceCell<Vec<usize>>,
 }
 
 /// How many brackets may be open around a name, and how many calls of macros in each other: people write a dozen.
@@ -140,7 +159,7 @@ impl<'a> Code<'a> {
                 words.entry(t.text).or_default().push(i);
             }
         }
-        Code { tokens, after, opened, words }
+        Code { tokens, after, opened, words, patterns: OnceCell::new(), generic_ends: OnceCell::new() }
     }
 
     /// The text of the token so many places after another.
@@ -296,7 +315,7 @@ impl Question {
 }
 
 /// The macros of the library whose arguments are code as it stands, and declare nothing.
-const TAKES_CODE: [&str; 22] = [
+pub(crate) const TAKES_CODE: [&str; 22] = [
     "assert", "assert_eq", "assert_ne", "dbg", "debug_assert", "debug_assert_eq", "debug_assert_ne", "eprint", "eprintln", "format", "format_args", "panic", "print", "println", "todo",
     "unimplemented", "unreachable", "vec", "write", "writeln", "join", "ready",
 ];
@@ -322,6 +341,27 @@ struct Block {
     items: HashSet<String>,
     /// The macros that it calls, each with the tokens of what it is given.
     calls: Vec<(Vec<String>, Range<usize>)>,
+}
+
+impl<'a> Here<'a> {
+    /// The place of a token of a text, which is that of a span, and the brackets that are open there. Nothing where they nest too deep to be told.
+    fn at(known: usize, span: &'a Span, text: &str, code: Code<'a>, i: usize) -> Option<(Here<'a>, Vec<usize>)> {
+        let mut open: Vec<usize> = Vec::new();
+        for (n, t) in code.tokens[..i].iter().enumerate() {
+            if opens(t) {
+                open.push(n);
+            } else if closes(t) {
+                open.pop();
+            }
+        }
+        if open.len() > NESTED {
+            return None;
+        }
+        // The blocks and, in a part that does not read, what else starts with a `{`.
+        let ends = code.next_anywhere(|t| t.text == ";");
+        let blocks = open.iter().filter(|b| code.tokens[**b].text == "{").map(|b| block(text, &code, *b, &ends)).collect();
+        Some((Here { known, span, code, blocks }, open))
+    }
 }
 
 impl World {
@@ -360,8 +400,9 @@ impl World {
         match seen {
             Seen::Public => Some(true),
             _ if bk == k && within(m) => Some(true),
-            Seen::Private => None,
-            // `pub(crate)` and its like, or hidden from the documentation.
+            Seen::Crate if bk == k => Some(true),
+            Seen::Private | Seen::Crate => None,
+            // `pub(super)` and its like, or hidden from the documentation.
             Seen::Restricted => Some(false),
         }
     }
@@ -405,8 +446,8 @@ impl World {
         for i in of(&names.items) {
             let item = &declared.module.items[i];
             if is_in(item, space) {
-                // A macro counts from its rules on, which its own crate may come before.
-                let conditional = !item.conditions.is_empty() || (space == Space::Macro && !self.is_library(k));
+                // A macro that is not exported is reached by its own name alone, and by no path.
+                let conditional = !item.conditions.is_empty() || (space == Space::Macro && item.seen != Seen::Public && !self.is_library(k));
                 named = beside(named, there(item.seen, conditional, Def::Item(m, i)));
             }
         }
@@ -474,6 +515,9 @@ impl World {
         // Macros are looked up to answer this, so a macro that writes macros is not followed.
         if space == Space::Macro {
             let c = &self.crates[k];
+            if c.writes_macros {
+                q.work.set(q.work.get() + (c.rules.len() + calls.len()) / 8);
+            }
             return c.writes_macros && !calls.is_empty() && (c.rules.values().any(|r| r.words.contains(name)) || calls.iter().any(|c| c.words.contains(name)));
         }
         calls.iter().any(|c| self.writes(k, m, c, name, 0, q))
@@ -535,7 +579,13 @@ impl World {
 
     /// What the library's prelude has for a name.
     fn prelude(&self, k: usize, space: Space, name: &str, q: &mut Question) -> Found {
-        let Some(library) = self.libraries[k] else { return Finds::Nothing };
+        let [unconfined, std, core] = self.preludes(k, space, name, q);
+        nearer(unconfined, beside(core, std))
+    }
+
+    /// The same of each part: what only a crate that is not confined has, before the others, that of `std` and that of `core`.
+    fn preludes(&self, k: usize, space: Space, name: &str, q: &mut Question) -> [Found; 3] {
+        let Some(library) = self.libraries[k] else { return [Finds::Nothing, Finds::Nothing, Finds::Nothing] };
         let mut of = |known: usize, path: &[&str]| {
             let path: Vec<String> = ["crate"].iter().chain(path).map(|p| p.to_string()).collect();
             match self.path(known, 0, false, &path, Space::Type, q) {
@@ -544,9 +594,8 @@ impl World {
             }
         };
         let core = of(library.core, &["prelude"]);
-        let Some(std) = library.std else { return core };
-        // Only a crate that is not confined has the last ones, before the others.
-        nearer(of(std, &["prelude", "unconfined"]).if_there(), beside(core, of(std, &["prelude"])))
+        let Some(std) = library.std else { return [Finds::Nothing, Finds::Nothing, core] };
+        [of(std, &["prelude", "unconfined"]).if_there(), of(std, &["prelude"]), core]
     }
 
     /// What a name without a path leads to in a module.
@@ -589,18 +638,18 @@ impl World {
         let Some(name) = rest.first() else { return if space == Space::Type && walked { module } else { Finds::Nothing } };
         let of = |n: usize| if n + 1 == rest.len() { space } else { Space::Type };
         let mut found = match () {
-            () if walked => self.step(module, of(0), name, q),
+            () if walked => self.step(module, of(0), name, None, q),
             () if global => self.a_crate(k, name),
             () => first(self, of(0), name, q),
         };
         for (n, name) in rest.iter().enumerate().skip(1) {
-            found = self.step(found, of(n), name, q);
+            found = self.step(found, of(n), name, None, q);
         }
         found
     }
 
-    /// What a name after `::` leads to.
-    fn step(&self, from: Found, space: Space, name: &str, q: &mut Question) -> Found {
+    /// What a name after `::` leads to, for the module `by` alone where one is given.
+    fn step(&self, from: Found, space: Space, name: &str, by: Option<(usize, usize)>, q: &mut Question) -> Found {
         let (to, sure) = match from {
             Finds::Sure(to) => (to, true),
             Finds::Maybe(to) => (to, false),
@@ -608,11 +657,11 @@ impl World {
         };
         let k = to.known;
         let found = match to.def {
-            Def::Module(m) => self.in_module(k, m, space, name, None, q),
+            Def::Module(m) => self.in_module(k, m, space, name, by, q),
             Def::Item(m, i) => match self.crates[k].item(m, i).kind {
-                Kind::Enum => nearer(self.variant(k, m, i, name), self.own_member(k, m, i, space, name, q)),
-                Kind::Struct | Kind::Union => self.own_member(k, m, i, space, name, q),
-                Kind::Trait => members(&self.crates[k].item(m, i).members, space, name, |n| Led { known: k, def: Def::OfTrait(m, i, n) }),
+                Kind::Enum => nearer(self.variant(k, m, i, name), self.own_member(k, m, i, space, name, by, q)),
+                Kind::Struct | Kind::Union => self.own_member(k, m, i, space, name, by, q),
+                Kind::Trait => members(&self.crates[k].item(m, i).members, space, name, |_| Some(true), |n| Led { known: k, def: Def::OfTrait(m, i, n) }),
                 // Another name of a type.
                 Kind::Type => Finds::Unclear,
                 _ => Finds::Nothing,
@@ -632,26 +681,28 @@ impl World {
     }
 
     /// What a type has by a name itself, and by no trait.
-    fn own_member(&self, k: usize, m: usize, i: usize, space: Space, name: &str, q: &mut Question) -> Found {
+    #[allow(clippy::too_many_arguments)]
+    fn own_member(&self, k: usize, m: usize, i: usize, space: Space, name: &str, by: Option<(usize, usize)>, q: &mut Question) -> Found {
         let c = &self.crates[k];
         if c.lost(name) {
             return Finds::Unclear;
         }
         let of = Led { known: k, def: Def::Item(m, i) };
         let mut out = Finds::Nothing;
-        for (at, declared) in c.source.modules.iter().enumerate() {
-            q.work.set(q.work.get() + declared.impls.len());
-            for (n, x) in declared.impls.iter().enumerate().filter(|(_, x)| x.of_trait.is_none() && x.of.last() == Some(&c.item(m, i).name)) {
-                let found = members(&x.members, space, name, |member| Led { known: k, def: Def::OfImpl(at, n, member) });
-                if found == Finds::Nothing {
-                    continue;
-                }
-                match self.path(k, at, false, &x.of, Space::Type, q) {
-                    Finds::Sure(to) | Finds::Maybe(to) if to != of => {}
-                    Finds::Sure(_) if x.conditions.is_empty() => out = beside(out, found),
-                    Finds::Sure(_) | Finds::Maybe(_) => out = beside(out, found.if_there()),
-                    Finds::Nothing | Finds::Unclear => out = Finds::Unclear,
-                }
+        let all = c.impls.get(&c.item(m, i).name).map_or(&[][..], Vec::as_slice);
+        q.work.set(q.work.get() + all.len());
+        for (at, n) in all.iter().copied() {
+            let x = &c.source.modules[at].impls[n];
+            q.work.set(q.work.get() + x.members.len() / 8);
+            let found = members(&x.members, space, name, |member| self.sees((k, at), member.seen, by), |member| Led { known: k, def: Def::OfImpl(at, n, member) });
+            if found == Finds::Nothing {
+                continue;
+            }
+            match self.path(k, at, false, &x.of, Space::Type, q) {
+                Finds::Sure(to) | Finds::Maybe(to) if to != of => {}
+                Finds::Sure(_) if x.conditions.is_empty() => out = beside(out, found),
+                Finds::Sure(_) | Finds::Maybe(_) => out = beside(out, found.if_there()),
+                Finds::Nothing | Finds::Unclear => out = Finds::Unclear,
             }
         }
         out
@@ -670,14 +721,18 @@ fn is_in(item: &Item, space: Space) -> bool {
     }
 }
 
-fn members(all: &[Member], space: Space, name: &str, led: impl Fn(usize) -> Led) -> Found {
+fn members(all: &[Member], space: Space, name: &str, sees: impl Fn(&Member) -> Option<bool>, led: impl Fn(usize) -> Led) -> Found {
     let is = |m: &Member| m.name == name && match m.kind {
         Kind::Function | Kind::Const => space == Space::Value,
         Kind::Type => space == Space::Type,
         _ => false,
     };
     let found = all.iter().enumerate().filter(|(_, m)| is(m));
-    found.fold(Finds::Nothing, |out, (n, m)| beside(out, if m.conditions.is_empty() { Finds::Sure(led(n)) } else { Finds::Maybe(led(n)) }))
+    found.fold(Finds::Nothing, |out, (n, m)| beside(out, match sees(m) {
+        None => Finds::Nothing,
+        Some(true) if m.conditions.is_empty() => Finds::Sure(led(n)),
+        Some(_) => Finds::Maybe(led(n)),
+    }))
 }
 
 /// The token before another, or an empty one.
@@ -808,7 +863,7 @@ fn binds(code: &Code, name: &str) -> bool {
     if all.peek().is_none() {
         return false;
     }
-    let places = patterns(code);
+    let places = code.patterns.get_or_init(|| patterns(code));
     all.any(|i| {
         let (next, last) = (code.text(i + 1), before(tokens, i, 1));
         matches!(next, ":" | "@") || matches!(last, "let" | "mut" | "ref") || (places[i] && last != "::" && !matches!(next, "(" | "{" | "::" | "!"))
@@ -822,7 +877,7 @@ fn has_generic(code: &Code, name: &str) -> bool {
     if !code.words.contains_key(name) {
         return false;
     }
-    let ends = code.next_anywhere(|t| matches!(t.text, "{" | "(" | ";"));
+    let ends = code.generic_ends.get_or_init(|| code.next_anywhere(|t| matches!(t.text, "{" | "(" | ";")));
     (0..tokens.len()).any(|i| starts(i) && code.has(name, &(i..ends[i])))
 }
 
@@ -921,8 +976,7 @@ impl World {
         if let Some(def) = known.declared_at(file, byte) {
             return Some(Led { known: k, def });
         }
-        let spans = known.source.left.spans.iter().filter(|s| s.file == file && s.bytes.start <= byte && byte <= s.bytes.end);
-        let span = spans.min_by_key(|s| s.bytes.len()).filter(|s| s.part != Part::Rules)?;
+        let span = known.span_at(file, byte)?;
         let whole = known.files.get(file)?;
         let text = whole.get(span.bytes.clone())?;
         // AnTT is told by what comes before it, which the span starts early enough for.
@@ -932,23 +986,35 @@ impl World {
         let touches = |t: &&Lexed| !t.antt && is_word(t) && t.at <= byte && byte <= t.at + t.text.len();
         let i = tokens.iter().position(|t| touches(&t))?;
         let mut q = Question::new();
+        let (here, open) = Here::at(k, span, text, code, i)?;
+        self.told_at(&here, i, &open, &mut q).filter(|_| q.work.get() <= WORK)
+    }
 
-        let mut open: Vec<usize> = Vec::new();
-        for (n, t) in tokens[..i].iter().enumerate() {
-            if opens(t) {
-                open.push(n);
-            } else if closes(t) {
-                open.pop();
+    /// Whether what is in these brackets is read as code: it is in no attribute, no other macro's arguments and no impl inside a function.
+    fn is_code(&self, here: &Here, open: &[usize], q: &mut Question) -> bool {
+        let tokens = &here.code.tokens[..];
+        let statements = here.code.statements();
+        for b in open {
+            match before(tokens, *b, 1) {
+                // An attribute.
+                "#" => return false,
+                "!" if tokens[*b].text == "[" && before(tokens, *b, 2) == "#" => return false,
+                "!" => {
+                    let path = b.checked_sub(2).filter(|n| is_word(&tokens[*n])).and_then(|n| path_to(tokens, n));
+                    if !path.is_some_and(|(path, _)| self.takes_code(here, &path, q)) {
+                        return false;
+                    }
+                }
+                name if before(tokens, *b, 2) == "!" && !name.is_empty() && before(tokens, *b, 3) == "macro_rules" => return false,
+                _ => {}
+            }
+            // An impl or a trait inside a function has a `Self` and generics of its own.
+            let statement = tokens[statements[*b]].text;
+            if matches!(statement, "impl" | "trait") {
+                return false;
             }
         }
-        if open.len() > NESTED {
-            return None;
-        }
-        // The blocks and, in a part that does not read, what else starts with a `{`.
-        let ends = code.next_anywhere(|t| t.text == ";");
-        let blocks = open.iter().filter(|b| tokens[**b].text == "{").map(|b| block(text, &code, *b, &ends)).collect();
-        let here = Here { known: k, span, code, blocks };
-        self.told_at(&here, i, &open, &mut q).filter(|_| q.work.get() <= WORK)
+        true
     }
 
     fn told_at(&self, here: &Here, i: usize, open: &[usize], q: &mut Question) -> Option<Led> {
@@ -970,26 +1036,8 @@ impl World {
                 return None;
             }
         }
-        let statements = here.code.statements();
-        for b in open {
-            match before(tokens, *b, 1) {
-                // An attribute.
-                "#" => return None,
-                "!" if tokens[*b].text == "[" && before(tokens, *b, 2) == "#" => return None,
-                "!" => {
-                    let (path, _) = path_to(tokens, b.checked_sub(2).filter(|n| is_word(&tokens[*n]))?)?;
-                    if !self.takes_code(here, &path, q) {
-                        return None;
-                    }
-                }
-                name if before(tokens, *b, 2) == "!" && !name.is_empty() && before(tokens, *b, 3) == "macro_rules" => return None,
-                _ => {}
-            }
-            // An impl or a trait inside a function has a `Self` and generics of its own.
-            let statement = tokens[statements[*b]].text;
-            if matches!(statement, "impl" | "trait") {
-                return None;
-            }
+        if !self.is_code(here, open, q) {
+            return None;
         }
         let name = tokens[i].text;
         let last = next(1) != "::" || next(2) == "<";
@@ -1055,7 +1103,7 @@ impl World {
             return Finds::Nothing;
         }
         let found = self.path(k, m, false, of, Space::Type, q);
-        rest.iter().enumerate().fold(found, |found, (n, name)| self.step(found, if n + 1 == rest.len() { space } else { Space::Type }, name, q))
+        rest.iter().enumerate().fold(found, |found, (n, name)| self.step(found, if n + 1 == rest.len() { space } else { Space::Type }, name, None, q))
     }
 
     /// Whether a macro that is called in code is one of the library's whose arguments are code as it stands.

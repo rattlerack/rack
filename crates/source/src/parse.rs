@@ -107,6 +107,51 @@ fn only_tests(a: &Attribute) -> bool {
     a.name == "cfg" && a.rest == ["(", "test", ")"]
 }
 
+/// The names that a part which does not read may declare: those after the words that declare, those that a `use` brings, and what macros are
+/// given that may write items of it. Of a part that starts as no item does, all its words.
+fn may_declare(part: &[Lexed]) -> HashSet<String> {
+    let is_word = |t: &Lexed| t.kind == Lexeme::Word && !t.antt;
+    let text = |i: usize| part.get(i).map_or("", |t| t.text);
+    let after_attributes = part.iter().enumerate().scan(0i32, |open, (i, t)| {
+        let around = *open;
+        *open += i32::from(t.text == "[") - i32::from(t.text == "]");
+        Some((i, t, around))
+    });
+    let first = after_attributes.filter(|(_, t, open)| *open == 0 && is_word(t)).map(|(i, ..)| i).next();
+    if !first.is_some_and(|i| STARTS.contains(&text(i))) {
+        return part.iter().filter(|t| t.kind == Lexeme::Word).map(|t| t.text.to_string()).collect();
+    }
+    let mut out = HashSet::new();
+    let mut i = 0;
+    while i < part.len() {
+        let t = &part[i];
+        i += 1;
+        if !is_word(t) {
+            continue;
+        }
+        if t.text == "use" {
+            let end = part[i..].iter().position(|t| t.text == ";" || (is_word(t) && STARTS.contains(&t.text) && !matches!(t.text, "crate" | "self" | "super"))).map_or(part.len(), |n| i + n);
+            let brings_modules = part[i..end].iter().any(|t| t.text == "self");
+            out.extend((i..end).filter(|n| is_word(&part[*n]) && (brings_modules || text(n + 1) != "::")).map(|n| part[n].text.to_string()));
+            i = end;
+        } else if crate::lead::DECLARES.contains(&t.text) {
+            // `static mut N`, `macro_rules! n`.
+            let name = (i..part.len()).find(|n| !matches!(part[*n].text, "mut" | "!"));
+            out.extend(name.filter(|n| is_word(&part[*n])).map(|n| part[n].text.to_string()));
+        } else if text(i) == "!" && matches!(text(i + 1), "(" | "[" | "{") && !crate::lead::TAKES_CODE.contains(&t.text) {
+            let mut open = 0i32;
+            for t in &part[i + 1..] {
+                open += i32::from(matches!(t.text, "(" | "[" | "{")) - i32::from(matches!(t.text, ")" | "]" | "}"));
+                if open <= 0 {
+                    break;
+                }
+                out.extend(is_word(t).then(|| t.text.to_string()));
+            }
+        }
+    }
+    out
+}
+
 /// The text of documentation comments without their marks.
 fn docs_of(comments: &[&str]) -> String {
     let one = |c: &&str| match c.strip_prefix("/*") {
@@ -487,8 +532,8 @@ impl<'a> Parser<'a> {
                         seen = Seen::Public;
                         // `pub (u8, u8)` is a tuple's field.
                         if self.is("(") && ["crate", "self", "super", "in"].iter().any(|w| self.at(1, w)) && (self.at(2, ")") || self.at(1, "in")) {
+                            seen = if self.at(1, "crate") { Seen::Crate } else { Seen::Restricted };
                             self.group()?;
-                            seen = Seen::Restricted;
                         }
                     }
                     if seen == Seen::Public && attributes.iter().any(|a: &Attribute| a.name == "doc" && a.rest == ["(", "hidden", ")"]) {
@@ -610,8 +655,7 @@ impl<'a> Parser<'a> {
         }
         self.i = i.min(self.end);
         let part = &self.tokens[from..self.i];
-        let words = part.iter().filter(|t| t.kind == Lexeme::Word).map(|t| t.text.to_string()).collect();
-        self.lost.push((module, words));
+        self.lost.push((module, may_declare(part)));
         self.span(from, module, Part::Lost, Generics::default());
     }
 
