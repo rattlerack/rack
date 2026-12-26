@@ -104,16 +104,18 @@ exports.run = async () => {
 	// A name that is typed, and not saved, is offered with its signature; what is offered is about the text as it is now.
 	const type = async text => {
 		const edit = new WorkspaceEdit();
-		edit.insert(source.uri, new Position(line('if value < low'), 0), `        ${text}\n`);
+		const row = line('if value < low');
+		edit.insert(source.uri, new Position(row, 0), `        ${text}\n`);
 		assert.ok(await workspace.applyEdit(edit));
-		const at = new Position(line(text), 8 + text.length);
+		const at = new Position(row, 8 + text.length);
 		const list = await commands.executeCommand('vscode.executeCompletionItemProvider', source.uri, at, text.endsWith('.') ? '.' : undefined, 100);
 		await commands.executeCommand('undo');
 		return list.items;
 	};
 	const label = item => item.label.label ?? item.label;
-	const typed = (await type('cla')).find(i => label(i) === 'clamp' && i.detail?.startsWith('fn clamp('));
-	assert.ok(typed, 'clamp is not offered');
+	const all = await type('cla');
+	const typed = all.find(i => label(i) === 'clamp' && i.detail?.startsWith('fn clamp('));
+	assert.ok(typed, `clamp is not offered among ${JSON.stringify(all.slice(0, 20).map(i => [label(i), i.detail]))}`);
 	assert.match(typed.documentation?.value ?? '', /ensures/);
 	assert.ok((await type('asser')).some(i => label(i) === 'assert' && i.detail === 'macro_rules! assert'));
 	assert.equal(source.getText(), good);
