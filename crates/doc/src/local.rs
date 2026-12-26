@@ -32,7 +32,7 @@ const FONTS: [(&str, &[u8]); 5] = [
     ("fonts/plex-mono.woff2", include_bytes!("../assets/fonts/plex-mono.woff2")),
     ("fonts/plex-mono-bold.woff2", include_bytes!("../assets/fonts/plex-mono-bold.woff2")),
 ];
-const LICENSES: [(&str, &str); 2] = [("LICENSE-Lexend.txt", include_str!("../assets/fonts/LICENSE-Lexend.txt")), ("LICENSE-IBM-Plex.txt", include_str!("../assets/fonts/LICENSE-IBM-Plex.txt"))];
+const LICENSES: [(&str, &str); 2] = [("LICENSE-Lexend.txt", include_str!("../../../notices/fonts/LICENSE-Lexend.txt")), ("LICENSE-IBM-Plex.txt", include_str!("../../../notices/fonts/LICENSE-IBM-Plex.txt"))];
 
 /// Standard padded base64.
 fn base64(data: &[u8]) -> String {

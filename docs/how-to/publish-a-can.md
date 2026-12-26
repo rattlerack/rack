@@ -115,8 +115,8 @@ the files out again. The files beside the can may have changes.
 
 ## Read its reference
 
-A can has a reference on [rattlerack.com](https://rattlerack.com/cans), made from its source: what a user reads first. See it before you
-publish:
+A can has a reference on [rattlerack.com](https://rattlerack.com/cans), made from its source: what a user reads first. Read it here before
+you publish:
 
 ```sh
 rack doc --open

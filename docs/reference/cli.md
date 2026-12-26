@@ -263,7 +263,7 @@ The lock must be fresh, as for a build: one that is not fails with `STALE_LOCK`.
 fails with `CACHE_MISS`. A page holds no script. HTML in an author's text is shown as text, a link in one goes to the web, to mail or to a file of the
 crate, and an image is a link to it.
 
-A can's reference and files are the same on [its page](registry.md#a-cans-page) on rattlerack.com.
+A published can has a reference and its files on [its page](registry.md#a-cans-page) on rattlerack.com too.
 
 ### The language server
 

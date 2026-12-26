@@ -49,7 +49,8 @@ under the BSD 3-Clause License, which notices/go/LICENSE carries.
 
 crates/doc/assets/fonts/ holds the fonts of the pages that rack doc writes, which the
 rack executable carries: Lexend and IBM Plex Sans and Mono, under the SIL Open Font
-License 1.1, whose text for each is beside them and beside the pages.
+License 1.1. The text for each is in notices/fonts/, and rack doc writes it beside the
+pages.
 
 crates/licenses/texts/ holds the texts of the licences a can may
 use, from the SPDX License List.
