@@ -134,6 +134,11 @@ impl Host {
         format!("{}-{cpu}", self.os)
     }
 
+    /// Whether a Mac has Apple's Command Line Tools, where the sandbox gives them to a build.
+    pub(crate) fn has_developer_tools(&self) -> bool {
+        self.file("Library/Developer/CommandLineTools/usr/bin/cc").exists()
+    }
+
     fn file(&self, p: &str) -> PathBuf {
         self.root.join(p)
     }

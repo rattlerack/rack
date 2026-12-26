@@ -138,6 +138,12 @@ impl Manager {
             (Ok(free), Ok(held)) => add(&mut r, "disk", PASS, format!("{} free at {}, and rack holds {}", gib(free), data.display(), gib(held))),
         }
         if h.is_mac() {
+            // Bazel sets up its C rules by them, and a build finds the system's compiler there.
+            if h.has_developer_tools() {
+                add(&mut r, "developer-tools", PASS, "Apple's Command Line Tools".into());
+            } else {
+                add(&mut r, "developer-tools", FAIL, "Apple's Command Line Tools are not installed: run `xcode-select --install`".into());
+            }
             // What confines a build there is one thing, and the probe makes it whole.
             match (h.sandbox)().and_then(|s| s.probe(cancel, h.probe_limits)) {
                 Err(e) => add(&mut r, "sandbox", FAIL, e.to_string()),
