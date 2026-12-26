@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use crate::items::{Around, Call, Crate, Declaration, Declared, Item, Kind, Member, Module, Place, Reexport, Seen, Unread, joined};
+use crate::items::{Around, Call, Crate, Declaration, Declared, Item, Kind, Lines, Member, Module, Place, Reexport, Seen, Unread, joined};
 use crate::lex::{Lexed, Lexeme, is_name, lex};
 use crate::names::Generics;
 
@@ -42,6 +42,9 @@ pub(crate) struct Impled {
     /// The trait, as [`crate::Impl::of`] shows it.
     pub of_trait: Option<String>,
     pub header: String,
+    /// What the compiler names it by: `impl` and the words of its header.
+    pub name: String,
+    pub conditions: Vec<String>,
     pub members: Vec<Member>,
     pub place: Place,
     pub generics: Generics,
@@ -65,6 +68,8 @@ struct Preamble<'a> {
     /// The first token of its declaration, `pub` among them.
     start: Lexed<'a>,
     line: usize,
+    /// The line of the first of all this.
+    first: usize,
 }
 
 struct Attribute {
@@ -126,6 +131,8 @@ struct Parser<'a> {
     lines: Vec<usize>,
     /// How many blocks of foreign functions are open.
     foreign: usize,
+    /// What is there for the crate's tests alone is read too.
+    tests: bool,
 }
 
 /// Reads a file, and the files of the modules that it declares, into the module that `around` names.
@@ -133,7 +140,7 @@ pub(crate) fn parse_file(c: &mut Crate, files: &BTreeMap<String, String>, file: 
     let code = &files[file];
     let tokens = lex(code).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment)).collect();
     let lines = std::iter::once(0).chain(code.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1)).collect();
-    Parser { code, file, tokens, i: 0, lines, foreign: 0 }.items(c, files, around, None)
+    Parser { code, file, tokens, i: 0, lines, foreign: 0, tests: c.tests }.items(c, files, around, None)
 }
 
 impl<'a> Parser<'a> {
@@ -161,6 +168,17 @@ impl<'a> Parser<'a> {
 
     fn place(&self, line: usize) -> Place {
         Place { file: self.file.to_string(), line }
+    }
+
+    /// The lines from `first` to the last token gone past.
+    fn lines_from(&self, first: usize) -> Lines {
+        let last = &self.tokens[self.i - 1];
+        Lines { first, last: self.line(last.at + last.text.len() - 1) }
+    }
+
+    /// Whether it is there for the crate's tests alone, and those are not read.
+    fn left_out(&self, p: &Preamble) -> bool {
+        !self.tests && p.for_tests()
     }
 
     fn fail<T>(&self, at: usize, why: impl Into<String>) -> Result<T> {
@@ -337,6 +355,7 @@ impl<'a> Parser<'a> {
     /// Reads what stands before an item, or `None` when nothing follows it.
     fn preamble(&mut self) -> Result<Option<Preamble<'a>>> {
         let (mut docs, mut attributes) = (Vec::new(), Vec::new());
+        let first = self.now().map_or(0, |t| self.line(t.at));
         loop {
             match self.now() {
                 Some(t) if t.kind == Lexeme::Doc => {
@@ -361,7 +380,7 @@ impl<'a> Parser<'a> {
                     if seen == Seen::Public && attributes.iter().any(|a: &Attribute| a.name == "doc" && a.rest == ["(", "hidden", ")"]) {
                         seen = Seen::Restricted;
                     }
-                    return Ok(Some(Preamble { docs: docs_of(&docs), attributes, seen, start, line }));
+                    return Ok(Some(Preamble { docs: docs_of(&docs), attributes, seen, start, line, first }));
                 }
             }
         }
@@ -422,7 +441,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn call(&mut self, line: usize) -> Result<Call> {
+    fn call(&mut self, p: &Preamble) -> Result<Call> {
         let start = self.now().expect("a call is here");
         while !self.is("!") {
             self.i += 1;
@@ -434,7 +453,7 @@ impl<'a> Parser<'a> {
         }
         self.group()?;
         self.eat(";");
-        Ok(Call { name, place: self.place(line) })
+        Ok(Call { name, place: self.place(p.line), lines: self.lines_from(p.first) })
     }
 
     /// Reads items into a module, to the file's end or, for a module in braces, past the `}` for the `{` at `open`.
@@ -481,9 +500,9 @@ impl<'a> Parser<'a> {
 
     fn item(&mut self, c: &mut Crate, files: &BTreeMap<String, String>, around: &Around, p: Preamble<'a>) -> Result<()> {
         let here = around.module;
-        let tests = p.for_tests();
+        let tests = self.left_out(&p);
         if self.at_call() {
-            let call = self.call(p.line)?;
+            let call = self.call(&p)?;
             if !tests {
                 c.modules[here].module.calls.push(call);
             }
@@ -587,7 +606,7 @@ impl<'a> Parser<'a> {
             _ if self.is("mod") => return self.module(c, files, around, p),
             _ if self.is("impl") => {
                 let impled = self.impl_block(c.total, here, &p)?;
-                if !tests && p.attributes.iter().all(|a| !(a.name == "doc" && a.rest == ["(", "hidden", ")"])) {
+                if !tests && (self.tests || p.attributes.iter().all(|a| !(a.name == "doc" && a.rest == ["(", "hidden", ")"]))) {
                     c.modules[here].impls.push(impled);
                 }
                 return Ok(());
@@ -641,6 +660,7 @@ impl<'a> Parser<'a> {
             text,
             open_text,
             place: self.place(p.line),
+            lines: self.lines_from(p.first),
             seen,
             total: kind == Kind::Function && total(&p, c.total),
             docs: p.docs,
@@ -686,7 +706,7 @@ impl<'a> Parser<'a> {
         let module = c.modules.len();
         if let Some(open) = self.now().filter(|_| self.is("{")) {
             self.i += 1;
-            if p.for_tests() {
+            if self.left_out(&p) {
                 self.i -= 1;
                 return self.group();
             }
@@ -695,7 +715,7 @@ impl<'a> Parser<'a> {
             return self.items(c, files, Around { module, start: folder.clone(), folder }, Some(open.at));
         }
         self.expect(";")?;
-        if p.for_tests() {
+        if self.left_out(&p) {
             return Ok(());
         }
         let candidates = match &named {
@@ -801,8 +821,8 @@ impl<'a> Parser<'a> {
                 continue;
             };
             if self.at_call() {
-                let call = self.call(p.line)?;
-                out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, seen: Seen::Public, total: false, generics: outer.clone(), home });
+                let call = self.call(&p)?;
+                out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, lines: call.lines, seen: Seen::Public, total: false, generics: outer.clone(), home });
                 continue;
             }
             self.modifiers();
@@ -830,7 +850,7 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 (kind, name, vec![], self.since(&p.start))
             };
-            if p.for_tests() {
+            if self.left_out(&p) {
                 continue;
             }
             let hidden = p.attributes.iter().any(|a| a.name == "doc" && a.rest == ["(", "hidden", ")"]);
@@ -840,6 +860,7 @@ impl<'a> Parser<'a> {
                 conditions: p.conditions(),
                 text,
                 place: self.place(p.line),
+                lines: self.lines_from(p.first),
                 seen: if of_trait && !hidden { Seen::Public } else { p.seen },
                 total: kind == Kind::Function && total(&p, crate_total),
                 docs: p.docs,
@@ -882,12 +903,24 @@ impl<'a> Parser<'a> {
         if of_from >= end {
             return self.expected("a type");
         }
+        // The words of the header, up to its `where`.
+        let named = self.tokens[from..self.i].iter().take_while(|t| !(t.kind == Lexeme::Word && t.text == "where"));
+        let mut name = String::from("impl");
+        for t in named {
+            for word in t.text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+                let word = word.trim_start_matches('_');
+                if !word.is_empty() {
+                    name.push('-');
+                    name.push_str(word);
+                }
+            }
+        }
         let (of, reference) = type_path(&self.tokens[of_from..end]);
         let of_trait = split.map(|s| if reference { format!("{} for {}", text(from, s), text(of_from, end)) } else { text(from, s) });
         let of = if of.len() == 1 && generics.contains(&of[0]) { vec![] } else { of };
         let generics = Generics::within(generics, &Generics::default());
         let members = self.members(crate_total, home, &generics, split.is_some())?;
-        Ok(Impled { of, of_trait, header, members, place: self.place(p.line), generics })
+        Ok(Impled { of, of_trait, header, name, conditions: p.conditions(), members, place: self.place(p.line), generics })
     }
 
     /// Reads one tree of a `use`, after the path `before`.
