@@ -83,7 +83,7 @@ impl Shelf {
     pub fn new(place: Place, subjects: Vec<Subject>) -> Result<Shelf, Unshown> {
         let mut shown = BTreeMap::new();
         for subject in subjects {
-            let source = read_crate(Source { name: &subject.name, files: &subject.files, program: subject.program }).map_err(|unread| Unshown { name: subject.name.clone(), version: subject.version.clone(), unread })?;
+            let source = read_crate(Source { name: &subject.name, files: &subject.files, program: subject.program, tests: false }).map_err(|unread| Unshown { name: subject.name.clone(), version: subject.version.clone(), unread })?;
             let modules = source.view(subject.private);
             let mut ids = BTreeMap::new();
             for m in &modules {

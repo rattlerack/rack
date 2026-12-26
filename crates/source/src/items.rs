@@ -52,6 +52,13 @@ pub enum Kind {
     Ghost,
 }
 
+/// The lines of a thing in its file, both from 1: its documentation, its attributes and its body among them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lines {
+    pub first: usize,
+    pub last: usize,
+}
+
 /// A function, constant, type or ghost inside a trait or an impl.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -63,6 +70,7 @@ pub struct Member {
     /// Its declaration as it is written, with its contract and without its body. Only the indent it had is taken off its lines.
     pub text: String,
     pub place: Place,
+    pub lines: Lines,
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
     pub total: bool,
@@ -98,6 +106,7 @@ pub struct Item {
     /// macro with `{ … }` for what is in it.
     pub open_text: Option<String>,
     pub place: Place,
+    pub lines: Lines,
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
     pub total: bool,
@@ -124,6 +133,7 @@ pub struct Reexport {
 pub struct Call {
     pub name: String,
     pub place: Place,
+    pub lines: Lines,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +158,8 @@ pub struct Source<'a> {
     pub files: &'a BTreeMap<String, String>,
     /// It is a program, whose root is src/main.
     pub program: bool,
+    /// What is there for the crate's tests alone is read too.
+    pub tests: bool,
 }
 
 /// Every module of a crate as its files declare it, before anything is said of who sees what.
@@ -155,6 +167,8 @@ pub struct Crate {
     pub(crate) modules: Vec<Declared>,
     /// The crate's own mark says that its functions are total.
     pub(crate) total: bool,
+    /// What is there for its tests alone is read too.
+    pub(crate) tests: bool,
     /// How many bytes its modules' and imports' paths have, as they are read.
     pub(crate) paths: Cell<usize>,
     pub(crate) index: Index,
@@ -187,7 +201,7 @@ pub fn read_crate(source: Source) -> Result<Crate, Unread> {
         [] => return Err(Unread { place: Place { file: format!("{base}.rt"), line: 1 }, why: format!("the crate has neither {base}.rt nor {base}.rs") }),
         _ => return Err(Unread { place: Place { file: roots[0].clone(), line: 1 }, why: format!("the crate has both {base}.rt and {base}.rs") }),
     };
-    let mut c = Crate { modules: vec![], total: false, paths: Cell::new(0), index: Index::default(), brought: vec![] };
+    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), brought: vec![] };
     c.modules.push(Declared {
         module: Module {
             index: 0,

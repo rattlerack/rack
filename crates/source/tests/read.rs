@@ -10,12 +10,12 @@ fn files(of: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn read(name: &str, files: &BTreeMap<String, String>, private: bool) -> Vec<Module> {
-    read_crate(Source { name, files, program: false }).unwrap().view(private)
+    read_crate(Source { name, files, program: false, tests: false }).unwrap().view(private)
 }
 
 fn refused(of: &[(&str, &str)]) -> (String, usize, String) {
     let files = files(of);
-    let Unread { place, why } = read_crate(Source { name: "x", files: &files, program: false }).err().unwrap();
+    let Unread { place, why } = read_crate(Source { name: "x", files: &files, program: false, tests: false }).err().unwrap();
     (place.file, place.line, why)
 }
 
@@ -154,7 +154,7 @@ fn modules_are_followed_into_their_files_and_reexports_to_their_items() {
         ("src/inner/mod.rs", "mod far;\npub struct Kept;\npub fn also() {}\nfn not() {}\npub use far::Chained;"),
         ("src/inner/far.rt", "/// From afar.\npub struct Chained;\nimpl super::Kept { pub fn made() {} }"),
     ]);
-    let c = read_crate(Source { name: "x", files: &files, program: false }).unwrap();
+    let c = read_crate(Source { name: "x", files: &files, program: false, tests: false }).unwrap();
     let all = c.view(false);
     assert_eq!(all.iter().map(|m| m.path.join("::")).collect::<Vec<_>>(), ["x", "x::deep", "x::deep::more"]);
     assert_eq!(names(&all[0]), ["f", "Renamed", "Kept", "also", "Chained"]);
@@ -190,7 +190,7 @@ fn a_rust_dialect_file_may_name_a_thing_as_rattles_own_words() {
 #[test]
 fn a_crate_keeps_its_name_beside_an_item_of_the_same() {
     let files = files(&[("src/lib.rt", "use left::left;\nuse other::inner;\npub fn f() {}\n")]);
-    let c = read_crate(Source { name: "x", files: &files, program: false }).unwrap();
+    let c = read_crate(Source { name: "x", files: &files, program: false, tests: false }).unwrap();
     let to = |path: &str| c.target(0, &path.split("::").map(str::to_string).collect::<Vec<_>>(), &Generics::default());
     let other = |path: &str| Some(Target::Other(path.split("::").map(str::to_string).collect()));
     assert_eq!([to("left"), to("left::left"), to("left::Thing"), to("inner::Thing")], [other("left::left"), other("left::left"), other("left::Thing"), other("other::inner::Thing")]);
@@ -224,7 +224,7 @@ fn soon(what: &str, code: String) -> Result<Vec<String>, String> {
     assert!(code.len() <= 4 << 20, "{what}: a can's file has at most 4 MiB, and this has {}", code.len());
     let start = std::time::Instant::now();
     let files = files(&[("src/lib.rt", &code)]);
-    let read = read_crate(Source { name: "x", files: &files, program: false }).map(|c| names(&c.view(false)[0])).map_err(|e| e.why);
+    let read = read_crate(Source { name: "x", files: &files, program: false, tests: false }).map(|c| names(&c.view(false)[0])).map_err(|e| e.why);
     assert!(start.elapsed() < SOON, "{what} took {:?}", start.elapsed());
     read
 }
@@ -298,4 +298,91 @@ fn quotes_that_nothing_closes_are_read_soon() {
 fn a_name_of_the_specifications_is_found_where_it_is_defined_unless_two_define_it() {
     let found = spec_names(&files(&[("specs/A.antt", "pub mod B\nabbrev pub one : ℕ\npub two : ℕ\n  pub from A use x"), ("specs/B.antt", "abbrev pub two : ℕ"), ("proofs/P.antt", "pub three : ℕ")]));
     assert_eq!(found.iter().map(|(n, p)| (n.as_str(), p.file.as_str(), p.line)).collect::<Vec<_>>(), [("one", "specs/A.antt", 2)]);
+}
+
+/// A crate whose functions the compiler of toolchain 0.3.58 named in `rack check`'s errors: the name of each, by its place.
+const NAMED: &[(&str, &str)] = &[
+    (
+        "src/lib.rt",
+        "//! Names.
+pub mod parts;
+pub struct Pair<T> { pub left: T, pub right: T }
+impl<T> Pair<T> {
+    pub fn first(&self, n: u8) -> u8 ensures { result ≡ n } { n / 2 }
+}
+impl Pair<u8> { pub fn only(n: u8) -> u8 { n / 2 } }
+impl<'a, T> Held<'a, T> { pub fn held(&self, n: u8) -> u8 { n / 2 } }
+impl<'a> Held<'a, Pair<u8>> { pub fn deep(&self, n: u8) -> u8 { n / 2 } }
+impl<T> Size<T> for Pair<T> { fn size(&self, n: u8) -> u8 { n / 2 } }
+impl<T> Size<u8> for &T where T: Copy { fn size(&self, n: u8) -> u8 { n / 2 } }
+impl Size<u8> for [u8; 3] { fn size(&self, n: u8) -> u8 { n / 2 } }
+impl Size<u8> for (u8, u16) { fn size(&self, n: u8) -> u8 { n / 2 } }
+pub fn uses(n: u8) -> u8 { n / 2 }
+make!(made);
+impl P { pub fn one(n: u8) -> u8 { n / 2 } }
+impl /* the same */ P { pub fn two(n: u8) -> u8 { n / 2 } }
+impl P { pub fn three(n: u8) -> u8 { n / 2 } }
+pub trait T { fn dflt(n: u8) -> u8 { n / 2 } }
+pub fn r#type(n: u8) -> u8 { n / 2 }
+#[cfg(test)]
+mod tests {
+    fn helper(n: u8) -> u8 { n / 2 }
+}
+",
+    ),
+    ("src/parts.rt", "pub fn uses(n: u8) -> u8 { n / 2 }\nimpl T for super::P { fn dflt(n: u8) -> u8 { n / 3 } }\npub mod deep { pub fn low_er(n: u8) -> u8 { n / 2 } }\n"),
+];
+
+#[test]
+fn functions_have_the_compilers_names() {
+    let files = files(NAMED);
+    let functions = |tests| read_crate(Source { name: "x", files: &files, program: false, tests }).unwrap().functions();
+    let all = functions(true);
+    let names: Vec<(&str, usize, Option<&str>)> = all.iter().map(|f| (f.file.as_str(), f.line, f.name.as_deref())).collect();
+    let (lib, parts) = ("src/lib.rt", "src/parts.rt");
+    assert_eq!(
+        names,
+        [
+            (lib, 5, Some("impl-Pair-T-first")),
+            (lib, 7, Some("impl-Pair-u8-only")),
+            (lib, 8, Some("impl-Held-a-T-held")),
+            (lib, 9, Some("impl-Held-a-Pair-u8-deep")),
+            (lib, 10, Some("impl-Size-T-for-Pair-T-size")),
+            (lib, 11, Some("impl-Size-u8-for-T-size")),
+            (lib, 12, Some("impl-Size-u8-for-u8-3-size")),
+            (lib, 13, Some("impl-Size-u8-for-u8-u16-size")),
+            (lib, 14, Some("uses")),
+            // What a macro writes, the compiler alone knows.
+            (lib, 15, None),
+            (lib, 16, Some("impl-P-one")),
+            (lib, 17, Some("impl-P-2-two")),
+            (lib, 18, Some("impl-P-3-three")),
+            (lib, 19, Some("T-dflt")),
+            (lib, 20, Some("r#type")),
+            (lib, 23, Some("tests-helper")),
+            (parts, 1, Some("parts-uses-item-1")),
+            (parts, 2, Some("parts-impl-T-for-super-P-dflt")),
+            (parts, 3, Some("parts-deep-low_er")),
+        ]
+    );
+    assert!(functions(false).iter().all(|f| f.shown != "helper"));
+}
+
+#[test]
+fn a_function_has_its_lines_and_no_name_that_is_not_settled() {
+    let text = "/// What it does.\n#[total]\npub fn f(n: u8) -> u8\n    ensures { result ≡ n }\n{\n    n\n}\n#[cfg(a)]\nfn g() {}\n#[cfg(b)]\nfn g() {\n}\nstruct S;\n#[cfg(a)]\nimpl S { fn a() {} }\nimpl S { fn b() {} }\nfn s() {} struct s;\n";
+    let files = files(&[("src/lib.rt", text)]);
+    let all = read_crate(Source { name: "x", files: &files, program: false, tests: true }).unwrap().functions();
+    let seen: Vec<_> = all.iter().map(|f| (f.id.as_str(), f.name.as_deref(), f.line, f.lines.first, f.lines.last)).collect();
+    assert_eq!(
+        seen,
+        [
+            ("f", Some("f"), 3, 1, 7),
+            ("g", None, 9, 8, 9),
+            ("g 2", None, 11, 10, 12),
+            ("impl-S-a", None, 15, 15, 15),
+            ("impl-S-2-b", None, 16, 16, 16),
+            ("s", None, 17, 17, 17),
+        ]
+    );
 }

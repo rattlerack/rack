@@ -291,7 +291,7 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
 fn check_readable(t: &Tree, m: &Manifest) -> Result<()> {
     let text = |f: &File| String::from_utf8(f.data.clone()).map_err(|_| policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text", f.path)));
     let files: BTreeMap<String, String> = t.files.iter().filter(|f| f.path.starts_with("src/")).map(|f| Ok((f.path.clone(), text(f)?))).collect::<Result<_>>()?;
-    match rack_source::read_crate(rack_source::Source { name: &m.name, files: &files, program: false }) {
+    match rack_source::read_crate(rack_source::Source { name: &m.name, files: &files, program: false, tests: false }) {
         Ok(_) => Ok(()),
         Err(u) => {
             let (file, line) = (&u.place.file, u.place.line);
