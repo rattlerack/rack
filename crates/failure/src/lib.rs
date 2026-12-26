@@ -131,8 +131,27 @@ pub struct Goal {
     pub name: String,
     /// The line, in its error's file, of the code that has to meet it.
     pub line: Option<u32>,
-    /// The goal as the compiler states it, and why it does not hold.
+    /// The goal as the compiler states it, and why it does not hold, for a person to read.
     pub text: String,
+    /// The same in its parts, and more of it, for a program.
+    pub parts: GoalParts,
+}
+
+/// The parts of a goal, each in the compiler's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GoalParts {
+    /// What has to hold.
+    pub statement: String,
+    /// What the names in the statement stand for, such as `value = args.value`.
+    pub names: String,
+    /// Why it does not hold or was not proved, with values that break it where the compiler finds some.
+    pub why: String,
+    /// All that is known where the goal stands.
+    pub known: String,
+    /// Some of these is not whole: the log has it all.
+    pub cut: bool,
+    /// What the compiler gives to start the goal's proof from, always whole. It gives it for one goal of a function.
+    pub start: Option<String>,
 }
 
 /// One thing in the user's code that failed a build or a test, as the tool that found it reports
@@ -159,6 +178,10 @@ pub enum Failure {
         goals: Vec<Goal>,
         /// The rest of the message, when it states no goal.
         text: String,
+        /// What the compiler says below the goals about how to go on, but for the start of a proof, which its goal has.
+        advice: String,
+        /// How many goals the log has beside these.
+        more_goals: usize,
     },
 }
 

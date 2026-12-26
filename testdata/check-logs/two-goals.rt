@@ -1,0 +1,22 @@
+//! Two functions.
+
+/// The larger of two numbers, wrongly.
+#[total]
+pub fn two(value: u8, low: u8) -> u8
+    ensures { result ≡ value }
+    ensures small { result ≤ 3 }
+{
+    if value <= low { low } else { value }
+}
+
+#[total]
+pub fn same(value: u8) -> u8
+    ensures { result ≡ value }
+{
+    value
+}
+
+#[test]
+fn runs() {
+    assert!(same(1) == 1);
+}
