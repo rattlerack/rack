@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rack_project::{LOCK_FILE, MANIFEST_FILE, WORKSPACE_FILE};
 use serde_json::{Value, json};
@@ -15,7 +15,10 @@ use crate::decide::{Checks, Event as About, Faults, FileFacts, shown, step};
 use crate::goals::{self, Checked, Goals, Now, Starting, Texts};
 use crate::marks::{self, Verdict};
 use crate::sources::{self, Libraries, Names, Stores};
-use crate::{hover, layout, place, proofs, wire};
+use crate::typing::answer::Answer;
+use crate::typing::join::Place;
+use crate::typing::program::{Files, Programs, Said};
+use crate::{layout, place, proofs, wire};
 
 /// What the server runs with.
 pub struct Setup {
@@ -57,6 +60,8 @@ enum Event {
     /// A message of a project's AnTT, by the number it was started as.
     Antt(PathBuf, u64, Value),
     AnttEnded(PathBuf, u64, String),
+    /// What the run of a toolchain's rattle-names says that has a number.
+    Types(u64, Said),
 }
 
 struct Document {
@@ -145,6 +150,19 @@ struct Written {
     text: String,
 }
 
+/// A hover or a go to definition that waits for what rattle-names answers.
+struct AskedOf {
+    id: Value,
+    params: Value,
+    /// It is a hover.
+    shown: bool,
+    text: String,
+    /// The crate's folder, and its files and the lock's digest as the question was put.
+    dir: PathBuf,
+    files: Files,
+    lock: String,
+}
+
 struct Server<W> {
     setup: Setup,
     out: W,
@@ -161,6 +179,9 @@ struct Server<W> {
     libraries: Libraries,
     /// What the names of each project lead to, by its top, or those of a toolchain's library, by its folder.
     names: BTreeMap<PathBuf, Names>,
+    programs: Programs,
+    /// By the number of the question.
+    waiting: HashMap<u64, AskedOf>,
 }
 
 /// The project or workspace that a file is in, by its top: the nearest folder with a manifest, and the workspace of that.
@@ -218,7 +239,10 @@ pub fn serve(setup: Setup, input: impl BufRead + Send + 'static, out: impl Write
         };
         let _ = from_editor.send(Event::Gone(end));
     });
-    let mut s = Server { setup, out, events, docs: BTreeMap::new(), projects: BTreeMap::new(), initialized: false, shut: false, can: Can::default(), writes: HashMap::new(), next: 0, started: 0, libraries: Libraries::default(), names: BTreeMap::new() };
+    let (rack, says) = (setup.program.clone(), events.clone());
+    let start = move |dir: &Path| Command::new(&rack).args(["lsp", "--types"]).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let programs = Programs::new(Box::new(start), std::sync::Arc::new(move |n, said| drop(says.send(Event::Types(n, said)))));
+    let mut s = Server { setup, out, events, docs: BTreeMap::new(), projects: BTreeMap::new(), initialized: false, shut: false, can: Can::default(), writes: HashMap::new(), next: 0, started: 0, libraries: Libraries::default(), names: BTreeMap::new(), programs, waiting: HashMap::new() };
     let served = s.run(&happens);
     s.end();
     served
@@ -230,7 +254,12 @@ impl<W: Write> Server<W> {
             if (self.setup.stop)() {
                 return Ok(self.shut);
             }
-            match happens.recv_timeout(LOOK_EVERY) {
+            // An answer that is late is no longer waited for, however much else happens.
+            let now = Instant::now();
+            let settled = self.programs.look(now);
+            self.settle(settled)?;
+            let wait = self.programs.next_look().map_or(LOOK_EVERY, |at| at.saturating_duration_since(now).min(LOOK_EVERY));
+            match happens.recv_timeout(wait) {
                 Ok(Event::Editor(m)) if m["method"] == "exit" => return Ok(self.shut),
                 Ok(Event::Editor(m)) => self.editor(m)?,
                 Ok(Event::Gone(end)) => return end.map(|()| self.shut),
@@ -238,6 +267,10 @@ impl<W: Write> Server<W> {
                 Ok(Event::CheckEnded(top)) => self.check_ended(&top)?,
                 Ok(Event::Antt(top, number, m)) => self.antt_said(&top, number, m)?,
                 Ok(Event::AnttEnded(top, number, why)) => self.antt_ended(&top, number, &why)?,
+                Ok(Event::Types(number, said)) => {
+                    let settled = self.programs.heard(Instant::now(), number, said);
+                    self.settle(settled)?;
+                }
                 Err(RecvTimeoutError::Timeout) => self.look()?,
                 Err(RecvTimeoutError::Disconnected) => return Ok(self.shut),
             }
@@ -246,6 +279,7 @@ impl<W: Write> Server<W> {
 
     /// Ends what it started. AnTT ends with its stdin, and a check is cancelled as Ctrl-C does it.
     fn end(&mut self) {
+        self.programs.stop();
         for p in self.projects.values_mut() {
             p.antt = None;
             if let Some(mut child) = p.child.take() {
@@ -326,8 +360,7 @@ impl<W: Write> Server<W> {
                 self.send(&answer(id, Value::Null))
             }
             "textDocument/hover" | "textDocument/definition" if self.is_rattle(&m["params"]) => {
-                let found = self.at_name(&m["params"], method == "textDocument/hover")?;
-                self.send(&answer(id, found))
+                self.at_name(id, m["params"].clone(), method == "textDocument/hover")
             }
             "textDocument/hover" | "textDocument/definition" | "textDocument/formatting" | "textDocument/semanticTokens/full" => {
                 let doc = m["params"]["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u));
@@ -391,6 +424,7 @@ impl<W: Write> Server<W> {
             "textDocument/didSave" => {
                 let Some(doc) = self.docs.get(&uri) else { return Ok(()) };
                 let Some(top) = doc.project.clone() else { return self.look() };
+                goals::members(&top).iter().for_each(|m| self.programs.saved(&m.dir));
                 if doc.antt() {
                     // A new file is a new module, which AnTT finds only where it is laid out.
                     self.antt(&top, false)?;
@@ -545,6 +579,8 @@ impl<W: Write> Server<W> {
         };
         let notice = verdict.notice.as_ref().map(|(_, why)| why.clone()).unwrap_or_default();
         let checked = Checked::new(&record, top, verdict.answer, notice, folders(top, &verdict.unreached), goals::members(top), std::mem::take(&mut p.reads));
+        // It may have prepared what a crate's names are read with.
+        goals::members(top).iter().for_each(|m| self.programs.checked(&m.dir));
         let left = self.show(top, verdict)?;
         let p = self.projects.get_mut(top).expect("its check ran");
         p.goals.take(checked, left);
@@ -596,28 +632,102 @@ impl<W: Write> Server<W> {
         doc.is_some_and(|d| d.path.extension().is_some_and(|e| e == "rt" || e == "rs"))
     }
 
-    /// What is at a name of a Rattle file: what to show of it, or where it is declared. Null where the source does not settle what it leads to.
-    fn at_name(&mut self, params: &Value, shown: bool) -> io::Result<Value> {
-        let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)) else { return Ok(Value::Null) };
+    /// Answers what is at a place of a Rattle file: what to show of it, or where it is declared. Where only the types say it, that comes once the
+    /// toolchain's rattle-names has answered.
+    fn at_name(&mut self, id: Value, params: Value, shown: bool) -> io::Result<()> {
+        // Where a name settled by the source is declared, no type is needed for.
+        let settled = self.led(&params)?;
+        if (shown || !settled) && let Some((number, asked)) = self.ask_types(&params, shown)? {
+            self.waiting.insert(number, AskedOf { id, ..asked });
+            return Ok(());
+        }
+        let found = self.told_of(&params, shown, None)?;
+        self.send(&answer(id, found))
+    }
+
+    /// The file, text, byte and project of a place in a Rattle file that is open. One that rack laid out is of no project of its own.
+    fn place_at(&self, params: &Value) -> Option<(PathBuf, String, usize, PathBuf, bool)> {
+        let doc = self.docs.get(params["textDocument"]["uri"].as_str()?)?;
         let at = &params["position"];
-        let place = at["line"].as_u64().zip(at["character"].as_u64()).and_then(|(l, c)| place::byte_of(&doc.text, l as usize, c as usize));
-        let (Some(byte), file) = (place, doc.path.clone()) else { return Ok(Value::Null) };
-        let text = doc.text.clone();
+        let byte = place::byte_of(&doc.text, at["line"].as_u64()? as usize, at["character"].as_u64()? as usize)?;
         let of = match (&doc.project, doc.laid_out) {
             (Some(top), _) => top.clone(),
-            (None, true) => match (sources::laid_out_in(&file), sources::toolchain_of(&file, &self.setup.stores)) {
-                (Some(top), _) => top.to_path_buf(),
-                (None, Some(id)) => self.setup.stores.toolchains.join(id),
-                (None, None) => return Ok(Value::Null),
+            (None, true) => match sources::laid_out_in(&doc.path) {
+                Some(top) => top.to_path_buf(),
+                None => self.setup.stores.toolchains.join(sources::toolchain_of(&doc.path, &self.setup.stores)?),
             },
-            (None, false) => return Ok(Value::Null),
+            (None, false) => return None,
         };
-        let missing = self.read_names(&of);
-        for why in missing {
+        Some((doc.path.clone(), doc.text.clone(), byte, of, doc.project.is_some()))
+    }
+
+    /// Whether the source alone settles what is at a place, after what the names lead to is read as the sources are now.
+    fn led(&mut self, params: &Value) -> io::Result<bool> {
+        let Some((file, text, byte, of, _)) = self.place_at(params) else { return Ok(false) };
+        for why in self.read_names(&of) {
             self.log(&format!("What names lead to in {} is known in part: {why}", of.display()))?;
         }
+        Ok(self.names.get(&of).is_some_and(|n| n.at(&file, &text, byte).is_some()))
+    }
+
+    /// The crate of a file of an open project, its folder with its files and the digest of the project's lock.
+    fn crate_of(&mut self, top: &Path, file: &Path) -> Option<(PathBuf, Files, String)> {
+        self.now(top);
+        let now = self.projects.get(top)?.now.as_ref()?;
+        let m = now.members.iter().filter(|m| file.starts_with(m.dir.join("src"))).max_by_key(|m| m.dir.components().count())?;
+        let src = m.dir.join("src");
+        let own = now.texts.range(src.clone()..).take_while(|(p, _)| p.starts_with(&src));
+        let files = own.filter(|(p, _)| p.extension().is_some_and(|e| e == "rt" || e == "rs"));
+        let files = files.filter_map(|(p, t)| Some((p.strip_prefix(&m.dir).ok()?.to_str()?.to_string(), std::sync::Arc::from(&**t)))).collect();
+        let lock = rack_project::sha256(&fs::read(top.join(LOCK_FILE)).ok()?);
+        Some((m.dir.clone(), files, lock))
+    }
+
+    /// Has the toolchain's program say what is at a place, where it may be asked, and gives the question's number.
+    fn ask_types(&mut self, params: &Value, shown: bool) -> io::Result<Option<(u64, AskedOf)>> {
+        let Some((file, text, byte, top, true)) = self.place_at(params) else { return Ok(None) };
+        let Some((dir, files, lock)) = self.crate_of(&top, &file) else { return Ok(None) };
+        let Some(path) = file.strip_prefix(&dir).ok().and_then(Path::to_str).filter(|p| files.contains_key(*p)) else { return Ok(None) };
+        let version = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)).and_then(|d| d.version.as_i64()).unwrap_or(0);
+        let mut settled = Vec::new();
+        let number = self.programs.ask(Instant::now(), &dir, &lock, &files, path, version, byte, &mut settled);
+        self.settle(settled)?;
+        Ok(number.map(|n| (n, AskedOf { id: Value::Null, params: params.clone(), shown, text, dir, files, lock })))
+    }
+
+    /// Answers the editor what waited for rattle-names, and logs what is said of it.
+    fn settle(&mut self, settled: Vec<(u64, Option<Answer>)>) -> io::Result<()> {
+        for line in self.programs.log() {
+            self.log(&line)?;
+        }
+        for (number, given) in settled {
+            let Some(asked) = self.waiting.remove(&number) else { continue };
+            let found = self.told_of(&asked.params, asked.shown, given.as_ref().map(|a| (a, &asked)))?;
+            self.send(&answer(asked.id, found))?;
+        }
+        Ok(())
+    }
+
+    /// What to show of a place, or where what is there is declared, by the names alone or with what rattle-names answered of it. Null where neither says.
+    fn told_of(&mut self, params: &Value, shown: bool, given: Option<(&Answer, &AskedOf)>) -> io::Result<Value> {
+        self.led(params)?;
+        let Some((file, text, byte, of, _)) = self.place_at(params) else { return Ok(Value::Null) };
+        let now = given.and_then(|_| self.crate_of(&of, &file));
         let Some(names) = self.names.get(&of) else { return Ok(Value::Null) };
-        Ok(names.at(&file, &text, byte).map_or(Value::Null, |led| if shown { json!({"contents": hover::hover(names, led, self.can.markdown)}) } else { json!([hover::definition(names, led)]) }))
+        let place = Place {
+            names,
+            file: &file,
+            text: &text,
+            led: names.at(&file, &text, byte),
+            answer: given.map(|(a, _)| a).filter(|_| given.is_some_and(|(_, asked)| asked.text == text)),
+            fits: given.zip(now.as_ref()).is_some_and(|((_, asked), (_, _, lock))| asked.lock == *lock),
+            current: given.zip(now.as_ref()).is_some_and(|((_, asked), (dir, files, _))| asked.dir == *dir && asked.files == *files),
+        };
+        let (found, line) = (if shown { place.hover(self.can.markdown) } else { place.definition() }, place.disagreement());
+        if let Some(line) = line {
+            self.log(&line)?;
+        }
+        Ok(found)
     }
 
     /// Has what the names of a project lead to as its sources are now, or those of a toolchain's library, and gives what is newly missing of it.

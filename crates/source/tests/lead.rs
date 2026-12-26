@@ -292,3 +292,54 @@ fn a_block_of_foreign_functions_reads_what_it_can() {
         ("extern \"C\" {\nextern \"C\" {\nfn f();\n}\nfn t() { ^f() }\n", "own::f"),
     ]);
 }
+
+/// The path that the compiler has for an item leads to it, or to nothing where the source does not settle which one it is.
+#[test]
+fn a_path_of_the_compiler_leads_to_its_item() {
+    let code = "pub mod inner { pub struct In; impl In { pub fn new() {} } }
+pub struct Of<T> { pub(crate) first: T, r#type: u8 }
+pub struct Pair(u8, u8);
+pub enum Kind { One { first: u8, second: Of<u8> }, Two(u8) }
+pub trait Shape { fn area(&self) -> u8; }
+impl Shape for Pair { fn area(&self) -> u8 { 0 } }
+impl Pair { pub fn left(&self) {} }
+impl Pair { pub fn right(&self) {} }
+impl Kind { pub fn a(&self) {} }
+#[cfg(test)]
+impl Kind { pub fn b(&self) {} }
+macro_rules! chew { () => {}; }
+#[cfg(test)]
+fn twice() {}
+#[cfg(not(test))]
+fn twice() {}";
+    let w = world(&[("src/lib.rt", code)]);
+    let by = |path: &[&str]| w.by_path(3, &path.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+    let line = |path: &[&str]| by(path).map(|l| w.named(l).line);
+    let cases: [(&[&str], Option<usize>); 15] = [
+        (&["inner", "In"], Some(1)),
+        (&["inner", "impl-In", "new"], Some(1)),
+        (&["Of"], Some(2)),
+        (&["Shape", "area"], Some(5)),
+        (&["impl-Shape-for-Pair", "area"], Some(6)),
+        (&["impl-Pair", "left"], Some(7)),
+        (&["impl-Pair-2", "right"], Some(8)),
+        (&["impl-Pair", "right"], None),
+        (&["impl-Pair-3", "right"], None),
+        (&["impl-Kind", "a"], None),
+        (&["impl-Kind-2", "b"], None),
+        (&["chew"], None),
+        (&["twice"], None),
+        (&["gone"], None),
+        (&["Of", "first", "more"], None),
+    ];
+    for (path, want) in cases {
+        assert_eq!(line(path), want, "{path:?}");
+    }
+    let field = |of, name: &str| w.field(of, name).map(|at| (code[..at.start].matches('\n').count() + 1, &code[at]));
+    let (of, kind) = (by(&["Of"]).unwrap(), by(&["Kind"]).unwrap());
+    let one = w.variant_of(kind, "One").unwrap();
+    assert_eq!((field(of, "first"), field(of, "T"), field(of, "gone")), (Some((2, "first")), None, None));
+    assert_eq!((field(one, "second"), field(kind, "first")), (Some((4, "second")), None));
+    assert_eq!((field(w.variant_of(kind, "Two").unwrap(), "0"), field(by(&["Pair"]).unwrap(), "0")), (None, None));
+    assert!(w.variant_of(kind, "Three").is_none());
+}

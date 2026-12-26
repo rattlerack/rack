@@ -6,6 +6,8 @@
 //!
 //! In .rt files it answers hover and definition itself, from the sources: [`rack_source::World`] says what a name leads to.
 //!
+//! What a toolchain's own program knows of the types in a file as it is typed is [`typing`]'s.
+//!
 //! It also says what is open in the function at a place, for a panel beside the code, leads from a function to its proofs and
 //! back, and has the editor write the start of a proof that is missing.
 
@@ -20,6 +22,7 @@ mod proofs;
 mod server;
 pub mod session;
 mod sources;
+pub mod typing;
 mod wire;
 
 pub use server::{Setup, serve};

@@ -211,7 +211,7 @@ rack exits with its status, or 128 plus the signal that ended it.",
     },
     Command {
         name: "lsp",
-        flags: &[switch("antt", OWN)],
+        flags: &[switch("antt", OWN), switch("types", OWN)],
         json: false,
         what: "serve an editor: errors and unproved goals on their lines",
         more: "Speaks the Language Server Protocol on stdin and stdout, for an editor to start. When a
