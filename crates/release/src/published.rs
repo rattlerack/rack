@@ -24,8 +24,11 @@ use crate::line::Line;
 
 /// rack's name in the release registry.
 pub const APP_ID: &str = "rack";
-/// The registry's name for the one platform rack is published for.
+/// The registry's name for the platform this rack is published for.
+#[cfg(not(target_os = "macos"))]
 pub const PLATFORM: &str = "linux-x86_64";
+#[cfg(target_os = "macos")]
+pub const PLATFORM: &str = "darwin-arm64";
 
 const CERTIFICATE_FORMAT: &str = "rattlerack-release-key-cert/1";
 const MANIFEST_ENVELOPE_FORMAT: &str = "rattlerack-manifest-sig/1";
