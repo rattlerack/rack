@@ -110,7 +110,7 @@ fn a_reader_sees_what_is_public_and_an_author_the_rest() {
     assert_eq!(names(public), ["braces", "bounded", "Wide", "Mixed", "Pair", "Tuple", "TABLE", "Walks", "Counted"]);
     let private = &read("x", &hard(), true)[0];
     assert_eq!(names(private), ["braces", "bounded", "Wide", "Mixed", "Pair", "Tuple", "Inner", "Closed", "unseen", "TABLE", "Walks", "Counted", "getter"]);
-    assert_eq!([item(private, "Inner").seen, item(private, "Closed").seen, item(private, "unseen").seen], [Seen::Restricted, Seen::Private, Seen::Restricted]);
+    assert_eq!([item(private, "Inner").seen, item(private, "Closed").seen, item(private, "unseen").seen], [Seen::Crate, Seen::Private, Seen::Restricted]);
     assert_eq!((item(public, "braces").total, item(public, "bounded").total), (true, false));
 
     let mixed = item(public, "Mixed");

@@ -18,5 +18,6 @@ pub use code::shows_tests;
 pub use functions::{Function, read_functions};
 pub use items::{Call, Crate, Declaration, Impl, Item, Kind, Lines, Member, Module, Place, Reexport, Seen, Source, Unread, read_crate};
 pub use lead::{Known, Led, Library, Named, Text, Uses, World};
+pub use lead::offer::{Stand, Standing, What};
 pub use lex::{Lexeme, Lexed, is_keyword, lex, lex_antt};
 pub use names::{Generics, Target, spec_names};

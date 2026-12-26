@@ -27,7 +27,9 @@ pub struct Unread {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seen {
     Public,
-    /// `pub(crate)` and its like, or public and hidden from the documentation.
+    /// `pub(crate)`.
+    Crate,
+    /// `pub(super)` and its like, or public and hidden from the documentation.
     Restricted,
     Private,
 }
@@ -204,7 +206,7 @@ pub struct Crate {
 #[derive(Default)]
 pub(crate) struct Left {
     pub spans: Vec<Span>,
-    /// The words of the parts of each module that do not read, by the module.
+    /// The names that the parts of each module which do not read may declare, by the module.
     pub lost: BTreeMap<usize, HashSet<String>>,
     /// The macros that each module calls where items stand, each by its path and the words it is given.
     pub calls: BTreeMap<usize, Vec<Called>>,
@@ -372,7 +374,7 @@ impl Crate {
             m.items.retain(|i| private || i.seen == Seen::Public);
             // One that a private view already shows in this module is not shown again.
             let mut shown: HashSet<(String, crate::Declaration)> = m.items.iter().map(|i| (i.name.clone(), i.declared)).collect();
-            for (u, brought) in declared.uses.iter().zip(&self.brought[at]).filter(|(u, _)| u.seen == Seen::Public || (private && u.seen == Seen::Restricted)) {
+            for (u, brought) in declared.uses.iter().zip(&self.brought[at]).filter(|(u, _)| u.seen == Seen::Public || (private && matches!(u.seen, Seen::Crate | Seen::Restricted))) {
                 if brought.is_empty() {
                     m.reexports.push(u.reexport());
                 }
