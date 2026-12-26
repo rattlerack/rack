@@ -1,0 +1,2 @@
+error: --offline is not allowed with skills
+hint: usage: rack skills

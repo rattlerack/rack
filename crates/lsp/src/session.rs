@@ -14,12 +14,14 @@ use std::time::Duration;
 
 use rack_bazel::{Limits, Spec, TOOLCHAIN_PATH};
 use rack_failure::{Code, Error, Result};
+use rack_project::folders;
 use rack_toolchain::{Installed, Inventory};
 use rack_workflow::Env;
 use serde_json::{Value, json};
 
 use crate::layout::{self, Crate, EDITOR, Layout, PROJECT, given};
-use crate::{folders, place, wire};
+use crate::sources::EDITOR_FOLDER;
+use crate::{place, wire};
 
 /// Held by the server whose folder it is in.
 const HELD: &str = "held.lock";
@@ -42,7 +44,7 @@ struct Folder {
 impl Folder {
     /// A new one at `top`, after those of servers that were killed are removed.
     fn new(top: &Path) -> Result<Folder> {
-        let all = folders::make(top, &folders::EDITOR).map_err(|at| Error::new(Code::Io, folders::refused(&at)))?;
+        let all = folders::make(top, &EDITOR_FOLDER).map_err(|at| Error::new(Code::Io, folders::refused(&at)))?;
         for e in fs::read_dir(&all).map_err(io_err(format!("cannot read {}", all.display())))?.flatten() {
             // One that is being made has no lock yet, and is left alone.
             if e.path().join(HELD).exists() && let Ok(held) = rack_project::acquire(&e.path().join(HELD), Some(Duration::ZERO)) {

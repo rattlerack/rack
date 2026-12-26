@@ -11,13 +11,17 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use rack_project::folders::{self, Found, is_folder};
 use rack_schema::{Lock, LockedCan};
 use rack_source::{Known, Led, Library, World};
 use rack_transport::Cas;
 
-use crate::folders::{self, CANS, Found, is_folder};
 use crate::goals::{Member, Texts};
 
+/// Where AnTT's servers find a project's files, each in a folder of its own.
+pub const EDITOR_FOLDER: [&str; 2] = [rack_project::STATE_DIR, "editor"];
+/// Where the locked cans' files are for the editor to open.
+pub const CANS: [&str; 3] = [EDITOR_FOLDER[0], EDITOR_FOLDER[1], "cans"];
 /// What the folder starts with in which a can is laid out before it gets its name.
 const NEW: &str = ".new-";
 /// How many cans this process has begun to lay out.

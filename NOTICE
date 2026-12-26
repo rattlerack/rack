@@ -52,6 +52,13 @@ rack executable carries: Lexend and IBM Plex Sans and Mono, under the SIL Open F
 License 1.1. The text for each is in notices/fonts/, and rack doc writes it beside the
 pages.
 
+skills/rattle/ and skills/antt/ hold texts for AI agents that rack writes into a
+project: they are adapted from skills/, rattle/docs/GUIDE.md and
+rattle/docs/REFERENCE.md of Rattle, github.com/anthropics/rattle at commit 3237c14,
+Copyright 2026 Anthropic PBC, licensed under the Apache License, Version 2.0.
+Rattle's NOTICE says: "This product includes software developed at Anthropic PBC."
+skills/LICENSE and skills/NOTICE go into the project with them.
+
 crates/licenses/texts/ holds the texts of the licences a can may
 use, from the SPDX License List.
 

@@ -1,0 +1,1 @@
+{"type":"result","ok":true,"result":{"command":"skills","usage":"rack skills","what":"tell an AI agent how to work here: write its skills into the project","arguments":[],"flags":[],"argumentsAfterDashes":false,"offline":false,"json":true,"steps":[],"result":"{toolchain, written, unchanged, removed}: the files' paths"}}

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::Member;
+use rack_project::{Member, Skills};
 use rack_publish::{Compared, Difference};
 use rack_toolchain::{Installed, Manager};
 use rack_terminal::Choice;
@@ -74,7 +74,7 @@ fn results<'a>(workspace: bool, each: impl Iterator<Item = (&'a String, Vec<(&'s
 /// Verifies the toolchain of the new project `name`: the one --toolchain or its workspace names, or the default.
 /// One that is not installed is installed first. A user who has none and names none gets the one this rack
 /// ships with, which is then the default, as `rack setup` makes it.
-fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str, given: Option<&String>) -> Result<Installed> {
+fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str, given: Option<&String>) -> Result<(Installed, Option<Skills>)> {
     let (shipped, cancel) = (s.ctx.toolchain, s.ctx.cancel);
     let chosen = match given.filter(|g| !g.is_empty()) {
         Some(id) => Some(id.clone()),
@@ -82,6 +82,8 @@ fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str
     };
     let id = chosen.clone().unwrap_or_else(|| shipped.id.to_string());
     rack_schema::check_version_string(&id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {} is not a toolchain id", rack_publish::go_quote(&id))))?;
+    // One that there are no skills for is refused before it is fetched.
+    let skills = s.line.on("skills").then(|| Skills::of(&id)).transpose()?;
     if m.store()?.lookup(&id).is_none() {
         rack_project::check_new(cwd, name, kind, &id)?;
         m.ensure_installed(cancel, &id, chosen.is_none().then_some(shipped.sha256), false)?;
@@ -89,7 +91,7 @@ fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str
     if chosen.is_none() {
         m.set_default(cancel, &id)?;
     }
-    m.use_toolchain(&id)
+    Ok((m.use_toolchain(&id)?, skills))
 }
 
 pub(crate) fn init(s: &Session) -> Result<Answer> {
@@ -115,15 +117,15 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
             toolchain = Some(chosen.map_err(|e| if e.left_out().is_some() { Error { code: Code::ToolchainMissing, ..e } } else { e })?);
         }
     }
-    let installed = select_toolchain(s, m, &cwd, &name, &kind, toolchain.as_ref())?;
+    let (installed, skills) = select_toolchain(s, m, &cwd, &name, &kind, toolchain.as_ref())?;
     let made = installed.names().and_then(|names| match names.clash(&name, true) {
         Some(why) => Err(Error::new(Code::InvalidArgument, format!("{name:?} is not a valid project name: it {why} {}", installed.id)).with("name", &name)),
         None => match &top {
             Some(top) => {
                 let wait = rack_project::Wait { limit: m.lock_wait, progress: &s.progress, stop: &|| ctx.cancel.is_cancelled() };
-                rack_project::init_member(top, &cwd, &name, &kind, &installed.manifest, wait)
+                rack_project::init_member(top, &cwd, &name, &kind, &installed.manifest, skills.as_ref(), wait)
             }
-            None => rack_project::init(&cwd, &name, &kind, &installed.manifest),
+            None => rack_project::init_with_skills(&cwd, &name, &kind, &installed.manifest, skills.as_ref()),
         },
     });
     installed.release()?;
@@ -131,7 +133,34 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
     let path = made.path.to_string_lossy().into_owned();
     let what = if kind == "bin" { "program" } else { "library crate" };
     let whose = if top.is_some() { ", a member of the workspace" } else { "" };
-    Ok(Answer::did(J::obj([("path", J::str(&path)), ("name", J::str(&made.name)), ("toolchain", J::str(&made.toolchain))]), format!("made the {what} {} for toolchain {}{whose}", made.name, made.toolchain)).made(vec![path]))
+    let mut result = vec![("path", J::str(&path)), ("name", J::str(&made.name)), ("toolchain", J::str(&made.toolchain))];
+    if skills.is_some() {
+        result.push(("skills", J::Arr(made.skills.iter().map(|p| J::str(p.to_string_lossy())).collect())));
+    }
+    let a = Answer::did(J::obj(result), format!("made the {what} {} for toolchain {}{whose}", made.name, made.toolchain)).made(vec![path]);
+    Ok(match made.skills.len() {
+        0 if skills.is_none() && Skills::of(&made.toolchain).is_ok() => a.more("run `rack skills` in it if an AI agent will work there: it writes what the agent has to know"),
+        0 => a,
+        n => a.more(format!("wrote {n} files of the skills for an AI agent")),
+    })
+}
+
+/// Writes the skills of an AI agent into the project or workspace here.
+pub(crate) fn skills(s: &Session) -> Result<Answer> {
+    let place = rack_project::locate(&s.ctx.cwd()?)?;
+    let skills = Skills::of(place.read()?.toolchain())?;
+    let wait = rack_project::Wait { limit: s.manager()?.lock_wait, progress: &s.progress, stop: &|| s.ctx.cancel.is_cancelled() };
+    let p = rack_project::Project::open_telling(&place.top, wait)?;
+    let did = p.write_skills(&skills);
+    p.close()?;
+    let did = did?;
+    let paths = |all: &[String]| all.iter().map(|path| place.top.join(path).to_string_lossy().into_owned()).collect::<Vec<_>>();
+    let (written, removed) = (paths(&did.written), paths(&did.removed));
+    let result = J::obj([("toolchain", J::str(&skills.toolchain)), ("written", J::strs(&written)), ("unchanged", J::strs(&paths(&did.unchanged))), ("removed", J::strs(&removed))]);
+    let names = rack_project::SKILLS.join(", ");
+    let said = if written.is_empty() { format!("the skills {names} are those for toolchain {} already", skills.toolchain) } else { format!("wrote the skills {names} for toolchain {}", skills.toolchain) };
+    let a = Answer::did(result, said).made(written);
+    Ok(removed.iter().fold(a, |a, path| a.more(format!("removed {path}, which these skills do not have"))))
 }
 
 /// The project here, and the workspace it is a member of.

@@ -13,6 +13,7 @@ use rack_schema::{Manifest, ToolchainManifest};
 
 use crate::generate::{BUILD_FILE, MODULE_FILE, generate_build, generate_module};
 use crate::manifest::MANIFEST_FILE;
+use crate::skills::Skills;
 use crate::txn::{make_temp_dir, write_new};
 use crate::{TEMP_PREFIX, sync_dir};
 
@@ -25,6 +26,8 @@ pub struct InitResult {
     pub path: PathBuf,
     pub name: String,
     pub toolchain: String,
+    /// The files and links of an agent's skills that were made with it, in the project or at the top of its workspace.
+    pub skills: Vec<PathBuf>,
 }
 
 /// The project templates rack init copies (sections 8.2 and 10): templates/bin and
@@ -132,6 +135,11 @@ pub fn check_new(parent: &Path, name: &str, kind: &str, toolchain: &str) -> Resu
 /// lock. The project is assembled in a temporary folder and renamed into place only when
 /// complete, and never over anything that exists.
 pub fn init(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest) -> Result<InitResult> {
+    init_with_skills(parent, name, kind, toolchain, None)
+}
+
+/// [`init`], with an agent's skills in the project when they are given.
+pub fn init_with_skills(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest, skills: Option<&Skills>) -> Result<InitResult> {
     let mut m = new_manifest(name, kind, &toolchain.id)?;
     if kind == "lib" {
         // What publishing needs: its author replaces the description and the homepage, and the
@@ -150,8 +158,12 @@ pub fn init(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest
         files.insert(MANIFEST_FILE.to_string(), m.text().into_bytes());
         files.insert(MODULE_FILE.to_string(), module);
         files.insert(BUILD_FILE.to_string(), generate_build(&m, has_tests)?);
+        files.extend(skills.map(Skills::all).unwrap_or_default());
         for (rel, data) in &files {
             write_new(&temp.join(rel), data)?;
+        }
+        if skills.is_some() {
+            Skills::link(&temp)?;
         }
         sync_tree(&temp)?;
         rename_no_replace(&temp, &dest).map_err(|e| match e.raw_os_error() {
@@ -164,5 +176,6 @@ pub fn init(parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest
         return Err(e);
     }
     sync_dir(&parent)?;
-    Ok(InitResult { path: dest, name: name.to_string(), toolchain: toolchain.id.clone() })
+    let skills = skills.map(Skills::paths).unwrap_or_default().iter().map(|p| dest.join(p)).collect();
+    Ok(InitResult { path: dest, name: name.to_string(), toolchain: toolchain.id.clone(), skills })
 }

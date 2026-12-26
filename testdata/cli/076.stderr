@@ -1,2 +1,2 @@
 error: --kind needs a value
-hint: usage: rack init NAME --kind bin|lib [--toolchain ID]
+hint: usage: rack init NAME --kind bin|lib [--toolchain ID] [--skills]

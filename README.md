@@ -29,6 +29,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
   [developing Rattle projects with rack](docs/how-to/everyday-work.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [submit a crate](docs/how-to/publish-a-can.md),
+  [set up a project for an AI agent](docs/how-to/work-with-an-ai-agent.md),
   [troubleshoot](docs/how-to/troubleshoot.md)
 - Reference: [rack commands](docs/reference/cli.md), [platform, contents and limits](docs/reference/release.md),
   [the registry](docs/reference/registry.md)
@@ -44,7 +45,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document that rack and its registry exchange |
 | `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, a crate's items with their contracts and documentation, and which item a name leads to |
 | `crates/doc` | The reference pages of crates, drawn from their source: the files of `rack doc`, and what `rack registry reference` writes, with their stylesheet and fonts |
-| `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, and the project's transactions |
+| `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, the skills of an AI agent that rack skills writes, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
@@ -58,6 +59,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/cli` | The `rack` command: every command, its help, flags, questions and `--json` records, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic toolchain |
 | `templates/` | The project templates rack init copies |
+| `skills/` | The skills that rack skills writes into a project for an AI agent, and how they follow a new toolchain |
 | `docs/` | The documentation: a file is a page of rattlerack.com, with its title, description and place in the list at its top |
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
 | `registry/` | The seed cans |

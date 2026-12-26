@@ -127,7 +127,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "doc", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
+        "init", "skills", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "doc", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -376,6 +376,70 @@ fn test_doc_command() {
     rack.no_browser = true;
     let ran = invoke_as(&rack, &env, &dir, &["doc", "--open"]);
     assert!(ran.code == 7 && ran.stderr.contains(&format!("open {} in one", index.display())), "{} {}", ran.code, ran.stderr);
+}
+
+// The toolchain that this rack ships with has its skills: what they say is compared with what it was made from when it changes,
+// as skills/README.md says.
+#[test]
+fn test_the_shipped_toolchain_has_skills() {
+    rack_project::Skills::of(TOOLCHAIN.id).unwrap();
+}
+
+// rack skills in a new and an old project and in a workspace, and what the other commands say of them.
+#[test]
+fn test_skills_command() {
+    let f = Fixture::new("cli-skills");
+    f.serve(&[("0.3.58", Status::Active), ("0.1.0", Status::Active)]);
+    for id in ["0.3.58", "0.1.0"] {
+        f.cli(0, &["toolchain", "install", id]);
+    }
+    let answer = |cwd: &Path, code: i32, args: &[&str]| serde_json::from_str::<serde_json::Value>(&f.cli_in(cwd, code, args)).unwrap();
+    let listed = |v: &serde_json::Value| -> Vec<PathBuf> { v.as_array().unwrap().iter().map(|p| p.as_str().unwrap().into()).collect() };
+    let home = f.home.path();
+
+    let old = home.join("old");
+    f.cli(0, &["init", "old", "--kind", "bin", "--toolchain", "0.3.58"]);
+    assert!(!old.join(".agents").exists());
+    let r = answer(&old, 0, &["skills"]);
+    let written = listed(&r["result"]["written"]);
+    assert!(r["result"]["toolchain"] == "0.3.58" && written.contains(&old.join(".agents/skills/rattle/SKILL.md")) && written.contains(&old.join(".claude/skills/rattle")), "{r}");
+    assert!(written.iter().all(|p| p.exists()), "{r}");
+    let r = answer(&old, 0, &["skills"]);
+    assert!(listed(&r["result"]["written"]).is_empty() && listed(&r["result"]["unchanged"]).len() == written.len() - 1, "{r}");
+
+    let r = answer(home, 0, &["init", "new", "--kind", "lib", "--toolchain", "0.3.58", "--skills"]);
+    let moved: Vec<PathBuf> = written.iter().map(|p| home.join("new").join(p.strip_prefix(&old).unwrap())).collect();
+    let mut made = listed(&r["result"]["skills"]);
+    made.sort();
+    assert_eq!(made, moved, "{r}");
+
+    // Another toolchain, which the skills are not for, and one that has none.
+    assert_eq!(answer(&old, 0, &["toolchain", "use", "0.3.58"])["result"]["skillsStale"], false);
+    assert_eq!(answer(&old, 0, &["toolchain", "use", "0.1.0"])["result"]["skillsStale"], true);
+    assert!(answer(&old, 2, &["skills"])["error"]["message"].as_str().unwrap().contains("no skills for toolchain 0.1.0"));
+    let e = answer(home, 2, &["init", "none", "--kind", "lib", "--toolchain", "0.1.0", "--skills"]);
+    assert!(e["error"]["message"].as_str().unwrap().contains("no skills for toolchain 0.1.0") && !home.join("none").exists(), "{e}");
+
+    // A changed file stays, and a person is told what to do about it.
+    let new = home.join("new");
+    std::fs::write(new.join(".agents/skills/rack/SKILL.md"), "mine").unwrap();
+    let env = |_: Getenv, progress: &Progress| f.manager(progress);
+    let ran = invoke_in(&env, &new, &["skills"]);
+    assert!(ran.code == 2 && ran.stderr.contains(".agents/skills/rack/SKILL.md is not as rack wrote it") && ran.stderr.contains("to keep your text") && ran.stderr.contains("to have rack's"), "{}", ran.stderr);
+    assert_eq!(std::fs::read_to_string(new.join(".agents/skills/rack/SKILL.md")).unwrap(), "mine");
+
+    // From a member's folder they go to the workspace's top.
+    let top = home.join("workspace");
+    std::fs::create_dir(&top).unwrap();
+    std::fs::write(top.join("rack-workspace.toml"), "schema = 1\nmembers = []\n").unwrap();
+    f.cli_in(&top, 0, &["init", "one", "--kind", "lib", "--toolchain", "0.3.58"]);
+    let r = answer(&top.join("one"), 0, &["skills"]);
+    assert!(listed(&r["result"]["written"]).contains(&top.join(".agents/skills/rack/SKILL.md")) && !top.join("one/.agents").exists(), "{r}");
+    // No project, and nothing made there.
+    let bare = home.join("bare");
+    std::fs::create_dir(&bare).unwrap();
+    f.cli_in(&bare, 2, &["skills"]);
+    assert_eq!(std::fs::read_dir(&bare).unwrap().count(), 0);
 }
 
 // T03: rack init's JSON results and exit statuses.

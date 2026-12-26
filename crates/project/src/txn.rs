@@ -16,7 +16,7 @@ use crate::manifest::{LOCK_FILE, MANIFEST_FILE, read_bounded, sha256};
 use crate::workspace::WORKSPACE_FILE;
 use rack_progress::Progress;
 
-use crate::{Lock, TEMP_PREFIX, Wait, acquire_telling, clean_temp, random_suffix, sync_dir, write_file_atomic};
+use crate::{Lock, TEMP_PREFIX, folders, skills, Wait, acquire_telling, clean_temp, random_suffix, sync_dir, write_file_atomic};
 
 /// The project's own state folder. It is ignored by version control; nothing in it is
 /// authoritative.
@@ -34,8 +34,11 @@ const JOURNAL_NAME: &str = "journal.json";
 pub const TRANSACTED: [&str; 4] = [MANIFEST_FILE, LOCK_FILE, MODULE_FILE, BUILD_FILE];
 
 /// Whether a transaction may write the file at `path`, from the folder it is of: the lock and the
-/// list of a workspace's members there, and the manifest and generated files of any member.
+/// list of a workspace's members there, the manifest and generated files of any member, and the files of an agent's skills.
 fn transacted(path: &str) -> bool {
+    if skills::is_skills_own(path) {
+        return true;
+    }
     match path.rsplit_once('/') {
         None => TRANSACTED.contains(&path) || path == WORKSPACE_FILE,
         Some((folder, name)) => name != LOCK_FILE && TRANSACTED.contains(&name) && folder.split('/').all(|s| !matches!(s, "" | "." | "..")),
@@ -217,6 +220,9 @@ impl Project {
             let staged = txn.join(name);
             let target = self.dir.join(name);
             if fs::symlink_metadata(&staged).is_ok() {
+                if skills::is_skills_own(name) {
+                    self.make_folders_of(name)?;
+                }
                 fs::rename(&staged, &target).map_err(|e| Error::wrap(Code::Io, e, format!("cannot replace {}", target.display())))?;
                 changed();
                 sync_dir(target.parent().expect("a project's file lies in a folder"))?;
@@ -236,6 +242,18 @@ impl Project {
         changed();
         sync_dir(&state)?;
         crate::remove_tree(&done).map_err(|e| Error::wrap(Code::Io, e, "cannot clear the finished transaction"))
+    }
+
+    /// Makes the folders that a skill's file lies in, those that are not there, and puts them on disk. None is made behind a link.
+    fn make_folders_of(&self, name: &str) -> Result<()> {
+        let mut above: Vec<&str> = name.split('/').collect();
+        above.pop();
+        if let folders::Found::Folder(_) = folders::find(&self.dir, &above) {
+            return Ok(());
+        }
+        folders::make(&self.dir, &above).map_err(|at| Error::new(Code::Io, folders::refused(&at)))?;
+        changed();
+        (0..above.len()).rev().try_for_each(|n| sync_dir(&above[..n].iter().fold(self.dir.clone(), |p, name| p.join(name))))
     }
 
     /// Reads a project file; `None` when it does not exist.
