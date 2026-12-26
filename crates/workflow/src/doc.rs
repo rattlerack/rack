@@ -18,6 +18,9 @@ use crate::pick::Pick;
 /// Where a project's pages are, from its top.
 const DOC: &str = "doc";
 
+/// The stylesheet beside a registry's pages.
+const REFERENCE_STYLE: &str = "reference.css";
+
 /// The files of a crate that its pages show, besides those in its source folders.
 const TOP_FILES: [&str; 6] = [MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
 
@@ -178,7 +181,8 @@ fn put(file: &Path, text: &str) -> Result<()> {
 }
 
 /// Draws the reference and source of every release in a catalog's payload to `out`, a new folder, for the registry's
-/// site: NAME/VERSION/docs.html, source.html and source/FILE.html hold the inside of each page. `archives` holds each release's archive
+/// site: NAME/VERSION/docs.html, source.html and source/FILE.html hold the inside of each page, and reference.css the stylesheet they are
+/// drawn for. `archives` holds each release's archive
 /// under its SHA-256. A release whose archive is missing, or cannot be read, is an error that names it, and then nothing is written. It returns how many releases it drew.
 pub fn registry_reference(payload: &Payload, archives: &Path, out: &Path, scratch: &Path) -> Result<usize> {
     let mut subjects = Vec::new();
@@ -196,5 +200,6 @@ pub fn registry_reference(payload: &Payload, archives: &Path, out: &Path, scratc
     for (s, page) in shelf.pages() {
         put(&out.join(page.file(&s.name, &s.version, Place::Site)), shelf.draw(&s.name, &s.version, page).as_str())?;
     }
+    put(&out.join(REFERENCE_STYLE), rack_doc::STYLE)?;
     Ok(payload.cans.len())
 }

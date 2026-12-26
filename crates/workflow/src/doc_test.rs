@@ -112,6 +112,7 @@ fn a_registrys_pages_are_of_every_release_whatever_their_order() {
     registry_reference(&payload, &archives, &b, &scratch).unwrap();
     let pages = tree(&a);
     assert_eq!(pages, tree(&b));
+    assert_eq!(pages["reference.css"], rack_doc::STYLE.as_bytes());
     for r in &payload.cans {
         let page = String::from_utf8(pages[&format!("{}/{}/docs.html", r.name, r.version)].clone()).unwrap();
         assert!(!page.contains("<html") && page.contains(&format!("href=\"/cans/{}/{}/source/src/lib.rt#L", r.name, r.version)), "{page}");
