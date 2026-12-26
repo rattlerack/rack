@@ -28,6 +28,8 @@ pub const RULE_LICENSE: &str = "license";
 pub const RULE_FILES: &str = "files";
 pub const RULE_GENERATED: &str = "generated-file";
 pub const RULE_FOREIGN: &str = "foreign-code";
+/// Source whose items rack cannot read, so that the can would have no reference.
+pub const RULE_UNREADABLE: &str = "unreadable";
 pub const RULE_LIMITS: &str = "limits";
 pub const RULE_MANIFEST: &str = "manifest";
 pub const RULE_MUTATION: &str = "source-mutation";
@@ -244,7 +246,8 @@ pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
 /// Checks a can tree against the publication policy of section 8.4, for the toolchain it is built
 /// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
 /// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
-/// dependency, unproved module or axiom), and its source, which may not say `extern`.
+/// dependency, unproved module or axiom), and its source, which may not say `extern` and whose items rack has to be able to
+/// read: its page on the registry's site is made of them, and a site with a can that has none is not made at all.
 pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
     if m.kind != "lib" {
@@ -280,7 +283,21 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
             return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} has the word extern at line {line}: a can holds no foreign code, and its source may not say the word, in a comment, a string or a proof text either", f.path)).with("line", line.to_string()));
         }
     }
+    check_readable(t, &m)?;
     Ok(Can { tree: t.clone(), manifest: m, metadata: meta })
+}
+
+/// Reads the can's items as its page will.
+fn check_readable(t: &Tree, m: &Manifest) -> Result<()> {
+    let text = |f: &File| String::from_utf8(f.data.clone()).map_err(|_| policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text", f.path)));
+    let files: BTreeMap<String, String> = t.files.iter().filter(|f| f.path.starts_with("src/")).map(|f| Ok((f.path.clone(), text(f)?))).collect::<Result<_>>()?;
+    match rack_source::read_crate(rack_source::Source { name: &m.name, files: &files, program: false }) {
+        Ok(_) => Ok(()),
+        Err(u) => {
+            let (file, line) = (&u.place.file, u.place.line);
+            Err(policy_error(RULE_UNREADABLE, file, format!("rack cannot read the items of {} for its reference: {file}:{line}: {}", m.name, u.why)).with("line", line.to_string()))
+        }
+    }
 }
 
 /// The line of the first word `extern` in a source file, the start of every foreign declaration

@@ -21,6 +21,7 @@ A library can be published when:
 - its Bazel files are the ones rack generates: no hand-written rule, hook,
   foreign dependency, unproved module or axiom;
 - no file under `src/` says the word `extern`, not even in a comment or a string;
+- rack can read its items for [its reference](#read-its-reference): `rack doc` shows that it can, or names the file, the line and why;
 - its can holds only [the files a can may have](#know-what-the-can-holds), every
   one regular, not executable, not hidden and text;
 - every dependency's minimum version is published and checked with the toolchain

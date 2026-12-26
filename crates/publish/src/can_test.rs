@@ -257,6 +257,26 @@ fn test_no_text_hides_foreign_code() {
     }
 }
 
+// A can whose items rack cannot read would stop the registry's site: it is refused before it is published, with the place and why.
+#[test]
+fn test_check_can_refuses_source_that_has_no_reference() {
+    let toolchain = new_toolchain("0.1.0");
+    let good = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let source = String::from_utf8(good.get("src/lib.rt").unwrap().to_vec()).unwrap();
+    let after = |more: &str| good.set("src/lib.rt", format!("{source}{more}").as_bytes());
+    let last = source.lines().count() + 1;
+    for (tree, file, line, why) in [
+        (after("effect fn later() {}\n"), "src/lib.rt", last, "expected an item, not `effect`"),
+        (after("mod gone;\n"), "src/lib.rt", last, "the module gone has no file"),
+        (after("mod far;\n").set("src/far.rt", b"\npub fn f(\n"), "src/far.rt", 2, "nothing closes this `(`"),
+        (after(&"mod a { ".repeat(100_000)), "src/lib.rt", last, "modules nest more than 64 deep"),
+    ] {
+        let e = check_can(&tree, &toolchain.manifest).unwrap_err();
+        assert_eq!((rule_of(&e).as_str(), e.details.get("file").map(String::as_str), e.details.get("line").cloned()), (RULE_UNREADABLE, Some(file), Some(line.to_string())), "{e}");
+        assert!(e.to_string().contains(&format!("{file}:{line}: {why}")), "{e}");
+    }
+}
+
 // A project folder's links, executables and devices are refused as it is read, before anything
 // is packed.
 #[test]

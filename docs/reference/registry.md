@@ -96,6 +96,7 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | `license` | a `LICENSE` that is not the text of the licence `rack.toml` declares, apart from case, white space and copyright lines |
 | `generated-file` | a `MODULE.bazel` or `BUILD.bazel` that is not exactly what rack generates from `rack.toml`, the toolchain and whether `src/` shows a [test](cli.md#a-project-without-tests) |
 | `foreign-code` | the word `extern`, with no letter, digit or underscore on either side, anywhere in a file under `src/`: in comments, strings and proof texts too |
+| `unreadable` | source whose items rack cannot read, so that the can would have no [reference](cli.md#reference-pages); the message gives the file, the line and why |
 | `files` | a link, an executable, a device; a hidden, absolute or traversing path; a path outside the allowed ones; two paths that differ only in case, or a root name that differs only in case from a can's; a file that is not UTF-8 text; a missing required file; two roots of the crate |
 | `limits` | more than 2,000 files, 64 MiB in all, 4 MiB in one, 240 bytes in a path, or 16 MiB compressed |
 | `manifest` | an invalid `rack.toml`, or one with no `description`, `homepage` or `license`; a program |
