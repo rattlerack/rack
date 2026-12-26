@@ -221,7 +221,7 @@ impl At<'_> {
         for (n, m) in modules.iter().enumerate() {
             self.module(&mut out, &mut drawn, m, n == 0);
         }
-        out.markup(READING).markup("</div>\n</div>\n");
+        out.markup(READING).markup(if self.of.subject.private { "declares, its private items too" } else { "makes public" }).markup(READING_ON).markup("</div>\n</div>\n");
         out
     }
 
@@ -392,7 +392,8 @@ fn conditions(out: &mut Html, conditions: &[String]) {
 }
 
 const READING: &str = "<section id=\"reading\"><h2>How to read it</h2>
-<p>This is what the source declares, with its own documentation. A function’s contract is part of it: a caller proves each <code>requires</code>, and <code>ensures</code> holds when the function returns. A name after <code>specs.</code> leads to its definition in the crate’s specifications.</p>
+<p>This is what the source ";
+const READING_ON: &str = ", with its own documentation. A function’s contract is part of it: a caller proves each <code>requires</code>, and <code>ensures</code> holds when the function returns. A name after <code>specs.</code> leads to its definition in the can’s specifications.</p>
 <p><strong>Total</strong> means proved to end, and never to panic, for every input its contract allows. It does not cover running out of memory.</p>
 </section>
 ";
