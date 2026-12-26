@@ -1,5 +1,6 @@
 //! A toolchain's own documents: its toolchain.json and its install record.
 
+use crate::platforms::MACOS_ARM64;
 use crate::documents::{ToolchainRecord, TOOLCHAIN_TARGET, MAX_TOOLCHAIN_ARCHIVE_BYTES, parse_document};
 use crate::encode::{m, strings};
 use crate::fields::*;
@@ -75,7 +76,7 @@ impl ToolchainManifest {
         if toolchain_module_version != id {
             return Err(field_error("toolchainModuleVersion", format!("is {toolchain_module_version:?}, not the id {id:?}")));
         }
-        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET]))?;
+        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET, MACOS_ARM64]))?;
         let source_repo = o.string("sourceRepo", &check_https_url)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
         let patch_set_sha256 = o.string("patchSetSha256", &check_digest)?;
@@ -200,7 +201,7 @@ impl Install {
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
         let id = o.string("id", &check_version)?;
-        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET]))?;
+        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET, MACOS_ARM64]))?;
         let archive_sha256 = o.string("archiveSha256", &check_digest)?;
         let archive_size_bytes = o.integer("archiveSizeBytes", 1, MAX_TOOLCHAIN_ARCHIVE_BYTES)?;
         let catalog_sequence = o.integer("catalogSequence", 1, MAX_SAFE_INTEGER)?;

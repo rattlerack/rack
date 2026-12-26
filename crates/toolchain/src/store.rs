@@ -429,7 +429,8 @@ impl Manager {
         }
         // The same toolchain, as it is made for this platform.
         let file = cat.toolchain_file(id, &platform)?.clone();
-        let record = ToolchainRecord { archive: file.archive, compiler_sha256: file.compiler_sha256, proof_report_sha256: file.proof_report_sha256, ..record };
+        let target = rack_schema::toolchain_target(&platform).ok_or_else(|| Error::new(Code::UnsupportedHost, format!("this rack installs no toolchain for {platform}")))?;
+        let record = ToolchainRecord { target: target.into(), archive: file.archive, compiler_sha256: file.compiler_sha256, proof_report_sha256: file.proof_report_sha256, ..record };
         let s = self.store()?;
         match decide_install(&s, id, &record.archive.sha256) {
             InstallVerdict::Revalidate => {
