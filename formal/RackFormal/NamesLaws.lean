@@ -3,7 +3,8 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What the decisions about names guarantee, proved, and registered with lungo as
-claims about `nearer`, `beside`, `ifThere`, `imported`, `brought` and `told`.
+claims about `nearer`, `beside`, `ifThere`, `imported`, `brought`, `told`,
+`there` and `eitherThere`.
 -/
 import Lungo
 import RackFormal.Names
@@ -151,5 +152,42 @@ theorem told_never_a_guess : NeverAGuess told := by
     intro h
     have := h (t + 1)
     omega
+
+/-- Whether a place that has just this for a name fits what is known of whether
+it has something. -/
+def Stands : There → Option Nat → Prop
+  | .no, x => x = none
+  | .perhaps, _ => True
+  | .surely, x => x ≠ none
+
+/-- Whatever the place turns out to have fits what is said; and it is left open
+only where the place may have something, or nothing. -/
+@[lungo_spec "lungo.state"]
+def SaysWhatIsThere (t : Finds → There) : Prop :=
+  (∀ f x, Fits f x → Stands (t f) x) ∧
+  ∀ f, t f = .perhaps → Fits f none ∧ ∃ a, Fits f (some a)
+
+/-- Whatever the two places turn out to have, what they have together fits what
+is said; and it is left open only if neither surely has something. -/
+@[lungo_spec "lungo.state"]
+def OneIsEnough (j : There → There → There) : Prop :=
+  (∀ a b x y, Stands a x → Stands b y → Stands (j a b) (x.or y)) ∧
+  ∀ a b, j a b = .perhaps → a ≠ .surely ∧ b ≠ .surely
+
+@[lungo_claim "lungo.law" subject there spec SaysWhatIsThere]
+theorem there_says_what_is_there : SaysWhatIsThere there := by
+  constructor
+  · intro f x h
+    cases f <;> simp_all [there, Fits, Stands]
+  · intro f h
+    cases f <;> simp_all [there, Fits]
+
+@[lungo_claim "lungo.law" subject eitherThere spec OneIsEnough]
+theorem either_there_one_is_enough : OneIsEnough eitherThere := by
+  constructor
+  · intro a b x y ha hb
+    cases a <;> cases b <;> cases x <;> cases y <;> simp_all [eitherThere, Stands]
+  · intro a b h
+    cases a <;> cases b <;> simp_all [eitherThere]
 
 end Rack.Names

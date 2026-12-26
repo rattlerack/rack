@@ -7,7 +7,7 @@ use rack_source::Led;
 use serde_json::{Value, json};
 
 use super::answer::{Answer, Found, Item as Named, Kind};
-use super::decide::{Facts, Item, Shown, shown};
+use super::decide::{Facts, Heard, Item, Shown, shown};
 use crate::hover::{self, coded, fenced};
 use crate::place;
 use crate::sources::Names;
@@ -55,11 +55,13 @@ impl Place<'_> {
         });
         shown(Facts {
             settled: self.led.is_some(),
-            says: found.is_some(),
-            fits: self.fits,
-            current: self.current,
-            headers_now: self.answer.is_none_or(|a| a.before.is_none()),
-            doubt: found.is_some_and(|f| f.doubt),
+            heard: Heard {
+                says: found.is_some(),
+                fits: self.fits,
+                current: self.current,
+                headers_now: self.answer.is_none_or(|a| a.before.is_none()),
+                doubt: found.is_some_and(|f| f.doubt),
+            },
             agrees,
         })
     }

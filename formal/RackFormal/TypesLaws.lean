@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What rack lsp's decisions about rattle-names guarantee, proved, and registered
-with lungo as claims about `shown`, `step` and `asks`.
+with lungo as claims about `shown`, `offered`, `whole`, `turn`, `step` and `asks`.
 -/
 import Lungo
 import RackFormal.Types
@@ -11,6 +11,8 @@ import RackFormal.Types
 namespace Rack.Types
 
 abbrev Showing := Facts → Shown
+abbrev Offering := Heard → Candidate → Offered
+abbrev Turning := Asked → Wait → Comes → Turn
 abbrev Living := Life → Event → Step
 abbrev Asking := Life → Bool → Bool → Bool
 
@@ -19,18 +21,18 @@ its answer is about the text that the editor has. -/
 @[lungo_spec "lungo.state"]
 def OnlyWhatFits (s : Showing) : Prop :=
   ∀ f, (s f).type = true ∨ (s f).item = .ofProgram →
-    f.program = .says ∧ f.fits = true ∧ f.current = true
+    f.heard.program = .says ∧ f.heard.fits = true ∧ f.heard.current = true
 
 /-- What rests on headers from before an error is shown with those words, and
 they are said of nothing else. -/
 @[lungo_spec "lungo.state"]
 def SaysWhenBefore (s : Showing) : Prop :=
-  ∀ f, (s f).saysBefore = true ↔ ((s f).type = true ∧ f.headersNow = false)
+  ∀ f, (s f).saysBefore = true ↔ ((s f).type = true ∧ f.heard.headersNow = false)
 
 /-- An answer that read what has changed since those headers is not shown. -/
 @[lungo_spec "lungo.state"]
 def NoDoubt (s : Showing) : Prop :=
-  ∀ f, f.headersNow = false → f.doubt = true →
+  ∀ f, f.heard.headersNow = false → f.heard.doubt = true →
     (s f).type = false ∧ (s f).item ≠ .ofProgram
 
 /-- Whatever the program says, an item that the names settle is the one shown. -/
@@ -41,7 +43,7 @@ def NamesStand (s : Showing) : Prop :=
 /-- Without the program, hover shows just what the names say. -/
 @[lungo_spec "lungo.state"]
 def NamesAlone (s : Showing) : Prop :=
-  ∀ f, f.program = .nothing →
+  ∀ f, f.heard.program = .nothing →
     s f = ⟨if f.names = .settled then .ofNames else .none, false, false, false⟩
 
 /-- A type is shown beside an item only if both are the program's, or if the two
@@ -50,37 +52,168 @@ agree on the item; and where they do not, the log says so. -/
 def TypeIsTheItems (s : Showing) : Prop :=
   ∀ f, f.names = .settled →
     ((s f).type = true → f.agrees = true) ∧
-    ((s f).logs = true ↔ usable f = true ∧ f.agrees = false)
+    ((s f).logs = true ↔ usable f.heard = true ∧ f.agrees = false)
 
 @[lungo_claim "lungo.law" subject shown spec OnlyWhatFits]
 theorem shown_only_what_fits : OnlyWhatFits shown := by
-  rintro ⟨n, p, a, b, c, d, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec SaysWhenBefore]
 theorem shown_says_when_before : SaysWhenBefore shown := by
-  rintro ⟨n, p, a, b, c, d, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec NoDoubt]
 theorem shown_no_doubt : NoDoubt shown := by
-  rintro ⟨n, p, a, b, c, d, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec NamesStand]
 theorem shown_names_stand : NamesStand shown := by
-  rintro ⟨n, p, a, b, c, d, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec NamesAlone]
 theorem shown_names_alone : NamesAlone shown := by
-  rintro ⟨n, p, a, b, c, d, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
   cases n <;> cases p <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec TypeIsTheItems]
 theorem shown_type_is_the_items : TypeIsTheItems shown := by
-  rintro ⟨n, p, a, b, c, d, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
+
+/-- Where the program's list may be used, only what it has is offered, but for
+macros: no other name is offered beside it, whatever the source says. -/
+@[lungo_spec "lungo.state"]
+def ProgramDecides (o : Offering) : Prop :=
+  ∀ h c, usable h = true → c.isMacro = false →
+    ((o h c).offer = .no ↔ c.listed = .notListed)
+
+/-- A list that may not be used changes nothing: what is offered is what the
+source alone offers. -/
+@[lungo_spec "lungo.state"]
+def SourceAlone (o : Offering) : Prop :=
+  ∀ h c, usable h = false →
+    o h c = ⟨if c.names = .settled then .yes else .no, false⟩
+
+/-- Nothing is offered on nobody's word: the program lists it, or the source
+settles it. -/
+@[lungo_spec "lungo.state"]
+def OnSomeWord (o : Offering) : Prop :=
+  ∀ h c, (o h c).offer ≠ .no →
+    (usable h = true ∧ c.listed ≠ .notListed) ∨ c.names = .settled
+
+/-- A macro that the source settles is offered, whatever the program says. -/
+@[lungo_spec "lungo.state"]
+def MacrosStand (o : Offering) : Prop :=
+  ∀ h c, c.isMacro = true → c.names = .settled → (o h c).offer ≠ .no
+
+/-- What lacks a `mut` is offered with those words, and nothing else is. -/
+@[lungo_spec "lungo.state"]
+def SaysWhatLacks (o : Offering) : Prop :=
+  ∀ h c, (o h c).offer = .needsMut ↔ usable h = true ∧ c.listed = .lacksMut
+
+/-- What rests on headers from before an error is offered with those words, and
+they are said of nothing else. -/
+@[lungo_spec "lungo.state"]
+def OffersWithBefore (o : Offering) : Prop :=
+  ∀ h c, (o h c).saysBefore = true ↔
+    usable h = true ∧ c.listed ≠ .notListed ∧ h.headersNow = false
+
+@[lungo_claim "lungo.law" subject offered spec ProgramDecides]
+theorem offered_program_decides : ProgramDecides offered := by
+  rintro h ⟨m, n, l⟩ hu hm
+  cases m <;> cases n <;> cases l <;> simp_all [offered]
+
+@[lungo_claim "lungo.law" subject offered spec SourceAlone]
+theorem offered_source_alone : SourceAlone offered := by
+  rintro h ⟨m, n, l⟩ hu
+  cases n <;> simp [offered, hu]
+
+@[lungo_claim "lungo.law" subject offered spec OnSomeWord]
+theorem offered_on_some_word : OnSomeWord offered := by
+  rintro h ⟨m, n, l⟩
+  cases hu : usable h <;> cases m <;> cases n <;> cases l <;> simp [offered, hu]
+
+@[lungo_claim "lungo.law" subject offered spec MacrosStand]
+theorem offered_macros_stand : MacrosStand offered := by
+  rintro h ⟨m, n, l⟩ hm hn
+  cases hu : usable h <;> cases l <;> simp_all [offered]
+
+@[lungo_claim "lungo.law" subject offered spec SaysWhatLacks]
+theorem offered_says_what_lacks : SaysWhatLacks offered := by
+  rintro h ⟨m, n, l⟩
+  cases hu : usable h <;> cases m <;> cases n <;> cases l <;> simp [offered, hu]
+
+@[lungo_claim "lungo.law" subject offered spec OffersWithBefore]
+theorem offered_with_before : OffersWithBefore offered := by
+  rintro h ⟨m, n, l⟩
+  cases hu : usable h <;> cases hn : h.headersNow <;> cases m <;> cases n <;> cases l <;>
+    simp [offered, hu, hn]
+
+/-- The editor is told that a list is whole exactly when the program's is, may
+be used, and nothing was cut from it. -/
+@[lungo_spec "lungo.state"]
+def WholeOnlyWhenKnown (w : Heard → Bool → Bool → Bool) : Prop :=
+  ∀ h programs cut, w h programs cut = true ↔
+    usable h = true ∧ programs = true ∧ cut = false
+
+@[lungo_claim "lungo.law" subject whole spec WholeOnlyWhenKnown]
+theorem whole_only_when_known : WholeOnlyWhenKnown whole := by
+  intro h programs cut
+  cases hu : usable h <;> cases programs <;> cases cut <;> simp [whole, hu]
+
+/-- What the editor is told in all, and where the question then is. -/
+def replies (t : Turning) (a : Asked) : List Comes → Wait → List Reply × Wait
+  | [], w => ([], w)
+  | c :: rest, w =>
+    let after := replies t a rest (t a w c).wait
+    (if (t a w c).reply = .nothing then after.1 else (t a w c).reply :: after.1, after.2)
+
+/-- However answers, newer lists and cancels fall together, the editor is told
+one thing at most; and once the program's answer has come, exactly one. -/
+@[lungo_spec "lungo.state"]
+def AnswersOnce (t : Turning) : Prop :=
+  ∀ a cs, (replies t a cs .waits).1.length ≤ 1 ∧
+    (.answer ∈ cs → (replies t a cs .waits).1.length = 1 ∧ (replies t a cs .waits).2 = .over)
+
+/-- A newer list lets only a list go, and says at once that it is not whole; and
+only the program's answer takes a question from the line, so that none of its
+answers is taken for another question's. -/
+@[lungo_spec "lungo.state"]
+def KeepsItsPlace (t : Turning) : Prop :=
+  (∀ w, t .place w .newerList = ⟨w, .nothing⟩) ∧
+  t .list .waits .newerList = ⟨.letGo, .emptyList⟩ ∧
+  ∀ a w c, w ≠ .over → ((t a w c).wait = .over ↔ c = .answer)
+
+theorem replies_over (a : Asked) (cs : List Comes) : replies turn a cs .over = ([], .over) := by
+  induction cs with
+  | nil => rfl
+  | cons c rest ih => cases a <;> cases c <;> simp [replies, turn, ih]
+
+theorem replies_let_go (a : Asked) (cs : List Comes) :
+    (replies turn a cs .letGo).1 = [] ∧
+    (.answer ∈ cs → (replies turn a cs .letGo).2 = .over) := by
+  induction cs with
+  | nil => simp [replies]
+  | cons c rest ih => cases a <;> cases c <;> simp_all [replies, turn, replies_over]
+
+@[lungo_claim "lungo.law" subject turn spec AnswersOnce]
+theorem turn_answers_once : AnswersOnce turn := by
+  intro a cs
+  induction cs with
+  | nil => simp [replies]
+  | cons c rest ih =>
+    have gone := replies_let_go a rest
+    cases a <;> cases c <;> simp_all [replies, turn, replies_over]
+
+@[lungo_claim "lungo.law" subject turn spec KeepsItsPlace]
+theorem turn_keeps_its_place : KeepsItsPlace turn := by
+  refine ⟨?_, rfl, ?_⟩
+  · intro w; cases w <;> rfl
+  · intro a w c h; cases a <;> cases w <;> cases c <;> simp_all [turn]
 
 /-- The life and how often the log was told, after `events`. -/
 def after (s : Living) : List Event → Life × Nat → Life × Nat
