@@ -51,7 +51,7 @@ pub(crate) fn installation(ctx: &Context) -> Result<Installation> {
 /// due. The command's own result stands whatever goes wrong here, and `rack self check` says it.
 pub(crate) fn after_command(ctx: &Context, line: &Line, global: &Global, styles: Styles, off: bool) {
     let Some(source) = &ctx.releases else { return };
-    let looks = !global.offline && !ctx.cancel.is_cancelled() && !matches!(line.command.name.split(' ').next(), Some("run" | "setup" | "self"));
+    let looks = !global.offline && !ctx.cancel.is_cancelled() && !matches!(line.command.name.split(' ').next(), Some("run" | "lsp" | "setup" | "self"));
     let setting = Setting { released: true, ci: in_ci(ctx.getenv), off, looks };
     let Ok(rack) = installation(ctx) else { return };
     let (state, now) = (rack.dirs.update_state(), Time::now());

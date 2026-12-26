@@ -12,6 +12,7 @@ Work on a project:
   build   build from the lock
   run     build the program and run it confined
   verify  check every proof again from scratch
+  lsp     serve an editor: errors and unproved goals on their lines
 
 Its cans:
   search  search the catalog's cans by name and description

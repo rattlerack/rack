@@ -18,7 +18,7 @@ mod staged;
 pub use archive::{check_can_archive, generation_toolchain};
 pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_toolchain};
 pub use pick::Pick;
-pub use frozen::{BuildResult, Built, CheckResult, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, cache_prune, check, deps, fetch, run, test, verify};
+pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, cache_prune, check, deps, fetch, run, test, verify};
 pub use can::{CanList, can_list, can_prepare, registry_check};
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use quick::{Quick, Trial};

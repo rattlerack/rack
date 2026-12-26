@@ -17,7 +17,7 @@ use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
 use crate::cgroup::{Cgroups, Op, delegated};
-use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, take};
+use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, stdin, take};
 use crate::spec::{Confine, HOME_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
 
 pub(crate) const INIT_PATH: &str = "/rack/init";
@@ -174,7 +174,7 @@ impl Sandbox {
         let procs = op.procs.as_ref().map(|f| f.as_raw_fd()).ok_or_else(|| Error::new(Code::Internal, "the operation's cgroup is not open"))?;
 
         let mut cmd = Command::new(&self.bwrap);
-        cmd.args(&args).env_clear().envs(env).current_dir("/").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.args(&args).env_clear().envs(env).current_dir("/").stdin(stdin(spec)?).stdout(Stdio::piped()).stderr(Stdio::piped());
         // SAFETY: the closure runs in the child between fork and exec, and calls only
         // async-signal-safe functions on memory the child owns.
         unsafe {

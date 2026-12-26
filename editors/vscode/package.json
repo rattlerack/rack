@@ -1,0 +1,153 @@
+{
+  "name": "rack",
+  "displayName": "RattleRack",
+  "description": "Errors and unproved goals of Rattle projects on their lines, and colors for Rattle, AnTT and rack.toml",
+  "publisher": "rattlerack",
+  "version": "0.141.5601",
+  "license": "Apache-2.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rattlerack/rack",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://rattlerack.com",
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "keywords": [
+    "rattle",
+    "rattlerack",
+    "antt",
+    "proof",
+    "verification"
+  ],
+  "engines": {
+    "vscode": "^1.110.0"
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Until the folder is trusted, files have colors only: a check compiles the project, and rack is not started.",
+      "restrictedConfigurations": [
+        "rack.path"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "Files have colors only: rack checks a project in a folder on disk."
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "RattleRack",
+      "properties": {
+        "rack.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "The `rack` to start. Empty: the one on `PATH`, or else the one that `rack setup` installed."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[antt]": {
+        "editor.semanticHighlighting.enabled": true
+      }
+    },
+    "languages": [
+      {
+        "id": "rattle",
+        "aliases": [
+          "Rattle"
+        ],
+        "extensions": [
+          ".rt"
+        ],
+        "configuration": "./rattle.language-configuration.json"
+      },
+      {
+        "id": "antt",
+        "aliases": [
+          "AnTT"
+        ],
+        "extensions": [
+          ".antt"
+        ],
+        "configuration": "./antt.language-configuration.json"
+      },
+      {
+        "id": "rack-manifest",
+        "aliases": [
+          "rack manifest"
+        ],
+        "filenames": [
+          "rack.toml",
+          "rack-workspace.toml"
+        ],
+        "configuration": "./rack-manifest.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rattle",
+        "scopeName": "source.rattle",
+        "path": "./syntaxes/rattle.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.antt": "antt"
+        }
+      },
+      {
+        "language": "antt",
+        "scopeName": "source.antt",
+        "path": "./syntaxes/antt.tmLanguage.json"
+      },
+      {
+        "language": "rack-manifest",
+        "scopeName": "source.rack-manifest",
+        "path": "./syntaxes/rack-manifest.tmLanguage.json"
+      }
+    ],
+    "semanticTokenTypes": [
+      {
+        "id": "interval",
+        "superType": "variable",
+        "description": "A dimension of AnTT."
+      },
+      {
+        "id": "cofibration",
+        "superType": "operator",
+        "description": "A cofibration of AnTT."
+      },
+      {
+        "id": "hole",
+        "superType": "keyword",
+        "description": "A hole in an AnTT term."
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:host": "npm run build && node test/host/run.mjs",
+    "package": "npm run build && vsce package --no-dependencies --out rack.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/vscode": "1.110.0",
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2",
+    "vscode-languageclient": "12.0.0",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  }
+}

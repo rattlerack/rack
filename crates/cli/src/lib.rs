@@ -137,9 +137,10 @@ impl Context<'_> {
     }
 }
 
-/// Whether `args` ask for a command that runs something in the sandbox, and not for its help.
+/// Whether `args` ask for a command that runs something in the sandbox, and not for its help. rack lsp itself runs nothing
+/// there, and has no scope: the rack that it starts for AnTT, with a flag of its own, does.
 pub fn confines(args: &[String]) -> bool {
-    matches!(parse(args).asks, Ok(Asks::Run(line)) if line.command.confines)
+    matches!(parse(args).asks, Ok(Asks::Run(line)) if line.command.confines || line.on(ANTT))
 }
 
 /// Executes one rack invocation and returns its exit status.
@@ -200,8 +201,30 @@ fn read_input(from: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// The flag with which rack lsp starts AnTT's server for a project.
+const ANTT: &str = "antt";
+
+/// Serves an editor on stdin and stdout, and returns the status to exit with, as the protocol has it.
+fn lsp(s: &Session) -> Result<i32> {
+    let ctx = s.ctx;
+    if ctx.attached.stdin {
+        return Err(Error::new(Code::InvalidArgument, "rack lsp speaks with an editor, not with a person at a terminal").hint("have your editor start `rack lsp`; here, `rack check` says the same"));
+    }
+    let m = s.manager()?;
+    let stdin = std::io::BufReader::new(std::io::stdin());
+    if s.line.on(ANTT) {
+        return rack_lsp::session::serve(&project::workflow_env(ctx, m), &ctx.cwd()?, stdin, std::io::stdout()).map(|()| 0);
+    }
+    let program = ctx.program.clone().map_err(|e| Error::new(Code::Io, format!("cannot find the rack that runs: {e}")))?;
+    let cancel = ctx.cancel.clone();
+    let setup = rack_lsp::Setup { program, version: VERSION, installs: m.dirs.installs(), stop: Box::new(move || cancel.is_cancelled()) };
+    let ended_well = rack_lsp::serve(setup, stdin, std::io::stdout()).map_err(|e| Error::wrap(Code::Io, e, "cannot speak with the editor"))?;
+    Ok(if ended_well { 0 } else { 1 })
+}
+
 fn dispatch(s: &Session) -> Result<Ended> {
     match s.line.command.name {
+        "lsp" => lsp(s).map(Ended::Program),
         "run" => project::run(s).map(Ended::Program),
         name => match name.split_once(' ') {
             Some(("toolchain", sub)) => toolchain_command(s, sub),

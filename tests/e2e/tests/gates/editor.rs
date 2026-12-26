@@ -1,0 +1,254 @@
+//! What an editor is told by `rack lsp`, over the protocol itself and on the real toolchain: a false contract, a compile
+//! error and a right file; what rack cannot check; and AnTT's hover, definition and formatting.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use rack_e2e::*;
+use rack_registrytest::{Catalog, Outcome};
+use serde_json::{Value, json};
+
+/// The first check prepares the toolchain and the project.
+const FIRST: Duration = Duration::from_secs(300);
+const SOON: Duration = Duration::from_secs(60);
+
+/// An editor that has a rack lsp of its own.
+struct Editor {
+    child: Child,
+    to: Option<ChildStdin>,
+    from: Receiver<Value>,
+    next: i64,
+    /// What the server said of itself.
+    heard: Vec<Value>,
+}
+
+impl Editor {
+    /// Starts one as an editor does, which is no process of a scope.
+    fn new(place: &Place, rack: &Path, dir: &Path) -> Editor {
+        let mut c = place.command(rack, dir, &["lsp"]);
+        c.env("XDG_RUNTIME_DIR", std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR must name the user's runtime folder"));
+        let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let (send, from) = channel();
+        std::thread::spawn(move || {
+            while let Some(m) = read(&mut stdout) {
+                if send.send(m).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut e = Editor { to: child.stdin.take(), child, from, next: 0, heard: vec![] };
+        let said = e.ask("initialize", json!({"capabilities": {"window": {"workDoneProgress": true}}}), SOON);
+        assert!(said["capabilities"]["hoverProvider"] == true && said["serverInfo"]["name"] == "rack", "{said}");
+        e.tell("initialized", json!({}));
+        e
+    }
+
+    fn write(&mut self, m: Value) {
+        let body = m.to_string();
+        let to = self.to.as_mut().unwrap();
+        write!(to, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        to.flush().unwrap();
+    }
+
+    fn tell(&mut self, method: &str, params: Value) {
+        self.write(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    /// Waits for the first message that `found` gives something of.
+    fn wait<T>(&mut self, what: &str, within: Duration, mut found: impl FnMut(&Value) -> Option<T>) -> T {
+        let end = Instant::now() + within;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let m = self.from.recv_timeout(left).unwrap_or_else(|e| panic!("no {what} ({e}); heard {:#?}", self.heard));
+            let it = found(&m);
+            self.heard.push(m);
+            if let Some(it) = it {
+                return it;
+            }
+        }
+    }
+
+    fn ask(&mut self, method: &str, params: Value, within: Duration) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.write(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        self.wait(method, within, |m| (m["id"] == id).then(|| m["result"].clone()))
+    }
+
+    fn open(&mut self, file: &Path) {
+        let text = fs::read_to_string(file).unwrap();
+        self.tell("textDocument/didOpen", json!({"textDocument": {"uri": uri(file), "languageId": "x", "version": 1, "text": text}}));
+    }
+
+    fn change(&mut self, file: &Path, text: &str) {
+        self.tell("textDocument/didChange", json!({"textDocument": {"uri": uri(file), "version": 2}, "contentChanges": [{"text": text}]}));
+    }
+
+    fn save(&mut self, file: &Path, text: &str) {
+        self.change(file, text);
+        fs::write(file, text).unwrap();
+        self.tell("textDocument/didSave", json!({"textDocument": {"uri": uri(file)}}));
+    }
+
+    /// What the file shows once a check has ended: the marks sent after its progress ended.
+    fn checked(&mut self, file: &Path, within: Duration) -> Vec<Value> {
+        self.wait("end of a check", within, |m| (m["method"] == "$/progress" && m["params"]["value"]["kind"] == "end").then_some(()));
+        self.marks(file)
+    }
+
+    fn marks(&mut self, file: &Path) -> Vec<Value> {
+        let uri = uri(file);
+        self.wait(&format!("marks of {}", file.display()), SOON, |m| (m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri).then(|| m["params"]["diagnostics"].as_array().unwrap().clone()))
+    }
+}
+
+fn read(from: &mut impl BufRead) -> Option<Value> {
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if from.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        match line.trim_end().split_once(": ") {
+            Some((_, n)) => length = n.parse().unwrap(),
+            None => break,
+        }
+    }
+    let mut body = vec![0; length];
+    from.read_exact(&mut body).ok()?;
+    Some(serde_json::from_slice(&body).unwrap())
+}
+
+fn uri(file: &Path) -> String {
+    format!("file://{}", file.display())
+}
+
+/// The line that a mark starts on, from 1.
+fn line(mark: &Value) -> usize {
+    mark["range"]["start"]["line"].as_u64().unwrap() as usize + 1
+}
+
+fn line_of(source: &str, text: &str) -> usize {
+    source.lines().position(|l| l.contains(text)).unwrap_or_else(|| panic!("no line holds {text:?}")) + 1
+}
+
+fn position(source: &str, text: &str) -> Value {
+    let at = source.lines().nth(line_of(source, text) - 1).unwrap();
+    json!({"line": line_of(source, text) - 1, "character": at[..at.find(text).unwrap()].encode_utf16().count()})
+}
+
+pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
+    let (rack, archive) = real_toolchain()?;
+    let origin = public_origin()?;
+    let manifest = manifest_of(&archive);
+    let issued = a_minute_ago();
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![], files: vec![], before: None });
+    let site = Site::new("e2e-editor", &origin);
+    let a = site.place("a");
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
+    let work = a.work();
+    a.cli(&rack, &work, 0, &["init", "clamps", "--kind", "lib"]);
+    let project = work.join("clamps");
+    let (source, spec, lock): (PathBuf, PathBuf, PathBuf) = (project.join("src/lib.rt"), project.join("specs/Lib.antt"), project.join("rack.lock"));
+    let good = fs::read_to_string(&source).unwrap();
+
+    // Without a lock nothing is checked, and both files and the manifest say so.
+    let mut e = Editor::new(&a, &rack, &work);
+    e.open(&source);
+    let not_checked = |marks: &[Value]| marks.iter().any(|m| m["code"] == "STALE_LOCK" && m["severity"] == 1 && text(&m["message"]).contains("`rack lock`"));
+    let marks = e.checked(&source, FIRST);
+    assert!(not_checked(&marks), "{marks:?}");
+    e.wait("message", SOON, |m| (m["method"] == "window/showMessage" && text(&m["params"]["message"]).contains("`rack lock`")).then_some(()));
+
+    // Locked in a terminal, it is checked with nothing saved, and is right.
+    a.cli(&rack, &project, 0, &["lock"]);
+    assert!(lock.is_file());
+    assert_eq!(e.checked(&source, FIRST), [Value::Null; 0], "a right file");
+
+    // A false contract: the error at the function, and the goal at the code that has to meet it, with values that break it.
+    let wrong = good.replacen("ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }", 1);
+    e.save(&source, &wrong);
+    let marks = e.checked(&source, SOON);
+    let returned = wrong.lines().position(|l| l == "        value").unwrap() + 2;
+    let told: Vec<(usize, &str)> = marks.iter().map(|m| (line(m), text(&m["message"]))).collect();
+    assert!(told.len() == 2 && told[0].0 == line_of(&wrong, "fn clamp") && told[0].1.starts_with("`clamp` has goals"), "{told:?}");
+    assert!(told[1].0 == returned && told[1].1.starts_with("goal returns") && told[1].1.contains("known.args.value"), "{told:?}");
+
+    // A compile error takes their place, at its word.
+    let broken = good.replacen("        value\n", "        valu\n", 1);
+    e.save(&source, &broken);
+    let marks = e.checked(&source, SOON);
+    assert!(marks.len() == 1 && marks[0]["range"] == json!({"start": {"line": 13, "character": 8}, "end": {"line": 13, "character": 12}}), "{marks:?}");
+
+    // Edited while it is checked, the file keeps what it showed: the answer's lines are not the text's. Saved, it is right.
+    fs::write(&source, &wrong).unwrap();
+    e.tell("textDocument/didSave", json!({"textDocument": {"uri": uri(&source)}}));
+    e.change(&source, &format!("\n{broken}"));
+    assert_eq!(e.checked(&source, SOON), marks);
+    e.save(&source, &good);
+    assert_eq!(e.checked(&source, SOON), [Value::Null; 0], "a mended file");
+
+    // AnTT answers for the specs, with the toolchain's own files.
+    let specs = fs::read_to_string(&spec).unwrap();
+    e.open(&spec);
+    let at = json!({"textDocument": {"uri": uri(&spec)}, "position": position(&specs, "cond (ltb value low)")});
+    let hover = e.ask("textDocument/hover", at.clone(), SOON);
+    assert!(text(&hover["contents"]["value"]).contains("cond"), "{hover}");
+    let definition = e.ask("textDocument/definition", at, SOON);
+    let found = PathBuf::from(text(&definition[0]["uri"]).trim_start_matches("file://"));
+    assert!(found.starts_with(a.home.join("data")) && found.ends_with("Bool.antt") && found.is_file(), "{definition}");
+    let odd = specs.replacen("clamped value low high = cond", "clamped value low high =    cond", 1);
+    e.change(&spec, &odd);
+    let edits = e.ask("textDocument/formatting", json!({"textDocument": {"uri": uri(&spec)}, "options": {"tabSize": 2, "insertSpaces": true}}), SOON);
+    assert!(edits.as_array().is_some_and(|e| !e.is_empty()), "{edits}");
+    e.change(&spec, &specs);
+
+    // It holds nothing of the project: a build of it goes on beside an open editor.
+    a.cli(&rack, &project, 0, &["check"]);
+
+    // With its toolchain gone, the project is not shown as right; and nothing is downloaded.
+    let record = a.home.join("data/rattlerack/installs").join(format!("{}.json", manifest.id));
+    let aside = a.home.join("record.json");
+    fs::rename(&record, &aside).unwrap();
+    let marks = e.checked(&source, SOON);
+    assert!(marks.len() == 1 && marks[0]["code"] == "TOOLCHAIN_MISSING" && text(&marks[0]["message"]).contains("`rack fetch`"), "{marks:?}");
+    fs::rename(&aside, &record).unwrap();
+    assert_eq!(e.checked(&source, SOON), [Value::Null; 0], "with its toolchain back");
+
+    // A file of no project says so.
+    let alone = work.join("alone.rt");
+    fs::write(&alone, "fn f() {}\n").unwrap();
+    e.open(&alone);
+    let marks = e.marks(&alone);
+    assert!(marks.len() == 1 && text(&marks[0]["message"]).contains("in no rack project"), "{marks:?}");
+
+    // A server that is killed leaves no AnTT running.
+    let layouts = project.join(".rack/editor");
+    let running = |want: usize, what: &str| {
+        let start = Instant::now();
+        while fs::read_dir(&layouts).unwrap().count() != want {
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    running(1, "the AnTT of the toolchain that is back does not run alone");
+    e.child.kill().unwrap();
+    e.child.wait().unwrap();
+    running(0, "AnTT's server outlived rack lsp");
+
+    // One whose editor closes its side ends too, and says that nobody told it to shut down.
+    let mut e = Editor::new(&a, &rack, &work);
+    e.open(&spec);
+    running(1, "no AnTT for an open spec");
+    drop(e.to.take());
+    assert_eq!(e.child.wait().unwrap().code(), Some(1));
+    running(0, "AnTT's server outlived its editor");
+    Ok(())
+}

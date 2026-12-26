@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
-use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, take};
+use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, stdin, take};
 use crate::inside::Facts;
 use crate::slot::Slot;
 use crate::spec::{Confine, Limits, RunResult, Sink, Spec};
@@ -170,7 +170,7 @@ impl Sandbox {
         // meets this one, which macOS holds, but counts for the user as a whole.
         let most = (users_processes()? as i64 + 2 * spec.limits.pids) as libc::rlim_t;
         let mut cmd = Command::new(SANDBOX_EXEC);
-        cmd.args(args).env_clear().envs(env).current_dir("/").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.args(args).env_clear().envs(env).current_dir("/").stdin(stdin(spec)?).stdout(Stdio::piped()).stderr(Stdio::piped());
         // SAFETY: the closure runs in the child between fork and exec, and calls only
         // async-signal-safe functions on memory the child owns.
         unsafe {

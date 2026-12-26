@@ -30,6 +30,7 @@ rack-toolchain.workspace = true
 rack-publish.workspace = true
 rack-workflow.workspace = true
 rack-release.workspace = true
+rack-lsp.workspace = true
 libc.workspace = true
 
 [dev-dependencies]

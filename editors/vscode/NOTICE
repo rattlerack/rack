@@ -1,0 +1,13 @@
+RattleRack for Visual Studio Code
+Copyright 2026 RattleRack contributors
+
+syntaxes/antt.tmLanguage.json is antt/editors/antt.tmLanguage.json of Rattle
+(https://github.com/rattlerack/rattle) at commit
+3237c1496bb7566637d2bacf51c67d8c984d4e56, unchanged:
+
+  Rattle
+  Copyright 2026 Anthropic PBC
+  Licensed under the Apache License, Version 2.0, a copy of which is in LICENSE.
+
+dist/extension.js holds vscode-languageclient and the packages that it uses, whose
+licenses are in dist/LICENSES.txt.

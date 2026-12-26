@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "rack manifest",
+  "scopeName": "source.rack-manifest",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.rack-manifest",
+      "match": "#.*$"
+    },
+    {
+      "match": "^\\s*(\\[\\[?)([^\\]\\n]*)(\\]\\]?)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.table.rack-manifest"
+        },
+        "2": {
+          "name": "entity.name.section.rack-manifest"
+        },
+        "3": {
+          "name": "punctuation.definition.table.rack-manifest"
+        }
+      }
+    },
+    {
+      "match": "((?:[A-Za-z0-9_-]+|\\\"[^\\\"\\n]*\\\"|'[^'\\n]*')(?:\\s*\\.\\s*(?:[A-Za-z0-9_-]+|\\\"[^\\\"\\n]*\\\"|'[^'\\n]*'))*)\\s*(=)",
+      "captures": {
+        "1": {
+          "name": "support.type.property-name.rack-manifest"
+        },
+        "2": {
+          "name": "punctuation.separator.rack-manifest"
+        }
+      }
+    },
+    {
+      "name": "string.quoted.double.rack-manifest",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.rack-manifest",
+          "match": "\\\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)"
+        }
+      ]
+    },
+    {
+      "name": "string.quoted.single.rack-manifest",
+      "match": "'[^'\\n]*'"
+    },
+    {
+      "name": "constant.language.rack-manifest",
+      "match": "\\b(?:true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.rack-manifest",
+      "match": "[+-]?\\b[0-9][0-9_]*(?:\\.[0-9_]+)?\\b"
+    }
+  ]
+}

@@ -28,13 +28,14 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 
 | `RackFormal/Index.lean` | The index of cans of sections 8.4 and 8.5: `plan`, what a run does so that the registry has what the index says. |
 | `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source and stays revoked once it is, and only what is new is published and as its owner's. |
-
+| `RackFormal/Editor.lean` | `rack lsp`'s decisions about the checks of a project: `step`, when one starts and whether another follows it; and `shown`, what a file shows once one ends. |
+| `RackFormal/EditorLaws.lean` | Their laws, proved and registered as lungo claims: one check runs at a time, and the last request is met by a check that began no earlier, however saves and checks fall together; a file is shown free of faults only when its very text was checked and none was found in it; a file that rack could not check, or did not get to, says so, and no other does; faults are put only on the text they were found in; and a check that passes leaves none on a text it read. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
 `step` the ledger's `apply`, its `step_platforms` the platform list's and its `plan` the index's, `crates/toolchain` the store's steps, `crates/project`
 `decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
-`decideUpdate`, and `crates/terminal` the decisions about showing a command. A defect is
+`decideUpdate`, `crates/terminal` the decisions about showing a command, and `crates/lsp` the language server's. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
 
@@ -51,7 +52,7 @@ combination of a lock's facts with two members', of the generated files' states,
 and on 6,000 random lists of members,
 `crates/registry` and the model on 3,000 random lists of requested versions, and
 `crates/release` and the model under every setting on 300 random states, times and
-versions each, and `crates/terminal` and the model on every combination of flags and of what a stream is.
+versions each, `crates/terminal` and the model on every combination of flags and of what a stream is, and `crates/lsp` and the model on every state, event, answer and what is known of a file.
 
 ## Building
 

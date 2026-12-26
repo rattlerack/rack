@@ -22,7 +22,7 @@ Every command takes these flags, before its name or after it:
 | `--progress HOW` | `auto`, the default, shows progress as [the table below](#where-rack-runs) says. `live` is the live view, and an error where none can be drawn; `plain` is lines; `none` is no progress, only warnings and the summary. |
 | `--no-input` | Ask nothing: what is missing is an error that names what gives it. |
 | `--color WHEN` | `auto`, the default, colours a terminal; `always`; `never`. |
-| `--json` | Print [records](#records) on stdout, one a line, the last of them the result. `run` takes no `--json`: the program owns stdout. |
+| `--json` | Print [records](#records) on stdout, one a line, the last of them the result. `run` and `lsp` take no `--json`: the program, and the protocol, own stdout. |
 | `--input FILE` | Read the command's arguments and flags [as JSON](#input-as-json) from FILE, or from stdin for `-`. |
 | `--offline` | Use no network. Allowed for `doctor`, `toolchain list`, `search`, `info`, `deps`, `check`, `build`, `test`, `verify` and `run`; every other command refuses it. Needs a cached catalog and every input on disk; rack says that later yanks and revocations are unknown. |
 | `-v` | Say more: digests, addresses and each action of a build. |
@@ -173,7 +173,7 @@ user session gives it. You have that session when you log in on the console, ove
 
 Without one, a command that confines fails with `UNSUPPORTED_HOST` (exit 3) and names what is
 missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `update`, `check`, `build`, `test`,
-`verify`, `run` and `can prepare`.
+`verify`, `run` and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
 
 ## Commands
 
@@ -201,6 +201,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `test` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
+| `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. | as `proofs export` |
@@ -235,6 +236,20 @@ contracts of the project's cans are taken as they are, no test runs, and nothing
 The first check with a toolchain has Bazel prepare what every project's check reads, and the first with a lock what
 your project's does. Of the toolchain, a check then verifies the files that it reads, not all of them as other commands do.
 What it keeps is made again when it no longer fits or is damaged, and rack says so.
+
+### The language server
+
+`rack lsp` speaks version 3.17 of the Language Server Protocol, for an editor to start; [a guide](../how-to/use-an-editor.md)
+sets one up. It serves every project whose files are opened, each by the nearest `rack.toml`, or its workspace whole.
+
+| The editor | What `rack lsp` does |
+|---|---|
+| opens the first file of a project, or saves one | Runs `rack --offline check`, with `--all` in a workspace, one at a time for each project. A save during a check has one more follow it. |
+| | Marks each entry of the check's [`failures`](#failure-reports) at its line and column, and each of its goals on the goal's line. What has no place in a source file is marked in `rack.toml`, or `rack-workspace.toml`. A file that was edited since the check began keeps the marks it had. In a workspace, the files of the members that the check did not get to keep theirs too, and say that they are not checked. |
+| | When the check fails for no fault of the code, such as `STALE_LOCK` or `TOOLCHAIN_MISSING`, marks the first line of the manifest and of every open file with that code and what to do, and shows it as a message once. |
+| opens a `.antt` file | Starts the AnTT of the project's toolchain, confined with at most 8 GiB of memory and 4 cores, and passes hover, definition, formatting and semantic tokens on to it. It holds the toolchain, which cannot be removed meanwhile, and neither the project nor a check. |
+
+It checks again by itself when `rack.lock`, the manifest at the project's top or the installed toolchains change.
 
 ### Workspaces
 
@@ -335,6 +350,7 @@ the message; `--json` gives them in `error.details`:
 | `log` | the file that holds the whole message |
 | `diagnostics` | without `failures`: the part of Bazel's output that says what went wrong |
 | `exitCode` | Bazel's exit status; left out by `check`, which runs no Bazel |
+| `notChecked` | from `check` in a workspace: the members after the one that failed, which it did not get to, with commas between |
 | `logNotKept` | in place of `log`: why the reports could not be written |
 
 A failure of the compiler, a proof's included, has `message`; `file`, `line` and `column` when the compiler gives
@@ -370,7 +386,7 @@ The logs hold what was written as it was, so they name files by their paths insi
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |
 | `PROJECT/MODULE.bazel`, `PROJECT/BUILD.bazel` | generated from the manifest and lock; commit them or regenerate them |
-| `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
+| `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `editor/` (how AnTT finds the project's files for `rack lsp`, while it runs), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
 
 In a workspace, `rack.lock` and `.rack/` are at its top, beside `rack-workspace.toml`, and members have neither. `fetch`
 also makes `.rack/bazel/` there, a module that depends on every member, to run Bazel in by hand.

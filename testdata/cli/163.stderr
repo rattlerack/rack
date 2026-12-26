@@ -1,0 +1,2 @@
+error: --offline is not allowed with lsp
+hint: usage: rack lsp

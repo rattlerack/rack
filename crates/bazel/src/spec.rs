@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -132,6 +133,8 @@ pub struct Spec {
     /// Receives results under results/, logs under logs/, a folder's files under trees/PATH with its
     /// links in links/PATH.json, and what was gathered under gathered/; it must not exist. `None` when nothing is exported.
     pub export_dir: Option<PathBuf>,
+    /// What the command reads as its stdin, while it runs; nothing when `None`.
+    pub stdin: Option<Arc<OwnedFd>>,
     /// Receive the command's output, bounded by `limits.output_bytes` together.
     pub stdout: Option<Sink>,
     pub stderr: Option<Sink>,

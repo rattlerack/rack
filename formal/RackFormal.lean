@@ -20,3 +20,5 @@ import RackFormal.Index
 import RackFormal.IndexLaws
 import RackFormal.Proofs
 import RackFormal.ProofsLaws
+import RackFormal.Editor
+import RackFormal.EditorLaws

@@ -107,6 +107,8 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
         let e = cli(&floor, 6, &[command]);
         assert!(e["code"] == "PROOF_FAILED" && e["details"]["failures"][0]["file"] == "crates/floor/src/lib.rt", "{command}: {e}");
     }
+    let e = cli(&top, 6, &["check"]);
+    assert_eq!(e["details"]["notChecked"], "ws_mid,ws_app", "{e}");
     let e = cli(&mid, 6, &["build"]);
     assert!(e["code"] == "PROOF_FAILED" && e["details"]["failures"][0]["file"] == "crates/floor/src/lib.rt", "a build above a false contract: {e}");
     // A change that proves, but that mid's test does not hold for.

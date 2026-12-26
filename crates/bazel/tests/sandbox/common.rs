@@ -1,4 +1,4 @@
-//! What a sandbox does on every platform: it ends in time, takes signals and exports.
+//! What a sandbox does on every platform: it ends in time, takes signals and a stdin, and exports.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,10 +13,11 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::platform::{nothing_left, sandbox};
 
-pub const TESTS: [Test; 6] = [
+pub const TESTS: [Test; 7] = [
     ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
     ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
     ("a_frozen_sandbox_stands_still", a_frozen_sandbox_stands_still),
+    ("a_command_reads_only_the_stdin_it_is_given", a_command_reads_only_the_stdin_it_is_given),
     ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
     ("export_of_a_folder", export_of_a_folder),
     ("gathered_folders_come_out_of_a_failure_too", gathered_folders_come_out_of_a_failure_too),
@@ -144,6 +145,36 @@ fn a_frozen_sandbox_stands_still() -> Outcome {
     });
     assert!(started.elapsed() > Duration::from_secs(5) && !res.timed_out && res.exit_code == 0, "{res:?}");
     assert!(said.ends_with("20\n") && res.duration < limits.timeout, "{res:?} {said:?}");
+    nothing_left(&s);
+    Ok(())
+}
+
+// A language server is spoken with while it runs, and ends when its editor's side of the pipe does.
+fn a_command_reads_only_the_stdin_it_is_given() -> Outcome {
+    let s = sandbox()?;
+    let (reads, mut writes) = std::io::pipe().unwrap();
+    let answers = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let seen = answers.clone();
+    // Each line is written only once the one before it was answered, so the command is spoken with while it runs.
+    let talk = std::thread::spawn(move || {
+        use std::io::Write;
+        for (line, want) in [("one\n", "<one>\n"), ("two\n", "<one>\n<two>\n")] {
+            writes.write_all(line.as_bytes()).unwrap();
+            let start = Instant::now();
+            while *seen.lock().unwrap() != want.as_bytes() {
+                assert!(start.elapsed() < Duration::from_secs(20), "no answer to {line:?}: {:?}", String::from_utf8_lossy(&seen.lock().unwrap()));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    });
+    let loop_ = cmd("while read -r l; do echo \"<$l>\"; done; exit 7");
+    let spec = Spec { command: loop_.clone(), limits: test_limits(), stdin: Some(Arc::new(reads.into())), stdout: Some(answers as Sink), ..Spec::default() };
+    let res = s.run(&Cancel::new(), &spec).unwrap();
+    talk.join().unwrap();
+    assert!(res.exit_code == 7 && !res.timed_out, "the command did not end with its stdin: {res:?}");
+
+    let (res, out, _) = run(&s, Spec { command: loop_, limits: test_limits(), ..Spec::default() });
+    assert!(res.exit_code == 7 && out.is_empty(), "a command given no stdin read {out:?}: {res:?}");
     nothing_left(&s);
     Ok(())
 }

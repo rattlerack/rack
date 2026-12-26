@@ -525,6 +525,9 @@ pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>
     result
 }
 
+/// In a failed check's details: the members after the one that failed, which it did not get to.
+pub const NOT_CHECKED: &str = "notChecked";
+
 fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckResult> {
     let s = (e.sandbox)()?;
     let inst = pr.inst();
@@ -540,9 +543,12 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
     };
     let mut checked = Vec::new();
     let step = e.progress.begin("check");
-    for name in &pr.picked {
+    for (n, name) in pr.picked.iter().enumerate() {
         let st = Staged { targets: vec![name.clone()], ..frozen_staged(e, pr) };
-        check_one(e, pr, &*s, &st, &inventory, &check_toolchain, only)?;
+        check_one(e, pr, &*s, &st, &inventory, &check_toolchain, only).map_err(|err| match &pr.picked[n + 1..] {
+            [] => err,
+            rest => err.with(NOT_CHECKED, rest.join(",")),
+        })?;
         checked.push((name.clone(), st.label(name, name)));
     }
     step.done("no open goals");

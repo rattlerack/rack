@@ -1,0 +1,9 @@
+**
+!package.json
+!README.md
+!LICENSE
+!NOTICE
+!dist/extension.js
+!dist/LICENSES.txt
+!syntaxes/*.json
+!*.language-configuration.json

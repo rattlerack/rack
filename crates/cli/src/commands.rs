@@ -98,7 +98,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify"]),
+    ("Work on a project", &["check", "test", "build", "run", "verify", "lsp"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
@@ -202,6 +202,17 @@ never locks again on its own: a stale lock fails with status 5.",
         what: "build the program and run it confined",
         more: "Its output is the program's, and so are Ctrl-C and the exit status once it has started:
 rack exits with its status, or 128 plus the signal that ended it.",
+        ..PLAIN
+    },
+    Command {
+        name: "lsp",
+        flags: &[switch("antt", OWN)],
+        json: false,
+        what: "serve an editor: errors and unproved goals on their lines",
+        more: "Speaks the Language Server Protocol on stdin and stdout, for an editor to start. When a
+file of a project is opened or saved, it runs `rack --offline check` and marks each error
+and each unproved goal on its line. It passes hover, definition, formatting and colours of
+.antt files on to the AnTT of the project's toolchain.",
         ..PLAIN
     },
     Command {
@@ -598,7 +609,7 @@ impl Command {
             (true, true) => {}
             (false, true) => takes.push_str("; this one not --offline"),
             (true, false) => takes.push_str("; this one not --json"),
-            (false, false) => takes.push_str("; this one neither --offline nor --json"),
+            (false, false) => takes.push_str(";\nthis one neither --offline nor --json"),
         }
         b.push_str(&format!("\n{takes}.\n"));
         b

@@ -1,0 +1,2 @@
+error: lsp takes no argument, got 1
+hint: usage: rack lsp

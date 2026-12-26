@@ -59,6 +59,8 @@ So the code is wrong: take the `- 1` out, and `rack check above` passes.
 If the goal is true and its tactic cannot prove it, answer it in `proofs/`. The file that `log` names has all that the
 goal may use, and the lines to start a proof from.
 
+To have each check run when you save, with its errors and goals on their lines, [set up your editor](use-an-editor.md).
+
 A check that passes is not a build: it links no proof and runs no test, and it takes the contracts of the project's
 cans as they are ([the quick check](../reference/cli.md#the-quick-check)).
 

@@ -9,7 +9,7 @@ use std::io::{self, PipeReader, PipeWriter, Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -260,6 +260,14 @@ pub(crate) unsafe fn take(moves: &[(RawFd, RawFd)]) -> io::Result<()> {
 
 pub(crate) fn pipe() -> Result<(PipeReader, PipeWriter)> {
     io::pipe().map_err(|e| Error::wrap(Code::Io, e, "cannot make a pipe"))
+}
+
+/// What a sandbox's first process has as its stdin, which each process below it takes on, to the command.
+pub(crate) fn stdin(spec: &Spec) -> Result<Stdio> {
+    match &spec.stdin {
+        Some(fd) => fd.try_clone().map(Stdio::from).map_err(|e| Error::wrap(Code::Io, e, "cannot give the sandbox its stdin")),
+        None => Ok(Stdio::null()),
+    }
 }
 
 /// Runs a sandbox to its end: `cmd` starts it, with the descriptors `given`, and `export_r` reads what
