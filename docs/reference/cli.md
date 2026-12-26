@@ -249,12 +249,13 @@ others are still laid out, and the command then fails with `NOT_FORMATTED`. That
 one that was edited meanwhile, and to every `.rt` file with a toolchain that has no formatter for them: 0.3.58 and those
 before it.
 
-- **Rattle files.** The formatter gives a file back only when its tokens, its comments and its syntax are the same as before,
-  apart from commas. It leaves an item with `#[rattlefmt::skip]` as it is, and refuses a file that starts with `#!` or a byte
-  order mark.
+- **Rattle files.** The formatter is written in Rattle, and Rattle's proof of it says this: a text that it gives has the
+  tokens and comments of the text that it was given, in their order and apart from commas, and the same syntax. How it breaks
+  lines is not proved, nor that a second run changes nothing: that is tested. It leaves an item with `#[rattlefmt::skip]` as
+  it is, and refuses a file that starts with `#!` or a byte order mark.
 - **Proof files.** Lines are broken by how operators bind, which the formatter reads from the modules that a file imports. An
   operator of a can is found when the can is in `rack.lock` and in the cache, which `rack fetch` sees to; otherwise the file is
-  refused, with the module that is missing.
+  refused, with the module that is missing. Nothing is proved of this formatter.
 
 No proof is checked. `rack check` says whether the project still holds.
 
