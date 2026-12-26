@@ -552,9 +552,9 @@ byte for byte. The index's entry must be the one the build was made from.",
         ],
         what: "draw the reference and source pages of every release, for the registry's site",
         more: "Writes the inside of each page, NAME/VERSION/docs.html, source.html and source/FILE.html,
-as rack doc draws it, with the site's addresses. The same payload and archives give the same
-bytes. A release whose archive is missing or cannot be read is an error that names it,
-and nothing is written.",
+as rack doc draws it, with the site's addresses. The same payload and archives give the
+same bytes. A release whose archive is missing or cannot be read is an error that names
+it, and nothing is written.",
         result: "{releases, out}",
         ..PLAIN
     },
