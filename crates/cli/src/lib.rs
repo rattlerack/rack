@@ -221,7 +221,7 @@ fn lsp(s: &Session) -> Result<i32> {
     }
     let program = ctx.program.clone().map_err(|e| Error::new(Code::Io, format!("cannot find the rack that runs: {e}")))?;
     let cancel = ctx.cancel.clone();
-    let setup = rack_lsp::Setup { program, version: VERSION, installs: m.dirs.installs(), stop: Box::new(move || cancel.is_cancelled()) };
+    let setup = rack_lsp::Setup { program, version: VERSION, installs: m.dirs.installs(), stores: rack_lsp::Stores { cache: m.cache(), toolchains: m.dirs.toolchains() }, stop: Box::new(move || cancel.is_cancelled()) };
     let ended_well = rack_lsp::serve(setup, stdin, std::io::stdout()).map_err(|e| Error::wrap(Code::Io, e, "cannot speak with the editor"))?;
     Ok(if ended_well { 0 } else { 1 })
 }

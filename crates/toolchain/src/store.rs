@@ -159,9 +159,9 @@ fn read_toolchain(dir: &Path) -> Result<(ToolchainManifest, Inventory)> {
     Ok((manifest, parse_inventory(&data)?))
 }
 
-/// Makes a toolchain tree read-only: no process of this user writes into an installed toolchain, and a
+/// Makes a tree of files read-only: no process of this user writes into an installed toolchain, and a
 /// sandbox sees it read-only anyway.
-fn make_read_only(root: &Path) -> Result<()> {
+pub fn make_read_only(root: &Path) -> Result<()> {
     fn walk(dir: &Path, dirs: &mut Vec<PathBuf>) -> io::Result<()> {
         dirs.push(dir.to_path_buf());
         for e in fs::read_dir(dir)? {

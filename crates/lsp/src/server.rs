@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use crate::decide::{Checks, Event as About, Faults, FileFacts, shown, step};
 use crate::goals::{self, Checked, Goals, Now, Starting, Texts};
 use crate::marks::{self, Verdict};
-use crate::{layout, place, proofs, wire};
+use crate::sources::{self, Libraries, Names, Stores};
+use crate::{hover, layout, place, proofs, wire};
 
 /// What the server runs with.
 pub struct Setup {
@@ -23,6 +24,8 @@ pub struct Setup {
     pub version: &'static str,
     /// The folder of the installed toolchains' records, which changes when one is installed or removed.
     pub installs: PathBuf,
+    /// Where the sources are that a project's names lead to.
+    pub stores: Stores,
     /// Whether it was told to end, as by SIGTERM.
     pub stop: Box<dyn Fn() -> bool>,
 }
@@ -63,6 +66,8 @@ struct Document {
     version: Value,
     /// The project or workspace it is in, by its top.
     project: Option<PathBuf>,
+    /// A can's or the toolchain's: there to be read, and in no project of its own.
+    laid_out: bool,
 }
 
 impl Document {
@@ -126,6 +131,8 @@ struct Can {
     show: bool,
     /// Show the goal panel, which is told when it may have changed.
     goals: bool,
+    /// Draw Markdown where it shows what is at a name.
+    markdown: bool,
 }
 
 /// The start of a proof that the editor was asked to write.
@@ -151,6 +158,9 @@ struct Server<W> {
     writes: HashMap<String, Written>,
     next: i64,
     started: u64,
+    libraries: Libraries,
+    /// What the names of each project lead to, by its top, or those of a toolchain's library, by its folder.
+    names: BTreeMap<PathBuf, Names>,
 }
 
 /// The project or workspace that a file is in, by its top: the nearest folder with a manifest, and the workspace of that.
@@ -208,7 +218,7 @@ pub fn serve(setup: Setup, input: impl BufRead + Send + 'static, out: impl Write
         };
         let _ = from_editor.send(Event::Gone(end));
     });
-    let mut s = Server { setup, out, events, docs: BTreeMap::new(), projects: BTreeMap::new(), initialized: false, shut: false, can: Can::default(), writes: HashMap::new(), next: 0, started: 0 };
+    let mut s = Server { setup, out, events, docs: BTreeMap::new(), projects: BTreeMap::new(), initialized: false, shut: false, can: Can::default(), writes: HashMap::new(), next: 0, started: 0, libraries: Libraries::default(), names: BTreeMap::new() };
     let served = s.run(&happens);
     s.end();
     served
@@ -286,6 +296,7 @@ impl<W: Write> Server<W> {
                     create: resources.is_some_and(|r| r.iter().any(|r| r == "create")),
                     show: can["window"]["showDocument"]["support"] == true,
                     goals: can["experimental"]["rackGoals"] == true,
+                    markdown: can["textDocument"]["hover"]["contentFormat"].as_array().is_some_and(|f| f.iter().any(|f| f == "markdown")),
                 };
                 let mut capabilities = json!({
                     "positionEncoding": "utf-16",
@@ -313,6 +324,10 @@ impl<W: Write> Server<W> {
             "shutdown" => {
                 self.shut = true;
                 self.send(&answer(id, Value::Null))
+            }
+            "textDocument/hover" | "textDocument/definition" if self.is_rattle(&m["params"]) => {
+                let found = self.at_name(&m["params"], method == "textDocument/hover")?;
+                self.send(&answer(id, found))
             }
             "textDocument/hover" | "textDocument/definition" | "textDocument/formatting" | "textDocument/semanticTokens/full" => {
                 let doc = m["params"]["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u));
@@ -357,7 +372,8 @@ impl<W: Write> Server<W> {
         match method {
             "textDocument/didOpen" => {
                 let (Some(path), Some(text)) = (place::path_of(&uri), params["textDocument"]["text"].as_str()) else { return Ok(()) };
-                self.docs.insert(uri.clone(), Document { project: project_of(&path), path, text: text.into(), version: params["textDocument"]["version"].clone() });
+                let laid_out = sources::is_laid_out(&path, &self.setup.stores);
+                self.docs.insert(uri.clone(), Document { project: if laid_out { None } else { project_of(&path) }, laid_out, path, text: text.into(), version: params["textDocument"]["version"].clone() });
                 self.opened(&uri)
             }
             "textDocument/didChange" => {
@@ -422,7 +438,7 @@ impl<W: Write> Server<W> {
 
     /// Looks at what decides whether each project can be checked, and checks again those where it changed.
     fn look(&mut self) -> io::Result<()> {
-        let alone: Vec<(String, PathBuf)> = self.docs.iter().filter(|(_, d)| d.project.is_none()).map(|(u, d)| (u.clone(), d.path.clone())).collect();
+        let alone: Vec<(String, PathBuf)> = self.docs.iter().filter(|(_, d)| d.project.is_none() && !d.laid_out).map(|(u, d)| (u.clone(), d.path.clone())).collect();
         for (uri, path) in alone {
             if let Some(top) = project_of(&path) {
                 self.docs.get_mut(&uri).expect("it is open").project = Some(top);
@@ -573,6 +589,68 @@ impl<W: Write> Server<W> {
             p.now = Some(Now::new(members, disk, &open, p.now.take()));
             p.stale = false;
         }
+    }
+
+    fn is_rattle(&self, params: &Value) -> bool {
+        let doc = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u));
+        doc.is_some_and(|d| d.path.extension().is_some_and(|e| e == "rt" || e == "rs"))
+    }
+
+    /// What is at a name of a Rattle file: what to show of it, or where it is declared. Null where the source does not settle what it leads to.
+    fn at_name(&mut self, params: &Value, shown: bool) -> io::Result<Value> {
+        let Some(doc) = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)) else { return Ok(Value::Null) };
+        let at = &params["position"];
+        let place = at["line"].as_u64().zip(at["character"].as_u64()).and_then(|(l, c)| place::byte_of(&doc.text, l as usize, c as usize));
+        let (Some(byte), file) = (place, doc.path.clone()) else { return Ok(Value::Null) };
+        let text = doc.text.clone();
+        let of = match (&doc.project, doc.laid_out) {
+            (Some(top), _) => top.clone(),
+            (None, true) => match (sources::laid_out_in(&file), sources::toolchain_of(&file, &self.setup.stores)) {
+                (Some(top), _) => top.to_path_buf(),
+                (None, Some(id)) => self.setup.stores.toolchains.join(id),
+                (None, None) => return Ok(Value::Null),
+            },
+            (None, false) => return Ok(Value::Null),
+        };
+        let missing = self.read_names(&of);
+        for why in missing {
+            self.log(&format!("What names lead to in {} is known in part: {why}", of.display()))?;
+        }
+        let Some(names) = self.names.get(&of) else { return Ok(Value::Null) };
+        Ok(names.at(&file, &text, byte).map_or(Value::Null, |led| if shown { json!({"contents": hover::hover(names, led, self.can.markdown)}) } else { json!([hover::definition(names, led)]) }))
+    }
+
+    /// Has what the names of a project lead to as its sources are now, or those of a toolchain's library, and gives what is newly missing of it.
+    fn read_names(&mut self, of: &Path) -> Vec<String> {
+        let stores = &self.setup.stores;
+        if let Ok(id) = of.strip_prefix(&stores.toolchains) {
+            let id = id.to_string_lossy();
+            if !self.names.contains_key(of) {
+                self.names.insert(of.to_path_buf(), Names::of_library(&id, stores, &mut self.libraries));
+            }
+            return vec![];
+        }
+        self.now(of);
+        let known = self.projects.get(of).and_then(|p| p.now.as_ref());
+        // One that has only a can's file open is read from the disk.
+        let (members, texts) = match known {
+            Some(now) => (now.members.clone(), now.texts.clone()),
+            None if self.names.get(of).is_some_and(Names::are_current) => return vec![],
+            None => {
+                let members = goals::members(of);
+                let texts = goals::on_disk(&members);
+                (members, texts)
+            }
+        };
+        if self.names.get(of).is_some_and(|n| n.are_of(&members, &texts)) {
+            return vec![];
+        }
+        let before = self.names.remove(of);
+        let told = before.as_ref().map(|n| n.missing.clone()).unwrap_or_default();
+        let names = Names::read(of, members, &texts, &self.setup.stores, &mut self.libraries, before);
+        let missing = names.missing.iter().filter(|m| !told.contains(m)).cloned().collect();
+        self.names.insert(of.to_path_buf(), names);
+        missing
     }
 
     fn goals_at(&mut self, params: &Value) -> Value {
@@ -731,7 +809,7 @@ impl<W: Write> Server<W> {
                     }));
                 }
             }
-            None if open.is_some() => {
+            None if open.is_some_and(|d| !d.laid_out) => {
                 let mut m = marks::mark(text, 1, None, "not checked: this file is in no rack project. `rack init` makes one, in a folder with a rack.toml.");
                 m["severity"] = 2.into();
                 all.push(m);
