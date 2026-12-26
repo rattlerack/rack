@@ -170,6 +170,27 @@ fn a_strangers_type_stays_in_its_block() {
     assert_eq!(hover(&mut e, LIB, "grow(^1)").unwrap(), "````rattle\nA<\"```\"> ![x](https://example.test/x.png)\n````");
 }
 
+/// A file that no editor has open changes with no word of it, as when a person takes another branch.
+#[test]
+fn a_file_that_changes_on_the_disk_is_read_again() {
+    let mut e = open("disk");
+    let own = format!("mod inner;\n{LIB}");
+    let inner = |docs: &str| format!("/// {docs}\npub fn deep() -> u8 {{ 1 }}\n");
+    e.put("p/src/inner.rt", &inner("As it was."));
+    let own = own.replace("-> u8 { 1 }", "-> u8 { inner::deep() }");
+    e.save("p/src/lib.rt", &own);
+    e.put("does", "[ \"$path\" = \"\" ] || echo \"$path\" >> \"$1/given\"; path=");
+    e.put("types", &PROGRAM.replace("take \"$a\"; take \"$b\" ;;", "take \"$a\"; path=\"$path $it\"; take \"$b\" ;;"));
+    let shown = |e: &mut Editor| hover(e, &own, "inner::^deep()").unwrap();
+    assert!(shown(&mut e).contains("As it was."));
+    e.put("p/src/inner.rt", &inner("As it is."));
+    assert!(shown(&mut e).contains("As it is."));
+    fs::remove_file(e.dir.join("p/src/inner.rt")).unwrap();
+    assert_eq!(hover(&mut e, &own, "inner::^deep()"), None);
+    // The program was given each file once, and then only the one that changed.
+    assert_eq!(e.text("given"), " src/inner.rt src/lib.rt\n src/inner.rt\n");
+}
+
 /// The answer to a question comes when the text, or the lock, is another already.
 #[test]
 fn an_answer_to_what_is_no_longer_there_is_not_shown() {
