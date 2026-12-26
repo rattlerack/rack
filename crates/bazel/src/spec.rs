@@ -210,6 +210,8 @@ pub struct RunResult {
     pub timed_out: bool,
     pub cancelled: bool,
     pub output_exceeded: bool,
+    /// An interrupt of the terminal's was passed on to the command, a user's own program, which did with it what it does.
+    pub interrupted: bool,
     /// The limit that it was found over, where rack watches what the system does not limit: the
     /// watchdog ended it.
     pub over: Option<Over>,

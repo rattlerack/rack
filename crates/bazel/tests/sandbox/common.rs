@@ -118,6 +118,7 @@ fn an_interrupt_is_the_programs() -> Outcome {
     assert!(res.exit_code == 7 && !res.cancelled && said == "ready\ncaught\n", "{res:?} {said:?}");
     let (res, _) = announced(&s, "echo ready; exec sleep 600", test_limits(), |c| assert!(c.interrupt()));
     assert_eq!(res.exit_code, 128 + libc::SIGINT, "a program that leaves the interrupt to the system: {res:?}");
+    assert!(res.interrupted, "{res:?}");
     // A build is rack's: an interrupt is not passed on, and cancels it instead.
     let cancel = Cancel::new();
     let token = cancel.clone();
@@ -127,7 +128,7 @@ fn an_interrupt_is_the_programs() -> Outcome {
         token.cancel();
     });
     let res = s.run(&cancel, &Spec { command: cmd("sleep 600"), limits: test_limits(), ..Spec::default() }).unwrap();
-    assert!(res.cancelled && !cancel.interrupt(), "{res:?}");
+    assert!(res.cancelled && !res.interrupted && !cancel.interrupt(), "{res:?}");
     nothing_left(&s);
     Ok(())
 }

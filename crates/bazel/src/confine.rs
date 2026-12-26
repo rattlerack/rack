@@ -57,6 +57,8 @@ struct Under<H> {
     /// Whether its command is the user's own program, and has started.
     program: bool,
     started: Arc<AtomicBool>,
+    /// Whether an interrupt was passed on to it.
+    interrupted: AtomicBool,
     /// Since when it is frozen, and how long it was before that.
     frozen: Mutex<(Option<Instant>, Duration)>,
 }
@@ -74,6 +76,7 @@ impl<H: Hold> Running for Under<H> {
         if !self.program || !self.started.load(Ordering::SeqCst) {
             return false;
         }
+        self.interrupted.store(true, Ordering::SeqCst);
         self.hold.interrupt(self.first);
         true
     }
@@ -332,7 +335,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
 
     let mut result = RunResult::default();
     let first = child.id() as libc::pid_t;
-    let under = Arc::new(Under { hold: hold.clone(), first, program: spec.announce, started: announced.clone(), frozen: Mutex::default() });
+    let under = Arc::new(Under { hold: hold.clone(), first, program: spec.announce, started: announced.clone(), interrupted: AtomicBool::new(false), frozen: Mutex::default() });
     let known = cancel.runs(under.clone());
     // How long it ran, or None while it is frozen.
     let ran = || {
@@ -396,6 +399,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
         None => status.code().unwrap_or(128 + libc::SIGKILL),
     };
     result.started = announced.load(Ordering::SeqCst);
+    result.interrupted = under.interrupted.load(Ordering::SeqCst);
     if let (Some(dir), Some((mut f, _path))) = (&spec.export_dir, export_file)
         && result.ended().is_none() && status.signal().is_none() {
             export_result.map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;

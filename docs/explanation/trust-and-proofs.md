@@ -88,7 +88,7 @@ With a toolchain whose rules cannot take results, every build proves everything 
 Building a project runs code: Bazel rules, the compiler, and in tests and `rack run` the program
 itself. rack runs all of it in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
 namespaces, a read-only view of the toolchain, the project's inputs and the downloaded archives, one bounded
-scratch space, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
+scratch space, and for `rack trace` one file for the trace, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
 own with bounded memory, processes, CPU, output and time. A host where rack cannot set that up is
 refused rather than used unconfined.
 

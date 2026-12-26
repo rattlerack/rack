@@ -308,7 +308,9 @@ fn stopped(res: &RunResult, end: &str) -> Option<String> {
     if res.exit_code == 128 + libc::SIGXFSZ {
         return Some(FULL.into());
     }
-    let why = end.lines().find_map(|l| l.strip_prefix(TRACER_SAYS)).filter(|_| res.exit_code == 1)?;
+    let Some(why) = end.lines().find_map(|l| l.strip_prefix(TRACER_SAYS)).filter(|_| res.exit_code == 1) else {
+        return res.interrupted.then(|| "it was interrupted".into());
+    };
     Some(if why.starts_with("can't add to ") || why.starts_with("has written all ") { FULL.into() } else { format!("the tracer {why}") })
 }
 
@@ -327,6 +329,9 @@ mod tests {
         assert_eq!(stopped(&of(153), ""), full);
         assert_eq!(stopped(&of(1), "error: the tracer has seen too many threads\n").as_deref(), Some("the tracer has seen too many threads"));
         assert_eq!(stopped(&RunResult { timed_out: true, ..of(137) }, "").as_deref(), Some("it ran past its time limit"));
+        assert_eq!(stopped(&of(130), ""), None, "its own status, with no interrupt");
+        assert_eq!(stopped(&RunResult { interrupted: true, ..of(130) }, "").as_deref(), Some("it was interrupted"));
+        assert_eq!(stopped(&RunResult { interrupted: true, ..of(1) }, "error: the tracer can't add to /kept/trace\n"), full);
         assert_eq!(stopped(&RunResult { oom_kills: 1, ..of(137) }, "").as_deref(), Some("it ran out of memory"));
     }
 }
