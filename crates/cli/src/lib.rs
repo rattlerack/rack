@@ -445,3 +445,6 @@ fn manager(root: Root, toolchains: &str, dirs: rack_toolchain::Dirs, progress: &
 
 #[cfg(test)]
 mod cli_test;
+
+#[cfg(test)]
+mod notice_test;
