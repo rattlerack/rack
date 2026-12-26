@@ -41,13 +41,6 @@ pub struct Item {
     pub path: Vec<String>,
 }
 
-impl Item {
-    /// What rack's reader of sources calls a function in its crate, such as `vec-impl-Vec-T-A-push`.
-    pub fn joined(&self) -> String {
-        self.path.join("-")
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub kind: Kind,
@@ -198,7 +191,7 @@ mod tests {
         let a = of(&method()).unwrap();
         let found = a.found.unwrap();
         assert_eq!((found.kind, found.span, found.ty.as_deref(), found.doubt, a.before), (Kind::Method, 35..38, Some("usize"), false, None));
-        assert_eq!(found.item.unwrap().joined(), "vec-impl-Vec-T-A-len");
+        assert_eq!(found.item.unwrap().path, ["vec", "impl-Vec-T-A", "len"]);
 
         let mut v = with("headers", json!("before"));
         v["error"] = json!({"path": "src/lib.rt", "offset": 4, "text": "nothing named `x` is in scope"});
