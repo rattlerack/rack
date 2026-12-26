@@ -288,11 +288,12 @@ pub fn lock(e: &Editor, toolchain: &str, cans: &[Library]) {
 /// Installs a toolchain that has nothing but the library, whose `Option` has these words.
 pub fn install(e: &Editor, id: &str, about: &str) {
     let files = [
-        ("core/src/lib.rt", "pub mod prelude; pub mod option;".to_string()),
-        ("core/src/prelude.rt", "pub use crate::option::Option::{self, None, Some};".into()),
+        ("core/src/lib.rt", "pub mod prelude; pub mod option; mod macros;".to_string()),
+        ("core/src/macros.rt", "/// Ends the program unless it holds.\n#[macro_export]\nmacro_rules! assert { ($c:expr) => { if $c {} }; }\n".into()),
+        ("core/src/prelude.rt", "pub use crate::option::Option::{self, None, Some}; pub use crate::assert;".into()),
         ("core/src/option.rt", format!("/// {about}\npub enum Option<T> {{\n    /// Nothing.\n    None,\n    Some(T),\n}}\n")),
-        ("std/src/lib.rt", "pub mod prelude;".into()),
-        ("std/src/prelude.rt", "pub mod unconfined {}".into()),
+        ("std/src/lib.rt", "pub mod prelude; #[macro_export] macro_rules! assert { ($c:expr) => { if $c {} }; }".into()),
+        ("std/src/prelude.rt", "pub mod unconfined { pub use crate::assert; }".into()),
     ];
     let entries: BTreeMap<String, Entry> = files.into_iter().map(|(f, t)| (format!("rattle/library/{f}"), Entry::file(t))).collect();
     let dir = e.dir.join("toolchains").join(id);

@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 use rack_project::folders::{self, Found, is_folder};
 use rack_schema::{Lock, LockedCan};
-use rack_source::{Known, Led, Library, World};
+use rack_source::{Known, Led, Library, Stand, World};
 use rack_transport::Cas;
 
 use crate::goals::{Member, Texts};
@@ -28,7 +28,7 @@ const NEW: &str = ".new-";
 static LAID_OUT: AtomicU64 = AtomicU64::new(0);
 const LIBRARY: &str = "rattle/library";
 /// The library's crates that a program names. It has more, which these are made of.
-const NAMED: [&str; 3] = ["core", "alloc", "std"];
+const NAMED: [&str; 2] = ["core", "std"];
 
 /// Where rack keeps what it has fetched and installed.
 pub struct Stores {
@@ -321,9 +321,21 @@ impl Names {
 
     /// What the name at a byte of a file leads to, when the source settles it. `text` is the file as the editor has it: another than was read has no answer.
     pub fn at(&self, file: &Path, text: &str, byte: usize) -> Option<Led> {
+        let (k, path) = self.place_of(file, text)?;
+        self.world.at(k, path, byte)
+    }
+
+    /// The names that surely can stand at a byte of a file, or the macros among them, by the source alone.
+    pub fn standing_at(&self, file: &Path, text: &str, byte: usize, only_macros: bool) -> Option<Stand> {
+        let (k, path) = self.place_of(file, text)?;
+        self.world.names_at(k, path, byte, only_macros)
+    }
+
+    /// The crate of a file and its path there, if this is the text that was read.
+    fn place_of<'a>(&self, file: &'a Path, text: &str) -> Option<(usize, &'a str)> {
         let (k, dir) = self.places.iter().enumerate().filter(|(_, (dir, ..))| file.starts_with(dir)).map(|(k, (dir, ..))| (k, dir)).max_by_key(|(_, dir)| dir.components().count())?;
         let path = file.strip_prefix(dir).ok()?.to_str()?;
-        (self.world.known(k).file(path)? == text).then(|| self.world.at(k, path, byte)).flatten()
+        (self.world.known(k).file(path)? == text).then_some((k, path))
     }
 
     pub fn world(&self) -> &World {

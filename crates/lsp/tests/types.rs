@@ -33,18 +33,21 @@ fn once() -> u8 { 1 }
 fn twice() -> u8 { once() }
 ";
 
-/// Reads questions as the program does, and answers with the file `said-<offset>`; or as the file `does` says.
+/// Reads questions as the program does, notes each in `asked`, and answers with the file `said-<offset>`, or `list-<offset>` for a list; or as the
+/// file `does` says.
 const PROGRAM: &str = r#"export LC_ALL=C
 echo start >> "$1/starts"
 take() { IFS= read -r -N "$1" it; }
-while read -r word a b c d; do
+while read -r word a b c d e; do
   case $word in
     file) take "$a"; take "$b" ;;
     drop) take "$a" ;;
-    at) take "$a"
+    at | list) take "$a"
+      echo "$word $d $e" >> "$1/asked"
       [ -e "$1/does" ] && . "$1/does"
       said='{"n":@n,"version":@v,"none":"nothing is there","headers":"now"}'
-      [ -e "$1/said-$d" ] && said=$(< "$1/said-$d")
+      from=said; [ $word = list ] && from=list
+      [ -e "$1/$from-$d" ] && said=$(< "$1/$from-$d")
       said=${said//@n/$b}; echo "${said//@v/$c}" ;;
   esac
 done
@@ -221,7 +224,7 @@ fn an_answer_to_what_is_no_longer_there_is_not_shown() {
 
 #[test]
 fn a_program_that_ends_hangs_or_lies_never_ends_the_server() {
-    for (name, does) in [("ends", "exit 1"), ("hangs", "sleep 1000"), ("lies", "echo '{\"n\":999}'"), ("noise", "head -c 300000 /dev/zero; continue")] {
+    for (name, does) in [("ends", "exit 1"), ("hangs", "sleep 1000"), ("lies", "echo '{\"n\":999}'"), ("noise", "head -c 600000 /dev/zero; continue")] {
         let mut e = open(name);
         e.put("does", does);
         let begin = Instant::now();
@@ -253,19 +256,232 @@ fn before_a_check_the_names_alone_answer() {
     assert!(hover(&mut e, LIB, "tooth.^grow").unwrap().contains("Grows it."));
 }
 
-/// At every word of a crate the source and the real program are asked what it means, and they never name different items. It runs where
-/// RACK_TEST_NAMES names a folder with the program, `rattle-names`, and what it is given before any question, `given`: the commit, the crate and
-/// its interfaces. RACK_TEST_PROJECT is the crate's project, without cans, RACK_TEST_TOOLCHAIN the unpacked toolchain that its rack.toml names, and
-/// RACK_TEST_PLACES how many words are asked about at most.
+/// Has the program list these at a place, where `word` is typed.
+fn lists(e: &Editor, source: &str, around: &str, word: &str, names: Value, more: Value) {
+    let at = byte(source, around);
+    let mut a = json!({"span": [at - word.len(), at], "names": names, "whole": true, "headers": "now"});
+    a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    let a = a.to_string();
+    e.put(&format!("list-{at}"), &format!("{{\"n\":@n,\"version\":@v,{}", &a[1..]));
+}
+
+fn offered(e: &mut Editor, source: &str, around: &str) -> Value {
+    let at = at(e, source, around);
+    e.ask("textDocument/completion", at)
+}
+
+fn labels(list: &Value) -> Vec<&str> {
+    list["items"].as_array().unwrap().iter().map(|i| text(&i["label"])).collect()
+}
+
+/// An editor whose text is `source`.
+fn typing(name: &str, source: &str) -> Editor {
+    let mut e = open(name);
+    e.change("p/src/lib.rt", 2, source);
+    e
+}
+
+fn asked(e: &Editor) -> Vec<String> {
+    fs::read_to_string(e.dir.join("asked")).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
 #[test]
-fn the_names_and_the_types_agree_on_a_crate() {
+fn what_the_program_lists_is_offered_in_its_order_with_its_signature() {
+    let source = LIB.replace("tooth.grow(1)", "tooth.gr").replace("fn once", "fn grown() {}\nfn once");
+    let mut e = typing("offered", &source);
+    let grow = json!({"name": "grow", "kind": "method", "type": "u8", "item": {"crate": "own", "path": ["impl-Tooth", "grow"]}});
+    let gorge = json!({"name": "gorge", "kind": "method", "type": "()", "lacks": "mut"});
+    let girth = json!({"name": "girth", "kind": "field", "type": "Vec<u8>", "item": {"crate": "own", "path": ["Tooth"]}});
+    lists(&e, &source, "tooth.gr^;", "gr", json!([girth, grow, gorge]), json!({}));
+    let l = offered(&mut e, &source, "tooth.gr^;");
+    // Nothing of the source is beside it, though it has a name with those letters.
+    assert_eq!((labels(&l), &l["isIncomplete"]), (vec!["girth", "grow", "gorge"], &json!(false)));
+    let [girth, grow, gorge] = &l["items"].as_array().unwrap()[..] else { panic!("{l}") };
+    assert_eq!((&girth["kind"], &girth["detail"]), (&json!(5), &json!("Vec<u8>")));
+    assert_eq!((&grow["kind"], &grow["detail"], &grow["sortText"]), (&json!(2), &json!("fn grow(&self, by: u8) -> u8"), &json!("0001")));
+    assert_eq!(gorge["detail"], "() · needs mut");
+    // The name takes the word's place, and nothing else is written.
+    let line = source[..source.find("tooth.gr;").unwrap()].matches('\n').count();
+    assert_eq!(grow["textEdit"], json!({"newText": "grow", "range": {"start": {"line": line, "character": 20}, "end": {"line": line, "character": 22}}}));
+    assert!(grow["additionalTextEdits"].is_null() && grow["documentation"].is_null());
+    assert_eq!(asked(&e), [format!("list {} 60", byte(&source, "tooth.gr^;"))]);
+
+    // The documentation comes for one entry, and without the program.
+    let whole = e.ask("completionItem/resolve", grow.clone());
+    assert!(text(&whole["documentation"]["value"]).contains("Grows it."), "{whole}");
+    assert_eq!(e.ask("completionItem/resolve", gorge.clone()), *gorge);
+    assert_eq!(asked(&e).len(), 1);
+}
+
+#[test]
+fn an_editor_gets_the_form_that_it_can_take() {
+    let source = LIB.replace("tooth.grow(1)", "tooth.grow");
+    let item = json!({"snippetSupport": true, "insertReplaceSupport": true, "labelDetailsSupport": true, "documentationFormat": ["markdown"]});
+    let mut e = open("form");
+    e.change("p/src/lib.rt", 2, &source);
+    let mut e = e.beside(json!({"textDocument": {"completion": {"completionItem": item}}}));
+    assert_eq!(e.said["completionProvider"]["triggerCharacters"], json!([".", ":"]));
+    e.open("p/src/lib.rt");
+    e.change("p/src/lib.rt", 2, &source);
+    let at = byte(&source, "tooth.gr^ow;");
+    let push = json!({"name": "grow", "kind": "method", "type": "u8", "lacks": "mut", "item": {"crate": "own", "path": ["impl-Tooth", "grow"]}});
+    e.put(&format!("list-{at}"), &format!(r#"{{"n":@n,"version":@v,"span":[{},{}],"names":[{push}],"whole":false,"headers":"now"}}"#, at - 2, at + 2));
+    let l = offered(&mut e, &source, "tooth.gr^ow;");
+    let one = &l["items"][0];
+    assert_eq!((&l["isIncomplete"], &one["labelDetails"]), (&json!(true), &json!({"detail": " fn grow(&self, by: u8) -> u8", "description": "needs mut"})));
+    let end = |r: &Value| r["end"]["character"].as_u64().unwrap() - r["start"]["character"].as_u64().unwrap();
+    assert_eq!((end(&one["textEdit"]["insert"]), end(&one["textEdit"]["replace"])), (2, 4));
+}
+
+#[test]
+fn macros_are_offered_beside_what_the_program_lists() {
+    let source = LIB.replace("fn once() -> u8 { 1 }", "macro_rules! array { () => {}; }\nfn once() -> u8 { a }");
+    let mut e = typing("macros", &source);
+    lists(&e, &source, "u8 { a^ }", "a", json!([{"name": "able", "kind": "local", "type": "u8"}]), json!({}));
+    let l = offered(&mut e, &source, "u8 { a^ }");
+    // The library has `assert!` twice.
+    assert_eq!(labels(&l), ["able", "array", "assert"]);
+    assert_eq!((&l["items"][2]["detail"], &l["isIncomplete"]), (&json!("macro_rules! assert"), &json!(false)));
+}
+
+/// In a header, before a check and where the program has nothing to say, the source offers what it is sure of, and the editor asks again.
+#[test]
+fn without_the_program_the_source_offers_what_it_is_sure_of() {
+    let header = LIB.replace("fn once()", "fn once(tooth: To)");
+    let mut e = typing("header", &header);
+    let l = offered(&mut e, &header, "tooth: To^)");
+    assert_eq!((labels(&l), &l["isIncomplete"]), (vec!["Tooth", "Option"], &json!(true)));
+    assert_eq!((&l["items"][0]["kind"], &l["items"][0]["detail"]), (&json!(22), &json!("struct Tooth")));
+    let whole = e.ask("completionItem/resolve", l["items"][0].clone());
+    assert!(text(&whole["documentation"]["value"]).contains("A tooth."), "{whole}");
+
+    fs::remove_file(e.dir.join("types")).unwrap();
+    let body = LIB.replace("fn twice() -> u8 { once() }", "fn twice() -> u8 { on }");
+    let mut e = typing("alone", &body);
+    fs::remove_file(e.dir.join("types")).unwrap();
+    let l = offered(&mut e, &body, "u8 { on^ }");
+    assert!(labels(&l).contains(&"once") && l["isIncomplete"] == true, "{l}");
+    let after = LIB.replace("tooth.grow(1)", "tooth.");
+    e.change("p/src/lib.rt", 3, &after);
+    assert_eq!(offered(&mut e, &after, "tooth.^;"), json!({"isIncomplete": true, "items": []}));
+}
+
+#[test]
+fn names_from_before_an_error_say_so_and_doubtful_ones_are_not_offered() {
+    let source = LIB.replace("tooth.grow(1)", "tooth.");
+    let mut e = typing("offered-before", &source);
+    let names = json!([{"name": "grow", "kind": "method", "type": "u8"}]);
+    let before = json!({"headers": "before", "error": {"path": "src/lib.rt", "offset": 1, "text": "nothing named `x`"}});
+    lists(&e, &source, "tooth.^;", "", names.clone(), before.clone());
+    let l = offered(&mut e, &source, "tooth.^;");
+    assert_eq!(l["items"][0]["detail"], "u8 · from before the error in src/lib.rt: nothing named `x`");
+    let mut doubt = before;
+    doubt["doubt"] = json!(true);
+    lists(&e, &source, "tooth.^;", "", names, doubt);
+    assert_eq!(offered(&mut e, &source, "tooth.^;"), json!({"isIncomplete": true, "items": []}));
+}
+
+/// One goes on typing: the older list is answered at once, and the program's late answer to it is no fault. A hover that waits is answered as ever.
+#[test]
+fn a_newer_list_ends_the_older_one_and_no_hover() {
+    let source = LIB.replace("tooth.grow(1)", "tooth.g");
+    let mut e = typing("newer", &source);
+    e.put("wait", "");
+    e.put("does", "while [ -e \"$1/wait\" ]; do sleep 0.01; done");
+    lists(&e, &source, "tooth.g^;", "g", json!([{"name": "grow", "kind": "method", "type": "u8"}]), json!({}));
+    says(&e, &source, "sum + tooth.^length", json!({"kind": "expression", "type": "u8"}));
+    let (hovered, place) = (at(&e, &source, "sum + tooth.^length"), at(&e, &source, "tooth.g^;"));
+    let first = e.send("textDocument/completion", place.clone());
+    let hover = e.send("textDocument/hover", hovered);
+    let second = e.send("textDocument/completion", place);
+    // The program still thinks about the first.
+    assert_eq!(e.answer(first)["result"], json!({"isIncomplete": true, "items": []}));
+    fs::remove_file(e.dir.join("wait")).unwrap();
+    assert!(text(&e.answer(hover)["result"]["contents"]["value"]).contains("u8"));
+    assert_eq!(labels(&e.answer(second)["result"]), ["grow"]);
+    assert_eq!(e.text("starts"), "start\n");
+}
+
+#[test]
+fn what_the_editor_cancels_is_answered_at_once_and_once() {
+    let source = LIB.replace("tooth.grow(1)", "tooth.g");
+    let mut e = typing("cancel", &source);
+    e.put("wait", "");
+    e.put("does", "while [ -e \"$1/wait\" ]; do sleep 0.01; done");
+    lists(&e, &source, "tooth.g^;", "g", json!([{"name": "grow", "kind": "method", "type": "u8"}]), json!({}));
+    let place = at(&e, &source, "tooth.g^;");
+    for method in ["textDocument/completion", "textDocument/hover", "textDocument/definition"] {
+        let id = e.send(method, place.clone());
+        e.tell("$/cancelRequest", json!({"id": id}));
+        e.tell("$/cancelRequest", json!({"id": id}));
+        e.tell("$/cancelRequest", json!({"id": 999}));
+        assert_eq!(e.answer(id)["error"]["code"], -32800, "{method}");
+    }
+    fs::remove_file(e.dir.join("wait")).unwrap();
+    // Each had its one answer: the next that comes is that of the next request.
+    let last = e.send("textDocument/completion", place);
+    let m = e.hear("answer", |m| m["method"].is_null());
+    assert_eq!((&m["id"], labels(&m["result"])), (&json!(last), vec!["grow"]));
+    assert_eq!(e.text("starts"), "start\n");
+}
+
+#[test]
+fn an_answer_about_an_older_text_offers_nothing() {
+    let source = LIB.replace("{ once() }", "{ on }");
+    let mut e = typing("older", &source);
+    e.put("wait", "");
+    e.put("does", "while [ -e \"$1/wait\" ]; do sleep 0.01; done");
+    lists(&e, &source, "{ on^ }", "on", json!([{"name": "once", "kind": "function"}]), json!({}));
+    let place = at(&e, &source, "{ on^ }");
+    let id = e.send("textDocument/completion", place);
+    e.change("p/src/lib.rt", 3, &source.replace("{ on }", "{ onc }"));
+    let other = json!({"textDocument": {"uri": e.uri("p/src/lib.rt")}, "position": {"line": 0, "character": 0}});
+    e.ask("rack/goals", other);
+    fs::remove_file(e.dir.join("wait")).unwrap();
+    // The source alone would have `once` there.
+    assert_eq!(e.answer(id)["result"], json!({"isIncomplete": true, "items": []}));
+}
+
+/// An editor asks after every `.` and `:`. The program is not asked where no name can follow, and nothing is offered in a comment or a string.
+#[test]
+fn where_no_name_can_be_none_is_offered() {
+    for (n, (code, asks)) in [("let a: u8 = 1;", 1), ("0..", 0), ("1.", 0), ("// tooth.", 1), ("\"tooth.\"", 1)].into_iter().enumerate() {
+        let typed = code.split_once(": u8").map_or(code.trim_end_matches('"'), |(before, _)| &code[..=before.len()]);
+        let source = LIB.replace("tooth.grow(1);", code);
+        let mut e = typing(&format!("nowhere-{n}"), &source);
+        let around = format!("{typed}^{}", &code[typed.len()..]);
+        let mut params = at(&e, &source, &around);
+        params["context"] = json!({"triggerKind": 2, "triggerCharacter": &typed[typed.len() - 1..]});
+        let l = e.ask("textDocument/completion", params);
+        assert_eq!(l["items"], json!([]), "{code}");
+        let asked = asked(&e).len();
+        assert_eq!(asked, if code.starts_with("let") { 0 } else { asks }, "{code}");
+    }
+}
+
+/// A list with a name that would write more than a name into the file is none, and the run is ended.
+#[test]
+fn a_list_that_lies_is_none() {
+    let source = LIB.replace("tooth.grow(1)", "tooth.g");
+    let mut e = typing("lying-list", &source);
+    lists(&e, &source, "tooth.g^;", "g", json!([{"name": "grow(); evil", "kind": "method"}]), json!({}));
+    let place = at(&e, &source, "tooth.g^;");
+    let id = e.send("textDocument/completion", place);
+    let log = e.hear("log", |m| m["method"] == "window/logMessage" && m.to_string().contains("rattle-names for"));
+    assert!(log.to_string().contains("no word"), "{log}");
+    assert_eq!(e.answer(id)["result"]["items"], json!([]));
+}
+
+/// A copy of a crate with the real program, and the files of its source. It is there where RACK_TEST_NAMES names a folder with the program,
+/// `rattle-names`, and what it is given before any question, `given`: the commit, the crate and its interfaces. RACK_TEST_PROJECT is the crate's
+/// project, without cans, and RACK_TEST_TOOLCHAIN the unpacked toolchain that its rack.toml names.
+fn real_crate(name: &str) -> Option<(Editor, Vec<String>)> {
     let folder = |name: &str| std::env::var_os(name).map(|f| fs::canonicalize(f).unwrap());
     let (Some(names), Some(project), Some(toolchain)) = (folder("RACK_TEST_NAMES"), folder("RACK_TEST_PROJECT"), folder("RACK_TEST_TOOLCHAIN")) else {
         println!("skipped: it needs RACK_TEST_NAMES, RACK_TEST_PROJECT and RACK_TEST_TOOLCHAIN");
-        return;
+        return None;
     };
-    let most: usize = std::env::var("RACK_TEST_PLACES").map_or(usize::MAX, |n| n.parse().unwrap());
-    let mut e = Editor::new("types-agree", able());
+    let e = Editor::new(name, able());
     let mut files = Vec::new();
     let mut open = vec![project.clone()];
     while let Some(dir) = open.pop() {
@@ -288,22 +504,42 @@ fn the_names_and_the_types_agree_on_a_crate() {
     e.answers(json!({"type": "result", "ok": true, "data": {}}));
 
     files.sort();
+    Some((e, files))
+}
+
+/// A word of a crate's code: its file, its line and character from 0, itself, and its byte.
+type Placed = (String, usize, usize, String, usize);
+
+fn words_of(e: &Editor, files: &[String]) -> Vec<Placed> {
     let mut places = Vec::new();
-    for file in &files {
+    for file in files {
         let source = e.text(&format!("p/{file}"));
         let (mut line, mut start) = (0, 0);
         for t in rack_source::lex(&source) {
             if t.kind == rack_source::Lexeme::Word && !t.antt && !rack_source::is_keyword(&t) {
                 line += source[start..t.at].matches('\n').count();
                 start = source[..t.at].rfind('\n').map_or(0, |i| i + 1);
-                places.push((file.clone(), line, source[start..t.at].encode_utf16().count(), t.text.to_string()));
+                places.push((file.clone(), line, source[start..t.at].encode_utf16().count(), t.text.to_string(), t.at));
             }
         }
     }
-    // Spread over the crate evenly.
-    let every = places.len().div_ceil(most).max(1);
+    places
+}
+
+/// Spread evenly over all, at most so many.
+fn some_of<T>(all: &[T], most: usize) -> impl Iterator<Item = &T> {
+    all.iter().step_by(all.len().div_ceil(most).max(1))
+}
+
+/// At every word of a crate the source and the real program are asked what it means, and they never name different items. RACK_TEST_PLACES is how
+/// many words are asked about at most; for the rest see [`real_crate`].
+#[test]
+fn the_names_and_the_types_agree_on_a_crate() {
+    let Some((mut e, files)) = real_crate("types-agree") else { return };
+    let most: usize = std::env::var("RACK_TEST_PLACES").map_or(usize::MAX, |n| n.parse().unwrap());
+    let places = words_of(&e, &files);
     let (mut times, mut shown, mut both, mut apart, mut opened) = (vec![], 0, 0, vec![], String::new());
-    for (file, line, character, word) in places.iter().step_by(every) {
+    for (file, line, character, word, _) in some_of(&places, most) {
         let at = format!("p/{file}");
         if *file != opened {
             e.open(&at);
@@ -333,4 +569,53 @@ fn the_names_and_the_types_agree_on_a_crate() {
     println!("{} words: {shown} shown, {both} of them by both; the first in {first:?}, 95 of 100 within {:?}, the last in {:?}", times.len(), times[times.len() * 95 / 100], times[times.len() - 1]);
     assert!(apart.is_empty(), "{} differ:\n{}", apart.len(), apart[..apart.len().min(40)].join("\n"));
     assert!(both > 0);
+}
+
+/// Somebody types in a real crate: 95 of 100 answers come within 100 ms, hovers and lists alike, each about a text that was just changed; and the
+/// name that the crate has at a place is offered there. See [`real_crate`]; it holds for a build with optimizations, as rack ships.
+#[test]
+fn names_are_offered_soon_in_a_crate() {
+    let Some((mut e, files)) = real_crate("types-soon") else { return };
+    let mut places = words_of(&e, &files);
+    // A name's first letter is typed, where the crate has the whole; and what declares a name, labels a clause or marks an item asks for none.
+    places.retain(|(file, _, _, word, at)| {
+        let source = e.text(&format!("p/{file}"));
+        let before = source[..*at].trim_end();
+        let is_new = ["fn", "let", "mut", "mod", "struct", "enum", "type", "const", "trait", "impl", "for", "<", "|", "pub", "ref", "(", ",", "{", "ghost", "ensures", "requires"].iter().any(|w| before.ends_with(w));
+        let line = source[source[..*at].rfind('\n').map_or(0, |n| n + 1)..].lines().next().unwrap().trim();
+        !is_new && !line.starts_with("#[") && !line.starts_with("#!") && line != format!("{word},") && !source[at + word.len()..].starts_with(':') && word.len() > 1
+    });
+    let (mut times, mut there, mut missing, mut version) = (vec![], 0, vec![], 10);
+    let mut opened = std::collections::BTreeSet::new();
+    for (n, (file, line, character, word, byte)) in some_of(&places, 200).enumerate() {
+        let path = format!("p/{file}");
+        let source = e.text(&path);
+        if opened.insert(file) {
+            e.open(&path);
+        }
+        version += 1;
+        let first = word.chars().next().unwrap().len_utf8();
+        let is_list = n % 4 != 3;
+        let typed = if is_list { format!("{}{}", &source[..byte + first], &source[byte + word.len()..]) } else { format!("{source}\n// {n}\n") };
+        let params = json!({"textDocument": {"uri": e.uri(&path)}, "position": {"line": line, "character": character + usize::from(is_list)}});
+        let begin = Instant::now();
+        e.change(&path, version, &typed);
+        let answer = e.ask(if is_list { "textDocument/completion" } else { "textDocument/hover" }, params);
+        times.push(begin.elapsed());
+        e.change(&path, version, &source);
+        if is_list {
+            let has = labels(&answer).contains(&word.as_str());
+            there += usize::from(has);
+            if !has {
+                missing.push(format!("{file}:{}: {word} ({} names, whole {})", line + 1, answer["items"].as_array().unwrap().len(), answer["isIncomplete"] != true));
+            }
+        }
+    }
+    // The first has the program's start in it.
+    let first = times.remove(0);
+    times.sort();
+    let within = times[(times.len() * 95).div_ceil(100) - 1];
+    println!("{} answers: the first in {first:?}, half in {:?}, 95 of 100 in {within:?}, all in {:?}; {there} names offered, not:\n{}", times.len(), times[times.len() / 2], times[times.len() - 1], missing.join("\n"));
+    assert!(there * 100 >= (there + missing.len()) * 90, "{there} names are offered, and {} are not", missing.len());
+    assert!(within <= Duration::from_millis(100), "95 of 100 answers take {within:?}");
 }

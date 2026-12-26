@@ -22,6 +22,8 @@ pub enum Question<'a> {
     Drop(&'a str),
     /// What is at this byte of a file. `number` comes back with the answer, and so does `version`.
     At { path: &'a str, number: u64, version: i64, offset: usize },
+    /// What can stand at this byte of a file, as far as so many milliseconds tell. A newer one ends it.
+    List { path: &'a str, number: u64, version: i64, offset: usize, within: u64 },
 }
 
 impl Question<'_> {
@@ -31,7 +33,7 @@ impl Question<'_> {
             Question::Hello(a) | Question::Drop(a) => &[a],
             Question::Crate { name, root } => &[name, root],
             Question::Interface { name, .. } => &[name],
-            Question::File { path, .. } | Question::At { path, .. } => &[path],
+            Question::File { path, .. } | Question::At { path, .. } | Question::List { path, .. } => &[path],
         };
         if let Some(long) = names.iter().find(|n| n.len() > MAX_NAME) {
             return too_long("a name", long.len());
@@ -47,6 +49,7 @@ impl Question<'_> {
             Question::File { path, text } => write!(w, "file {} {}\n{path}{text}", path.len(), text.len()),
             Question::Drop(path) => write!(w, "drop {}\n{path}", path.len()),
             Question::At { path, number, version, offset } => write!(w, "at {} {number} {version} {offset}\n{path}", path.len()),
+            Question::List { path, number, version, offset, within } => write!(w, "list {} {number} {version} {offset} {within}\n{path}", path.len()),
         }
     }
 }
@@ -95,18 +98,20 @@ mod tests {
             Question::File { path: evil, text: evil },
             Question::Drop(evil),
             Question::At { path: evil, number: 7, version: -1, offset: 3 },
+            Question::List { path: evil, number: 8, version: -1, offset: 3, within: 60 },
         ];
         let stream: Vec<u8> = all.iter().flat_map(|q| written(*q)).collect();
         let e = || evil.to_string();
-        let want = [("hello", vec!["c0".into()]), ("crate", vec![e(), e()]), ("interface", vec![e(), e()]), ("file", vec![e(), e()]), ("drop", vec![e()]), ("at", vec![e()])];
+        let want = [("hello", vec!["c0".into()]), ("crate", vec![e(), e()]), ("interface", vec![e(), e()]), ("file", vec![e(), e()]), ("drop", vec![e()]), ("at", vec![e()]), ("list", vec![e()])];
         assert_eq!(read(&stream), want.map(|(w, t)| (w.to_string(), t)));
         assert!(written(all[5]).starts_with(format!("at {} 7 -1 3\n", evil.len()).as_bytes()));
+        assert!(written(all[6]).starts_with(format!("list {} 8 -1 3 60\n", evil.len()).as_bytes()));
     }
 
     #[test]
     fn what_is_too_long_is_not_sent() {
         let (name, text) = ("x".repeat(MAX_NAME + 1), "x".repeat(MAX_FILE + 1));
-        for q in [Question::Drop(&name), Question::File { path: "a", text: &text }, Question::At { path: &name, number: 1, version: 1, offset: 1 }] {
+        for q in [Question::Drop(&name), Question::File { path: "a", text: &text }, Question::At { path: &name, number: 1, version: 1, offset: 1 }, Question::List { path: &name, number: 1, version: 1, offset: 1, within: 1 }] {
             let mut out = Vec::new();
             assert!(q.write(&mut out).unwrap_err().to_string().contains("longer than rattle-names takes") && out.is_empty());
         }

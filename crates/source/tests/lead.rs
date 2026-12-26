@@ -404,7 +404,7 @@ fn macros_are_offered_where_one_is_surely_there() {
 fn a_place_is_offered_what_it_takes() {
     let all = "struct Tooth { n: u8 } struct Unit; enum Bite { Soft } trait Chew {} fn f() {} const N: u8 = 1; static S: u8 = 1; mod deep {} ";
     let cases = [
-        ("fn t(x: ^) {}", "Tooth Bite deep Vec Option -Chew -f -N -S -t"),
+        ("fn t(x: ^) {}", "Tooth Bite deep Vec Option u8 str -Chew -f -N -S -t"),
         ("fn t(x: &mut ^) {}", "Tooth -f"),
         ("fn t(x: Vec<^>) {}", "Tooth -f"),
         ("fn t(x: (u8, ^)) {}", "Tooth -f"),
@@ -412,7 +412,7 @@ fn a_place_is_offered_what_it_takes() {
         ("fn t(x: u8, ^) {}", "-*"),
         ("fn t<^>() {}", "-*"),
         ("fn ^() {}", "-*"),
-        ("fn t<T: ^>() {}", "Chew deep -Tooth -f"),
+        ("fn t<T: ^>() {}", "Chew deep -Tooth -f -u8"),
         ("fn t<T>() where T: ^ {}", "Chew -Tooth"),
         ("fn t(x: impl ^) {}", "Chew -Tooth"),
         ("fn t(x: &dyn ^) {}", "Chew -Tooth"),
@@ -489,7 +489,7 @@ fn an_import_is_offered_what_it_can_bring() {
         ("use hexbite::deco^;", "decode -HexError"),
         ("use hexbite::deco^de;", "decode"),
         ("mod a { fn p() {} pub fn q() {} } use a::^;", "q -p"),
-        ("enum E { Round } use E::^;", "Round"),
+        ("enum E { Round } impl E { pub fn turn() {} } use E::^;", "Round -turn"),
         ("struct S; impl S { pub fn n() {} } use S::^;", "-*"),
         ("macro_rules! chew { () => {}; } mod a { use crate::^; }", "-chew!"),
         ("use ^;", "core std hexbite"),

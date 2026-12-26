@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
-use super::answer::{self, Answer, Asked};
+use super::answer::{self, Asked, Told};
 use super::decide::{Event, Life, asks, step};
 use super::question::{MAX_CRATE, MAX_FILE, MAX_NAME, Question};
 
@@ -49,10 +49,20 @@ pub type Hear = Arc<dyn Fn(u64, Said) + Send + Sync>;
 pub type Start = Box<dyn Fn(&Path) -> io::Result<Child>>;
 
 /// A question by its number, with its answer or, where it is known that none comes, nothing.
-pub type Settled = (u64, Option<Answer>);
+pub type Settled = (u64, Option<Told>);
+
+/// What is asked about a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    /// What is there.
+    Place,
+    /// What can stand there, as far as so many milliseconds tell. The program keeps to them by itself.
+    List { within: u64 },
+}
 
 struct Waiting {
     number: u64,
+    about: About,
     path: String,
     text: Arc<str>,
     version: i64,
@@ -100,10 +110,10 @@ impl Programs {
         Programs { start, hear, all: BTreeMap::new(), runs: 0, questions: 0, said: vec![] }
     }
 
-    /// Asks what is at a byte of a file, and gives the question's number, or nothing when it is not to be asked. `lock` tells one
+    /// Asks about a byte of a file, and gives the question's number, or nothing when it is not to be asked. `lock` tells one
     /// rack.lock from another: a run that was given another's interfaces is ended first. What that leaves unanswered is added to `settled`.
     #[allow(clippy::too_many_arguments)]
-    pub fn ask(&mut self, now: Instant, dir: &Path, lock: &str, files: &Files, path: &str, version: i64, offset: usize, settled: &mut Vec<Settled>) -> Option<u64> {
+    pub fn ask(&mut self, now: Instant, dir: &Path, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, settled: &mut Vec<Settled>) -> Option<u64> {
         let text = files.get(path)?.clone();
         let p = self.all.entry(dir.into()).or_insert_with(|| Program { life: Life::On, ends: VecDeque::new(), ended_on: VecDeque::new(), unready: false, run: None, last: now });
         let ended_on_this = !p.ended_on.is_empty() && p.ended_on.contains(&digest(path, &text));
@@ -136,11 +146,14 @@ impl Programs {
         let number = self.questions;
         let run = self.all.get_mut(dir)?.run.as_mut()?;
         run.give(files);
-        run.send(Question::At { path, number, version, offset });
+        run.send(match about {
+            About::Place => Question::At { path, number, version, offset },
+            About::List { within } => Question::List { path, number, version, offset, within },
+        });
         if run.waiting.is_empty() {
             run.since = now;
         }
-        run.waiting.push_back(Waiting { number, path: path.into(), text, version, offset });
+        run.waiting.push_back(Waiting { number, about, path: path.into(), text, version, offset });
         Some(number)
     }
 
@@ -151,7 +164,12 @@ impl Programs {
         let why = match said {
             Said::Line(line) => {
                 let Some(w) = run.waiting.front() else { return self.fail(now, &dir, "it answers what nobody asked") };
-                match answer::read(&line, Asked { number: w.number, version: w.version, text: &w.text, offset: w.offset }) {
+                let asked = Asked { number: w.number, version: w.version, text: &w.text, offset: w.offset };
+                let read = match w.about {
+                    About::Place => answer::read(&line, asked).map(Told::Place),
+                    About::List { .. } => answer::read_list(&line, asked).map(Told::List),
+                };
+                match read {
                     Ok(a) => {
                         let number = w.number;
                         run.waiting.pop_front();
@@ -306,13 +324,13 @@ impl Run {
             let mut stdout = BufReader::new(stdout);
             loop {
                 let mut line = Vec::new();
-                match stdout.by_ref().take(answer::MAX_ANSWER as u64 + 2).read_until(b'\n', &mut line) {
+                match stdout.by_ref().take(answer::MAX_LIST as u64 + 2).read_until(b'\n', &mut line) {
                     Ok(1..) if line.ends_with(b"\n") => {
                         line.pop();
                         hear(number, Said::Line(line));
                     }
                     // It broke off, or is longer than any answer.
-                    Ok(1..) if line.len() > answer::MAX_ANSWER => return hear(number, Said::Line(line)),
+                    Ok(1..) if line.len() > answer::MAX_LIST => return hear(number, Said::Line(line)),
                     _ => return hear(number, Said::End(last.join().unwrap_or_default())),
                 }
             }
