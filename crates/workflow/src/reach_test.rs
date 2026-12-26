@@ -10,7 +10,7 @@ use crate::workflow_test::{Fixture, lock_by_hand, want_code};
 use crate::*;
 
 const PLAIN: &str = r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["No theorem covers the whole executable"]}"#;
-const THREADS: &str = r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["No theorem covers the whole executable", "this program can start threads. What they share is not proved"]}"#;
+const THREADS: &str = r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["No theorem covers the whole executable"], "thread_notes": ["this program can start threads. What they share is not proved"]}"#;
 
 #[test]
 fn a_reach_that_does_not_say_what_it_has_to_is_refused() {
@@ -22,8 +22,8 @@ fn a_reach_that_does_not_say_what_it_has_to_is_refused() {
     };
     want_code("a missing file", Reach::read("app", &file), Code::BuildFailed, "app.verdict.reach.json cannot be read");
     let (plain, threads) = (read(PLAIN).unwrap(), read(THREADS).unwrap());
-    assert!(!plain.starts_threads && plain.of_threads().is_empty() && plain.target == "aarch64-macos");
-    assert_eq!(threads.of_threads(), &threads.notes[1..]);
+    assert!(!plain.starts_threads && plain.thread_notes().is_empty() && plain.target == "aarch64-macos");
+    assert_eq!((threads.notes.len(), threads.thread_notes()), (1, &["this program can start threads. What they share is not proved".to_string()][..]));
     // What a later compiler adds is passed over, and another form is not.
     assert_eq!(read(&PLAIN.replace("\"notes\"", "\"more\": {}, \"notes\"")).unwrap(), plain);
     for (text, why) in [
@@ -33,6 +33,10 @@ fn a_reach_that_does_not_say_what_it_has_to_is_refused() {
         (PLAIN.replace("\"No theorem covers the whole executable\"", ""), "has no note"),
         (PLAIN.replace("No theorem", "No\\ntheorem"), "no sentence"),
         (PLAIN.replace("false", "true"), "nothing of what holds for them"),
+        (PLAIN.replace("false", "true").replace("]}", "], \"thread_notes\": []}"), "nothing of what holds for them"),
+        (THREADS.replace("true", "false"), "can start no thread, and has notes on its threads"),
+        (PLAIN.replace("]}", "], \"thread_notes\": []}"), "can start no thread, and has notes on its threads"),
+        (THREADS.replace("this program can start threads. What they share is not proved", " "), "no sentence"),
     ] {
         want_code(&text, read(&text), Code::BuildFailed, why);
     }
@@ -67,7 +71,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     on(&mac, Some(THREADS), &|e| {
         let r = build(e, &dir, &Pick::Here, false).unwrap();
         let reach = r.built[0].reach.as_ref().expect("a Mac's program says how far its verdict reaches");
-        assert!(reach.starts_threads && notes(reach).len() == 2, "{reach:?}");
+        assert!(reach.starts_threads && notes(reach).len() == 1 && reach.thread_notes().len() == 1, "{reach:?}");
         assert_eq!(std::fs::read_to_string(&beside).unwrap(), THREADS);
         let said = f.said();
         assert!(said.contains("app: this program can start threads. What they share is not proved") && !said.contains("No theorem covers"), "{said}");
@@ -79,6 +83,11 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     on(&mac, None, &|e| {
         want_code("a build without the file", build(e, &dir, &Pick::Here, false), Code::BuildFailed, "rack cannot tell what its verdict does not cover on macOS");
         want_code("a verify without the file", verify(e, &dir, &Pick::Here, false).map(|r| r.verified), Code::BuildFailed, "app.verdict.reach.json");
+    });
+    // A run of the tests makes no program: it neither asks for the file nor needs it.
+    on(&mac, None, &|e| {
+        let r = test(e, &dir, &Pick::Here, false, None).unwrap();
+        assert!(r.passed && r.tested[0].target.as_deref() == Some("//:app_test"), "{r:?}");
     });
     std::fs::remove_file(&beside).unwrap();
     on(&f.manager, None, &|e| {

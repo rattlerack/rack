@@ -493,7 +493,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
         }
         step.done(rack_project::STATE_DIR.to_string() + "/out");
         for (name, reach) in &run.reach {
-            reach.of_threads().iter().for_each(|note| e.progress.note(format!("{name}: {note}")));
+            reach.thread_notes().iter().for_each(|note| e.progress.note(format!("{name}: {note}")));
         }
         Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, results })
     })();
@@ -746,7 +746,7 @@ fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Rea
     if !reach.is_empty() {
         b.push_str("\n## What is not proved on macOS\n\nIn the compiler's words, of each program:\n\n");
         for (name, r) in reach {
-            r.notes.iter().for_each(|note| b.push_str(&format!("- `{name}`, for {}: {note}.\n", r.target)));
+            r.all_notes().for_each(|note| b.push_str(&format!("- `{name}`, for {}: {note}.\n", r.target)));
         }
     }
     b.push_str("\n## Assumptions\n\n");

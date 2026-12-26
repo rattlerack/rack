@@ -331,7 +331,10 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
     let of = |b: &rack_workflow::Built| {
         let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
         // Only a macOS program's verdict says how far it reaches.
-        members.extend(b.reach.as_ref().map(|r| ("reach", J::obj([("target", J::str(&r.target)), ("startsThreads", J::Bool(r.starts_threads)), ("notes", J::strs(&r.notes))]))));
+        members.extend(b.reach.as_ref().map(|r| {
+            let threads = r.starts_threads.then(|| ("threadNotes", J::strs(r.thread_notes())));
+            ("reach", J::obj([("target", J::str(&r.target)), ("startsThreads", J::Bool(r.starts_threads)), ("notes", J::strs(&r.notes))].into_iter().chain(threads)))
+        }));
         members
     };
     let count = |n: usize| J::Int(n as i64);
@@ -612,9 +615,10 @@ mod tests {
             String::from_utf8(a.result.encode()).unwrap()
         };
         assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null}\n");
+        assert!(json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"#)).contains("\"startsThreads\":false,\"notes\":[\"whole\"]},"));
         assert_eq!(
-            json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole", "threads"]}"#)),
-            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\",\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null}\n"
+            json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole"], "thread_notes": ["threads"]}"#)),
+            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null}\n"
         );
     }
 
