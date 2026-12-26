@@ -41,7 +41,7 @@ exports.run = async () => {
 	assert.ok(marks().some(m => m.message.startsWith('`clamp` has goals')));
 
 	// The panel shows the goal of the function at the cursor, and follows it.
-	const panel = await extensions.getExtension('rattlerack.rack').activate();
+	const panel = await extensions.getExtension('BahramJoharshamshiri.rack').activate();
 	await commands.executeCommand('rack.goals.focus');
 	await window.showTextDocument(source);
 	const line = text => source.getText().split('\n').findIndex(l => l.includes(text));
