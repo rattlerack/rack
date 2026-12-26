@@ -123,6 +123,30 @@ compiler says of an invariant that is missing is there to copy too.
 To go from a function to its proofs in `proofs/`, use **Go to Implementations**, and from a proof to its function **Go to Declaration**. The panel has links
 to both. In Neovim, `:lua vim.lsp.buf.implementation()` and `:lua vim.lsp.buf.declaration()` do it, and `:lua vim.lsp.buf.code_action()` starts a proof.
 
+## See what a name leads to
+
+In a `.rt` file, point at the name of a function, a type or another item, where it is declared or where it is used. The editor shows:
+
+1. its declaration, with `requires` and `ensures` word for word as the source has them
+2. the conditions that it is under, and whether it is total
+3. its documentation
+4. its path, the crate and version it is from, and its file and line
+
+**Go to Definition** opens it there. In Neovim, `K` and `:lua vim.lsp.buf.definition()` do the two.
+
+This works for the items of your project, of the cans in `rack.lock`, and of Rattle's own library. It needs no check and reads the text as
+you type it, so also a file that is not saved or whose code is not complete.
+
+It reads only the source, and shows nothing where that does not settle which item is meant:
+
+- **A method or a field** after a `.`: that depends on the type of what is before it. `Type::name` is shown.
+- **A local, a parameter or a generic parameter**, and a function whose name one of them may have.
+- **Two items of one name**, such as two under different `#[cfg(…)]`, or `assert!`, of which the library has two.
+- **What a macro may write**, and names inside a macro's call, except in the library's own such as `format!`.
+- **Names inside `requires` and `ensures`.**
+
+If the names of a can show nothing, run `rack fetch` in the project's folder: the server downloads nothing. A can's file opens read-only.
+
 ## Specs and proofs
 
 In `.antt` files, hover, go to definition and formatting come from the AnTT of the project's own toolchain, which rack
