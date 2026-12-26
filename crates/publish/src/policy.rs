@@ -43,6 +43,8 @@ pub const RULE_STATUS: &str = "status";
 pub const RULE_REVIEW: &str = "review";
 pub const RULE_UNCOMMITTED: &str = "uncommitted";
 pub const RULE_UNPUBLISHED: &str = "unpublished";
+/// A recipe of the registry's for a library that its author packages.
+pub const RULE_RECIPE: &str = "recipe";
 /// An index that cannot be followed, or an entry that is not one.
 pub const RULE_INDEX: &str = "index";
 /// A version's commit that its repository does not have on a branch or tag.

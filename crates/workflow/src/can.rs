@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use rack_bazel::Confine;
 use rack_failure::{Code, Error, Result};
 use rack_publish::{CheckRequest, CheckResult, Prepared};
-use rack_project::{Member, Project, Workspace};
+use rack_project::{Generated, Member, Project, Workspace};
 use rack_registry::{Catalogs, Mode};
-use rack_schema::ProofReportStep;
+use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ProofReportStep, ToolchainRecord};
 use rack_toolchain::Installed;
 use rack_transport::{Cas, Held};
 use rack_trust::Catalog;
@@ -146,6 +146,8 @@ pub struct CanList {
     pub compared: rack_publish::Compared,
     /// The repository's NOTICE, when the can has none ([`rack_publish::notice_outside`]).
     pub notice_outside: Option<PathBuf>,
+    /// The can's files that a recipe takes from the root of the author's repository.
+    pub from_root: Vec<String>,
 }
 
 /// Lists the files that rack can prepare packs, from the project's folder alone: it reads no
@@ -160,7 +162,26 @@ pub fn can_list(dir: &Path) -> Result<CanList> {
     rack_publish::check_files(&tree)?;
     let compared = rack_publish::compare_with_commit(dir, &tree)?;
     let notice_outside = rack_publish::notice_outside(dir, &tree)?;
-    Ok(CanList { name: m.name, version: m.version, tree, left_out: rack_publish::left_out(dir)?, compared, notice_outside })
+    Ok(CanList { name: m.name, version: m.version, tree, left_out: rack_publish::left_out(dir)?, compared, notice_outside, from_root: vec![] })
+}
+
+/// The recipe at a path a user gave, and its name in what is wrong with it.
+fn read_recipe(path: &Path) -> Result<(Vec<u8>, String)> {
+    let shown = path.display().to_string();
+    let data = rack_project::read_bounded(path, MAX_MANIFEST_BYTES as u64)?.ok_or_else(|| Error::new(Code::InvalidArgument, format!("--recipe {shown} is not there")))?;
+    Ok((data, shown))
+}
+
+/// Lists the files of the can that a recipe makes of the library in `dir`, a folder of a clone of its
+/// author's repository, as HEAD has it.
+pub fn can_list_by_recipe(dir: &Path, recipe: &Path) -> Result<CanList> {
+    let (data, file) = read_recipe(recipe)?;
+    let (packaged, commit, _) = rack_publish::package_head(dir, &data, &file)?;
+    let m = &packaged.manifest;
+    let tree = packaged.tree(&crate::archive::generation_toolchain(&m.toolchain))?;
+    rack_publish::check_files(&tree)?;
+    let compared = rack_publish::Compared::Commit { commit, differences: vec![] };
+    Ok(CanList { name: m.name.clone(), version: m.version.clone(), tree, left_out: packaged.left_out, compared, notice_outside: None, from_root: packaged.from_root })
 }
 
 /// What a candidate is checked with: the staged library, resolved as whoever uses its can will
@@ -208,24 +229,172 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
         step.done(format!("toolchain {} checked", inst.id));
         let made = can_prepare_with(e, &o.p, m, &inst, &cat, out, true, || {
             let generated: Vec<_> = o.p.read_generated(&o.w, &inst.manifest)?.into_iter().filter(|g| g.folder == m.folder).collect();
-            let alone = Workspace::alone(m.manifest.clone(), m.text.clone())?;
-            let mut st = e.staged(&o.p, &alone, vec![m.manifest.name.clone()], &inst, vec![], Default::default());
-            st.top = o.p.dir.join(&m.folder);
-            let step = e.progress.begin("resolve");
-            e.progress.working_on(format!("{} from the registry alone, as its can will be", m.manifest.name));
-            let (l, held) = resolve_lock(e, &o.p, st.clone(), &cat, &record, &inst, &generated)?;
-            step.done("from the registry alone, as the can will be");
-            let roots = st.roots();
-            let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
-            st.releases = frozen_releases(&frozen);
-            st.cas_dir = Some(held.dir.clone());
-            st.expect = Some(l.cans.clone());
-            Ok(Candidate { st, lock_bytes: rack_project::encode_lock(&l)?, held: Some(held) })
+            alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), &cat, &record, &inst, &generated)
         });
         inst.release()?;
         made
     })();
     o.p.close()?;
+    result
+}
+
+/// Resolves the library in `top` from the latest catalog alone, as whoever uses its can will.
+#[allow(clippy::too_many_arguments)]
+fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generated: &[Generated]) -> Result<Candidate> {
+    let alone = Workspace::alone(manifest.clone(), text.to_vec())?;
+    let mut st = e.staged(p, &alone, vec![manifest.name.clone()], inst, vec![], Default::default());
+    st.top = top.to_path_buf();
+    let step = e.progress.begin("resolve");
+    e.progress.working_on(format!("{} from the registry alone, as its can will be", manifest.name));
+    let (l, held) = resolve_lock(e, p, st.clone(), cat, record, inst, generated)?;
+    step.done("from the registry alone, as the can will be");
+    let roots = st.roots();
+    let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
+    st.releases = frozen_releases(&frozen);
+    st.cas_dir = Some(held.dir.clone());
+    st.expect = Some(l.cans.clone());
+    Ok(Candidate { st, lock_bytes: rack_project::encode_lock(&l)?, held: Some(held) })
+}
+
+/// The folder `--out` names, absolute, once it is found to lie outside `dir`.
+fn outside(out: &Path, dir: &Path, what: &str) -> Result<PathBuf> {
+    let abs = std::path::absolute(out).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("cannot resolve --out {}", out.display())))?;
+    let abs = PathBuf::from(rack_publish::clean_path(&abs.to_string_lossy()));
+    if abs.starts_with(dir) {
+        return Err(Error::new(Code::InvalidArgument, format!("--out {} is inside {what}: what it makes is written outside it", out.display())));
+    }
+    Ok(abs)
+}
+
+/// A path with the links on the way to it followed, as far as it is there.
+fn resolved(path: &Path) -> Result<PathBuf> {
+    let failed = |err| Error::wrap(Code::InvalidArgument, err, format!("cannot resolve --out {}", path.display()));
+    let abs = std::path::absolute(path).map_err(failed)?;
+    for there in abs.ancestors() {
+        match fs::canonicalize(there) {
+            Ok(real) => return Ok(real.join(abs.strip_prefix(there).expect("an ancestor is a prefix"))),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(failed(err)),
+        }
+    }
+    Ok(abs)
+}
+
+/// Refuses a can whose name the toolchain has for something of its own.
+fn check_name(name: &str, inst: &Installed, cat: &Catalog) -> Result<()> {
+    match inst.names()?.clash(name, !cat.parsed.owners.contains_key(name)) {
+        Some(why) => Err(rack_publish::policy_error(rack_publish::RULE_NAME, rack_project::MANIFEST_FILE, format!("{name} {why} {}: a can needs a name of its own", inst.id))),
+        None => Ok(()),
+    }
+}
+
+/// The name of the folder of a build's logs, in the output of a library prepared by a recipe.
+const LOGS: &str = "reports";
+
+/// Makes what is submitted of a library that a recipe packages (rack can prepare --recipe): the can is
+/// put together from what HEAD has of `dir`, a folder of a clone of its author's repository, and checked, built
+/// and tested as any other, resolved from the latest catalog. Nothing is written in that repository: the
+/// project is made in `out`, which also keeps the logs, and is taken away again.
+pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> Result<Prepared> {
+    let step = e.progress.begin("inputs");
+    let (data, file) = read_recipe(recipe)?;
+    let abs = outside(&resolved(out)?, &rack_publish::repository_root(dir)?, "the author's repository")?;
+    let (packaged, _, source) = rack_publish::package_head(dir, &data, &file)?;
+    let m = &packaged.manifest;
+    let cat = e.manager.catalog(e.cancel, false)?;
+    let (record, inst) = lockable_toolchain(e, &cat, &m.toolchain)?;
+    step.done(format!("toolchain {} checked", inst.id));
+    let step = e.progress.begin("files");
+    for path in &packaged.from_root {
+        e.progress.note(format!("{path} is the one at the root of the author's repository"));
+    }
+    if !packaged.left_out.is_empty() {
+        e.progress.note(format!("not in the can: {}", packaged.left_out.join(", ")));
+    }
+    match &source {
+        Some(s) if !s.pushed => e.progress.note(format!("no branch or tag of {} is known here to have commit {}", s.repository, s.commit)),
+        _ => {}
+    }
+    let made = (|| {
+        let tree = packaged.tree(&inst.manifest)?;
+        rack_publish::check_can(&tree, &inst.manifest)?;
+        check_name(&m.name, &inst, &cat)?;
+        step.done(count_of(tree.files.len(), "file"));
+        rack_publish::prepare_out(&abs)?;
+        let work = temp_dir(&abs, "project-").map_err(|err| Error::wrap(Code::Io, err, format!("cannot make a project folder in --out {}", out.display())))?;
+        let checked = check_apart(e, &work.join(&m.name), &tree, (m, &data), &cat, &record, &inst);
+        let logs = keep_logs(&work.join(&m.name), &abs.join(LOGS));
+        let removed = rack_project::remove_tree(&work).map_err(|err| Error::wrap(Code::Io, err, format!("cannot remove {}", work.display())));
+        let lock = checked.map_err(|err| relocated(err, &work.join(&m.name), &abs.join(LOGS)))?;
+        logs?;
+        removed?;
+        let step = e.progress.begin("pack");
+        let made = rack_publish::write_prepared(&tree, &inst.manifest, source.as_ref(), &abs)?;
+        rack_project::write_file_atomic(&abs.join(rack_project::LOCK_FILE), &lock, 0o644)?;
+        step.done(format!("{}@{}", m.name, m.version));
+        Ok(made)
+    })();
+    inst.release()?;
+    made
+}
+
+/// Writes a can's tree as a project in `dir`, resolves, builds and tests it there, and returns its lock.
+fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed) -> Result<Vec<u8>> {
+    for f in &tree.files {
+        let target = dir.join(&f.path);
+        let parent = target.parent().unwrap_or(dir);
+        fs::create_dir_all(parent).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", parent.display())))?;
+        fs::write(&target, &f.data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {}", target.display())))?;
+    }
+    let p = Project::open(dir, e.lock_wait)?;
+    let checked = (|| {
+        let generated = p.read_generated(&Workspace::alone(m.clone(), text.to_vec())?, &inst.manifest)?;
+        let c = alone(e, &p, dir, (m, text), cat, record, inst, &generated)?;
+        let checked = check_candidate(e, &p, &c);
+        if let Some(held) = c.held {
+            held.release();
+        }
+        checked.map(|()| c.lock_bytes)
+    })();
+    p.close()?;
+    checked
+}
+
+/// Moves the logs of the project in `dir` to `to`, if its build left any.
+fn keep_logs(dir: &Path, to: &Path) -> Result<()> {
+    match fs::rename(dir.join(rack_project::REPORTS_DIR), to) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::wrap(Code::Io, err, format!("cannot keep the logs in {}", to.display()))),
+        _ => Ok(()),
+    }
+}
+
+/// A failure that names a log of the project in `dir`, naming it where [`keep_logs`] put it.
+fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
+    if let Some(log) = err.details.get_mut("log")
+        && let Ok(rest) = Path::new(log.as_str()).strip_prefix(dir.join(rack_project::REPORTS_DIR))
+    {
+        *log = to.join(rest).to_string_lossy().into_owned();
+    }
+    err
+}
+
+/// Builds a candidate with every proof checked and runs its tests, keeping the reports of both in the project.
+fn check_candidate(e: &Env, p: &Project, c: &Candidate) -> Result<()> {
+    let s = (e.sandbox)()?;
+    let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
+    let (c, err) = check_library(e, &*s, &c.st, &parent.join("out"));
+    let result = match &c.test {
+        Some(test) => {
+            let build = BUILD_REPORTS.keep(p, c.build.as_ref(), Ok(()));
+            TEST_REPORTS.keep(p, Some(test), err).and(build)
+        }
+        // The tests did not run, or there are none: an earlier run's reports are not this one's.
+        None => {
+            let tests = TEST_REPORTS.keep(p, None, Ok(()));
+            BUILD_REPORTS.keep(p, c.build.as_ref(), err).and(tests)
+        }
+    };
+    let _ = rack_project::remove_tree(&parent);
     result
 }
 
@@ -237,11 +406,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     if m.manifest.kind != "lib" {
         return Err(only_libraries(name));
     }
-    let abs = std::path::absolute(out).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("cannot resolve --out {}", out.display())))?;
-    let abs = PathBuf::from(rack_publish::clean_path(&abs.to_string_lossy()));
-    if abs.starts_with(&dir) {
-        return Err(Error::new(Code::InvalidArgument, format!("--out {} is inside the project: what it makes is written outside it", out.display())));
-    }
+    let abs = outside(out, &dir, "the project")?;
     let step = e.progress.begin("files");
     let tree = rack_publish::read_project(&dir)?;
     rack_publish::check_can(&tree, &inst.manifest)?;
@@ -261,30 +426,10 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     if let Some(notice) = rack_publish::notice_outside(&dir, &tree)? {
         e.progress.note(rack_publish::notice_remark(&notice));
     }
-    let new = !cat.parsed.owners.contains_key(name);
-    if let Some(why) = inst.names()?.clash(name, new) {
-        return Err(rack_publish::policy_error(rack_publish::RULE_NAME, rack_project::MANIFEST_FILE, format!("{name} {why} {}: a can needs a name of its own", inst.id)));
-    }
+    check_name(name, inst, cat)?;
     step.done(count_of(tree.files.len(), "file"));
     let c = candidate()?;
-    let checked = (|| {
-        let s = (e.sandbox)()?;
-        let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
-        let (c, err) = check_library(e, &*s, &c.st, &parent.join("out"));
-        let result = match &c.test {
-            Some(test) => {
-                let build = BUILD_REPORTS.keep(p, c.build.as_ref(), Ok(()));
-                TEST_REPORTS.keep(p, Some(test), err).and(build)
-            }
-            // The tests did not run, or there are none: an earlier run's reports are not this one's.
-            None => {
-                let tests = TEST_REPORTS.keep(p, None, Ok(()));
-                BUILD_REPORTS.keep(p, c.build.as_ref(), err).and(tests)
-            }
-        };
-        let _ = rack_project::remove_tree(&parent);
-        result
-    })();
+    let checked = check_candidate(e, p, &c);
     if let Some(held) = c.held {
         held.release();
     }

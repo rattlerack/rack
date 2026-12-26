@@ -290,6 +290,9 @@ pub struct Ledger {
     pub toolchains: Vec<ToolchainRecord>,
     pub releases: Vec<CanRecord>,
     pub owners: Vec<Owner>,
+    /// The digest of the recipe of each release, by can and version, that the registry packages. The
+    /// catalog's payload does not have it.
+    pub recipes: BTreeMap<(String, String), String>,
     /// What the platform list has, which the catalog's payload does not.
     pub files: Vec<PlatformFile>,
     pub proofs: Vec<PlatformProof>,
@@ -357,6 +360,11 @@ impl Ledger {
         self.releases.iter().find(|r| r.name == name && r.version == version)
     }
 
+    /// The digest of the recipe that a release was packaged by, or none when its author did.
+    pub fn recipe(&self, name: &str, version: &str) -> Option<&String> {
+        self.recipes.get(&(name.to_string(), version.to_string()))
+    }
+
     /// A can's owner.
     pub fn owner(&self, name: &str) -> Option<&str> {
         self.owners.iter().find(|o| o.name == name).map(|o| o.login.as_str())
@@ -386,11 +394,17 @@ impl Ledger {
             }
             Change::Publish { release, review } => {
                 n.releases.push(release.clone());
+                if let Some(recipe) = &review.recipe {
+                    n.recipes.insert((release.name.clone(), release.version.clone()), recipe.clone());
+                }
                 if n.owner(&release.name).is_none() {
                     n.owners.push(Owner { name: release.name.clone(), login: review.submitter.clone() });
                 }
             }
-            Change::Attest { release, .. } => {
+            Change::Attest { release, review } => {
+                if review.recipe.as_ref() != self.recipe(&release.name, &release.version) {
+                    return Err(policy_error(RULE_REVIEW, "", format!("the review of {}@{} does not name the recipe that it was published by", release.name, release.version)));
+                }
                 let toolchain = &release.supported_toolchains[0];
                 for r in n.releases.iter_mut().filter(|r| r.name == release.name && r.version == release.version) {
                     r.supported_toolchains.push(toolchain.clone());

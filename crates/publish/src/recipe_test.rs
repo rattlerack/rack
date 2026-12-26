@@ -1,0 +1,218 @@
+//! Cans that the registry packages by a recipe, from a repository that has nothing of rack's.
+
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+
+use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
+use rack_schema::{CanRecord, Entry, EntryVersion, Status};
+
+use crate::fixture_test::*;
+use crate::registry_test::Fixture;
+use crate::*;
+
+const AUTHORS_BUILD: &[u8] = b"load(\"@rattle//bazel:rules.bzl\", \"rattle_library\")\n\nrattle_library(name = \"hexbite\")\n";
+
+/// The library as [`lib_tree`] packages it, which is what its recipe has to make of it.
+fn whole(f: &Fixture) -> Tree {
+    lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]).set(NOTICE_FILE, b"Tables from elsewhere\n")
+}
+
+fn recipe_path(f: &Fixture, version: &str) -> std::path::PathBuf {
+    f.index_dir().join(RECIPES_DIR).join("hexbite").join(format!("{version}.toml"))
+}
+
+/// Commits the library as its author has it, in the folder `checker` of a repository whose root has the
+/// LICENSE and the NOTICE, with Bazel files of his own and no rack.toml. `edit` changes the repository
+/// before the commit. The index lists it by its recipe, with the digest of the can `want`.
+fn submit(f: &Fixture, want: &Tree, edit: Option<&dyn Fn(&Path)>) -> Submitted {
+    let origin = f.temp("author");
+    for file in &want.files {
+        let to = match file.path.as_str() {
+            MANIFEST_FILE | MODULE_FILE | BUILD_FILE => continue,
+            LICENSE_FILE | NOTICE_FILE => origin.join(&file.path),
+            path => origin.join("checker").join(path),
+        };
+        write_file(&to, &file.data);
+    }
+    for folder in ["", "checker"] {
+        write_file(&origin.join(folder).join(BUILD_FILE), AUTHORS_BUILD);
+        write_file(&origin.join(folder).join(MODULE_FILE), b"module(name = \"hexbite\")\n");
+    }
+    write_file(&origin.join("checker/check/Lib.antt"), b"-- not the can's\n");
+    git(&origin, &["init", "-q", "-b", "main"]);
+    if let Some(edit) = edit {
+        edit(&origin);
+    }
+    git(&origin, &["add", "-A"]);
+    git(&origin, &["commit", "-q", "-m", "hexbite 1.0.0"]);
+    let clone = f.temp("clone");
+    git(&origin, &["clone", "-q", ".", clone.to_str().unwrap()]);
+    git(&clone, &["remote", "set-url", "origin", "https://github.com/alice/hexbite.git"]);
+    let recipe = want.get(MANIFEST_FILE).unwrap();
+    write_file(&recipe_path(f, "1.0.0"), recipe);
+    let v = EntryVersion {
+        version: "1.0.0".into(),
+        repository: "https://github.com/alice/hexbite".into(),
+        folder: "checker".into(),
+        commit: git(&clone, &["rev-parse", "HEAD"]),
+        sha256: rack_project::sha256(&pack("hexbite", "1.0.0", want).unwrap()),
+        recipe: Some(rack_project::sha256(recipe)),
+        state: Status::Active,
+        reason: None,
+    };
+    let text = format!("schema = 1\nowner = \"alice\"\nowner-id = 5\n\n{}", v.text());
+    assert_eq!(Entry::parse("hexbite", text.as_bytes()).unwrap().versions, [v]);
+    std::fs::write(f.entry_file("hexbite"), text).unwrap();
+    Submitted { name: "hexbite".into(), version: "1.0.0".into(), clone }
+}
+
+// A library that its author packages and the same one that a recipe does are one can: the same
+// archive, and a signed record that differs in where the source is and in nothing else. So whatever reads the
+// one reads the other, a rack that knows no recipe among them.
+#[test]
+fn test_a_recipe_makes_the_can_that_its_author_would() {
+    let mut own = Fixture::new();
+    let tree = whole(&own);
+    let s = own.submit(&tree, "alice", None);
+    let by_author = own.publish(&s);
+    let mut f = Fixture::new();
+    let s = submit(&f, &tree, None);
+    let c = f.review(&s, "").unwrap();
+    assert_eq!(c.can.tree, tree);
+    let by_recipe = f.publish(&s);
+    assert_eq!((by_recipe.source_repo.as_str(), by_recipe.source_path.as_str()), ("https://github.com/alice/hexbite", "checker"));
+    let placed = |r: &CanRecord| CanRecord { source_commit: String::new(), source_path: String::new(), published_at: T0, proof_report_sha256_by_toolchain: Default::default(), proof_report_url_by_toolchain: Default::default(), ..r.clone() };
+    assert_eq!(placed(&by_recipe), placed(&by_author));
+
+    // The ledger keeps the recipe, the catalog that a client takes says nothing of it, and nothing is left to do.
+    f.reopen();
+    let digest = rack_project::sha256(tree.get(MANIFEST_FILE).unwrap());
+    assert_eq!(f.state.ledger.recipe("hexbite", "1.0.0"), Some(&digest));
+    assert!(f.state.ledger.plan(&f.index()).unwrap().is_empty());
+    let envelope = f.snapshot();
+    let client = f.client();
+    let taken = f.taken(&client, &envelope).unwrap();
+    assert!(!String::from_utf8(taken.payload).unwrap().contains(&digest), "the catalog names the recipe");
+}
+
+// LICENSE and NOTICE are each the folder's own where it has one, and the root's where it has none.
+#[test]
+fn test_the_root_gives_only_what_the_folder_lacks() {
+    let mut f = Fixture::new();
+    let tree = whole(&f);
+    let s = submit(&f, &tree.set(NOTICE_FILE, b"the library's\n"), Some(&|origin| {
+        write_file(&origin.join("checker/NOTICE"), b"the library's\n");
+        write_file(&origin.join("NOTICE"), b"the root's\n");
+    }));
+    let c = f.review(&s, "").unwrap();
+    assert_eq!(c.can.tree.get(NOTICE_FILE), Some(&b"the library's\n"[..]));
+    let recipe = tree.get(MANIFEST_FILE).unwrap();
+    let (p, _, source) = package_head(&s.clone.join("checker"), recipe, "recipe").unwrap();
+    assert_eq!(p.from_root, ["LICENSE"]);
+    assert_eq!(p.left_out, ["BUILD.bazel", "MODULE.bazel", "check/"]);
+    let source = source.unwrap();
+    assert_eq!((source.folder.as_str(), source.pushed, source.recipe), ("checker", true, Some(rack_project::sha256(recipe))));
+}
+
+// What the author's repository may not have, each named for what it is.
+#[test]
+fn test_what_refuses_a_recipe() {
+    let mut f = Fixture::new();
+    let tree = whole(&f);
+    let mut refused = |edit: &dyn Fn(&Path), rule: &str, mention: &str| {
+        let s = submit(&f, &tree, Some(edit));
+        let err = f.review(&s, "").unwrap_err();
+        assert!(rule_of(&err) == rule && err.to_string().contains(mention), "{err} (rule {}): want {rule}, {mention:?}", rule_of(&err));
+    };
+    refused(&|o| write_file(&o.join("checker/rack.toml"), b"schema = 1\n"), RULE_RECIPE, "its author packages it");
+    refused(&|o| std::fs::remove_file(o.join("LICENSE")).unwrap(), RULE_FILES, "the library's folder and the root of its repository have no LICENSE");
+    refused(
+        &|o| {
+            std::fs::rename(o.join("LICENSE"), o.join("LICENSE.md")).unwrap();
+            write_file(&o.join("checker/license"), b"MIT\n");
+        },
+        RULE_FILES,
+        "have no LICENSE; the folder has license; the root has LICENSE.md",
+    );
+    refused(&|o| std::fs::rename(o.join("checker/src"), o.join("checker/Src")).unwrap(), RULE_FILES, "Src differs only in case from src");
+    for name in ["LICENSE", "NOTICE"] {
+        refused(
+            &|o| {
+                std::fs::rename(o.join(name), o.join("text")).unwrap();
+                symlink("text", o.join(name)).unwrap();
+            },
+            RULE_FILES,
+            &format!("{name} at the repository's root is a link"),
+        );
+        refused(&|o| std::fs::set_permissions(o.join(name), std::fs::Permissions::from_mode(0o755)).unwrap(), RULE_FILES, &format!("{name} at the repository's root is executable"));
+        refused(
+            &|o| {
+                // A submodule: a commit in the tree, with a repository of its own in its folder.
+                std::fs::remove_file(o.join(name)).unwrap();
+                let sub = o.join(name);
+                write_file(&sub.join("a"), b"a");
+                git(&sub, &["init", "-q", "-b", "main"]);
+                git(&sub, &["add", "-A"]);
+                git(&sub, &["commit", "-q", "-m", "a"]);
+            },
+            RULE_FILES,
+            &format!("{name} at the repository's root is a commit, not a file"),
+        );
+    }
+    refused(&|o| write_file(&o.join("checker/src/ffi.rt"), b"extern \"C\" {}\n"), RULE_FOREIGN, "the word extern");
+}
+
+// The index holds each recipe for the version that names it, and what a version was published by stays.
+#[test]
+fn test_a_recipe_and_its_version_are_bound() {
+    let mut f = Fixture::new();
+    let tree = whole(&f);
+    let s = submit(&f, &tree, None);
+    let (recipe, entry) = (std::fs::read(recipe_path(&f, "1.0.0")).unwrap(), std::fs::read_to_string(f.entry_file("hexbite")).unwrap());
+    let refused = |f: &Fixture, file: &str, mention: &str| {
+        let err = f.state.ledger.plan(&f.index()).unwrap_err();
+        assert!(rule_of(&err) == RULE_INDEX && err.to_string().contains(mention), "{err}: want {mention:?}");
+        assert_eq!(err.details.get("file").map(String::as_str), Some(file));
+    };
+    let line = entry.lines().find(|l| l.starts_with("recipe = ")).unwrap().to_string() + "\n";
+    let reset = |f: &Fixture| {
+        write_file(&recipe_path(f, "1.0.0"), &recipe);
+        std::fs::write(f.entry_file("hexbite"), &entry).unwrap();
+    };
+    for published in [false, true] {
+        if published {
+            f.publish(&s);
+        }
+        write_file(&recipe_path(&f, "1.0.0"), &[&recipe[..], b"# changed\n"].concat());
+        refused(&f, "cans/hexbite.toml", "is not that of recipes/hexbite/1.0.0.toml");
+        want_rule(f.review(&s, ""), RULE_INDEX);
+        std::fs::remove_file(recipe_path(&f, "1.0.0")).unwrap();
+        refused(&f, "cans/hexbite.toml", "the index has no recipes/hexbite/1.0.0.toml");
+        reset(&f);
+        f.edit_entry("hexbite", &line, "");
+        refused(&f, "recipes/hexbite/1.0.0.toml", "lists no hexbite@1.0.0 that names a recipe");
+        reset(&f);
+        write_file(&recipe_path(&f, "1.1.0"), &recipe);
+        refused(&f, "recipes/hexbite/1.1.0.toml", "lists no hexbite@1.1.0");
+        std::fs::remove_file(recipe_path(&f, "1.1.0")).unwrap();
+    }
+    // Another recipe, or none, that the index itself agrees on is still not what was published.
+    let changed = [&recipe[..], b"# changed\n"].concat();
+    write_file(&recipe_path(&f, "1.0.0"), &changed);
+    f.edit_entry("hexbite", &rack_project::sha256(&recipe), &rack_project::sha256(&changed));
+    refused(&f, "cans/hexbite.toml", "a published version's packaging never changes");
+    reset(&f);
+    std::fs::remove_file(recipe_path(&f, "1.0.0")).unwrap();
+    f.edit_entry("hexbite", &line, "");
+    refused(&f, "cans/hexbite.toml", "a published version's packaging never changes");
+    reset(&f);
+    assert!(f.state.ledger.plan(&f.index()).unwrap().is_empty());
+    // The folder of recipes holds nothing else.
+    for (path, what) in [("notes.txt", "is not a can's folder"), ("hexbite/notes.txt", "is not a recipe")] {
+        let at = f.index_dir().join(RECIPES_DIR).join(path);
+        write_file(&at, b"x");
+        let err = Index::read(&f.index_dir()).unwrap_err();
+        assert!(rule_of(&err) == RULE_INDEX && err.to_string().contains(what), "{err}");
+        std::fs::remove_file(at).unwrap();
+    }
+}

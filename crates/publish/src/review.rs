@@ -12,7 +12,8 @@ use crate::archive::{archive_name, pack};
 use crate::index::Index;
 use crate::policy::{Can, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS, check_can, policy_error, read_manifest};
 use crate::state::State;
-use crate::tree::Git;
+use crate::recipe::Packaged;
+use crate::tree::{Git, Tree};
 
 /// The product the release registry publishes toolchains as. A can is published as a product of its
 /// own name.
@@ -54,6 +55,8 @@ pub struct Candidate {
     /// The bytes of the can's entry in the index.
     pub entry: Vec<u8>,
     pub can: Can,
+    /// The digest of the recipe that packages the can, or none when its author does.
+    pub recipe: Option<String>,
     /// The can's canonical archive, rebuilt from the reviewed source.
     pub archive: Vec<u8>,
     /// Whether publication adds a new version, or adds a toolchain to a published one.
@@ -93,6 +96,7 @@ impl Candidate {
             submitter: self.record.owner.clone(),
             index_commit: String::new(),
             reviewer: Some(String::new()),
+            recipe: self.recipe.clone(),
         }
     }
 }
@@ -130,11 +134,25 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     if v.state != Status::Active && published.is_none() {
         return Err(policy_error(RULE_STATUS, "", format!("{}@{} is {} in the index and was never published: it is not published now", listed.name, listed.version, v.state)));
     }
-    let tree = Git::new(listed.clone).read_version(v)?;
-    let selected = read_manifest(&tree)?.toolchain;
+    let git = Git::new(listed.clone);
+    let from = match listed.index.recipe(listed.name, v)? {
+        None => From::Author(git.read_version(v)?),
+        Some((recipe, file)) => {
+            git.check_source(v)?;
+            From::Recipe(Box::new(git.package(&v.commit, &v.folder, recipe, &file)?))
+        }
+    };
+    let selected = match &from {
+        From::Author(tree) => read_manifest(tree)?.toolchain,
+        From::Recipe(p) => p.manifest.toolchain.clone(),
+    };
     let target = if target.is_empty() { selected.clone() } else { target.to_string() };
     let (own, own_names) = s.ledger_toolchain(toolchains, &selected)?;
     let (target_toolchain, target_names) = if target != selected { s.ledger_toolchain(toolchains, &target)? } else { (own.clone(), own_names.clone()) };
+    let tree = match from {
+        From::Author(tree) => tree,
+        From::Recipe(p) => p.tree(&own)?,
+    };
     let can = check_can(&tree, &own)?;
     let m = &can.manifest;
     if m.name != listed.name || m.version != listed.version {
@@ -175,17 +193,27 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
         reason: None,
         published_at: published.map_or(now, |p| p.published_at),
     };
-    let c = Candidate { entry: indexed.data.clone(), can, archive, attest: published.is_some(), toolchain: target_toolchain, record };
+    let c = Candidate { entry: indexed.data.clone(), can, recipe: v.recipe.clone(), archive, attest: published.is_some(), toolchain: target_toolchain, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
     // checked build has yet to write.
     s.ledger.apply(&c.change(&c.review_to_come(), "", ""))?;
     Ok(c)
 }
 
+/// A version's can as its author has it, or as a recipe packages it.
+enum From {
+    Author(Tree),
+    Recipe(Box<Packaged>),
+}
+
 /// Checks that a review record is of this candidate.
 pub(crate) fn check_review(c: &Candidate, r: &Review) -> Result<()> {
     if r.name != c.record.name || r.version != c.record.version {
         return Err(policy_error(RULE_REVIEW, "", format!("the review is of {}@{}, not of {}@{}", r.name, r.version, c.record.name, c.record.version)));
+    }
+    if r.recipe != c.recipe {
+        let says = |r: &Option<String>| r.clone().unwrap_or_else(|| "none".into());
+        return Err(policy_error(RULE_REVIEW, "", format!("the review names the recipe {}, and the index {}", says(&r.recipe), says(&c.recipe))));
     }
     Ok(())
 }

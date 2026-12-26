@@ -1,0 +1,113 @@
+//! rack can list and rack can prepare with a recipe, in a clone of a repository that has nothing of
+//! rack's. Bazel is played, as in untested_test.rs.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rack_failure::Code;
+use rack_schema::Entry;
+
+use crate::untested_test::{PLAIN, library, with};
+use crate::workflow_test::{Fixture, want_code};
+use crate::*;
+
+const NOTICE: &str = "Tables from elsewhere\n";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=rack test", "-c", "user.email=test@rattlerack.test", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Every file below a folder, with its bytes.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if e.is_dir() { out.extend(files(&e)) } else { out.insert(e.clone(), std::fs::read(&e).unwrap()); }
+    }
+    out
+}
+
+/// The library `wire`, as its author has it in `lib/` of a clone of a repository on GitHub, at a release's tag;
+/// and the recipe that packages it, outside the clone.
+fn authors(f: &Fixture) -> (PathBuf, PathBuf) {
+    let made = library(f, PLAIN);
+    let (clone, recipe) = (f.temp("clone"), f.temp("recipe"));
+    std::fs::create_dir_all(clone.join("lib")).unwrap();
+    for name in ["src", "specs", "proofs", "README.md"] {
+        std::fs::rename(made.join(name), clone.join("lib").join(name)).unwrap();
+    }
+    std::fs::rename(made.join("LICENSE"), clone.join("LICENSE")).unwrap();
+    std::fs::rename(made.join("rack.toml"), &recipe).unwrap();
+    std::fs::write(clone.join("NOTICE"), NOTICE).unwrap();
+    std::fs::write(clone.join("lib/BUILD.bazel"), "# the author's\n").unwrap();
+    std::fs::write(clone.join("MODULE.bazel"), "module(name = \"wire\")\n").unwrap();
+    git(&clone, &["init", "-q", "-b", "main"]);
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-q", "-m", "wire"]);
+    git(&clone, &["tag", "v0.1.0"]);
+    git(&clone, &["remote", "add", "origin", "https://github.com/alice/wire.git"]);
+    (clone, recipe)
+}
+
+// The library is prepared as any other, with the author's clone left as it was.
+#[test]
+fn a_library_is_prepared_by_a_recipe() {
+    let f = Fixture::new();
+    let (clone, recipe) = authors(&f);
+    let (dir, before, out) = (clone.join("lib"), files(&clone), f.temp("prepared"));
+
+    let list = can_list_by_recipe(&dir, &recipe).unwrap();
+    assert_eq!((&list.from_root[..], &list.left_out[..]), (&["LICENSE".to_string(), "NOTICE".to_string()][..], &["BUILD.bazel".to_string()][..]));
+    assert_eq!(list.tree.get("NOTICE"), Some(NOTICE.as_bytes()));
+
+    let (made, ran) = with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &out).unwrap());
+    assert_eq!(ran, ["build //:wire"]);
+    let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
+    assert!(said.contains("NOTICE is the one at the root of the author's repository") && said.contains("not in the can: BUILD.bazel"), "{said}");
+    assert_eq!(made.sha256, rack_project::sha256(&rack_publish::pack("wire", "0.1.0", &list.tree).unwrap()), "can list shows another can than can prepare makes");
+    assert_eq!(files(&clone), before, "the author's clone changed");
+    let (_, table) = made.version.unwrap();
+    let v = Entry::parse("wire", format!("schema = 1\nowner = \"alice\"\nowner-id = 5\n\n{table}").as_bytes()).unwrap().versions.remove(0);
+    assert_eq!((v.repository.as_str(), v.folder.as_str(), v.commit), ("https://github.com/alice/wire", "lib", git(&clone, &["rev-parse", "HEAD"])));
+    assert_eq!((v.sha256, v.recipe), (made.sha256, Some(rack_project::sha256(&std::fs::read(&recipe).unwrap()))));
+    let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, [&format!("can-wire-0.1.0-{}.tar.gz", rack_project::sha256(&std::fs::read(&made.archive_path).unwrap())), "rack.lock", "reports", "version.toml"]);
+    assert!(out.join("reports/build.log").is_file());
+}
+
+// A build that fails leaves its log in --out, where the failure says, and no table to submit; what is
+// refused before a build leaves nothing.
+#[test]
+fn a_recipe_that_fails_leaves_its_log_and_no_table() {
+    let f = Fixture::new();
+    let (clone, recipe) = authors(&f);
+    let (dir, before, out) = (clone.join("lib"), files(&clone), f.temp("prepared"));
+    let prepare = |out: &Path| with(&f, "the theorem of a test", |e| can_prepare_by_recipe(e, &dir, &recipe, out)).0;
+    want_code("--out in the clone, beside the library", prepare(&clone.join("prepared")), Code::InvalidArgument, "inside the author's repository");
+    let link = f.temp("link");
+    std::os::unix::fs::symlink(&clone, &link).unwrap();
+    want_code("--out in the clone, by a link to it", prepare(&link.join("a/prepared")), Code::InvalidArgument, "inside the author's repository");
+    let err = prepare(&out).unwrap_err();
+    let log = std::fs::canonicalize(&out).unwrap().join("reports/build.log");
+    assert_eq!((err.code, err.details.get("log").map(PathBuf::from)), (Code::TestFailed, Some(log.clone())), "{err}");
+    assert!(log.is_file());
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "more than the logs is left");
+
+    let elsewhere = f.temp("other");
+    std::fs::write(&recipe, "schema = 1\n").unwrap();
+    want_code("a recipe that is no rack.toml", prepare(&elsewhere), Code::Policy, "is invalid");
+    std::fs::remove_file(&recipe).unwrap();
+    want_code("a recipe that is not there", prepare(&elsewhere), Code::InvalidArgument, "is not there");
+    assert!(!elsewhere.exists());
+    assert_eq!(files(&clone), before, "the author's clone changed");
+}

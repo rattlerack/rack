@@ -115,6 +115,7 @@ impl Registry {
             submitter: OWNER.into(),
             index_commit: format!("{:040x}", self.listed),
             reviewer: Some("test-reviewer".into()),
+            recipe: None,
         };
         let file = self.root.join(format!("review-{}.json", self.listed));
         fs::write(&file, rack_schema::canonical(&review.value()).unwrap()).unwrap();

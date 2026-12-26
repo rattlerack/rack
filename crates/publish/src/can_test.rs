@@ -33,7 +33,7 @@ fn test_prepare_is_deterministic() {
     let home = Home::new("prepare");
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: "a".repeat(40), pushed: true };
+    let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: "a".repeat(40), pushed: true, recipe: None };
     let mut results = Vec::new();
     let mut versions = Vec::new();
     for (i, (mode, mtime)) in [(0o644, T0), (0o600, T0.add(1000 * 3600))].into_iter().enumerate() {
@@ -550,7 +550,7 @@ fn test_source_of_a_project() {
     let commit = git(&top, &["rev-parse", "HEAD"]);
     for url in ["https://github.com/alice/tools", "https://github.com/alice/tools.git", "git@github.com:alice/tools.git", "ssh://git@github.com/alice/tools.git"] {
         git(&top, &["remote", "set-url", "origin", url]);
-        assert_eq!(find(), Some(Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: commit.clone(), pushed: false }), "{url}");
+        assert_eq!(find(), Some(Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: commit.clone(), pushed: false, recipe: None }), "{url}");
     }
     git(&top, &["update-ref", "refs/remotes/origin/main", &commit]);
     assert!(find().unwrap().pushed);

@@ -692,6 +692,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         submitter: "alice".into(),
         index_commit: "3333333333333333333333333333333333333333".into(),
         reviewer: (review == ReviewPolicy::Required).then(|| "reviewer".into()),
+        recipe: None,
     };
     let review_file = f.home.path().join("review.json");
     std::fs::write(&review_file, rack_schema::canonical(&given.value()).unwrap()).unwrap();
@@ -946,7 +947,7 @@ fn test_can_list() {
     assert_eq!(r["files"][7]["sizeBytes"], std::fs::metadata(dir.join("src/lib.rt")).unwrap().len(), "{r}");
     assert_eq!(r["leftOut"], serde_json::json!([".gitignore", "tools/"]), "{r}");
     assert!(r["repository"] == false && r["commit"].is_null() && r["notAsCommitted"] == serde_json::json!([]), "{r}");
-    assert!(r["noticeOutside"].is_null(), "{r}");
+    assert!(r["noticeOutside"].is_null() && r["fromRoot"] == serde_json::json!([]), "{r}");
 
     // The can is in a folder of a repository whose NOTICE it does not hold.
     std::fs::create_dir(home.path().join(".git")).unwrap();

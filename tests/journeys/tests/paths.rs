@@ -102,7 +102,7 @@ fn a_path_that_cannot_be_used_is_refused_by_its_options_name() {
     let init = ["registry", "init", "--repo", "new", "--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--public-key", &public, "--review", "required"];
     let validate = ["registry", "validate", "--repo", "registry", "--index", "index", "--name", "frames", "--version", &v, "--source", "frames"];
     let build = ["registry", "build", "--repo", "registry", "--index", "index", "--name", "frames", "--version", &v, "--source", "frames", "--toolchain", "0.1.0", "--out", "out"];
-    let review = Review { name: "frames".into(), version: v.clone(), submitter: "alice".into(), index_commit: "3".repeat(40), reviewer: Some("reviewer".into()) };
+    let review = Review { name: "frames".into(), version: v.clone(), submitter: "alice".into(), index_commit: "3".repeat(40), reviewer: Some("reviewer".into()), recipe: None };
     fs::write(w.at("review.json"), rack_schema::canonical(&review.value()).unwrap()).unwrap();
     let publish = ["registry", "publish", "--repo", "registry", "--index", "index", "--source", "frames", "--build", "empty", "--review", "review.json"];
     let snapshot = ["registry", "snapshot", "--repo", "registry", "--sequence", "1", "--out", "out"];

@@ -15,7 +15,7 @@ pub const MAX_ENTRY_BYTES: usize = 256 << 10;
 pub const ROOT_FOLDER: &str = ".";
 
 const FIELDS: [&str; 4] = ["schema", "owner", "owner-id", "version"];
-const VERSION_FIELDS: [&str; 7] = ["version", "repository", "folder", "commit", "sha256", "yanked", "revoked"];
+const VERSION_FIELDS: [&str; 8] = ["version", "repository", "folder", "commit", "sha256", "recipe", "yanked", "revoked"];
 
 /// What the index says of a can.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,8 @@ pub struct EntryVersion {
     pub commit: String,
     /// The SHA-256 of the can's archive.
     pub sha256: String,
+    /// The SHA-256 of the index's recipe that packages it, or none when its author does.
+    pub recipe: Option<String>,
     pub state: Status,
     /// Why it is yanked or revoked.
     pub reason: Option<String>,
@@ -139,6 +141,7 @@ impl EntryVersion {
         let folder = f.string("folder", &check_source_folder)?;
         let commit = f.string("commit", &check_commit)?;
         let sha256 = f.string("sha256", &check_digest)?;
+        let recipe = f.optional("recipe", &check_digest)?;
         let reason = bounded_text(1, MAX_REASON_CHARACTERS);
         let (state, reason) = match (f.optional("yanked", &reason)?, f.optional("revoked", &reason)?) {
             (None, None) => (Status::Active, None),
@@ -146,7 +149,7 @@ impl EntryVersion {
             (None, Some(why)) => (Status::Revoked, Some(why)),
             (Some(_), Some(_)) => return Err(f.error("yanked", "is given with revoked: a revoked version is not yanked too")),
         };
-        Ok(EntryVersion { version, repository, folder, commit, sha256, state, reason })
+        Ok(EntryVersion { version, repository, folder, commit, sha256, recipe, state, reason })
     }
 
     /// The `[[version]]` table as an author adds it to the entry.
@@ -155,6 +158,9 @@ impl EntryVersion {
         let fields = [("version", &self.version), ("repository", &self.repository), ("folder", &self.folder), ("commit", &self.commit), ("sha256", &self.sha256)];
         for (name, value) in fields {
             out.push_str(&format!("{name} = {}\n", Toml::from(value.as_str())));
+        }
+        if let Some(recipe) = &self.recipe {
+            out.push_str(&format!("recipe = {}\n", Toml::from(recipe.as_str())));
         }
         if let Some(why) = &self.reason {
             out.push_str(&format!("{} = {}\n", self.state.as_str(), Toml::from(why.as_str())));

@@ -23,7 +23,7 @@ pub use named::{did_not_run, listed};
 pub use pick::Pick;
 pub use doc::{Documented, DocResult, doc, registry_reference};
 pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, cache_prune, check, deps, fetch, run, test, verify};
-pub use can::{CanList, can_list, can_prepare, registry_check};
+pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_check};
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use quick::{Quick, Trial};
 pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, check_staged, resolve, test_staged};
@@ -36,6 +36,8 @@ mod kept_test;
 mod members_test;
 #[cfg(test)]
 mod proofs_test;
+#[cfg(test)]
+mod recipe_test;
 #[cfg(test)]
 mod untested_test;
 #[cfg(test)]

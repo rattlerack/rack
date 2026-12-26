@@ -26,14 +26,16 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/Proofs.lean` | rack's decisions about reusing proof results, of sections 7.6 and 12 (S05, F24): `reuse`, which runs may take kept results and which may add to them; `decideRecord`, what becomes of a record in the store; `decideImport`, whether a file's results are taken; and `budget` and `kept`, how much the store holds and what gives way. |
 | `RackFormal/ProofsLaws.lean` | Their laws, proved and registered as lungo claims: `rack verify` and the check of a release take no result; a run in which a project's code runs adds none; a run is given only records that are whole, unharmed and under their own key; an import is taken only when every record in it is good, and a refusal names one that is not; and the store leaves the room that rack needs, and drops nothing that had room. |
 
-| `RackFormal/Index.lean` | The index of cans of sections 8.4 and 8.5: `plan`, what a run does so that the registry has what the index says. |
-| `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source and stays revoked once it is, and only what is new is published and as its owner's. |
+| `RackFormal/Index.lean` | The index of cans of sections 8.4 and 8.5: `plan`, what a run does so that the registry has what the index says, its recipes among it. |
+| `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source, its recipe or its having none among it, and stays revoked once it is, each recipe is the one that its version names, and only what is new is published and as its owner's. |
+| `RackFormal/Recipe.lean` | What a can is made of when the registry packages it, of section 8.4: `take`, which files a recipe's can has and from where, or why the recipe is refused. |
+| `RackFormal/RecipeLaws.lean` | Their laws, proved and registered as lungo claims: the packaging is the recipe's and rack's, never the author's; the root of the repository gives only a LICENSE or a NOTICE that the library's folder lacks; nothing of the library's own is lost; each file is from one place; and a recipe is refused exactly where the author has a rack.toml or there is no LICENSE. |
 | `RackFormal/Editor.lean` | `rack lsp`'s decisions about the checks of a project: `step`, when one starts and whether another follows it; and `shown`, what a file shows once one ends. |
 | `RackFormal/EditorLaws.lean` | Their laws, proved and registered as lungo claims: one check runs at a time, and the last request is met by a check that began no earlier, however saves and checks fall together; a file is shown free of faults only when its very text was checked and none was found in it; a file that rack could not check, or did not get to, says so, and no other does; faults are put only on the text they were found in; and a check that passes leaves none on a text it read. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
-`step` the ledger's `apply`, its `step_platforms` the platform list's and its `plan` the index's, `crates/toolchain` the store's steps, `crates/project`
+`step` the ledger's `apply`, its `step_platforms` the platform list's, its `plan` the index's and its `take` the recipe's, `crates/toolchain` the store's steps, `crates/project`
 `decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
 `decideUpdate`, `crates/terminal` the decisions about showing a command, and `crates/lsp` the language server's. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
@@ -45,7 +47,7 @@ proved claim covers. The tests run `crates/trust` and the model on every T02 cas
 and on 20,000 generated cases, `crates/publish` and the model on every refusal, at
 the 500-release capacity and on 2,000 random sequences of 40 ledger events,
 `crates/trust` and the model on 20,000 generated platform lists, `crates/publish` and the model on 2,000 random sequences of 30 events of that list,
-`crates/publish` and the model on 20,000 random pairs of an index and a registry and every combination of a pull request's facts,
+`crates/publish` and the model on 20,000 random pairs of an index and a registry, with the index's recipes, and on every combination of the files that a library's folder and its repository's root may have,
 `crates/toolchain` and the model on 2,000 random sequences of installs, removals and
 default changes from random stores, `crates/project` and the model on every
 combination of a lock's facts with two members', of the generated files' states, of the facts of a check's parts, of the answers of its trials and of a kept or imported proof result,

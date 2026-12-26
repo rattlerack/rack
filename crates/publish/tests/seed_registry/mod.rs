@@ -153,6 +153,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             folder: ROOT_FOLDER.into(),
             commit: git(&clone, step, &["rev-parse", "HEAD"]),
             sha256: rack_project::sha256(&archive),
+            recipe: None,
             state: Status::Active,
             reason: None,
         };
@@ -165,6 +166,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             submitter: owner.into(),
             index_commit: format!("{step:040x}"),
             reviewer: Some("reviewer".into()),
+            recipe: None,
         };
 
         let c = review(&s, Listed { index: &index, name, version: "1.0.0", clone: &clone }, "", &toolchains, at(step + 1)).unwrap();

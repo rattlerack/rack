@@ -21,8 +21,8 @@ active release when `--version` is absent, fails with `RESOLUTION` (exit 5).
 
 | Command | `result` with `--json` |
 |---|---|
-| `rack can list` | `{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, repository, commit, notAsCommitted: [{path, state}]}`: run in the project of a library crate. The [files of its can](#files-of-a-can), and in `leftOut` the files and folders beside `rack.toml` that are not in it, a folder with `/` at its end; `.git` and `.rack` are not named. `noticeOutside` is the `NOTICE` at the repository's root when the can, in a folder below, has none; otherwise null. `repository` says whether the project is in a git repository, and `commit` is its HEAD, null when it has none. `notAsCommitted` names each can file that is not what that commit has, with state `not-committed`, `changed`, `mode` (committed as an executable, a link or a submodule) or `missing` (committed, but not in the folder). It needs no lock, toolchain or network, builds nothing and writes nothing. A file that a can may not hold, or a missing one that it needs, fails with `POLICY`. |
-| `rack can prepare --out DIR` | `{archivePath, versionPath, sha256}`: run in the project of a library crate. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#failure-reports) are kept in `.rack/reports/`. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace). |
+| `rack can list` | `{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, fromRoot, repository, commit, notAsCommitted: [{path, state}]}`: run in the project of a library crate. The [files of its can](#files-of-a-can), and in `leftOut` the files and folders beside `rack.toml` that are not in it, a folder with `/` at its end; `.git` and `.rack` are not named. `noticeOutside` is the `NOTICE` at the repository's root when the can, in a folder below, has none; otherwise null. `repository` says whether the project is in a git repository, and `commit` is its HEAD, null when it has none. `notAsCommitted` names each can file that is not what that commit has, with state `not-committed`, `changed`, `mode` (committed as an executable, a link or a submodule) or `missing` (committed, but not in the folder). It needs no lock, toolchain or network, builds nothing and writes nothing. A file that a can may not hold, or a missing one that it needs, fails with `POLICY`. With `--recipe FILE` it lists the can that [a recipe](#recipes) makes of the library, and `fromRoot` names the files that are from the repository's root; without, `fromRoot` is empty. |
+| `rack can prepare --out DIR` | `{archivePath, versionPath, sha256}`: run in the project of a library crate. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#failure-reports) are kept in `.rack/reports/`. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace). With `--recipe FILE` it prepares a library that [a recipe](#recipes) packages. |
 
 ### A member of a workspace
 
@@ -31,6 +31,29 @@ that its `dependencies` name must be published in the version they give: otherwi
 with those members' names in `details.members`. rack then resolves the member from the latest catalog, builds it
 against the published cans, never against the other members' folders, and writes the lock it made for that to
 `DIR/rack.lock`. The workspace's lock may be stale, and does not change.
+
+### Recipes
+
+A library whose author keeps no packaging files in the repository can be published by a **recipe**: its `rack.toml`, kept beside its entry in
+[the index](#the-index-of-cans). The author's repository stays as it is.
+
+Run `rack can list --recipe FILE` or `rack can prepare --recipe FILE --out DIR` in the library's folder of a clone of the author's
+repository, at the commit to publish. rack reads the files from that commit, not from the folder, and makes the can of these:
+
+| File of the can | From |
+|---|---|
+| `rack.toml` | the recipe |
+| `MODULE.bazel`, `BUILD.bazel` | rack, which generates them from the recipe |
+| `src/`, `specs/`, `proofs/`, `lemmas/`, `README.md` | the library's folder |
+| `LICENSE`, `NOTICE` | the library's folder; each that it lacks, from the repository's root |
+
+The author's own `MODULE.bazel` and `BUILD.bazel` are not in the can. A `rack.toml` in the library's folder refuses the recipe (rule
+`recipe`), since the author packages the library then. When neither place has a file `LICENSE`, the recipe is refused (`files`), and the message
+names files such as `LICENSE.md` that are there. Every other rule holds as for any can.
+
+`can prepare` resolves the library from the latest catalog and needs no lock. It writes nothing in the clone: DIR gets the archive,
+`version.toml`, the lock it made as `rack.lock`, and the build's and tests' [logs](cli.md#failure-reports) in `reports/`, which are there when
+the build fails too. DIR must be new or empty, and outside the clone.
 
 ### Files of a can
 
@@ -60,7 +83,8 @@ failure with `PROOF_FAILED` or `TEST_FAILED` (exit 6).
 ## The index of cans
 
 The index lists every can and version. A pull request that is merged there makes a can available in the registry.
-`cans/NAME.toml` in [github.com/rattlerack/cans](https://github.com/rattlerack/cans) is the entry of the can NAME, and the folder holds nothing else. An entry is
+`cans/NAME.toml` in [github.com/rattlerack/cans](https://github.com/rattlerack/cans) is the entry of the can NAME, and the folder holds nothing else. `recipes/NAME/VERSION.toml` is the [recipe](#recipes) of a version that has one, and
+that folder holds nothing else either. An entry is
 TOML 1.1, at most 256 KiB:
 
 | Field | |
@@ -77,13 +101,14 @@ TOML 1.1, at most 256 KiB:
 | `folder` | the can's folder from the repository's root, or `.` for the root |
 | `commit` | the full commit, 40 hexadecimal digits, which must be on a branch or tag of that repository |
 | `sha256` | the SHA-256 of the can's archive |
+| `recipe` | the SHA-256 of `recipes/NAME/VERSION.toml`, for a version that a recipe packages; absent for any other |
 | `yanked` or `revoked` | why the version is withdrawn, 1 to 512 characters; absent for an active version |
 
 A commit on no branch or tag is refused because GitHub serves the commits of a repository's forks, and of pull requests
 nobody merged, as the repository's own.
 
-A pull request may not list a version twice, take a published version away, give one another repository, folder, commit or digest, or
-take back a revocation. A version withdrawn before it was published never is.
+A pull request may not list a version twice, take a published version away, give one another repository, folder, commit, digest or recipe, or
+take back a revocation. Each recipe is named by its version, and each version that names one has it there. A version withdrawn before it was published never is.
 
 ## The publication policy
 
@@ -104,6 +129,7 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | `source-mutation` | a source whose archive is not the one the index names |
 | `index` | an entry that is not one; an index that cannot be followed |
 | `owner` | a can whose name another owner holds |
+| `recipe` | a recipe for a library whose folder has a `rack.toml` |
 | `unpublished` | a member of a workspace that depends on another member the registry has not published in that version |
 | `uncommitted` | in a git repository, a can file that is not what the commit has, or no commit |
 | `toolchain`, `dependency` | a toolchain that is not active; a dependency whose minimum version is not an active release checked with the toolchain |
@@ -126,7 +152,7 @@ Each can has a page on [rattlerack.com](https://rattlerack.com):
 | Address | Contents |
 |---|---|
 | `/cans` | every can by its newest active version, with its description, licence, toolchains and status, and a search of names and descriptions |
-| `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, a link to its source at the published commit, versions, status and reason, licence, dependencies, dependents, toolchains, archive and proof reports |
+| `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, a link to its source at the published commit, versions, status and reason, licence, dependencies, dependents, toolchains, archive and proof reports; and, for a version that a [recipe](#recipes) packages, that the registry adds the packaging, with a link to the recipe |
 | `/cans/NAME/VERSION/docs` | the can's reference: its public interface with its contracts, read from its source |
 | `/cans/NAME/VERSION/source` | the files of its archive |
 

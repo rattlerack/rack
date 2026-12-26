@@ -189,6 +189,7 @@ impl TestRegistry {
             folder: folder.into(),
             commit: git(&clone, &["rev-parse", "HEAD"]),
             sha256: rack_project::sha256(&archive),
+            recipe: None,
             state: Status::Active,
             reason: None,
         };

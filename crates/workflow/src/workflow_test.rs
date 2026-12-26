@@ -49,7 +49,7 @@ pub(crate) struct Fixture {
     catalog: Catalog,
     pub manager: Manager,
     pub cancel: Cancel,
-    progress: Arc<Mutex<Vec<u8>>>,
+    pub(crate) progress: Arc<Mutex<Vec<u8>>>,
 }
 
 /// Progress written to `out` as lines, each thing worked on told.
