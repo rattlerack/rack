@@ -26,13 +26,18 @@ pub fn a_real_build_is_seen_told_and_cancelled() -> Outcome {
     a.set("TERM", "xterm-256color");
     let shown = |dir: &Path, args: &[&str]| Session::start(a.scoped(&rack, dir, args), [true, false, true], "", (100, 30));
 
-    // The one toolchain of the catalog is asked about, and its download and unpacking are shown. Its tools are tried in
-    // less time than may pass between two pictures of the view, so what is waited for then is what stays on it to the end.
+    // The one toolchain of the catalog is asked about, and its download and unpacking are shown, with a row
+    // for each step. Trying its tools can take less time than there is between two frames.
     let mut s = shown(&a.home, &["toolchain", "install"]);
     s.sees(&format!("› {}", manifest.id)).types("\r");
-    s.sees_within(LONG, "›◐ download").sees_within(LONG, " MB/s · ").sees_within(LONG, "›◐ unpack").sees_within(LONG, " files, each as the archive lists it");
+    s.sees_within(LONG, "›◐ download").sees_within(LONG, " MB/s · ").sees_within(LONG, "›◐ unpack").sees(" · try tools");
     let e = s.end_within(LONG);
     assert!(e.code == 0 && e.given_back && e.screen.iter().any(|l| l.starts_with(&format!("✓ installed toolchain {}", manifest.id))), "{e:?}");
+    // As lines, every step is told, however short it is.
+    let b = site.place("b");
+    let ran = b.raw(&rack, &b.home, &["toolchain", "install", &manifest.id]);
+    in_order(&ran.stderr, &["[3/5] unpack  done", "[4/5] try tools  started", "[4/5] try tools  done: Bazel, the compiler and AnTT run", "[5/5] install  done", &format!("✓ installed toolchain {}", manifest.id)]);
+    assert_eq!(ran.code, 0, "{ran:?}");
     a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let work = a.work();
     a.cli(&rack, &work, 0, &["init", "seen", "--kind", "bin"]);
