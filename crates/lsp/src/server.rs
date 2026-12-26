@@ -12,7 +12,7 @@ use rack_project::{LOCK_FILE, MANIFEST_FILE, WORKSPACE_FILE};
 use serde_json::{Value, json};
 
 use crate::decide::{Checks, Event as About, Faults, FileFacts, shown, step};
-use crate::goals::{self, Checked, Goals, Now, Starting, Texts};
+use crate::goals::{self, Checked, Disk, Goals, Now, Starting, Texts};
 use crate::marks::{self, Verdict};
 use crate::sources::{self, Libraries, Names, Stores};
 use crate::typing::answer::Answer;
@@ -118,8 +118,8 @@ struct Project {
     /// The sources that the running check reads, as they were on disk when it began.
     reads: Texts,
     goals: Goals,
-    /// The sources as they are on disk. One that no editor has open and that is changed is seen by the next check.
-    disk: Option<Texts>,
+    /// The sources as they were on disk. One that no editor has open and that is changed is seen by the next question about a name, or the next check.
+    disk: Option<Disk>,
     /// The sources as they are now, and whether one changed since.
     now: Option<Now>,
     stale: bool,
@@ -504,7 +504,8 @@ impl<W: Write> Server<W> {
     /// Starts a check of the project or workspace at `top`.
     fn check(&mut self, top: &Path) -> io::Result<()> {
         let looked = self.looked(top);
-        let reads = goals::on_disk(&goals::members(top));
+        let disk = Disk::read(&goals::members(top));
+        let reads = disk.texts.clone();
         let read = self.docs.values().filter(|d| d.project.as_deref() == Some(top) && fs::read_to_string(&d.path).is_ok_and(|t| t == d.text)).map(|d| (d.path.clone(), d.text.clone())).collect();
         let mut c = Command::new(&self.setup.program);
         // Offline: a save asks the network for nothing, and downloads no toolchain.
@@ -514,7 +515,7 @@ impl<W: Write> Server<W> {
         }
         let started = c.spawn();
         let p = self.projects.get_mut(top).expect("a check is of a known project");
-        (p.looked, p.read, p.last, p.disk, p.reads, p.stale) = (looked, read, None, Some(reads.clone()), reads, true);
+        (p.looked, p.read, p.last, p.disk, p.reads, p.stale) = (looked, read, None, Some(disk), reads, true);
         let (events, at) = (self.events.clone(), top.to_path_buf());
         match started {
             Ok(mut child) => {
@@ -615,14 +616,23 @@ impl<W: Write> Server<W> {
         Some(ask(&mut p.goals, p.now.as_ref()?, &file, line, p.checks != Checks::Idle))
     }
 
+    /// Has a project's sources read again if one was written since: no editor tells of a file that it does not have open.
+    fn look_at_disk(&mut self, top: &Path) {
+        if let Some(p) = self.projects.get_mut(top)
+            && p.disk.as_ref().is_some_and(|d| !d.is_current(&goals::members(top)))
+        {
+            (p.disk, p.stale) = (None, true);
+        }
+    }
+
     /// Reads a project's sources as the editor has them, unless nothing changed since it last did.
     fn now(&mut self, top: &Path) {
         let Some(p) = self.projects.get_mut(top) else { return };
         if p.now.is_none() || p.stale {
             let members = goals::members(top);
             let open = self.docs.values().filter(|d| d.project.as_deref() == Some(top)).map(|d| (d.path.clone(), d.text.as_str().into())).collect();
-            let disk = p.disk.get_or_insert_with(|| goals::on_disk(&members));
-            p.now = Some(Now::new(members, disk, &open, p.now.take()));
+            let disk = p.disk.get_or_insert_with(|| Disk::read(&members));
+            p.now = Some(Now::new(members, &disk.texts, &open, p.now.take()));
             p.stale = false;
         }
     }
@@ -635,6 +645,9 @@ impl<W: Write> Server<W> {
     /// Answers what is at a place of a Rattle file: what to show of it, or where it is declared. Where only the types say it, that comes once the
     /// toolchain's rattle-names has answered.
     fn at_name(&mut self, id: Value, params: Value, shown: bool) -> io::Result<()> {
+        if let Some((.., top, true)) = self.place_at(&params) {
+            self.look_at_disk(&top);
+        }
         // Where a name settled by the source is declared, no type is needed for.
         let settled = self.led(&params)?;
         if (shown || !settled) && let Some((number, asked)) = self.ask_types(&params, shown)? {

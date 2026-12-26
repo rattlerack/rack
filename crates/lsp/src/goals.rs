@@ -5,8 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use rack_source::{Function, Source, Unread, read_functions};
 use serde_json::{Value, json};
@@ -43,25 +45,61 @@ pub type Texts = BTreeMap<PathBuf, Rc<str>>;
 /// The folders of a crate that hold its sources.
 const TREES: [&str; 4] = ["src", "specs", "lemmas", PROOFS];
 
-/// The members' sources on disk. One that cannot be read is left out, as the check says so.
-pub fn on_disk(members: &[Member]) -> Texts {
-    fn walk(dir: &Path, out: &mut Texts) {
+/// Calls `each` with every file of the members' sources on disk.
+fn walk(members: &[Member], each: &mut impl FnMut(PathBuf, &fs::DirEntry)) {
+    fn within(dir: &Path, each: &mut impl FnMut(PathBuf, &fs::DirEntry)) {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let path = e.path();
             match e.file_type() {
-                Ok(kind) if kind.is_dir() => walk(&path, out),
-                Ok(kind) if kind.is_file() => {
-                    if let Ok(text) = fs::read_to_string(&path) {
-                        out.insert(path, text.into());
-                    }
-                }
+                Ok(kind) if kind.is_dir() => within(&e.path(), each),
+                Ok(kind) if kind.is_file() => each(e.path(), &e),
                 _ => {}
             }
         }
     }
+    members.iter().flat_map(|m| TREES.map(|tree| m.dir.join(tree))).for_each(|dir| within(&dir, each));
+}
+
+/// The members' sources on disk. One that cannot be read is left out, as the check says so.
+pub fn on_disk(members: &[Member]) -> Texts {
     let mut out = Texts::new();
-    members.iter().flat_map(|m| TREES.map(|tree| m.dir.join(tree))).for_each(|dir| walk(&dir, &mut out));
+    walk(members, &mut |path, _| {
+        if let Ok(text) = fs::read_to_string(&path) {
+            out.insert(path, text.into());
+        }
+    });
     out
+}
+
+/// What tells whether a file was written since: its time, its size and its inode.
+type Stamps = BTreeMap<PathBuf, Option<(SystemTime, u64, u64)>>;
+
+fn stamps(members: &[Member]) -> Stamps {
+    let mut out = Stamps::new();
+    walk(members, &mut |path, e| {
+        let stamp = e.metadata().ok().and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
+        out.insert(path, stamp);
+    });
+    out
+}
+
+/// The members' sources as they were on disk when they were read.
+#[derive(Debug)]
+pub struct Disk {
+    pub texts: Texts,
+    stamps: Stamps,
+}
+
+impl Disk {
+    pub fn read(members: &[Member]) -> Disk {
+        // A file that is written in between has another stamp than this one, and is read again.
+        let stamps = stamps(members);
+        Disk { texts: on_disk(members), stamps }
+    }
+
+    /// Whether every file is still the one that was read.
+    pub fn is_current(&self, members: &[Member]) -> bool {
+        self.stamps == stamps(members)
+    }
 }
 
 fn functions(m: &Member, texts: &Texts) -> Result<Vec<Function>, Unread> {
