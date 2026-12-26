@@ -31,6 +31,8 @@ fn fake_host(root: &Path) -> Host {
     h.arch = "amd64".into();
     h.cgroups = Box::new(|| Err(Error::new(Code::UnsupportedHost, "this fake host's cgroup is not delegated to this user")));
     h.sandbox = Box::new(|| Err(Error::new(Code::Internal, "this fake host has no sandbox")));
+    // Not what the computer that runs the tests has: proof results are kept only where there is room.
+    h.free_bytes = Box::new(|_| Ok(1 << 40));
     h
 }
 
