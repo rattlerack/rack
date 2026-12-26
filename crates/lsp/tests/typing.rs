@@ -27,6 +27,9 @@ done
 "#;
 const RIGHT: &str = r#"echo "{\"n\":$n,\"version\":$version,\"span\":[$offset,$((offset + 1))],\"kind\":\"expression\",\"type\":\"u8\",\"headers\":\"now\"}""#;
 
+/// Hangs, and does not end when it is told to. It is the run's own process, so that nothing is left once that is killed.
+const HANGS: &str = "{ trap '' INT; exec sleep 1000; }";
+
 struct Bench {
     dir: PathBuf,
     programs: Programs,
@@ -159,8 +162,14 @@ fn an_answer_that_nobody_asked_for_ends_the_run() {
 
 #[test]
 fn a_run_that_hangs_is_ended() {
-    let mut b = Bench::new("hangs", "sleep 1000");
+    let mut b = Bench::new("hangs", HANGS);
     let (one, two) = (b.ask("ab").unwrap(), b.ask("ab").unwrap());
+    // The clock is the test's, so the run has to be there before its time is over.
+    let until = Instant::now() + Duration::from_secs(10);
+    while !b.log("a").iter().any(|l| l.starts_with("at ")) {
+        assert!(Instant::now() < until, "the run does not begin");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let begin = b.now;
     assert_eq!(b.programs.next_look(), Some(begin + FIRST));
     b.now = begin + FIRST - Duration::from_millis(1);
@@ -170,7 +179,7 @@ fn a_run_that_hangs_is_ended() {
     assert!(b.programs.log()[0].contains("late") && b.programs.running() == 0);
 
     // Once a run has answered, it has less time.
-    b.answers("a", &format!("[ $n -gt 3 ] && sleep 1000; {RIGHT}"));
+    b.answers("a", &format!("[ $n -gt 3 ] && {HANGS}; {RIGHT}"));
     b.ask("ac").unwrap();
     while b.hear().is_empty() {}
     let last = b.ask("ac").unwrap();
@@ -236,7 +245,7 @@ fn one_that_nothing_is_prepared_for_waits_for_a_check() {
 
 #[test]
 fn another_lock_has_another_run() {
-    let mut b = Bench::new("lock", "[ $offset = 1 ] && [ -e hold ] && sleep 1000; ");
+    let mut b = Bench::new("lock", "[ $offset = 1 ] && [ -e hold ] && exec sleep 1000; ");
     fs::write(b.dir.join("a/hold"), "").unwrap();
     let f = files(&[("src/lib.rt", "ab")]);
     let (one, _) = b.ask_of("a", "one", &f);
