@@ -2,7 +2,7 @@
 //! What it cannot read is an error that says where: a page that left an item out would say that there is none.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::items::{Around, Call, Called, Crate, Declaration, Declared, Item, Kind, Lines, Member, Module, Part, Place, Reexport, Seen, Span, Unread, Variant, joined};
 use crate::lex::{Lexed, Lexeme, is_name, lex};
@@ -135,6 +135,12 @@ struct Parser<'a> {
     foreign: usize,
     /// What is there for the crate's tests alone is read too.
     tests: bool,
+    /// The bracket that closes each one, by its token; the number of tokens for one that is not closed as it should be, or is none.
+    closers: Vec<usize>,
+    /// How far the item that is being read is indented, when reading leniently.
+    indent: usize,
+    /// The lines that start with a `}`, by their indent: once one is asked for.
+    ends: Option<HashMap<usize, Vec<usize>>>,
     /// Where the tokens end that it reads: before the last, inside a block that is read by itself.
     end: usize,
     /// Where the last name that was read is.
@@ -165,7 +171,9 @@ pub(crate) fn parse_file(c: &mut Crate, files: &BTreeMap<String, String>, file: 
 
 /// The imports of the `use` whose tokens these are, from its `use` to its `;`; none when it does not read.
 pub(crate) fn imports_of(code: &str, tokens: &[Lexed], conditional: bool) -> Option<Vec<Use>> {
-    let mut p = Parser::new(code, "", tokens.to_vec(), true, true);
+    // Its lines are never told, and there may be many such pieces in one text.
+    let mut p = Parser::over("", "", tokens.to_vec(), true, true);
+    p.code = code;
     let start = p.now()?;
     let before = Preamble { docs: String::new(), attributes: vec![], seen: Seen::Private, start, line: 1, first: 1 };
     let mut out = Vec::new();
@@ -176,15 +184,46 @@ pub(crate) fn imports_of(code: &str, tokens: &[Lexed], conditional: bool) -> Opt
     Some(out)
 }
 
+/// The token that closes each bracket, as [`Parser::closers`] has it.
+fn closers(tokens: &[Lexed]) -> Vec<usize> {
+    let mut out = vec![tokens.len(); tokens.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (i, t) in tokens.iter().enumerate().filter(|(_, t)| !t.antt) {
+        let closes = match (t.kind, t.text) {
+            (Lexeme::OpenAntt, _) | (Lexeme::Mark, "(" | "[" | "{") => {
+                open.push(i);
+                continue;
+            }
+            (Lexeme::CloseAntt, _) => None,
+            (Lexeme::Mark, ")") => Some("("),
+            (Lexeme::Mark, "]") => Some("["),
+            (Lexeme::Mark, "}") => Some("{"),
+            _ => continue,
+        };
+        match open.pop() {
+            Some(o) if closes.is_none_or(|c| tokens[o].kind == Lexeme::Mark && tokens[o].text == c) => out[o] = i,
+            // One of another kind closes none of those that are open around it.
+            _ => open.clear(),
+        }
+    }
+    out
+}
+
 /// Words with which an item starts, `use` among them.
 const STARTS: [&str; 19] =
     ["async", "const", "enum", "extern", "final", "fn", "ghost", "impl", "macro_rules", "mod", "pub", "static", "struct", "trait", "type", "union", "unsafe", "use", "asm"];
 
 impl<'a> Parser<'a> {
     fn new(code: &'a str, file: &'a str, tokens: Vec<Lexed<'a>>, tests: bool, lenient: bool) -> Parser<'a> {
+        Parser::over(code, file, tokens, tests, lenient)
+    }
+
+    /// A parser that knows the lines of `code`.
+    fn over(code: &'a str, file: &'a str, tokens: Vec<Lexed<'a>>, tests: bool, lenient: bool) -> Parser<'a> {
         let lines = std::iter::once(0).chain(code.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1)).collect();
         let end = tokens.len();
-        Parser { code, file, tokens, i: 0, lines, foreign: 0, tests, end, named: 0, lenient, generics: Generics::default(), of: None, spans: vec![], lost: vec![] }
+        let closers = closers(&tokens);
+        Parser { code, file, tokens, closers, indent: 0, ends: None, i: 0, lines, foreign: 0, tests, end, named: 0, lenient, generics: Generics::default(), of: None, spans: vec![], lost: vec![] }
     }
 
     fn ahead(&self, n: usize) -> Option<&Lexed<'a>> {
@@ -260,6 +299,14 @@ impl<'a> Parser<'a> {
     /// Goes past the bracket here and all it holds, whatever kind of bracket it is.
     fn group(&mut self) -> Result<()> {
         let open = self.now().expect("a bracket is here");
+        if self.closers[self.i] < self.end {
+            self.i = self.closers[self.i] + 1;
+            return Ok(());
+        }
+        if self.lenient {
+            return self.fail(open.at, "nothing closes this bracket");
+        }
+        // Why it does not close.
         let mut closers: Vec<&str> = Vec::new();
         while let Some(t) = self.now() {
             self.i += 1;
@@ -300,10 +347,23 @@ impl<'a> Parser<'a> {
         dedent(&self.code[start.at..last.at + last.text.len()], &self.code[line..start.at])
     }
 
-    /// Goes on to the first of `ends` outside every bracket and the angle brackets of types.
-    fn until(&mut self, ends: &[&str]) -> Result<()> {
+    /// Whether another item seems to start here, so that the one that is being read has no end yet.
+    fn at_another(&self) -> bool {
+        self.lenient && self.i < self.end && self.seems_to_start(self.i, self.indent)
+    }
+
+    /// Goes on to the first of `ends` outside every bracket and the angle brackets of types, in an item's header.
+    fn header(&mut self, ends: &[&str]) -> Result<()> {
+        self.until(ends, true)
+    }
+
+    /// The same, in the header of an item or not.
+    fn until(&mut self, ends: &[&str], header: bool) -> Result<()> {
         let mut angle = 0usize;
         while let Some(t) = self.now() {
+            if header && self.at_another() {
+                break;
+            }
             if angle == 0 && ends.iter().any(|e| self.is(e)) {
                 return Ok(());
             }
@@ -338,6 +398,9 @@ impl<'a> Parser<'a> {
             if self.is(";") {
                 return Ok(());
             }
+            if self.at_another() {
+                break;
+            }
             if self.at_bracket() {
                 self.group()?;
             } else if t.kind == Lexeme::Mark && matches!(t.text, ")" | "]" | "}") {
@@ -358,6 +421,9 @@ impl<'a> Parser<'a> {
         let open = self.now().expect("a token is here");
         let (mut angle, mut first) = (0usize, false);
         while let Some(t) = self.now() {
+            if self.at_another() {
+                break;
+            }
             if self.at_bracket() {
                 self.group()?;
                 first = false;
@@ -457,7 +523,7 @@ impl<'a> Parser<'a> {
         self.expect("fn")?;
         let name = self.name()?;
         let generics = self.generics()?;
-        self.until(&["{", ";"])?;
+        self.header(&["{", ";"])?;
         let text = self.since(start);
         self.body()?;
         Ok((name, generics, text))
@@ -557,24 +623,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Whether what was read as one item from the token `from` on took in the start of another: its own end is not written yet.
-    fn took_in_another(&self, from: usize) -> bool {
-        let (indent, mut depth, mut own) = (self.indent(from), 0usize, false);
-        for i in from..self.i {
-            let t = &self.tokens[i];
-            match t.text {
-                _ if t.antt => {}
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" => depth = depth.saturating_sub(1),
-                // Its attributes and documentation come first.
-                _ if depth == 0 && own && self.seems_to_start(i, indent) => return true,
-                _ if depth == 0 && t.kind == Lexeme::Word => own = true,
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// Where the block ends whose `{` is here, by its brackets, or else by the first `}` that is indented as its own line is.
     fn block_end(&mut self) -> Result<usize> {
         let open = self.i;
@@ -584,8 +632,15 @@ impl<'a> Parser<'a> {
         if closed.is_ok() {
             return Ok(end);
         }
-        let indent = self.indent(open);
-        let found = (open + 1..self.end).find(|i| self.tokens[*i].text == "}" && self.first_of_line(*i) && self.indent(*i) == indent);
+        if self.ends.is_none() {
+            let mut ends: HashMap<usize, Vec<usize>> = HashMap::new();
+            for i in (0..self.tokens.len()).filter(|i| self.tokens[*i].text == "}" && self.first_of_line(*i)) {
+                ends.entry(self.indent(i)).or_default().push(i);
+            }
+            self.ends = Some(ends);
+        }
+        let ends = self.ends.as_ref().and_then(|ends| ends.get(&self.indent(open)));
+        let found = ends.and_then(|e| e.get(e.partition_point(|i| *i <= open))).copied().filter(|i| *i < self.end);
         found.map_or(closed.map(|()| end), Ok)
     }
 
@@ -595,25 +650,18 @@ impl<'a> Parser<'a> {
         let mut inner = Vec::new();
         loop {
             let from = self.i;
-            let counts = |c: &Crate| [c.modules[0].module.items.len(), c.modules[here].module.items.len(), c.modules[here].uses.len(), c.modules[here].impls.len(), c.modules[here].module.calls.len()];
-            let before = counts(c);
+            let foreign = self.foreign;
             let read = self.one(c, files, &around, open, &mut inner);
             if !self.lenient {
                 if read? { continue } else { break }
             }
             match read {
                 Ok(false) => break,
-                Ok(true) if self.i > from && self.took_in_another(from) => {
-                    c.modules[0].module.items.truncate(before[0]);
-                    let m = &mut c.modules[here];
-                    m.module.items.truncate(before[1]);
-                    m.uses.truncate(before[2]);
-                    m.impls.truncate(before[3]);
-                    m.module.calls.truncate(before[4]);
+                Ok(true) => {}
+                Err(_) if from < self.end => {
+                    self.foreign = foreign;
                     self.leave_out(from, here);
                 }
-                Ok(true) => {}
-                Err(_) if from < self.end => self.leave_out(from, here),
                 Err(_) => break,
             }
         }
@@ -658,6 +706,9 @@ impl<'a> Parser<'a> {
             _ => {}
         }
         let from = self.i;
+        if self.lenient {
+            self.indent = self.indent(from);
+        }
         let Some(p) = self.preamble()? else { return Ok(true) };
         self.generics = Generics::default();
         let rules = self.is("macro_rules");
@@ -689,6 +740,17 @@ impl<'a> Parser<'a> {
             self.foreign += 1;
             if self.foreign > DEPTH {
                 return self.fail(at, format!("blocks nest more than {DEPTH} deep"));
+            }
+            if self.lenient {
+                self.i -= 1;
+                let close = self.block_end()?;
+                self.i += 1;
+                let end = std::mem::replace(&mut self.end, close);
+                let read = self.items(c, files, Around { module: here, folder: around.folder.clone(), start: around.start.clone() }, Some(at));
+                (self.end, self.i) = (end, close + 1);
+                self.foreign -= 1;
+                self.generics = Generics::default();
+                return read;
             }
             loop {
                 if self.eat("}") {
@@ -727,7 +789,7 @@ impl<'a> Parser<'a> {
                 let name = self.name()?;
                 at = self.named;
                 let generics = self.generics()?;
-                self.until(&["{"])?;
+                self.header(&["{"])?;
                 let open = self.i;
                 self.group()?;
                 if self.lenient && kind == Kind::Enum {
@@ -740,7 +802,7 @@ impl<'a> Parser<'a> {
                 let name = self.name()?;
                 at = self.named;
                 let generics = self.generics()?;
-                self.until(&["{"])?;
+                self.header(&["{"])?;
                 let text = self.since(&p.start);
                 let members = self.members(c.total, here, &Generics::within(generics.clone(), &Generics::default()), true)?;
                 (Kind::Trait, name, generics, text, None, members)
@@ -750,7 +812,7 @@ impl<'a> Parser<'a> {
                 let name = self.name()?;
                 at = self.named;
                 let generics = self.generics()?;
-                self.until(&[";"])?;
+                self.header(&[";"])?;
                 self.i += 1;
                 (Kind::Type, name, generics, self.since(&p.start), None, vec![])
             }
@@ -961,7 +1023,7 @@ impl<'a> Parser<'a> {
 
     /// Reads a struct's fields, and gives its whole text and, when some fields are not public, the text its users see.
     fn fields(&mut self, start: &Lexed<'a>) -> Result<(String, Option<String>)> {
-        self.until(&["{", "(", ";"])?;
+        self.header(&["{", "(", ";"])?;
         if self.eat(";") {
             return Ok((self.since(start), None));
         }
@@ -979,7 +1041,7 @@ impl<'a> Parser<'a> {
                 }
                 return self.fail(open.at, format!("nothing closes this `{}`", open.text));
             };
-            self.until(&[",", close])?;
+            self.until(&[",", close], false)?;
             let text = self.since(&from.expect("a field is here"));
             let public = p.seen == Seen::Public;
             hidden |= !public;
@@ -989,7 +1051,7 @@ impl<'a> Parser<'a> {
         self.i += 1;
         let after = self.now();
         if !named {
-            self.until(&[";"])?;
+            self.header(&[";"])?;
         }
         let tail = if named || self.is(";") && after.is_some_and(|t| t.text == ";") { String::new() } else { format!(" {}", self.since(&after.expect("a clause is here"))) };
         if !named {
@@ -1053,8 +1115,9 @@ impl<'a> Parser<'a> {
         let mut out = Vec::new();
         while self.i < close {
             let (from, count) = (self.i, out.len());
+            self.indent = self.indent(from);
             let read = self.member(&mut out, open.at, crate_total, home, outer, of_trait);
-            if read.is_ok() && !self.took_in_another(from) {
+            if read.is_ok() {
                 let generics = out.get(count).map_or(outer, |m| &m.generics).clone();
                 self.span(from, home, Part::Read, generics);
             } else {
@@ -1144,7 +1207,7 @@ impl<'a> Parser<'a> {
         self.expect("impl")?;
         let generics = self.generics()?;
         let from = self.i;
-        self.until(&["{"])?;
+        self.header(&["{"])?;
         let header = self.since(&p.start);
         // `A for B` or a type alone, before `as` or `where`. A `for<'a>` binds a lifetime.
         let (mut angle, mut split, mut end, mut i) = (0i32, None, self.i, from);

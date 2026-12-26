@@ -29,9 +29,14 @@ pub fn tame(docs: &str) -> String {
         if edits.is_empty() {
             return text;
         }
-        for (at, taken, put) in edits.into_iter().rev() {
-            text.replace_range(at..at + taken, put);
+        let (mut mended, mut done) = (String::with_capacity(text.len() + 4 * edits.len()), 0);
+        for (at, taken, put) in edits {
+            mended.push_str(&text[done..at]);
+            mended.push_str(put);
+            done = at + taken;
         }
+        mended.push_str(&text[done..]);
+        text = mended;
     }
     let longest = docs.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
@@ -289,6 +294,16 @@ mod tests {
             shown(&source);
         }
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn what_an_editor_draws_is_made_soon() {
+        for (piece, end) in [("<b> ", ""), ("![a](b) ", ""), ("[a](b) ", ""), ("![", "](a)"), ("<div>\n\n", ""), ("[", ""), ("` ", "")] {
+            let docs = format!("{}{}", piece.repeat((1 << 19) / piece.len()), end.repeat((1 << 18) / 4));
+            let start = std::time::Instant::now();
+            tame(&docs);
+            assert!(start.elapsed() < std::time::Duration::from_secs(8), "{piece:?} took {:?}", start.elapsed());
+        }
     }
 
     #[test]

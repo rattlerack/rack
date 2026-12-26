@@ -1,5 +1,5 @@
 //! What an editor is told by `rack lsp`, over the protocol itself and on the real toolchain: a false contract, a compile
-//! error and a right file; the goals of a function, the start of a missing proof and the ways between the two; what rack cannot
+//! error and a right file; what a name leads to, in a can and in the library; the goals of a function, the start of a missing proof and the ways between the two; what rack cannot
 //! check; and AnTT's hover, definition and formatting.
 
 use std::fs;
@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Outcome};
+use rack_registrytest::{Catalog, Outcome, fixtures, publish};
 use serde_json::{Value, json};
 
 /// The first check prepares the toolchain and the project.
@@ -179,7 +179,8 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![], files: vec![], before: None });
+    let base: Vec<_> = fixtures(&manifest.id, "0.9.0").into_iter().filter(|l| l.name == "base" && l.version == "1.0.0").collect();
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: publish(Some(&origin), &base, issued).unwrap(), files: vec![], before: None });
     let site = Site::new("e2e-editor", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
@@ -330,5 +331,32 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     drop(e.to.take());
     assert_eq!(e.child.wait().unwrap().code(), Some(1));
     running(0, "AnTT's server outlived its editor");
+
+    // A name in a .rt file leads into the locked can and into the toolchain's own library.
+    a.cli(&rack, &work, 0, &["init", "levels", "--kind", "lib"]);
+    let levels = work.join("levels");
+    a.cli(&rack, &levels, 0, &["add", "base@1.0.0"]);
+    a.cli(&rack, &levels, 0, &["lock"]);
+    let (source, code) = (levels.join("src/lib.rt"), "use base::level;\n\npub fn known() -> Option<u8> {\n    Some(level())\n}\n");
+    fs::write(&source, code).unwrap();
+    let mut e = Editor::new(&a, &rack, &work);
+    e.open(&source);
+    let named = |e: &mut Editor, before: &str, name: &str| {
+        let mut at = position(code, &format!("{before}{name}"));
+        at["character"] = (at["character"].as_u64().unwrap() + before.len() as u64).into();
+        let at = json!({"textDocument": {"uri": uri(&source)}, "position": at});
+        let (hover, definition) = (e.ask("textDocument/hover", at.clone(), SOON), e.ask("textDocument/definition", at, SOON));
+        let file = PathBuf::from(text(&definition[0]["uri"]).trim_start_matches("file://"));
+        let declared = fs::read_to_string(&file).unwrap().lines().nth(line(&definition[0]) - 1).unwrap().to_string();
+        (text(&hover["contents"]["value"]).to_string(), file, declared)
+    };
+    let (hover, file, declared) = named(&mut e, "Some(", "level");
+    assert!(hover.contains("pub fn level() -> u8\n    ensures { result ≡ 10 }") && hover.contains("This release's level."), "{hover}");
+    assert!(file.starts_with(levels.join(".rack/editor/cans")) && declared == "pub fn level() -> u8", "{}: {declared}", file.display());
+    let (hover, file, declared) = named(&mut e, "-> ", "Option");
+    assert!(hover.contains("enum Option<T>") && hover.contains(&format!("Rattle {}", manifest.id)), "{hover}");
+    assert!(file.starts_with(a.home.join("data/rattlerack/toolchains")) && declared.contains("enum Option<T>"), "{}: {declared}", file.display());
+    drop(e.to.take());
+    assert_eq!(e.child.wait().unwrap().code(), Some(1));
     Ok(())
 }
