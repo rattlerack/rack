@@ -149,3 +149,31 @@ fn a_release_whose_archive_cannot_be_read_ends_the_run_with_its_name() {
     std::fs::write(out.join("old"), "").unwrap();
     want_code("a folder in use", registry_reference(&payload, &archives, &out, &scratch), Code::InvalidArgument, "is not empty");
 }
+
+// A project may hold an agent's skills: files that are no sources, and links. No page, no can and no staged project has them, and none is refused for them.
+#[test]
+fn an_agents_skills_are_in_no_page_can_or_stage() {
+    let f = Fixture::new();
+    let dir = locked(&f);
+    let staged = || {
+        let pr = crate::frozen::prepare(&f.env(), &dir, &Pick::Here, false).unwrap();
+        let at = crate::frozen::frozen_staged(&f.env(), &pr).stage("").unwrap();
+        let files = tree(&at);
+        rack_project::remove_tree(&at).unwrap();
+        pr.close().unwrap();
+        files
+    };
+    let pages = || {
+        doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+        tree(&dir.join(".rack/doc"))
+    };
+    let (stage, page, can) = (staged(), pages(), can_list(&dir).unwrap());
+    assert!(stage.contains_key("src/lib.rt") && !can.left_out.iter().any(|p| p == ".agents/"));
+    let p = rack_project::Project::open(&dir, std::time::Duration::from_secs(2)).unwrap();
+    p.write_skills(&rack_project::Skills::of("0.3.58").unwrap()).unwrap();
+    p.close().unwrap();
+    assert!(std::fs::symlink_metadata(dir.join(".claude/skills/rattle")).unwrap().is_symlink());
+    let with = can_list(&dir).unwrap();
+    assert_eq!((staged(), pages(), &with.tree), (stage, page, &can.tree));
+    assert_eq!(&with.left_out[..2], [".agents/", ".claude/"]);
+}

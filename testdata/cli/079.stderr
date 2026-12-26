@@ -1,2 +1,2 @@
 error: unknown flag "--force"
-hint: usage: rack init NAME --kind bin|lib [--toolchain ID]
+hint: usage: rack init NAME --kind bin|lib [--toolchain ID] [--skills]

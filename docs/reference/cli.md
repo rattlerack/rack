@@ -188,8 +188,8 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `toolchain install ID` | Refreshes the catalog, downloads toolchain ID's archive for this computer's platform from GitHub, checks its SHA-256 and size while streaming, extracts it safely, checks every file against its inventory and its identity against the catalog record, runs each of its tools once (Bazel, the compiler and AnTT), and only then installs it. It does not change the default toolchain: `toolchain default` does. | `{id, sha256, installed}` |
 | `toolchain default ID` | Makes installed toolchain ID the default for new projects. | `{id}` |
 | `toolchain remove ID` | Removes installed toolchain ID. Refused for the default toolchain and for a toolchain in use. | `{id, removed}` |
-| `toolchain use ID` | Selects toolchain ID for the project in the current folder, and [installs it](#a-missing-toolchain) if it is not: changes `toolchain` in `rack.toml` and nothing else there. In a workspace, it changes every member's, since they share one. | `{id, lockStale}` |
-| `init NAME --kind bin\|lib [--toolchain ID]` | Makes the project NAME in a new folder NAME: `rack.toml`, the kind's template source, specs and proofs, and the generated Bazel files. `--toolchain` defaults to the default toolchain; when no toolchain is installed, the one this rack ships with is installed and becomes the default. Below a [workspace](#workspaces), it adds the project to the members, and the toolchain is theirs; where the members would be no workspace with it, or the list cannot take its folder, it is refused and nothing is made. A name that is [already taken](#names-already-taken) is refused. | `{path, name, toolchain}` |
+| `toolchain use ID` | Selects toolchain ID for the project in the current folder, and [installs it](#a-missing-toolchain) if it is not: changes `toolchain` in `rack.toml` and nothing else there. In a workspace, it changes every member's, since they share one. | `{id, lockStale, skillsStale}`; `skillsStale` is true when the project has [an agent's skills](#an-agents-skills) for another toolchain |
+| `init NAME --kind bin\|lib [--toolchain ID] [--skills]` | Makes the project NAME in a new folder NAME: `rack.toml`, the kind's template source, specs and proofs, and the generated Bazel files. `--toolchain` defaults to the default toolchain; when no toolchain is installed, the one this rack ships with is installed and becomes the default. Below a [workspace](#workspaces), it adds the project to the members, and the toolchain is theirs; where the members would be no workspace with it, or the list cannot take its folder, it is refused and nothing is made. A name that is [already taken](#names-already-taken) is refused. `--skills` writes [the skills of an AI agent](#an-agents-skills) too, at the top of a workspace. | `{path, name, toolchain}`, and with `--skills` `skills`, the paths of their files |
 | `add NAME@MINIMUM...` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none. The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
 | `remove NAME...` | Removes direct dependencies. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
 | `update NAME@MINIMUM...` | Changes direct dependencies' minimums and locks again, all together or not at all. | as `lock` |
@@ -203,6 +203,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
 | `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to `.rack/doc/`, in place of those there. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
+| `skills` | Writes [the skills of an AI agent](#an-agents-skills) into the project, or at the top of its workspace, for its toolchain. Uses no network. | `{toolchain, written, unchanged, removed}`: the paths of the files and links written, of those that were right already, and of those that an earlier rack wrote and this one does not have |
 | `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. | as `proofs export` |
@@ -237,6 +238,30 @@ contracts of the project's cans are taken as they are, no test runs, and nothing
 The first check with a toolchain has Bazel prepare what every project's check reads, and the first with a lock what
 your project's does. Of the toolchain, a check then verifies the files that it reads, not all of them as other commands do.
 What it keeps is made again when it no longer fits or is damaged, and rack says so.
+
+### An agent's skills
+
+`rack skills` writes, for the toolchain that `rack.toml` selects:
+
+| Path | What it holds |
+|---|---|
+| `.agents/skills/rattle/` | `SKILL.md` for code, contracts and proofs; `references/` with the language's guide and reference, its messages, its lemmas and large programs |
+| `.agents/skills/antt/` | `SKILL.md` for AnTT |
+| `.agents/skills/rack/` | `SKILL.md` for rack's commands |
+| `LICENSE` and `NOTICE` in each | the licence of the texts and where they are from |
+| `.claude/skills/rattle`, `antt` and `rack` | links to the three folders. Where `.claude/skills` or `.claude` is itself a link to the shared folder, none is made |
+| `.agents/rack-skills.json` | the toolchain, and the SHA-256 of each file as rack wrote it |
+
+It replaces a file that is as `rack-skills.json` says, and removes one that it wrote before and has no more. It writes all of them or none. With any of these it
+changes nothing, and fails with `INVALID_ARGUMENT` (exit 2) and the paths in `details.files`:
+
+- a file that somebody changed;
+- a file, folder or link that rack did not write, in the place of one of its own.
+
+[Keep a change of your own](../how-to/work-with-an-ai-agent.md#keep-a-change-of-your-own) says what to do then. A toolchain that this rack has no skills for is refused
+with `INVALID_ARGUMENT` too. Where `.agents`, `.agents/skills`, `.claude` or `.claude/skills` is a file, or a link to elsewhere, it writes nothing and fails with `IO` (exit 7).
+
+No build reads these files, and [a can](registry.md) holds none of them.
 
 ### Reference pages
 
@@ -521,6 +546,7 @@ The logs hold what was written as it was, so they name files by their paths insi
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |
 | `PROJECT/MODULE.bazel`, `PROJECT/BUILD.bazel` | generated from the manifest and lock; commit them or regenerate them |
+| `PROJECT/.agents/`, `PROJECT/.claude/` | after `rack skills`: [the skills of an AI agent](#an-agents-skills); commit them |
 | `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `doc/` (the [reference pages](#reference-pages) that `rack doc` writes), `editor/` (for `rack lsp`: `cans/`, the files of the locked cans, read-only, and how AnTT finds the project's files, while it runs), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
 
 In a workspace, `rack.lock` and `.rack/` are at its top, beside `rack-workspace.toml`, and members have neither. `fetch`

@@ -14,6 +14,7 @@ Work on a project:
   verify  check every proof again from scratch
   doc     write the reference pages of the project and its cans
   lsp     serve an editor: errors and unproved goals on their lines
+  skills  tell an AI agent how to work here: write its skills into the project
 
 Its cans:
   search  search the catalog's cans by name and description

@@ -34,11 +34,13 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/NamesLaws.lean` | Their laws, proved and registered as lungo claims: whatever macros and conditions come to, the item that the compiler takes fits what is said; an import whose path leads nowhere may bring any item, so that nothing is looked for beyond it; two places are unclear only if they may have two different items; and an item is told exactly when no other may be meant. |
 | `RackFormal/Types.lean` | `rack lsp`'s decisions about rattle-names, the program of a toolchain that knows the types in a file as it is being typed: `shown`, what hover and go to definition show of its answer beside what rack reads of the names by itself; `step`, when it is left alone and when it comes back; and `asks`, whether a question is put to it. |
 | `RackFormal/TypesLaws.lean` | Their laws, proved and registered as lungo claims: nothing of the program's is shown unless it is of the lock's toolchain and its answer is about the text that the editor has; what rests on headers from before an error is shown with those words, and not at all if it read what has changed since; an item that the names settle is always the one shown, a type beside it only if the two agree, and the log says where they do not; without the program hover shows just what the names say; the log is told once each time that the program is left alone, and a save brings it back; and it is never asked about a text that ended it. |
+| `RackFormal/Skills.lean` | What `rack skills` does with the files of an AI agent's skills: `file`, what is done at one path, and `plan`, what is done at them all. |
+| `RackFormal/SkillsLaws.lean` | Their laws, proved and registered as lungo claims: a file that rack did not write, or that somebody changed since, is neither written over nor removed, and only such a file holds rack back; where there is one, nothing is done at any path, and the refusal names exactly those; and what rack does leaves at each path this rack's file, or none where it has none. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
 `step` the ledger's `apply`, its `step_platforms` the platform list's and its `plan` the index's, `crates/toolchain` the store's steps, `crates/project`
-`decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
+`decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results, the workspace's `decide` and `unpublished` and those about an agent's skills, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
 `decideUpdate`, `crates/terminal` the decisions about showing a command, `crates/lsp` the language server's, and `crates/source` those about names. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
@@ -53,7 +55,7 @@ the 500-release capacity and on 2,000 random sequences of 40 ledger events,
 `crates/toolchain` and the model on 2,000 random sequences of installs, removals and
 default changes from random stores, `crates/project` and the model on every
 combination of a lock's facts with two members', of the generated files' states, of the facts of a check's parts, of the answers of its trials and of a kept or imported proof result,
-and on 6,000 random lists of members,
+and on 6,000 random lists of members, and on every list of up to three files of an agent's skills,
 `crates/registry` and the model on 3,000 random lists of requested versions, and
 `crates/release` and the model under every setting on 300 random states, times and
 versions each, `crates/terminal` and the model on every combination of flags and of what a stream is, `crates/lsp` and the model on every state, event, answer and what is known of a file, and

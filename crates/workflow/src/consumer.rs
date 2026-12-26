@@ -98,6 +98,8 @@ pub struct RemoveResult {
 pub struct UseResult {
     pub id: String,
     pub lock_stale: bool,
+    /// The project has the skills of an agent, written for another toolchain.
+    pub skills_stale: bool,
 }
 
 /// Reads NAME@MINIMUM.
@@ -255,7 +257,15 @@ pub fn use_toolchain(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
         m.toolchain = id.into();
         Ok(true)
     })?;
-    Ok(UseResult { id: id.into(), lock_stale: stale })
+    // The toolchain is changed by now, so a record that cannot be read is said and ends nothing.
+    let skills_stale = match rack_project::skills_toolchain(&rack_project::locate(dir)?.top) {
+        Ok(had) => had.is_some_and(|had| had != id),
+        Err(err) => {
+            e.progress.note(err.to_string());
+            false
+        }
+    };
+    Ok(UseResult { id: id.into(), lock_stale: stale, skills_stale })
 }
 
 /// rack lock's and rack update's options.

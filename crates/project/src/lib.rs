@@ -21,12 +21,14 @@ use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 
 mod check;
+pub mod folders;
 mod fresh;
 mod generate;
 mod init;
 mod manifest;
 mod members;
 mod proofs;
+mod skills;
 mod source;
 pub(crate) mod txn;
 mod workspace;
@@ -37,10 +39,11 @@ pub use generate::{
     BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, generate_build, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
-pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, rename_no_replace};
+pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_with_skills, rename_no_replace};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, reuse};
+pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use source::project_shows_tests;
 pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
 pub use txn::{DEFAULT_PROJECT_WAIT, OUT_DIR, Project, REPORTS_DIR, STATE_DIR, TRANSACTED};
@@ -319,5 +322,7 @@ mod race_test;
 mod generate_test;
 #[cfg(test)]
 mod init_test;
+#[cfg(test)]
+mod skills_test;
 #[cfg(test)]
 mod txn_test;

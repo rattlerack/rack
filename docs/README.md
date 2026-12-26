@@ -38,6 +38,7 @@ changes. The registry checks every proof before it publishes one, and `rack veri
 - [Build offline and on another host](how-to/build-offline.md)
 - [Submit a crate](how-to/publish-a-can.md): share a Rattle library
 - [See errors and unproved goals in your editor](how-to/use-an-editor.md): VS Code, Neovim and others
+- [Set up a project for an AI agent](how-to/work-with-an-ai-agent.md): Claude Code, Codex, Cursor and others
 - [Troubleshoot rack](how-to/troubleshoot.md)
 
 ## Look something up

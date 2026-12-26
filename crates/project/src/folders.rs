@@ -1,4 +1,4 @@
-//! The folders in which rack lsp keeps files of its own in a project: `.rack`, `.rack/editor` and `.rack/editor/cans`.
+//! The folders in which rack keeps files of its own in a project, such as `.rack/editor` and `.agents/skills`.
 //!
 //! A project may be a stranger's, and a repository can hold a link in the place of any of them, to a person's own files. So each is
 //! looked at on the way, and nothing is made, read or removed behind one that is no folder.
@@ -6,11 +6,6 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-
-/// Where AnTT's servers find a project's files, each in a folder of its own.
-pub const EDITOR: [&str; 2] = [rack_project::STATE_DIR, "editor"];
-/// Where the locked cans' files are for the editor to open.
-pub const CANS: [&str; 3] = [EDITOR[0], EDITOR[1], "cans"];
 
 /// What is in a folder's place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +41,7 @@ pub fn make(top: &Path, names: &[&str]) -> Result<PathBuf, PathBuf> {
     let mut at = top.to_path_buf();
     for name in names {
         at.push(name);
-        // Another server may make it at the same time. What is there then is looked at, whoever made it.
+        // Another rack may make it at the same time. What is there then is looked at, whoever made it.
         let _ = fs::create_dir(&at);
         if !is_folder(&at) {
             return Err(at);
@@ -66,6 +61,8 @@ pub fn refused(at: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CANS: [&str; 3] = [".rack", "editor", "cans"];
 
     #[test]
     fn a_folder_is_found_and_made_only_through_folders() {

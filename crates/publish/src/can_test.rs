@@ -301,7 +301,7 @@ fn test_read_project_refuses_links_and_executables() {
     }
 }
 
-/// Puts beside a can what its repository has too: programs with their own rack.toml, executables,
+/// Puts beside a can what its repository has too: programs with their own rack.toml, an agent's skills, executables,
 /// links and binary data, none of which a can may hold.
 fn write_beside(dir: &Path) {
     write_file(&dir.join("CONTRIBUTING.md"), b"# Working on it\n");
@@ -311,6 +311,10 @@ fn write_beside(dir: &Path) {
     write_file(&dir.join("examples/demo/rack.toml"), b"schema = 1\n");
     write_file(&dir.join("examples/demo/src/main.rt"), b"extern \"C\" {}\n");
     std::os::unix::fs::symlink("conformance/run.sh", dir.join("run")).unwrap();
+    write_file(&dir.join(".agents/rack-skills.json"), b"{}\n");
+    write_file(&dir.join(".agents/skills/rattle/SKILL.md"), b"extern \"C\" {}\n");
+    std::fs::create_dir_all(dir.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink("../../.agents/skills/rattle", dir.join(".claude/skills/rattle")).unwrap();
 }
 
 /// A repository whose one commit has the can `tree` in its folder `at`, with other files beside
@@ -342,7 +346,7 @@ fn test_files_beside_the_can_are_left_out_and_named() {
     let read = read_project(&dir).unwrap();
     assert_eq!(read, tree, "the can is not its own files alone");
     check_can(&read, &toolchain.manifest).unwrap();
-    assert_eq!(left_out(&dir).unwrap(), [".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
+    assert_eq!(left_out(&dir).unwrap(), [".agents/", ".claude/", ".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
 }
 
 // A root entry that a filesystem without case would take for one of the can's is refused, not

@@ -1,0 +1,13 @@
+Usage: rack skills
+
+Tell an AI agent how to work here: write its skills into the project.
+
+Writes three skills in the Agent Skills format, for the project's toolchain: rattle and
+antt for the language and its proofs, and rack for these commands. They go to
+.agents/skills, with links to them in .claude/skills. In a workspace they go to its top.
+Commit them with the project.
+
+Run it again after `rack toolchain use`, or with a newer rack, to bring them up to date.
+When a file is not as rack wrote it, rack writes nothing and names it.
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.
