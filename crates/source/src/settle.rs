@@ -1,5 +1,5 @@
 //! What a name leads to, as far as the source alone says. These follow the Lean model in formal/RackFormal/Names.lean, case for
-//! case: [`nearer`], [`beside`] and [`Finds::told`] are its `nearer`, `beside` and `told`. tests/model checks the two against
+//! case: [`nearer`], [`beside`], [`imported`], [`brought`], [`Finds::if_there`] and [`Finds::told`] are its own of those names. tests/model checks the two against
 //! each other; a defect is fixed in the model first.
 
 /// What is known of the item that a place has for a name.
@@ -47,6 +47,28 @@ pub fn beside<T: Eq>(one: Finds<T>, other: Finds<T>) -> Finds<T> {
     }
 }
 
+/// What an import brings for its name, whose path leads to `f` among the names of one kind. `elsewhere` says that it leads to an
+/// item of another kind, and `waits` that the path came back to a question which is still open. An import brings something, so one
+/// that leads nowhere, as into a crate whose source is not there, may bring any item.
+pub fn imported<T>(f: Finds<T>, elsewhere: bool, waits: bool) -> Finds<T> {
+    match f {
+        Finds::Nothing if elsewhere || waits => Finds::Nothing,
+        Finds::Nothing => Finds::Unclear,
+        f => f,
+    }
+}
+
+/// What a `use …::*` brings for a name. `source` is where its path leads, and `inside` what that place has for the name. One whose
+/// path leads nowhere may bring any item, unless that `waits`.
+pub fn brought<S, T>(source: &Finds<S>, waits: bool, inside: Finds<T>) -> Finds<T> {
+    match source {
+        Finds::Nothing if waits => Finds::Nothing,
+        Finds::Nothing | Finds::Unclear => Finds::Unclear,
+        Finds::Sure(_) => inside,
+        Finds::Maybe(_) => inside.if_there(),
+    }
+}
+
 impl<T> Finds<T> {
     /// The item that is shown.
     pub fn told(self) -> Option<T> {
@@ -57,7 +79,7 @@ impl<T> Finds<T> {
     }
 
     /// The same of what is under a condition.
-    pub(crate) fn if_there(self) -> Finds<T> {
+    pub fn if_there(self) -> Finds<T> {
         if let Finds::Sure(a) = self { Finds::Maybe(a) } else { self }
     }
 }

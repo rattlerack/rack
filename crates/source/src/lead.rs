@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::items::{Called, Crate, Item, Kind, Member, Part, Seen, Source, Span, Unread, read_leniently};
 use crate::lex::{Lexed, Lexeme, is_name, lex};
 use crate::parse::{Use, called, imports_of};
-use crate::settle::{Finds, beside, nearer};
+use crate::settle::{Finds, beside, brought, imported, nearer};
 
 /// A crate as an editor has it.
 pub struct Known {
@@ -371,18 +371,16 @@ impl World {
         for u in globs {
             let Some(sure) = self.sees((k, m), u.seen, by) else { continue };
             let (from, waits) = q.waits(q.open.len(), |q| self.path(k, m, u.global, &u.path, Space::Type, q));
-            let certain = matches!(from, Finds::Sure(_));
-            let found = match from {
-                Finds::Nothing if waits => Finds::Nothing,
-                // It leads somewhere that is not known.
-                Finds::Nothing | Finds::Unclear => Finds::Unclear,
+            let inside = match &from {
                 Finds::Sure(to) | Finds::Maybe(to) => match to.def {
                     Def::Module(of) => self.in_module(to.known, of, space, name, Some((k, m)), q),
                     Def::Item(of, i) => self.variant(to.known, of, i, name),
                     _ => Finds::Unclear,
                 },
+                Finds::Nothing | Finds::Unclear => Finds::Nothing,
             };
-            out = beside(out, if sure && certain && !u.conditional { found } else { found.if_there() });
+            let found = brought(&from, waits, inside);
+            out = beside(out, if sure && !u.conditional { found } else { found.if_there() });
         }
         out
     }
@@ -391,15 +389,11 @@ impl World {
     fn imported(&self, k: usize, m: usize, u: &Use, space: Space, q: &mut Question) -> Found {
         let open = q.open.len();
         let (found, waits) = q.waits(open, |q| self.path(k, m, u.global, &u.path, space, q));
-        if found != Finds::Nothing || waits {
-            return found;
-        }
-        // It brings something, so what is not known is what that is.
-        let elsewhere = SPACES.iter().filter(|s| **s != space).any(|s| {
+        let elsewhere = found == Finds::Nothing && !waits && SPACES.iter().filter(|s| **s != space).any(|s| {
             let (found, waits) = q.waits(open, |q| self.path(k, m, u.global, &u.path, *s, q));
             found != Finds::Nothing || waits
         });
-        if elsewhere { Finds::Nothing } else { Finds::Unclear }
+        imported(found, elsewhere, waits)
     }
 
     /// Whether what is not read of a module may declare a name: a part that does not read, or a macro that it calls.

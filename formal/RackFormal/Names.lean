@@ -56,6 +56,33 @@ def beside (one other : Finds) : Finds :=
   | .unclear, _ => .unclear
   | _, .unclear => .unclear
 
+/-- The same of what is under a condition. -/
+def ifThere (f : Finds) : Finds :=
+  match f with
+  | .sure a => .maybe a
+  | f => f
+
+/-- What an import brings for its name, whose path leads to `f` among the names
+of one kind: types, values or macros. `elsewhere` says that it leads to an item
+of another kind, and `waits` that the path was not followed to its end, since
+that came back to a question which is still open. An import brings something, so
+one that leads nowhere, as into a crate whose source is not there, may bring
+any item. -/
+def imported (f : Finds) (elsewhere waits : Bool) : Finds :=
+  match f with
+  | .nothing => if elsewhere || waits then .nothing else .unclear
+  | f => f
+
+/-- What a `use …::*` brings for a name. `source` is where its path leads, and
+`inside` what that place has for the name. One whose path leads nowhere may
+bring any item, unless that `waits`. -/
+def brought (source : Finds) (waits : Bool) (inside : Finds) : Finds :=
+  match source with
+  | .nothing => if waits then .nothing else .unclear
+  | .unclear => .unclear
+  | .sure _ => inside
+  | .maybe _ => ifThere inside
+
 /-- The item that is shown. -/
 def told (f : Finds) : Option Nat :=
   match f with
