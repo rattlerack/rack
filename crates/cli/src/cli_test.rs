@@ -996,10 +996,10 @@ fn test_an_old_catalog_warns_and_succeeds() {
 #[test]
 fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
     let asks = |line: &str| crate::confines(&line.split(' ').map(String::from).collect::<Vec<_>>());
-    for line in ["doctor", "lock", "update hexbite@1.0.0", "check", "--json build", "test --all", "verify", "run -- x", "can prepare --out d"] {
+    for line in ["doctor", "lock", "update hexbite@1.0.0", "check", "--json build", "test --all", "verify", "run -- x", "can prepare --out d", "lsp --antt", "lsp --types"] {
         assert!(asks(line), "{line}");
     }
-    for line in ["search", "info hexbite", "fetch", "deps", "can list", "self check", "--version", "build --help", "build --nonsense", "nonsense"] {
+    for line in ["lsp", "search", "info hexbite", "fetch", "deps", "can list", "self check", "--version", "build --help", "build --nonsense", "nonsense"] {
         assert!(!asks(line), "{line}");
     }
 }
