@@ -54,6 +54,7 @@ impl Confine for Played {
             write(format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { &events } else { "ok      wire::is_seven\n1 passed, 0 failed\n" });
         }
         for r in &spec.results {
+            assert!(!(has("test") && r.ends_with(".verdict.reach.json")), "a run of tests asks for {r}, and the compiler writes none for a test");
             match (r.ends_with(".verdict.reach.json"), self.reach) {
                 (true, None) => {}
                 (true, Some(reach)) => write(format!("results/{r}"), reach),

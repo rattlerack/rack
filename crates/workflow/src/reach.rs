@@ -18,8 +18,10 @@ pub struct Reach {
     pub target: String,
     /// Whether the program can start a thread.
     pub starts_threads: bool,
-    /// Sentences: the first holds for every program of the target, and those after it for this one's threads.
+    /// Sentences that hold for every program of the target.
     pub notes: Vec<String>,
+    /// Sentences on the threads of a program that can start one; the file of any other program has no such list.
+    thread_notes: Option<Vec<String>>,
 }
 
 impl Reach {
@@ -39,17 +41,25 @@ impl Reach {
         if reach.format != FORMAT {
             return Err(bad(format!("has the form {}, and this rack reads {FORMAT}: the project's toolchain is newer than rack", reach.format)));
         }
-        if reach.notes.is_empty() || reach.notes.iter().any(|n| n.trim().is_empty() || n.contains(char::is_control)) {
+        if reach.notes.is_empty() || reach.all_notes().any(|n| n.trim().is_empty() || n.contains(char::is_control)) {
             return Err(bad("has no note, or one that is no sentence".into()));
         }
-        if reach.starts_threads && reach.of_threads().is_empty() {
+        if reach.starts_threads && reach.thread_notes().is_empty() {
             return Err(bad("says that the program can start threads, and nothing of what holds for them".into()));
+        }
+        if !reach.starts_threads && reach.thread_notes.is_some() {
+            return Err(bad("says that the program can start no thread, and has notes on its threads".into()));
         }
         Ok(reach)
     }
 
     /// What the compiler says of the program's threads.
-    pub fn of_threads(&self) -> &[String] {
-        if self.starts_threads { self.notes.get(1..).unwrap_or_default() } else { &[] }
+    pub fn thread_notes(&self) -> &[String] {
+        self.thread_notes.as_deref().unwrap_or_default()
+    }
+
+    /// Everything the compiler says: of every program, and then of this one's threads.
+    pub(crate) fn all_notes(&self) -> impl Iterator<Item = &String> {
+        self.notes.iter().chain(self.thread_notes())
     }
 }
