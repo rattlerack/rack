@@ -50,7 +50,7 @@ impl Editor {
         fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let program = dir.join("rack");
-        let script = format!("#!/bin/sh\ncase \"$*\" in *--antt*) exec cat > /dev/null;; *--types*) [ -e '{0}/types' ] || {{ echo 'nothing is prepared' >&2; exit 75; }}; exec bash '{0}/types' '{0}';; esac\nwhile [ -e '{0}/hold' ]; do sleep 0.01; done\necho \"$PWD\" >> '{0}/runs'\ncat '{0}/answer'\n", dir.display());
+        let script = format!("#!/bin/sh\ncase \"$*\" in *--antt*) exec cat > /dev/null;; *--types*) [ -e '{0}/types' ] || {{ echo 'nothing is prepared' >&2; exit 75; }}; exec /bin/bash '{0}/types' '{0}';; esac\nwhile [ -e '{0}/hold' ]; do sleep 0.01; done\necho \"$PWD\" >> '{0}/runs'\ncat '{0}/answer'\n", dir.display());
         fs::write(&program, script).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let mut e = Editor::start(dir, can);

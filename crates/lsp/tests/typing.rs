@@ -12,11 +12,11 @@ use rack_lsp::typing::answer::{Kind, Told};
 use rack_lsp::typing::program::{ANSWER, About, FIRST, Files, IDLE, MOST, Programs, Said, Settled};
 
 /// Reads questions as the program does, notes each in `log`, and runs `answer` at each that wants one: `$n`, `$version` and
-/// `$offset` are the question's.
+/// `$offset` are the question's. A Mac's bash is of version 3.2, whose `read` has no `-N`.
 const SCRIPT: &str = r#"#!/bin/bash
 export LC_ALL=C
 echo "start $$" >> log
-take() { IFS= read -r -N "$1" it; }
+take() { it=; [ "$1" = 0 ] || IFS= read -r -d '' -n "$1" it; }
 while read -r word a b c d; do
   case $word in
     file) take "$a"; path=$it; take "$b"; echo "file $path" >> log ;;
@@ -45,7 +45,7 @@ impl Bench {
         let (send, said) = channel();
         let send = std::sync::Mutex::new(send);
         let start = |dir: &Path| {
-            Command::new("bash").arg("../script").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+            Command::new("/bin/bash").arg("../script").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         };
         let hear = move |n, s| drop(send.lock().unwrap().send((n, s)));
         let b = Bench { dir, programs: Programs::new(Box::new(start), Arc::new(hear)), said, now: Instant::now() };
