@@ -13,6 +13,7 @@ rack-failure.workspace = true
 rack-progress.workspace = true
 libc.workspace = true
 rack-schema.workspace = true
+rack-source.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]

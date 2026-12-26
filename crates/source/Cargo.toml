@@ -1,0 +1,9 @@
+[package]
+name = "rack-source"
+description = "What rack reads in Rattle and AnTT source: its tokens, and from them a crate's items with their contracts and documentation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true

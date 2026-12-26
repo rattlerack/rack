@@ -6,6 +6,7 @@ members = [
     "crates/progress",
     "crates/terminal",
     "crates/schema",
+    "crates/source",
     "crates/project",
     "crates/trust",
     "crates/transport",
@@ -25,7 +26,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.155.6030"
+version = "0.156.6047"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -37,6 +38,7 @@ rack-failure = { path = "crates/failure" }
 rack-progress = { path = "crates/progress" }
 rack-terminal = { path = "crates/terminal" }
 rack-schema = { path = "crates/schema" }
+rack-source = { path = "crates/source" }
 rack-project = { path = "crates/project" }
 rack-trust = { path = "crates/trust" }
 rack-transport = { path = "crates/transport" }

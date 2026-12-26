@@ -41,7 +41,7 @@ pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, rename_n
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, reuse};
-pub use source::{Token, project_shows_tests, shows_tests, tokens};
+pub use source::project_shows_tests;
 pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
 pub use txn::{DEFAULT_PROJECT_WAIT, OUT_DIR, Project, REPORTS_DIR, STATE_DIR, TRANSACTED};
 

@@ -1,0 +1,103 @@
+//! Hard cases for a reader of Rattle, each of which the compiler takes.
+
+#![total]
+
+/// Its contract has a brace in a comment, one in a string and one in a literal, names with primes, and a line of its own.
+pub fn braces<'a>(x: &'a [u8; 2], last: char) -> char
+    requires io { x' ≡ { a } }
+    requires* {
+        -- not the end }
+        {- nor {- here } -} } -}
+        x.now ≢ "}" ∷ b'}' ∷ []
+    }
+    ensures sum { «odd } name» ≡ ⊤ }
+{
+    if last == '}' { '{' } else { r#"}"}"#; '\'' }
+}
+
+/// A comma ends its `where`, and no brace after it is a parameter.
+#[partial]
+pub fn bounded<T, const N: usize>(items: [T; { N }]) -> Vec<Vec<T>>
+where
+    T: Into<Wide<{ N }>>,
+{
+    prove! { ⊤ };
+    todo(items)
+}
+
+pub struct Wide<const N: usize>;
+
+/// What it holds.
+pub struct Mixed<T> {
+    /// Shown, with its type on two lines.
+    pub shown: Map<
+        u8, T>,
+    secret: u8,
+    ghost fits: { secret < 2 },
+}
+
+pub struct Pair<T>(pub T, u16)
+where
+    T: Copy;
+
+pub struct Tuple(pub (u8, u8));
+
+pub(crate) struct Inner;
+struct Closed;
+
+#[doc(hidden)]
+pub fn unseen() {}
+
+pub const TABLE: [u8; 2] = [1 << 2, { 3 }];
+const _: () = assert!(TABLE.len() == 2);
+
+pub trait Walks {
+    type Item;
+    ghost remaining: { Self → ℕ } = { λ _. 0 };
+    fn must(&self) -> u8
+        ensures { result < 2 };
+    fn may(&self) -> u8 { 1 }
+}
+
+impl<T> Walks for Mixed<T> {
+    ghost { from Rattle.hard.specs use left };
+
+    type Item = T;
+    ghost remaining = { specs.left };
+
+    fn must(&self) -> u8 { 1 }
+}
+
+impl<'a, T: for<'b> Fn(&'b u8) -> u8> Iterator for &'a Mixed<T> where T: Copy {
+    type Item = u8;
+    fn next(&mut self) -> Option<u8>
+        ensures { ⊤ }
+    { None }
+}
+
+impl<T> From<Vec<T>> for Mixed<T> {
+    fn from(it: Vec<T>) -> Mixed<T> { todo(it) }
+}
+
+impl<Closed> Walks for Closed {}
+
+impl<T> Mixed<T> {
+    pub const fn new(items: T) -> Self { "}" }
+    pub(crate) fn near(&self) {}
+    fn help(&self) {}
+}
+
+/// It bounds the level of what it holds, and a default of its own closes two brackets at once.
+pub struct Counted<level l, level m, U: Into<Option<u8>>= u8> where l >= { m + 1 }, logic l {
+    pub count: U,
+}
+
+macro_rules! getter { ($n:ident) => { pub fn $n() ensures { ⊤ } {} } }
+getter!(one);
+
+ghost { from Rattle.hard.specs use left };
+
+#[cfg(test)]
+mod tests {
+    pub fn seen_by_none() {}
+}
