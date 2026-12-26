@@ -11,6 +11,7 @@ file, and colors for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
 - **What a name leads to**: point at a name in a `.rt` file to see its declaration with its contract, and its documentation; Go to Definition
   opens it, in the project, its cans or Rattle's library. With a toolchain that has `bin/rattle-names`, methods, fields, locals and other
   expressions show their types too.
+- **Names as you type**: the fields, methods, functions, types and macros that fit at the cursor, each with its signature.
 - **Specs and proofs**: hover, Go to Definition and Format Document in `.antt` files, by the AnTT of the project's own
   toolchain.
 - **Not checked is not right**: when rack cannot check a project, for a stale `rack.lock` say, every open file says so,

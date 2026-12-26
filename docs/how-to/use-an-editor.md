@@ -168,10 +168,46 @@ The program that finds the types is not proved, and neither a check nor a build 
 
 ### When nothing is shown
 
-If types are missing, look in the log of the editor's language server: it says why, once. After the program has ended too often on a text, it is left alone until you save a
+If types or [names to choose from](#choose-a-name-as-you-type) are missing, look in the log of the editor's language server: it says why, once. After the program has ended too often on a text, it is left alone until you save a
 file.
 
 If the names of a can show nothing, run `rack fetch` in the project's folder: the server downloads nothing. A can's file opens read-only.
+
+## Choose a name as you type
+
+In a `.rt` or `.rs` file the editor offers the names that fit where you are typing, each with its signature:
+
+- **after `x.`** the fields and methods that the value has, also those that come through a trait or a `Deref`
+- **after `path::`** what is in the module, or what the type has
+- **where a name begins** the locals, functions, types, modules and macros that can stand there
+
+The best come first. VS Code shows the list as you type, and Ctrl+Space asks for it; in Neovim, Ctrl-X Ctrl-O does. Look at one entry to read its contract
+and its documentation. Choosing one writes the name and nothing else: a `use` line that it needs is yours to write.
+
+It works on the text as you type it, not saved and with errors elsewhere in the file too. In a crate of 750 lines, 95 of 100 lists are there within 100 ms.
+At most 200 names are offered: type another letter for those that are not among them. The letters need not be next to each other: `gfm` finds
+`get_first_mut`.
+
+Some entries say more:
+
+- **`needs mut`**: the method changes the value, and its variable is declared without `mut`. Declare it with `let mut`. These come last.
+- **`from before the error in …`**: a declaration in the crate cannot be read, so what is offered rests on the declarations from before it.
+
+In the body of a function this needs what [the types](#see-the-type-of-what-is-at-the-cursor) need: a toolchain with `bin/rattle-names`, and a check of the project.
+Without them, and everywhere outside a body, the editor offers what the source alone settles. That is less: nothing after a `.`, no locals, and no name
+that is under a `#[cfg(…)]` or that a macro may write.
+
+These are not offered:
+
+- a trait's method, where the trait is not imported
+- keywords, and names inside `requires`, `ensures`, attributes and AnTT
+- the names that a macro writes, and anything in a body where a macro may write an item
+- a macro that is declared inside a function, and one that a module brings by `#[macro_use]`
+- the length of an array, and a constant in a pattern
+- what fits a value of which nothing is known yet, as after `let x = Default::default();`
+- sometimes, what fits in a line that breaks off in the middle of a pattern or of a macro's arguments
+
+One thing is offered although the compiler refuses it: a variable whose value was moved away before.
 
 ## Specs and proofs
 

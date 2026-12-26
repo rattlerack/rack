@@ -1,5 +1,5 @@
 //! What an editor is told by `rack lsp`, over the protocol itself and on the real toolchain: a false contract, a compile
-//! error and a right file; what a name leads to, in a can and in the library; the goals of a function, the start of a missing proof and the ways between the two; what rack cannot
+//! error and a right file; what a name leads to, in a can and in the library; which names fit where one is typed; the goals of a function, the start of a missing proof and the ways between the two; what rack cannot
 //! check; and AnTT's hover, definition and formatting.
 
 use std::fs;
@@ -13,7 +13,7 @@ use rack_e2e::*;
 use rack_registrytest::{Catalog, Outcome, fixtures, publish};
 use serde_json::{Value, json};
 
-/// How soon a hover with types has to be there, 95 times of 100, in a crate with a file as long as people write them; and the first one.
+/// How soon a hover with types, or a list of names, has to be there, 95 times of 100; and the first one.
 const ANSWERED: Duration = Duration::from_millis(100);
 const FIRST_ANSWERED: Duration = Duration::from_secs(1);
 /// The first check prepares the toolchain and the project.
@@ -228,6 +228,51 @@ fn types_are_told(e: &mut Editor, source: &Path, good: &str, there: bool) {
     e.change(source, good);
 }
 
+/// Where a name is typed, what fits there is offered: after a `.` with the toolchain's rattle-names alone, and macros, functions and what a header
+/// takes without it too.
+fn names_are_offered(e: &mut Editor, source: &Path, good: &str, there: bool) {
+    // At the `^`, which no text has.
+    let offered = |e: &mut Editor, marked: &str| {
+        let before = &marked[..marked.find('^').unwrap()];
+        let start = before.rfind('\n').map_or(0, |n| n + 1);
+        let position = json!({"line": before.matches('\n').count(), "character": before[start..].encode_utf16().count()});
+        e.change(source, &marked.replacen('^', "", 1));
+        let begin = Instant::now();
+        let list = e.ask("textDocument/completion", json!({"textDocument": {"uri": uri(source)}, "position": position}), SOON);
+        (list["items"].as_array().unwrap().clone(), begin.elapsed())
+    };
+    let named = |items: &[Value], name: &str| items.iter().find(|i| i["label"] == name).cloned();
+    let body = |line: &str| good.replacen("        low\n", &format!("        {line}\n        low\n"), 1);
+
+    let (items, _) = offered(e, &body("cla^"));
+    let clamp = named(&items, "clamp").unwrap_or_else(|| panic!("{items:?}"));
+    assert!(text(&clamp["detail"]).starts_with("fn clamp("), "{clamp}");
+    let whole = e.ask("completionItem/resolve", clamp, SOON);
+    assert!(text(&whole["documentation"]["value"]).contains("ensures"), "{whole}");
+    assert!(named(&offered(e, &body("asser^")).0, "assert").is_some());
+    let header = format!("{good}\nfn other(x: Opt^) {{}}\n");
+    assert!(named(&offered(e, &header).0, "Option").is_some());
+
+    let (items, _) = offered(e, &body("let least = Some(low).unw^;"));
+    if there {
+        let method = named(&items, "unwrap_or").unwrap_or_else(|| panic!("{items:?}"));
+        assert!(text(&method["detail"]).contains("fn unwrap_or(self"), "{method}");
+        let (items, _) = offered(e, &body("let all: Vec<u8> = Vec::new(); all.pu^"));
+        assert!(named(&items, "push").is_some_and(|p| text(&p["detail"]).contains("needs mut")), "{items:?}");
+        let mut times: Vec<Duration> = (0..100).map(|n| {
+            let (items, took) = offered(e, &body(&format!("let least = Some({n}).unw^;")));
+            assert!(named(&items, "unwrap_or").is_some(), "{items:?}");
+            took
+        }).collect();
+        times.sort();
+        println!("names: 95 of 100 lists within {:?}, the last in {:?}", percentile95(&times), times[99]);
+        assert!(percentile95(&times) <= ANSWERED, "{times:?}");
+    } else {
+        assert!(items.is_empty(), "{items:?}");
+    }
+    e.change(source, good);
+}
+
 pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let (rack, archive) = real_toolchain()?;
     let origin = public_origin()?;
@@ -261,7 +306,9 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     a.cli(&rack, &project, 0, &["lock"]);
     assert!(lock.is_file());
     assert_eq!(e.checked(&source, FIRST), [Value::Null; 0], "a right file");
-    types_are_told(&mut e, &source, &good, a.home.join("data/rattlerack/toolchains").join(&manifest.id).join("bin/rattle-names").is_file());
+    let has_types = a.home.join("data/rattlerack/toolchains").join(&manifest.id).join("bin/rattle-names").is_file();
+    types_are_told(&mut e, &source, &good, has_types);
+    names_are_offered(&mut e, &source, &good, has_types);
 
     // A false contract: the error at the function, and the goal at the code that has to meet it, with values that break it.
     let wrong = good.replacen("ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }", 1);
