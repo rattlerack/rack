@@ -54,7 +54,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/publish` | A can's archive, the index of cans, the publication policy and the registry's catalog |
 | `crates/workflow` | add, remove, toolchain use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
-| `crates/lsp` | `rack lsp`: the language server, which marks what `rack check` answers, and the AnTT that it runs confined for specs and proofs |
+| `crates/lsp` | `rack lsp`: the language server, which marks what `rack check` answers, tells the goals of a function and starts a proof that is missing, and the AnTT that it runs confined for specs and proofs |
 | `crates/cli` | The `rack` command: every command, its help, flags, questions and `--json` records, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic toolchain |
 | `templates/` | The project templates rack init copies |
@@ -62,7 +62,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
 | `registry/` | The seed cans |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
-| `editors/vscode` | The VS Code extension: colors, and the client of `rack lsp`. `npm ci`, then `npm test` for the grammars, `npm run test:host` for the extension in a real VS Code, and `npm run package` for its one file, `rack.vsix`: the same bytes each time from one commit, with the version that `version.txt` holds |
+| `editors/vscode` | The VS Code extension: colors, the client of `rack lsp` and its goal panel. `npm ci`, then `npm test` for the grammars and the panel's page, `npm run test:host` for the extension in a real VS Code, and `npm run package` for its one file, `rack.vsix`: the same bytes each time from one commit, with the version that `version.txt` holds |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/journeys` | rack played on a terminal the tests read, on a scripted registry and sandbox |
 | `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real toolchain on a supported host |

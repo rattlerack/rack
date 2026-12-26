@@ -6,8 +6,9 @@ import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { ExtensionContext, Uri, env, window, workspace } from 'vscode';
+import { ExtensionContext, ExtensionMode, Uri, env, window, workspace } from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
+import { Goals, showsGoals } from './goals';
 
 const INSTALL = 'https://rattlerack.com';
 const LANGUAGES = ['rattle', 'antt', 'rack-manifest'];
@@ -46,38 +47,43 @@ async function refusal(rack: string): Promise<string | undefined> {
 	}
 }
 
-async function start(context: ExtensionContext): Promise<void> {
+async function start(context: ExtensionContext, goals: Goals): Promise<void> {
 	const rack = await findRack();
 	const why = rack === undefined ? 'rack is not installed, so nothing here is checked.' : await refusal(rack);
 	if (rack === undefined || why !== undefined) {
-		void ask(context, why ?? '');
+		void ask(context, goals, why ?? '');
 		return;
 	}
 	client = new LanguageClient('rack', 'RattleRack', { command: rack, args: ['lsp'] }, {
 		documentSelector: LANGUAGES.map(language => ({ scheme: 'file', language })),
 	});
+	client.registerFeature(showsGoals);
 	context.subscriptions.push(client);
 	await client.start();
+	goals.follow(client);
 }
 
-async function ask(context: ExtensionContext, why: string): Promise<void> {
+async function ask(context: ExtensionContext, goals: Goals, why: string): Promise<void> {
 	const [install, again] = ['How to Install', 'Try Again'];
 	const chosen = await window.showErrorMessage(`RattleRack: ${why}`, install, again);
 	if (chosen === install) {
 		await env.openExternal(Uri.parse(INSTALL));
-		void ask(context, why);
+		void ask(context, goals, why);
 	} else if (chosen === again) {
-		await start(context);
+		await start(context, goals);
 	}
 }
 
-export async function activate(context: ExtensionContext): Promise<void> {
+export async function activate(context: ExtensionContext): Promise<unknown> {
+	const goals = new Goals(context.extensionUri, ['rattle', 'antt'], () => client);
+	context.subscriptions.push(goals);
 	// A check compiles the project, so only a trusted folder's is started.
 	if (workspace.isTrusted) {
-		await start(context);
+		await start(context, goals);
 	} else {
-		context.subscriptions.push(workspace.onDidGrantWorkspaceTrust(() => start(context)));
+		context.subscriptions.push(workspace.onDidGrantWorkspaceTrust(() => start(context, goals)));
 	}
+	return context.extensionMode === ExtensionMode.Test ? goals.test : undefined;
 }
 
 export async function deactivate(): Promise<void> {

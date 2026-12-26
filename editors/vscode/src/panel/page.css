@@ -1,0 +1,113 @@
+body {
+	padding: 0 12px 12px;
+	color: var(--vscode-foreground);
+	font: var(--vscode-font-size) var(--vscode-font-family);
+}
+
+h2 {
+	margin: 12px 0 8px;
+	font-size: 1.15em;
+}
+
+h3 {
+	margin: 12px 0 4px;
+	font-size: 1em;
+}
+
+p {
+	margin: 6px 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+summary {
+	padding: 3px 0;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+details details summary {
+	font-weight: normal;
+}
+
+.goal {
+	margin: 8px 0;
+	padding: 4px 8px 8px;
+	border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, transparent));
+	background: var(--vscode-editorWidget-background);
+}
+
+.goal:not([open]) {
+	padding-bottom: 4px;
+}
+
+.code {
+	margin: 4px 0;
+	font: var(--vscode-editor-font-size) var(--vscode-editor-font-family);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.note {
+	color: var(--vscode-descriptionForeground);
+}
+
+.old .code {
+	color: var(--vscode-descriptionForeground);
+	font-style: italic;
+}
+
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+button {
+	padding: 4px 10px;
+	border: 1px solid var(--vscode-button-border, transparent);
+	border-radius: 2px;
+	color: var(--vscode-button-foreground);
+	background: var(--vscode-button-background);
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+button:hover {
+	background: var(--vscode-button-hoverBackground);
+}
+
+button.second {
+	color: var(--vscode-button-secondaryForeground);
+	background: var(--vscode-button-secondaryBackground);
+}
+
+button.second:hover {
+	background: var(--vscode-button-secondaryHoverBackground);
+}
+
+button.link {
+	padding: 0;
+	border: none;
+	color: var(--vscode-textLink-foreground);
+	background: none;
+	overflow-wrap: anywhere;
+}
+
+button.link:hover {
+	color: var(--vscode-textLink-activeForeground);
+	text-decoration: underline;
+}
+
+:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 2px;
+}
