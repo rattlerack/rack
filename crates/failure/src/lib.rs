@@ -146,7 +146,7 @@ pub struct GoalParts {
     pub names: String,
     /// Why it does not hold or was not proved, with values that break it where the compiler finds some.
     pub why: String,
-    /// All that is known where the goal stands.
+    /// What is known where the goal stands beyond what the goals above it know.
     pub known: String,
     /// Some of these is not whole: the log has it all.
     pub cut: bool,

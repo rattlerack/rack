@@ -6,13 +6,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use rack_source::{Function, Source, Unread, read_crate};
+use rack_source::{Function, Source, Unread, read_functions};
 use serde_json::{Value, json};
 
 use crate::decide::{Answer, PanelFacts, ProofsFile, Says, Start, StartFacts, panel, start};
 use crate::place;
-use crate::proofs::{Beginning, Proofs};
+use crate::proofs::{Beginning, Insertion, Proofs};
 
 pub const PROOFS: &str = "proofs";
 pub const LIBRARY: &str = "proofs/Lib.antt";
@@ -32,41 +33,41 @@ pub fn members(top: &Path) -> Vec<Member> {
     w.members.iter().map(|m| Member { name: m.manifest.name.clone(), dir: dir(&m.folder), program: m.manifest.kind == "bin" }).collect()
 }
 
-/// The sources of the members, by path: a file that `open` has is as it is there. One that cannot be read is left out, as the
-/// check says so.
-pub fn texts(members: &[Member], open: &BTreeMap<PathBuf, String>) -> BTreeMap<PathBuf, String> {
-    fn walk(dir: &Path, open: &BTreeMap<PathBuf, String>, out: &mut BTreeMap<PathBuf, String>) {
+/// The texts of source files, by path.
+pub type Texts = BTreeMap<PathBuf, Rc<str>>;
+
+/// The folders of a crate that hold its sources.
+const TREES: [&str; 4] = ["src", "specs", "lemmas", PROOFS];
+
+/// The members' sources on disk. One that cannot be read is left out, as the check says so.
+pub fn on_disk(members: &[Member]) -> Texts {
+    fn walk(dir: &Path, out: &mut Texts) {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = e.path();
             match e.file_type() {
-                Ok(kind) if kind.is_dir() => walk(&path, open, out),
-                Ok(kind) if kind.is_file() && !open.contains_key(&path) => {
+                Ok(kind) if kind.is_dir() => walk(&path, out),
+                Ok(kind) if kind.is_file() => {
                     if let Ok(text) = fs::read_to_string(&path) {
-                        out.insert(path, text);
+                        out.insert(path, text.into());
                     }
                 }
                 _ => {}
             }
         }
     }
-    let mut out = BTreeMap::new();
-    for m in members {
-        for tree in ["src", "specs", "lemmas", PROOFS] {
-            walk(&m.dir.join(tree), open, &mut out);
-            out.extend(open.iter().filter(|(p, _)| p.starts_with(m.dir.join(tree))).map(|(p, t)| (p.clone(), t.clone())));
-        }
-    }
+    let mut out = Texts::new();
+    members.iter().flat_map(|m| TREES.map(|tree| m.dir.join(tree))).for_each(|dir| walk(&dir, &mut out));
     out
 }
 
-fn functions(m: &Member, texts: &BTreeMap<PathBuf, String>) -> Result<Vec<Function>, Unread> {
+fn functions(m: &Member, texts: &Texts) -> Result<Vec<Function>, Unread> {
     let own = texts.iter().filter(|(p, _)| p.starts_with(m.dir.join("src")));
-    let files = own.filter_map(|(p, t)| Some((p.strip_prefix(&m.dir).ok()?.to_str()?.to_string(), t.clone()))).collect();
-    read_crate(Source { name: &m.name, files: &files, program: m.program, tests: true }).map(|c| c.functions())
+    let files = own.filter_map(|(p, t)| Some((p.strip_prefix(&m.dir).ok()?.to_str()?.to_string(), t.to_string()))).collect();
+    read_functions(Source { name: &m.name, files: &files, program: m.program, tests: true })
 }
 
 /// The lines of a function in its file's text.
-fn text_of(m: &Member, f: &Function, texts: &BTreeMap<PathBuf, String>) -> Option<String> {
+fn text_of(m: &Member, f: &Function, texts: &Texts) -> Option<String> {
     let text = texts.get(&m.dir.join(&f.file))?;
     Some(text.lines().skip(f.lines.first - 1).take(f.lines.last + 1 - f.lines.first).collect::<Vec<_>>().join("\n"))
 }
@@ -92,6 +93,18 @@ struct Goal {
     known: String,
     cut: bool,
     start: Option<String>,
+}
+
+impl Goal {
+    /// What the goal's error is about: a function, or a closure or a function in one.
+    fn of(&self) -> &str {
+        self.answer.strip_suffix(&self.name).and_then(|of| of.strip_suffix('-')).unwrap_or(&self.answer)
+    }
+
+    /// Whether what proofs/ declares under a name is this goal's proof: its own, or that of all its function's goals.
+    fn is_answered_by(&self, name: &str) -> bool {
+        name == self.answer || name == self.of() || name.strip_suffix("-by_hand") == Some(self.of())
+    }
 }
 
 /// An error of a check.
@@ -124,6 +137,15 @@ impl Failure {
                 start: g["start"].as_str().map(str::to_string),
             }
         };
+        let mut goals: Vec<Goal> = f["goals"].as_array().into_iter().flatten().map(goal).collect();
+        // Each has what the ones before it do not.
+        for i in 1..goals.len() {
+            let (before, g) = (goals[i - 1].known.clone(), &mut goals[i]);
+            g.known = [before, std::mem::take(&mut g.known)].into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join("\n");
+        }
+        for i in 1..goals.len() {
+            goals[i].cut |= goals[i - 1].cut;
+        }
         // Beside the source line that the compiler draws, it may say what is known at a hole.
         let rest = text(f, "text");
         let drawn = |l: &&str| l.split_once('|').is_some_and(|(n, _)| n.trim().chars().all(|c| c.is_ascii_digit()));
@@ -132,7 +154,7 @@ impl Failure {
             file: f["file"].as_str().map(|p| top.join(p)),
             line: f["line"].as_u64().unwrap_or(1) as usize,
             message: if rest.trim().is_empty() { message.clone() } else { format!("{message}\n{rest}") },
-            goals: f["goals"].as_array().into_iter().flatten().map(goal).collect(),
+            goals,
             more_goals: f["moreGoals"].as_u64().unwrap_or(0),
             advice: text(f, "advice"),
         }
@@ -149,14 +171,14 @@ pub struct Checked {
     more: bool,
     unreached: Vec<PathBuf>,
     members: Vec<Member>,
-    texts: BTreeMap<PathBuf, String>,
+    texts: Texts,
     /// Each member's functions, by its folder.
     functions: BTreeMap<PathBuf, Vec<Function>>,
 }
 
 impl Checked {
     /// What the last record of a check says, of the sources `texts`.
-    pub fn new(record: &Value, top: &Path, answer: Answer, notice: String, unreached: Vec<PathBuf>, members: Vec<Member>, texts: BTreeMap<PathBuf, String>) -> Checked {
+    pub fn new(record: &Value, top: &Path, answer: Answer, notice: String, unreached: Vec<PathBuf>, members: Vec<Member>, texts: Texts) -> Checked {
         let (error, details) = (&record["error"], &record["error"]["details"]);
         let functions = members.iter().map(|m| (m.dir.clone(), functions(m, &texts).unwrap_or_default())).collect();
         let failures = if answer == Answer::Failed { details["failures"].as_array().into_iter().flatten().map(|f| Failure::read(f, top)).collect() } else { vec![] };
@@ -194,19 +216,32 @@ struct LastSeen {
 /// The sources of a project as they are now.
 pub struct Now {
     members: Vec<Member>,
-    pub texts: BTreeMap<PathBuf, String>,
-    functions: BTreeMap<PathBuf, Result<Vec<Function>, Unread>>,
+    pub texts: Texts,
+    functions: BTreeMap<PathBuf, Rc<Result<Vec<Function>, Unread>>>,
     /// The files of proofs/.
-    proofs: BTreeMap<PathBuf, Proofs>,
+    proofs: BTreeMap<PathBuf, Rc<Proofs>>,
 }
 
 impl Now {
-    pub fn read(top: &Path, open: &BTreeMap<PathBuf, String>) -> Now {
-        let members = members(top);
-        let texts = texts(&members, open);
-        let functions = members.iter().map(|m| (m.dir.clone(), functions(m, &texts))).collect();
+    /// The members' sources `disk`, but the files that are `open` as they are there. What did not change since `before` is not
+    /// read again: a person types while this is asked for.
+    pub fn new(members: Vec<Member>, disk: &Texts, open: &Texts, before: Option<Now>) -> Now {
+        let in_trees = |p: &Path| members.iter().any(|m| p.strip_prefix(&m.dir).is_ok_and(|rest| TREES.iter().any(|tree| rest.starts_with(tree))));
+        let mut texts = disk.clone();
+        texts.extend(open.iter().filter(|(p, _)| in_trees(p)).map(|(p, t)| (p.clone(), t.clone())));
+        let same = |was: &Texts, p: &Path| was.get(p) == texts.get(p);
+        let functions = members.iter().map(|m| {
+            let of = |all: &Texts| all.range(m.dir.join("src")..).take_while(|(p, _)| p.starts_with(m.dir.join("src"))).map(|(p, t)| (p.clone(), t.clone())).collect::<Texts>();
+            let kept = before.as_ref().filter(|b| b.members.contains(m) && of(&b.texts) == of(&texts)).and_then(|b| b.functions.get(&m.dir).cloned());
+            (m.dir.clone(), kept.unwrap_or_else(|| Rc::new(functions(m, &texts))))
+        });
+        let functions = functions.collect();
         let is_proofs = |p: &Path| p.extension().is_some_and(|e| e == "antt") && members.iter().any(|m| p.starts_with(m.dir.join(PROOFS)));
-        let proofs = texts.iter().filter(|(p, _)| is_proofs(p)).map(|(p, t)| (p.clone(), Proofs::read(t))).collect();
+        let proofs = texts.iter().filter(|(p, _)| is_proofs(p)).map(|(p, t)| {
+            let kept = before.as_ref().filter(|b| same(&b.texts, p)).and_then(|b| b.proofs.get(p).cloned());
+            (p.clone(), kept.unwrap_or_else(|| Rc::new(Proofs::read(t))))
+        });
+        let proofs = proofs.collect();
         Now { members, texts, functions, proofs }
     }
 
@@ -217,7 +252,7 @@ impl Now {
     /// The function at a line, from 1, of a source file, or the one that is proved at a line of a file of proofs/.
     fn at(&self, file: &Path, line: usize) -> At<'_> {
         let Some(m) = self.member(file) else { return At::None };
-        let functions = match &self.functions[&m.dir] {
+        let functions = match &*self.functions[&m.dir] {
             Ok(all) => all,
             Err(why) => return At::Unread(m, why),
         };
@@ -230,7 +265,7 @@ impl Now {
 
     /// Where proofs/ proves a function: each file with the lines of a declaration and its name.
     fn proofs_of(&self, m: &Member, f: &Function) -> Vec<(&PathBuf, u32, &str)> {
-        let Ok(functions) = &self.functions[&m.dir] else { return vec![] };
+        let Ok(functions) = &*self.functions[&m.dir] else { return vec![] };
         let own = self.proofs.iter().filter(|(p, _)| p.starts_with(m.dir.join(PROOFS)));
         own.flat_map(|(p, read)| read.declared.iter().map(move |d| (p, d)))
             .filter(|(p, d)| (d.answers() || Some(&d.name) == f.name.as_ref() || p.starts_with(m.dir.join("proofs/Invariants")) || p.ends_with("proofs/Invariants.antt")) && function_of(&d.name, functions).is_some_and(|of| of.id == f.id))
@@ -238,13 +273,12 @@ impl Now {
             .collect()
     }
 
-    /// Where proofs/ has an answer to a goal, by the goal's own name or the function's: `of` is what the goal's error is about.
-    fn answer(&self, m: &Member, answer: &str, of: &str) -> Option<(&PathBuf, u32)> {
-        let names = [answer.to_string(), of.to_string(), format!("{of}-by_hand")];
+    /// Where proofs/ has an answer to a goal, by the goal's own name or the function's.
+    fn answer(&self, m: &Member, goal: &Goal) -> Option<(&PathBuf, u32)> {
         let own = self.proofs.iter().filter(|(p, _)| p.starts_with(m.dir.join(PROOFS)));
         // An invariant has the function's name too, and answers no goal.
         let answers = own.filter(|(p, _)| !p.ends_with("proofs/Invariants.antt") && !p.starts_with(m.dir.join("proofs/Invariants")));
-        answers.flat_map(|(p, read)| read.declared.iter().map(move |d| (p, d))).find(|(_, d)| names.contains(&d.name)).map(|(p, d)| (p, d.first))
+        answers.flat_map(|(p, read)| read.declared.iter().map(move |d| (p, d))).find(|(_, d)| goal.is_answered_by(&d.name)).map(|(p, d)| (p, d.first))
     }
 
     /// Where a function's proofs are, or a proof's function, as the protocol names places.
@@ -263,7 +297,7 @@ impl Now {
     }
 
     fn location(&self, file: &Path, line: usize) -> Value {
-        let text = self.texts.get(file).map(String::as_str).unwrap_or("");
+        let text = self.texts.get(file).map_or("", |t| t);
         json!({"uri": place::uri_of(file), "range": place::range(text, line as u32, None)})
     }
 }
@@ -280,15 +314,15 @@ pub enum Starting {
     /// It is there already, at this line, from 1, of this file.
     There(PathBuf, usize),
     Refused(String),
-    Write { file: PathBuf, new: bool, start: Beginning },
+    Write { file: PathBuf, new: bool, insertions: Vec<Insertion> },
 }
 
 /// What a project's checks left for the panel.
 #[derive(Default)]
 pub struct Goals {
-    last: Option<std::rc::Rc<Checked>>,
+    last: Option<Rc<Checked>>,
     /// The check whose answer a file still shows, where it did not take the last one's.
-    kept: BTreeMap<PathBuf, Option<std::rc::Rc<Checked>>>,
+    kept: BTreeMap<PathBuf, Option<Rc<Checked>>>,
     seen: BTreeMap<(PathBuf, String), LastSeen>,
     /// The function that was last shown, for a source that does not read for now.
     shown: Option<(PathBuf, String)>,
@@ -315,7 +349,7 @@ impl Goals {
             Answer::NotChecked => {}
             Answer::Failed => self.remember(&checked),
         }
-        self.last = Some(std::rc::Rc::new(checked));
+        self.last = Some(Rc::new(checked));
     }
 
     /// Keeps the goals listed, since the compiler lists one no more once it has an answer, right or not.
@@ -347,7 +381,7 @@ impl Goals {
     fn find<'a>(&'a self, now: &'a Now, file: &Path, answer: &str) -> Option<(&'a Member, &'a Function, &'a Goal)> {
         let m = now.member(file)?;
         let checked = self.of(file)?;
-        now.functions[&m.dir].as_ref().ok()?.iter().filter(|f| m.dir.join(&f.file) == file).find_map(|f| {
+        (*now.functions[&m.dir]).as_ref().ok()?.iter().filter(|f| m.dir.join(&f.file) == file).find_map(|f| {
             let as_read = checked.function(m, &f.id)?;
             let goal = checked.within(m, as_read).flat_map(|x| &x.goals).find(|g| g.answer == answer)?;
             Some((m, f, goal))
@@ -359,21 +393,24 @@ impl Goals {
     }
 
     fn starting(&self, now: &Now, checked: &Checked, m: &Member, f: &Function, goal: &Goal) -> Starting {
-        let of = goal.answer.strip_suffix(&format!("-{}", goal.name)).unwrap_or(&goal.answer);
-        let there = now.answer(m, &goal.answer, of);
+        let there = now.answer(m, goal);
         let read = goal.start.as_deref().and_then(|s| Beginning::read(s, &goal.answer));
         let file = m.dir.join(LIBRARY);
-        let library = now.proofs.get(&file).map_or(ProofsFile::Absent, Proofs::as_library);
+        let library = now.proofs.get(&file).map_or(ProofsFile::Absent, |p| p.as_library());
         // One that is there and does not read as text is no absent one.
         let library = if library == ProofsFile::Absent && fs::symlink_metadata(&file).is_ok() { ProofsFile::Declares } else { library };
         let refused = |why: &str| Starting::Refused(why.into());
         let decided = start(StartFacts { answered: there.is_some(), known: read.is_some(), as_read: Self::unedited(checked, now, m, f), file: library });
         match (decided, there, read) {
             (Start::ShowAnswer, Some((file, line)), _) => Starting::There(file.clone(), line as usize),
-            (Start::WriteNewFile, _, Some(start)) => Starting::Write { file, new: true, start },
-            (Start::WriteBelowHeader | Start::WriteWithHeader, _, Some(start)) => Starting::Write { file, new: false, start },
+            (Start::WriteNewFile | Start::WriteBelowHeader | Start::WriteWithHeader, _, Some(start)) => {
+                match start.insertions(now.texts.get(&file).map_or("", |t| t)) {
+                    Some(insertions) => Starting::Write { file, new: decided == Start::WriteNewFile, insertions },
+                    None => refused("the comments of proofs/Lib.antt leave no line for it. Copy the start, and place it yourself"),
+                }
+            }
             (Start::RefuseEdited, ..) => refused("the function was edited since the check: save, and start from what the next one says"),
-            (Start::RefuseDeclares, ..) => refused("proofs/Lib.antt has more than imports and does not take the target, as a file that answers goals has to: `mod proofs ⦃this_target : ThisTarget⦄ where` would change what it declares. Copy the start, and place it yourself"),
+            (Start::RefuseDeclares, ..) => refused("proofs/Lib.antt has more than imports, and does not take the target as a file that answers goals has to: it needs `mod proofs ⦃this_target : ThisTarget⦄ where` with all else at the first column below it, which would change what it declares. Copy the start, and place it yourself"),
             _ if goal.start.is_some() => refused("the compiler's text for the start is not of the form that rack knows. Copy it, and place it yourself"),
             _ => refused("the compiler gives the start of one goal at a time: this one's comes once the goal that has one is answered"),
         }
@@ -432,10 +469,11 @@ impl Goals {
             current: !edited && !elsewhere,
         });
         // What the function has beside its goals.
-        let shift = |line: usize| as_read.filter(|_| !edited).map(|(_, r)| line + f.lines.first - r.lines.first);
+        // Nothing says that a goal's line is one of its function's: one that has no place in the file now is given none.
+        let shift = |line: usize| as_read.filter(|_| !edited).and_then(|(_, r)| (line + f.lines.first).checked_sub(r.lines.first)).filter(|line| *line > 0);
         let here = |line: Option<usize>| line.and_then(shift).map(|line| now.location(&source, line));
         let seen = self.seen.get(&(m.dir.clone(), f.id.clone()));
-        let last_seen: Vec<&Goal> = seen.iter().flat_map(|s| s.goals.values()).filter(|g| faulty.iter().any(|(name, _)| *name == g.answer) && !goals.iter().any(|o| o.answer == g.answer)).collect();
+        let last_seen: Vec<&Goal> = seen.iter().flat_map(|s| s.goals.values()).filter(|g| faulty.iter().any(|(name, _)| g.is_answered_by(name)) && !goals.iter().any(|o| o.answer == g.answer)).collect();
 
         let mut text = vec![format!("{} · {}:{}", f.name.as_deref().unwrap_or(&f.shown), f.file, f.line)];
         if checking {
@@ -526,13 +564,21 @@ impl Goals {
 
     #[allow(clippy::too_many_arguments)]
     fn show_goal(&self, shown: &mut Shown, now: &Now, m: &Member, f: &Function, g: &Goal, location: Option<Value>, last_seen: bool) {
-        let (mut can, mut why_not) = (false, None);
+        let (mut can, mut why_not, mut there) = (false, None::<String>, None);
         if !last_seen && let Some(checked) = shown.checked {
             match self.starting(now, checked, m, f, g) {
                 Starting::Write { .. } if shown.can_edit => can = true,
                 Starting::Write { .. } => why_not = Some("this editor does not take edits from a language server. Copy the start".into()),
                 Starting::Refused(why) => why_not = Some(why),
-                Starting::There(..) => why_not = Some("proofs/ has an answer to it since the check: save to check again".into()),
+                // The compiler lists a goal that has an answer only when it did not take that for one.
+                Starting::There(file, line) => {
+                    why_not = Some(if checked.texts.get(&file) == now.texts.get(&file) {
+                        "proofs/ declares its answer, and the compiler did not take that for one: it is not `pub`, or `proofs/Lib.antt` does not export it, or it has another type".into()
+                    } else {
+                        "proofs/ has an answer to it since the check: save to check again".to_string()
+                    });
+                    there = Some(now.location(&file, line));
+                }
             }
         }
         let mut text = vec![format!("goal {}{}", g.answer, if last_seen { ", as it was last open" } else { "" })];
@@ -541,10 +587,15 @@ impl Goals {
         text.extend((!g.why.is_empty()).then(|| format!("  why it is open:\n{}", indented(&indented(&g.why)))));
         text.extend((!g.known.is_empty()).then(|| format!("  what is known:\n{}", indented(&indented(&g.known)))));
         text.extend(g.start.as_ref().filter(|_| !last_seen).map(|s| format!("  a start for proofs/:\n{}", indented(&indented(s)))));
+        if let (Some(at), Some(why)) = (&there, &why_not) {
+            let line = at["range"]["start"]["line"].as_u64().unwrap_or(0) + 1;
+            let file = at["uri"].as_str().and_then(place::path_of).unwrap_or_default();
+            text.push(indented(&format!("{why}\n{}:{line}", file.strip_prefix(&m.dir).unwrap_or(&file).display())));
+        }
         shown.text.push(text.join("\n"));
         shown.goals.push(json!({
             "name": g.name, "answer": g.answer, "statement": g.statement, "names": g.names, "why": g.why, "known": g.known, "cut": g.cut,
-            "lastSeen": last_seen, "location": location, "start": g.start.as_ref().filter(|_| !last_seen), "canStart": can, "whyNot": why_not,
+            "lastSeen": last_seen, "location": location, "start": g.start.as_ref().filter(|_| !last_seen), "canStart": can, "whyNot": why_not, "answered": there,
         }));
     }
 
@@ -553,7 +604,7 @@ impl Goals {
         let mut functions = Vec::new();
         let mut text = vec!["No function here.".to_string()];
         if let (Some(m), Some(checked)) = (now.member(file), self.of(file)) {
-            for f in now.functions[&m.dir].iter().flatten().filter(|f| m.dir.join(&f.file) == file) {
+            for f in now.functions[&m.dir].as_ref().iter().flatten().filter(|f| m.dir.join(&f.file) == file) {
                 let goals = checked.function(m, &f.id).map_or(0, |r| checked.within(m, r).map(|x| x.goals.len()).sum());
                 if goals > 0 {
                     let name = f.name.as_deref().unwrap_or(&f.shown);

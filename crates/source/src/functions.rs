@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::items::{Crate, Kind, Lines, Member};
+use crate::items::{Crate, Kind, Lines, Member, Source, Unread, declared};
 
 /// A function of a crate, or a call of a macro that may write some.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,9 +27,13 @@ struct Named {
     settled: bool,
 }
 
+/// Reads a crate's functions from its files, by file and line. It follows no name, so it takes less than [`crate::read_crate`].
+pub fn read_functions(source: Source) -> Result<Vec<Function>, Unread> {
+    declared(source).map(|c| c.functions())
+}
+
 impl Crate {
-    /// The crate's functions, by file and line.
-    pub fn functions(&self) -> Vec<Function> {
+    fn functions(&self) -> Vec<Function> {
         let mut out: Vec<(Named, Function)> = Vec::new();
         // The compiler tells apart what would share a name by a number, in an order that conditions change.
         let mut taken: HashMap<String, usize> = HashMap::new();
@@ -50,12 +54,19 @@ impl Crate {
             for i in &m.items {
                 i.members.iter().filter(|_| i.kind == Kind::Trait).for_each(|x| member(&own(&i.name), true, x));
             }
-            for (at, i) in declared.impls.iter().enumerate() {
-                let same: Vec<usize> = declared.impls.iter().enumerate().filter(|(_, o)| o.name == i.name).map(|(at, _)| at).collect();
-                let nth = same.iter().position(|s| *s == at).expect("it is one of them") + 1;
-                let name = if nth == 1 { own(&i.name) } else { own(&format!("{}-{nth}", i.name)) };
+            // How many impls have each name, whether one of them is under a condition, and how many are gone past.
+            let mut same: HashMap<&str, (usize, bool, usize)> = HashMap::new();
+            for i in &declared.impls {
+                let (count, conditional, _) = same.entry(&i.name).or_default();
+                *count += 1;
+                *conditional |= !i.conditions.is_empty();
+            }
+            for i in &declared.impls {
+                let (count, conditional, nth) = same.get_mut(i.name.as_str()).expect("each was counted");
+                *nth += 1;
+                let name = if *nth == 1 { own(&i.name) } else { own(&format!("{}-{nth}", i.name)) };
                 // One under a condition may not count, and a level in a header is no part of the name.
-                let settled = (same.len() == 1 || same.iter().all(|s| declared.impls[*s].conditions.is_empty())) && !i.header.contains("level ");
+                let settled = (*count == 1 || !*conditional) && !i.header.contains("level ");
                 i.members.iter().for_each(|x| member(&name, settled, x));
             }
             for i in m.items.iter().filter(|i| i.kind != Kind::Macro) {

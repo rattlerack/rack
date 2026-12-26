@@ -407,10 +407,50 @@ fn a_goal_whose_proof_does_not_check_stays_in_sight() {
         let p = e.panel(file, at);
         assert_eq!((text(&p["state"]), text(&p["function"]["name"]), text(&p["goals"][0]["statement"]), &p["goals"][0]["lastSeen"]), ("proofFails", "two", "result ≡ value", &json!(true)), "{p}");
     }
+    // A proof of the whole function that does not check has all its goals.
+    for name in ["two", "two-by_hand"] {
+        let mut whole = details("started");
+        whole["failures"].as_array_mut().unwrap().truncate(1);
+        whole["failures"][0]["line"] = 5.into();
+        e.answers(failed("PROOF_FAILED", whole));
+        e.save("p/proofs/Lib.antt", &format!("{}\npub {name} : x\n{name} = y\n", STARTED.lines().take(3).collect::<Vec<_>>().join("\n")));
+        let p = e.panel("p/src/lib.rt", 5);
+        let goals: Vec<_> = p["goals"].as_array().unwrap().iter().map(|g| (text(&g["name"]), g["lastSeen"] == true)).collect();
+        assert_eq!((text(&p["state"]), goals), ("proofFails", vec![("returns", true), ("returns-clause-small", true)]), "{name}: {p}");
+    }
     // Once the function is another, so are its goals.
     e.save("p/src/lib.rt", &TWO.replace("result ≤ 3", "result ≤ 4"));
     let p = e.panel("p/src/lib.rt", 5);
     assert_eq!((text(&p["state"]), p["goals"].as_array().unwrap().len()), ("proofFails", 0), "{p}");
+}
+
+#[test]
+fn a_goal_that_has_an_answer_says_why_it_is_open() {
+    // Declared, and not `pub`: the compiler goes on as if it were not there.
+    let lib = STARTED.replace("pub two-returns", "two-returns");
+    let mut e = Editor::of("untaken", TWO, Some(&lib), failed("PROOF_FAILED", details("two-goals")));
+    let goal = e.panel("p/src/lib.rt", 5)["goals"][0].clone();
+    assert!(goal["canStart"] == false && text(&goal["whyNot"]).contains("did not take that for one: it is not `pub`"), "{goal}");
+    assert_eq!((text(&goal["answered"]["uri"]), line(&goal["answered"])), (e.uri("p/proofs/Lib.antt").as_str(), 9));
+    // Written since the check, it only waits for the next.
+    e.put("p/proofs/Lib.antt", LIB);
+    e.save("p/src/lib.rt", TWO);
+    e.open("p/proofs/Lib.antt");
+    e.change("p/proofs/Lib.antt", 2, STARTED);
+    let goal = e.panel("p/src/lib.rt", 5)["goals"][0].clone();
+    assert!(goal["canStart"] == false && text(&goal["whyNot"]).contains("save to check again") && line(&goal["answered"]) == 9, "{goal}");
+}
+
+#[test]
+fn a_goal_at_a_line_above_its_function_has_no_place_once_that_is_gone() {
+    let mut far = details("two-goals");
+    far["failures"][0]["goals"][0]["line"] = 1.into();
+    let mut e = Editor::of("above", TWO, Some(LIB), failed("PROOF_FAILED", far));
+    assert_eq!(line(&e.panel("p/src/lib.rt", 5)["goals"][0]["location"]), 1);
+    // The function moves to the first line, and the goal's would be above it.
+    e.change("p/src/lib.rt", 2, &TWO.replace("//! Two functions.\n\n", ""));
+    let p = e.panel("p/src/lib.rt", 3);
+    assert_eq!((text(&p["function"]["name"]), &p["edited"], &p["goals"][0]["location"], line(&p["goals"][1]["location"])), ("two", &json!(false), &Value::Null, 7));
 }
 
 #[test]
@@ -481,6 +521,9 @@ fn a_file_for_the_proof_is_made_only_where_there_is_none() {
     let mut e = Editor::of("makes", LOOP, None, failed("PROOF_FAILED", details("loop")));
     let p = e.panel("p/src/lib.rt", 5);
     assert!(text(&p["advice"]).contains("proofs/Invariants.antt, like this:") && p["goals"].as_array().unwrap().len() == 5, "{p}");
+    // What is known at each goal is all that is stated above it.
+    let known: Vec<&str> = p["goals"].as_array().unwrap().iter().map(|g| text(&g["known"])).collect();
+    assert!(known.windows(2).all(|k| k[1].starts_with(k[0])) && known[4].starts_with("given loop-i") && known[4].contains("-- no longer known: loop-i-test, i\n"), "{known:?}");
     let can: Vec<bool> = p["goals"].as_array().unwrap().iter().map(|g| g["canStart"] == true).collect();
     assert_eq!(can, [true, false, false, false, false]);
     assert!(text(&p["goals"][1]["whyNot"]).contains("one goal at a time"));

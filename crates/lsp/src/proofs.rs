@@ -51,6 +51,8 @@ pub struct Proofs {
     header: Option<u32>,
     /// It has more at its top than imports, that header and what it declares.
     more: bool,
+    /// An import stands behind the first column, where the compiler does not take it below the header.
+    indented: bool,
 }
 
 /// A token with its line, from 1, and its column, from 0.
@@ -73,6 +75,24 @@ fn tokens(text: &str) -> Vec<At<'_>> {
         }
     }
     out
+}
+
+/// The first and the last line, from 1, of each comment that goes over several, and whether the last one is never closed.
+fn long_comments(text: &str) -> (Vec<(usize, usize)>, bool) {
+    let mut line = 1;
+    let mut out = Vec::new();
+    let mut open = false;
+    for t in lex_antt(text) {
+        let end = line + t.text.matches('\n').count();
+        if t.kind == Lexeme::Comment && t.text.starts_with("{-") {
+            open = t.text.matches("{-").count() > t.text.matches("-}").count();
+            if end > line {
+                out.push((line, end));
+            }
+        }
+        line = end;
+    }
+    (out, open)
 }
 
 /// Reads `from MODULE use NAME as OTHER, ..` or `use MODULE as NAME`, without the `pub` before it.
@@ -128,9 +148,14 @@ impl Proofs {
                 continue;
             };
             let (lines, last) = (all[0].line, all[all.len() - 1].line);
+            // The compiler takes no file whose contents are indented below its header.
+            let below = || tokens.get(from + own.len()).is_none_or(|t| t.column == 0 && t.line > last);
             match first.token.text {
-                "from" | "use" => out.imports.push(Import { first: lines, ..import(own) }),
-                "mod" if out.header.is_none() && !out.more && out.declared.is_empty() && written(own) == written(&self::tokens(HEADER)) => out.header = Some(last),
+                "from" | "use" => {
+                    out.indented |= all[0].column > 0;
+                    out.imports.push(Import { first: lines, ..import(own) });
+                }
+                "mod" if out.header.is_none() && !out.more && out.declared.is_empty() && written(own) == written(&self::tokens(HEADER)) && below() => out.header = Some(last),
                 "mod" | "infix" | "infixl" | "infixr" | "open" => out.more = true,
                 name => {
                     let words = own.iter().map(|t| t.token.text.to_string());
@@ -151,7 +176,7 @@ impl Proofs {
     pub fn as_library(&self) -> ProofsFile {
         if self.header.is_some() {
             ProofsFile::TakesTarget
-        } else if self.more || !self.declared.is_empty() || self.imports.iter().any(|i| i.module == "RattleGenerated.Prelude") {
+        } else if self.more || self.indented || !self.declared.is_empty() || self.imports.iter().any(|i| i.module == "RattleGenerated.Prelude") {
             ProofsFile::Declares
         } else {
             ProofsFile::OnlyImports
@@ -217,10 +242,22 @@ impl Beginning {
         fits.then(|| Beginning { imports, body: body.iter().map(|l| l.to_string()).collect(), name: name.into() })
     }
 
-    /// The insertions that put it into proofs/Lib.antt, whose text is `lib`, as far as [`Proofs::as_library`] lets it.
-    pub fn insertions(&self, lib: &str) -> Vec<Insertion> {
+    /// The insertions that put it into proofs/Lib.antt, whose text is `lib`, as far as [`Proofs::as_library`] lets it. None
+    /// where its comments leave no line for one: nothing is written into a comment.
+    pub fn insertions(&self, lib: &str) -> Option<Vec<Insertion>> {
         let there = Proofs::read(lib);
         let count = lib.lines().count();
+        let (comments, open) = long_comments(lib);
+        if open {
+            return None;
+        }
+        // The first place after a line that is in no comment. A header's needs none: its import begins a line.
+        let below = |mut line: usize| {
+            while let Some((_, last)) = comments.iter().find(|(first, last)| (*first..*last).contains(&line)) {
+                line = *last;
+            }
+            line
+        };
         // After a line, from 1; 0 is before them all.
         let after = |line: usize, text: String| {
             if line < count || lib.is_empty() || lib.ends_with('\n') {
@@ -250,13 +287,18 @@ impl Beginning {
             }
         }
         if !imports.is_empty() {
-            out.push(after(last, imports));
+            let place = below(last);
+            // Something stands behind the comment, on the line that it ends on.
+            if place != last && tokens(lib).iter().any(|t| t.line as usize == place) {
+                return None;
+            }
+            out.push(after(place, imports));
         }
         out.push(after(count, format!("\n{}\n", self.body.join("\n"))));
         if lib.contains("\r\n") {
             out.iter_mut().for_each(|i| i.text = i.text.replace('\n', "\r\n"));
         }
-        out
+        Some(out)
     }
 }
 
@@ -299,7 +341,7 @@ two-returns known = grind_qf
 ";
 
     fn put(lib: &str) -> String {
-        inserted(lib, &Beginning::read(START, "two-returns").unwrap().insertions(lib))
+        inserted(lib, &Beginning::read(START, "two-returns").unwrap().insertions(lib).unwrap())
     }
 
     #[test]
@@ -339,6 +381,27 @@ two-returns known = grind_qf
     }
 
     #[test]
+    fn nothing_is_written_into_a_comment() {
+        let head = "from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n";
+        let needs = "from Rattle.goals.crate.needs use two-returns-goal\n";
+        // One that begins on the last import's line, with another that begins where it ends.
+        let long = "from Rattle.goals.crate.needs use up-goal {- goes\non -} {- and\non -}\n";
+        assert_eq!(put(&format!("{head}{long}")), format!("{head}{long}{needs}{BODY}"));
+        // One that ends on the first import's line.
+        let tactic = "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n";
+        let lib = format!("-- c\n{{- goes\n{{- in -}} on -}} {tactic}");
+        assert_eq!(Proofs::read(&lib).as_library(), ProofsFile::Declares, "an import has to begin its line");
+        // One that ends above it is left where it is.
+        let lib = format!("-- c\n{{- goes\non -}}\n{tactic}");
+        assert_eq!(put(&lib), format!("-- c\n{{- goes\non -}}\n{head}\n{tactic}{needs}{BODY}"));
+        // One behind which something stands, and one that nothing closes, leave no place.
+        let start = Beginning::read(START, "two-returns").unwrap();
+        for lib in [format!("{head}from Rattle.a.specs use b {{- goes\non -}} pub x : b\n"), format!("{head}{{- goes on\n")] {
+            assert_eq!(start.insertions(&lib), None, "{lib}");
+        }
+    }
+
+    #[test]
     fn a_file_that_declares_without_the_target_is_left_alone() {
         for lib in [
             "lemma : ℕ\nlemma = 1\n",
@@ -347,6 +410,9 @@ two-returns known = grind_qf
             "mod proofs where\n",
             "from RattleGenerated.Prelude use ThisTarget\n",
             "x : ℕ\nx = 1\nmod proofs ⦃this_target : ThisTarget⦄ where\n",
+            // With the header, and all else indented below it: "this module needs a file of its own".
+            "from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n  pub x : ℕ\n  x = 1\n",
+            "from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where -- c\n\n  -- d\n  pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n",
         ] {
             assert_eq!(Proofs::read(lib).as_library(), ProofsFile::Declares, "{lib}");
         }

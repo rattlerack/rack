@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rack_source::{Generics, Item, Kind, Lexed, Module, Seen, Source, Target, Unread, lex, lex_antt, read_crate, spec_names};
+use rack_source::{Generics, Item, Kind, Lexed, Module, Seen, Source, Target, Unread, lex, lex_antt, read_crate, read_functions, spec_names};
 
 fn files(of: &[(&str, &str)]) -> BTreeMap<String, String> {
     of.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect()
@@ -336,7 +336,7 @@ mod tests {
 #[test]
 fn functions_have_the_compilers_names() {
     let files = files(NAMED);
-    let functions = |tests| read_crate(Source { name: "x", files: &files, program: false, tests }).unwrap().functions();
+    let functions = |tests| read_functions(Source { name: "x", files: &files, program: false, tests }).unwrap();
     let all = functions(true);
     let names: Vec<(&str, usize, Option<&str>)> = all.iter().map(|f| (f.file.as_str(), f.line, f.name.as_deref())).collect();
     let (lib, parts) = ("src/lib.rt", "src/parts.rt");
@@ -372,7 +372,7 @@ fn functions_have_the_compilers_names() {
 fn a_function_has_its_lines_and_no_name_that_is_not_settled() {
     let text = "/// What it does.\n#[total]\npub fn f(n: u8) -> u8\n    ensures { result ≡ n }\n{\n    n\n}\n#[cfg(a)]\nfn g() {}\n#[cfg(b)]\nfn g() {\n}\nstruct S;\n#[cfg(a)]\nimpl S { fn a() {} }\nimpl S { fn b() {} }\nfn s() {} struct s;\n";
     let files = files(&[("src/lib.rt", text)]);
-    let all = read_crate(Source { name: "x", files: &files, program: false, tests: true }).unwrap().functions();
+    let all = read_functions(Source { name: "x", files: &files, program: false, tests: true }).unwrap();
     let seen: Vec<_> = all.iter().map(|f| (f.id.as_str(), f.name.as_deref(), f.line, f.lines.first, f.lines.last)).collect();
     assert_eq!(
         seen,
