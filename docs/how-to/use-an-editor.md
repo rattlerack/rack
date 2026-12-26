@@ -12,9 +12,17 @@ marks are what `rack check` prints, no more and no less, and they are the same i
 
 ## Visual Studio Code
 
-Install **RattleRack** from the VS Code Marketplace: search for it in the Extensions view.
+The extension is one file, `rack.vsix`, which you make from rack's public source. That takes Git and
+[Node.js](https://nodejs.org) 24.5 or later:
 
-Or install it from its one file, `rack.vsix`: choose **Install from VSIX…** in the menu of the Extensions view, or run
+```sh
+git clone https://github.com/rattlerack/rack
+cd rack/editors/vscode
+npm ci
+npm run package
+```
+
+This writes `rack.vsix` in that folder. To install it, choose **Install from VSIX…** in the menu of the Extensions view, or run
 `code --install-extension rack.vsix`.
 
 Then open the project's folder, and trust it when VS Code asks: a check compiles the project, so a folder that you have not
