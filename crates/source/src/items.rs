@@ -194,6 +194,17 @@ pub(crate) struct Around {
 
 /// Reads a crate from its files. A module's file is found as the compiler finds it.
 pub fn read_crate(source: Source) -> Result<Crate, Unread> {
+    let mut c = declared(source)?;
+    c.index = Index::of(&c.modules).map_err(|(place, why)| Unread { place, why })?;
+    c.lead();
+    c.followed(&c.modules[0].module.place)?;
+    c.attach()?;
+    c.bring()?;
+    Ok(c)
+}
+
+/// Reads what each module of a crate declares, and follows no name.
+pub(crate) fn declared(source: Source) -> Result<Crate, Unread> {
     let base = if source.program { "src/main" } else { "src/lib" };
     let roots: Vec<String> = [".rt", ".rs"].iter().map(|e| format!("{base}{e}")).filter(|f| source.files.contains_key(f)).collect();
     let root = match &roots[..] {
@@ -219,11 +230,6 @@ pub fn read_crate(source: Source) -> Result<Crate, Unread> {
         impls: vec![],
     });
     parse_file(&mut c, source.files, &root, Around { module: 0, folder: "src".into(), start: "src".into() })?;
-    c.index = Index::of(&c.modules).map_err(|(place, why)| Unread { place, why })?;
-    c.lead();
-    c.followed(&c.modules[0].module.place)?;
-    c.attach()?;
-    c.bring()?;
     Ok(c)
 }
 

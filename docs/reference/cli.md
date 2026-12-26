@@ -276,7 +276,6 @@ sets one up. It serves every project whose files are opened, each by the nearest
 | | Marks each entry of the check's [`failures`](#failure-reports) at its line and column, and each of its goals on the goal's line. What has no place in a source file is marked in `rack.toml`, or `rack-workspace.toml`. A file that was edited since the check began keeps the marks it had. In a workspace, the files of the members that the check did not get to keep theirs too, and say that they are not checked. |
 | | When the check fails for no fault of the code, such as `STALE_LOCK` or `TOOLCHAIN_MISSING`, marks the first line of the manifest and of every open file with that code and what to do, and shows it as a message once. |
 | opens a `.antt` file | Starts the AnTT of the project's toolchain, confined with at most 8 GiB of memory and 4 cores, and passes hover, definition, formatting and semantic tokens on to it. It holds the toolchain, which cannot be removed meanwhile, and neither the project nor a check. |
-
 | asks for the implementations of a function (`textDocument/implementation`) | Gives what `proofs/` declares for it: the answers to its goals, its proof by hand and its invariants. |
 | asks for the declaration of a proof (`textDocument/declaration`) | Gives the function that it is about. |
 | asks for code actions in a function | Offers to start the proof of a goal, where the last check gave a [`start`](#a-goal-under---json) and `proofs/` has no answer. |
@@ -299,7 +298,7 @@ The protocol has no request for goals, so `rack lsp` has one of its own, for a p
 | `state` | what is known, as in the next table |
 | `message` | the same in words, with why |
 | `function` | its `name`, as the compiler has it, and `location`; null when no function is there |
-| `goals` | the open goals, each with the parts that [`check --json`](#a-goal-under---json) gives; `answer`, the name of its proof; `location`, null once the function is edited; `canStart`, whether its proof can be started, or `whyNot`; and `lastSeen`, true for a goal that has an answer which does not check: it is as the last check before that listed it |
+| `goals` | the open goals, each with the parts that [`check --json`](#a-goal-under---json) gives, but with all that is known there in `known`; `answer`, the name of its proof; `location`, null once the function is edited; `canStart`, whether its proof can be started, or `whyNot`; `answered`, the location of an answer that `proofs/` declares and the check did not take, or null; and `lastSeen`, true for a goal that has an answer which does not check: it is as the last check before that listed it |
 | `nearest` | the index of the goal nearest the position, or null |
 | `moreGoals` | how many more the log has |
 | `errors` | the errors in the function without goals, and those in its proofs, each with `message`, `place`, `location` and `proof`, the proof's name |
@@ -335,10 +334,10 @@ The command `rack.startProof` takes one argument with `uri`, the function's file
 | is not there | the file, with the start |
 | has the header that takes the target, `mod proofs ⦃this_target : ThisTarget⦄ where` | the imports that it lacks, after its last, and the proof at its end |
 | lacks that header, and has only imports, as `rack init` makes it | the same, with the header above its first import |
-| lacks it, and has more | nothing: the header would change what it declares |
+| lacks it and has more, or has all else indented below it, which the compiler does not take | nothing: the header would change what it declares |
 
-Text is only ever added. Nothing is written, and the command fails with the reason, when the function was edited since the check or the compiler's
-text is of a form that rack does not know. When a file of `proofs/` declares an answer to the goal or to the whole function, saved or not, nothing is
+Text is only ever added. Nothing is written, and the command fails with the reason, when the function was edited since the check, when the compiler's
+text is of a form that rack does not know, or when the comments of the file leave no line for it. When a file of `proofs/` declares an answer to the goal or to the whole function, saved or not, nothing is
 written and that answer is shown. The action is offered only to an editor that takes edits with versions (`workspace.workspaceEdit.documentChanges`).
 
 A new file in `proofs/` leaves `rack.lock` and the generated files as they are.
@@ -483,12 +482,13 @@ An entry of a failure's `goals` has the goal for a person in `text`, and the sam
 | `statement` | what has to hold |
 | `names` | what the names in it stand for, such as `value = args.value` |
 | `why` | why it is open: when it is false, with values that break it |
-| `known` | everything that is known where the goal stands |
+| `known` | what is known where the goal stands beyond what is known at the goals before it: with theirs, in order, it is all that is known. Where nothing more is, it is left out. A line `-- no longer known: NAME` takes back an earlier one |
 | `cut` | true when one of these four is not whole, and left out otherwise |
 | `start` | what the compiler gives to start the goal's proof from, never cut. It gives this for one goal of a function: that of the next comes once this one is answered |
 
 `statement`, `names`, `why` and `known` have at most 200 lines of 4,000 characters each. A longer line ends in ` …`, and a longer part in a line that
-says how many more the log has.
+says how many more the log has. Those of all the goals of one failure have at most 64 KiB together: the part that goes beyond ends in `… the rest is in
+the log`, and so do those after it. `cut` is true for each of these goals.
 
 ### Where the reports are
 
