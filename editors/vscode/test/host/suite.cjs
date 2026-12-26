@@ -101,6 +101,23 @@ exports.run = async () => {
 	stand(line('fn clamp('));
 	await shows('no open goal', 'noOpenGoal');
 
+	// A name that is typed, and not saved, is offered with its signature; what is offered is about the text as it is now.
+	const type = async text => {
+		const edit = new WorkspaceEdit();
+		edit.insert(source.uri, new Position(line('if value < low'), 0), `        ${text}\n`);
+		assert.ok(await workspace.applyEdit(edit));
+		const at = new Position(line(text), 8 + text.length);
+		const list = await commands.executeCommand('vscode.executeCompletionItemProvider', source.uri, at, text.endsWith('.') ? '.' : undefined, 100);
+		await commands.executeCommand('undo');
+		return list.items;
+	};
+	const label = item => item.label.label ?? item.label;
+	const typed = (await type('cla')).find(i => label(i) === 'clamp' && i.detail?.startsWith('fn clamp('));
+	assert.ok(typed, 'clamp is not offered');
+	assert.match(typed.documentation?.value ?? '', /ensures/);
+	assert.ok((await type('asser')).some(i => label(i) === 'assert' && i.detail === 'macro_rules! assert'));
+	assert.equal(source.getText(), good);
+
 	const spec = await open('specs/Lib.antt');
 	assert.equal(spec.languageId, 'antt');
 	const at = spec.positionAt(spec.getText().indexOf('= cond') + 2);

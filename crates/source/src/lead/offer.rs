@@ -590,7 +590,7 @@ fn in_body(code: &Code, i: usize, open: &[usize]) -> Option<Wants> {
 
 /// What a place in an expression takes: nothing where another value has just ended.
 fn in_expression(code: &Code, i: usize, constant: bool) -> Option<Wants> {
-    let Some(last) = i.checked_sub(1).map(|n| &code.tokens[n]) else { return None };
+    let last = i.checked_sub(1).map(|n| &code.tokens[n])?;
     match last.kind {
         _ if last.text == "as" => Some(Wants::Type),
         Lexeme::Word if BEFORE_VALUE.contains(&last.text) => Some(Wants::Value { constant }),
