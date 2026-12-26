@@ -3,13 +3,11 @@
 
 mod editor;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use editor::{Editor, line, text};
-use rack_registrytest::{Entry, Library, digest, inventory};
-use rack_schema::{Lock, LockedCan, LockedMember};
+use editor::{Editor, install, line, lock, text};
+use rack_registrytest::{Library, digest};
 use serde_json::{Value, json};
 
 const BITE: &str = "//! Bites.
@@ -52,50 +50,8 @@ fn able() -> Value {
     json!({"textDocument": {"hover": {"contentFormat": ["markdown", "plaintext"]}}, "experimental": {"rackGoals": true}})
 }
 
-/// The cans given, each with its archive in the cache, and a lock of them.
-fn lock(e: &Editor, toolchain: &str, cans: &[Library]) {
-    let locked = cans.iter().map(|c| {
-        let archive = c.archive().unwrap();
-        let sha = digest(&archive);
-        fs::create_dir_all(e.dir.join("cache/sha256")).unwrap();
-        fs::write(e.dir.join("cache/sha256").join(&sha), archive).unwrap();
-        LockedCan { name: c.name.clone(), version: c.version.clone(), archive_sha256: sha, dependencies: c.deps.clone() }
-    });
-    let some = "0".repeat(64);
-    let l = Lock {
-        members: vec![LockedMember { folder: ".".into(), name: "own".into(), manifest_sha256: some.clone(), generated_module_sha256: some.clone(), generated_build_sha256: some.clone() }],
-        registry_id: "11111111-1111-4111-8111-111111111111".into(),
-        catalog_sequence: 1,
-        catalog_payload_sha256: some.clone(),
-        toolchain_id: toolchain.into(),
-        toolchain_archive_sha256: some.clone(),
-        bazel_version: "8.1.0".into(),
-        cans: locked.collect(),
-        upstream_inputs_sha256: some,
-    };
-    fs::write(e.dir.join("p/rack.lock"), rack_project::encode_lock(&l).unwrap()).unwrap();
-}
-
 fn can(version: &str, source: &str) -> Library {
     Library::new("hexbite", version, &[], source.into(), &["0.3.58"])
-}
-
-/// Installs a toolchain that has nothing but the library, whose `Option` has these words.
-fn install(e: &Editor, id: &str, about: &str) {
-    let files = [
-        ("core/src/lib.rt", "pub mod prelude; pub mod option;".to_string()),
-        ("core/src/prelude.rt", "pub use crate::option::Option::{self, None, Some};".into()),
-        ("core/src/option.rt", format!("/// {about}\npub enum Option<T> {{\n    /// Nothing.\n    None,\n    Some(T),\n}}\n")),
-        ("std/src/lib.rt", "pub mod prelude;".into()),
-        ("std/src/prelude.rt", "pub mod unconfined {}".into()),
-    ];
-    let entries: BTreeMap<String, Entry> = files.into_iter().map(|(f, t)| (format!("rattle/library/{f}"), Entry::file(t))).collect();
-    let dir = e.dir.join("toolchains").join(id);
-    for (f, entry) in &entries {
-        fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
-        fs::write(dir.join(f), &entry.body).unwrap();
-    }
-    fs::write(dir.join("files.sha256"), inventory(&entries)).unwrap();
 }
 
 /// An editor of the project `own`, which uses the can `hexbite`.
@@ -321,8 +277,13 @@ fn said(e: &mut Editor, around: &str) -> (Vec<String>, Value) {
         if m["id"] == id {
             return (said, m["result"].clone());
         }
-        said.push(text(&m["params"]["message"]).to_string());
+        said.extend(of_names(&m));
     }
+}
+
+/// A line of the log that is about what names lead to: that no types are shown before a check is another matter.
+fn of_names(m: &Value) -> Option<String> {
+    Some(text(&m["params"]["message"]).to_string()).filter(|l| !l.starts_with("no types are shown"))
 }
 
 /// A stranger's project may hold a link where rack keeps its own files. Nothing is made or removed through it.
@@ -380,6 +341,9 @@ fn a_condition_and_a_files_name_draw_nothing() {
     let (odd, inner) = ("src/x` ![a](https:/e.test/p.png) `.rs", "#[cfg(feature = \"` ![a](https://e.test/p.png) `\")]\npub fn odd() {}\n");
     let own = format!("#[path = \"{}\"]\nmod strange;\nfn t() {{ strange::odd() }}\n", odd.strip_prefix("src/").unwrap());
     e.put(&format!("p/{odd}"), inner);
+    // The check that began as the project was opened may have read its folder before this file was there.
+    e.tell("textDocument/didClose", json!({"textDocument": {"uri": e.uri("p/src/lib.rt")}}));
+    e.open("p/src/lib.rt");
     e.change("p/src/lib.rt", 2, &own);
     let shown = hover(&mut e, "p/src/lib.rt", &own, "strange::^odd").unwrap();
     let parts: Vec<&str> = shown.split("\n\n").collect();
@@ -403,7 +367,7 @@ fn a_crate_of_the_project_that_does_not_read_is_said_once() {
                 assert!(m["result"].is_null(), "{m}");
                 break;
             }
-            log.push(text(&m["params"]["message"]).to_string());
+            log.extend(of_names(&m));
         }
         assert!(log.len() == want && log.iter().all(|l| l.contains("own cannot be read: the crate has neither src/lib.rt nor src/lib.rs")), "{log:?}");
     }

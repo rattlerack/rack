@@ -1181,6 +1181,78 @@ impl World {
         }
     }
 
+    /// The item that has this path in the compiler, from its crate's name on: a method is in `impl` and the words of its impl's header. Nothing
+    /// where the source alone does not settle which one that is.
+    pub fn by_path(&self, k: usize, path: &[String]) -> Option<Led> {
+        let modules = &self.crates[k].source.modules;
+        let led = |def| Some(Led { known: k, def });
+        // The longest path of a module that it starts with, with the names that are left.
+        let (m, rest) = modules.iter().enumerate().filter_map(|(m, d)| Some((m, path.strip_prefix(&d.module.path[1..])?))).min_by_key(|(_, rest)| rest.len())?;
+        if modules.iter().filter(|d| d.module.path == modules[m].module.path).count() > 1 {
+            return None;
+        }
+        let one = |mut found: Vec<usize>| if found.len() == 1 { found.pop() } else { None };
+        let named = |name: &str| one(modules[m].module.items.iter().enumerate().filter(|(_, i)| i.name == name && i.kind != Kind::Macro).map(|(n, _)| n).collect());
+        let member = |all: &[Member], name: &str| one(all.iter().enumerate().filter(|(_, x)| x.name == name && matches!(x.kind, Kind::Function | Kind::Const)).map(|(n, _)| n).collect());
+        match rest {
+            [] => led(Def::Module(m)),
+            [name] => led(Def::Item(m, named(name)?)),
+            [of, name] => {
+                if let Some(i) = named(of).filter(|i| modules[m].module.items[*i].kind == Kind::Trait) {
+                    return led(Def::OfTrait(m, i, member(&modules[m].module.items[i].members, name)?));
+                }
+                // The compiler numbers impls that share a name, in an order that conditions change; and a level is no part of one.
+                let (base, nth) = of.rsplit_once('-').and_then(|(b, n)| Some((b, n.parse::<usize>().ok().filter(|n| *n > 1)?))).unwrap_or((of, 1));
+                let find = |name: &str, nth: usize| {
+                    let same: Vec<usize> = modules[m].impls.iter().enumerate().filter(|(_, x)| x.name == name).map(|(n, _)| n).collect();
+                    let settled = same.iter().all(|i| (same.len() == 1 || modules[m].impls[*i].conditions.is_empty()) && !modules[m].impls[*i].header.contains("level "));
+                    same.get(nth - 1).copied().filter(|_| settled)
+                };
+                // A number may also be a word of the header, as in `impl-Of-4`.
+                let i = match (find(of, 1), (nth > 1).then(|| find(base, nth)).flatten()) {
+                    (Some(i), None) | (None, Some(i)) => i,
+                    _ => return None,
+                };
+                led(Def::OfImpl(m, i, member(&modules[m].impls[i].members, name)?))
+            }
+            _ => None,
+        }
+    }
+
+    /// A variant of an enum.
+    pub fn variant_of(&self, of: Led, name: &str) -> Option<Led> {
+        let Def::Item(m, i) = of.def else { return None };
+        let n = self.crates[of.known].item(m, i).variants.iter().position(|v| v.name == name)?;
+        Some(Led { known: of.known, def: Def::Variant(m, i, n) })
+    }
+
+    /// Where a field of a struct or a variant has its name in its file, in bytes, if it has one there.
+    pub fn field(&self, of: Led, name: &str) -> Option<Range<usize>> {
+        let known = &self.crates[of.known];
+        let (item, at) = match of.def {
+            Def::Item(m, i) => (known.item(m, i), known.item(m, i).at),
+            Def::Variant(m, i, n) => (known.item(m, i), known.item(m, i).variants[n].at),
+            _ => return None,
+        };
+        let text = known.file(&item.place.file)?;
+        // From its own name to the end of the item's last line.
+        let end = text.split_inclusive('\n').take(item.lines.last).map(str::len).sum::<usize>();
+        let code = Code::read(text.get(at..end)?);
+        let open = code.tokens.iter().position(|t| matches!(t.text, "{" | "(" | ";" | ","))?;
+        if code.text(open) != "{" {
+            return None;
+        }
+        let mut i = open + 1;
+        while i + 1 < code.after[open] {
+            if code.tokens[i].text == name && !code.tokens[i].antt && code.text(i + 1) == ":" && matches!(code.text(i - 1), "{" | "," | "pub" | "pin" | ")" | "]") {
+                let from = at + code.tokens[i].at;
+                return Some(from..from + name.len());
+            }
+            i = if opens(&code.tokens[i]) { code.after[i] } else { i + 1 };
+        }
+        None
+    }
+
     /// Whether an item is a macro or a trait, which are shown without what is in them.
     pub fn is_shown_closed(&self, led: Led) -> bool {
         matches!(led.def, Def::Item(m, i) if matches!(self.crates[led.known].item(m, i).kind, Kind::Macro | Kind::Trait))

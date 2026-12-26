@@ -326,6 +326,12 @@ impl Names {
         &self.world
     }
 
+    /// The crate that has a name, by its place in the world.
+    pub fn named(&self, name: &str) -> Option<usize> {
+        let mut all = (0..self.places.len()).filter(|k| self.world.known(*k).name == name);
+        all.next().filter(|_| all.next().is_none())
+    }
+
     /// The folder of a crate, its name and version, and whose it is.
     pub fn place(&self, led: Led) -> (&Path, &str, Whose) {
         let (dir, name, whose) = &self.places[led.known];

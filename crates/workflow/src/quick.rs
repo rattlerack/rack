@@ -199,6 +199,19 @@ fn scripts(written: &str, files: &BTreeSet<String>, at_crate: &str) -> Result<(S
     Ok((trial, format!("exec {} mir --output \"$TMPDIR/source.mir\" {}\n", quoted(&all[0]), source.join(" "))))
 }
 
+/// The interfaces that the step names which reads a trial's source, by path among the modules: a module's folder and then what is in
+/// it. The step runs in the folder of the root module.
+fn interface_paths(script: &str) -> Result<Vec<String>> {
+    let all = words(script);
+    let paths = all.windows(2).filter(|w| w[0] == "--interface").map(|w| {
+        let path = w[1].strip_prefix("./").unwrap_or(&w[1]);
+        let path = path.strip_prefix("../").or_else(|| path.strip_prefix("external/")).ok_or_else(|| unknown(&format!("an interface at {path}")))?;
+        let names = path.split('/').all(|p| !matches!(p, "" | "." | ".."));
+        if names { Ok(path.to_string()) } else { Err(unknown(&format!("an interface at {path}"))) }
+    });
+    paths.collect()
+}
+
 /// What Bazel built for a project's trials.
 struct Prepared {
     /// The scripts it wrote, of the trial with the crate's tests and of the crate as it ships.
@@ -304,6 +317,31 @@ impl<'a> Quick<'a> {
             }
             alone.release()?;
         }
+    }
+
+    /// Holds the shared part as it is, as [`Quick::prepare`] does, but makes nothing: there is none to hold where no check ever ran.
+    pub fn hold(&self, prepared: &Path) -> Result<Option<rack_project::Lock>> {
+        let name = self.shared.dir.file_name().unwrap_or_default().to_string_lossy();
+        let at = prepared.join(format!("{name}.lock"));
+        if !at.exists() { Ok(None) } else { rack_project::acquire_shared(&at, None).map(Some) }
+    }
+
+    /// The interfaces that the crate is compiled with, in the order that the compiler is given them, each by its crate's name: those that a
+    /// check has prepared for this very lock and toolchain, or nothing where none has since. The caller holds the shared part.
+    pub fn interfaces(&self) -> Result<Option<Vec<(String, std::path::PathBuf)>>> {
+        let f = self.facts();
+        if decide_part(f.shared) != PartAction::Use || decide_part(f.project) != PartAction::Use {
+            return Ok(None);
+        }
+        let [_, script] = script_names(Of::WithTests);
+        let at = self.project.files().join(script);
+        let script = fs::read_to_string(&at).map_err(io_err(format!("cannot read {}", at.display())))?;
+        let modules = [self.project.files().join(MODULES), self.shared.files()];
+        interface_paths(&script)?.into_iter().map(|path| {
+            let host = modules.iter().map(|m| m.join(&path)).find(|p| p.is_file()).ok_or_else(|| unknown(&format!("nothing was prepared at {path}")))?;
+            let name = path.rsplit('/').next().and_then(|f| f.strip_suffix(".rti")).ok_or_else(|| unknown(&format!("{path} is no interface")))?;
+            Ok((name.to_string(), host))
+        }).collect::<Result<Vec<_>>>().map(Some)
     }
 
     /// What the check does about each part.
