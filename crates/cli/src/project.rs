@@ -575,7 +575,9 @@ fn can_list_text(list: &CanList, differences: &[Difference]) -> String {
     if !list.left_out.is_empty() {
         b.push_str("not in the can:\n");
         for p in &list.left_out {
-            b.push_str(&format!("  {p}\n"));
+            // The can has a file of this name that rack made of the recipe.
+            let whose = if list.tree.get(p).is_some() { "  (the author's own)" } else { "" };
+            b.push_str(&format!("  {p}{whose}\n"));
         }
     }
     if let Some(notice) = &list.notice_outside {
