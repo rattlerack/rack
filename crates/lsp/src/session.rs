@@ -18,7 +18,7 @@ use rack_toolchain::{Installed, Inventory};
 use rack_workflow::Env;
 use serde_json::{Value, json};
 
-use crate::layout::{self, Crate, EDITOR, Layout, PROJECT, given};
+use rack_workflow::modules::{self as layout, Crate, EDITOR, Layout, PROJECT, given};
 use crate::{place, wire};
 
 /// Where a project keeps the layouts of the servers that run, each in a folder of its own.
@@ -65,26 +65,6 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let _ = rack_project::remove_tree(&self.dir);
     }
-}
-
-/// Checks the toolchain's files that AnTT reads here: only what was installed is run and read (S04).
-fn check(inst: &Installed, inventory: &Inventory) -> Result<()> {
-    let files: Vec<(&String, &String)> = inventory.iter().filter(|(f, _)| Layout::reads(f)).collect();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LIMITS.cpus as usize);
-    std::thread::scope(|s| {
-        let all: Vec<_> = files
-            .chunks(files.len().div_ceil(threads).max(1))
-            .map(|some| {
-                s.spawn(move || {
-                    some.iter().try_for_each(|(file, digest)| match fs::File::open(inst.dir.join(file)).and_then(rack_transport::sha256_of) {
-                        Ok(found) if found == **digest => Ok(()),
-                        _ => Err(Error::new(Code::Integrity, format!("toolchain {} is damaged: its {file} is not as it was installed; run `rack toolchain remove {0}` and `rack toolchain install {0}`", inst.id))),
-                    })
-                })
-            })
-            .collect();
-        all.into_iter().try_for_each(|t| t.join().expect("a digest is read without a panic"))
-    })
 }
 
 /// The crates whose specs and proofs AnTT is to find: the standard library's, the locked cans' and the members'.
@@ -241,7 +221,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, outp
     };
     let inst = e.manager.hold_toolchain(&l.toolchain_id)?;
     let inventory = inst.inventory()?;
-    check(&inst, &inventory)?;
+    layout::intact(&inst.dir, &inst.id, &inventory)?;
     let sandbox = (e.sandbox)()?;
     let folder = Folder::new(&at.top)?;
     let crates = crates(e, &at.top, &w, &l, &inst, &inventory, &folder.dir)?;

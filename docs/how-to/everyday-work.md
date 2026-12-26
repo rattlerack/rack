@@ -60,6 +60,21 @@ So the code is wrong: take the `- 1` out, and `rack check above` passes.
 If the goal is true and its tactic cannot prove it, answer it by its name in `proofs/`. The file that `log` names has all that the
 goal may use, and the lines to start a proof from.
 
+## Lay out the files
+
+```sh
+rack fmt
+```
+
+It lays out every Rattle and proof file of the project in place, and says which it changed. In a script or before a commit,
+`rack fmt --check` changes nothing and fails with status 10, naming each file that is not laid out. With a file's name, either
+does that file alone.
+
+A file with a syntax error is named and left as it is; the others are still laid out. With toolchain 0.3.58 or an older
+one, only the proof files (`.antt`) can be laid out, so a project with `.rt` files fails, naming them.
+
+## Check on every save
+
 To have each check run when you save, with its errors and goals on their lines, [set up your editor](use-an-editor.md).
 
 A check that passes is not a build: it links no proof and runs no test, and it takes the contracts of the project's

@@ -1,0 +1,2 @@
+error: --offline is not allowed with fmt
+hint: usage: rack fmt [FILE...] [--check] [--member MEMBER] [--all]

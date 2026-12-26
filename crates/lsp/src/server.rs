@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use crate::decide::{Checks, Event as About, Faults, FileFacts, shown, step};
 use crate::marks::{self, Verdict};
-use crate::{layout, place, wire};
+use crate::{place, wire};
+use rack_workflow::modules;
 
 /// What the server runs with.
 pub struct Setup {
@@ -509,7 +510,7 @@ impl<W: Write> Server<W> {
                     all.push(marks::mark(text, 1, None, "not checked: `rack check` ended at the errors of another member of the workspace. Mend those first."));
                 }
                 if open.is_some_and(Document::antt) {
-                    all.extend(layout::written(text).into_iter().map(|w| {
+                    all.extend(modules::written(text).into_iter().map(|w| {
                         let mut m = marks::mark(text, w.line, None, &format!("AnTT's server cannot read {}, which the compiler writes: what rests on it has no hover or definition here. `rack check` reads it.", w.module));
                         m["severity"] = 3.into();
                         m
@@ -536,7 +537,7 @@ impl<W: Write> Server<W> {
     /// The .antt files of a project or workspace, by which AnTT is laid out.
     fn antt_files(top: &Path) -> BTreeSet<PathBuf> {
         let Ok(w) = rack_project::locate(top).and_then(|at| at.read()) else { return BTreeSet::new() };
-        w.members.iter().flat_map(|m| layout::antt_files(&top.join(&m.folder)).unwrap_or_default().into_iter().map(|f| top.join(&m.folder).join(f))).collect()
+        w.members.iter().flat_map(|m| modules::antt_files(&top.join(&m.folder)).unwrap_or_default().into_iter().map(|f| top.join(&m.folder).join(f))).collect()
     }
 
     /// Has AnTT's server run for a project, laid out with the files there are. One that ended is started again when a file

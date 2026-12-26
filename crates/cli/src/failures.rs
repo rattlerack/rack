@@ -57,6 +57,7 @@ fn json(f: &Failure) -> J {
                 ("text", (!text.is_empty()).then(|| J::str(text))),
             ])
         }
+        Failure::Layout { file, reason, place } => members(vec![("file", Some(J::str(file))), ("reason", Some(J::str(reason))), ("line", line(place)), ("column", column(place))]),
     }
 }
 
@@ -97,6 +98,10 @@ pub(crate) fn text(failures: &[Failure], style: Style) -> String {
                     add(4, &g.text);
                 }
                 add(4, text);
+            }
+            Failure::Layout { file, reason, place } => {
+                let at = place.as_ref().map_or_else(|| file.clone(), Place::to_string);
+                add(2, &format!("{at}: {reason}"));
             }
         }
     }

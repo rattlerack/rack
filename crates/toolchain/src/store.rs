@@ -539,8 +539,8 @@ impl Manager {
         self.hold(id, |id| self.verify_installed(id))
     }
 
-    /// Holds an installed toolchain as [`Manager::use_toolchain`] does, without checking its files: only rack
-    /// check takes one so, and checks each file that it reads (S04).
+    /// Holds an installed toolchain as [`Manager::use_toolchain`] does, without checking its files: rack check and
+    /// rack fmt take one so, and check what they read or run of it (S04).
     pub fn hold_toolchain(&self, id: &str) -> Result<Installed> {
         self.hold(id, |id| self.read_installed(id).map(|(manifest, _)| manifest))
     }

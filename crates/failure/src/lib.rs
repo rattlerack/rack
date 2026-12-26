@@ -27,12 +27,13 @@ pub enum Code {
     Locked,
     Policy,
     Internal,
+    NotFormatted,
     Cancelled,
 }
 
 impl Code {
     /// Every code, in section 8.1's order.
-    pub const ALL: [Code; 20] = [
+    pub const ALL: [Code; 21] = [
         Code::InvalidArgument,
         Code::InvalidManifest,
         Code::UnsupportedHost,
@@ -52,6 +53,7 @@ impl Code {
         Code::Locked,
         Code::Policy,
         Code::Internal,
+        Code::NotFormatted,
         Code::Cancelled,
     ];
 
@@ -77,6 +79,7 @@ impl Code {
             Code::Locked => "LOCKED",
             Code::Policy => "POLICY",
             Code::Internal => "INTERNAL",
+            Code::NotFormatted => "NOT_FORMATTED",
             Code::Cancelled => "CANCELLED",
         }
     }
@@ -84,7 +87,7 @@ impl Code {
     /// The exit status of a failure with this code: 2 invalid invocation or manifest, 3 missing
     /// prerequisite, 4 network, authenticity or revocation, 5 resolution or stale lock, 6
     /// build, test or proof, 7 I/O, state integrity or concurrent operation, 8 publication
-    /// policy, 9 internal, 130 cancelled by the user. A yanked release fails resolution: yanking stops new locks.
+    /// policy, 9 internal, 10 a file not laid out, 130 cancelled by the user. A yanked release fails resolution: yanking stops new locks.
     pub fn exit_status(self) -> i32 {
         match self {
             Code::InvalidArgument | Code::InvalidManifest => 2,
@@ -95,6 +98,7 @@ impl Code {
             Code::Io | Code::Locked => 7,
             Code::Policy => 8,
             Code::Internal => 9,
+            Code::NotFormatted => 10,
             Code::Cancelled => 130,
         }
     }
@@ -159,6 +163,13 @@ pub enum Failure {
         goals: Vec<Goal>,
         /// The rest of the message, when it states no goal.
         text: String,
+    },
+    /// A file that is not laid out, or that a formatter refused.
+    Layout {
+        file: String,
+        reason: String,
+        /// Where in the file the formatter stopped.
+        place: Option<Place>,
     },
 }
 
@@ -290,6 +301,7 @@ mod tests {
             (Code::Locked, 7, "LOCKED"),
             (Code::Policy, 8, "POLICY"),
             (Code::Internal, 9, "INTERNAL"),
+            (Code::NotFormatted, 10, "NOT_FORMATTED"),
             (Code::Cancelled, 130, "CANCELLED"),
         ];
         assert_eq!(want.len(), Code::ALL.len());

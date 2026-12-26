@@ -1,0 +1,2 @@
+error: --check takes no value
+hint: usage: rack fmt [FILE...] [--check] [--member MEMBER] [--all]

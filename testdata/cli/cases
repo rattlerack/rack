@@ -162,3 +162,7 @@ lsp --help
 --json lsp
 --offline lsp
 lsp now
+fmt --help
+fmt --check --all --member x
+--offline fmt
+fmt --check=1

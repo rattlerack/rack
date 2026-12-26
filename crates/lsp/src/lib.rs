@@ -5,7 +5,6 @@
 //! formatting and colours of .antt files to the AnTT of the project's own toolchain, which [`session`] runs confined.
 
 pub mod decide;
-mod layout;
 mod marks;
 mod place;
 mod server;

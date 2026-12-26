@@ -231,7 +231,7 @@ impl Line {
         let mut words = words.into_iter();
         for p in self.command.params {
             let mine: Vec<String> = match p.many {
-                Many::Several => words.by_ref().collect(),
+                Many::Any | Many::Several => words.by_ref().collect(),
                 Many::One | Many::Optional => words.by_ref().take(1).collect(),
             };
             if !mine.is_empty() {
@@ -270,7 +270,7 @@ impl Line {
             let twice = || invalid(format!("{name} is given by --input and on the command line")).with("field", name);
             let command = self.command;
             if let Some(p) = command.params.iter().find(|p| p.field == name) {
-                let given = if p.many == Many::Several { texts(&m.value)? } else { vec![text(&m.value, "a string")?] };
+                let given = if matches!(p.many, Many::Any | Many::Several) { texts(&m.value)? } else { vec![text(&m.value, "a string")?] };
                 if self.values.insert(p.field, given).is_some() {
                     return Err(twice());
                 }

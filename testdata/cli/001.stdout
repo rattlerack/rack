@@ -8,6 +8,7 @@ Start:
 
 Work on a project:
   check   check the code quickly while you edit it
+  fmt     lay out the project's Rattle and proof files
   test    run the tests from the lock
   build   build from the lock
   run     build the program and run it confined

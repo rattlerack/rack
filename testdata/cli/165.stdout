@@ -1,0 +1,17 @@
+Usage: rack fmt [FILE...] [--check] [--member MEMBER] [--all]
+
+Lay out the project's Rattle and proof files.
+
+Lays out the .rt and .antt files in src/, specs/, proofs/ and lemmas/ in place, with the
+formatters of the project's toolchain, and says which it changed. It touches no can and no
+generated file, and needs no network. A file that a formatter refuses is named with why
+and stays as it was; the others are still laid out. It checks no proof.
+
+It fails with status 10 when a file could not be laid out or, with --check, is not.
+
+  FILE             a Rattle or proof file of the project; without one, all of them
+  --check          change nothing, and fail naming each file that is not laid out
+  --member MEMBER  only the workspace's member of this name
+  --all            every member of the workspace, each after those it depends on
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.

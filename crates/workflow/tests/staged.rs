@@ -18,7 +18,7 @@ use rack_registry::Roots;
 use rack_registrytest::{Home, Library, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, ToolchainManifest, Time};
 use rack_transport::Cancel;
-use rack_workflow::{LIBRARY_OUTPUTS, Quick, Staged, Trial, StagedRun, build_staged, test_staged};
+use rack_workflow::{Formatters, LIBRARY_OUTPUTS, Laid, Quick, Staged, Trial, StagedRun, build_staged, test_staged};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -32,7 +32,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 11] = [
+    let tests: [Test; 12] = [
+        ("the_toolchains_formatters_lay_out_texts", the_toolchains_formatters_lay_out_texts),
         ("a_limit_that_stops_a_build_or_check_is_named", a_limit_that_stops_a_build_or_check_is_named),
         ("a_library_without_tests_is_built_as_one", a_library_without_tests_is_built_as_one),
         ("tests_pass_only_with_the_shipped_crate_proved", tests_pass_only_with_the_shipped_crate_proved),
@@ -625,5 +626,39 @@ fn quick_check_survives_a_kill() -> Outcome {
     assert_eq!(got.unwrap(), Trial::Passed);
     assert_eq!(said, [format!("preparing toolchain {} for quick checks, once for all projects", toolchain.id), "preparing example for quick checks".into()]);
     assert_eq!(temps(), Vec::<PathBuf>::new(), "what the killed checks left is still there");
+    Ok(())
+}
+
+/// The toolchain's own formatters: of proof files that use operators of the project's lemmas and of another
+/// can, and of Rattle files where the toolchain has one.
+fn the_toolchains_formatters_lay_out_texts() -> Outcome {
+    let (s, dir, toolchain) = real_toolchain()?;
+    let home = Home::new("formatters");
+    let inventory = rack_toolchain::parse_inventory(&fs::read(dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).unwrap()).unwrap();
+    let cancel = Cancel::new();
+    let formatters = Formatters { confine: &s, cancel: &cancel, limits: test_limits(), toolchain_dir: &dir, toolchain: &toolchain, inventory: &inventory };
+    let operator = "from RattleGenerated.Prelude use ℕ, ◌+◌\n\ninfixl 60 ◌⊕◌\n\nabbrev pub ◌⊕◌ : ℕ → ℕ → ℕ\na ⊕ b = a + b\n";
+    let user = |of: &str| format!("from Rattle.{of} use ◌⊕◌\nfrom RattleGenerated.Prelude use ℕ\n\nabbrev pub f : ℕ → ℕ → ℕ\nf a b = a ⊕ b   ⊕ a\n");
+    let (lemma, can, none) = (user("mine.specs.Lemmas.Own"), user("other.specs"), user("nowhere.specs"));
+    let bytes = |t: &str| t.as_bytes().to_vec();
+    let crates = BTreeMap::from([
+        ("other".to_string(), BTreeMap::from([("specs/Lib.antt".to_string(), bytes(operator))])),
+        ("mine".to_string(), BTreeMap::from([("specs/Lib.antt".to_string(), bytes("pub mod Lemmas\npub mod A\n")), ("lemmas/Own.antt".to_string(), bytes(operator))])),
+    ]);
+    let texts = [("mine", "specs/A.antt", lemma.as_bytes()), ("mine", "proofs/Lib.antt", can.as_bytes()), ("mine", "specs/B.antt", none.as_bytes()), ("mine", "specs/C.antt", &b"x : \n"[..]), ("mine", "src/lib.rt", &b"fn  f()   {}\n"[..]), ("mine", "src/bad.rt", &b"fn f( {\n"[..])];
+    let temp = home.path().join("fmt");
+    fs::create_dir(&temp).unwrap();
+    let laid = formatters.lay_out(&crates, &texts, &temp).unwrap();
+    for (n, text) in [(0, &lemma), (1, &can)] {
+        assert_eq!(laid[n], Laid::Out(text.replace("   ⊕", " ⊕").into_bytes()), "{}", texts[n].1);
+    }
+    assert!(matches!(&laid[2], Laid::Refused { why, .. } if why.contains("Rattle.nowhere.specs")), "{:?}", laid[2]);
+    assert!(matches!(&laid[3], Laid::Refused { line: Some(2), column: Some(1), .. }), "{:?}", laid[3]);
+    if inventory.contains_key(rack_workflow::RATTLE_FORMATTER) {
+        assert_eq!(laid[4], Laid::Out(b"fn f() {}\n".to_vec()));
+        assert!(matches!(&laid[5], Laid::Refused { line: Some(1), .. }), "{:?}", laid[5]);
+    } else {
+        assert!(laid[4..].iter().all(|l| matches!(l, Laid::Refused { why, .. } if why.contains("has no formatter"))), "{laid:?}");
+    }
     Ok(())
 }

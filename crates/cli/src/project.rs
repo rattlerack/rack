@@ -237,6 +237,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         "add" => requirements(s, "a can to add", "there is no can to add", |n| Ok(n.libraries(&s.catalog()?.parsed)))?,
         "update" => requirements(s, "a dependency to update", "rack.toml has no dependency", |n| Ok(n.dependencies()))?,
         "remove" if line.all("cans").is_empty() => vec![s.chosen("cans", "a dependency to remove", false, "rack.toml has no dependency", Near::read(s).map(|n| n.dependencies()))?],
+        "fmt" => line.all("files").to_vec(),
         _ => line.all("cans").to_vec(),
     };
     let m = s.manager()?;
@@ -281,6 +282,19 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             taken.into_iter().fold(a, Answer::more)
         }),
         "check" => check(s, &e, &dir, &pick),
+        "fmt" => {
+            let files = asked.iter().map(|f| s.path("files", f)).collect::<Result<Vec<_>>>()?;
+            rack_workflow::fmt(&e, &dir, &pick, &files, line.on("check")).map(|r| {
+                let result = J::obj([("toolchain", J::str(&r.toolchain)), ("files", J::Int(r.files as i64)), ("changed", J::strs(&r.changed))]);
+                let files = |n: usize| format!("{n} file{}", if n == 1 { "" } else { "s" });
+                let did = match r.changed.len() {
+                    _ if r.files == 0 => "there is no Rattle or proof file to lay out".to_string(),
+                    0 => format!("{} laid out already", files(r.files)),
+                    n => format!("laid out {n} of {}", files(r.files)),
+                };
+                Answer::did(result, did).made(r.changed)
+            })
+        }
         "test" => rack_workflow::test(&e, &dir, &pick, offline).map(|r| {
             let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests))];
             let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed))]);

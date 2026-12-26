@@ -197,6 +197,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `deps` | The locked graph, from the project alone. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies}]` |
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
+| `fmt [FILE...]` | [Lays out](#the-layout-of-files) the project's Rattle and proof files in place, or only the files named, and says which it changed. `--check` changes nothing, and fails with `NOT_FORMATTED` (exit 10) naming each file that is not laid out. | `{toolchain, files, changed}`: how many files it looked at, and the path of each that it changed |
 | `build` | Builds the project from its lock, and copies the result to `.rack/out/`. A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. | `{target, artifactPath, toolchain, proofsChecked, proofResults}`: `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results |
 | `test` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
@@ -237,6 +238,26 @@ The first check with a toolchain has Bazel prepare what every project's check re
 your project's does. Of the toolchain, a check then verifies the files that it reads, not all of them as other commands do.
 What it keeps is made again when it no longer fits or is damaged, and rack says so.
 
+### The layout of files
+
+`rack fmt` runs the formatters of the project's own toolchain, confined, over the `.rt` and `.antt` files in `src/`,
+`specs/`, `proofs/` and `lemmas/`. It touches no can and no generated file, and needs no network. A file named on the
+command line has to be one of those; `--member` and `--all` choose whole projects of a workspace instead.
+
+A file that cannot be laid out is named with the reason, and with the line where there is one, and stays as it was. The
+others are still laid out, and the command then fails with `NOT_FORMATTED`. That happens to a file with a syntax error, to
+one that was edited meanwhile, and to every `.rt` file with a toolchain that has no formatter for them: 0.3.58 and those
+before it.
+
+- **Rattle files.** The formatter gives a file back only when its tokens, its comments and its syntax are the same as before,
+  apart from commas. It leaves an item with `#[rattlefmt::skip]` as it is, and refuses a file that starts with `#!` or a byte
+  order mark.
+- **Proof files.** Lines are broken by how operators bind, which the formatter reads from the modules that a file imports. An
+  operator of a can is found when the can is in `rack.lock` and in the cache, which `rack fetch` sees to; otherwise the file is
+  refused, with the module that is missing.
+
+No proof is checked. `rack check` says whether the project still holds.
+
 ### The language server
 
 `rack lsp` speaks version 3.17 of the Language Server Protocol, for an editor to start; [a guide](../how-to/use-an-editor.md)
@@ -259,7 +280,7 @@ one in the folder or above it. A project below a workspace that does not list it
 
 | Command | In a member's folder | At the top, when the top is no member |
 |---|---|---|
-| `check`, `build`, `test`, `verify` | for that member | for every member |
+| `check`, `fmt`, `build`, `test`, `verify` | for that member | for every member |
 | `run`, `can list`, `can prepare`, `add`, `remove`, `update` | for that member | refused, but for `run --member NAME` |
 | `lock`, `deps`, `fetch`, `toolchain use` | for the whole workspace | for the whole workspace |
 
@@ -333,6 +354,7 @@ A check that fails says nothing. It is recorded for `rack doctor`, and tried aga
 | 7 | `IO`, `LOCKED` | A file could not be read or written, or another rack operation holds the lock. |
 | 8 | `POLICY` | A can breaks the registry's publication policy. |
 | 9 | `INTERNAL` | A defect in rack. |
+| 10 | `NOT_FORMATTED` | `rack fmt` could not lay out a file or, with `--check`, a file is not laid out. |
 | 130 | `CANCELLED` | You cancelled the command with Ctrl-C, or declined its question. |
 
 `rack run` exits with the program's own status once the program has started.
@@ -345,15 +367,17 @@ the message; `--json` gives them in `error.details`:
 
 | Field | What it holds |
 |---|---|
-| `failures` | up to 20 failures, in the order reported; left out when neither the compiler nor the test runner names one |
+| `failures` | up to 20 failures, in the order reported, and from `fmt` every one; left out when no tool names one |
 | `moreFailures` | how many more the log has |
 | `log` | the file that holds the whole message |
 | `diagnostics` | without `failures`: the part of Bazel's output that says what went wrong |
 | `exitCode` | Bazel's exit status; left out by `check`, which runs no Bazel |
 | `notChecked` | from `check` in a workspace: the members after the one that failed, which it did not get to, with commas between |
+| `changed` | from `fmt`: the files that it did lay out, with commas between |
 | `logNotKept` | in place of `log`: why the reports could not be written |
 
-A failure of the compiler, a proof's included, has `message`; `file`, `line` and `column` when the compiler gives
+A failure of `fmt` has `file` and `reason`, and `line` and `column` when the formatter gives them. A failure of the
+compiler, a proof's included, has `message`; `file`, `line` and `column` when the compiler gives
 them; `goals`, each unproved goal's `name`, `line` and `text`; and, without goals, the rest of the message in
 `text`. A failure of a test has `test`, its name; `reason`, the test runner's, such as `panicked` or `timed out`;
 `message`, `file`, `line` and `column`, the panic's, when the test prints them; `output`, the end of what the test

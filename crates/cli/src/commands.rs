@@ -8,6 +8,8 @@ use crate::json::J;
 pub enum Many {
     One,
     Optional,
+    /// None, one or more.
+    Any,
     /// One or more.
     Several,
 }
@@ -98,7 +100,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify", "lsp"]),
+    ("Work on a project", &["check", "fmt", "test", "build", "run", "verify", "lsp"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
@@ -161,6 +163,21 @@ check fails. It installs nothing.",
         more: "Checks the types, contracts and every open goal of the project and its tests. It builds
 nothing and runs no test, and its pass is not a build's.",
         result: "{target, only, toolchain, openGoals, proofsChecked}; in a workspace, members: [{name, target}]",
+        ..PLAIN
+    },
+    Command {
+        name: "fmt",
+        confines: true,
+        params: &[Param { field: "files", shown: "FILE", many: Many::Any, what: "a Rattle or proof file of the project; without one, all of them" }],
+        flags: &[switch("check", "change nothing, and fail naming each file that is not laid out"), MEMBER, ALL],
+        what: "lay out the project's Rattle and proof files",
+        more: "Lays out the .rt and .antt files in src/, specs/, proofs/ and lemmas/ in place, with the
+formatters of the project's toolchain, and says which it changed. It touches no can and no
+generated file, and needs no network. A file that a formatter refuses is named with why
+and stays as it was; the others are still laid out. It checks no proof.
+
+It fails with status 10 when a file could not be laid out or, with --check, is not.",
+        result: "{toolchain, files, changed: [path]}",
         ..PLAIN
     },
     Command {
@@ -584,6 +601,7 @@ impl Command {
         words.extend(self.params.iter().map(|p| match p.many {
             Many::One => p.shown.to_string(),
             Many::Optional => format!("[{}]", p.shown),
+            Many::Any => format!("[{}...]", p.shown),
             Many::Several => format!("{}...", p.shown),
         }));
         words.extend(self.listed().map(|f| if f.needed { f.shown() } else { format!("[{}]", f.shown()) }));
@@ -617,7 +635,7 @@ impl Command {
 
     fn json(&self) -> J {
         let params = self.params.iter().map(|p| {
-            J::obj([("name", J::str(p.field)), ("shown", J::str(p.shown)), ("required", J::Bool(p.many != Many::Optional)), ("several", J::Bool(p.many == Many::Several)), ("what", J::str(p.what))])
+            J::obj([("name", J::str(p.field)), ("shown", J::str(p.shown)), ("required", J::Bool(!matches!(p.many, Many::Any | Many::Optional))), ("several", J::Bool(matches!(p.many, Many::Any | Many::Several))), ("what", J::str(p.what))])
         });
         J::obj([
             ("command", J::str(self.name)),

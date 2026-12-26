@@ -397,6 +397,11 @@ impl Staged {
                     fix(text);
                     goals.iter_mut().for_each(|g| fix(&mut g.text));
                 }
+                Failure::Layout { file, reason, place } => {
+                    fix_place(place);
+                    fix(file);
+                    fix(reason);
+                }
             }
         }
         // A test is placed from its own member's folder.

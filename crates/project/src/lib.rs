@@ -24,6 +24,7 @@ mod check;
 mod fresh;
 mod generate;
 mod init;
+mod layout;
 mod manifest;
 mod members;
 mod proofs;
@@ -31,6 +32,7 @@ mod source;
 pub(crate) mod txn;
 mod workspace;
 
+pub use layout::{Given, LayoutAction, LayoutFacts, decide_layout, layout_passes};
 pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason, Said, decide_check, decide_part, goes_on, say};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use rack_bazel::{GIVEN_PATH, TOOLCHAIN_PATH};
 use rack_failure::{Code, Error, Result};
+use rack_toolchain::Inventory;
 use serde_json::{Value, json};
 
 /// The project file that AnTT reads.
@@ -119,6 +120,26 @@ fn named(text: &str) -> impl Iterator<Item = &str> {
 /// Whether `path` is the module `mount` or one below it.
 fn under(path: &str, mount: &str) -> bool {
     path.strip_prefix(mount).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Checks the toolchain's files that AnTT reads here: only what was installed is run and read (S04).
+pub fn intact(toolchain: &Path, id: &str, inventory: &Inventory) -> Result<()> {
+    let files: Vec<(&String, &String)> = inventory.iter().filter(|(f, _)| Layout::reads(f)).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(rack_bazel::BUILD_LIMITS.cpus as usize);
+    std::thread::scope(|s| {
+        let all: Vec<_> = files
+            .chunks(files.len().div_ceil(threads).max(1))
+            .map(|some| {
+                s.spawn(move || {
+                    some.iter().try_for_each(|(file, digest)| match fs::File::open(toolchain.join(file)).and_then(rack_transport::sha256_of) {
+                        Ok(found) if found == **digest => Ok(()),
+                        _ => Err(Error::new(Code::Integrity, format!("toolchain {id} is damaged: its {file} is not as it was installed; run `rack toolchain remove {id}` and `rack toolchain install {id}`"))),
+                    })
+                })
+            })
+            .collect();
+        all.into_iter().try_for_each(|t| t.join().expect("a digest is read without a panic"))
+    })
 }
 
 impl Layout {
