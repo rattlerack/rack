@@ -1,2 +1,2 @@
 error: --out needs a value
-hint: usage: rack can prepare --out DIR
+hint: usage: rack can prepare --out DIR [--recipe FILE]

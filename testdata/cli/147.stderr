@@ -1,2 +1,2 @@
 error: can prepare needs --out
-hint: usage: rack can prepare --out DIR
+hint: usage: rack can prepare --out DIR [--recipe FILE]

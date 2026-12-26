@@ -1,2 +1,2 @@
 error: can prepare takes no argument, got 1
-hint: usage: rack can prepare --out DIR
+hint: usage: rack can prepare --out DIR [--recipe FILE]
