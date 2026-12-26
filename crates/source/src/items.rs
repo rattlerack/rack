@@ -1,8 +1,9 @@
 //! A crate's items, as its source declares them, and what of them its users see.
 
-use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashSet};
 
-use crate::names::{Found, Names};
+use crate::names::{Brought, Found, Generics, Index};
 use crate::parse::{Impled, Use, parse_file};
 
 /// Where a thing is in the crate's files.
@@ -31,7 +32,7 @@ pub enum Seen {
 }
 
 /// An item of a crate, wherever it is shown: its module, by its index among the crate's, and its own in that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Declaration {
     pub module: usize,
     pub item: usize,
@@ -65,8 +66,7 @@ pub struct Member {
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
     pub total: bool,
-    /// The generic parameters in scope: what they name is no item.
-    pub generics: Vec<String>,
+    pub generics: Generics,
     /// The module it is written in, by its index: that of its impl, which may be another than its type's.
     pub home: usize,
 }
@@ -81,7 +81,7 @@ pub struct Impl {
     /// What it says that the trait does not: its ghosts, and the functions with a contract of their own.
     pub members: Vec<Member>,
     pub place: Place,
-    pub generics: Vec<String>,
+    pub generics: Generics,
     pub home: usize,
 }
 
@@ -103,7 +103,7 @@ pub struct Item {
     pub total: bool,
     pub members: Vec<Member>,
     pub impls: Vec<Impl>,
-    pub generics: Vec<String>,
+    pub generics: Generics,
     /// Where the crate declares it: names in it are read there, and [`crate::Target::Own`] leads to it.
     pub declared: Declaration,
 }
@@ -155,6 +155,11 @@ pub struct Crate {
     pub(crate) modules: Vec<Declared>,
     /// The crate's own mark says that its functions are total.
     pub(crate) total: bool,
+    /// How many bytes its modules' and imports' paths have, as they are read.
+    pub(crate) paths: Cell<usize>,
+    pub(crate) index: Index,
+    /// The items that each import brings, by its module and its place there; none for one that only its module sees.
+    brought: Vec<Vec<Vec<Brought>>>,
 }
 
 /// A module as it is declared.
@@ -182,7 +187,7 @@ pub fn read_crate(source: Source) -> Result<Crate, Unread> {
         [] => return Err(Unread { place: Place { file: format!("{base}.rt"), line: 1 }, why: format!("the crate has neither {base}.rt nor {base}.rs") }),
         _ => return Err(Unread { place: Place { file: roots[0].clone(), line: 1 }, why: format!("the crate has both {base}.rt and {base}.rs") }),
     };
-    let mut c = Crate { modules: vec![], total: false };
+    let mut c = Crate { modules: vec![], total: false, paths: Cell::new(0), index: Index::default(), brought: vec![] };
     c.modules.push(Declared {
         module: Module {
             index: 0,
@@ -200,19 +205,29 @@ pub fn read_crate(source: Source) -> Result<Crate, Unread> {
         impls: vec![],
     });
     parse_file(&mut c, source.files, &root, Around { module: 0, folder: "src".into(), start: "src".into() })?;
-    c.attach();
+    c.index = Index::of(&c.modules).map_err(|(place, why)| Unread { place, why })?;
+    c.lead();
+    c.followed(&c.modules[0].module.place)?;
+    c.attach()?;
+    c.bring()?;
     Ok(c)
 }
 
 impl Crate {
+    /// Fails once the crate's names cannot be followed, at the place that was read then.
+    fn followed(&self, place: &Place) -> Result<(), Unread> {
+        self.index.trouble().map_or(Ok(()), |why| Err(Unread { place: place.clone(), why }))
+    }
+
     /// Gives each type its impls, by what the impl's type names where it stands.
-    fn attach(&mut self) {
+    fn attach(&mut self) -> Result<(), Unread> {
         let mut found = Vec::new();
         for (m, declared) in self.modules.iter().enumerate() {
             for (i, impled) in declared.impls.iter().enumerate() {
-                if let Some(Found::Item(to, item)) = Names(self).resolve(m, &impled.of).into_iter().find(|f| matches!(f, Found::Item(m, i) if self.modules[*m].module.items[*i].kind.is_type())) {
+                if let Some(Found::Item(to, item)) = self.resolve(m, &impled.of).into_iter().find(|f| matches!(f, Found::Item(m, i) if self.modules[*m].module.items[*i].kind.is_type())) {
                     found.push((m, i, to, item));
                 }
+                self.followed(&impled.place)?;
             }
         }
         for (m, i, to, item) in found {
@@ -230,11 +245,33 @@ impl Crate {
                 None => item.members.extend(impled.members),
             }
         }
+        Ok(())
+    }
+
+    /// Finds what each import brings that others may see. What that makes the pages hold is part of the work.
+    fn bring(&mut self) -> Result<(), Unread> {
+        let size = |i: &Item| {
+            let docs = |d: &str| d.len();
+            64 + i.text.len() + docs(&i.docs) + i.members.iter().chain(i.impls.iter().flat_map(|x| &x.members)).map(|m| 64 + m.text.len() + docs(&m.docs)).sum::<usize>()
+        };
+        let sizes: Vec<Vec<usize>> = self.modules.iter().map(|m| m.module.items.iter().map(size).collect()).collect();
+        let mut all = Vec::with_capacity(self.modules.len());
+        for (at, m) in self.modules.iter().enumerate() {
+            let mut of = Vec::with_capacity(m.uses.len());
+            for (n, u) in m.uses.iter().enumerate() {
+                let brought = if u.seen == Seen::Private { vec![] } else { self.brought(at, n) };
+                self.index.spend(brought.iter().map(|b| sizes[b.of.module][b.of.item]).sum());
+                self.followed(&u.place)?;
+                of.push(brought);
+            }
+            all.push(of);
+        }
+        self.brought = all;
+        Ok(())
     }
 
     /// The crate's modules as its users see them or, with `private`, all that it declares.
     pub fn view(&self, private: bool) -> Vec<Module> {
-        let names = Names(self);
         let mut out = Vec::new();
         for (at, declared) in self.modules.iter().enumerate() {
             if !private && !self.reachable(at) {
@@ -242,19 +279,20 @@ impl Crate {
             }
             let mut m = declared.module.clone();
             m.items.retain(|i| private || i.seen == Seen::Public);
-            for u in declared.uses.iter().filter(|u| u.seen == Seen::Public || (private && u.seen == Seen::Restricted)) {
-                let brought = names.brought(at, u);
+            // One that a private view already shows in this module is not shown again.
+            let mut shown: HashSet<(String, crate::Declaration)> = m.items.iter().map(|i| (i.name.clone(), i.declared)).collect();
+            for (u, brought) in declared.uses.iter().zip(&self.brought[at]).filter(|(u, _)| u.seen == Seen::Public || (private && u.seen == Seen::Restricted)) {
                 if brought.is_empty() {
                     m.reexports.push(u.reexport());
                 }
-                for (name, docs, module, item) in brought {
-                    let mut item = self.modules[module].module.items[item].clone();
-                    // One that a private view already shows in this module is not shown again.
-                    if m.items.iter().any(|i| i.name == name && i.declared == item.declared) {
+                for b in brought {
+                    if !shown.insert((b.name.clone(), b.of)) {
                         continue;
                     }
-                    item.docs = joined(&docs, &item.docs);
-                    item.name = name;
+                    let mut item = self.modules[b.of.module].module.items[b.of.item].clone();
+                    let docs = b.docs.iter().map(|(m, u)| self.modules[*m].uses[*u].docs.as_str()).chain([item.docs.as_str()]);
+                    item.docs = docs.filter(|d| !d.is_empty()).collect::<Vec<_>>().join("\n\n");
+                    item.name = b.name.clone();
                     item.seen = u.seen;
                     m.items.push(item);
                 }

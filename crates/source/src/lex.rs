@@ -87,8 +87,17 @@ fn raw_string(s: &[u8]) -> Option<usize> {
     Some((open + 1..s.len()).find(|i| closes(*i)).map_or(s.len(), |i| i + 1 + hashes))
 }
 
-/// The token that starts with a quote: a string, a character or a lifetime.
-fn quoted(s: &[u8]) -> (Lexeme, usize) {
+/// Where a quote was looked for that never came. A string that nothing closes is only its quote, and what follows is read as
+/// code, with its own quotes: each would else be a search to the end of the text.
+#[derive(Default)]
+pub(crate) struct Unclosed {
+    /// By the quote, `"` or `'`: whether such a search has passed each place of the text. Empty before the first.
+    passed: [Vec<bool>; 2],
+}
+
+/// The token of `text` at `at` that starts with a quote: a string, a character or a lifetime.
+fn quoted(text: &[u8], at: usize, unclosed: &mut Unclosed) -> (Lexeme, usize) {
+    let s = &text[at..];
     let (quote, first) = (byte(s, 0), byte(s, 1));
     let one = match first {
         0..0x80 => 1,
@@ -97,11 +106,22 @@ fn quoted(s: &[u8]) -> (Lexeme, usize) {
         _ => 4,
     };
     if quote == b'"' || first == b'\\' || byte(s, 1 + one) == quote {
+        let passed = &mut unclosed.passed[usize::from(quote == b'\'')];
         let mut i = 1;
-        while i < s.len() && s[i] != quote {
+        while i < s.len() && s[i] != quote && !passed.get(at + i).is_some_and(|p| *p) {
             i += if s[i] == b'\\' { 2 } else { 1 };
         }
-        return if i < s.len() { (Lexeme::Quoted, i + 1) } else { (Lexeme::Mark, 1) };
+        if i < s.len() && s[i] == quote {
+            return (Lexeme::Quoted, i + 1);
+        }
+        let end = i.min(s.len());
+        passed.resize(text.len(), false);
+        i = 1;
+        while i < end {
+            passed[at + i] = true;
+            i += if s[i] == b'\\' { 2 } else { 1 };
+        }
+        return (Lexeme::Mark, 1);
     }
     if is_word(first) { (Lexeme::Lifetime, word_end(s, 1)) } else { (Lexeme::Mark, 1) }
 }
@@ -125,8 +145,9 @@ const MARKS: [&[u8]; 26] = [
     b"<<=", b">>=", b"..=", b"<<", b">>", b"<=", b">=", b"==", b"!=", b"&&", b"||", b"::", b"->", b"=>", b"..", b"+=", b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=", b"/*", b"*/", b"//",
 ];
 
-/// Rattle's token at the start of `s`, which is not empty.
-pub(crate) fn rattle_token(s: &[u8]) -> (Lexeme, usize) {
+/// Rattle's token in `text` at `at`, which is before its end.
+pub(crate) fn rattle_token(text: &[u8], at: usize, unclosed: &mut Unclosed) -> (Lexeme, usize) {
+    let s = &text[at..];
     let c = s[0];
     if c.is_ascii_whitespace() {
         return (Lexeme::Space, s.iter().take_while(|b| b.is_ascii_whitespace()).count());
@@ -150,7 +171,7 @@ pub(crate) fn rattle_token(s: &[u8]) -> (Lexeme, usize) {
         return (kind, block_comment(s, b"/*", b"*/"));
     }
     if c == b'"' || c == b'\'' {
-        return quoted(s);
+        return quoted(text, at, unclosed);
     }
     if c.is_ascii_digit() {
         return (Lexeme::Number, number(s));
@@ -162,7 +183,7 @@ pub(crate) fn rattle_token(s: &[u8]) -> (Lexeme, usize) {
         // `b'a` is a name and a lifetime.
         let lifetime_second = byte(s, 1) == b'\'' && is_word(byte(s, 2)) && byte(s, 3) != b'\'';
         if (c == b'b' && matches!(byte(s, 1), b'"' | b'\'') && !lifetime_second) || (c == b'c' && byte(s, 1) == b'"') {
-            let (kind, len) = quoted(&s[1..]);
+            let (kind, len) = quoted(text, at + 1, unclosed);
             return if kind == Lexeme::Quoted { (kind, 1 + len) } else { (Lexeme::Word, 1) };
         }
         if s.starts_with(b"r#") && is_word(byte(s, 2)) {
@@ -374,6 +395,7 @@ fn read_antt<'a>(code: &'a str, mut i: usize, inside: bool, out: &mut Vec<Lexed<
 pub fn lex(code: &str) -> Vec<Lexed<'_>> {
     let s = code.as_bytes();
     let mut out = Vec::new();
+    let mut unclosed = Unclosed::default();
     let mut finder = Finder { after: After::Other, depth: 0, header: None };
     let mut i = 0;
     // A byte order mark is no part of the source.
@@ -388,7 +410,7 @@ pub fn lex(code: &str) -> Vec<Lexed<'_>> {
         i = end;
     }
     while i < s.len() {
-        let (kind, len) = rattle_token(&s[i..]);
+        let (kind, len) = rattle_token(s, i, &mut unclosed);
         let t = Lexed { kind, text: &code[i..i + len], at: i, antt: false };
         i += len;
         if matches!(kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc) || !finder.opens(&t) {

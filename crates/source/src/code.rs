@@ -4,10 +4,10 @@
 //! BUILD.bazel has a test target, and a build of a crate without one has the compiler confirm that there is no test
 //! (rack-workflow's staged builds).
 //!
-//! It knows no AnTT, so the words of a contract count too: what looks for a word that a can may not have then
-//! never passes one over.
+//! It knows no AnTT, so it reads the text of a contract as if it were Rattle: the words of one count too, and a quote in a comment there
+//! starts a string.
 
-use crate::lex::{Lexeme, rattle_token};
+use crate::lex::{Lexeme, Unclosed, rattle_token};
 
 /// A piece of source outside comments and literals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,10 +20,10 @@ pub enum Token<'a> {
 
 /// The tokens of `source`, each with its line, from 1. A lifetime and a number are neither.
 pub fn tokens(source: &[u8]) -> impl Iterator<Item = (usize, Token<'_>)> {
-    let (mut i, mut line) = (0, 1);
+    let (mut i, mut line, mut unclosed) = (0, 1, Unclosed::default());
     std::iter::from_fn(move || {
         while i < source.len() {
-            let (kind, len) = rattle_token(&source[i..]);
+            let (kind, len) = rattle_token(source, i, &mut unclosed);
             let (text, at) = (&source[i..i + len], line);
             i += len;
             line += text.iter().filter(|b| **b == b'\n').count();

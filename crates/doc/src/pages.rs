@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rack_source::{Crate, Declaration, Impl, Item, Kind, Member, Module, Seen, Source, Target, Unread, read_crate, spec_names};
+use rack_source::{Crate, Declaration, Generics, Impl, Item, Kind, Member, Module, Seen, Source, Target, Unread, read_crate, spec_names};
 
 use crate::color::{Language, Leads, Nowhere, block, lines};
 use crate::links::{encoded, external, followed, has_scheme, relative};
@@ -120,7 +120,7 @@ impl Shelf {
     /// The item that a path of another crate leads to: its crate, and its id there.
     fn elsewhere(&self, from: &Shown, path: &[String], depth: usize) -> Option<(&Shown, &str)> {
         let to = self.get(&path[0], from.subject.dependencies.get(&path[0])?)?;
-        match to.source.target(0, &path[1..], &[])? {
+        match to.source.target(0, &path[1..], &Generics::default())? {
             Target::Own(d) => Some((to, to.ids.get(&d)?)),
             Target::Other(next) if depth > 0 => self.elsewhere(to, &next, depth - 1),
             Target::Other(_) => None,
@@ -139,7 +139,7 @@ struct At<'a> {
 struct Declared<'a> {
     at: &'a At<'a>,
     home: usize,
-    generics: &'a [String],
+    generics: &'a Generics,
     /// What is declared leads nowhere from itself.
     own: Option<Declaration>,
 }
@@ -217,7 +217,7 @@ impl At<'_> {
             out.markup("</ul></li>");
         }
         out.markup("</ul></details></nav>\n<div class=\"content prose\">\n");
-        let mut drawn = Drawn { proses: 0, ids: BTreeSet::new() };
+        let mut drawn = Drawn { proses: 0, ids: BTreeSet::new(), numbers: BTreeMap::new() };
         for (n, m) in modules.iter().enumerate() {
             self.module(&mut out, &mut drawn, m, n == 0);
         }
@@ -235,7 +235,7 @@ impl At<'_> {
         if !m.reexports.is_empty() {
             out.markup("<h3>Re-exports</h3>");
             for r in &m.reexports {
-                self.code(out, &r.text, m.index, &[], None);
+                self.code(out, &r.text, m.index, &Generics::default(), None);
                 self.prose(out, drawn, &r.docs, &r.place.file, 4);
             }
         }
@@ -329,7 +329,7 @@ impl At<'_> {
         out.markup(" <a class=\"small\" href=\"").text(&self.source_line(place)).markup("\" aria-label=\"Source of ").text(name).markup("\">source</a>");
     }
 
-    fn code(&self, out: &mut Html, text: &str, home: usize, generics: &[String], own: Option<Declaration>) {
+    fn code(&self, out: &mut Html, text: &str, home: usize, generics: &Generics, own: Option<Declaration>) {
         out.markup("<pre data-language=\"rattle\"><code>").html(&block(text, Language::Rattle, &Declared { at: self, home, generics, own })).markup("</code></pre>\n");
     }
 
@@ -368,14 +368,24 @@ impl At<'_> {
 struct Drawn {
     proses: usize,
     ids: BTreeSet<String>,
+    /// The last number put after each id that came more than once.
+    numbers: BTreeMap<String, usize>,
 }
 
 impl Drawn {
     /// This id, or with a number after it when the page has it.
     fn id(&mut self, wanted: String) -> String {
-        let id = (1..).map(|n| if n == 1 { wanted.clone() } else { format!("{wanted}-{n}") }).find(|id| !self.ids.contains(id)).expect("some number is free");
-        self.ids.insert(id.clone());
-        id
+        if self.ids.insert(wanted.clone()) {
+            return wanted;
+        }
+        let number = self.numbers.entry(wanted.clone()).or_insert(1);
+        loop {
+            *number += 1;
+            let id = format!("{wanted}-{number}");
+            if self.ids.insert(id.clone()) {
+                return id;
+            }
+        }
     }
 }
 

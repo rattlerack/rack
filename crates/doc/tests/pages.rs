@@ -186,6 +186,18 @@ fn a_published_cans_own_links_lead_to_its_repository() {
     assert!(html.contains(&format!("<p><a href=\"{at}/cans/x/docs/a.md#b\" rel=\"nofollow ugc\">a</a> c <a href=\"{at}/top.md\" rel=\"nofollow ugc\">d</a></p>")), "{html}");
 }
 
+/// A stranger's crate is drawn in the time that its size needs, whatever its names are.
+#[test]
+fn a_page_of_repeated_names_is_drawn_soon() {
+    let start = std::time::Instant::now();
+    let members = "pub fn f(x: A, y: Unknown) {} ".repeat(30_000);
+    let glob = |m: usize| (0..40).filter(|o| *o != m).map(|o| format!("pub use super::m{o}::*; ")).collect::<String>();
+    let modules: String = (0..40).map(|m| format!("pub mod m{m} {{ {} pub fn g{m}(a: Unknown, b: g{}) {{}} }}\n", glob(m), (m + 1) % 40)).collect();
+    let shelf = Shelf::new(Place::Site, vec![subject("x", &[("src/lib.rt", &format!("pub struct A;\nimpl A {{ {members} }}\n{modules}"))])]).unwrap();
+    let html = shelf.draw("x", "1.0.0", Page::Reference).into_string();
+    assert!(html.contains("id=\"struct.A.f-30000\"") && start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
 #[test]
 fn a_crate_that_cannot_be_read_is_named_with_the_place() {
     let e = Shelf::new(Place::Site, vec![subject("good", &[("src/lib.rt", "")]), subject("bad", &[("src/lib.rt", "\npub fn")])]).err().unwrap();

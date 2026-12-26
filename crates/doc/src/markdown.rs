@@ -1,6 +1,8 @@
 //! Documentation comments as pages show them. HTML in one is shown as text, a link goes only where `target` says, and an image is
 //! a link to it: so no page loads anything from elsewhere.
 
+use std::collections::{HashMap, HashSet};
+
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
 
 use crate::color::{Language, Nowhere, block};
@@ -32,16 +34,25 @@ fn open_link(out: &mut Html, to: &str) {
 /// Text, with a link from each address of the web in it, which ends before the punctuation of its sentence.
 fn linked(out: &mut Html, text: &str) {
     let mut rest = text;
-    while let Some(at) = ["https://", "http://"].iter().filter_map(|s| rest.find(s)).min() {
+    // `searched` is where in the rest an address may start next.
+    let mut searched = 0;
+    while let Some(found) = rest[searched..].find("http") {
+        let at = searched + found;
+        if !["http://", "https://"].iter().any(|s| rest[at..].starts_with(s)) {
+            searched = at + "http".len();
+            continue;
+        }
+        searched = 0;
         let (before, from) = rest.split_at(at);
         let mut end = from.find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`')).unwrap_or(from.len());
-        loop {
-            let address = &from[..end];
-            let unmatched = address.ends_with(')') && address.matches(')').count() > address.matches('(').count();
-            match address.chars().last() {
-                Some(c) if unmatched || matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | ']') => end -= c.len_utf8(),
+        let (opened, mut closed) = (from[..end].matches('(').count(), from[..end].matches(')').count());
+        while let Some(c) = from[..end].chars().next_back() {
+            match c {
+                ')' if closed > opened => closed -= 1,
+                '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | ']' => {}
                 _ => break,
             }
+            end -= c.len_utf8();
         }
         let address = &from[..end];
         out.text(before);
@@ -67,10 +78,12 @@ pub(crate) fn html(source: &str, fit: &Fit) -> Html {
     let level = |l: &HeadingLevel| *l as usize;
     let least = events.iter().filter_map(|e| if let Event::Start(Tag::Heading { level: l, .. }) = e { Some(level(l)) } else { None }).min().unwrap_or(1);
     let mut out = Html::new();
-    let mut seen: Vec<String> = Vec::new();
+    let (mut seen, mut numbers) = (HashSet::new(), HashMap::new());
     let mut headings: Vec<usize> = Vec::new();
     // Whether each open link has an address, how many images are open, and whether a table's row is of its head.
     let (mut links, mut images, mut head) = (Vec::new(), Vec::new(), false);
+    // How many of them have one.
+    let mut addressed = 0usize;
     let (mut code, mut raw): (Option<(String, String)>, Option<String>) = (None, None);
     for (n, e) in events.iter().enumerate() {
         match e {
@@ -80,9 +93,14 @@ pub(crate) fn html(source: &str, fit: &Fit) -> Html {
                     let shown = (level(l) + fit.top - least).clamp(1, 6);
                     let words: String = events[n..].iter().take_while(|e| !matches!(e, Event::End(TagEnd::Heading(_)))).filter_map(|e| if let Event::Text(t) | Event::Code(t) | Event::InlineHtml(t) = e { Some(&**t) } else { None }).collect();
                     let base = slug(&words);
-                    let id = (0..).map(|n| if n == 0 { base.clone() } else { format!("{base}-{n}") }).find(|id| !seen.contains(id)).expect("some number is free");
+                    let mut id = base.clone();
+                    while seen.contains(&id) {
+                        let number = numbers.entry(base.clone()).or_insert(0);
+                        *number += 1;
+                        id = format!("{base}-{number}");
+                    }
                     out.markup(OPEN[shown - 1]).text(fit.prefix).text(&id).markup("\">");
-                    seen.push(id);
+                    seen.insert(id);
                     headings.push(shown);
                 }
                 Tag::BlockQuote(_) => _ = out.markup("<blockquote>\n"),
@@ -110,17 +128,19 @@ pub(crate) fn html(source: &str, fit: &Fit) -> Html {
                     if let Some(to) = &to {
                         open_link(&mut out, to);
                     }
+                    addressed += usize::from(to.is_some());
                     links.push(to.is_some());
                 }
                 Tag::Image { dest_url, .. } => {
                     // In a link, its words are the link's.
-                    let to = if links.contains(&true) || images.contains(&true) { None } else { (fit.target)(dest_url) };
+                    let to = if addressed > 0 { None } else { (fit.target)(dest_url) };
                     if let Some(to) = &to {
                         open_link(&mut out, to);
                     }
                     if matches!(events.get(n + 1), Some(Event::End(TagEnd::Image))) {
                         out.text("image");
                     }
+                    addressed += usize::from(to.is_some());
                     images.push(to.is_some());
                 }
                 _ => {}
@@ -150,13 +170,18 @@ pub(crate) fn html(source: &str, fit: &Fit) -> Html {
                 TagEnd::Emphasis => _ = out.markup("</em>"),
                 TagEnd::Strong => _ = out.markup("</strong>"),
                 TagEnd::Strikethrough => _ = out.markup("</s>"),
-                TagEnd::Link => _ = out.markup(if links.pop() == Some(true) { "</a>" } else { "" }),
-                TagEnd::Image => _ = out.markup(if images.pop() == Some(true) { "</a>" } else { "" }),
+                TagEnd::Link | TagEnd::Image => {
+                    let open = if *tag == TagEnd::Link { &mut links } else { &mut images };
+                    if open.pop() == Some(true) {
+                        addressed -= 1;
+                        out.markup("</a>");
+                    }
+                }
                 _ => {}
             },
             Event::Text(t) => match &mut code {
                 Some((_, text)) => text.push_str(t),
-                None if links.contains(&true) || images.contains(&true) => _ = out.text(t),
+                None if addressed > 0 => _ = out.text(t),
                 None => linked(&mut out, t),
             },
             Event::Html(t) => match &mut raw {
@@ -221,7 +246,7 @@ mod tests {
     #[test]
     fn deep_and_unclosed_marks_end_soon() {
         let start = std::time::Instant::now();
-        for source in [">".repeat(20_000) + " a", "[".repeat(50_000), "[a](".repeat(20_000), "*a_ ".repeat(20_000), "![".repeat(30_000), "https://".repeat(20_000)] {
+        for source in [">".repeat(20_000) + " a", "[".repeat(50_000), "[a](".repeat(20_000), "*a_ ".repeat(20_000), "![".repeat(30_000), "https://".repeat(20_000), "http://a ".repeat(100_000), format!("http://{}", ")".repeat(400_000)), "# a\n".repeat(50_000), format!("{}{}", "![".repeat(2_000), "](a)".repeat(2_000))] {
             shown(&source);
         }
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());

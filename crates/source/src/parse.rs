@@ -1,10 +1,12 @@
 //! Reads a file's items, by the compiler's grammar of them. Of a function's body, a value or a type it reads only where it ends.
 //! What it cannot read is an error that says where: a page that left an item out would say that there is none.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use crate::items::{Around, Call, Crate, Declaration, Declared, Item, Kind, Member, Module, Place, Reexport, Seen, Unread, joined};
 use crate::lex::{Lexed, Lexeme, is_name, lex};
+use crate::names::Generics;
 
 /// One import of a `use`.
 #[derive(Debug, Clone)]
@@ -42,8 +44,16 @@ pub(crate) struct Impled {
     pub header: String,
     pub members: Vec<Member>,
     pub place: Place,
-    pub generics: Vec<String>,
+    pub generics: Generics,
 }
+
+/// How deep a crate's modules, its blocks of foreign functions and the trees of its imports may nest. People write a handful.
+const DEPTH: usize = 64;
+/// How many modules a crate may have, and how long a name may be: a path of names is written for each item.
+const MODULES: usize = 10_000;
+const NAME: usize = 256;
+/// How many bytes the paths of a crate's modules and imports may have together, once each is written in full.
+const PATHS: usize = 16 << 20;
 
 type Result<T> = std::result::Result<T, Unread>;
 
@@ -112,13 +122,18 @@ struct Parser<'a> {
     /// Neither spaces nor plain comments.
     tokens: Vec<Lexed<'a>>,
     i: usize,
+    /// Where each line starts.
+    lines: Vec<usize>,
+    /// How many blocks of foreign functions are open.
+    foreign: usize,
 }
 
 /// Reads a file, and the files of the modules that it declares, into the module that `around` names.
 pub(crate) fn parse_file(c: &mut Crate, files: &BTreeMap<String, String>, file: &str, around: Around) -> Result<()> {
     let code = &files[file];
     let tokens = lex(code).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment)).collect();
-    Parser { code, file, tokens, i: 0 }.items(c, files, around, None)
+    let lines = std::iter::once(0).chain(code.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1)).collect();
+    Parser { code, file, tokens, i: 0, lines, foreign: 0 }.items(c, files, around, None)
 }
 
 impl<'a> Parser<'a> {
@@ -141,7 +156,7 @@ impl<'a> Parser<'a> {
     }
 
     fn line(&self, at: usize) -> usize {
-        1 + self.code.as_bytes()[..at].iter().filter(|b| **b == b'\n').count()
+        self.lines.partition_point(|start| *start <= at)
     }
 
     fn place(&self, line: usize) -> Place {
@@ -167,6 +182,7 @@ impl<'a> Parser<'a> {
     fn name(&mut self) -> Result<String> {
         match self.now() {
             // These are names in the Rust dialect.
+            Some(t) if t.kind == Lexeme::Word && t.text.len() > NAME => self.fail(t.at, format!("a name has more than {NAME} characters")),
             Some(t) if is_name(&t) || (self.file.ends_with(".rs") && matches!(t.text, "ensures" | "gen" | "ghost" | "requires")) => {
                 self.i += 1;
                 Ok(t.text.to_string())
@@ -214,7 +230,7 @@ impl<'a> Parser<'a> {
     /// The source from a token to the one before the parser. Its lines lose the indent that its first has.
     fn since(&self, start: &Lexed) -> String {
         let last = &self.tokens[self.i - 1];
-        let line = self.code[..start.at].rfind('\n').map_or(0, |i| i + 1);
+        let line = self.lines[self.line(start.at) - 1];
         dedent(&self.code[start.at..last.at + last.text.len()], &self.code[line..start.at])
     }
 
@@ -477,8 +493,13 @@ impl<'a> Parser<'a> {
             // A block of foreign functions: each is the module's.
             let at = self.now().map_or(self.code.len(), |t| t.at);
             self.expect("{")?;
+            self.foreign += 1;
+            if self.foreign > DEPTH {
+                return self.fail(at, format!("blocks nest more than {DEPTH} deep"));
+            }
             loop {
                 if self.eat("}") {
+                    self.foreign -= 1;
                     return Ok(());
                 }
                 let Some(one) = self.preamble()? else {
@@ -518,7 +539,7 @@ impl<'a> Parser<'a> {
                 let generics = self.generics()?;
                 self.until(&["{"])?;
                 let text = self.since(&p.start);
-                let members = self.members(c.total, here, &generics, true)?;
+                let members = self.members(c.total, here, &Generics::within(generics.clone(), &Generics::default()), true)?;
                 (Kind::Trait, name, generics, text, None, members)
             }
             _ if self.is("type") => {
@@ -574,7 +595,7 @@ impl<'a> Parser<'a> {
             _ if self.is("use") => {
                 self.i += 1;
                 let mut found = Vec::new();
-                self.imports(&mut found, &p, &[], None)?;
+                self.imports(&mut found, &p, &[], None, 0, &c.paths)?;
                 self.expect(";")?;
                 if !tests {
                     c.modules[here].uses.extend(found);
@@ -609,7 +630,7 @@ impl<'a> Parser<'a> {
         for m in &mut members {
             m.seen = Seen::Public;
         }
-        let impls = p.derived().into_iter().map(|of| crate::Impl { of, header: String::new(), members: vec![], place: self.place(p.line), generics: vec![], home: here }).collect();
+        let impls = p.derived().into_iter().map(|of| crate::Impl { of, header: String::new(), members: vec![], place: self.place(p.line), generics: Generics::default(), home: here }).collect();
         // An exported macro is the crate's own, wherever it is written.
         let to = if kind == Kind::Macro && seen == Seen::Public { 0 } else { here };
         let declared = Declaration { module: to, item: c.modules[to].module.items.len() };
@@ -625,7 +646,7 @@ impl<'a> Parser<'a> {
             docs: p.docs,
             members,
             impls,
-            generics,
+            generics: Generics::within(generics, &Generics::default()),
             declared,
         });
         Ok(())
@@ -636,8 +657,18 @@ impl<'a> Parser<'a> {
         self.i += 1;
         let name = self.name()?;
         let bare = name.strip_prefix("r#").unwrap_or(&name).to_string();
+        if c.modules[around.module].module.path.len() > DEPTH {
+            return self.fail(at, format!("modules nest more than {DEPTH} deep"));
+        }
+        if c.modules.len() >= MODULES {
+            return self.fail(at, format!("the crate has more than {MODULES} modules"));
+        }
         let mut path = c.modules[around.module].module.path.clone();
         path.push(bare.clone());
+        c.paths.set(c.paths.get() + path.iter().map(|n| n.len() + 24).sum::<usize>());
+        if c.paths.get() > PATHS {
+            return self.fail(at, "the crate's modules and imports have too many names in all");
+        }
         let usual = format!("{}/{bare}", around.folder);
         let named = match p.attributes.iter().find(|a| a.name == "path") {
             Some(a) => match a.rest.get(1).and_then(|v| within(&around.start, v.trim_matches('"'))) {
@@ -747,7 +778,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads the members of a trait or an impl, from its `{` past its `}`.
-    fn members(&mut self, crate_total: bool, home: usize, outer: &[String], of_trait: bool) -> Result<Vec<Member>> {
+    fn members(&mut self, crate_total: bool, home: usize, outer: &Generics, of_trait: bool) -> Result<Vec<Member>> {
         let open = self.now().expect("`{` is here");
         self.expect("{")?;
         let mut out = Vec::new();
@@ -771,7 +802,7 @@ impl<'a> Parser<'a> {
             };
             if self.at_call() {
                 let call = self.call(p.line)?;
-                out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, seen: Seen::Public, total: false, generics: vec![], home });
+                out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, seen: Seen::Public, total: false, generics: outer.clone(), home });
                 continue;
             }
             self.modifiers();
@@ -812,7 +843,7 @@ impl<'a> Parser<'a> {
                 seen: if of_trait && !hidden { Seen::Public } else { p.seen },
                 total: kind == Kind::Function && total(&p, crate_total),
                 docs: p.docs,
-                generics: outer.iter().cloned().chain(own).collect(),
+                generics: Generics::within(own, outer),
                 home,
             });
         }
@@ -854,12 +885,21 @@ impl<'a> Parser<'a> {
         let (of, reference) = type_path(&self.tokens[of_from..end]);
         let of_trait = split.map(|s| if reference { format!("{} for {}", text(from, s), text(of_from, end)) } else { text(from, s) });
         let of = if of.len() == 1 && generics.contains(&of[0]) { vec![] } else { of };
+        let generics = Generics::within(generics, &Generics::default());
         let members = self.members(crate_total, home, &generics, split.is_some())?;
         Ok(Impled { of, of_trait, header, members, place: self.place(p.line), generics })
     }
 
     /// Reads one tree of a `use`, after the path `before`.
-    fn imports(&mut self, out: &mut Vec<Use>, p: &Preamble, before: &[String], global: Option<bool>) -> Result<()> {
+    fn imports(&mut self, out: &mut Vec<Use>, p: &Preamble, before: &[String], global: Option<bool>, depth: usize, paths: &Cell<usize>) -> Result<()> {
+        if depth > DEPTH || before.len() > DEPTH {
+            let at = self.now().map_or(self.code.len(), |t| t.at);
+            return self.fail(at, format!("an import nests more than {DEPTH} deep"));
+        }
+        paths.set(paths.get() + before.iter().map(|n| n.len() + 24).sum::<usize>());
+        if paths.get() > PATHS {
+            return self.fail(self.now().map_or(self.code.len(), |t| t.at), "the crate's modules and imports have too many names in all");
+        }
         let mut path = before.to_vec();
         let leading = self.eat("::");
         let global = global.unwrap_or(leading);
@@ -871,7 +911,7 @@ impl<'a> Parser<'a> {
             }
             if self.eat("{") {
                 while !self.eat("}") {
-                    self.imports(out, p, &path, Some(global))?;
+                    self.imports(out, p, &path, Some(global), depth + 1, paths)?;
                     if !self.eat(",") && !self.is("}") {
                         return self.expected("`,` or `}`");
                     }
@@ -881,6 +921,9 @@ impl<'a> Parser<'a> {
             let Some(t) = self.now().filter(|t| t.kind == Lexeme::Word && (is_name(t) || matches!(t.text, "crate" | "self" | "super" | "Self"))) else {
                 return self.expected("a name to import");
             };
+            if t.text.len() > NAME || path.len() > DEPTH {
+                return self.fail(t.at, format!("an import has more than {DEPTH} names, or one of more than {NAME} characters"));
+            }
             self.i += 1;
             // `{self}` is the module itself.
             if t.text != "self" || path.is_empty() {

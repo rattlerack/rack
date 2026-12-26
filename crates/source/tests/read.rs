@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rack_source::{Item, Kind, Lexed, Module, Seen, Source, Target, Unread, lex, lex_antt, read_crate, spec_names};
+use rack_source::{Generics, Item, Kind, Lexed, Module, Seen, Source, Target, Unread, lex, lex_antt, read_crate, spec_names};
 
 fn files(of: &[(&str, &str)]) -> BTreeMap<String, String> {
     of.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect()
@@ -162,7 +162,7 @@ fn modules_are_followed_into_their_files_and_reexports_to_their_items() {
     assert_eq!((all[1].docs.as_str(), item(&all[0], "Chained").docs.as_str()), ("What is deep.", "From afar."));
     assert_eq!(item(&all[0], "Kept").members[0].name, "made");
 
-    let target = |path: &str, generics: &[&str]| c.target(0, &path.split("::").map(str::to_string).collect::<Vec<_>>(), &generics.iter().map(|g| g.to_string()).collect::<Vec<_>>());
+    let target = |path: &str, generics: &[&str]| c.target(0, &path.split("::").map(str::to_string).collect::<Vec<_>>(), &Generics::within(generics.iter().map(|g| g.to_string()).collect(), &Generics::default()));
     let kept = Some(Target::Own(item(&all[0], "Kept").declared));
     assert_eq!([target("Renamed", &[]), target("inner::Kept", &[]), target("crate::inner::Kept", &[]), target("self::Kept", &[])], [kept.clone(), kept.clone(), kept.clone(), kept]);
     assert_eq!(target("HexError", &[]), Some(Target::Other(vec!["hexbite".into(), "HexError".into()])));
@@ -191,7 +191,7 @@ fn a_rust_dialect_file_may_name_a_thing_as_rattles_own_words() {
 fn a_crate_keeps_its_name_beside_an_item_of_the_same() {
     let files = files(&[("src/lib.rt", "use left::left;\nuse other::inner;\npub fn f() {}\n")]);
     let c = read_crate(Source { name: "x", files: &files, program: false }).unwrap();
-    let to = |path: &str| c.target(0, &path.split("::").map(str::to_string).collect::<Vec<_>>(), &[]);
+    let to = |path: &str| c.target(0, &path.split("::").map(str::to_string).collect::<Vec<_>>(), &Generics::default());
     let other = |path: &str| Some(Target::Other(path.split("::").map(str::to_string).collect()));
     assert_eq!([to("left"), to("left::left"), to("left::Thing"), to("inner::Thing")], [other("left::left"), other("left::left"), other("left::Thing"), other("other::inner::Thing")]);
 }
@@ -213,6 +213,85 @@ fn what_cannot_be_read_is_an_error_with_its_place() {
     assert_eq!(refused(&[("src/lib.rt", "pub fn f()\n  ensures { a \n")]).1, 2);
     assert_eq!(refused(&[("src/lib.rs", "#[path = \"../../x.rs\"] mod a;")]).2, "`#[path]` leads outside the crate");
     assert_eq!(refused(&[("src/lib.rs", "#[path = \"lib.rs\"] mod a;")]).2, "the module a is in its own file, src/lib.rs");
+}
+
+/// How long a crate that is made to be slow may take, in a build without optimizations on a busy computer. Read without care each takes
+/// minutes, or for ever.
+const SOON: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// What becomes of a crate of one file, in time: why it is refused, or the names that its root shows.
+fn soon(what: &str, code: String) -> Result<Vec<String>, String> {
+    assert!(code.len() <= 4 << 20, "{what}: a can's file has at most 4 MiB, and this has {}", code.len());
+    let start = std::time::Instant::now();
+    let files = files(&[("src/lib.rt", &code)]);
+    let read = read_crate(Source { name: "x", files: &files, program: false }).map(|c| names(&c.view(false)[0])).map_err(|e| e.why);
+    assert!(start.elapsed() < SOON, "{what} took {:?}", start.elapsed());
+    read
+}
+
+fn many(n: usize, each: impl Fn(usize) -> String) -> String {
+    (0..n).map(each).collect()
+}
+
+#[test]
+fn modules_that_all_bring_in_each_other_are_read_soon() {
+    // No module has the name that is asked for, so every way through them would be walked.
+    let all = |n: usize| many(n, |m| format!("pub mod m{m} {{ {} impl Nowhere {{ pub fn f() {{}} }} }}\n", many(n, |o| if o == m { String::new() } else { format!("pub use super::m{o}::*; ") })));
+    assert_eq!(soon("24 modules", all(24) + "pub use m0::*; pub struct Here;"), Ok(vec!["Here".into()]));
+    assert_eq!(soon("24 modules, one with the name", all(24) + "pub mod last { pub struct Nowhere; } pub use m0::*; pub use last::*;").map(|n| n.len()), Ok(1));
+    let e = soon("200 modules", all(200).replace("impl Nowhere", "impl m1::Nowhere"));
+    assert!(e.is_ok() || e.unwrap_err().contains("multiply"));
+}
+
+#[test]
+fn reexports_that_multiply_are_refused() {
+    let items = many(20_000, |i| format!("pub fn f{i}() {{}}\n"));
+    let e = soon("20,000 items in 9,000 modules", format!("mod all {{ {items} }}\n{}", many(9_000, |m| format!("pub mod m{m} {{ pub use crate::all::*; }}\n")))).unwrap_err();
+    assert_eq!(e, "its modules, imports and re-exports multiply to more than rack follows");
+    let long = "n".repeat(200);
+    let e = soon("long names in a deep module", format!("{} {} {}", format!("mod {long} {{ ").repeat(60), many(3_000, |m| format!("mod m{m} {{}} ")), "}".repeat(60))).unwrap_err();
+    assert_eq!(e, "the crate's modules and imports have too many names in all");
+}
+
+#[test]
+fn what_nests_deeper_than_people_write_is_refused_and_ends_nothing() {
+    let deep = 100_000;
+    for (what, code, why) in [
+        ("modules", "mod a { ".repeat(deep), "modules nest more than 64 deep"),
+        ("imports", format!("use {}b", "a::{".repeat(deep)), "an import nests more than 64 deep"),
+        ("import braces", format!("use {}b", "{".repeat(deep)), "an import nests more than 64 deep"),
+        ("an import's path", format!("use {}b;", "a::".repeat(deep)), "an import has more than 64 names, or one of more than 256 characters"),
+        ("foreign blocks", "extern \"C\" { ".repeat(deep), "blocks nest more than 64 deep"),
+        ("a chain of imports", format!("use n0::n0 as a{deep}; {} impl a0 {{}}", many(deep, |n| format!("use a{} as a{n};", n + 1))), "its imports lead from one to the next for more than 64 steps"),
+        ("a name", format!("pub fn {}() {{}}", "f".repeat(deep)), "a name has more than 256 characters"),
+        ("modules side by side", "mod a {} ".repeat(20_000), "the crate has more than 10000 modules"),
+        ("one name", "fn a() {} ".repeat(deep), "more than 64 items of one module are called a"),
+    ] {
+        assert_eq!(soon(what, code), Err(why.to_string()), "{what}");
+    }
+    assert_eq!(soon("brackets", format!("pub fn f(x: {}", "(".repeat(deep * 10))), Err("nothing closes this `(`".into()));
+    assert_eq!(soon("modules that people write", format!("{} pub fn f() {{}} {} pub struct Here;", "mod a { ".repeat(60), "}".repeat(60))), Ok(vec!["Here".into()]));
+}
+
+#[test]
+fn a_large_file_is_read_in_the_time_that_its_size_needs() {
+    let n = 60_000;
+    assert_eq!(soon("a line for each item", many(n, |i| format!("/// Said.\npub fn f{i}() {{}}\n"))).map(|n| n.len()), Ok(n));
+    assert_eq!(soon("one line for all", many(n, |i| format!("pub fn f{i}(x: T{i}) {{}} "))).map(|n| n.len()), Ok(n));
+    assert_eq!(soon("one type's impls", format!("pub struct A; {}", many(n, |i| format!("impl T{i} for A {{}} ")))), Ok(vec!["A".into()]));
+    assert_eq!(soon("parameters in scope", format!("pub trait A<{}> {{ {} }}", many(n, |i| format!("T{i}, ")), many(n, |i| format!("fn f{i}(); ")))), Ok(vec!["A".into()]));
+}
+
+/// A string that nothing closes, each quote in it escaped for the one before, is no search to the end from each.
+#[test]
+fn quotes_that_nothing_closes_are_read_soon() {
+    for (what, code) in [("strings", "\"\\".repeat(1 << 20)), ("characters", "'\\".repeat(1 << 20)), ("raw strings", "r#\"".repeat(1 << 20)), ("comments", "/*".repeat(1 << 20)), ("proofs", "ghost x = { «{- \"\\\n".repeat(1 << 17))] {
+        let start = std::time::Instant::now();
+        assert_eq!(joined(lex(&code)), code);
+        assert_eq!(joined(lex_antt(&code)), code);
+        rack_source::shows_tests(code.as_bytes());
+        assert!(start.elapsed() < SOON, "{what} took {:?}", start.elapsed());
+    }
 }
 
 #[test]
