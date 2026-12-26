@@ -300,6 +300,12 @@ fn envelope(mut command: Command, want: Want, args: &[&str]) -> Value {
     out[if ok { "result" } else { "error" }].clone()
 }
 
+/// Checks that a message names no path of the sandbox, whose folder is /scratch. The project's own path may hold that word.
+#[track_caller]
+pub fn names_nothing_inside(project: &Path, told: &str) {
+    assert!(!told.replace(project.to_str().unwrap(), "").contains("/scratch"), "a path inside the sandbox:\n{told}");
+}
+
 /// The last `n` lines of a text.
 pub fn last_lines(s: &str, n: usize) -> String {
     let lines: Vec<&str> = s.trim_end_matches('\n').split('\n').collect();
@@ -412,6 +418,21 @@ pub fn scale_libraries(toolchain: &str) -> Vec<Library> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A gate's project may lie below a folder of the name scratch. Its own path is then no path of the sandbox, and one of the
+    // sandbox's is still found, beside the project's own too.
+    #[test]
+    fn only_the_sandboxs_own_paths_are_named_inside() {
+        let refused = |project: &str, told: &str| std::panic::catch_unwind(|| names_nothing_inside(Path::new(project), told)).is_err();
+        for project in ["/home/a/wire", "/var/tmp/run/scratch/tmp/a/wire", "/scratch/a/wire"] {
+            for told in ["src/lib.rt:19:1", &format!("log: {project}/.rack/reports/build.log"), &format!("{project} and {project}/src/lib.rt")] {
+                assert!(!refused(project, told), "{project}: {told}");
+            }
+            for told in ["/scratch/workspace/BUILD.bazel:9:15", &format!("{project}/src/lib.rt, see /scratch/workspace/src/lib.rt"), "--> /scratch/bazel/x"] {
+                assert!(refused(project, told), "{project}: {told}");
+            }
+        }
+    }
 
     #[test]
     fn percentile95_is_by_nearest_rank() {

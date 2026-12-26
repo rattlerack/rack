@@ -102,8 +102,3 @@ fn names_its_log(project: &Path, failure: &Value, name: &str) {
     assert_eq!(Path::new(text(&failure["details"]["log"])), project.join(".rack/reports").join(name), "{failure}");
     names_nothing_inside(project, &failure.to_string());
 }
-
-/// Checks that a message names no path of the sandbox, whose folder is /scratch. The project's own path may hold that word.
-fn names_nothing_inside(project: &Path, told: &str) {
-    assert!(!told.replace(project.to_str().unwrap(), "").contains("/scratch"), "a path inside the sandbox:\n{told}");
-}
