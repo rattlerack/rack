@@ -49,7 +49,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl Read + Send + 'static, output:
     let Some((l, _)) = rack_project::read_lock(&top)? else { return unready("the project has no rack.lock") };
     let inst = e.manager.hold_toolchain(&l.toolchain_id)?;
     let Some(digest) = inst.inventory()?.get(PROGRAM).cloned() else {
-        return unready(&format!("toolchain {} has no {PROGRAM}: a later one has", inst.id));
+        return unready(&format!("toolchain {} for {} has no {PROGRAM}, which tells the types", inst.id, e.manager.host.platform()));
     };
     let program = inst.dir.join(PROGRAM);
     // Only what was installed is run (S04).
