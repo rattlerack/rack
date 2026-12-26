@@ -36,7 +36,7 @@ fn twice() -> u8 { once() }
 /// Reads questions as the program does, and answers with the file `said-<offset>`; or as the file `does` says.
 const PROGRAM: &str = r#"export LC_ALL=C
 echo start >> "$1/starts"
-take() { IFS= read -r -N "$1" it; }
+take() { it=; [ "$1" = 0 ] || IFS= read -r -d '' -n "$1" it; }
 while read -r word a b c d; do
   case $word in
     file) take "$a"; take "$b" ;;
