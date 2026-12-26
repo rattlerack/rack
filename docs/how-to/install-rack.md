@@ -6,7 +6,21 @@ order: 1
 
 rack is the package manager and build tool for the Rattle language. It installs the Rattle toolchain for you.
 
-## What you need
+## On a Mac
+
+A Mac with Apple silicon and macOS 27 or later. [Homebrew](https://brew.sh) installs rack:
+
+```sh
+brew install rattlerack/tap/rack
+```
+
+It needs Apple's Command Line Tools, which Homebrew installs too (`xcode-select --install`), 12 GiB of memory and 10 GiB of free disk. Nothing else has to be
+installed, and [`rack doctor`](troubleshoot.md) names what is missing.
+
+rack is signed and not notarized by Apple. macOS runs what Homebrew or `curl` brings, and refuses a copy that a browser downloaded, until you allow it in
+System Settings, under Privacy & Security.
+
+## On Linux
 
 - Linux on x86-64 with AVX2. rack is tested on Ubuntu 24.04, Debian 12 and Debian 13;
 - 12 GiB of memory, and 10 GiB of free disk;
@@ -26,7 +40,7 @@ rack is the package manager and build tool for the Rattle language. It installs 
 
   Where the bus runs already, this changes nothing. If apt installs rack, run it once after that too.
 
-[Supported platform](../reference/release.md#supported-platform) has the whole list. On another
+[Supported platforms](../reference/release.md#supported-platforms) has the whole list. On another
 distribution, install the same from its own packages: `rack doctor` names what is still missing, and warns that rack is not
 tested there.
 
@@ -46,10 +60,10 @@ Both go in your home folder, for you alone. [Files](../reference/cli.md#files) s
 
 rack looks for a newer release about once a day and tells you of it. It installs one only when you say so: with
 `sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. Your toolchains and projects
-stay as they are.
+stay as they are. With Homebrew it is `brew upgrade rack`.
 
 To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run
-`sudo apt remove rack` after it. Your projects stay.
+`sudo apt remove rack` after it, and with Homebrew `brew uninstall rack`. Your projects stay.
 
 apt keeps rack's repository and the packages that it installed for rack, such as GCC. To remove the repository, run
 `sudo rm /etc/apt/sources.list.d/rattlerack.list /usr/share/keyrings/rattlerack.gpg`. `sudo apt autoremove` lists the packages that

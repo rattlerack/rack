@@ -40,6 +40,9 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
   `doctor` reports what this host has. Its memory check fails below 11 GiB, since a machine with 12 GiB
   reports somewhat less.
 
+- **On a Mac**, `doctor` checks macOS 27 or later, Apple silicon, memory, disk, Apple's Command Line Tools (`xcode-select --install`) and the
+  system's sandbox. "processes of a sandbox outlived it" names a folder that rack uses again only once they are gone: restart the Mac if they stay.
+
 - **setup**: another `rack` comes before the installed one on `PATH`, or the installed one is gone. Remove
   the other, or run `rack setup` again.
 

@@ -1,14 +1,18 @@
 ---
-title: Platform, contents and limits
-description: The platform rack supports, what is installed with the Rattle toolchain, and the limits rack holds to.
+title: Platforms, contents and limits
+description: The platforms rack supports, what is installed with the Rattle toolchain, and the limits rack holds to.
 order: 2
 ---
 
 What rack runs on, what is installed, and the limits rack holds to.
 
-## Supported platform
+## Supported platforms
 
-One platform: Linux on x86-64 with AVX2. rack is tested on Ubuntu 24.04, Debian 12 and Debian 13. It runs on
+Linux on x86-64 with AVX2, and macOS on Apple silicon.
+
+### Linux
+
+rack is tested on Ubuntu 24.04, Debian 12 and Debian 13. It runs on
 any distribution that has what a build needs, and `rack doctor` warns that it is not tested there:
 
 - a systemd user session, whose `user@.service` delegates the cpu, memory and pids controllers of
@@ -21,17 +25,34 @@ any distribution that has what a build needs, and `rack doctor` warns that it is
   since a machine's firmware and kernel keep some of its memory for themselves;
 - 10 GiB of disk for rack: free space and what its installed toolchains and cache already take, together.
 
-There is no macOS, Windows or Arm build, and no option to build without the sandbox. On any other
+### macOS
+
+- a Mac with Apple silicon, and macOS 27 or later;
+- Apple's Command Line Tools;
+- 12 GiB of memory, and 10 GiB of disk, counted as on Linux.
+
+What differs from Linux:
+
+| | On a Mac |
+|---|---|
+| What a proof covers | The contracts, and each function's machine code. Not the start, memory, threads, link and macOS's own library. [Trust and proofs](../explanation/trust-and-proofs.md#on-a-mac) says more |
+| Speed of what you build | Slower than on Linux: the code is not optimized |
+| The sandbox | The same rules, held in other ways, and three are [weaker](../explanation/trust-and-proofs.md#why-builds-are-confined) |
+| `rack.lock` | The same file on both. A project locked on one builds on the other |
+
+A can counts as proved on a platform once its proofs have passed there. The registry checks them on Linux; on a Mac your first build of a can proves it.
+
+There is no Windows build, none for Linux on Arm or for Intel Macs, and no option to build without the sandbox. On any other
 host `rack doctor` says what is missing, and the commands that confine refuse to run.
 
 ## What is installed
 
 | | What it is | Size |
 |---|---|---|
-| rack | One static program, with the licences of what it uses | at most 20 MiB |
+| rack | One program, static on Linux, with the licences of what it uses | at most 20 MiB |
 | The toolchain | The Rattle compiler, AnTT, Bazel and its rules, the standard library with its proof results, the Bazel modules a build needs, every upstream licence and notice, and the toolchain's proof report | a download of about 0.9 GB, about 3.8 GB installed |
 
-The toolchain is built from upstream Rattle's initial commit. Its version is RattleRack's own number, not a version of the Rattle
+The toolchain is built from RattleRack's own fork of Rattle, [github.com/rattlerack/rattle](https://github.com/rattlerack/rattle), whose history says what differs from upstream; its proof report names the commit. Linux's and a Mac's are made from the same commit and have one version. Its version is RattleRack's own number, not a version of the Rattle
 language. Each rack installs the one toolchain it was released with, and several toolchains can be installed side by side.
 
 rack keeps the toolchain's archive in its cache, so the two take about 4.4 GiB together.
@@ -44,7 +65,7 @@ rack keeps the toolchain's archive in its cache, so the two take about 4.4 GiB t
 | Can archive | 16 MiB |
 | Project | 64 KiB manifest, 4 MiB lock, 256 resolved cans |
 | Cache | 12 GiB of cached archives by default; installed toolchains and project outputs are separate. rack refuses new data before passing the cap or the free disk, and says how to clean up (`rack cache prune`) |
-| Sandbox | 24 GiB of memory, 12 cores, 1024 processes and threads, 10 GiB of output and scratch; 30 minutes a build, 60 seconds a run |
+| Sandbox | 24 GiB of memory, 12 cores (on a Mac, Bazel is told how many to use and nothing holds it to that), 1024 processes and threads, 10 GiB of output and scratch; 30 minutes a build, 60 seconds a run |
 | Catalog | 500 releases. It does not expire, and rack says so when it was issued more than 90 days ago |
 
 RattleRack guarantees no service level.
