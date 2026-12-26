@@ -21,6 +21,8 @@ const MAX_LINE_CHARS: usize = 400;
 pub(crate) struct Found {
     /// The tests that passed, by name.
     pub passed: Vec<String>,
+    /// The tests that are ignored, by name.
+    pub ignored: Vec<String>,
     pub failures: Vec<Failure>,
     /// How many more there are.
     pub more: usize,
@@ -46,6 +48,7 @@ impl Found {
             self.push(f);
         }
         self.passed.extend(other.passed);
+        self.ignored.extend(other.ignored);
         self.more += other.more;
         if !other.rest.is_empty() {
             self.rest = other.rest;
@@ -278,7 +281,8 @@ pub(crate) fn test_failures(mut log: impl BufRead) -> io::Result<Found> {
         if let Some(name) = line.strip_prefix("ok      ") {
             found.passed.push(plain(name));
             wrote.clear();
-        } else if line.starts_with("ignored ") {
+        } else if let Some(name) = line.strip_prefix("ignored ") {
+            found.ignored.push(plain(name));
             wrote.clear();
         } else if let Some((name, reason)) = line.strip_prefix("FAILED  ").and_then(|l| l.split_once(": ")) {
             found.push(test_failure(&plain(name), &plain(reason), wrote.make_contiguous()));
@@ -415,6 +419,8 @@ mod tests {
         ];
         assert_eq!(found.failures, want);
         assert_eq!(found.passed, ["wire::tests::json_accepts_values"]);
+        let found = test_failures("ignored wire::slow\nok      wire::quick\n".as_bytes()).unwrap();
+        assert_eq!((found.ignored, found.passed), (vec!["wire::slow".to_string()], vec!["wire::quick".to_string()]));
     }
 
     #[test]

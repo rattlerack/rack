@@ -411,6 +411,20 @@ fn a_project_without_tests_passes_and_says_so() {
     assert!(report.contains("`app` has no tests"), "{report}");
 }
 
+// rack test NAME says which tests ran and that others did not, as text and as JSON, and refuses a name of none.
+#[test]
+fn a_test_is_run_by_its_name() {
+    let w = world("named");
+    let run = |args: &[&str]| w.rack("app", args).terminals(false, false, false).run();
+    let e = run(&["test", "clamps"]);
+    assert!(e.code == 0 && e.stderr.contains("✓ app: 1 of 2 tests passed, every proof checked"), "{e:?}");
+    assert!(e.stderr.contains("ran app::clamps") && e.stderr.contains("1 other test did not run: `rack test` runs them all"), "{e:?}");
+    let e = run(&["--json", "test", "clamps"]);
+    assert!(e.code == 0 && e.stdout.contains(r#""tests":["app::clamps"],"notRun":1,"passed":true,"only":"clamps""#), "{e:?}");
+    let e = run(&["test", "clamp_s"]);
+    assert!(e.code == 2 && e.stderr.contains("no test of app has clamp_s in its name; there are: app::clamps, app::adds"), "{e:?}");
+}
+
 // With no toolchain at all, the first project gets the one that rack ships with, and so does the next. A project that
 // cannot be made fetches nothing.
 #[test]

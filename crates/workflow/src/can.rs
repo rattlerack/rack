@@ -118,6 +118,7 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         expect: None,
         progress: e.progress.clone(),
         results: crate::proofs::recording(&req.toolchain, &state)?,
+        only: None,
     };
     let (c, err) = check_library(e, &*s, &st, &exports.join("out"));
     err?;

@@ -281,21 +281,38 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             taken.into_iter().fold(a, Answer::more)
         }),
         "check" => check(s, &e, &dir, &pick),
-        "test" => rack_workflow::test(&e, &dir, &pick, offline).map(|r| {
-            let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests))];
-            let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed))]);
-            let of_one = |t: &rack_workflow::Tested| format!("{}: {} test{}", t.name, t.tests.len(), if t.tests.len() == 1 { "" } else { "s" });
-            let (ran, none): (Vec<_>, Vec<_>) = r.tested.iter().partition(|t| t.target.is_some());
-            let ran = (!ran.is_empty()).then(|| format!("{} passed", ran.into_iter().map(of_one).collect::<Vec<_>>().join(", ")));
-            let none = (!none.is_empty()).then(|| format!("{} {} no tests", none.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "), if none.len() == 1 { "has" } else { "have" }));
-            Answer::did(result, format!("{}, every proof checked", ran.into_iter().chain(none).collect::<Vec<_>>().join("; ")))
-        }),
+        "test" => rack_workflow::test(&e, &dir, &pick, offline, line.one("name")).map(|r| tested(&r)),
         _ => rack_workflow::verify(&e, &dir, &pick, offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();
             let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))];
             let result = results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest);
             Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}", r.verified.join(", "), r.toolchain)).made(vec![path])
         }),
+    }
+}
+
+/// What rack test says of the tests that passed, and, when they were named, of those that did not run.
+fn tested(r: &rack_workflow::TestResult) -> Answer {
+    let count = |n: usize| J::Int(n as i64);
+    let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests)), ("notRun", count(t.left_out))];
+    let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only))]);
+    let of_one = |t: &rack_workflow::Tested| {
+        let (ran, all) = (t.tests.len(), t.tests.len() + t.left_out);
+        let count = if r.only.is_some() { format!("{ran} of {all}") } else { ran.to_string() };
+        format!("{}: {count} test{}", t.name, if all == 1 { "" } else { "s" })
+    };
+    let (ran, none): (Vec<_>, Vec<_>) = r.tested.iter().partition(|t| t.target.is_some());
+    let ran = (!ran.is_empty()).then(|| format!("{} passed", ran.into_iter().map(of_one).collect::<Vec<_>>().join(", ")));
+    let none = (!none.is_empty()).then(|| format!("{} {} no tests", none.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "), if none.len() == 1 { "has" } else { "have" }));
+    let a = Answer::did(result, format!("{}, every proof checked", ran.into_iter().chain(none).collect::<Vec<_>>().join("; ")));
+    if r.only.is_none() {
+        return a;
+    }
+    let names: Vec<&str> = r.tested.iter().flat_map(|t| &t.tests).map(String::as_str).collect();
+    let a = a.more(format!("ran {}", rack_workflow::listed(&names)));
+    match r.tested.iter().map(|t| t.left_out).sum() {
+        0 => a,
+        left => a.more(rack_workflow::did_not_run(left)),
     }
 }
 
@@ -510,6 +527,26 @@ fn can_list_text(list: &CanList, differences: &[Difference]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_by_name_says_what_ran_and_that_not_every_test_did() {
+        let of = |name: &str, tests: &[&str], left_out| rack_workflow::Tested { name: name.into(), target: Some(format!("//:{name}_test")), tests: tests.iter().map(|t| t.to_string()).collect(), left_out };
+        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), took_results: false });
+        let (did, more, json) = result(false, vec![of("wire", &["wire::adds"], 4)], Some("adds"));
+        assert_eq!(did, "wire: 1 of 5 tests passed, every proof checked");
+        assert_eq!(more, ["ran wire::adds", "4 other tests did not run: `rack test` runs them all"]);
+        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"passed\":true,\"only\":\"adds\"}\n");
+        let (did, more, _) = result(true, vec![of("wire", &["wire::adds"], 0), of("site", &[], 1)], Some("adds"));
+        assert_eq!((did.as_str(), more.len()), ("wire: 1 of 1 test, site: 0 of 1 test passed, every proof checked", 2));
+        let (did, more, json) = result(false, vec![of("wire", &["wire::adds", "wire::ends"], 0)], None);
+        assert_eq!((did.as_str(), more.len()), ("wire: 2 tests passed, every proof checked", 0));
+        assert!(json.contains("\"notRun\":0") && json.contains("\"only\":null"), "{json}");
+    }
+
+    fn tested_text(r: &rack_workflow::TestResult) -> (String, Vec<String>, String) {
+        let a = tested(r);
+        (a.did.unwrap(), a.more, String::from_utf8(a.result.encode()).unwrap())
+    }
 
     #[test]
     fn a_summary_tells_only_of_results_that_were_taken() {

@@ -32,7 +32,9 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 11] = [
+    let tests: [Test; 13] = [
+        ("a_name_runs_its_tests_with_every_proof_checked", a_name_runs_its_tests_with_every_proof_checked),
+        ("a_name_changes_nothing_that_is_built", a_name_changes_nothing_that_is_built),
         ("a_limit_that_stops_a_build_or_check_is_named", a_limit_that_stops_a_build_or_check_is_named),
         ("a_library_without_tests_is_built_as_one", a_library_without_tests_is_built_as_one),
         ("tests_pass_only_with_the_shipped_crate_proved", tests_pass_only_with_the_shipped_crate_proved),
@@ -118,6 +120,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         expect: None,
         progress: Default::default(),
         results: None,
+        only: None,
     }
 }
 
@@ -321,7 +324,11 @@ fn a_limit_that_stops_a_build_or_check_is_named() -> Outcome {
 
 /// Builds every target of the project's BUILD.bazel, as `bazel build //...` in its author's repository does.
 fn build_all(s: &Sandbox, st: &Staged, out: &Path) -> (Option<rack_bazel::Outcome>, rack_failure::Result<()>) {
-    let w = rack_bazel::Workspace {
+    rack_bazel::build(&Cancel::new(), s, &workspace(s, st), &["//:all".into()], &[], out)
+}
+
+fn workspace(s: &Sandbox, st: &Staged) -> rack_bazel::Workspace {
+    rack_bazel::Workspace {
         toolchain: st.toolchain_dir.clone(),
         manifest: st.toolchain.clone(),
         input: st.stage(s.root()).unwrap(),
@@ -333,8 +340,85 @@ fn build_all(s: &Sandbox, st: &Staged, out: &Path) -> (Option<rack_bazel::Outcom
         links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
         progress: Default::default(),
         results: None,
+        run_under: st.only.as_ref().map(|_| format!("{}/.rack/named/run.sh", rack_bazel::WORKSPACE_PATH)),
+    }
+}
+
+const NAMED: &str = "//! Seven, with tests of all kinds.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n\n#[test]\nfn is_seven() {\n    assert!(seven() == 7);\n}\n\n#[test]\nfn is_seven_again() {\n    assert!(seven() == 7);\n}\n\n#[test]\nfn is_eight() {\n    assert!(seven() == 8);\n}\n\n#[test]\n#[ignore]\nfn is_slow() {}\n";
+
+/// A library of [`NAMED`], or of what `change` makes of it.
+fn named_library(home: &Home, toolchain: &ToolchainManifest, change: impl Fn(&str) -> String) -> (PathBuf, Manifest) {
+    new_project(home, toolchain, "example", "lib", &BTreeMap::new(), &change(NAMED))
+}
+
+// A whole name runs its test alone, beside one whose name it starts and one that fails; a part of names runs all that
+// have it. A name of no test that runs is no pass, and neither is a false proof, whatever the name.
+fn a_name_runs_its_tests_with_every_proof_checked() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("named");
+    let (dir, m) = named_library(&home, &toolchain, str::to_string);
+    let run = |name: &str, out: &str| {
+        let st = Staged { only: Some(name.into()), ..staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None) };
+        test_staged(&Cancel::new(), &s, &st, &home.path().join(out))
     };
-    rack_bazel::build(&Cancel::new(), s, &w, &["//:all".into()], &[], out)
+    let (ran, err) = run("example::is_seven", "out-whole");
+    if let Err(e) = err {
+        panic!("a whole name: {e}\n{}", diagnostics(&ran));
+    }
+    let ran = ran.unwrap();
+    assert_eq!(ran.left_out, BTreeMap::from([("example".to_string(), 2)]), "the ignored one is not among them");
+    assert_eq!(ran.outcome.unwrap().passed_tests().unwrap()["//:example_test"], ["example::is_seven"]);
+
+    let (ran, err) = run("is_", "out-part");
+    let e = err.unwrap_err();
+    assert!(e.code == Code::TestFailed && matches!(&e.failures[..], [Failure::Test { name, .. }] if name == "example::is_eight"), "{e}\n{}", diagnostics(&ran));
+    assert!(!e.details.contains_key("notRun") && ran.unwrap().outcome.unwrap().passed_tests().unwrap()["//:example_test"].len() == 2);
+    let e = run("eight", "out-fails").1.unwrap_err();
+    assert!(e.code == Code::TestFailed && e.details["notRun"] == "2" && e.hinted().unwrap().starts_with("2 other tests did not run"), "{e:?}");
+
+    let e = run("is_sevn", "out-none").1.unwrap_err();
+    assert!(e.code == Code::InvalidArgument && e.message.contains("has is_sevn in its name; there are: example::is_seven, "), "{e}");
+    let e = run("slow", "out-ignored").1.unwrap_err();
+    assert!(e.code == Code::InvalidArgument && e.message.contains("only tests that are ignored, and none ran: example::is_slow"), "{e}");
+
+    edit(&dir.join("src/lib.rt"), "result ≡ 7", "result ≡ 8");
+    let (ran, err) = run("example::is_seven", "out-false");
+    assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "a false proof: {err:?}\n{}", diagnostics(&ran));
+    Ok(())
+}
+
+// With a name, Bazel runs each step of the build and of the proofs with the same arguments on the same files, which
+// is what the key of a kept proof result is made of, and makes the same test program: only the run of it differs.
+fn a_name_changes_nothing_that_is_built() -> Outcome {
+    const STEPS: &str = "steps.json";
+    let (s, toolchain_dir, mut toolchain) = real_toolchain()?;
+    toolchain.bazel.build_flags.push(format!("--execution_log_json_file={}/scratch/{STEPS}", s.root()));
+    let home = Home::new("named-same");
+    let (dir, m) = named_library(&home, &toolchain, |source| source.replace("seven() == 8", "seven() == 7"));
+    let built = |only: Option<&str>, out: &str| {
+        let st = Staged { only: only.map(str::to_string), ..staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None) };
+        let results = [STEPS, "workspace/bazel-bin/example_test_harness", "workspace/bazel-bin/example_test_io_harness"].map(String::from);
+        let out = home.path().join(out);
+        let (ran, err) = rack_bazel::test(&Cancel::new(), &s, &workspace(&s, &st), &["//:example".into()], &["//:example_test".into()], &results, &out);
+        if let Err(e) = err {
+            panic!("{only:?}: {e}\n{}", ran.map(|o| o.diagnostics).unwrap_or_default());
+        }
+        let [steps, plain, io] = results.map(|r| fs::read(out.join("results").join(r)).unwrap());
+        let steps = serde_json::Deserializer::from_slice(&steps).into_iter::<serde_json::Value>().map(Result::unwrap);
+        let (runs, mut builds): (Vec<_>, Vec<_>) = steps.partition(|step| step["mnemonic"] == "TestRunner");
+        assert!(!runs.is_empty(), "the run of the tests, and Bazel's own report of it");
+        builds.sort_by_key(|step| step["listedOutputs"].to_string());
+        let builds: Vec<_> = builds.iter().map(|step| ["mnemonic", "commandArgs", "environmentVariables", "inputs", "actualOutputs"].map(|field| step[field].clone())).collect();
+        (builds, plain, io, ran.unwrap().passed_tests().unwrap()["//:example_test"].len())
+    };
+    let (all, named) = (built(None, "out-all"), built(Some("example::is_seven"), "out-named"));
+    assert_eq!((all.3, named.3), (3, 1), "tests that ran");
+    let proofs = all.0.iter().filter(|step| rack_bazel::PROOF_MNEMONICS.iter().any(|m| step[0] == *m)).count();
+    assert!(proofs > 0 && !all.1.is_empty(), "{proofs} proof steps");
+    println!("{} steps, {proofs} of them of proofs", all.0.len());
+    assert!(all.0 == named.0, "a step differs: {:?}", all.0.iter().zip(&named.0).find(|(a, b)| a != b));
+    assert!(all.1 == named.1 && all.2 == named.2, "the test program differs");
+    Ok(())
 }
 
 // Rattle's rule refuses a test target for a crate without tests. With none, the crate is built with

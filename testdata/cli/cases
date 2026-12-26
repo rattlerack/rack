@@ -53,7 +53,7 @@ lock --force
 lock --regenerate --regenerate
 lock --regenerate=yes
 build -- x
-test now
+test now then
 --json run
 run --json
 cache
@@ -127,7 +127,7 @@ build --member
 build --member a --all
 run --all
 lock --member a
-test one
+test one two
 --json init --help
 --json toolchain --help
 -q -v build

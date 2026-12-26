@@ -198,7 +198,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
 | `build` | Builds the project from its lock, and copies the result to `.rack/out/`. A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. | `{target, artifactPath, toolchain, proofsChecked, proofResults}`: `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results |
-| `test` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, passed, tests}`: `tests` names each that ran; for a project without tests, `target` is null and `tests` empty |
+| `test [NAME]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, tests, notRun, passed, only}`: `tests` names each that ran, `notRun` counts those that NAME left out, and `only` is NAME or null; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Builds the program and runs it in the sandbox with ARGS. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
@@ -275,8 +275,25 @@ together are built once. `check` checks them one after another, dependencies fir
 fails; the contracts of the members a member uses are taken as they are, as a can's are.
 
 With `--json`, `build`, `test`, `verify` and `check` give a list `members` in a workspace, for one member too: each has
-its `name` and the fields that a project alone has at the top (`target`, `artifactPath`, `tests`). The rest stays at the
+its `name` and the fields that a project alone has at the top (`target`, `artifactPath`, `tests`, `notRun`). The rest stays at the
 top. A member's target is `@NAME//:NAME`, and errors name files from the workspace's top, such as `crates/wire/src/lib.rt`.
+
+### Tests by name
+
+`rack test NAME` runs one test, or a few:
+
+- When NAME is a test's whole name, as rack prints it, such as `wire::tests::adds`, that test alone runs.
+- Otherwise every test whose name contains NAME runs: `adds` runs `wire::tests::adds` and `wire::tests::adds_twice`.
+
+It takes one NAME. In a workspace, each member that the command is for matches it against its own tests, and one that has
+none runs none.
+
+The project is built and every proof checked as without NAME, so it fails with `PROOF_FAILED` for a false proof anywhere in
+the project. What is shorter is the run of the tests, and what you read of it. rack names the tests that ran, and says how many
+did not. A test that was left out cannot fail the command, so run `rack test` before you rely on the project.
+
+A NAME that no test has fails with `INVALID_ARGUMENT`, and so does one that only tests with `#[ignore]` have. The error
+lists the project's tests, the closest first. It comes after the build, since the compiler is what knows every test.
 
 ### A project without tests
 
@@ -350,6 +367,7 @@ the message; `--json` gives them in `error.details`:
 | `log` | the file that holds the whole message |
 | `diagnostics` | without `failures`: the part of Bazel's output that says what went wrong |
 | `exitCode` | Bazel's exit status; left out by `check`, which runs no Bazel |
+| `notRun` | from `test NAME`: how many tests NAME left out; left out itself when there are none |
 | `notChecked` | from `check` in a workspace: the members after the one that failed, which it did not get to, with commas between |
 | `logNotKept` | in place of `log`: why the reports could not be written |
 

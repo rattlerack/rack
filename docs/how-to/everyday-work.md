@@ -77,6 +77,14 @@ It checks every proof first, then runs each test, and says how many ran. A test 
 declared and what it printed. To have it print more, see
 [a test that fails](troubleshoot.md#build_failed-proof_failed-test_failed-exit-6).
 
+While you work on that bug, run its test alone, by its name or a part of it:
+
+```sh
+rack test adds
+```
+
+Every proof is still checked, and rack says how many tests did not run. Run them all when the bug is fixed.
+
 For a program, run it as a user would, in rack's sandbox, with its arguments after `--`:
 
 ```sh

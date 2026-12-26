@@ -32,7 +32,7 @@ mod spec;
 #[cfg(target_os = "macos")]
 mod watch;
 
-pub use bazel::{EVENTS_LOG, FailedAction, KeptResults, Outcome, PROOF_MNEMONICS, RECORD_SUFFIX, Workspace, build, build_tree, can_repo, mod_graph, step_name, test};
+pub use bazel::{Chosen, EVENTS_LOG, FailedAction, KeptResults, Listed, Outcome, PROOF_MNEMONICS, RECORD_SUFFIX, Workspace, build, build_tree, can_repo, mod_graph, step_name, test};
 #[cfg(target_os = "linux")]
 pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, enter_scope, prepare};
 pub use confine::INIT_COMMAND;

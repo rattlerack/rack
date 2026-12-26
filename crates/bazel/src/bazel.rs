@@ -41,6 +41,9 @@ pub struct Workspace {
     pub progress: Progress,
     /// The proof results that a build may take, or none: then every step runs but the toolchain's own.
     pub results: Option<KeptResults>,
+    /// A script, by its path inside the sandbox ([`Confine::root`] comes before it), that runs each test program
+    /// in its place, to choose among its tests. What is built does not depend on it.
+    pub run_under: Option<String>,
 }
 
 /// Proof results kept from earlier builds, for a build to take.
@@ -193,6 +196,9 @@ impl Workspace {
             // After the toolchain's flags, which turn it off: the last one counts.
             argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| format!("{root}{}", KeptResults::inside(name))).collect::<Vec<_>>().join(":")));
         }
+        if let Some(script) = self.run_under.as_ref().filter(|_| command == "test") {
+            argv.push(format!("--run_under={root}{script}"));
+        }
         argv.push("--".into());
         argv.extend(targets.iter().cloned());
         argv
@@ -228,6 +234,8 @@ impl Workspace {
         spec.logs = vec![EVENTS_LOG.into()];
         let test_logs: BTreeMap<String, String> = tests.iter().map(|t| (t.clone(), test_log(t))).collect();
         spec.logs.extend(test_logs.values().cloned());
+        let test_lists: BTreeMap<String, String> = tests.iter().filter(|_| self.run_under.is_some()).map(|t| (t.clone(), test_list(t))).collect();
+        spec.logs.extend(test_lists.values().cloned());
         spec.trees = trees;
         if let Some(r) = &self.results {
             spec.given = r.folders.iter().cloned().collect();
@@ -241,8 +249,8 @@ impl Workspace {
             Err(e) => return (None, Err(e)),
         };
         let diag = String::from_utf8_lossy(&diagnostics.lock().unwrap().all).into_owned();
-        let test_logs = test_logs.into_iter().map(|(t, log)| (t, export_dir.join("logs").join(log))).filter(|(_, log)| log.exists()).collect();
-        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs, export_dir: Some(export_dir.to_path_buf()) };
+        let left = |files: BTreeMap<String, String>| files.into_iter().map(|(t, file)| (t, export_dir.join("logs").join(file))).filter(|(_, file)| file.exists()).collect();
+        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs: left(test_logs), test_lists: left(test_lists), export_dir: Some(export_dir.to_path_buf()) };
         if let Some(why) = o.result.ended() {
             let e = Error::new(Code::BuildFailed, format!("bazel {command} was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
             return (Some(o), Err(e));
@@ -277,15 +285,27 @@ pub fn can_repo(name: &str) -> String {
     format!("{}+", module_name(name))
 }
 
-/// The log Bazel keeps of a test target's run, by path under /scratch.
-fn test_log(target: &str) -> String {
+/// Where a test target's own files lie under Bazel's folder of a kind, with its name.
+fn test_place(target: &str) -> (String, &str) {
     let (repo, label) = match target.strip_prefix('@').and_then(|t| t.split_once("//")) {
         Some((name, label)) => (format!("external/{}/", can_repo(name)), label),
         None => (String::new(), target.trim_start_matches("//")),
     };
     let (package, name) = label.split_once(':').unwrap_or((label, label.rsplit('/').next().unwrap_or(label)));
     let package = if package.is_empty() { String::new() } else { format!("{package}/") };
-    format!("workspace/bazel-testlogs/{repo}{package}{name}/test.log")
+    (format!("{repo}{package}"), name)
+}
+
+/// The log Bazel keeps of a test target's run, by path under /scratch.
+fn test_log(target: &str) -> String {
+    let (folder, name) = test_place(target);
+    format!("workspace/bazel-testlogs/{folder}{name}/test.log")
+}
+
+/// The compiler's list of the tests of a test target, NAME_test for the crate NAME, by path under /scratch.
+fn test_list(target: &str) -> String {
+    let (folder, name) = test_place(target);
+    format!("workspace/bazel-bin/{folder}{}.tests.test-list", name.strip_suffix("_test").unwrap_or(name))
 }
 
 /// A Bazel command's result: how the sandbox ended, the actions and tests that failed, and what
@@ -299,6 +319,8 @@ pub struct Outcome {
     pub diagnostics: String,
     /// The whole output of each test target that ran, a file under `export_dir`.
     pub test_logs: BTreeMap<String, PathBuf>,
+    /// The compiler's list of each test target's tests, a file under `export_dir`, of a run that chose among them.
+    pub test_lists: BTreeMap<String, PathBuf>,
     /// Holds the exported results/ and logs/.
     pub export_dir: Option<PathBuf>,
 }
@@ -384,6 +406,17 @@ impl Outcome {
         self.test_logs.iter().map(|(target, log)| Ok((target.clone(), read_log(log)?.passed))).collect()
     }
 
+    /// Of a run that chose among the tests: which there are and which ran, of each target.
+    pub fn chosen_tests(&self) -> Result<BTreeMap<String, Chosen>> {
+        let of = |(target, list): (&String, &PathBuf)| {
+            let all = read_list(list)?;
+            let found = self.test_logs.get(target).map(|log| read_log(log)).transpose()?.unwrap_or_default();
+            let ran = found.passed.len() + found.failures.len() + found.more;
+            Ok((target.clone(), Chosen { left_out: all.iter().filter(|t| !t.ignored).count().saturating_sub(ran), all, ran, ignored: found.ignored }))
+        };
+        self.test_lists.iter().map(of).collect()
+    }
+
     fn read_tests(&self) -> Result<report::Found> {
         let mut found = report::Found::default();
         for log in self.test_logs.values() {
@@ -403,6 +436,38 @@ impl Outcome {
         let output = if found.rest.is_empty() { report::plain(&last_lines(&self.diagnostics, 20)) } else { found.rest };
         Ok(err.with("diagnostics", output))
     }
+}
+
+/// A test, as the compiler lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub name: String,
+    pub ignored: bool,
+}
+
+/// What a run that chose among a target's tests did with them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    /// Every test there is.
+    pub all: Vec<Listed>,
+    /// How many ran, whether they passed or failed.
+    pub ran: usize,
+    /// The names of those chosen that are ignored, and did not run.
+    pub ignored: Vec<String>,
+    /// How many were not chosen that would run with all of them.
+    pub left_out: usize,
+}
+
+/// Reads the compiler's list of a crate's tests: a line `ID NAME EXPECTED TEXT` for each, where EXPECTED is
+/// `ignored` for one that does not run.
+fn read_list(list: &Path) -> Result<Vec<Listed>> {
+    let text = std::fs::read_to_string(list).map_err(|e| Error::wrap(Code::Io, e, "cannot read the compiler's list of the tests"))?;
+    let read = |line: &str| {
+        let mut words = line.split_whitespace().skip(1);
+        let name = words.next().ok_or_else(|| Error::new(Code::Internal, format!("the compiler's list of the tests has the line {line:?}, which names none")))?;
+        Ok(Listed { name: name.into(), ignored: words.next() == Some("ignored") })
+    };
+    text.lines().map(read).collect()
 }
 
 fn read_log(log: &Path) -> Result<report::Found> {
@@ -644,7 +709,7 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         Ok(r) => r,
         Err(e) => return (None, Err(e)),
     };
-    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), export_dir: None };
+    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
     if let Some(why) = o.result.ended() {
         let e = Error::new(Code::Resolution, format!("bazel mod graph was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
@@ -718,7 +783,7 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, run_under: None };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
@@ -742,6 +807,7 @@ mod tests {
             links: BTreeMap::new(),
             progress: Default::default(),
             results: None,
+            run_under: None,
         };
         let last = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
         assert_eq!(last(&w).unwrap(), "--define=reuse=off");
@@ -760,6 +826,8 @@ mod tests {
         assert_eq!(test_log("//:wire_test"), "workspace/bazel-testlogs/wire_test/test.log");
         assert_eq!(test_log("//bounds:bounds_test"), "workspace/bazel-testlogs/bounds/bounds_test/test.log");
         assert_eq!(test_log("//a/b"), "workspace/bazel-testlogs/a/b/b/test.log");
+        assert_eq!(test_list("//:wire_test"), "workspace/bazel-bin/wire.tests.test-list");
+        assert_eq!(test_list("@wire//:wire_test"), format!("workspace/bazel-bin/external/{}/wire.tests.test-list", can_repo("wire")));
     }
 
     #[test]

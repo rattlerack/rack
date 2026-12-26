@@ -375,7 +375,7 @@ fn test_project_commands_reject_invalid_invocations() {
         &["lock", "--force"],
         &["lock", "--regenerate", "--regenerate"],
         &["build", "--", "x"],
-        &["test", "now"],
+        &["test", "now", "then"],
         &["--json", "run"],
         &["--json", "lsp"],
         &["cache"],

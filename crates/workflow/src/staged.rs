@@ -52,6 +52,9 @@ pub struct Staged {
     pub progress: Progress,
     /// The kept proof results that a build may take: none, unless the caller asked for them.
     pub results: Option<rack_bazel::KeptResults>,
+    /// The name of the tests that a test runs, or none for all: [`crate::named`]. Whatever it is, the same is built
+    /// and proved.
+    pub only: Option<String>,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -165,6 +168,9 @@ impl Staged {
             }
         }
         fs::create_dir_all(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
+        if let Some(only) = &self.only {
+            crate::named::stage(dir, only)?;
+        }
         rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, &format!("{root}{}", rack_bazel::CAS_PATH))
     }
 
@@ -214,6 +220,7 @@ impl Staged {
             links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
             progress: self.progress.clone(),
             results: self.results.clone(),
+            run_under: self.only.as_ref().map(|_| crate::named::script()),
         }
     }
 
@@ -270,9 +277,9 @@ impl Staged {
                 Code::StaleLock,
                 format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&res.graph), graph_text(expect)),
             );
-            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![] }), Err(err));
+            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new() }), Err(err));
         }
-        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![] };
+        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new() };
         let w = self.bazel_workspace(input);
         let crates: Vec<String> = self.targets.iter().map(|n| self.label(n, n)).collect();
         // From the stage, which is what Bazel reads.
@@ -302,6 +309,12 @@ impl Staged {
             }
         };
         let err = err.and_then(|()| r.untested.iter().try_for_each(|n| self.confirm_untested(n, export_dir)));
+        let err = match (&self.only, &outcome) {
+            (Some(only), Some(o)) if matches!(kind, RunKind::Test) => crate::named::check(only, &self.targets, o, err).map(|left| {
+                r.left_out = self.targets.iter().filter_map(|n| Some((n.clone(), *left.get(&self.label(n, &rack_project::test_target(n)))?))).collect();
+            }),
+            _ => err,
+        };
         let err = err.map_err(|mut e| {
             for name in &self.targets {
                 crate::declared::place_tests(&input.join(self.staged_folder(name)), name, &mut e.failures);
@@ -442,6 +455,8 @@ pub struct StagedRun {
     /// The members that have no tests: their sources show none, and, when the run passed, the
     /// compiler found none.
     pub untested: Vec<String>,
+    /// Of a run of the tests that a name names, which passed: how many tests of each member it left out.
+    pub left_out: BTreeMap<String, usize>,
 }
 
 /// The files of a compiled library crate that rack build exports: its interface, codegen
@@ -464,7 +479,8 @@ pub fn build_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &
 
 /// Resolves the project's graph and runs its tests, NAME_test, in the sandbox with every proof
 /// checked: the crate's as it ships too, which its tests do not rest on. A crate without tests is
-/// built, and the run says so ([`StagedRun::untested`]).
+/// built, and the run says so ([`StagedRun::untested`]). With [`Staged::only`] only the tests of that name run, and
+/// it fails with INVALID_ARGUMENT when none has it.
 pub fn test_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Test)
 }

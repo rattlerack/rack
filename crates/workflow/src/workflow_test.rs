@@ -533,7 +533,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
                 said(what);
             };
             run("build", &|| build(&e, &lib, &Pick::Here, offline).map(drop));
-            run("test", &|| test(&e, &lib, &Pick::Here, offline).map(drop));
+            run("test", &|| test(&e, &lib, &Pick::Here, offline, None).map(drop));
             run("verify", &|| verify(&e, &lib, &Pick::Here, offline).map(drop));
             run("check", &|| check(&e, &lib, &Pick::Here, offline, None).map(drop));
             run("run", &|| {
@@ -576,7 +576,7 @@ fn test_only_the_quick_check_goes_on_past_a_changed_toolchain_file() {
     std::fs::set_permissions(&license, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(&license, "changed\n").unwrap();
     want_code("build", build(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
-    want_code("test", test(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
+    want_code("test", test(&e, &dir, &Pick::Here, false, None), Code::Integrity, "damaged");
     want_code("verify", verify(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
     want_code("can prepare", can_prepare(&e, &dir, &f.temp("prepared")), Code::Integrity, "damaged");
     want_code("check", check(&e, &dir, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox in this test");
@@ -677,6 +677,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         expect: None,
         progress: Default::default(),
         results: None,
+        only: None,
     };
     let staged = st.stage("").unwrap();
     let mut files = Vec::new();

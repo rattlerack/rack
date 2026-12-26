@@ -100,9 +100,16 @@ fn a_library_without_tests_is_tested_verified_prepared_and_checked() {
     let build = std::fs::read_to_string(dir.join("BUILD.bazel")).unwrap();
     assert!(!build.contains("_test"), "{build}");
 
-    let (r, ran) = with(&f, "", |e| test(e, &dir, &Pick::Here, false).unwrap());
-    assert!(r.passed && r.tested == [Tested { name: "wire".into(), target: None, tests: vec![] }], "{r:?}");
+    let (r, ran) = with(&f, "", |e| test(e, &dir, &Pick::Here, false, None).unwrap());
+    assert!(r.passed && r.tested == [Tested { name: "wire".into(), target: None, tests: vec![], left_out: 0 }], "{r:?}");
     assert_eq!(ran, ["build //:wire"]);
+
+    let (refused, ran) = with(&f, "", |e| test(e, &dir, &Pick::Here, false, Some("is_seven")));
+    want_code("a name of no test", refused, Code::InvalidArgument, "no test is named is_seven: wire has no tests");
+    assert_eq!(ran, ["build //:wire"], "the proofs are checked before the name is refused");
+    let (refused, ran) = with(&f, "", |e| test(e, &dir, &Pick::Here, false, Some("is seven")));
+    want_code("what is no name", refused, Code::InvalidArgument, "\"is seven\" is no test's name");
+    assert!(ran.is_empty(), "{ran:?}");
 
     let (r, ran) = with(&f, "", |e| verify(e, &dir, &Pick::Here, false).unwrap());
     let report = std::fs::read_to_string(r.trust_report_path).unwrap();
@@ -125,7 +132,7 @@ fn tests_that_only_the_compiler_finds_are_refused() {
     let f = Fixture::new();
     let dir = library(&f, PLAIN);
     let (theorem, says) = ("the theorem of a test", "wire has code for its tests, and its sources show no #[test]");
-    want_code("rack test", with(&f, theorem, |e| test(e, &dir, &Pick::Here, false)).0, Code::TestFailed, says);
+    want_code("rack test", with(&f, theorem, |e| test(e, &dir, &Pick::Here, false, None)).0, Code::TestFailed, says);
     want_code("rack verify", with(&f, theorem, |e| verify(e, &dir, &Pick::Here, false).map(|r| r.verified)).0, Code::TestFailed, says);
     let out = f.temp("prepared");
     want_code("rack can prepare", with(&f, theorem, |e| can_prepare(e, &dir, &out).map(|_| ())).0, Code::TestFailed, says);
@@ -139,10 +146,10 @@ fn a_first_test_brings_the_test_target() {
     let f = Fixture::new();
     let dir = library(&f, PLAIN);
     std::fs::write(dir.join("src/lib.rt"), format!("{PLAIN}{TESTED}")).unwrap();
-    want_code("a test since the lock", with(&f, "", |e| test(e, &dir, &Pick::Here, false)).0, Code::StaleLock, "BUILD.bazel are not what rack.toml and src/ generate: run `rack lock`");
+    want_code("a test since the lock", with(&f, "", |e| test(e, &dir, &Pick::Here, false, None)).0, Code::StaleLock, "BUILD.bazel are not what rack.toml and src/ generate: run `rack lock`");
     write_generated(&dir);
     lock_by_hand(&f, &dir);
-    let (r, ran) = with(&f, "a theorem", |e| test(e, &dir, &Pick::Here, false).unwrap());
-    assert_eq!(r.tested, [Tested { name: "wire".into(), target: Some("//:wire_test".into()), tests: vec!["wire::is_seven".into()] }]);
+    let (r, ran) = with(&f, "a theorem", |e| test(e, &dir, &Pick::Here, false, None).unwrap());
+    assert_eq!(r.tested, [Tested { name: "wire".into(), target: Some("//:wire_test".into()), tests: vec!["wire::is_seven".into()], left_out: 0 }]);
     assert_eq!(ran, ["test //:wire //:wire_test"]);
 }

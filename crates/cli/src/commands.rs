@@ -166,14 +166,19 @@ nothing and runs no test, and its pass is not a build's.",
     Command {
         name: "test",
         confines: true,
+        params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "run only the test of this name, or all whose names contain it" }],
         flags: &[MEMBER, ALL],
         offline: true,
         steps: &["inputs", "proof results", "build and tests"],
         what: "run the tests from the lock",
         more: "Every proof is checked, or its result taken as rack build takes it. In a member's folder
 of a workspace it is for that member, and at the workspace's top for all of them. A
-project without tests is built, and passes.",
-        result: "{target, passed, tests}; in a workspace, members: [{name, target, tests}]",
+project without tests is built, and passes.
+
+NAME is as rack prints it, such as wire::tests::adds, or a part of that. The same is built
+and proved as without it. rack says which tests ran and how many did not, and fails when
+no test has the name.",
+        result: "{target, tests, notRun, passed, only}; in a workspace, members: [{name, target, tests, notRun}]",
         ..PLAIN
     },
     Command {

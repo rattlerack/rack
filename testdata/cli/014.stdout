@@ -1,4 +1,4 @@
-Usage: rack test [--member MEMBER] [--all]
+Usage: rack test [NAME] [--member MEMBER] [--all]
 
 Run the tests from the lock.
 
@@ -6,6 +6,11 @@ Every proof is checked, or its result taken as rack build takes it. In a member'
 of a workspace it is for that member, and at the workspace's top for all of them. A
 project without tests is built, and passes.
 
+NAME is as rack prints it, such as wire::tests::adds, or a part of that. The same is built
+and proved as without it. rack says which tests ran and how many did not, and fails when
+no test has the name.
+
+  NAME             run only the test of this name, or all whose names contain it
   --member MEMBER  only the workspace's member of this name
   --all            every member of the workspace, each after those it depends on
 

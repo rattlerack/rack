@@ -311,7 +311,7 @@ impl Confine for Scripted {
         };
         let mut events = String::new();
         for t in spec.command.iter().skip_while(|w| *w != "--").skip(1) {
-            if has("test") {
+            if has("test") && t.ends_with("_test") {
                 events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n"));
             }
             if refuted {
@@ -322,8 +322,16 @@ impl Confine for Scripted {
         if self.events == Left::Cut && !prepares {
             events.truncate(events.len() - 9);
         }
+        // The name of the tests to run, which Bazel is told of by the script that it runs them under.
+        let named = spec.command.iter().any(|w| w.starts_with("--run_under=")).then(|| fs::read_to_string(spec.input.as_ref().unwrap().join(".rack/named/name")).unwrap());
         for log in spec.logs.iter().filter(|log| self.events != Left::Nothing || prepares || *log != rack_bazel::EVENTS_LOG) {
-            write(format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { events.clone() } else { "test app::adds ... ok\ntest app::clamps ... ok\n".into() });
+            let text = match &named {
+                _ if log == rack_bazel::EVENTS_LOG => events.clone(),
+                Some(_) if log.ends_with(".test-list") => TESTS.iter().enumerate().map(|(i, t)| format!("{i} {t} \n")).collect(),
+                Some(name) => TESTS.iter().filter(|t| t.contains(name.as_str())).map(|t| format!("ok      {t}\n")).collect(),
+                None => "test app::adds ... ok\ntest app::clamps ... ok\n".into(),
+            };
+            write(format!("logs/{log}"), text);
         }
         if !refuted {
             // The compiler leaves an empty theorem for the tests of a crate that has none.
@@ -340,6 +348,9 @@ impl Confine for Scripted {
         Ok(if prepares { RunResult { exit_code: i32::from(refuted), ..RunResult::default() } } else { self.ended(i32::from(refuted)) })
     }
 }
+
+/// The tests of a project whose tests are run by name.
+const TESTS: [&str; 2] = ["app::adds", "app::clamps"];
 
 /// The program every build makes: it runs until it is interrupted, and then ends as it likes.
 const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile :; do sleep 0.05; done\n";

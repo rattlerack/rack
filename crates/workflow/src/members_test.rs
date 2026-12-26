@@ -113,7 +113,7 @@ fn one_lock_is_for_all_members() {
     want_code("a fresh lock, and no sandbox", build(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
     // Its sources are no part of a lock; another member's manifest is.
     std::fs::write(top.join("crates/a/src/more.rt"), "// more\n").unwrap();
-    want_code("an edited source", test(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
+    want_code("an edited source", test(&e, &mid, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox");
 
     // A member's own version is no part of a lock either, while it still meets the others' needs.
     let floor = top.join("crates/a/rack.toml");
@@ -192,6 +192,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         expect: None,
         progress: Default::default(),
         results: None,
+        only: None,
     }
 }
 
@@ -238,14 +239,14 @@ fn each_member_has_its_own_test_log() {
     let out = home.path().join("exports");
     std::fs::create_dir_all(&out).unwrap();
     let run = |members: &[(&str, &str)]| {
-        let mut o = rack_bazel::Outcome { result: Default::default(), failed_actions: vec![], tests: BTreeMap::new(), diagnostics: "all that Bazel wrote".into(), test_logs: BTreeMap::new(), export_dir: None };
+        let mut o = rack_bazel::Outcome { result: Default::default(), failed_actions: vec![], tests: BTreeMap::new(), diagnostics: "all that Bazel wrote".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
         for (name, status) in members {
             let (target, log) = (format!("@{name}//:{name}_test"), out.join(name));
             std::fs::write(&log, format!("{name}'s tests")).unwrap();
             o.tests.insert(target.clone(), status.to_string());
             o.test_logs.insert(target, log);
         }
-        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![], untested: vec![] }
+        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new() }
     };
     let keep = |r: &StagedRun, result| crate::frozen::TEST_REPORTS.keep(&p, Some(r), result);
     let read = |name: &str| std::fs::read_to_string(home.path().join(".rack/reports").join(name)).ok();

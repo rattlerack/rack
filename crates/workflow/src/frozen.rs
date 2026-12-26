@@ -210,6 +210,8 @@ pub struct Tested {
     pub target: Option<String>,
     /// By name, in the order they ran.
     pub tests: Vec<String>,
+    /// How many tests the name given left out.
+    pub left_out: usize,
 }
 
 /// rack test's result.
@@ -218,6 +220,8 @@ pub struct TestResult {
     pub workspace: bool,
     pub tested: Vec<Tested>,
     pub passed: bool,
+    /// The name of the tests that ran, or none for all.
+    pub only: Option<String>,
     /// Whether proof results may have been taken, and not every proof checked by this run.
     pub took_results: bool,
 }
@@ -470,13 +474,17 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
 }
 
 /// Runs the tests of the project, or of the members picked, frozen from the lock (rack test),
-/// every proof checked. A project without tests is built, and its result says that it has none.
-pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResult> {
+/// every proof checked. A project without tests is built, and its result says that it has none. With
+/// `only` the same is built and proved, and of the tests only those of that name run: the one whose whole name it is, or
+/// else each whose name contains it. A name that no test of the members picked has fails with INVALID_ARGUMENT.
+pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<TestResult> {
+    only.map_or(Ok(()), crate::named::validate)?;
     with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
         let mut st = frozen_staged(e, pr);
         // Read-only, and nothing is taken out: the project's own code runs beside them.
+        st.only = only.map(str::to_string);
         let reusing = reusing(e, pr, Purpose::Test)?;
         st.results = reusing.as_ref().map(Reusing::given);
         let step = e.progress.begin("build and tests");
@@ -484,6 +492,7 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
         let (run, err) = test_staged(e.cancel, &*s, &st, &out);
         // Before the logs become the project's.
         let untested = run.as_ref().map(|r| r.untested.clone()).unwrap_or_default();
+        let left_out = run.as_ref().map(|r| r.left_out.clone()).unwrap_or_default();
         let passed = run.as_ref().and_then(|r| r.outcome.as_ref()).map_or(Ok(BTreeMap::new()), |o| o.passed_tests());
         let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
@@ -494,9 +503,9 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<TestResul
         step.done(format!("{how}, {ran}"));
         let tested = pr.picked.iter().map(|name| {
             let target = (!untested.contains(name)).then(|| st.label(name, &rack_project::test_target(name)));
-            Tested { name: name.clone(), tests: target.as_ref().and_then(|t| passed.remove(t)).unwrap_or_default(), target }
+            Tested { name: name.clone(), left_out: left_out.get(name).copied().unwrap_or(0), tests: target.as_ref().and_then(|t| passed.remove(t)).unwrap_or_default(), target }
         });
-        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true, took_results: st.results.is_some() })
+        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true, only: st.only.clone(), took_results: st.results.is_some() })
     })
 }
 
