@@ -145,11 +145,11 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
     })
 }
 
-/// Writes the skills of an AI agent into the project or workspace here.
+/// Writes the skills of an AI agent into the project or workspace here. It asks nothing of a registry or a toolchain.
 pub(crate) fn skills(s: &Session) -> Result<Answer> {
     let place = rack_project::locate(&s.ctx.cwd()?)?;
     let skills = Skills::of(place.read()?.toolchain())?;
-    let wait = rack_project::Wait { limit: s.manager()?.lock_wait, progress: &s.progress, stop: &|| s.ctx.cancel.is_cancelled() };
+    let wait = rack_project::Wait { limit: rack_project::DEFAULT_PROJECT_WAIT, progress: &s.progress, stop: &|| s.ctx.cancel.is_cancelled() };
     let p = rack_project::Project::open_telling(&place.top, wait)?;
     let did = p.write_skills(&skills);
     p.close()?;

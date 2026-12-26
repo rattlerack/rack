@@ -748,7 +748,7 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "rack-bazel"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "flate2",
  "libc",
@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "rack-cli"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "libc",
  "rack-bazel",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "rack-doc"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "pulldown-cmark",
  "rack-source",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "rack-e2e"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "flate2",
  "rack-bazel",
@@ -815,11 +815,11 @@ dependencies = [
 
 [[package]]
 name = "rack-failure"
-version = "0.188.6784"
+version = "0.189.6892"
 
 [[package]]
 name = "rack-journeys"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "libc",
  "rack-bazel",
@@ -839,14 +839,14 @@ dependencies = [
 
 [[package]]
 name = "rack-licenses"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "rack-schema",
 ]
 
 [[package]]
 name = "rack-lsp"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "libc",
  "rack-bazel",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "rack-model"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "lungo",
  "lungo-build",
@@ -882,11 +882,11 @@ dependencies = [
 
 [[package]]
 name = "rack-progress"
-version = "0.188.6784"
+version = "0.189.6892"
 
 [[package]]
 name = "rack-project"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "libc",
  "rack-failure",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "rack-publish"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "rack-registry"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "rack-failure",
  "rack-project",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "rack-registrytest"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -949,7 +949,7 @@ dependencies = [
 
 [[package]]
 name = "rack-release"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "mg-srel",
  "rack-bazel",
@@ -965,18 +965,18 @@ dependencies = [
 
 [[package]]
 name = "rack-schema"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "toml_edit",
 ]
 
 [[package]]
 name = "rack-source"
-version = "0.188.6784"
+version = "0.189.6892"
 
 [[package]]
 name = "rack-terminal"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "libc",
  "rack-progress",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "rack-toolchain"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "libc",
  "rack-bazel",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "rack-transport"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "flate2",
  "libc",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "rack-trust"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "ed25519-dalek",
  "rack-failure",
@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "rack-workflow"
-version = "0.188.6784"
+version = "0.189.6892"
 dependencies = [
  "flate2",
  "libc",

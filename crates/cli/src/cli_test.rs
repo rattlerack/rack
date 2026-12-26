@@ -400,6 +400,12 @@ fn test_skills_command() {
     let old = home.join("old");
     f.cli(0, &["init", "old", "--kind", "bin", "--toolchain", "0.3.58"]);
     assert!(!old.join(".agents").exists());
+    // It needs no registry, so a rack that knows none writes them too.
+    let bare = invoke_in(&no_env, &old, &["--json", "skills"]);
+    assert_eq!(bare.code, 0, "{}", bare.stdout);
+    for made in [".agents", ".claude"] {
+        std::fs::remove_dir_all(old.join(made)).unwrap();
+    }
     let r = answer(&old, 0, &["skills"]);
     let written = listed(&r["result"]["written"]);
     assert!(r["result"]["toolchain"] == "0.3.58" && written.contains(&old.join(".agents/skills/rattle/SKILL.md")) && written.contains(&old.join(".claude/skills/rattle")), "{r}");
