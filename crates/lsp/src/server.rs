@@ -806,7 +806,7 @@ impl<W: Write> Server<W> {
         for (number, given) in settled {
             let Some(asked) = self.waiting.remove(&number) else { continue };
             if decide::turn(asked.wanted.asked(), asked.wait, Comes::Answer).1 == Reply::Found {
-                let found = self.told_of(&asked.params, asked.wanted, given.as_ref().map(|a| (a, &asked)))?;
+                let found = self.told_of(&asked.params, asked.wanted, Some((given.as_ref(), &asked)))?;
                 self.send(&answer(asked.id, found))?;
             }
         }
@@ -814,21 +814,20 @@ impl<W: Write> Server<W> {
     }
 
     /// What to show of a place, where what is there is declared, or which names can stand there: by the names alone or with what rattle-names answered of
-    /// it. Null where neither says.
-    fn told_of(&mut self, params: &Value, wanted: Wanted, given: Option<(&Told, &AskedOf)>) -> io::Result<Value> {
+    /// it. Null where neither says. `given` has what was asked, and the answer if one came.
+    fn told_of(&mut self, params: &Value, wanted: Wanted, given: Option<(Option<&Told>, &AskedOf)>) -> io::Result<Value> {
         self.led(params)?;
         let Some((file, text, byte, of, _)) = self.place_at(params) else { return Ok(Value::Null) };
+        // The place is one of the text that it was asked of, whether or not an answer came.
+        if given.is_some_and(|(_, asked)| asked.text != text) {
+            return Ok(if wanted == Wanted::Names { offer::nothing_yet() } else { Value::Null });
+        }
         let now = given.and_then(|_| self.crate_of(&of, &file));
         let Some(names) = self.names.get(&of) else { return Ok(Value::Null) };
         let fits = given.zip(now.as_ref()).is_some_and(|((_, asked), (_, _, lock))| asked.lock == *lock);
         let current = given.zip(now.as_ref()).is_some_and(|((_, asked), (dir, files, _))| asked.dir == *dir && asked.files == *files);
-        let of_this = given.is_none_or(|(_, asked)| asked.text == text);
-        let told = given.map(|(a, _)| a).filter(|_| of_this);
+        let told = given.and_then(|(a, _)| a);
         if wanted == Wanted::Names {
-            // The place is one of the text that it was asked of.
-            if !of_this {
-                return Ok(offer::nothing_yet());
-            }
             let answer = told.and_then(|t| if let Told::List(l) = t { Some(l) } else { None });
             let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
             return Ok(Typed { names, uri, file: &file, text: &text, byte, answer, fits, current }.list(self.can.takes));

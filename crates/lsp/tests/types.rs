@@ -246,6 +246,8 @@ fn a_program_that_ends_hangs_or_lies_never_ends_the_server() {
 #[test]
 fn before_a_check_the_names_alone_answer() {
     let mut e = open("none");
+    // The check that opening started has ended: one that ends later is a reason to ask the program again.
+    e.checked();
     fs::remove_file(e.dir.join("types")).unwrap();
     assert!(hover(&mut e, LIB, "{ ^once() }").unwrap().contains("Chews once."));
     assert_eq!(hover(&mut e, LIB, "tooth.^grow"), None);
@@ -425,21 +427,35 @@ fn what_the_editor_cancels_is_answered_at_once_and_once() {
     assert_eq!(e.text("starts"), "start\n");
 }
 
+/// Whatever is asked, and whether the program answers or ends: a place is one of the text that it was asked of, and what a newer text has there is
+/// something else.
 #[test]
-fn an_answer_about_an_older_text_offers_nothing() {
-    let source = LIB.replace("{ once() }", "{ on }");
-    let mut e = typing("older", &source);
-    e.put("wait", "");
-    e.put("does", "while [ -e \"$1/wait\" ]; do sleep 0.01; done");
-    lists(&e, &source, "{ on^ }", "on", json!([{"name": "once", "kind": "function"}]), json!({}));
-    let place = at(&e, &source, "{ on^ }");
-    let id = e.send("textDocument/completion", place);
-    e.change("p/src/lib.rt", 3, &source.replace("{ on }", "{ onc }"));
-    let other = json!({"textDocument": {"uri": e.uri("p/src/lib.rt")}, "position": {"line": 0, "character": 0}});
-    e.ask("rack/goals", other);
-    fs::remove_file(e.dir.join("wait")).unwrap();
-    // The source alone would have `once` there.
-    assert_eq!(e.answer(id)["result"], json!({"isIncomplete": true, "items": []}));
+fn a_place_in_an_older_text_is_not_looked_for_in_a_newer_one() {
+    let source = LIB.replace("tooth.grow(1)", "tooth.grow");
+    // Where the method was there is a function now, which the source alone settles.
+    let newer = source.replace("tooth.grow;", "      once;");
+    let nothing = json!({"isIncomplete": true, "items": []});
+    let mut wrong = Vec::new();
+    for ends in [false, true] {
+        for (method, want) in [("textDocument/completion", &nothing), ("textDocument/hover", &Value::Null), ("textDocument/definition", &Value::Null)] {
+            let mut e = typing(&format!("older-{ends}-{}", &method[13..]), &source);
+            e.put("wait", "");
+            e.put("does", &format!("while [ -e \"$1/wait\" ]; do sleep 0.01; done{}", if ends { "; exit 1" } else { "" }));
+            lists(&e, &source, "tooth.^grow;", "", json!([{"name": "grow", "kind": "method", "type": "u8"}]), json!({}));
+            says(&e, &source, "tooth.^grow;", self::method());
+            let place = at(&e, &source, "tooth.^grow;");
+            let id = e.send(method, place);
+            e.change("p/src/lib.rt", 3, &newer);
+            let other = json!({"textDocument": {"uri": e.uri("p/src/lib.rt")}, "position": {"line": 0, "character": 0}});
+            e.ask("rack/goals", other);
+            fs::remove_file(e.dir.join("wait")).unwrap();
+            let got = e.answer(id)["result"].clone();
+            if got != *want {
+                wrong.push(format!("{method}, and the program {}: {}", if ends { "ends" } else { "answers" }, got.to_string().chars().take(160).collect::<String>()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// An editor asks after every `.` and `:`. The program is not asked where no name can follow, and nothing is offered in a comment or a string.
