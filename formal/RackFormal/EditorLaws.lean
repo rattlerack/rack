@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What rack lsp's decisions guarantee, proved, and registered with lungo as
-claims about `step` and `shown`.
+claims about `step`, `shown`, `panel` and `start`.
 -/
 import Lungo
 import RackFormal.Editor
@@ -107,5 +107,65 @@ theorem shown_faults_only_on_the_text_read : FaultsOnlyOnTheTextRead shown := by
 theorem shown_mended_faults_go : MendedFaultsGo shown := by
   intro f h
   simp [shown, h]
+
+/-- The type of the decision about what the panel says. -/
+abbrev Saying := PanelFacts → Says
+
+/-- That no goal is open is said exactly after a check that passed, of texts
+that nobody edited since. -/
+@[lungo_spec "lungo.state"]
+def NoOpenGoalOnlyAfterAPass (s : Saying) : Prop :=
+  ∀ f, s f = .noOpenGoal ↔ (f.checked = true ∧ f.answer = .passed ∧ f.current = true)
+
+/-- A goal that the check listed is shown, whatever else it found. -/
+@[lungo_spec "lungo.state"]
+def ListedGoalsAreShown (s : Saying) : Prop :=
+  ∀ f, f.checked = true → f.answer = .failed → f.reached = true →
+    f.listed = true → s f = .openGoals
+
+/-- The type of the decision about the start of a proof. -/
+abbrev Starting := StartFacts → Start
+
+/-- Whether it writes into proofs/. -/
+def Start.writes : Start → Bool
+  | .writeNewFile | .writeBelowHeader | .writeWithHeader => true
+  | _ => false
+
+/-- Nothing is written where the goal has an answer, nor anything but the text
+that rack knows, for the function that the check read. -/
+@[lungo_spec "lungo.state"]
+def WritesOnlyAMissingAnswer (s : Starting) : Prop :=
+  ∀ f, (s f).writes = true → f.answered = false ∧ f.known = true ∧ f.asRead = true
+
+/-- Declarations that take no target never come to take one, and a file is made
+only where there is none. -/
+@[lungo_spec "lungo.state"]
+def KeepsWhatIsThere (s : Starting) : Prop :=
+  ∀ f, (f.file = .declares → (s f).writes = false) ∧
+    (s f = .writeWithHeader → f.file = .onlyImports) ∧
+    (s f = .writeNewFile → f.file = .absent)
+
+@[lungo_claim "lungo.law" subject panel spec NoOpenGoalOnlyAfterAPass]
+theorem panel_no_open_goal_only_after_a_pass : NoOpenGoalOnlyAfterAPass panel := by
+  intro f
+  obtain ⟨c, a, r, k, l, p, u⟩ := f
+  cases c <;> cases a <;> cases r <;> cases k <;> cases l <;> cases p <;> cases u <;> simp [panel]
+
+@[lungo_claim "lungo.law" subject panel spec ListedGoalsAreShown]
+theorem panel_listed_goals_are_shown : ListedGoalsAreShown panel := by
+  intro f hc ha hr hl
+  simp [panel, hc, ha, hr, hl]
+
+@[lungo_claim "lungo.law" subject start spec WritesOnlyAMissingAnswer]
+theorem start_writes_only_a_missing_answer : WritesOnlyAMissingAnswer start := by
+  intro f
+  obtain ⟨a, k, r, l⟩ := f
+  cases a <;> cases k <;> cases r <;> cases l <;> simp [start, Start.writes]
+
+@[lungo_claim "lungo.law" subject start spec KeepsWhatIsThere]
+theorem start_keeps_what_is_there : KeepsWhatIsThere start := by
+  intro f
+  obtain ⟨a, k, r, l⟩ := f
+  cases a <;> cases k <;> cases r <;> cases l <;> simp [start, Start.writes]
 
 end Rack.Editor

@@ -46,6 +46,8 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Platforms.apply",
         "Rack.Editor.step",
         "Rack.Editor.shown",
+        "Rack.Editor.panel",
+        "Rack.Editor.start",
     ] {
         build = build.require_claims(claim);
     }
