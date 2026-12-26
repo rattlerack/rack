@@ -54,7 +54,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/publish` | A can's archive, the index of cans, the publication policy and the registry's catalog |
 | `crates/workflow` | add, remove, toolchain use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry build's check |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
-| `crates/lsp` | `rack lsp`: the language server, which marks what `rack check` answers, tells the goals of a function and starts a proof that is missing, and the AnTT that it runs confined for specs and proofs |
+| `crates/lsp` | `rack lsp`: the language server, which marks what `rack check` answers, tells the goals of a function and starts a proof that is missing, and what it runs confined: AnTT for specs and proofs, and the toolchain's `rattle-names` for the types in a file as it is typed |
 | `crates/cli` | The `rack` command: every command, its help, flags, questions and `--json` records, and its exit statuses |
 | `crates/registrytest` | A registry for tests: a local HTTPS origin, fixture catalogs signed with a key no release trusts, packed archives and a synthetic toolchain |
 | `templates/` | The project templates rack init copies |
@@ -74,7 +74,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step`, `usable` and `old`,
 `crates/publish` its `Rack.Ledger.apply`, `crates/toolchain` its `Rack.ToolchainStore`
 decisions, `crates/project` its `Rack.Project.decideFresh` and
-`decideGenerated` and `Rack.Check.decide`, `crates/release` its `Rack.SelfUpdate` decisions, `crates/lsp` its `Rack.Editor` decisions, `crates/source` its `Rack.Names`, and `crates/registry` its `Rack.Project.wanted`, definition
+`decideGenerated` and `Rack.Check.decide`, `crates/release` its `Rack.SelfUpdate` decisions, `crates/lsp` its `Rack.Editor` and `Rack.Types` decisions, `crates/source` its `Rack.Names`, and `crates/registry` its `Rack.Project.wanted`, definition
 by definition. A defect in them is fixed in the
 model first.
 
