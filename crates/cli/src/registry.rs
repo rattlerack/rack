@@ -112,6 +112,7 @@ fn plan(s: &State, index: &Index) -> Result<Answer> {
                     ("folder", J::str(&v.folder)),
                     ("commit", J::str(&v.commit)),
                     ("sha256", J::str(&v.sha256)),
+                    ("recipe", J::opt(&v.recipe)),
                 ])
             }
         });

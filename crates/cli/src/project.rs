@@ -517,11 +517,20 @@ pub(crate) fn cache_prune(s: &Session) -> Result<Answer> {
     Ok(Answer::did(result, format!("removed {}; the cache keeps {}", size(r.removed_bytes), size(r.retained_bytes))))
 }
 
+/// The recipe that a can is made by, when the line gives one.
+fn recipe(s: &Session) -> Result<Option<PathBuf>> {
+    s.line.one("recipe").map(|file| s.path("recipe", file)).transpose()
+}
+
 pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
     let out = s.path("out", &out)?;
     let m = s.manager()?;
-    let r = rack_workflow::can_prepare(&workflow_env(s.ctx, m), &s.ctx.cwd()?, &out)?;
+    let (e, dir) = (workflow_env(s.ctx, m), s.ctx.cwd()?);
+    let r = match recipe(s)? {
+        None => rack_workflow::can_prepare(&e, &dir, &out)?,
+        Some(recipe) => rack_workflow::can_prepare_by_recipe(&e, &dir, &recipe, &out)?,
+    };
     let archive = r.archive_path.to_string_lossy().into_owned();
     let version = r.version.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
     let result = J::obj([("archivePath", J::str(&archive)), ("versionPath", J::opt(&version)), ("sha256", J::str(&r.sha256))]);
@@ -533,7 +542,11 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
 }
 
 pub(crate) fn can_list(s: &Session) -> Result<Answer> {
-    let list = rack_workflow::can_list(&s.ctx.cwd()?)?;
+    let dir = s.ctx.cwd()?;
+    let list = match recipe(s)? {
+        None => rack_workflow::can_list(&dir)?,
+        Some(recipe) => rack_workflow::can_list_by_recipe(&dir, &recipe)?,
+    };
     let (repository, commit, differences) = match &list.compared {
         Compared::NoRepository => (false, J::Null, &[][..]),
         Compared::NoCommit => (true, J::Null, &[][..]),
@@ -545,6 +558,7 @@ pub(crate) fn can_list(s: &Session) -> Result<Answer> {
         ("files", J::Arr(list.tree.files.iter().map(|f| J::obj([("path", J::str(&f.path)), ("sizeBytes", J::Int(f.data.len() as i64))])).collect())),
         ("leftOut", J::strs(&list.left_out)),
         ("noticeOutside", list.notice_outside.as_ref().map_or(J::Null, |p| J::str(p.to_string_lossy()))),
+        ("fromRoot", J::strs(&list.from_root)),
         ("repository", J::Bool(repository)),
         ("commit", commit),
         ("notAsCommitted", J::Arr(differences.iter().map(|d| J::obj([("path", J::str(&d.path)), ("state", J::str(d.state.name()))])).collect())),
@@ -555,7 +569,8 @@ pub(crate) fn can_list(s: &Session) -> Result<Answer> {
 fn can_list_text(list: &CanList, differences: &[Difference]) -> String {
     let mut b = format!("{}@{} holds:\n", list.name, list.version);
     for f in &list.tree.files {
-        b.push_str(&format!("  {}\n", f.path));
+        let from = if list.from_root.contains(&f.path) { "  (from the root of the author's repository)" } else { "" };
+        b.push_str(&format!("  {}{from}\n", f.path));
     }
     if !list.left_out.is_empty() {
         b.push_str("not in the can:\n");

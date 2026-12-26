@@ -85,6 +85,9 @@ pub struct Review {
     pub index_commit: String,
     /// Someone other than the submitter, or none when nobody else reviewed it.
     pub reviewer: Option<String>,
+    /// The digest of the index's recipe that packages the version, or none when its author does.
+    /// The record has it only when there is one.
+    pub recipe: Option<String>,
 }
 
 impl Review {
@@ -104,27 +107,32 @@ impl Review {
         let submitter = o.string("submitter", &check_login)?;
         let index_commit = o.string("indexCommit", &check_commit)?;
         let reviewer = o.nullable_string("reviewer", &check_login)?;
+        let recipe = if o.has("recipe") { Some(o.string("recipe", &check_digest)?) } else { None };
         let Some(reviewer) = reviewer else {
-            return Ok(Review { name, version, submitter, index_commit, reviewer: None });
+            return Ok(Review { name, version, submitter, index_commit, reviewer: None, recipe });
         };
         // The separate review is never the author's own. Logins are ASCII, so case folding them is
         // ASCII's.
         if submitter.eq_ignore_ascii_case(&reviewer) {
             return Err(field_error(&join(&o.path, "reviewer"), format!("must be someone other than the submitter {submitter:?}")));
         }
-        Ok(Review { name, version, submitter, index_commit, reviewer: Some(reviewer) })
+        Ok(Review { name, version, submitter, index_commit, reviewer: Some(reviewer), recipe })
     }
 
     /// The review as a JSON value.
     pub fn value(&self) -> Value {
-        Value::obj(vec![
+        let mut members = vec![
             m("schema", Value::int(1)),
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
             m("submitter", Value::str(&self.submitter)),
             m("indexCommit", Value::str(&self.index_commit)),
             m("reviewer", nullable(&self.reviewer)),
-        ])
+        ];
+        if let Some(recipe) = &self.recipe {
+            members.push(m("recipe", Value::str(recipe)));
+        }
+        Value::obj(members)
     }
 }
 

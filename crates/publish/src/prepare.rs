@@ -70,6 +70,12 @@ fn repository(dir: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     Ok((dir, None))
 }
 
+/// The root of the repository that `dir` is in, resolved, or `dir` itself in none.
+pub fn repository_root(dir: &Path) -> Result<PathBuf> {
+    let (dir, root) = repository(dir)?;
+    Ok(root.unwrap_or(dir))
+}
+
 /// Compares a project's can tree, read from `dir`, with the commit its repository is at.
 pub fn compare_with_commit(dir: &Path, t: &Tree) -> Result<Compared> {
     match repository(dir)? {
@@ -118,6 +124,8 @@ pub struct Source {
     pub commit: String,
     /// Whether a branch or tag that this clone knows the repository to have holds the commit.
     pub pushed: bool,
+    /// The digest of the recipe that packages the can, when its author does not.
+    pub recipe: Option<String>,
 }
 
 /// Where the can of the project at `dir` is, when that is a commit of a GitHub repository.
@@ -125,7 +133,7 @@ pub fn source_of(dir: &Path, c: &Compared) -> Result<Option<Source>> {
     let Compared::Commit { commit, .. } = c else { return Ok(None) };
     let git = Git::new(dir);
     let Some(repository) = git.origin() else { return Ok(None) };
-    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])? }))
+    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None }))
 }
 
 /// The version's table for the can's entry in the index, in a prepared can's folder.
@@ -146,11 +154,17 @@ pub struct Prepared {
 /// table for the index, which names the source and the archive's digest. `out` must not exist or
 /// be empty.
 pub fn prepare(t: &Tree, toolchain: &ToolchainManifest, source: Option<&Source>, out: &Path) -> Result<Prepared> {
+    check_can(t, toolchain)?;
+    prepare_out(out)?;
+    write_prepared(t, toolchain, source, out)
+}
+
+/// The same, in the folder `out`, which is there and may hold other files.
+pub fn write_prepared(t: &Tree, toolchain: &ToolchainManifest, source: Option<&Source>, out: &Path) -> Result<Prepared> {
     let can = check_can(t, toolchain)?;
     let m = &can.manifest;
     let archive = pack(&m.name, &m.version, t)?;
     let sha256 = rack_project::sha256(&archive);
-    prepare_out(out)?;
     let archive_path = out.join(archive_name(&m.name, &m.version, &sha256));
     create_file(&archive_path, &archive, 0o644).map_err(unwritable(out))?;
     let version = match source {
@@ -162,6 +176,7 @@ pub fn prepare(t: &Tree, toolchain: &ToolchainManifest, source: Option<&Source>,
                 folder: s.folder.clone(),
                 commit: s.commit.clone(),
                 sha256: sha256.clone(),
+                recipe: s.recipe.clone(),
                 state: Status::Active,
                 reason: None,
             };

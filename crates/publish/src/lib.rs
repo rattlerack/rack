@@ -12,6 +12,7 @@ mod ledger;
 mod platforms;
 mod policy;
 mod prepare;
+mod recipe;
 mod publication;
 mod review;
 mod snapshot;
@@ -21,12 +22,13 @@ mod tree;
 pub use archive::{archive_name, archive_root, file_hashes, pack};
 pub use build::{CheckRequest, CheckResult, Checker, build};
 pub use flate::Deflater;
-pub use index::{CANS_DIR, Index, Indexed, Listing, Refusal as IndexRefusal, Release as IndexRelease, Step, follow, plan};
+pub use index::{CANS_DIR, Index, IndexSource, Indexed, Listing, RECIPES_DIR, RecipeFile, Refusal as IndexRefusal, Release as IndexRelease, Step, follow, plan};
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};
 pub use platforms::{PlatformEvent, PlatformFacts, PlatformRefusal, platform_event_of, step_platforms};
 pub use policy::*;
-pub use prepare::{Prepared, Source, VERSION_FILE, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, require_committed, source_of};
+pub use prepare::{Prepared, Source, VERSION_FILE, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, repository_root, require_committed, source_of, write_prepared};
 pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_platform_file, add_toolchain, publish, read_built, set_owner, set_platform_file, set_release, set_toolchain, write_built};
+pub use recipe::{Name as CanFile, Origin, Packaged, RecipeRefusal, package_head, take};
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, report_name, results_name, review};
 pub use snapshot::{PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_platforms, snapshot_file, unwritable, write_new};
 pub use state::{CONFIG_FILE, LEDGER_DIR, PLATFORMS_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
@@ -40,6 +42,8 @@ mod build_test;
 mod can_test;
 #[cfg(test)]
 mod index_test;
+#[cfg(test)]
+mod recipe_test;
 #[cfg(test)]
 mod registry_test;
 #[cfg(test)]

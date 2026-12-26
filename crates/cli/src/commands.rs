@@ -83,6 +83,7 @@ const TOOLCHAIN_ID: Param = needed("id", "ID", "the toolchain's id, such as 0.1.
 const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Several, what: "a can and its least version, such as example@1.0.0; several are changed together or not at all" };
 const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's member of this name");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
+const RECIPE: Flag = flag("recipe", "FILE", false, "the rack.toml that packages a library whose author does not: a recipe of the index");
 const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
 const NAME: Flag = flag("name", "NAME", true, "the can");
 const VERSION: Flag = flag("version", "V", true, "its version");
@@ -338,18 +339,22 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
     },
     Command {
         name: "can list",
+        flags: &[RECIPE],
         what: "show the files this crate's can holds, and what it leaves out",
         more: "A can holds rack.toml, MODULE.bazel, BUILD.bazel, LICENSE, README.md and NOTICE if they
 are there, and everything under src/, specs/, proofs/ and lemmas/; nothing else beside
 rack.toml is in it. The files that are not as the git commit has them are named. It
-needs no lock and builds nothing.",
-        result: "{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, repository, commit, notAsCommitted: [{path, state}]}",
+needs no lock and builds nothing.
+
+With --recipe, the can is the one that the recipe makes of the library in this folder of
+a clone of its author's repository, as the commit has it.",
+        result: "{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, fromRoot, repository, commit, notAsCommitted: [{path, state}]}",
         ..PLAIN
     },
     Command {
         name: "can prepare",
         confines: true,
-        flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty")],
+        flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty"), RECIPE],
         steps: &["inputs", "files", "resolve", "build", "tests", "pack"],
         what: "check, build and test this crate and write its archive and its table for the index",
         more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
@@ -364,7 +369,13 @@ Add that table to the can's entry in the index by a pull request, once the commi
 pushed. The archive is not submitted: the registry makes it again from the repository at
 that commit. Nothing is uploaded. A member of a workspace is prepared as if it were
 alone: other members that it uses must be published, and are taken from the registry.
-The lock made for that is written to DIR too, as rack.lock.",
+The lock made for that is written to DIR too, as rack.lock.
+
+With --recipe, the library is one whose author has no packaging files in the repository.
+Run it in the library's folder of a clone, at the release's commit. The recipe is the
+can's rack.toml, and rack makes both Bazel files; the author's own are left out. LICENSE
+and NOTICE are taken from the repository's root when the folder has none. It needs no
+lock, and writes nothing in the clone: the logs are in DIR/reports.",
         result: "{archivePath, versionPath, sha256}",
         ..PLAIN
     },

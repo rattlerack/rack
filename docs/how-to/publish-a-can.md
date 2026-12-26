@@ -182,6 +182,43 @@ one file, `cans/NAME.toml`. Your source stays in your own repository.
 
 Once it is merged by the community, the crate is available in the registry: anyone adds it with `rack add NAME`.
 
+## Publish a library whose repository has no packaging files
+
+An author may want the repository to stay plain Bazel, with no `rack.toml` and no generated files in it. The library is then published by a
+[recipe](../reference/registry.md#recipes): its `rack.toml`, which lies in the index of cans beside the entry. Its author can write
+one, and so can anyone else to whom the author has agreed.
+
+1. Clone the author's repository, and check out the release's tag.
+2. Write the recipe in your fork of [rattlerack/cans](https://github.com/rattlerack/cans), as `recipes/NAME/VERSION.toml`:
+
+   ```toml
+   schema = 1
+   name = "snakebyte"
+   kind = "lib"
+   version = "1.0.0"
+   toolchain = "0.3.58"
+   description = "Hexadecimal encoding and decoding of bytes"
+   homepage = "https://github.com/alice/snakebyte"
+   license = "Apache-2.0"
+   ```
+
+   Give the version that the author gave the release. The description and the homepage say what the author says of the library, and the licence is
+   the one whose text is in the author's `LICENSE`.
+3. In the library's folder of the clone, see what the can holds, then prepare it:
+
+   ```sh
+   rack can list --recipe ~/cans/recipes/snakebyte/1.0.0.toml
+   rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared
+   ```
+
+   `LICENSE` and `NOTICE` are taken from the root of the repository when the library's folder has none, and `rack can list` says so of each.
+   The author's own Bazel files are left out, and nothing is written in the clone.
+4. Add the table from `~/prepared/version.toml` to `cans/NAME.toml`, and open one pull request with the entry and the recipe. The `owner` of the
+   entry is the author, whoever opens it.
+
+A new version takes a recipe of its own; the ones before it stay as they are. Once the author keeps a `rack.toml` in the library's folder, the
+next version is submitted without a recipe.
+
 ## Withdraw a version, or hand the can over
 
 Each of these is a pull request on the same repository, which the can's owner opens or agrees to:

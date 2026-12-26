@@ -192,10 +192,10 @@ pub struct Git {
 }
 
 /// One entry of a commit's tree, by its path under the folder listed.
-struct Entry {
-    path: String,
+pub(crate) struct Entry {
+    pub path: String,
     mode: String,
-    kind: String,
+    pub kind: String,
     object: String,
 }
 
@@ -242,9 +242,13 @@ impl Git {
     }
 
     /// What a commit has below `prefix`, a folder's path from the repository's root with a slash
-    /// at its end, or "" for the root itself.
-    fn entries(&self, commit: &str, prefix: &str) -> Result<Vec<Entry>> {
-        let mut args = vec!["ls-tree", "-r", "-z", "--full-tree", commit];
+    /// at its end, or "" for the root itself: every file, or, not `deep`, what is directly there.
+    pub(crate) fn entries(&self, commit: &str, prefix: &str, deep: bool) -> Result<Vec<Entry>> {
+        let mut args = vec!["ls-tree", "-z", "--full-tree"];
+        if deep {
+            args.push("-r");
+        }
+        args.push(commit);
         if !prefix.is_empty() {
             args.extend(["--", prefix]);
         }
@@ -286,7 +290,7 @@ impl Git {
             Err(e) => return Err(e),
         };
         let mut entries: BTreeMap<String, Entry> =
-            self.entries(&commit, &prefix)?.into_iter().filter(|e| in_can(&e.path)).map(|e| (e.path.clone(), e)).collect();
+            self.entries(&commit, &prefix, true)?.into_iter().filter(|e| in_can(&e.path)).map(|e| (e.path.clone(), e)).collect();
         let mut differences = Vec::new();
         for f in &t.files {
             let state = match entries.remove(&f.path) {
@@ -323,11 +327,39 @@ impl Git {
         Ok(if prefix.is_empty() { ROOT_FOLDER.to_string() } else { prefix })
     }
 
+    /// The commit HEAD is at, or none in no repository or one with no commit yet.
+    pub(crate) fn head(&self) -> Result<Option<String>> {
+        match self.run(&["rev-parse", "--verify", "HEAD^{commit}"]) {
+            Ok(out) => Ok(Some(String::from_utf8_lossy(&out).trim().to_string())),
+            Err(e) if e.code == Code::UnsupportedHost => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// Reads the can that a version of the index names from this clone of its repository: the files
     /// of a can in its folder at its commit, which must be on a branch or tag. GitHub serves the
     /// commits of a repository's forks, and of pull requests nobody merged, as the repository's own;
     /// only a branch or tag says that its owners took one. What else the folder has is not the can's.
     pub fn read_version(&self, v: &EntryVersion) -> Result<Tree> {
+        self.check_source(v)?;
+        let prefix = if v.folder == ROOT_FOLDER { String::new() } else { format!("{}/", v.folder) };
+        let entries = self.entries(&v.commit, &prefix, true)?;
+        for e in &entries {
+            let top = e.path.split('/').next().unwrap_or_default();
+            if let Some(want) = miscased(top) {
+                return Err(policy_error(RULE_FILES, top, format!("{top} differs only in case from {want}, a can's own")));
+            }
+        }
+        let files = self.read_files(entries.into_iter().filter(|e| in_can(&e.path)).collect(), "")?;
+        if files.is_empty() {
+            return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
+        }
+        Ok(Tree::new(files))
+    }
+
+    /// Checks that this is a clone of the repository that a version names, and that its commit is on a
+    /// branch or tag there.
+    pub(crate) fn check_source(&self, v: &EntryVersion) -> Result<()> {
         if !self.dir.is_dir() {
             return Err(Error::new(Code::InvalidArgument, format!("--source {} is not a folder", self.dir.display())));
         }
@@ -343,25 +375,23 @@ impl Git {
         if !self.is_on(&v.commit, &["refs/heads", "refs/remotes", "refs/tags"])? {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {} is on no branch or tag of {}: it may be a fork's or a pull request's", v.commit, v.repository)));
         }
-        let prefix = if v.folder == ROOT_FOLDER { String::new() } else { format!("{}/", v.folder) };
+        Ok(())
+    }
+
+    /// Reads these files of a commit, each of which must be regular and not executable. `whence` follows a
+    /// file's name in what is wrong with it.
+    pub(crate) fn read_files(&self, entries: Vec<Entry>, whence: &str) -> Result<Vec<File>> {
         let mut files = Vec::new();
         let mut total = 0u64;
-        for Entry { path: p, mode, kind, object } in self.entries(&v.commit, &prefix)? {
-            let top = p.split('/').next().unwrap_or_default();
-            if let Some(want) = miscased(top) {
-                return Err(policy_error(RULE_FILES, top, format!("{top} differs only in case from {want}, a can's own")));
-            }
-            if !in_can(&p) {
-                continue;
-            }
+        for Entry { path: p, mode, kind, object } in entries {
             if kind != "blob" {
-                return Err(policy_error(RULE_FILES, &p, format!("{p} is a {kind}, not a file")));
+                return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is a {kind}, not a file")));
             }
             match mode.as_str() {
-                "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p} is a link: a can holds regular files only"))),
-                "100755" => return Err(policy_error(RULE_FILES, &p, format!("{p} is executable: a can holds no executable file"))),
+                "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is a link: a can holds regular files only"))),
+                "100755" => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is executable: a can holds no executable file"))),
                 "100644" => {}
-                _ => return Err(policy_error(RULE_FILES, &p, format!("{p} has git mode {mode}, not a regular file's"))),
+                _ => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} has git mode {mode}, not a regular file's"))),
             }
             if files.len() >= MAX_FILES {
                 return Err(policy_error(RULE_LIMITS, "", format!("the can has more than {MAX_FILES} files")));
@@ -376,12 +406,8 @@ impl Git {
             }
             files.push(File { path: p, data });
         }
-        if files.is_empty() {
-            return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
-        }
-        Ok(Tree::new(files))
+        Ok(files)
     }
-
 }
 
 /// `https://github.com/OWNER/REPO` for the address of a GitHub repository in any form git takes.

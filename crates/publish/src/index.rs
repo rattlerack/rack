@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{CanRecord, Entry, EntryVersion, LedgerEvent, MAX_ENTRY_BYTES, Status, Time};
+use rack_schema::{CanRecord, Entry, EntryVersion, LedgerEvent, MAX_ENTRY_BYTES, MAX_MANIFEST_BYTES, Status, Time};
 
 use crate::ledger::{Ledger, Owner};
 use crate::policy::{RULE_INDEX, policy_error};
@@ -19,17 +19,35 @@ use crate::tree::read_regular;
 
 /// The folder of the index that holds its entries, one file for each can.
 pub const CANS_DIR: &str = "cans";
+/// The folder of the index that holds the recipes, `NAME/VERSION.toml`.
+pub const RECIPES_DIR: &str = "recipes";
 const ENTRY_SUFFIX: &str = ".toml";
 
 // --- The model's decisions ----------------------------------------------------------------
+
+/// What a version is made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexSource {
+    /// Its repository, folder, commit and archive digest, as one value.
+    pub place: String,
+    /// The digest of the recipe that packages it, or none when its author does.
+    pub recipe: Option<String>,
+}
+
+/// A recipe of the index: the version it is for, and its file's digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeFile {
+    pub name: String,
+    pub version: String,
+    pub digest: String,
+}
 
 /// A version of a can: where its source is, and its state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub name: String,
     pub version: String,
-    /// Its repository, folder, commit and archive digest, as one value.
-    pub source: String,
+    pub source: IndexSource,
     pub state: Status,
 }
 
@@ -55,6 +73,10 @@ pub enum Refusal {
     Ownerless { name: String },
     Dropped { name: String, version: String },
     Changed { name: String, version: String },
+    Repackaged { name: String, version: String },
+    RecipeMissing { name: String, version: String },
+    RecipeOther { name: String, version: String },
+    RecipeStray { name: String, version: String },
     Restored { name: String, version: String },
 }
 
@@ -65,18 +87,38 @@ impl fmt::Display for Refusal {
             Refusal::Ownerless { name } => write!(f, "the index names no owner of {name}"),
             Refusal::Dropped { name, version } => write!(f, "{name}@{version} is published, and the index no longer lists it: a published version is yanked or revoked, never removed"),
             Refusal::Changed { name, version } => write!(f, "{name}@{version} is published from another source than the index now gives: a published version's repository, folder, commit and sha256 never change"),
+            Refusal::Repackaged { name, version } => write!(f, "{name}@{version} is published, and the index now gives it another recipe, one that it had not, or none: a published version's packaging never changes"),
+            Refusal::RecipeMissing { name, version } => write!(f, "{name}@{version} names a recipe, and the index has no {}", recipe_file(name, version)),
+            Refusal::RecipeOther { name, version } => write!(f, "the sha256 that {name}@{version} gives as its recipe is not that of {}", recipe_file(name, version)),
+            Refusal::RecipeStray { name, version } => write!(f, "the index has {}, and lists no {name}@{version} that names a recipe", recipe_file(name, version)),
             Refusal::Restored { name, version } => write!(f, "{name}@{version} is revoked, and the index no longer says so: a revocation is final"),
         }
     }
 }
 
 impl Refusal {
-    /// The can the refusal is about.
-    pub fn name(&self) -> &str {
+    /// The file of the index the refusal is about.
+    pub fn file(&self) -> String {
         match self {
-            Refusal::Ownerless { name } | Refusal::Repeated { name, .. } | Refusal::Dropped { name, .. } | Refusal::Changed { name, .. } | Refusal::Restored { name, .. } => name,
+            Refusal::RecipeStray { name, version } => recipe_file(name, version),
+            Refusal::Ownerless { name }
+            | Refusal::Repeated { name, .. }
+            | Refusal::Dropped { name, .. }
+            | Refusal::Changed { name, .. }
+            | Refusal::Repackaged { name, .. }
+            | Refusal::RecipeMissing { name, .. }
+            | Refusal::RecipeOther { name, .. }
+            | Refusal::Restored { name, .. } => entry_file(name),
         }
     }
+}
+
+fn entry_file(name: &str) -> String {
+    format!("{CANS_DIR}/{name}{ENTRY_SUFFIX}")
+}
+
+fn recipe_file(name: &str, version: &str) -> String {
+    format!("{RECIPES_DIR}/{name}/{version}{ENTRY_SUFFIX}")
 }
 
 fn find<'a>(l: &'a [Release], name: &str, version: &str) -> Option<&'a Release> {
@@ -87,8 +129,34 @@ fn owner_of<'a>(owners: &'a [Owner], name: &str) -> Option<&'a str> {
     owners.iter().find(|o| o.name == name).map(|o| o.login.as_str())
 }
 
+/// What is wrong with the recipe that a version names.
+fn named_problem(recipes: &[RecipeFile], w: &Release) -> Option<Refusal> {
+    let digest = w.source.recipe.as_ref()?;
+    let (name, version) = (w.name.clone(), w.version.clone());
+    match recipes.iter().find(|f| f.name == w.name && f.version == w.version) {
+        None => Some(Refusal::RecipeMissing { name, version }),
+        Some(f) if &f.digest == digest => None,
+        Some(_) => Some(Refusal::RecipeOther { name, version }),
+    }
+}
+
+/// What is wrong with a recipe that the index has.
+fn file_problem(index: &[Release], f: &RecipeFile) -> Option<Refusal> {
+    let (name, version) = (f.name.clone(), f.version.clone());
+    match find(index, &f.name, &f.version).and_then(|w| w.source.recipe.as_ref()) {
+        None => Some(Refusal::RecipeStray { name, version }),
+        Some(digest) if digest == &f.digest => None,
+        Some(_) => Some(Refusal::RecipeOther { name, version }),
+    }
+}
+
+/// What is wrong between the index's versions and its recipes.
+fn recipe_problem(recipes: &[RecipeFile], index: &[Release]) -> Option<Refusal> {
+    index.iter().find_map(|w| named_problem(recipes, w)).or_else(|| recipes.iter().find_map(|f| file_problem(index, f)))
+}
+
 /// Why the index cannot be followed, if it cannot.
-fn problem(index: &Listing, registry: &Listing) -> Option<Refusal> {
+fn problem(recipes: &[RecipeFile], index: &Listing, registry: &Listing) -> Option<Refusal> {
     let id = |p: &Release| (p.name.clone(), p.version.clone());
     if let Some((_, p)) = index.releases.iter().enumerate().find(|(i, p)| find(&index.releases[i + 1..], &p.name, &p.version).is_some()) {
         let (name, version) = id(p);
@@ -97,11 +165,15 @@ fn problem(index: &Listing, registry: &Listing) -> Option<Refusal> {
     if let Some(w) = index.releases.iter().find(|w| owner_of(&index.owners, &w.name).is_none()) {
         return Some(Refusal::Ownerless { name: w.name.clone() });
     }
+    if let Some(r) = recipe_problem(recipes, &index.releases) {
+        return Some(r);
+    }
     registry.releases.iter().find_map(|p| {
         let (name, version) = id(p);
         match find(&index.releases, &p.name, &p.version) {
             None => Some(Refusal::Dropped { name, version }),
-            Some(w) if w.source != p.source => Some(Refusal::Changed { name, version }),
+            Some(w) if w.source.place != p.source.place => Some(Refusal::Changed { name, version }),
+            Some(w) if w.source.recipe != p.source.recipe => Some(Refusal::Repackaged { name, version }),
             Some(w) if p.state == Status::Revoked && w.state != Status::Revoked => Some(Refusal::Restored { name, version }),
             Some(_) => None,
         }
@@ -110,8 +182,8 @@ fn problem(index: &Listing, registry: &Listing) -> Option<Refusal> {
 
 /// What a run does so that the registry has what the index says: owners first, since only a can's
 /// owner publishes it, then what is withdrawn or restored, and what is new last.
-pub fn plan(index: &Listing, registry: &Listing) -> std::result::Result<Vec<Step>, Refusal> {
-    if let Some(r) = problem(index, registry) {
+pub fn plan(recipes: &[RecipeFile], index: &Listing, registry: &Listing) -> std::result::Result<Vec<Step>, Refusal> {
+    if let Some(r) = problem(recipes, index, registry) {
         return Err(r);
     }
     let owners = registry.owners.iter().filter_map(|o| {
@@ -134,8 +206,8 @@ pub fn plan(index: &Listing, registry: &Listing) -> std::result::Result<Vec<Step
 // --- The index's files --------------------------------------------------------------------
 
 /// A version's source as the plan compares it.
-fn source(repository: &str, folder: &str, commit: &str, sha256: &str) -> String {
-    [repository, folder, commit, sha256].join("\n")
+fn source(repository: &str, folder: &str, commit: &str, sha256: &str, recipe: Option<&String>) -> IndexSource {
+    IndexSource { place: [repository, folder, commit, sha256].join("\n"), recipe: recipe.cloned() }
 }
 
 /// An entry as it was read, and its file's bytes.
@@ -145,15 +217,55 @@ pub struct Indexed {
     pub data: Vec<u8>,
 }
 
-/// The index's entries, by can.
+/// The index's entries, by can, and its recipes, by can and version.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Index {
     pub entries: BTreeMap<String, Indexed>,
+    pub recipes: BTreeMap<(String, String), Vec<u8>>,
+}
+
+/// What a folder of the index holds, by name; nothing when there is no such folder and it is `optional`.
+fn listed(dir: &Path, shown: &str, optional: bool) -> Result<Vec<(String, fs::Metadata)>> {
+    let fail = |e| Error::wrap(Code::Io, e, format!("cannot read the index's folder {shown}"));
+    let items = match fs::read_dir(dir) {
+        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        items => items.map_err(fail)?,
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let item = item.map_err(fail)?;
+        out.push((item.file_name().to_string_lossy().into_owned(), item.metadata().map_err(fail)?));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+/// Reads the index's recipes: a folder for each can that has some, with a file for each version.
+fn read_recipes(dir: &Path) -> Result<BTreeMap<(String, String), Vec<u8>>> {
+    let mut recipes = BTreeMap::new();
+    let top = dir.join(RECIPES_DIR);
+    for (name, meta) in listed(&top, RECIPES_DIR, true)? {
+        let shown = format!("{RECIPES_DIR}/{name}");
+        if !meta.is_dir() {
+            return Err(policy_error(RULE_INDEX, &shown, format!("{shown} is not a can's folder: {RECIPES_DIR}/ holds NAME/VERSION{ENTRY_SUFFIX} alone")));
+        }
+        for (file, meta) in listed(&top.join(&name), &shown, false)? {
+            let shown = format!("{shown}/{file}");
+            let Some(version) = file.strip_suffix(ENTRY_SUFFIX).filter(|_| meta.is_file()) else {
+                return Err(policy_error(RULE_INDEX, &shown, format!("{shown} is not a recipe: a can's folder holds one regular file for each version, VERSION{ENTRY_SUFFIX}")));
+            };
+            if meta.len() > MAX_MANIFEST_BYTES as u64 {
+                return Err(policy_error(RULE_INDEX, &shown, format!("{shown} has {} bytes, more than {MAX_MANIFEST_BYTES}", meta.len())));
+            }
+            recipes.insert((name.clone(), version.to_string()), read_regular(&top.join(&name).join(&file), meta.len())?);
+        }
+    }
+    Ok(recipes)
 }
 
 impl Index {
-    /// Reads the index whose root is `dir`: every file of its folder of entries, which holds
-    /// nothing else.
+    /// Reads the index whose root is `dir`: every file of its folder of entries, and of its folder of
+    /// recipes if it has one. Neither holds anything else.
     pub fn read(dir: &Path) -> Result<Index> {
         let folder = dir.join(CANS_DIR);
         let fail = |e| Error::wrap(Code::Io, e, format!("--index {} is no index of cans: cannot read its folder {CANS_DIR}", dir.display()));
@@ -173,15 +285,32 @@ impl Index {
             let entry = Entry::parse(name, &data).map_err(|e| Error::wrap(Code::Policy, e, format!("{shown} is invalid")).with("rule", RULE_INDEX).with("file", shown.clone()))?;
             entries.insert(name.to_string(), Indexed { entry, data });
         }
-        Ok(Index { entries })
+        Ok(Index { entries, recipes: read_recipes(dir)? })
     }
 
     /// The version of a can, which the index must list.
     pub fn version(&self, name: &str, version: &str) -> Result<(&Indexed, &EntryVersion)> {
-        let file = format!("{CANS_DIR}/{name}{ENTRY_SUFFIX}");
+        let file = entry_file(name);
         let indexed = self.entries.get(name).ok_or_else(|| policy_error(RULE_INDEX, &file, format!("the index has no can {name}")))?;
         let v = indexed.entry.version(version).ok_or_else(|| policy_error(RULE_INDEX, &file, format!("the index has no version {version} of {name}")))?;
         Ok((indexed, v))
+    }
+
+    /// The recipe that packages a version of a can, and its file; none when its author does.
+    pub fn recipe(&self, name: &str, v: &EntryVersion) -> Result<Option<(&[u8], String)>> {
+        let Some(digest) = &v.recipe else { return Ok(None) };
+        let (name, version, file) = (name.to_string(), v.version.clone(), recipe_file(name, &v.version));
+        let refused = |r: Refusal| policy_error(RULE_INDEX, &r.file(), r.to_string());
+        match self.recipes.get(&(name.clone(), version.clone())) {
+            None => Err(refused(Refusal::RecipeMissing { name, version })),
+            Some(data) if &rack_project::sha256(data) != digest => Err(refused(Refusal::RecipeOther { name, version })),
+            Some(data) => Ok(Some((data, file))),
+        }
+    }
+
+    /// The recipes as the plan compares them with the versions.
+    pub fn recipe_files(&self) -> Vec<RecipeFile> {
+        self.recipes.iter().map(|((name, version), data)| RecipeFile { name: name.clone(), version: version.clone(), digest: rack_project::sha256(data) }).collect()
     }
 
     pub fn listing(&self) -> Listing {
@@ -191,7 +320,7 @@ impl Index {
             l.releases.extend(e.versions.iter().map(|v| Release {
                 name: e.name.clone(),
                 version: v.version.clone(),
-                source: source(&v.repository, &v.folder, &v.commit, &v.sha256),
+                source: source(&v.repository, &v.folder, &v.commit, &v.sha256, v.recipe.as_ref()),
                 state: v.state,
             }));
         }
@@ -205,7 +334,7 @@ impl Ledger {
         let release = |r: &CanRecord| Release {
             name: r.name.clone(),
             version: r.version.clone(),
-            source: source(&r.source_repo, &r.source_path, &r.source_commit, &r.archive.sha256),
+            source: source(&r.source_repo, &r.source_path, &r.source_commit, &r.archive.sha256, self.recipe(&r.name, &r.version)),
             state: r.state,
         };
         Listing { releases: self.releases.iter().map(release).collect(), owners: self.owners.clone() }
@@ -213,7 +342,7 @@ impl Ledger {
 
     /// What a run does so that this ledger has what the index says.
     pub fn plan(&self, index: &Index) -> Result<Vec<Step>> {
-        plan(&index.listing(), &self.listing()).map_err(|r| policy_error(RULE_INDEX, &format!("{CANS_DIR}/{}{ENTRY_SUFFIX}", r.name()), r.to_string()))
+        plan(&index.recipe_files(), &index.listing(), &self.listing()).map_err(|r| policy_error(RULE_INDEX, &r.file(), r.to_string()))
     }
 }
 

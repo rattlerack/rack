@@ -117,6 +117,7 @@ impl Fixture {
             submitter: self.index().entries[&s.name].entry.owner.clone(),
             index_commit: "1111111111111111111111111111111111111111".into(),
             reviewer: self.reviewer.clone(),
+            recipe: self.index().version(&s.name, &s.version).ok().and_then(|(_, v)| v.recipe.clone()),
         }
     }
 
@@ -835,6 +836,7 @@ fn test_release_capacity() {
             submitter: "alice".into(),
             index_commit: "1111111111111111111111111111111111111111".into(),
             reviewer: Some("r".into()),
+            recipe: None,
         };
         l.apply(&rack_schema::Change::Publish { release: r, review })
     };

@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 What following the index of cans guarantees, proved, and registered with lungo
 as claims about `plan`: doing the plan makes the registry agree with the index,
 a registry that agrees has nothing done to it, a published version keeps its
-source and stays revoked once it is, and only what is new is published and only
-as its owner's.
+source, its recipe among it, and stays revoked once it is, each recipe is the one
+that its version names, and only what is new is published and only as its owner's.
 -/
 import Lungo
 import RackFormal.Catalog
@@ -88,13 +88,59 @@ theorem ownerOf_mem {l : List (String × String)} {n o : String} (h : ownerOf l 
 /-! ## What a plan's steps are -/
 
 /-- A followable index: what `problem` finding nothing means. -/
-structure Sound (i r : Listing) : Prop where
+structure Sound (c : List RecipeFile) (i r : Listing) : Prop where
   once : ∀ w ∈ i.releases, find i.releases w.name w.version = some w
   owned : ∀ w ∈ i.releases, ∃ o, ownerOf i.owners w.name = some o
   kept : ∀ p ∈ r.releases, ∃ w, find i.releases p.name p.version = some w ∧ w.source = p.source ∧
     (p.state = .revoked → w.state = .revoked)
+  named : ∀ w ∈ i.releases, ∀ d, w.source.recipe = some d → ⟨w.name, w.version, d⟩ ∈ c
+  used : ∀ f ∈ c, ∃ w ∈ i.releases, w.name = f.name ∧ w.version = f.version ∧ w.source.recipe = some f.digest
 
-theorem sound_of {i r : Listing} (h : problem i r = none) : Sound i r := by
+theorem findRecipe_mem {l : List RecipeFile} {n v : String} {f : RecipeFile} (h : findRecipe l n v = some f) :
+    f ∈ l ∧ f.name = n ∧ f.version = v := by
+  have hp := List.find?_some h
+  simp only [Bool.and_eq_true, beq_iff_eq] at hp
+  exact ⟨List.mem_of_find?_eq_some h, hp.1, hp.2⟩
+
+theorem recipes_named {c : List RecipeFile} {l : List Release} (h : recipeProblem c l = none) :
+    ∀ w ∈ l, ∀ d, w.source.recipe = some d → ⟨w.name, w.version, d⟩ ∈ c := by
+  intro w hw d hd
+  unfold recipeProblem at h
+  split at h
+  · cases h
+  next hn =>
+  have := List.findSome?_eq_none_iff.mp hn w hw
+  unfold namedProblem at this
+  rw [hd] at this
+  simp only at this
+  split at this
+  · cases this
+  next f hf =>
+  split at this
+  next e =>
+    obtain ⟨hm, h1, h2⟩ := findRecipe_mem hf
+    cases f; simp only at h1 h2 e; subst h1; subst h2; subst e; exact hm
+  · cases this
+
+theorem recipes_used {c : List RecipeFile} {l : List Release} (h : recipeProblem c l = none) :
+    ∀ f ∈ c, ∃ w ∈ l, w.name = f.name ∧ w.version = f.version ∧ w.source.recipe = some f.digest := by
+  intro f hf
+  unfold recipeProblem at h
+  split at h
+  · cases h
+  have := List.findSome?_eq_none_iff.mp h f hf
+  unfold fileProblem at this
+  split at this
+  · cases this
+  next d hd =>
+  split at this
+  next e =>
+    obtain ⟨w, hw, hr⟩ := Option.bind_eq_some_iff.mp hd
+    obtain ⟨hm, h1, h2⟩ := find_mem hw
+    exact ⟨w, hm, h1, h2, by rw [hr, e]⟩
+  · cases this
+
+theorem sound_of {c : List RecipeFile} {i r : Listing} (h : problem c i r = none) : Sound c i r := by
   unfold problem at h
   split at h
   · cases h
@@ -102,7 +148,10 @@ theorem sound_of {i r : Listing} (h : problem i r = none) : Sound i r := by
   split at h
   · cases h
   next hown =>
-  refine ⟨find_self hrep, fun w hw => ?_, fun p hp => ?_⟩
+  split at h
+  · cases h
+  next hrec =>
+  refine ⟨find_self hrep, fun w hw => ?_, fun p hp => ?_, recipes_named hrec, recipes_used hrec⟩
   · have := List.find?_eq_none.mp hown w hw
     cases ho : ownerOf i.owners w.name with
     | none => simp [ho] at this
@@ -117,14 +166,21 @@ theorem sound_of {i r : Listing} (h : problem i r = none) : Sound i r := by
     next hs =>
     split at hpr
     · cases hpr
+    next hc =>
+    split at hpr
+    · cases hpr
     next hr =>
-    refine ⟨w, hw, by simpa using hs, fun hrev => ?_⟩
+    refine ⟨w, hw, ?_, fun hrev => ?_⟩
+    · have h1 : w.source.place = p.source.place := by simpa using hs
+      have h2 : w.source.recipe = p.source.recipe := by simpa using hc
+      cases hw' : w.source; cases hp' : p.source
+      simp_all
     by_cases hx : w.state = .revoked
     · exact hx
     · exact absurd ⟨hrev, hx⟩ hr
 
-theorem steps_of {i r : Listing} {s : List Step} (h : plan i r = .steps s) :
-    Sound i r ∧ s = r.owners.filterMap (ownerStep i.owners)
+theorem steps_of {c : List RecipeFile} {i r : Listing} {s : List Step} (h : plan c i r = .steps s) :
+    Sound c i r ∧ s = r.owners.filterMap (ownerStep i.owners)
       ++ (r.releases.filterMap (stateStep i.releases)
         ++ i.releases.filterMap (publishStep i.owners r.releases)) := by
   unfold plan at h
@@ -306,36 +362,51 @@ theorem publishes_done {i : List (String × String)} {l : List Release} : ∀ (w
 /-! ## The laws of a plan -/
 
 /-- The type of the plan. -/
-abbrev Planner := Listing → Listing → Plan
+abbrev Planner := List RecipeFile → Listing → Listing → Plan
 
 /-- Doing a plan's steps makes the registry agree with the index. -/
 @[lungo_spec "lungo.state"]
 def DoingItMakesThemAgree (d : Planner) : Prop :=
-  ∀ i r s, d i r = .steps s → Agrees i (s.foldl perform r)
+  ∀ c i r s, d c i r = .steps s → Agrees i (s.foldl perform r)
 
 /-- A registry that agrees with the index has nothing done to it, and only
 such a one. -/
 @[lungo_spec "lungo.state"]
 def NothingNewNothingDone (d : Planner) : Prop :=
-  ∀ i r s, d i r = .steps s → (s = [] ↔ Agrees i r)
+  ∀ c i r s, d c i r = .steps s → (s = [] ↔ Agrees i r)
 
 /-- An index is followed only when it keeps every published version with the
-source it was published from, revoked if it was revoked. -/
+source it was published from, its recipe or its having none among it, revoked if
+it was revoked. -/
 @[lungo_spec "lungo.state"]
 def PublishedStays (d : Planner) : Prop :=
-  ∀ i r s, d i r = .steps s → ∀ p ∈ r.releases, ∃ w ∈ i.releases,
+  ∀ c i r s, d c i r = .steps s → ∀ p ∈ r.releases, ∃ w ∈ i.releases,
     w.name = p.name ∧ w.version = p.version ∧ w.source = p.source ∧ (p.state = .revoked → w.state = .revoked)
 
 /-- What is published is a version that the index lists as active and the
 registry does not have, as the can's owner's. -/
 @[lungo_spec "lungo.state"]
 def PublishesOnlyWhatIsNew (d : Planner) : Prop :=
-  ∀ i r s, d i r = .steps s → ∀ w o, .publish w o ∈ s →
+  ∀ c i r s, d c i r = .steps s → ∀ w o, .publish w o ∈ s →
     w ∈ i.releases ∧ w.state = .active ∧ (find r.releases w.name w.version).isNone = true ∧ ownerOf i.owners w.name = some o
+
+/-- An index is followed only when each version that names a recipe has that very
+one there, and each recipe there is the one that its version names. -/
+@[lungo_spec "lungo.state"]
+def RecipesAreTheirVersions (d : Planner) : Prop :=
+  ∀ c i r s, d c i r = .steps s →
+    (∀ w ∈ i.releases, ∀ digest, w.source.recipe = some digest → ⟨w.name, w.version, digest⟩ ∈ c) ∧
+    (∀ f ∈ c, ∃ w ∈ i.releases, w.name = f.name ∧ w.version = f.version ∧ w.source.recipe = some f.digest)
+
+@[lungo_claim "lungo.law" subject plan spec RecipesAreTheirVersions]
+theorem plan_recipes_are_their_versions : RecipesAreTheirVersions plan := by
+  intro c i r s h
+  have hs := (steps_of h).1
+  exact ⟨hs.named, hs.used⟩
 
 @[lungo_claim "lungo.law" subject plan spec DoingItMakesThemAgree]
 theorem plan_doing_it_makes_them_agree : DoingItMakesThemAgree plan := by
-  intro i r s h
+  intro c i r s h
   obtain ⟨hs, rfl⟩ := steps_of h
   rw [List.foldl_append, List.foldl_append]
   obtain ⟨a1, a2⟩ := owners_done (i := i.owners) r.owners r
@@ -406,10 +477,10 @@ theorem plan_doing_it_makes_them_agree : DoingItMakesThemAgree plan := by
 
 @[lungo_claim "lungo.law" subject plan spec NothingNewNothingDone]
 theorem plan_nothing_new_nothing_done : NothingNewNothingDone plan := by
-  intro i r s h
+  intro c i r s h
   constructor
   · intro e
-    have := plan_doing_it_makes_them_agree i r s h
+    have := plan_doing_it_makes_them_agree c i r s h
     rw [e] at this
     exact this
   · intro ⟨h1, h2, h3⟩
@@ -430,14 +501,14 @@ theorem plan_nothing_new_nothing_done : NothingNewNothingDone plan := by
 
 @[lungo_claim "lungo.law" subject plan spec PublishedStays]
 theorem plan_published_stays : PublishedStays plan := by
-  intro i r s h p hp
+  intro c i r s h p hp
   obtain ⟨w, hw, hsrc, hrev⟩ := (steps_of h).1.kept p hp
   obtain ⟨hm, hn, hv⟩ := find_mem hw
   exact ⟨w, hm, hn, hv, hsrc, hrev⟩
 
 @[lungo_claim "lungo.law" subject plan spec PublishesOnlyWhatIsNew]
 theorem plan_publishes_only_what_is_new : PublishesOnlyWhatIsNew plan := by
-  intro i r s h w o hm
+  intro c i r s h w o hm
   obtain ⟨_, rfl⟩ := steps_of h
   simp only [List.mem_append, List.mem_filterMap] at hm
   rcases hm with ⟨x, _, hx⟩ | ⟨x, _, hx⟩ | ⟨x, hxm, hx⟩

@@ -208,7 +208,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
-| `can list`, `can prepare --out DIR` | See the [registry reference](registry.md#author-commands). | |
+| `can list [--recipe FILE]`, `can prepare --out DIR [--recipe FILE]` | See the [registry reference](registry.md#author-commands). | |
 | `search [QUERY]`, `info NAME [--version V]` | See the [registry reference](registry.md#discovery-commands). | |
 
 Every command that reads the registry refreshes the catalog first, online, and refuses a
@@ -523,7 +523,7 @@ the log`, and so do those after it. `cut` is true for each of these goals.
 
 ### Where the reports are
 
-Each command replaces its own files in `.rack/reports/`, whether it succeeds or fails:
+Each command replaces its own files in `.rack/reports/`, whether it succeeds or fails. `can prepare --recipe` writes them to `reports/` in its `--out` folder:
 
 | File | Written by | What it holds |
 |---|---|---|

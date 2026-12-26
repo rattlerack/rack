@@ -12,7 +12,7 @@ use rack_transport::Cancel;
 use crate::workflow_test::{Fixture, lock_by_hand, want_code};
 use crate::*;
 
-const PLAIN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n";
+pub(crate) const PLAIN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n";
 const TESTED: &str = "\n#[test]\nfn is_seven() {\n    assert!(seven() == 7);\n}\n";
 
 /// Bazel as it answers for a project with no dependency: every target builds and every test passes.
@@ -66,7 +66,7 @@ impl Confine for Played {
 }
 
 /// A library of this source, locked.
-fn library(f: &Fixture, source: &str) -> PathBuf {
+pub(crate) fn library(f: &Fixture, source: &str) -> PathBuf {
     let dir = f.project("wire", "lib");
     std::fs::write(dir.join("src/lib.rt"), source).unwrap();
     write_generated(&dir);
@@ -83,7 +83,7 @@ fn write_generated(dir: &Path) {
     std::fs::write(dir.join(rack_project::BUILD_FILE), g.want_build).unwrap();
 }
 
-fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> T) -> (T, Vec<String>) {
+pub(crate) fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> T) -> (T, Vec<String>) {
     let played = Played { theorem, ..Played::default() };
     let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
     let result = run(&Env { sandbox: &sandbox, ..f.env() });
