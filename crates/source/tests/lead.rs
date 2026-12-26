@@ -243,10 +243,11 @@ fn all_end_soon(shapes: &[(&str, &str, &str)]) {
     const SIZE: usize = 1 << 19;
     let mut slow = Vec::new();
     for (before, piece, after) in shapes {
-        // `N#` is another number in each.
-        let code = match piece.split_once("N#") {
-            None => format!("{before}{}{after}", piece.repeat(SIZE / piece.len())),
-            Some((one, two)) => format!("{before}{}{after}", (0..SIZE / piece.len()).map(|n| format!("{one}{n}{}", two.replace("N#", &n.to_string()))).collect::<String>()),
+        // `N#` is another number in each, and what is after a `…` closes what is before it.
+        let code = match (piece.split_once("N#"), piece.split_once('…')) {
+            (_, Some((one, two))) => format!("{before}{}{}{after}", one.repeat(SIZE / piece.len()), two.repeat(SIZE / piece.len())),
+            (None, _) => format!("{before}{}{after}", piece.repeat(SIZE / piece.len())),
+            (Some((one, two)), _) => format!("{before}{}{after}", (0..SIZE / piece.len()).map(|n| format!("{one}{n}{}", two.replace("N#", &n.to_string()))).collect::<String>()),
         };
         let (send, ended) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -272,13 +273,13 @@ fn items_that_do_not_end_are_read_soon() {
 fn code_that_repeats_is_read_soon() {
     let pieces = ["(", "{", "use a::b; {", "vec!{", "assert!(", "a => ", "let x ", "(|x ", "for x ", "fn a< ", "fn a( ", "fn x ", "use a::b; ", "use a::*; ", "{} use a ", "{} use x ", "m!(x); ", "a::", "a::<"];
     all_end_soon(&pieces.map(|p| ("fn t() { ", p, "^x() }")));
-    all_end_soon(&[("fn t() { match a { ", "a => ", "^x } }")]);
+    all_end_soon(&[("fn t() { match a { ", "a => ", "^x } }"), ("fn t() { ", "(…)", " ^x() }"), ("fn t() { ", "{…}", " ^x() }"), ("fn t() { ", "vec!{…}", " ^x() }")]);
 }
 
 #[test]
 fn macros_that_repeat_are_read_soon() {
     let after = " }; } m!(); use b::*; mod b { pub fn x() {} } fn t() { ^x() }";
-    all_end_soon(&["fn ", "impl ", "use ", "a!(", "m!(); ", "a::"].map(|p| ("macro_rules! m { () => { ", p, after)));
+    all_end_soon(&["fn ", "impl ", "use ", "a!(…)", "m!(); ", "a::"].map(|p| ("macro_rules! m { () => { ", p, after)));
     all_end_soon(&[("", "macro_rules! mN# { () => { macro_rules! n } } mN#!(wN#); ", " fn t() { ^y!() }"), ("struct T; ", "impl T { fn x() {} } ", " fn t() { T::^x() }"), ("", "use a::*; ", " mod a {} fn t() { ^x() }")]);
 }
 
