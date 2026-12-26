@@ -18,6 +18,8 @@ const MAX_LINE_CHARS: usize = 400;
 /// The most lines of one part of a goal, for a program, and the longest of them.
 const MAX_PART_LINES: usize = 200;
 const MAX_PART_LINE_CHARS: usize = 4000;
+/// The most bytes that the parts of all the goals of one error have together, their starts aside.
+const MAX_PARTS_BYTES: usize = 64 << 10;
 
 /// The failures found in an output.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -232,8 +234,22 @@ fn part(lines: &[&str]) -> (String, bool) {
     (shown.join("\n"), cut)
 }
 
-/// The parts of the goal at `body[at]`, whose line says `statement` after its name and place, with what is known there; and
-/// the line after its reasons, where the facts of the next goal start. Lines of its own end before `end`.
+/// Cuts a part that is longer than what is `left` of the bytes for it, and takes its length off them.
+fn take_bytes(text: &mut String, left: &mut usize) -> bool {
+    let cut = text.len() > *left;
+    if cut {
+        let at = (0..=*left).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        text.truncate(at);
+        text.push_str(" … the rest is in the log");
+        *left = 0;
+    } else {
+        *left -= text.len();
+    }
+    cut
+}
+
+/// The parts of the goal at `body[at]`, whose line says `statement` after its name and place, with the facts `known` that are
+/// stated for it; and the line after its reasons, where the facts of the next goal start. Lines of its own end before `end`.
 fn goal_parts<'a>(body: &[&'a str], at: usize, end: usize, statement: &'a str, known: &[&'a str]) -> (GoalParts, usize) {
     // A statement may go on, up to the mark that closes it.
     let mut stated = vec![statement];
@@ -299,10 +315,10 @@ fn compiler_failure(message: &str, body: &[&str]) -> Failure {
     let place = arrow.and_then(|i| place(body[i].trim_start().trim_start_matches("--> ")));
     let mut goals = Vec::new();
     let mut more = 0;
-    // What is known at a goal is all that is stated above it, from below the source line that the place comes with.
+    // What is known at a goal is all that is stated above it; it has what the goals before it do not, from below the source line that the place comes with.
     let mut facts = arrow.map_or(0, |i| i + 1);
     facts += body[facts..].iter().take_while(|l| is_drawn(l)).count();
-    let mut known: Vec<&str> = Vec::new();
+    let mut left = MAX_PARTS_BYTES;
     let mut i = 0;
     while i < body.len() {
         let line = body[i];
@@ -313,10 +329,13 @@ fn compiler_failure(message: &str, body: &[&str]) -> Failure {
             continue;
         };
         let end = (i + 1..body.len()).find(|j| indent_of(body[*j]) <= indent).unwrap_or(body.len());
-        known.extend(body.get(facts..i).unwrap_or_default());
-        let parts;
-        (parts, facts) = goal_parts(body, i, end, statement, &known);
+        let known = body.get(facts..i).unwrap_or_default();
+        let mut parts;
+        (parts, facts) = goal_parts(body, i, end, statement, known);
         if goals.len() < MAX_GOALS {
+            for part in [&mut parts.statement, &mut parts.names, &mut parts.why, &mut parts.known] {
+                parts.cut |= take_bytes(part, &mut left);
+            }
             let (name, line) = head.split_once(", line ").unwrap_or((head, ""));
             let digits = line.find(|c: char| !c.is_ascii_digit()).unwrap_or(line.len());
             let line = line[..digits].parse().ok();
@@ -493,8 +512,8 @@ mod tests {
         assert!(first.parts.known.starts_with(known) && first.parts.known.ends_with("ranges-if-value-low : { value : if-value-low.value < (2 ^ 8); }"), "{}", first.parts.known);
         assert_eq!((first.parts.statement.as_str(), first.parts.names.as_str()), ("result ≡ value", "value = args.value, result = if-value-low.value"));
         assert!(first.parts.why.starts_with("change the statement") && first.parts.why.contains("\nat `known.") && !first.parts.why.contains("--"), "{}", first.parts.why);
-        // The second knows no more, and only the first has a start.
-        assert_eq!((second.parts.statement.as_str(), &second.parts.known, second.parts.cut), ("result ≤ 3", &first.parts.known, false));
+        // Nothing more is known at the second, and only the first has a start.
+        assert_eq!((second.parts.statement.as_str(), second.parts.known.as_str(), second.parts.cut), ("result ≤ 3", "", false));
         assert_eq!(second.parts.start, None);
         assert_eq!(
             first.parts.start.as_deref().unwrap().lines().collect::<Vec<_>>(),
@@ -511,10 +530,16 @@ mod tests {
     }
 
     #[test]
-    fn what_a_goal_knows_grows_and_an_invariant_that_is_missing_is_advice() {
-        let (goals, advice) = kept(include_str!("../../../testdata/check-logs/loop.log"));
-        assert!(goals.len() > 2 && goals.windows(2).all(|g| g[1].parts.known.starts_with(&g[0].parts.known)), "{goals:?}");
-        assert!(goals.last().unwrap().parts.known.len() > goals[0].parts.known.len());
+    fn a_goal_has_what_is_stated_beyond_those_above_it_and_a_missing_invariant_is_advice() {
+        let log = include_str!("../../../testdata/check-logs/loop.log");
+        let (goals, advice) = kept(log);
+        let known: Vec<&str> = goals.iter().map(|g| g.parts.known.as_str()).collect();
+        assert_eq!(known.len(), 5);
+        assert!(known[0].starts_with("given loop-i : up-loop-i → Type κ\n") && known[1].starts_with("loop-i : { i : ℕ; invariant") && known[3].is_empty(), "{known:?}");
+        assert_eq!(known[4], "-- no longer known: loop-i-test, i\nloop-i-test : { is : args.n ≤ loop-i.i; }");
+        // Together they are all that the log states, each line once.
+        let stated = |l: &&str| ["given ", "-- up-", "-- no longer", "this-call ", "args ", "ranges", "loop-i ", "loop-i-test ", "i "].iter().any(|s| l.trim_start().starts_with(s));
+        assert_eq!(known.iter().flat_map(|k| k.lines()).map(str::trim).collect::<Vec<_>>(), log.lines().filter(stated).map(str::trim).collect::<Vec<_>>());
         assert_eq!(goals.iter().filter(|g| g.parts.start.is_some()).map(|g| g.name.as_str()).collect::<Vec<_>>(), [goals[0].name.as_str()]);
         assert!(advice.starts_with("give those in proofs/Invariants.antt, like this:\n  from RattleGenerated") && advice.ends_with("= record { loop-i = ..; loop-i-measure = ..; }"), "{advice}");
     }
@@ -529,6 +554,12 @@ mod tests {
             assert!(parts.known.lines().count() <= MAX_PART_LINES + 1 && parts.why.lines().count() <= MAX_PART_LINES + 1);
             assert_eq!(parts.known.ends_with(&format!("… {} more lines in the log", facts - facts.min(MAX_PART_LINES))), facts > MAX_PART_LINES);
         }
+        // The goals of one error share a bound, and those above it keep what they have.
+        let fact = format!("      {}", "é".repeat(1000));
+        let body: Vec<&str> = (0..4).flat_map(|_| std::iter::repeat_n(fact.as_str(), 12).chain(["    goal g : ⟦a⟧"])).collect();
+        let Failure::Compiler { goals, .. } = compiler_failure("`f` has goals", &body) else { panic!() };
+        assert_eq!(goals.iter().map(|g| g.parts.cut).collect::<Vec<_>>(), [false, false, true, true]);
+        assert!(goals.iter().map(|g| g.parts.known.len()).sum::<usize>() < MAX_PARTS_BYTES + 100 && goals[2].parts.known.ends_with("é … the rest is in the log"));
         let long = "x".repeat(MAX_PART_LINE_CHARS + 1);
         let failure = compiler_failure("`f` has goals", &["  --> src/lib.rt:3:1", &format!("      {long}"), "    goal returns : ⟦a", "      ≡ b⟧ where a = args.a"]);
         let Failure::Compiler { goals, .. } = failure else { panic!() };

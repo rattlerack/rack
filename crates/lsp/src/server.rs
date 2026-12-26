@@ -12,7 +12,7 @@ use rack_project::{LOCK_FILE, MANIFEST_FILE, WORKSPACE_FILE};
 use serde_json::{Value, json};
 
 use crate::decide::{Checks, Event as About, Faults, FileFacts, shown, step};
-use crate::goals::{self, Checked, Goals, Now, Starting};
+use crate::goals::{self, Checked, Goals, Now, Starting, Texts};
 use crate::marks::{self, Verdict};
 use crate::{layout, place, proofs, wire};
 
@@ -106,10 +106,13 @@ struct Project {
     looked: Vec<Option<(SystemTime, u64)>>,
     antt: Option<Antt>,
     /// The sources that the running check reads, as they were on disk when it began.
-    reads: BTreeMap<PathBuf, String>,
+    reads: Texts,
     goals: Goals,
-    /// The sources as they are now, until one changes.
+    /// The sources as they are on disk. One that no editor has open and that is changed is seen by the next check.
+    disk: Option<Texts>,
+    /// The sources as they are now, and whether one changed since.
     now: Option<Now>,
+    stale: bool,
 }
 
 /// What the editor says that it can do.
@@ -363,7 +366,7 @@ impl<W: Write> Server<W> {
                 doc.text = text.into();
                 doc.version = params["textDocument"]["version"].clone();
                 let (antt, project) = (doc.antt(), doc.project.clone());
-                self.changed(project.as_deref());
+                self.changed(project.as_deref(), false);
                 if antt {
                     self.pass_on(project.as_deref(), "textDocument/didChange", params);
                 }
@@ -381,7 +384,7 @@ impl<W: Write> Server<W> {
             }
             "textDocument/didClose" => {
                 let Some(doc) = self.docs.remove(&uri) else { return Ok(()) };
-                self.changed(doc.project.as_deref());
+                self.changed(doc.project.as_deref(), true);
                 if doc.antt() {
                     self.pass_on(doc.project.as_deref(), "textDocument/didClose", params);
                 }
@@ -398,7 +401,7 @@ impl<W: Write> Server<W> {
         let Some(top) = doc.project.clone() else { return self.publish(None, &path) };
         let new = !self.projects.contains_key(&top);
         let p = self.projects.entry(top.clone()).or_default();
-        p.now = None;
+        (p.disk, p.stale) = (None, true);
         // A check that runs read this file as it is on disk.
         if p.checks != Checks::Idle && fs::read_to_string(&path).is_ok_and(|t| t == doc.text) {
             p.read.insert(path.clone(), doc.text.clone());
@@ -451,7 +454,7 @@ impl<W: Write> Server<W> {
     /// Starts a check of the project or workspace at `top`.
     fn check(&mut self, top: &Path) -> io::Result<()> {
         let looked = self.looked(top);
-        let reads = goals::texts(&goals::members(top), &BTreeMap::new());
+        let reads = goals::on_disk(&goals::members(top));
         let read = self.docs.values().filter(|d| d.project.as_deref() == Some(top) && fs::read_to_string(&d.path).is_ok_and(|t| t == d.text)).map(|d| (d.path.clone(), d.text.clone())).collect();
         let mut c = Command::new(&self.setup.program);
         // Offline: a save asks the network for nothing, and downloads no toolchain.
@@ -461,7 +464,7 @@ impl<W: Write> Server<W> {
         }
         let started = c.spawn();
         let p = self.projects.get_mut(top).expect("a check is of a known project");
-        (p.looked, p.read, p.last, p.reads, p.now) = (looked, read, None, reads, None);
+        (p.looked, p.read, p.last, p.disk, p.reads, p.stale) = (looked, read, None, Some(reads.clone()), reads, true);
         let (events, at) = (self.events.clone(), top.to_path_buf());
         match started {
             Ok(mut child) => {
@@ -529,7 +532,6 @@ impl<W: Write> Server<W> {
         let left = self.show(top, verdict)?;
         let p = self.projects.get_mut(top).expect("its check ran");
         p.goals.take(checked, left);
-        p.now = None;
         self.about(top, About::Ended)?;
         self.goals_changed()
     }
@@ -539,10 +541,13 @@ impl<W: Write> Server<W> {
         if self.can.goals { self.notify("rack/goalsChanged", json!({})) } else { Ok(()) }
     }
 
-    /// Forgets how a project's sources are now.
-    fn changed(&mut self, top: Option<&Path>) {
+    /// Notes that a project's sources changed: a text that is open, or `on_disk` any of them.
+    fn changed(&mut self, top: Option<&Path>, on_disk: bool) {
         if let Some(p) = top.and_then(|t| self.projects.get_mut(t)) {
-            p.now = None;
+            p.stale = true;
+            if on_disk {
+                p.disk = None;
+            }
         }
     }
 
@@ -561,9 +566,12 @@ impl<W: Write> Server<W> {
     /// Reads a project's sources as the editor has them, unless nothing changed since it last did.
     fn now(&mut self, top: &Path) {
         let Some(p) = self.projects.get_mut(top) else { return };
-        if p.now.is_none() {
-            let open = self.docs.values().filter(|d| d.project.as_deref() == Some(top)).map(|d| (d.path.clone(), d.text.clone())).collect();
-            p.now = Some(Now::read(top, &open));
+        if p.now.is_none() || p.stale {
+            let members = goals::members(top);
+            let open = self.docs.values().filter(|d| d.project.as_deref() == Some(top)).map(|d| (d.path.clone(), d.text.as_str().into())).collect();
+            let disk = p.disk.get_or_insert_with(|| goals::on_disk(&members));
+            p.now = Some(Now::new(members, disk, &open, p.now.take()));
+            p.stale = false;
         }
     }
 
@@ -599,24 +607,23 @@ impl<W: Write> Server<W> {
         let Some(top) = self.projects.keys().filter(|t| file.starts_with(t)).max_by_key(|t| t.components().count()).cloned() else {
             return self.send(&error(id, REQUEST_FAILED, format!("{} is in no rack project that is open", file.display())));
         };
-        self.changed(Some(&top));
+        self.changed(Some(&top), true);
         self.now(&top);
         let p = &self.projects[&top];
         let now = p.now.as_ref().expect("it was just read");
-        let (file, new, start) = match p.goals.start(now, &file, proof) {
+        let (file, new, insertions) = match p.goals.start(now, &file, proof) {
             Starting::Refused(why) => return self.send(&error(id, REQUEST_FAILED, format!("The proof {proof} was not started: {why}."))),
             Starting::There(file, line) => {
-                let text = now.texts.get(&file).cloned().unwrap_or_default();
+                let text = now.texts.get(&file).map(|t| t.to_string()).unwrap_or_default();
                 self.show_document(&file, &text, line)?;
                 return self.send(&answer(id, Value::Null));
             }
-            Starting::Write { file, new, start } => (file, new, start),
+            Starting::Write { file, new, insertions } => (file, new, insertions),
         };
         if new && !self.can.create {
             return self.send(&error(id, REQUEST_FAILED, format!("The proof {proof} was not started: {} is not there, and this editor makes no files for a language server.", goals::LIBRARY)));
         }
-        let text = now.texts.get(&file).cloned().unwrap_or_default();
-        let insertions = start.insertions(&text);
+        let text = now.texts.get(&file).map(|t| t.to_string()).unwrap_or_default();
         let text = proofs::inserted(&text, &insertions);
         let line = proofs::Proofs::read(&text).declared.iter().find(|d| d.name == proof).map_or(1, |d| d.last as usize);
         // An open file's edit is for the very text that was read: an editor refuses it for another.
