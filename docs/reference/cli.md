@@ -276,12 +276,14 @@ sets one up. It serves every project whose files are opened, each by the nearest
 | | Marks each entry of the check's [`failures`](#failure-reports) at its line and column, and each of its goals on the goal's line. What has no place in a source file is marked in `rack.toml`, or `rack-workspace.toml`. A file that was edited since the check began keeps the marks it had. In a workspace, the files of the members that the check did not get to keep theirs too, and say that they are not checked. |
 | | When the check fails for no fault of the code, such as `STALE_LOCK` or `TOOLCHAIN_MISSING`, marks the first line of the manifest and of every open file with that code and what to do, and shows it as a message once. |
 | opens a `.antt` file | Starts the AnTT of the project's toolchain, confined with at most 8 GiB of memory and 4 cores, and passes hover, definition, formatting and semantic tokens on to it. It holds the toolchain, which cannot be removed meanwhile, and neither the project nor a check. |
+| asks for the hover or the definition of a name in a `.rt` file | Answers from the source, with no check: the text of open files as they are, the cans of `rack.lock` from the cache, and the library of the project's toolchain. Hover gives the declaration with its contract, its conditions, whether it is total, its documentation and where it is from, in Markdown if the editor takes that. A can's files are laid out in `.rack/editor/cans/` for a definition to open. A new `rack.lock` or toolchain counts from the next request on. The log says once what is missing. |
+| opens a file of a can or of the toolchain | Answers hover and definition in it, and does not check it. |
 | asks for the implementations of a function (`textDocument/implementation`) | Gives what `proofs/` declares for it: the answers to its goals, its proof by hand and its invariants. |
 | asks for the declaration of a proof (`textDocument/declaration`) | Gives the function that it is about. |
 | asks for code actions in a function | Offers to start the proof of a goal, where the last check gave a [`start`](#a-goal-under---json) and `proofs/` has no answer. |
 | runs the command of that action | [Has the editor write the start](#the-start-of-a-proof). |
 
-A name that the source does not settle, such as that of a function that a macro writes, leads nowhere.
+A name that the source does not settle, such as that of a function that a macro writes, leads nowhere: [the guide](../how-to/use-an-editor.md#see-what-a-name-leads-to) lists them.
 
 It checks again by itself when `rack.lock`, the manifest at the project's top or the installed toolchains change.
 
@@ -518,7 +520,7 @@ The logs hold what was written as it was, so they name files by their paths insi
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |
 | `PROJECT/MODULE.bazel`, `PROJECT/BUILD.bazel` | generated from the manifest and lock; commit them or regenerate them |
-| `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `doc/` (the [reference pages](#reference-pages) that `rack doc` writes), `editor/` (how AnTT finds the project's files for `rack lsp`, while it runs), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
+| `PROJECT/.rack/` | ignored by version control: `toolchain`, a link to the toolchain, and `registry/`, the generated registry, both made by `rack fetch` for Bazel run by hand; `check/` (what the quick check keeps), `doc/` (the [reference pages](#reference-pages) that `rack doc` writes), `editor/` (for `rack lsp`: `cans/`, the files of the locked cans, read-only, and how AnTT finds the project's files, while it runs), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
 
 In a workspace, `rack.lock` and `.rack/` are at its top, beside `rack-workspace.toml`, and members have neither. `fetch`
 also makes `.rack/bazel/` there, a module that depends on every member, to run Bazel in by hand.

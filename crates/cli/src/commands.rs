@@ -216,8 +216,9 @@ rack exits with its status, or 128 plus the signal that ended it.",
         what: "serve an editor: errors and unproved goals on their lines",
         more: "Speaks the Language Server Protocol on stdin and stdout, for an editor to start. When a
 file of a project is opened or saved, it runs `rack --offline check` and marks each error
-and each unproved goal on its line. It passes hover, definition, formatting and colours of
-.antt files on to the AnTT of the project's toolchain.",
+and each unproved goal on its line. In .rt files it answers hover and definition from the
+sources. It passes hover, definition, formatting and colours of .antt files on to the AnTT
+of the project's toolchain.",
         ..PLAIN
     },
     Command {

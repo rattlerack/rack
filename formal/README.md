@@ -30,12 +30,14 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source and stays revoked once it is, and only what is new is published and as its owner's. |
 | `RackFormal/Editor.lean` | `rack lsp`'s decisions about the checks of a project: `step`, when one starts and whether another follows it; `shown`, what a file shows once one ends; `panel`, what the goal panel says of a function; and `start`, whether the start of a proof is written into proofs/, and how. |
 | `RackFormal/EditorLaws.lean` | Their laws, proved and registered as lungo claims: one check runs at a time, and the last request is met by a check that began no earlier, however saves and checks fall together; a file is shown free of faults only when its very text was checked and none was found in it; a file that rack could not check, or did not get to, says so, and no other does; faults are put only on the text they were found in; a check that passes leaves none on a text it read; the panel says that no goal is open exactly after a pass of texts that nobody edited since, and shows every goal that the check listed; and the start of a proof is written only where the goal has no answer, never above declarations that would change with it, and as a new file only where there is none. |
+| `RackFormal/Names.lean` | What a name in a Rattle source leads to when only the source is read: `nearer`, what a place and those beyond it have together; `beside`, what two places have of which neither comes first; `imported` and `brought`, what an import and a `use …::*` bring; `ifThere`, what is under a condition; and `told`, the item that is shown. |
+| `RackFormal/NamesLaws.lean` | Their laws, proved and registered as lungo claims: whatever macros and conditions come to, the item that the compiler takes fits what is said; an import whose path leads nowhere may bring any item, so that nothing is looked for beyond it; two places are unclear only if they may have two different items; and an item is told exactly when no other may be meant. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
 `step` the ledger's `apply`, its `step_platforms` the platform list's and its `plan` the index's, `crates/toolchain` the store's steps, `crates/project`
 `decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results and the workspace's `decide` and `unpublished`, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
-`decideUpdate`, `crates/terminal` the decisions about showing a command, and `crates/lsp` the language server's. A defect is
+`decideUpdate`, `crates/terminal` the decisions about showing a command, `crates/lsp` the language server's, and `crates/source` those about names. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
 
@@ -52,7 +54,8 @@ combination of a lock's facts with two members', of the generated files' states,
 and on 6,000 random lists of members,
 `crates/registry` and the model on 3,000 random lists of requested versions, and
 `crates/release` and the model under every setting on 300 random states, times and
-versions each, `crates/terminal` and the model on every combination of flags and of what a stream is, and `crates/lsp` and the model on every state, event, answer and what is known of a file.
+versions each, `crates/terminal` and the model on every combination of flags and of what a stream is, `crates/lsp` and the model on every state, event, answer and what is known of a file, and
+`crates/source` and the model on every two finds of a name.
 
 ## Building
 
