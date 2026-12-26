@@ -60,7 +60,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
 | `registry/` | The seed cans |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
-| `editors/vscode` | The VS Code extension: colors, and the client of `rack lsp`. `npm ci`, then `npm test` for the grammars, `npm run test:host` for the extension in a real VS Code, and `npm run package` for its one file, `rack.vsix`, with the version that `version.txt` holds |
+| `editors/vscode` | The VS Code extension: colors, and the client of `rack lsp`. `npm ci`, then `npm test` for the grammars, `npm run test:host` for the extension in a real VS Code, and `npm run package` for its one file, `rack.vsix`: the same bytes each time from one commit, with the version that `version.txt` holds |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |
 | `tests/journeys` | rack played on a terminal the tests read, on a scripted registry and sandbox |
 | `tests/e2e` | The end-to-end gates: the built `rack` against a signed registry over HTTPS, and with the real toolchain on a supported host |

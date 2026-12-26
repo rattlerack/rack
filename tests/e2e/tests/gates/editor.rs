@@ -179,7 +179,7 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let returned = wrong.lines().position(|l| l == "        value").unwrap() + 2;
     let told: Vec<(usize, &str)> = marks.iter().map(|m| (line(m), text(&m["message"]))).collect();
     assert!(told.len() == 2 && told[0].0 == line_of(&wrong, "fn clamp") && told[0].1.starts_with("`clamp` has goals"), "{told:?}");
-    assert!(told[1].0 == returned && told[1].1.starts_with("goal returns") && told[1].1.contains("known.args.value"), "{told:?}");
+    assert!(told[1].0 == returned && told[1].1.starts_with("not proved when `clamp` returns") && told[1].1.contains("known.args.value"), "{told:?}");
 
     // A compile error takes their place, at its word.
     let broken = good.replacen("        value\n", "        valu\n", 1);

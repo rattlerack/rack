@@ -34,7 +34,7 @@ exports.run = async () => {
 	const good = source.getText();
 
 	await write(source, good.replace('ensures { result ≡ specs.clamped value low high }', 'ensures { result ≡ value }'));
-	const goal = await until('unproved goal', 120_000, () => marks().find(m => m.message.startsWith('goal returns')));
+	const goal = await until('unproved goal', 120_000, () => marks().find(m => m.message.startsWith('not proved when `clamp` returns')));
 	assert.equal(source.lineAt(goal.range.start.line).text.trim(), goal.range.isEmpty ? '' : source.getText(goal.range));
 	assert.match(goal.message, /known\.args\.value/);
 	assert.ok(marks().some(m => m.message.startsWith('`clamp` has goals')));

@@ -119,11 +119,11 @@ mod tests {
         err.failures = vec![Failure::Compiler {
             message: "`f` has goals".into(),
             place: at("src/frame.rt", 19, Some(1)),
-            goals: vec![Goal { name: "returns".into(), line: Some(28), text: "goal returns, line 28 : ⟦n ≤ 3⟧\n  -- it does not follow".into() }],
+            goals: vec![Goal { name: "returns".into(), line: Some(28), text: "not proved when `f` returns at line 28: n ≤ 3\n  goal returns\n  -- it does not follow".into() }],
             text: String::new(),
         }];
-        assert_eq!(text(&err.failures, Style::default()), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    goal returns, line 28 : ⟦n ≤ 3⟧\n      -- it does not follow\n");
-        let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"goal returns, line 28 : ⟦n ≤ 3⟧\\n  -- it does not follow\"}]}],\"log\":\"/p/.rack/reports/build.log\"}\n";
+        assert_eq!(text(&err.failures, Style::default()), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    not proved when `f` returns at line 28: n ≤ 3\n      goal returns\n      -- it does not follow\n");
+        let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\"}]}],\"log\":\"/p/.rack/reports/build.log\"}\n";
         assert_eq!(String::from_utf8(details(&err).encode()).unwrap(), want);
     }
 

@@ -363,7 +363,7 @@ fn a_long_message_is_kept_whole() -> Outcome {
     let (o, failures) = (o.unwrap(), err.unwrap_err().failures);
     assert_eq!(o.diagnostics.matches("a line of the message's middle").count(), 50_000);
     let [Failure::Compiler { place: Some(place), goals, .. }] = &failures[..] else { panic!("{failures:?}") };
-    assert!(place.to_string() == "src/lib.rt:3:1" && goals.len() == 1 && goals[0].text == "goal returns, line 4 : ⟦n ≤ 3⟧\n  -- it does not follow", "{failures:?}");
+    assert!(place.to_string() == "src/lib.rt:3:1" && goals.len() == 1 && goals[0].text == "not proved when `f` returns at line 4: n ≤ 3\n  goal returns\n  -- it does not follow", "{failures:?}");
     Ok(())
 }
 

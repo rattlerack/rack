@@ -42,7 +42,8 @@ rack check above
 error: a proof does not check
   error: `above` has goals that its tactic doesn't prove
     --> src/lib.rt:27:1
-    goal returns, line 30 : ⟦result ≡ value - low⟧ where value = args.value, low = args.low, result = if-value-low.value
+    not proved when `above` returns at line 30: result ≡ value - low
+      goal returns, where value = args.value, low = args.low, result = if-value-low.value
       -- …
       -- at … `known.args.value` = `1`, `known.args.low` = `0`, `known.if-value-low.value` = `0`, …
   log: /home/you/ranges/.rack/reports/check.log
@@ -50,13 +51,13 @@ error: a proof does not check
 
 Read it in this order:
 
-1. **Where**: the function at line 27, and the contract at line 30 that it does not meet.
-2. **What was expected**: the goal, `result ≡ value - low`.
+1. **Where**: the function at line 27, and in it line 30, which gives the result that does not meet the contract.
+2. **What was expected**: `result ≡ value - low`. This goal is named `returns`.
 3. **Why it fails**: when the goal is false, values that break it. Here `value` is 1, `low` is 0 and the result is 0.
 
 So the code is wrong: take the `- 1` out, and `rack check above` passes.
 
-If the goal is true and its tactic cannot prove it, answer it in `proofs/`. The file that `log` names has all that the
+If the goal is true and its tactic cannot prove it, answer it by its name in `proofs/`. The file that `log` names has all that the
 goal may use, and the lines to start a proof from.
 
 To have each check run when you save, with its errors and goals on their lines, [set up your editor](use-an-editor.md).

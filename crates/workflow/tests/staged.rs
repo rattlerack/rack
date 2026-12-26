@@ -277,7 +277,7 @@ fn library_proofs_and_tests() -> Outcome {
     let failures = err.unwrap_err().failures;
     let [Failure::Compiler { message, place: Some(place), goals, .. }] = &failures[..] else { panic!("a false proof's failures: {failures:?}\n{}", diagnostics(&run)) };
     assert!(message.contains("`clamp` has goals") && place.file == "src/lib.rt" && place.line == line_of("pub fn clamp"), "{failures:?}");
-    assert!(goals.len() == 1 && goals[0].line == Some(returned) && goals[0].text.starts_with("goal returns"), "{failures:?}");
+    assert!(goals.len() == 1 && goals[0].line == Some(returned) && goals[0].text.starts_with("not proved when `clamp` returns"), "{failures:?}");
     let failing = source.replacen("assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);", 1);
     fs::write(dir.join("src/lib.rt"), failing).unwrap();
     let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-failing"));

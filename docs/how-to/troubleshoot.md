@@ -131,13 +131,14 @@ proved, with the line of the code that has to meet it and why it does not hold:
 error: a proof does not check: //:wire.tests (RattleTheorem)
   error: `frame-body_length` has goals that its tactic doesn't prove
     --> src/frame.rt:19:1
-    goal returns-clause-fits, line 28 : ⟦(n : ℕ) → result ≡ Some n → (0 < n) × (n ≤ 16777216) × …
+    not proved when `frame-body_length` returns at line 28: (n : ℕ) → result ≡ Some n → (0 < n) × (n ≤ 16777216) × …
+      goal returns-clause-fits
       -- The hypotheses hold, and the goal fails, where it asks for `n ≤ 16777216`, at `n` = `16777217`
   exitCode: 1
   log: /home/you/wire/.rack/reports/build.log
 ```
 
-If the goal is false, fix the code or its contract. If it is true, answer it in `proofs/`: the log has the
+If the goal is false, fix the code or its contract. If it is true, answer it by its name in `proofs/`: the log has the
 facts the goal may use and the lines to start from.
 
 **"the crate's rule lacks `const_eval = True`"**: a constant takes another crate's code or layout. Leave `BUILD.bazel`

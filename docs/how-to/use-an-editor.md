@@ -12,16 +12,13 @@ marks are what `rack check` prints, no more and no less, and they are the same i
 
 ## Visual Studio Code
 
-1. Get the extension's one file, `rack.vsix`, from [rack's latest release](https://github.com/rattlerack/rack/releases/latest).
-2. Install it:
+Install **RattleRack** from the VS Code Marketplace: search for it in the Extensions view.
 
-   ```sh
-   code --install-extension rack.vsix
-   ```
+Or install it from its one file, `rack.vsix`: choose **Install from VSIX…** in the menu of the Extensions view, or run
+`code --install-extension rack.vsix`.
 
-   Or choose **Install from VSIX…** in the menu of the Extensions view.
-3. Open the project's folder, and trust it when VS Code asks: a check compiles the project, so a folder that you have not
-   trusted gets colors only.
+Then open the project's folder, and trust it when VS Code asks: a check compiles the project, so a folder that you have not
+trusted gets colors only.
 
 The extension starts the `rack` on your `PATH`, or else the one that `rack setup` installed. To have it start another,
 give its path in the setting `rack.path`.

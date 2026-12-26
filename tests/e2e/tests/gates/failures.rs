@@ -40,7 +40,7 @@ pub fn a_failure_says_what_failed_and_where() -> Outcome {
             let ran = a.raw(&rack, &project, &[command]);
             assert_eq!(ran.code, 6, "rack {command}: {ran:?}");
             let place = format!("--> {root}:{}:", line_of(&wrong, "fn clamp"));
-            let goal = format!("goal returns, line {returned} : ");
+            let goal = format!("not proved when `clamp` returns at line {returned}: ");
             in_order(&ran.stderr, &["a proof does not check", "error: `clamp` has goals", &place, &goal, &format!("log: {}", project.join(".rack/reports").join(log).display())]);
             names_nothing_inside(&project, &ran.stderr);
             let whole = report(&project, log);

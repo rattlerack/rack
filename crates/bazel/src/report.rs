@@ -183,6 +183,24 @@ pub(crate) fn compiler_failures(output: &str) -> Found {
     found
 }
 
+/// The two lines that a goal's text starts with: in words, what is not proved and where; and the goal's name, by which
+/// proofs/ answers it, with what its variables stand for. The compiler has both in one line, `goal NAME, line N :
+/// ⟦STATEMENT⟧ where ..`. The goals of a function's own contract are named `returns`, or that with a dash and more, and
+/// `message` is the function's error.
+fn in_words(message: &str, name: &str, line: Option<u32>, statement: &str) -> [String; 2] {
+    let (stated, known) = statement.rsplit_once('⟧').unwrap_or((statement, ""));
+    let stated = stated.strip_prefix('⟦').unwrap_or(stated).trim_end();
+    let known = known.strip_prefix(" where ").map(|k| format!(", where {k}")).unwrap_or_default();
+    let at = line.map(|l| format!(" at line {l}")).unwrap_or_default();
+    let function = message.strip_prefix('`').and_then(|m| m.split_once("` has goals")).map(|(f, _)| f);
+    let place = match (name == "returns" || name.starts_with("returns-"), function) {
+        (true, Some(f)) => format!(" when `{f}` returns{at}"),
+        (true, None) => format!(" at the return{at}"),
+        (false, _) => at,
+    };
+    [format!("not proved{place}: {stated}"), format!("  goal {name}{known}")]
+}
+
 fn compiler_failure(message: &str, body: &[&str]) -> Failure {
     // A message may have lines of its own before its place.
     let arrow = body.iter().position(|l| l.trim_start().starts_with("--> "));
@@ -194,7 +212,7 @@ fn compiler_failure(message: &str, body: &[&str]) -> Failure {
         let line = body[i];
         let indent = line.len() - line.trim_start_matches(' ').len();
         let stated = line[indent..].strip_prefix("goal ").and_then(|l| l.split_once(" : ")).filter(|_| indent > 0);
-        let Some((head, _)) = stated else {
+        let Some((head, statement)) = stated else {
             i += 1;
             continue;
         };
@@ -202,7 +220,10 @@ fn compiler_failure(message: &str, body: &[&str]) -> Failure {
         if goals.len() < MAX_GOALS {
             let (name, line) = head.split_once(", line ").unwrap_or((head, ""));
             let digits = line.find(|c: char| !c.is_ascii_digit()).unwrap_or(line.len());
-            goals.push(Goal { name: name.into(), line: line[..digits].parse().ok(), text: bounded(&body[i..end]) });
+            let line = line[..digits].parse().ok();
+            let [what, which] = in_words(message, name, line, statement);
+            let text: Vec<&str> = [what.as_str(), &which].into_iter().chain(body[i + 1..end].iter().map(|l| l.get(indent..).unwrap_or(""))).collect();
+            goals.push(Goal { name: name.into(), line, text: bounded(&text) });
         } else {
             more += 1;
         }
@@ -326,6 +347,21 @@ mod tests {
     }
 
     #[test]
+    fn a_goals_first_line_says_in_words_what_is_not_proved() {
+        let text = |message: &str, goal: &str| match compiler_failure(message, &["  --> src/lib.rt:3:1", goal, "      -- why"]) {
+            Failure::Compiler { goals, .. } => goals[0].text.clone(),
+            f => panic!("{f:?}"),
+        };
+        let of = "`f` has goals that its tactic doesn't prove";
+        assert_eq!(text(of, "    goal returns, line 4 : ⟦n ≤ 3⟧"), "not proved when `f` returns at line 4: n ≤ 3\n  goal returns\n  -- why");
+        // Another kind of goal, one with no line, one whose statement goes on, and one of an error that names no function.
+        assert_eq!(text(of, "    goal overflow_add-2, line 5 : ⟦a + b ≤ 255⟧ where a = args.a"), "not proved at line 5: a + b ≤ 255\n  goal overflow_add-2, where a = args.a\n  -- why");
+        assert_eq!(text(of, "    goal prove : ⟦⟦x⟧ ≡ 1⟧"), "not proved: ⟦x⟧ ≡ 1\n  goal prove\n  -- why");
+        assert_eq!(text(of, "    goal returns, line 4 : ⟦n ≤"), "not proved when `f` returns at line 4: n ≤\n  goal returns\n  -- why");
+        assert_eq!(text("goals are open", "    goal returns-in-None, line 4 : ⟦n ≤ 3⟧"), "not proved at the return at line 4: n ≤ 3\n  goal returns-in-None\n  -- why");
+    }
+
+    #[test]
     fn a_proofs_error_gives_its_place_and_goal_whatever_its_length() {
         for (facts, reasons) in [(2, 3), (5000, 3), (3, 5000)] {
             let found = compiler_failures(&false_contract(facts, reasons));
@@ -333,7 +369,7 @@ mod tests {
             assert_eq!(message, "`frame-body_length` has goals that its tactic doesn't prove");
             assert_eq!(*place, at("src/frame.rt", 19, 1));
             assert_eq!((goals.len(), goals[0].name.as_str(), goals[0].line), (1, "returns-clause-fits", Some(28)));
-            assert!(goals[0].text.starts_with("goal returns-clause-fits, line 28 : ⟦n ≤ 16777216⟧ where result = known.value\n  -- reason 0\n"), "{}", goals[0].text);
+            assert!(goals[0].text.starts_with("not proved when `frame-body_length` returns at line 28: n ≤ 16777216\n  goal returns-clause-fits, where result = known.value\n  -- reason 0\n"), "{}", goals[0].text);
             assert!(goals[0].text.lines().count() <= MAX_LINES + 1 && !goals[0].text.contains("fix the code"), "{}", goals[0].text);
             assert_eq!(text, "");
         }

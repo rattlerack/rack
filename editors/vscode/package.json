@@ -137,7 +137,7 @@
     "build": "tsc --noEmit && node build.mjs",
     "test": "node --test test/*.test.mjs",
     "test:host": "npm run build && node test/host/run.mjs",
-    "package": "npm run build && vsce package \"$(cat ../../version.txt)\" --no-update-package-json --no-git-tag-version --no-dependencies --out rack.vsix"
+    "package": "npm run build && node package.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
