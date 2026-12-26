@@ -181,13 +181,20 @@ fn doctor_looks_for_tools_where_a_build_does() {
 #[test]
 fn doctor_checks_a_mac_for_what_a_mac_needs() {
     let version = |v: &str| format!("<plist><dict><key>ProductName</key><string>macOS</string>\n<key>ProductVersion</key>\n<string>{v}</string></dict></plist>");
-    for (v, memory, wrong) in [("27.2.1", 16u64, vec!["sandbox"]), ("26.6", 16, vec!["os", "sandbox"]), ("28.0", 8, vec!["memory", "sandbox"])] {
+    for (v, memory, tools, wrong) in
+        [("27.2.1", 16u64, true, vec!["sandbox"]), ("26.6", 16, true, vec!["os", "sandbox"]), ("28.0", 8, true, vec!["memory", "sandbox"]), ("27.0", 16, false, vec!["developer-tools", "sandbox"])]
+    {
         let mut f = Fixture::new("doctor-mac");
         let mut h = doctor_host(&f.home.path().join("doctor"), &[], "this macOS has no sandbox-exec");
         (h.os, h.arch, h.mac_memory) = ("macos".into(), "arm64".into(), Box::new(move || Ok(memory << 30)));
         let file = h.root.join("System/Library/CoreServices/SystemVersion.plist");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, version(v)).unwrap();
+        if tools {
+            let cc = h.root.join("Library/Developer/CommandLineTools/usr/bin/cc");
+            fs::create_dir_all(cc.parent().unwrap()).unwrap();
+            fs::write(cc, "").unwrap();
+        }
         f.m.host = h;
         let r = f.m.doctor(&Cancel::new());
         assert_eq!(r.failed().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), wrong, "{v}: {:?}", r.checks);
