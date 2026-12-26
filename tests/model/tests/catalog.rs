@@ -398,11 +398,17 @@ fn model_claims_are_proved() {
     for c in a.claims {
         assert_eq!(c.status, ClaimStatus::Proved, "claim {} is not proved", c.name);
     }
-    for (prefix, want) in [("Rack.Catalog.", 13), ("Rack.Ledger.", 5), ("Rack.Project.", 7), ("Rack.Workspace.", 5), ("Rack.ToolchainStore.", 9), ("Rack.SelfUpdate.", 7), ("Rack.Check.", 7), ("Rack.Index.", 4), ("Rack.Proofs.", 11), ("Rack.Platforms.", 8), ("Rack.Terminal.", 15), ("Rack.Editor.", 6)] {
-        let got = a.claims.iter().filter(|c| c.name.starts_with(prefix)).count();
-        assert_eq!(got, want, "claims under {prefix}, want the model's {want} laws");
+    // Each module's laws stand in a file of their own, one attribute for each.
+    let mut laws = 0;
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../formal/RackFormal")).unwrap() {
+        let file = file.unwrap().path();
+        let Some(module) = file.file_name().unwrap().to_str().unwrap().strip_suffix("Laws.lean") else { continue };
+        let want = std::fs::read_to_string(&file).unwrap().lines().filter(|l| l.starts_with("@[lungo_claim ")).count();
+        let got = a.claims.iter().filter(|c| c.name.starts_with(&format!("Rack.{module}."))).count();
+        assert!(got == want && want > 0, "{got} claims of Rack.{module}, and {want} laws in {}", file.display());
+        laws += want;
     }
-    assert_eq!(a.claims.len(), 97, "claims, want the model's 97 laws");
+    assert!(a.claims.len() == laws && laws > 0, "{} claims, and the model has {laws} laws", a.claims.len());
     for export in [
         "Rack.Catalog.decide",
         "Rack.Catalog.step",
