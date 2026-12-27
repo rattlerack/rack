@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use rack_failure::{Code, Error, Result};
 use rack_project::{Ended, Library, OUT, Project, Purpose, Work, Workspace, library};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{CanRecord, Lock, Time, format_time};
+use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
 use rack_toolchain::{Installed, Manager};
 use rack_transport::Held;
 use rack_trust::{Catalog, Proved, Use, locked_state};
@@ -423,30 +423,49 @@ fn names_of(cans: &[NotProved]) -> String {
     cans.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
-/// Has a run leave out the proofs that it need not have: of each can that its members use and that neither the registry
-/// proved for this platform nor this computer.
-fn without_here(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Vec<NotProved> {
-    let (toolchain, archive) = (&pr.inst().manifest, &pr.inst().record.archive_sha256);
-    let able = crate::proofs::takes_results(toolchain);
+/// Has a run of `st` leave out the proofs that it need not have: of each can that its members use and that neither the
+/// registry proved for this platform nor this computer. `proved` is what the registry says of the cans of the graph.
+pub(crate) fn leaves_out(e: &Env, inst: &Installed, proved: Vec<(&CanRecord, Proved)>, st: &mut Staged, purpose: Purpose) -> Vec<NotProved> {
+    let able = crate::proofs::takes_results(&inst.manifest);
     let used = st.cans_used();
-    let left_out: Vec<NotProved> = proved_by_registry(e, pr)
+    let graph = st.expect.as_deref().unwrap_or_default();
+    let left_out: Vec<NotProved> = proved
         .into_iter()
         .filter(|(can, _)| used.contains(&can.name))
-        .filter(|(can, proved)| library(able, purpose, proved.here.is_some(), crate::proofs::proved_here(e, archive, &can.name, &pr.l.cans)) == Library::Without)
+        .filter(|(can, proved)| library(able, purpose, proved.here.is_some(), crate::proofs::proved_here(e, &inst.record.archive_sha256, &can.name, graph)) == Library::Without)
         .map(|(can, proved)| NotProved { name: can.name.clone(), version: can.version.clone(), platforms: proved.platforms.iter().map(|p| p.to_string()).collect() })
         .collect();
     st.without = left_out.iter().map(|can| can.name.clone()).collect();
     left_out
 }
 
-/// The same for a run that begins, whose user is told of each such can by its name. It fails when a can's own source leaves
-/// this platform out: Rattle builds no such can without its proofs, and would say so late, and of one can alone.
-fn leave_out(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Result<Vec<NotProved>> {
+/// The same of a project.
+fn without_here(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Vec<NotProved> {
+    leaves_out(e, pr.inst(), proved_by_registry(e, pr), st, purpose)
+}
+
+/// Begins a run that leaves these out: the user is told of each by its name. It fails when a can's own source leaves this
+/// platform out: Rattle builds no such can without its proofs, and would say so late, and of one can alone.
+pub(crate) fn tell_left_out(e: &Env, st: &Staged, left_out: &[NotProved]) -> Result<()> {
     let platform = e.manager.host.platform();
-    let left_out = without_here(e, pr, st, purpose);
     crate::without::check_targets(st, &platform)?;
     left_out.iter().for_each(|can| e.progress.warning(can.warning(&platform)));
+    Ok(())
+}
+
+fn leave_out(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Result<Vec<NotProved>> {
+    let left_out = without_here(e, pr, st, purpose);
+    tell_left_out(e, st, &left_out)?;
     Ok(left_out)
+}
+
+/// Keeps what a run proved that took nothing, and that passed, with which cans it proved, so that later builds have it. What
+/// cannot be kept is told, and is no fault of what was proved.
+pub(crate) fn keep_proved(e: &Env, inst: &Installed, export_dir: &Path, graph: &[LockedCan]) {
+    let archive = &inst.record.archive_sha256;
+    if let Err(why) = crate::proofs::keep_all(e, archive, export_dir).and_then(|steps| crate::proofs::note_proved(e, archive, &steps, graph)) {
+        e.progress.warning(format!("what was proved is not kept, so the next build does not have it: {why}"));
+    }
 }
 
 /// What the step of the proof results comes to with a toolchain that cannot take any.
@@ -586,11 +605,15 @@ fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>, purpose: Purpose) 
     let mut st = Staged { targets: names, ..frozen_staged(e, pr) };
     let result = (|| {
         let reusing = reusing(e, pr, purpose)?;
-        st.results = reusing.as_ref().map(Reusing::given);
+        // From scratch it takes no result, and what it proves is there for later builds.
+        st.results = if purpose == Purpose::Verify { crate::proofs::recording(&pr.inst().manifest, &parent)? } else { reusing.as_ref().map(Reusing::given) };
         let not_proved = leave_out(e, pr, &mut st, purpose)?;
         let step = e.progress.begin("build");
         e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = build_staged(e.cancel, &*s, &st, &out);
+        if purpose == Purpose::Verify && st.results.is_some() && err.is_ok() {
+            keep_proved(e, pr.inst(), &out, &pr.l.cans);
+        }
         // What a build that failed did prove is kept too.
         let results = keep_results(e, pr, reusing, &out, err.is_ok(), &not_proved);
         let ended = run.as_ref().zip(err.as_ref().err()).map(|(run, err)| (run, run.ended_with(err, &st)));
@@ -885,18 +908,12 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         if let (Some(run), Err(err)) = (&run, &err) {
             take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
         }
-        let kept = if st.results.is_some() && err.is_ok() {
-            let archive = &pr.inst().record.archive_sha256;
-            crate::proofs::keep_all(e, archive, &out).and_then(|steps| crate::proofs::note_proved(e, archive, &steps, &pr.l.cans))
-        } else {
-            Ok(())
-        };
+        if st.results.is_some() && err.is_ok() {
+            keep_proved(e, pr.inst(), &out, &pr.l.cans);
+        }
         let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
-        if let Err(why) = kept {
-            e.progress.warning(format!("what was proved is not kept, so the next build does not have it: {why}"));
-        }
         step.done("each checked from scratch");
         let step = e.progress.begin("trust report");
         let report = pr.p.reports(TRUST_REPORT);

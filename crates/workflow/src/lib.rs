@@ -37,7 +37,7 @@ pub use program::{InstallOptions, InstallResult, ListedProgram, State, Taken, Un
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use quick::{Quick, Trial};
 pub use reach::Reach;
-pub use without::NotProved;
+pub use without::{NotProved, not_whole};
 pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, check_staged, resolve, test_staged};
 
 #[cfg(test)]

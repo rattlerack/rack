@@ -98,7 +98,7 @@ only if it does. A program that uses one, itself or through another can, is not 
 machine code, only to a program whose libraries are all proved. Of a build without it, Rattle's own documentation says that it "guarantees
 nothing, and safe code in it can corrupt memory". rack says so at the end of the build, and `--json` has `"proofsChecked":false`, with the cans in `notProved`.
 
-`rack verify` proves everything, those cans too, and keeps the results for your account. From then on your builds take them, without a warning,
+`rack verify` proves everything, those cans too, and keeps the results for your account; `rack install --verify` does the same for a program that you install. From then on your builds take them, without a warning,
 and the program is proved as a whole again, until you use another version of the can or of one below it, or another toolchain. Imported results
 save `rack build` work, but do not end the warning: rack cannot tell from them that a can was proved whole.
 

@@ -47,6 +47,8 @@ pub struct Record {
     pub files: BTreeMap<String, String>,
     /// Every proof was checked on this computer, for this very build.
     pub proved: bool,
+    /// The cans whose proofs were no part of the build: with any, the program is not proved as a whole.
+    pub not_proved: Vec<RecordedCan>,
     /// When it was installed, as rack writes times.
     pub installed_at: String,
 }

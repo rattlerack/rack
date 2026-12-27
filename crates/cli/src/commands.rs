@@ -405,7 +405,7 @@ The registry's signed proof results are taken where they are of the very same so
 What this computer lacks of what the program needs is told before anything is built.
 
 --list needs no network: it says what is newer or withdrawn by the catalog last fetched.",
-        result: "{name, version, toolchain, command, installed, replaced, proofsChecked, provedHere, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, state, provedHere, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
+        result: "{name, version, toolchain, command, installed, replaced, proofsChecked, notProved: [{name, version, provedOn}], provedHere, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, state, provedHere, notProved, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
         ..PLAIN
     },
     Command {

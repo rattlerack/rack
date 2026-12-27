@@ -391,7 +391,7 @@ fn libraries(cans: &[rack_workflow::NotProved]) -> String {
 }
 
 /// The libraries whose proofs were not part of a run, each with the platforms that have them.
-fn not_proved_json(cans: &[rack_workflow::NotProved]) -> J {
+pub(crate) fn not_proved_json(cans: &[rack_workflow::NotProved]) -> J {
     J::Arr(cans.iter().map(|c| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("provedOn", J::strs(&c.platforms))])).collect())
 }
 

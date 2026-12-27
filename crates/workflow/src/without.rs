@@ -4,10 +4,11 @@
 //! as a whole alone, so the program is then built unproved, beside the proofs of its own code.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use rack_bazel::can_repo;
 use rack_failure::{Code, Error, Result};
-use rack_publish::{archive_root, other_targets, target_of};
+use rack_publish::{LIBRARY_ROOTS, PROGRAM_ROOTS, archive_root, other_targets, target_of};
 use rack_schema::LockedCan;
 
 use crate::staged::Staged;
@@ -40,6 +41,23 @@ impl NotProved {
         let elsewhere: Vec<&str> = self.platforms.iter().map(|p| people_say(p)).collect();
         format!("{can}: proved on {}, not yet on {}", elsewhere.join(" and "), people_say(platform))
     }
+}
+
+/// What a person is told of a program that uses these and was built with no verdict, `how` saying what proves it whole.
+pub fn not_whole(program: &str, cans: &[NotProved], how: &str) -> String {
+    let names: Vec<&str> = cans.iter().map(|c| c.name.as_str()).collect();
+    format!("{program} as a whole is not proved, since {} {} not: {how}", names.join(", "), if names.len() == 1 { "is" } else { "are" })
+}
+
+/// Refuses a program whose own source, which is in `dir`, leaves this platform out.
+pub(crate) fn check_program(name: &str, version: &str, dir: &Path, platform: &str) -> Result<()> {
+    let target = target_of(platform)?;
+    let read = |path: &str| match std::fs::read(dir.join(path)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {path} of {name}"))),
+    };
+    let Some(other) = other_targets(target, PROGRAM_ROOTS, read)? else { return Ok(()) };
+    Err(Error::new(Code::Resolution, format!("{name} {version} does not support {target}: {other}. Its author has to add \"{target}\" to that line, in a new version")).with("cans", rack_registry::key(name, version)).with("target", target))
 }
 
 /// A can of a graph and every one below it, by name.
@@ -88,7 +106,7 @@ pub(crate) fn check_targets(st: &Staged, platform: &str) -> Result<()> {
             let archive = std::fs::File::open(archives.join(&can.archive_sha256)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot open the archive of {key}")))?;
             rack_transport::read_member(archive, &format!("{}/{path}", archive_root(&can.name, &can.version)), rack_transport::CAN_LIMITS.file_bytes)
         };
-        if let Some(other) = other_targets(target, read)? {
+        if let Some(other) = other_targets(target, LIBRARY_ROOTS, read)? {
             let above: Vec<String> = graph.iter().filter(|c| c.name != can.name && used.contains(&c.name) && reached(&c.name, graph).contains(can.name.as_str())).map(|c| format!("{} {}", c.name, c.version)).collect();
             let needed = if above.is_empty() { String::new() } else { format!(", which {} needs", above.join(" and ")) };
             refused.push(format!("{} {}{needed}: {other}", can.name, can.version));

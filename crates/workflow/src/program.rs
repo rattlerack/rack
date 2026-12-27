@@ -19,10 +19,11 @@ use rack_trust::{Catalog, Status, Use, locked_state};
 use crate::archive::{kind_of, unpack_can};
 use crate::can::{keep_logs, relocated};
 use crate::consumer::{Env, count_of, fetch_and_check, frozen_releases, lockable_toolchain, record_of, toolchain_record_of};
-use crate::frozen::{BUILD_REPORTS, build_program, proved, proved_by, say_reach};
+use crate::frozen::{BUILD_REPORTS, build_program, keep_proved, leaves_out, proved, proved_by, say_reach, tell_left_out};
 use crate::pick::Pick;
 use crate::proofs::{Counts, Reusing};
 use crate::staged::{Staged, build_staged};
+use crate::without::NotProved;
 
 /// How a program is installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,6 +48,8 @@ pub struct InstallResult {
     pub replaced: Option<String>,
     /// Every proof was checked on this computer.
     pub proved: bool,
+    /// The cans whose proofs were no part of its build: with any, it is not proved as a whole.
+    pub not_proved: Vec<NotProved>,
     /// How many proof steps ran and how many results were taken; none where nothing was built, or none could be taken.
     pub results: Option<Counts>,
 }
@@ -99,6 +102,8 @@ pub struct ListedProgram {
     pub command: PathBuf,
     pub state: State,
     pub proved: bool,
+    /// The cans whose proofs were no part of its build, each NAME@VERSION.
+    pub not_proved: Vec<String>,
     /// The newest version that could be installed, where it is newer.
     pub newer: Option<String>,
     pub withdrawn: Vec<Withdrawn>,
@@ -207,6 +212,7 @@ struct Made {
     toolchain: String,
     cans: Vec<LockedCan>,
     proved: bool,
+    not_proved: Vec<NotProved>,
     results: Option<Counts>,
 }
 
@@ -239,9 +245,11 @@ impl<'a> Held<'a> {
         }
     }
 
-    fn there(&self) -> InstallResult {
+    fn there(&self, cat: &Catalog) -> InstallResult {
         let r = self.record().expect("what is there and stays has its record");
-        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, results: None }
+        let platforms = |c: &RecordedCan| cat.proved(&c.name, &c.version, &r.toolchain, &self.e.manager.host.platform()).platforms.iter().map(|p| p.to_string()).collect();
+        let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c) }).collect();
+        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, not_proved, results: None }
     }
 
     /// Puts what was built in place of what was there.
@@ -257,6 +265,7 @@ impl<'a> Held<'a> {
             cans: made.cans.into_iter().map(|c| RecordedCan { name: c.name, version: c.version }).collect(),
             files: BTreeMap::new(),
             proved: made.proved,
+            not_proved: made.not_proved.iter().map(|c| RecordedCan { name: c.name.clone(), version: c.version.clone() }).collect(),
             installed_at: rack_schema::format_time(Time::now()),
         };
         let (toolchain, proved, results) = (record.toolchain.clone(), record.proved, made.results);
@@ -268,7 +277,7 @@ impl<'a> Held<'a> {
         }
         step.done(command.display().to_string());
         let replaced = self.record().map(|r| r.version.clone()).filter(|v| *v != m.version);
-        Ok(InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved, results })
+        Ok(InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved, not_proved: made.not_proved, results })
     }
 }
 
@@ -279,7 +288,7 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
     let record = record_of(&cat, name, &chosen).ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no {}", key(name, &chosen))))?;
     let held = Held::new(e, name)?;
     if !held.builds(Some(&cat), Asked { version: version(&chosen)?, project: false, prove: opts.verify, anew: opts.force })? {
-        return Ok(held.there());
+        return Ok(held.there(&cat));
     }
     let work = e.manager.dirs.installing().join(name);
     let failed = |err| Error::wrap(Code::Io, err, format!("cannot clear {}", work.display()));
@@ -306,6 +315,7 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
     let m = unpack_can(fetch(e, record, opts.offline)?, record, dir)?;
     check_program(&m, || format!("add it to a project: `rack add {key}`"))?;
     check_host(e, &m)?;
+    crate::without::check_program(&m.name, &m.version, dir, &e.manager.host.platform())?;
     step.done(format!("{key} is as the signed catalog has it"));
 
     let (_, inst) = lockable_toolchain(e, cat, toolchain, opts.offline)?;
@@ -351,6 +361,7 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
     }
     let graph: Vec<LockedCan> = cans.iter().map(|c| LockedCan { name: c.name.clone(), version: c.version.clone(), archive_sha256: c.archive.sha256.clone(), dependencies: c.dependencies.clone() }).collect();
     st.releases = frozen_releases(&d);
+    st.expect = Some(graph.clone());
     let held = fetch_and_check(e, p, cat, &graph, opts.offline)?;
     st.cas_dir = Some(held.dir.clone());
     let made = build_frozen(e, &mut st, p, inst, cat, cans.into_iter().chain([record]), opts);
@@ -360,36 +371,48 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
 
 fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain::Installed, cat: &Catalog, cans: impl Iterator<Item = &'c CanRecord>, opts: InstallOptions) -> Result<Made> {
     let archive = &inst.record.archive_sha256;
+    let graph = st.expect.clone().unwrap_or_default();
+    let by_registry = proved_by(e, cat, &inst.id, cans.map(|c| (c.name.as_str(), c.version.as_str())));
     let reusing = if opts.verify {
         None
     } else {
         let step = e.progress.begin("proof results");
         let able = crate::proofs::takes_results(&inst.manifest);
         if able && !opts.offline {
-            let proved = proved_by(e, cat, &inst.id, cans.map(|c| (c.name.as_str(), c.version.as_str())));
-            crate::proofs::fetch_published(e, &inst.manifest, archive, proved.into_iter().filter_map(|(can, proved)| Some((can, proved.here?))))?;
+            crate::proofs::fetch_published(e, &inst.manifest, archive, by_registry.iter().filter_map(|(can, proved)| Some((*can, proved.here?))))?;
         }
         let reusing = Reusing::start(e, &inst.manifest, archive, Purpose::Build)?;
         step.done(if able { format!("{} at hand", count_of(reusing.as_ref().map_or(0, Reusing::at_hand), "result")) } else { format!("none: toolchain {} takes none", inst.id) });
         reusing
     };
-    st.results = reusing.as_ref().map(Reusing::given);
+    let not_proved = leaves_out(e, inst, by_registry, st, if opts.verify { Purpose::Verify } else { Purpose::Build });
+    tell_left_out(e, st, &not_proved)?;
     let s = (e.sandbox)()?;
     let parent = crate::archive::temp_dir(&p.state(""), "export-")?;
     let out = parent.join("out");
+    // From scratch it takes no result, and what it proves is there for later builds.
+    st.results = if opts.verify { crate::proofs::recording(&inst.manifest, &parent)? } else { reusing.as_ref().map(Reusing::given) };
     let step = e.progress.begin("build");
     e.progress.working_on(st.targets[0].clone());
     let (run, err) = build_staged(e.cancel, &*s, st, &out);
+    if opts.verify && st.results.is_some() && err.is_ok() {
+        keep_proved(e, inst, &out, &graph);
+    }
     // What a build that failed did prove is kept too.
     let results = reusing.map(|r| r.finish(&out)).transpose();
     BUILD_REPORTS.keep(p, run.as_ref(), err)?;
-    let counts: Option<Counts> = results?.flatten().map(|(report, _)| report.counts());
-    step.done(proved(counts.as_ref(), &[]));
+    let report = results?.flatten().map(|(report, _)| report);
+    if let Some(report) = report.as_ref().filter(|_| not_proved.is_empty()) {
+        crate::proofs::note_proved(e, archive, &report.steps, &graph)?;
+    }
+    let counts: Option<Counts> = report.map(|report| report.counts());
+    step.done(proved(counts.as_ref(), &not_proved));
     let run = run.expect("a finished build has its run");
     let (name, at) = run.artifacts.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?;
     let program = fs::read(at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {name}")))?;
     say_reach(e, name, run.reach.get(name));
-    Ok(Made { program, toolchain: inst.id.clone(), cans: run.graph, proved: counts.is_none_or(|c| c.taken == 0), results: counts })
+    let every = not_proved.is_empty() && counts.is_none_or(|c| c.taken == 0);
+    Ok(Made { program, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
 }
 
 /// Installs the program of a project, from its lock (rack install --path DIR).
@@ -404,8 +427,8 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
     held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
     let (r, program, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;
     // Where nothing was built, how the last build came to its proofs is not known here.
-    let proved = opts.verify || (r.built[0].unchanged_since.is_none() && r.results.is_none_or(|c| c.taken == 0));
-    held.put(&m, Made { program, toolchain: r.toolchain, cans: lock.cans, proved, results: r.results }, (None, Some(&place.top)))
+    let proved = opts.verify || (r.not_proved.is_empty() && r.built[0].unchanged_since.is_none() && r.results.is_none_or(|c| c.taken == 0));
+    held.put(&m, Made { program, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
 }
 
 /// Uninstalls a program (rack uninstall NAME).
@@ -444,6 +467,7 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
             command: programs.command(&p.name),
             state,
             proved: record.as_ref().is_some_and(|r| r.proved),
+            not_proved: record.iter().flat_map(|r| &r.not_proved).map(|c| key(&c.name, &c.version)).collect(),
             withdrawn: record.as_ref().zip(cat).map_or(vec![], |(r, cat)| withdrawn(cat, r)),
             taken: record.as_ref().map(|r| r.project.as_ref().map_or(Taken::Registry, |p| Taken::Project(p.into()))),
             version: record.as_ref().map(|r| r.version.clone()),

@@ -57,7 +57,7 @@ impl Confine for Played {
             write(&format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { events.as_bytes() } else { b"ok      app::t\n1 passed, 0 failed\n" });
         }
         for r in &spec.results {
-            let body = if r.ends_with(".reach.json") { r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"# } else { r };
+            let body = if r.ends_with(".reach.json") { r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"# } else if r.ends_with(".tests.theorem") && !ran.build.contains("rattle_test(") { "" } else { r };
             write(&format!("results/{r}"), body.as_bytes());
         }
         // A library's contracts are made for whoever is proved above it; the rest is made where its proofs are asked for.
@@ -215,4 +215,71 @@ fn a_can_that_names_this_platform_too_is_built_and_warned_of() {
     let p = MacProject::of("#![targets(\"x86_64-linux\", \"aarch64-macos\")]\npub fn f() {}\n", &[]);
     let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert!(built.not_proved.len() == 1 && ran.len() == 1 && said.matches(WARNING).count() == 1, "{built:?} {said}");
+}
+
+/// The program framed, which uses wire, with this source, among the cans of a Mac's registry.
+fn framed(wire: &str, source: &str) -> MacProject {
+    MacProject::of(wire, &[rack_registrytest::Library::new("framed", "1.0.0", &[("wire", "1.0.0")], source.into(), &["0.1.0"]).as_program(Default::default())])
+}
+
+const MAIN: &str = "fn main() {}\n";
+
+// A program from the registry whose library has no proofs here is installed by the same rule as a project is built: with its own
+// proofs and one warning by name. What is there says that it is not proved as a whole, until --verify proves everything.
+#[test]
+fn a_program_whose_library_has_no_proofs_here_is_installed_with_a_warning() {
+    let p = framed("pub fn f() {}\n", MAIN);
+    let with = |opts: InstallOptions| on(&p, |e| install(e, "framed", None, opts).unwrap());
+    let (r, ran, said) = with(InstallOptions::default());
+    assert_eq!(said.matches(WARNING).count(), 1, "{said}");
+    assert!(said.contains("your own proofs checked, not those of wire") && r.installed && !r.proved, "{r:?} {said}");
+    assert_eq!(r.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()] }]);
+    assert_eq!(ran.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["build --norun_validations //.rack/own:framed //:framed.unproved"]);
+    assert!(r.command.ends_with("bin/framed") && r.command.is_file(), "{r:?}");
+
+    let (again, ran, said) = with(InstallOptions::default());
+    assert!(!again.installed && ran.is_empty() && !said.contains("warning:") && again.not_proved == r.not_proved, "{again:?} {said}");
+    let listed = |p: &MacProject| on(p, |e| programs_list(e, None).unwrap()).0.remove(0);
+    assert_eq!(listed(&p).not_proved, ["wire@1.0.0"]);
+
+    let (whole, ran, said) = with(InstallOptions { verify: true, ..Default::default() });
+    assert!(whole.installed && whole.proved && whole.not_proved.is_empty() && !said.contains("warning:"), "{whole:?} {said}");
+    assert_eq!(ran[0].line, "build //:framed");
+    assert!(listed(&p).not_proved.is_empty());
+    // What it proved of wire is there for the next build, of any program.
+    let (later, _, said) = with(InstallOptions { force: true, ..Default::default() });
+    assert!(later.installed && later.not_proved.is_empty() && !said.contains("warning:"), "{later:?} {said}");
+}
+
+#[test]
+fn a_program_whose_library_is_proved_here_is_installed_whole() {
+    let p = framed("pub fn f() {}\n", MAIN);
+    p.prove(&p.report(&results_with(&p.catalog.files[1].archive.sha256).0));
+    let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions::default()).unwrap());
+    assert!(r.not_proved.is_empty() && ran[0].line == "build //:framed" && !said.contains("warning:"), "{r:?} {said}");
+}
+
+// The program's own source, or a library's that would be built without its proofs, leaves this platform out.
+#[test]
+fn a_program_that_leaves_this_platform_out_is_refused_before_it_is_built() {
+    for (what, wire, main, says) in [
+        ("its library", LINUX_ALONE.to_string(), MAIN.to_string(), "a can that does not support aarch64-macos. wire 1.0.0: line 2"),
+        ("itself", "pub fn f() {}\n".into(), format!("#![targets(\"x86_64-linux\")]\n{MAIN}"), "framed 1.0.0 does not support aarch64-macos: line 1 of its src/main.rt names x86_64-linux alone"),
+    ] {
+        let p = framed(&wire, &main);
+        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions::default()));
+        want_code(what, r, Code::Resolution, says);
+        assert!(ran.is_empty() && !said.contains("warning:"), "{what}: {ran:?} {said}");
+    }
+}
+
+// A project's own program is installed as it is built.
+#[test]
+fn a_projects_program_is_installed_by_the_same_rule() {
+    let p = MacProject::new();
+    let with = |opts: InstallOptions| on(&p, |e| install_project(e, &p.dir, opts).unwrap()).0;
+    let r = with(InstallOptions::default());
+    assert!(r.installed && !r.proved && r.not_proved.len() == 1, "{r:?}");
+    let r = with(InstallOptions { verify: true, ..Default::default() });
+    assert!(r.proved && r.not_proved.is_empty(), "{r:?}");
 }

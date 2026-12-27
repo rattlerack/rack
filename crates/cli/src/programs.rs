@@ -36,10 +36,10 @@ pub(crate) fn install(s: &Session) -> Result<Answer> {
             rack_workflow::install(&workflow_env(s.ctx, s.manager()?), &name, version.as_deref(), opts)?
         }
     };
-    Ok(installed(s, &r))
+    Ok(installed(s, &r, path))
 }
 
-fn installed(s: &Session, r: &InstallResult) -> Answer {
+fn installed(s: &Session, r: &InstallResult, path: Option<&str>) -> Answer {
     let command = r.command.to_string_lossy().into_owned();
     let reach = reach(s, &r.name, &r.command);
     let result = J::obj([
@@ -49,7 +49,8 @@ fn installed(s: &Session, r: &InstallResult) -> Answer {
         ("command", J::str(&command)),
         ("installed", J::Bool(r.installed)),
         ("replaced", J::opt(&r.replaced)),
-        ("proofsChecked", J::Bool(true)),
+        ("proofsChecked", J::Bool(r.not_proved.is_empty())),
+        ("notProved", crate::project::not_proved_json(&r.not_proved)),
         ("provedHere", J::Bool(r.proved)),
         ("proofResults", counts_json(r.results)),
         ("onPath", J::Bool(matches!(reach, Reach::First { .. }))),
@@ -62,6 +63,12 @@ fn installed(s: &Session, r: &InstallResult) -> Answer {
     let a = Answer::did(result, did).made(vec![command.clone()]);
     let a = if r.installed { a } else { a.more("`--force` builds it again") };
     let a = r.results.as_ref().and_then(|c| taken(c, "--verify")).into_iter().fold(a, Answer::more);
+    let a = if r.not_proved.is_empty() {
+        a
+    } else {
+        let of = path.map_or(r.name.clone(), |dir| format!("--path {dir}"));
+        a.more(rack_workflow::not_whole(&r.name, &r.not_proved, &format!("`rack install --verify {of}` proves everything here, and installs it so")))
+    };
     match reach {
         Reach::First { hides: None } => a.more(format!("run it with `{}`", r.name)),
         Reach::First { hides: Some(other) } => a.more(format!("run it with `{}`, which was {} until now", r.name, other.display())),
@@ -119,6 +126,7 @@ fn list(s: &Session) -> Result<Answer> {
             ("command", J::str(p.command.to_string_lossy())),
             ("state", J::str(state)),
             ("provedHere", J::Bool(p.proved)),
+            ("notProved", J::strs(&p.not_proved)),
             ("newer", J::opt(&p.newer)),
             ("withdrawn", J::Arr(withdrawn.collect())),
         ])
@@ -151,6 +159,10 @@ fn shown(s: &Session, p: &ListedProgram) -> String {
         State::Whole => {}
         State::Damaged => say(Paint::Bad, format!("its files are not those that were built: `{again}` builds it again")),
         State::NoCommand => say(Paint::Bad, format!("{} is not its command: `{again}` builds it again, and `rack uninstall {}` removes what is left", p.command.display(), p.name)),
+    }
+    if !p.not_proved.is_empty() {
+        let verified = again.replace("--force", "--verify");
+        say(Paint::Doubtful, format!("it is not proved as a whole, without the proofs of {}: `{verified}` proves everything here", p.not_proved.join(", ")));
     }
     for w in &p.withdrawn {
         let state = if w.revoked { "revoked" } else { "yanked" };
