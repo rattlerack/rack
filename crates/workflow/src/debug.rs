@@ -35,14 +35,17 @@ const SHOWS: &str = "debugger";
 const LIBRARY: [&str; 7] = ["core", "os", "access", "heap", "global", "alloc", "std"];
 
 /// The folders that the sources are staged in: the project's or workspace's, by its members' own folders; the cans'; and the library's.
-const PROJECT: &str = "project";
-const CANS: &str = "cans";
-const STD: &str = "library";
+pub(crate) const PROJECT: &str = "project";
+pub(crate) const CANS: &str = "cans";
+pub(crate) const STD: &str = "library";
 
 /// Where the staged folder has the sources, and what the debugger is given; and where the debugger finds both, under /scratch.
-const SOURCES: &str = "sources";
+pub(crate) const SOURCES: &str = "sources";
 const PROGRAM: &str = "program";
 const DEBUG: &str = "debug";
+
+/// The newest version of LLVM whose lldb is looked for by a name with its version.
+pub(crate) const NEWEST: u32 = 30;
 
 /// A debugger that rack starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +108,23 @@ fn io_err(what: impl Into<String>) -> impl FnOnce(io::Error) -> Error {
 /// debugger's status. Once the debugger has started, the project is free for other commands.
 pub fn debug(e: &Env, dir: &Path, pick: &Pick, offline: bool, asked: &Asked, stdout: Sink) -> Result<i32> {
     let (debugger, program) = find(asked.debugger, asked.look)?;
+    let made = make(e, dir, pick, offline, debugger)?;
+    start(e, made, debugger, &program, asked, stdout)
+}
+
+/// A program that was built for a debugger, before that starts.
+pub(crate) struct Made {
+    pub pr: Prepared,
+    pub sandbox: Box<dyn Confine>,
+    /// Where SOURCES and PROGRAM are staged.
+    pub folder: PathBuf,
+    /// Whether the debugger has a script that shows the library's types.
+    pub shows: bool,
+    pub name: String,
+}
+
+/// Compiles the program frozen from its lock for `debugger`.
+pub(crate) fn make(e: &Env, dir: &Path, pick: &Pick, offline: bool, debugger: Debugger) -> Result<Made> {
     let pr = prepare_program(e, dir, pick, offline, "a debugger")?;
     let name = pr.picked[0].clone();
     let ready = (|| {
@@ -127,7 +147,7 @@ pub fn debug(e: &Env, dir: &Path, pick: &Pick, offline: bool, asked: &Asked, std
             }
         }
     })();
-    let (s, folder, shows) = match ready {
+    let (sandbox, folder, shows) = match ready {
         Ok(ready) => ready,
         Err(err) => {
             pr.close()?;
@@ -138,13 +158,26 @@ pub fn debug(e: &Env, dir: &Path, pick: &Pick, offline: bool, asked: &Asked, std
         e.progress.note(format!("toolchain {} tells a debugger lines and callers, and no variables: their values are not shown. A later one may have them.", pr.inst().manifest.id));
     }
     e.progress.note(format!("{} runs a second build of {name}, made without the optimizer and with no proof checked. It is not the program that rack run starts.", debugger.name()));
-    start(e, pr, folder, &*s, debugger, &program, shows, asked, stdout, &name)
+    Ok(Made { pr, sandbox, folder, shows, name })
+}
+
+/// What starts `command`, a debugger's, with the program and the sources beside it.
+pub(crate) fn beside(folder: &Path, command: Vec<String>, typed: io::PipeReader, limits: Limits) -> Spec {
+    Spec {
+        given: [SOURCES, PROGRAM].map(|name| (name.to_string(), folder.join(name))).into(),
+        // They are copied in the order of their names. A program that is older than its sources would have gdb warn.
+        copies: [(DEBUG, SOURCES), (PROGRAM, PROGRAM)].map(|(to, from)| (to.to_string(), format!("{GIVEN_PATH}/{from}"))).into(),
+        command,
+        stdin: Some(Arc::new(typed.into())),
+        limits,
+        ..Spec::default()
+    }
 }
 
 /// The debuggers that this machine may have, by each name to look for. Some systems name lldb by its version alone.
 fn programs() -> Vec<(Debugger, String)> {
     let mut all: Vec<(Debugger, String)> = Debugger::ALL.map(|d| (d, d.name().to_string())).into();
-    all.extend((14..=30).rev().map(|version| (Debugger::Lldb, format!("lldb-{version}"))));
+    all.extend((14..=NEWEST).rev().map(|version| (Debugger::Lldb, format!("lldb-{version}"))));
     all
 }
 
@@ -296,8 +329,13 @@ fn stage(e: &Env, pr: &Prepared, to: &Path) -> Result<Vec<Crate>> {
     Ok(crates)
 }
 
+/// Where the debugger has the program and its tables.
+pub(crate) fn placed(name: &str) -> (String, String) {
+    (format!("{SCRATCH_PATH}/{PROGRAM}/{name}"), format!("{SCRATCH_PATH}/{PROGRAM}/{}", tables(name)))
+}
+
 /// Where the debugger has a folder of the staged sources.
-fn inside(folder: &str) -> String {
+pub(crate) fn inside(folder: &str) -> String {
     format!("{SCRATCH_PATH}/{DEBUG}/{folder}")
 }
 
@@ -371,11 +409,11 @@ impl io::Write for AtOnce {
 }
 
 /// Starts the debugger on a terminal inside, with the user's own passed on to it, and returns its status.
-#[allow(clippy::too_many_arguments)]
-fn start(e: &Env, pr: Prepared, folder: PathBuf, s: &dyn Confine, debugger: Debugger, program: &str, shows: bool, asked: &Asked, stdout: Sink, name: &str) -> Result<i32> {
+fn start(e: &Env, made: Made, debugger: Debugger, program: &str, asked: &Asked, stdout: Sink) -> Result<i32> {
+    let Made { pr, sandbox, folder, shows, name } = made;
     let top = fs::canonicalize(&pr.p.dir).map_err(io_err("cannot find the project")).map(|top| top.to_string_lossy().into_owned());
     let ready = top.and_then(|top| {
-        let command = command_of(debugger, program, name, &top, shows, asked.args);
+        let command = command_of(debugger, program, &name, &top, shows, asked.args);
         let command = on_terminal(kind_of(asked.terminal), asked.screen.size(), command)?;
         let (typed, keyboard) = io::pipe().map_err(io_err("cannot make a pipe"))?;
         asked.screen.open().map_err(io_err("cannot use the terminal"))?;
@@ -390,17 +428,7 @@ fn start(e: &Env, pr: Prepared, folder: PathBuf, s: &dyn Confine, debugger: Debu
         }
     };
     let stdout: Sink = Arc::new(Mutex::new(AtOnce(stdout)));
-    let spec = Spec {
-        given: [SOURCES, PROGRAM].map(|name| (name.to_string(), folder.join(name))).into(),
-        // They are copied in the order of their names. A program that is older than its sources would have gdb warn.
-        copies: [(DEBUG, SOURCES), (PROGRAM, PROGRAM)].map(|(to, from)| (to.to_string(), format!("{GIVEN_PATH}/{from}"))).into(),
-        command,
-        stdin: Some(Arc::new(typed.into())),
-        stdout: Some(stdout.clone()),
-        stderr: Some(stdout),
-        limits: asked.limits,
-        ..Spec::default()
-    };
+    let spec = Spec { stdout: Some(stdout.clone()), stderr: Some(stdout), ..beside(&folder, command, typed, asked.limits) };
     let is_over = Arc::new(AtomicBool::new(false));
     let (screen, over, cancel) = (asked.screen.clone(), is_over.clone(), e.cancel.clone());
     let typing = std::thread::spawn(move || {
@@ -409,7 +437,7 @@ fn start(e: &Env, pr: Prepared, folder: PathBuf, s: &dyn Confine, debugger: Debu
             cancel.cancel();
         }
     });
-    let ran = run_staged(e, pr, folder, s, spec, name);
+    let ran = run_staged(e, pr, folder, &*sandbox, spec, &name);
     is_over.store(true, Ordering::SeqCst);
     let _ = typing.join();
     asked.screen.close();
@@ -443,7 +471,7 @@ fn kind_of(terminal: &str) -> &str {
 /// program, its tables and its sources are. The tables name the project's files as the user has them, in `top`. If it `shows` the library's
 /// types, it reads the toolchain's own script for that.
 fn command_of(debugger: Debugger, path: &str, name: &str, top: &str, shows: bool, args: &[String]) -> Vec<String> {
-    let (program, tables) = (format!("{SCRATCH_PATH}/{PROGRAM}/{name}"), format!("{SCRATCH_PATH}/{PROGRAM}/{}", tables(name)));
+    let (program, tables) = placed(name);
     let (sources, script) = (inside(PROJECT), inside(&debugger.script()));
     let words = |all: &[&str]| all.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     match debugger {

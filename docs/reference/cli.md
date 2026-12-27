@@ -289,6 +289,28 @@ The debugger and the program run in the sandbox together:
   got from somebody else cannot run commands by being debugged.
 - **It has copies of the sources,** so that an edit you make meanwhile does not show. It has no network and none of your files.
 
+### What an editor asks `rack debug`
+
+`rack debug --dap` speaks the Debug Adapter Protocol on stdin and stdout, and starts the debugger's own server of it in the sandbox: gdb 14 or
+later, or else the `lldb-dap` of LLVM 18 or later. Without either it fails with `UNSUPPORTED_HOST` (exit 3). It debugs the program of the folder
+that it is started in. The launch request may have:
+
+| Field | What it gives |
+|---|---|
+| `args` | the program's arguments, a list of texts |
+| `package` | the member to debug, by its name, in a workspace |
+| `debugger` | `gdb` or `lldb`; by default the first that serves an editor |
+| `stopOnEntry` | `true` to stop at the start of `main` |
+| `noDebug` | `true` to run the same build without breakpoints |
+
+A field that only VS Code itself reads, such as `preLaunchTask`, is passed over. Any other is refused by its name: a project's
+configuration cannot have the debugger run a command or start another program.
+
+- **Your files open as they are on disk.** A file of the standard library or of a can opens to be read, as the build had it.
+- **What comes while the program is built waits,** in its order. `disconnect` ends the build.
+- **The program reads nothing on its stdin,** and what it writes goes to the editor's console, with the build's steps and errors.
+- **Not there:** attaching to a program that runs already, and debugging a test.
+
 ### Which commands wait for each other
 
 One command at a time has a project, or a workspace with all its members. These take it, and wait for the one that has it:

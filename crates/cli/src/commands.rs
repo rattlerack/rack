@@ -217,7 +217,7 @@ ended it.",
     Command {
         name: "debug",
         confines: true,
-        flags: &[MEMBER, flag("debugger", "gdb|lldb", false, "the debugger to use; by default, gdb if this machine has it, or else lldb")],
+        flags: &[MEMBER, flag("debugger", "gdb|lldb", false, "the debugger to use; by default, gdb if this machine has it, or else lldb"), switch("dap", "serve an editor, by the Debug Adapter Protocol on stdin and stdout")],
         offline: true,
         json: false,
         rest: true,
@@ -230,7 +230,11 @@ checked, and opens the debugger on it at your terminal. That is not the program 
 with `run`. The arguments after -- are the program's.
 
 The debugger and the program run confined, for as long as you like. The debugger reads no
-start-up file, neither yours nor one in the project.",
+start-up file, neither yours nor one in the project.
+
+With --dap an editor starts it and steps through the program in its own windows. The
+editor's launch request gives the arguments, the member and the debugger. That needs
+gdb 14 or later, or the lldb-dap of LLVM 18 or later.",
         ..PLAIN
     },
     Command {

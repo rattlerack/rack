@@ -176,3 +176,5 @@ debug
 --json debug --help
 debug --debugger lldb -- --fast
 debug now
+debug --dap --debugger gdb
+debug --dap -- --fast

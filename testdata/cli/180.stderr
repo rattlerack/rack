@@ -1,0 +1,2 @@
+error: rack debug --dap takes no debugger, member or arguments of the program
+hint: the editor gives them, as debugger, package and args of its launch request

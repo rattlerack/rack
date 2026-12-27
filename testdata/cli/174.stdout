@@ -1,4 +1,4 @@
-Usage: rack debug [--member MEMBER] [--debugger gdb|lldb] [-- ARGUMENTS...]
+Usage: rack debug [--member MEMBER] [--debugger gdb|lldb] [--dap] [-- ARGUMENTS...]
 
 Step through the program's lines in gdb or lldb.
 
@@ -11,8 +11,14 @@ with `run`. The arguments after -- are the program's.
 The debugger and the program run confined, for as long as you like. The debugger reads no
 start-up file, neither yours nor one in the project.
 
+With --dap an editor starts it and steps through the program in its own windows. The
+editor's launch request gives the arguments, the member and the debugger. That needs
+gdb 14 or later, or the lldb-dap of LLVM 18 or later.
+
   --member MEMBER      only the workspace's member of this name
   --debugger gdb|lldb  the debugger to use; by default, gdb if this machine has it, or
                        else lldb
+  --dap                serve an editor, by the Debug Adapter Protocol on stdin and
+                       stdout
 
 Every command also takes the flags that `rack --help` lists; this one not --json.

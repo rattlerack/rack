@@ -139,6 +139,17 @@ their fields and variants.
 
 [The reference](../reference/cli.md#what-rack-debug-starts) says what the debugger may do.
 
+### In an editor
+
+`rack debug --dap` serves an editor that speaks the Debug Adapter Protocol: Neovim, Emacs, Zed and Helix are some. Have the editor start it
+in the folder of the program, as an adapter on stdin and stdout, and send a launch request. No field is needed;
+[the reference](../reference/cli.md#what-an-editor-asks-rack-debug) has them all.
+
+It needs gdb 14 or later, or the `lldb-dap` of LLVM 18 or later. An older one works in a terminal, with `rack debug`.
+
+A program that reads its input finds none there: step through that one in a terminal.
+
+
 ## Build and measure
 
 ```sh

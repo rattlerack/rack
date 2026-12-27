@@ -1,12 +1,18 @@
 //! A person steps through a program: rack debug at a terminal, with the real toolchain, sandbox and debuggers.
 
 use std::fs;
-use std::time::Duration;
+use std::io::{BufReader, PipeWriter};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use rack_bazel::{PROGRAMS_PATH, look_path};
 use rack_e2e::*;
 use rack_journeys::Session;
 use rack_registrytest::{Catalog, Outcome};
+use rack_workflow::{gdb_version, of_the_system, wire};
+use serde_json::{Value, json};
 
 /// How long rack may take to check its inputs and build.
 const LONG: Duration = Duration::from_secs(15 * 60);
@@ -130,6 +136,25 @@ pub fn a_program_is_stepped_through_in_a_debugger() -> Outcome {
         return Err("needs gdb or lldb".into());
     }
 
+    // An editor, with each debugger that serves one; and with an older one alone, why there is none.
+    let serves = [
+        of_the_system("gdb").and_then(|gdb| gdb_version(&gdb)).is_some_and(|version| version >= 14).then_some("gdb"),
+        (std::iter::once("lldb-dap".to_string()).chain((18..=30).map(|v| format!("lldb-dap-{v}")))).any(|name| of_the_system(&name).is_some()).then_some("lldb"),
+    ];
+    let main = project.join("src/main.rt");
+    for debugger in serves.into_iter().flatten() {
+        let editor = Editor::start(a.scoped(&rack, &project, &["debug", "--dap"]));
+        editor.steps(debugger, &main, (inside, asked), has(&archive, &format!("debugger/rattle_{debugger}.py")));
+    }
+    if serves == [None, None] {
+        let mut editor = Editor::start(a.scoped(&rack, &project, &["debug", "--dap"]));
+        let launch = editor.asks("launch", json!({}));
+        let refused = editor.answered(launch);
+        assert!(refused["message"].as_str().is_some_and(|why| why.contains("neither gdb 14 or later nor the lldb-dap of LLVM 18 or later")), "{refused}");
+        println!("this machine's debuggers serve no editor: {}", refused["message"]);
+        editor.leaves(false);
+    }
+
     // The finished program is as it was, and rack run starts it without a build.
     assert_eq!(fs::read(project.join(".rack/out/stepped")).unwrap(), program);
     let ran = a.raw(&rack, &project, &["run"]);
@@ -140,4 +165,135 @@ pub fn a_program_is_stepped_through_in_a_debugger() -> Outcome {
     let e = debug(&[]).end_within(LONG);
     assert!(e.code != 0 && e.given_back && e.screen.iter().any(|l| l.contains(&format!("src/main.rt:{}", line_of("let mut total")))), "{e:?}");
     Ok(())
+}
+
+/// An editor that has rack debug --dap.
+struct Editor {
+    child: Child,
+    to: Option<PipeWriter>,
+    heard: Receiver<Value>,
+    /// What came before what was waited for.
+    all: Vec<Value>,
+    seq: i64,
+}
+
+impl Editor {
+    fn start(mut rack: Command) -> Editor {
+        let (from, to) = std::io::pipe().unwrap();
+        let mut child = rack.stdin(from).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+        // The command keeps its copy of the pipe until it is dropped.
+        drop(rack);
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let (say, heard) = channel();
+        std::thread::spawn(move || {
+            while let Ok(Some(m)) = wire::read(&mut out) {
+                if say.send(m).is_err() {
+                    return;
+                }
+            }
+        });
+        Editor { child, to: Some(to), heard, all: vec![], seq: 0 }
+    }
+
+    fn asks(&mut self, command: &str, arguments: Value) -> i64 {
+        self.seq += 1;
+        wire::write(self.to.as_mut().unwrap(), &json!({"seq": self.seq, "type": "request", "command": command, "arguments": arguments})).unwrap();
+        self.seq
+    }
+
+    #[track_caller]
+    fn hears(&mut self, patience: Duration, is: impl Fn(&Value) -> bool) -> Value {
+        if let Some(at) = self.all.iter().position(&is) {
+            return self.all.remove(at);
+        }
+        let deadline = Instant::now() + patience;
+        loop {
+            match self.heard.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(m) if is(&m) => return m,
+                Ok(m) => self.all.push(m),
+                Err(_) => panic!("it never came: {:#?}", self.all),
+            }
+        }
+    }
+
+    #[track_caller]
+    fn answered(&mut self, seq: i64) -> Value {
+        self.hears(ANSWER, |m| m["type"] == "response" && m["request_seq"] == seq)
+    }
+
+    #[track_caller]
+    fn asked(&mut self, command: &str, arguments: Value) -> Value {
+        let seq = self.asks(command, arguments);
+        let answer = self.answered(seq);
+        assert_eq!(answer["success"], true, "{answer}");
+        answer["body"].clone()
+    }
+
+    /// Where the program stopped: its thread, and the callers' names, files and lines.
+    #[track_caller]
+    fn stopped(&mut self) -> (Value, Vec<Value>) {
+        let thread = self.hears(ANSWER, |m| m["event"] == "stopped")["body"]["threadId"].clone();
+        let frames = self.asked("stackTrace", json!({"threadId": thread, "startFrame": 0, "levels": 20}))["stackFrames"].as_array().unwrap().clone();
+        (thread, frames)
+    }
+
+    /// A session as VS Code has it: a breakpoint, a step, a caller, values, a pause and the end.
+    #[track_caller]
+    fn steps(mut self, debugger: &str, main: &PathBuf, (inside, asked): (usize, usize), shows: bool) {
+        self.asked("initialize", json!({"clientID": "vscode", "adapterID": "rack", "pathFormat": "path", "linesStartAt1": true, "columnsStartAt1": true}));
+        self.asks("launch", json!({"type": "rack", "request": "launch", "name": "Debug", "__sessionId": "s", "debugger": debugger, "args": ["stay"], "stopOnEntry": true}));
+        self.hears(LONG, |m| m["event"] == "initialized");
+        let set = self.asked("setBreakpoints", json!({"source": {"path": main}, "breakpoints": [{"line": inside}]}));
+        assert_eq!((&set["breakpoints"][0]["verified"], &set["breakpoints"][0]["line"]), (&json!(true), &json!(inside)), "{debugger}: {set}");
+        self.asked("configurationDone", json!({}));
+        let at = |frame: &Value| (frame["source"]["path"].as_str().map(PathBuf::from), frame["line"].as_u64().unwrap() as usize);
+
+        let (thread, frames) = self.stopped();
+        assert_eq!(at(&frames[0]), (Some(main.clone()), line_of("let order = Order")), "{debugger} stops as main starts: {frames:?}");
+        self.asked("continue", json!({"threadId": thread}));
+        let (thread, frames) = self.stopped();
+        assert_eq!((at(&frames[0]), at(&frames[1])), ((Some(main.clone()), inside), (Some(main.clone()), asked)), "{debugger}: {frames:?}");
+        assert!(frames[0]["source"].get("sourceReference").is_none(), "the editor opens the user's own file: {frames:?}");
+        self.asked("next", json!({"threadId": thread}));
+        let (thread, frames) = self.stopped();
+        assert_eq!(at(&frames[0]), (Some(main.clone()), inside - 1), "{debugger}: {frames:?}");
+        if shows {
+            let scopes = self.asked("scopes", json!({"frameId": frames[0]["id"]}));
+            let mut all = vec![];
+            for scope in scopes["scopes"].as_array().unwrap().iter().filter(|s| s["name"] != "Registers") {
+                all.extend(self.asked("variables", json!({"variablesReference": scope["variablesReference"]}))["variables"].as_array().unwrap().clone());
+            }
+            assert!(all.iter().any(|v| v["name"] == "total" && v["value"] == "3"), "{debugger}: {all:?}");
+        }
+        // Into the library, whose text rack has.
+        self.asked("stepIn", json!({"threadId": thread}));
+        let (thread, frames) = self.stopped();
+        let source = frames[0]["source"].clone();
+        assert!(source["path"].as_str().is_some_and(|p| p.starts_with("/scratch/debug/library/")), "{debugger}: {frames:?}");
+        let text = self.asked("source", json!({"source": source, "sourceReference": source["sourceReference"]}))["content"].as_str().unwrap().to_string();
+        assert!(text.lines().count() >= at(&frames[0]).1, "{debugger}: {frames:?}");
+
+        self.asked("setBreakpoints", json!({"source": {"path": main}, "breakpoints": []}));
+        self.asked("continue", json!({"threadId": thread}));
+        self.hears(ANSWER, |m| m["event"] == "output" && m["body"]["output"].as_str().is_some_and(|o| o.contains("tea 12")));
+        self.asked("pause", json!({"threadId": thread}));
+        self.hears(ANSWER, |m| m["event"] == "stopped");
+        assert!(!self.all.iter().any(|m| m.to_string().contains("INTRUDED")), "{debugger} ran what the project brought");
+        self.leaves(true);
+    }
+
+    /// Ends the session, and rack with it.
+    #[track_caller]
+    fn leaves(mut self, is_well: bool) {
+        self.asked("disconnect", json!({"terminateDebuggee": true}));
+        let deadline = Instant::now() + ANSWER;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "rack stays after the goodbye");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.success(), is_well, "{status}");
+    }
 }

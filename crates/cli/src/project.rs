@@ -277,6 +277,9 @@ impl rack_workflow::Screen for OwnScreen {
 /// Runs the project's program in a debugger, and returns the debugger's status.
 pub(crate) fn debug(s: &Session) -> Result<i32> {
     let ctx = s.ctx;
+    if s.line.on("dap") {
+        return debug_for_editor(s);
+    }
     // Before anything is built: a person talks to the debugger.
     if !(ctx.attached.stdin && ctx.attached.stdout) || ctx.attached.background {
         return Err(Error::new(Code::InvalidArgument, "rack debug needs a terminal: you talk to the debugger there").hint("start it in a terminal, with neither its input nor its output from or to a file or another program"));
@@ -294,6 +297,23 @@ pub(crate) fn debug(s: &Session) -> Result<i32> {
     let terminal = (ctx.getenv)("TERM").map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
     let asked = rack_workflow::Asked { args: &s.line.rest, debugger, look: &rack_workflow::of_the_system, terminal: &terminal, screen: std::sync::Arc::new(OwnScreen), limits: rack_bazel::DEBUG_LIMITS };
     rack_workflow::debug(&workflow_env(ctx, m), &dir, &pick, s.global.offline, &asked, ctx.stdout.clone())
+}
+
+/// Serves an editor that runs the project's program in a debugger.
+fn debug_for_editor(s: &Session) -> Result<i32> {
+    let ctx = s.ctx;
+    if ctx.attached.stdin {
+        return Err(Error::new(Code::InvalidArgument, "rack debug --dap speaks with an editor, not with a person at a terminal").hint("have your editor start it; here, `rack debug` opens the debugger itself"));
+    }
+    if s.line.one("debugger").is_some() || s.line.one("member").is_some() || !s.line.rest.is_empty() {
+        return Err(Error::new(Code::InvalidArgument, "rack debug --dap takes no debugger, member or arguments of the program").hint("the editor gives them, as debugger, package and args of its launch request"));
+    }
+    let editor = rack_workflow::Editor::new(ctx.stdout.clone());
+    // Its stdout is the editor's, and what is reported goes there too.
+    let m = (ctx.environment)(ctx.getenv, &editor.progress())?;
+    let served = rack_workflow::Served { look: &rack_workflow::of_the_system, gdb: &rack_workflow::gdb_version, limits: rack_bazel::DEBUG_LIMITS };
+    let stdin = std::io::BufReader::new(std::io::stdin());
+    rack_workflow::debug_for_editor(&workflow_env(ctx, &m), &ctx.cwd()?, s.global.offline, &served, &editor, stdin)
 }
 
 pub(crate) fn project_command(s: &Session) -> Result<Answer> {

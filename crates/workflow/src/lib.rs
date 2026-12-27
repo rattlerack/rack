@@ -10,6 +10,7 @@ mod consumer;
 mod debug;
 mod declared;
 mod doc;
+mod editor;
 mod frozen;
 mod can;
 mod kept;
@@ -26,6 +27,7 @@ pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult
 pub use named::{did_not_run, listed};
 pub use pick::Pick;
 pub use debug::{Asked, Debugger, Screen, debug, of_the_system};
+pub use editor::{Editor, Served, debug_for_editor, gdb_version};
 pub use doc::{Documented, DocResult, doc, registry_reference};
 pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, Compiled, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, cache_prune, check, compiled, deps, fetch, run, test, verify};
 pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_check};

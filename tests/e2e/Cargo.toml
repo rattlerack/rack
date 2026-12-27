@@ -19,6 +19,7 @@ tar.workspace = true
 
 [dev-dependencies]
 rack-journeys.workspace = true
+rack-workflow.workspace = true
 rack-failure.workspace = true
 rack-transport.workspace = true
 rack-toolchain.workspace = true

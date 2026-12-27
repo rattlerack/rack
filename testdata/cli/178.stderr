@@ -1,2 +1,2 @@
 error: debug takes no argument, got 1
-hint: usage: rack debug [--member MEMBER] [--debugger gdb|lldb] [-- ARGUMENTS...]
+hint: usage: rack debug [--member MEMBER] [--debugger gdb|lldb] [--dap] [-- ARGUMENTS...]
