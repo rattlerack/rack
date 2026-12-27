@@ -63,12 +63,18 @@ pub(crate) fn check(name: &str, members: &[String], run: &Outcome, ended: Result
     if targets.values().any(|c| c.ran > 0) {
         return Ok(targets.into_iter().map(|(target, c)| (target, c.left_out)).collect());
     }
-    let refused = |why: String| Err(Error::new(Code::InvalidArgument, why).with("name", name));
     let ignored: Vec<&str> = targets.values().flat_map(|c| &c.ignored).map(String::as_str).collect();
+    let all: Vec<&str> = targets.values().flat_map(|c| &c.all).map(|t| t.name.as_str()).collect();
+    Err(refused(name, members, &ignored, all))
+}
+
+/// Why a name for which no test ran is refused: `ignored` are those that it names and that are ignored, and `all` every test
+/// of these members.
+pub(crate) fn refused(name: &str, members: &[String], ignored: &[&str], mut all: Vec<&str>) -> Error {
+    let refused = |why: String| Error::new(Code::InvalidArgument, why).with("name", name);
     if !ignored.is_empty() {
-        return refused(format!("{name} names only tests that are ignored, and none ran: {}", listed(&ignored)));
+        return refused(format!("{name} names only tests that are ignored, and none ran: {}", listed(ignored)));
     }
-    let mut all: Vec<&str> = targets.values().flat_map(|c| &c.all).map(|t| t.name.as_str()).collect();
     let whose = members.join(", ");
     if all.is_empty() {
         return refused(format!("no test is named {name}: {whose} {} no tests", if members.len() == 1 { "has" } else { "have" }));

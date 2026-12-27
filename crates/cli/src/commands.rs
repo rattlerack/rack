@@ -168,7 +168,7 @@ nothing and runs no test, and its pass is not a build's.",
         name: "test",
         confines: true,
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "run only the test of this name, or all whose names contain it" }],
-        flags: &[MEMBER, ALL],
+        flags: &[MEMBER, ALL, switch("again", "run the tests even where nothing has changed since they passed")],
         offline: true,
         steps: &["inputs", "proof results", "build and tests"],
         what: "run the tests from the lock",
@@ -176,10 +176,14 @@ nothing and runs no test, and its pass is not a build's.",
 of a workspace it is for that member, and at the workspace's top for all of them. A
 project without tests is built, and passes.
 
+Where the files, the lock, the toolchain, the build's options and rack are the same as
+when the tests last passed, rack says when that was and runs nothing. A test that fails
+only now and then, because of time or threads, goes on passing so: --again runs it.
+
 NAME is as rack prints it, such as wire::tests::adds, or a part of that. The same is built
 and proved as without it. rack says which tests ran and how many did not, and fails when
 no test has the name.",
-        result: "{target, tests, notRun, passed, only, notProved: [{name, version, provedOn}]}; in a workspace, members: [{name, target, tests, notRun}]",
+        result: "{target, tests, notRun, unchangedSince, passed, only, notProved: [{name, version, provedOn}]}, unchangedSince null for tests that ran; in a workspace, members: [{name, target, tests, notRun, unchangedSince}]",
         ..PLAIN
     },
     Command {

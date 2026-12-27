@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Ended, Library, Project, Purpose, Tests, Work, Workspace, library, member_path};
+use rack_project::{Ended, Library, Project, Purpose, Work, Workspace, library, member_path};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
 use rack_toolchain::{Installed, Manager};
@@ -15,7 +15,7 @@ use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Proved, Use, locked_state};
 
 use crate::archive::{generation_toolchain, temp_dir};
-use crate::built::{Builds, Found, Inputs, Made, clock};
+use crate::built::{Artifacts, Found, FoundTests, Inputs, Passed, Records, clock, tests_of};
 use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, frozen_releases, locked_inputs, record_of, refs, toolchain_record_of};
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
@@ -242,6 +242,8 @@ pub struct Tested {
     pub tests: Vec<String>,
     /// How many tests the name given left out.
     pub left_out: usize,
+    /// When they passed, where nothing has changed since and they did not run again.
+    pub unchanged_since: Option<Time>,
 }
 
 /// rack test's result.
@@ -252,8 +254,6 @@ pub struct TestResult {
     pub passed: bool,
     /// The name of the tests that ran, or none for all.
     pub only: Option<String>,
-    /// Whether proof results may have been taken, and not every proof checked by this run.
-    pub took_results: bool,
     /// The cans whose proofs were not part of the run.
     pub not_proved: Vec<NotProved>,
 }
@@ -541,9 +541,9 @@ pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildRes
     })
 }
 
-/// The records of the builds of one member of what `st` stages, whose folder is `top`.
-fn builds(e: &Env, top: &Path, st: &Staged, name: &str) -> Result<Builds> {
-    Builds::of(e.manager.dirs.builds(), e.lock_wait, top, name, st.first_artifact(name))
+/// The records of one member of what `st` stages, whose folder is `top`.
+fn records(e: &Env, top: &Path, st: &Staged, name: &str) -> Result<Records> {
+    Records::of(e.manager.dirs.builds(), e.lock_wait, top, name, st.first_artifact(name))
 }
 
 /// All that a build of the member `name` is made from, with these files of the project's.
@@ -557,18 +557,18 @@ fn built_already(e: &Env, pr: &Prepared, st: &Staged) -> Result<Vec<(String, Fou
     let toolchain = &pr.inst().record.archive_sha256;
     let look = |name: &String| {
         let now = inputs(pr, st, name, files.remove(name).unwrap_or_default());
-        Ok((name.clone(), builds(e, &pr.p.dir, st, name)?.look(&now, |key| crate::proofs::imported_now(e, toolchain, key))?))
+        Ok((name.clone(), records(e, &pr.p.dir, st, name)?.look(&now, |key| crate::proofs::imported_now(e, toolchain, key))?))
     };
     pr.picked.iter().map(look).collect()
 }
 
-/// Takes back the records of builds that a run of `st` puts in doubt: one that failed on the very inputs of such a build.
+/// Takes back the records that a run of `st` puts in doubt: one that failed on the very inputs of such a build or pass.
 /// `read` are the files that the run read, by member, and `toolchain` the digest of its archive.
 pub(crate) fn take_back(e: &Env, top: &Path, st: &Staged, (toolchain, lock): (&str, &[u8]), read: &BTreeMap<String, BTreeMap<String, String>>, work: &Work, ended: Ended) {
     for (name, files) in read {
         let inputs = Inputs::new(toolchain, st.options(name), lock, files.clone(), st.without_below(name));
-        if let Err(why) = builds(e, top, st, name).and_then(|b| b.did_not_pass(&inputs, work, ended)) {
-            e.progress.warning(format!("the last build of {name} was made from the same files, and its record cannot be removed, so `rack build` may go on using it: {why}"));
+        if let Err(why) = records(e, top, st, name).and_then(|b| b.did_not_pass(&inputs, work, ended)) {
+            e.progress.warning(format!("what is on record of {name} was made from the same files, and cannot be removed, so rack may go on using it: {why}"));
         }
     }
 }
@@ -636,8 +636,8 @@ fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>) -> Result<BuildRes
             }
         }
         for (name, files) in run.read {
-            let made = Made { files: made.remove(&name).unwrap_or_default(), imported: imported.clone(), proofs: report.clone() };
-            if let Err(why) = builds(e, &pr.p.dir, &st, &name).and_then(|b| b.record(inputs(pr, &st, &name, files), made)) {
+            let made = Artifacts { files: made.remove(&name).unwrap_or_default(), proofs: report.clone() };
+            if let Err(why) = records(e, &pr.p.dir, &st, &name).and_then(|r| r.built(inputs(pr, &st, &name, files), imported.clone(), made)) {
                 e.progress.warning(format!("this build of {name} is not on record, so the next one builds again: {why}"));
             }
         }
@@ -653,45 +653,95 @@ fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>) -> Result<BuildRes
 /// every proof checked. A project without tests is built, and its result says that it has none. With
 /// `only` the same is built and proved, and of the tests only those of that name run: the one whose whole name it is, or
 /// else each whose name contains it. A name that no test of the members picked has fails with INVALID_ARGUMENT.
-pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<TestResult> {
+///
+/// The tests of a member that passed on all that they would be made from now are not run, unless `again` asks for it. Whether
+/// a name names a test is known of all the members together, so with `only` either all of them are tested or none.
+pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>, again: bool) -> Result<TestResult> {
     only.map_or(Ok(()), crate::named::validate)?;
     with_prepared(e, dir, pick, offline, |pr| {
-        let s = (e.sandbox)()?;
-        let (out, parent) = export_dir(&pr.p)?;
         let mut st = frozen_staged(e, pr);
-        // Read-only, and nothing is taken out: the project's own code runs beside them.
-        st.only = only.map(str::to_string);
-        let reusing = reusing(e, pr, Purpose::Test)?;
-        st.results = reusing.as_ref().map(Reusing::given);
-        let not_proved = leave_out(e, pr, &mut st, Purpose::Test)?;
-        let step = e.progress.begin("build and tests");
-        e.progress.working_on(shown(&st, str::to_string));
-        let (run, err) = test_staged(e.cancel, &*s, &st, &out);
-        if let (Some(run), Err(err)) = (&run, &err) {
-            let work = Work::Tests(only.map_or(Tests::All, |name| Tests::Named(name.into())));
-            take_back(e, &pr.p.dir, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &work, run.ended_with(err, &st));
+        let not_proved = without_here(e, pr, &mut st, Purpose::Test);
+        let mut files = st.target_files_now()?;
+        let toolchain = &pr.inst().record.archive_sha256;
+        let (mut there, mut complete, mut changed) = (vec![], vec![], vec![]);
+        for name in &pr.picked {
+            let now = inputs(pr, &st, name, files.remove(name).unwrap_or_default());
+            match records(e, &pr.p.dir, &st, name)?.look_tests(only, again, &now, |key| crate::proofs::imported_now(e, toolchain, key))? {
+                FoundTests::Passed { at, target, tests, left_out, all } => {
+                    complete.push(all);
+                    there.push(Tested { name: name.clone(), target, tests, left_out, unchanged_since: Some(at) });
+                }
+                FoundTests::Run { why } => changed.push((name.clone(), why)),
+            }
         }
-        // Before the logs become the project's.
-        let untested = run.as_ref().map(|r| r.untested.clone()).unwrap_or_default();
-        let left_out = run.as_ref().map(|r| r.left_out.clone()).unwrap_or_default();
-        let passed = run.as_ref().and_then(|r| r.outcome.as_ref()).map_or(Ok(BTreeMap::new()), |o| o.passed_tests());
-        let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
-        let _ = rack_project::remove_tree(&parent);
-        result?;
-        let mut passed = passed?;
-        let how = match (not_proved.is_empty(), st.results.is_some()) {
-            (false, _) => format!("your own proofs checked, not those of {}", names_of(&not_proved)),
-            (true, true) => "each proof checked or its result taken".into(),
-            (true, false) => "every proof checked".into(),
-        };
-        let ran = if untested.len() == pr.picked.len() { "no tests".into() } else { format!("{} passed", count_of(passed.values().map(Vec::len).sum(), "test")) };
-        step.done(format!("{how}, {ran}"));
-        let tested = pr.picked.iter().map(|name| {
-            let target = (!untested.contains(name)).then(|| st.label(name, &rack_project::test_target(name)));
-            Tested { name: name.clone(), left_out: left_out.get(name).copied().unwrap_or(0), tests: target.as_ref().and_then(|t| passed.remove(t)).unwrap_or_default(), target }
-        });
-        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true, only: st.only.clone(), took_results: st.results.is_some(), not_proved })
+        if let Some(name) = only.filter(|_| changed.is_empty() && there.iter().all(|t| t.tests.is_empty())) {
+            // What a run would say is known where every test is on record.
+            match complete.into_iter().collect::<Option<Vec<Passed>>>() {
+                Some(all) => {
+                    let whole = all.iter().flat_map(|p| p.tests.iter().chain(&p.ignored)).any(|t| t == name);
+                    let ignored: Vec<&str> = all.iter().flat_map(|p| &p.ignored).filter(|t| if whole { *t == name } else { t.contains(name) }).map(String::as_str).collect();
+                    let every = all.iter().flat_map(|p| p.tests.iter().chain(&p.ignored)).map(String::as_str).collect();
+                    return Err(crate::named::refused(name, &pr.picked, &ignored, every));
+                }
+                None => changed = pr.picked.iter().map(|n| (n.clone(), None)).collect(),
+            }
+        }
+        for (name, why) in &changed {
+            let of = if pr.picked.len() == 1 { String::new() } else { format!("{name} ") };
+            why.iter().for_each(|why| e.progress.note(format!("tests {of}again: {why}")));
+        }
+        if !changed.is_empty() {
+            let names = if only.is_some() { std::mem::take(&mut there); pr.picked.clone() } else { changed.into_iter().map(|(name, _)| name).collect() };
+            there.extend(test_prepared(e, pr, names, only)?);
+        }
+        there.sort_by_key(|t| pr.picked.iter().position(|n| *n == t.name));
+        Ok(TestResult { workspace: pr.w.listed, tested: there, passed: true, only: only.map(str::to_string), not_proved })
     })
+}
+
+/// Runs the tests of these members, or those of the name `only`, whatever is on record of them.
+fn test_prepared(e: &Env, pr: &Prepared, names: Vec<String>, only: Option<&str>) -> Result<Vec<Tested>> {
+    let s = (e.sandbox)()?;
+    let (out, parent) = export_dir(&pr.p)?;
+    // Read-only, and nothing is taken out: the project's own code runs beside them.
+    let mut st = Staged { targets: names, only: only.map(str::to_string), ..frozen_staged(e, pr) };
+    let reusing = reusing(e, pr, Purpose::Test)?;
+    st.results = reusing.as_ref().map(Reusing::given);
+    let imported = reusing.as_ref().map(Reusing::imported_at_hand).transpose()?.unwrap_or_default();
+    let not_proved = leave_out(e, pr, &mut st, Purpose::Test)?;
+    let step = e.progress.begin("build and tests");
+    e.progress.working_on(shown(&st, str::to_string));
+    let (run, err) = test_staged(e.cancel, &*s, &st, &out);
+    if let (Some(run), Err(err)) = (&run, &err) {
+        take_back(e, &pr.p.dir, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Tests(tests_of(only)), run.ended_with(err, &st));
+    }
+    // Before the logs become the project's.
+    let outcome = run.as_ref().and_then(|r| r.outcome.as_ref());
+    let (passed, ignored) = (outcome.map_or(Ok(BTreeMap::new()), |o| o.passed_tests()), outcome.map_or(Ok(BTreeMap::new()), |o| o.ignored_tests()));
+    let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
+    let _ = rack_project::remove_tree(&parent);
+    result?;
+    let (mut passed, mut ignored, run) = (passed?, ignored?, run.expect("finished tests have their run"));
+    let how = match (not_proved.is_empty(), st.results.is_some()) {
+        (false, _) => format!("your own proofs checked, not those of {}", names_of(&not_proved)),
+        (true, true) => "each proof checked or its result taken".into(),
+        (true, false) => "every proof checked".into(),
+    };
+    let ran = if run.untested.len() == st.targets.len() { "no tests".into() } else { format!("{} passed", count_of(passed.values().map(Vec::len).sum(), "test")) };
+    step.done(format!("{how}, {ran}"));
+    let mut tested = vec![];
+    for (name, files) in run.read {
+        let target = (!run.untested.contains(&name)).then(|| st.label(&name, &rack_project::test_target(&name)));
+        let of = |all: &mut BTreeMap<String, Vec<String>>| target.as_ref().and_then(|t| all.remove(t)).unwrap_or_default();
+        let (tests, left_out) = (of(&mut passed), run.left_out.get(&name).copied().unwrap_or(0));
+        let ignored = if only.is_some() { vec![] } else { of(&mut ignored) };
+        let pass = Passed { only: only.map(str::to_string), target: target.clone(), tests: tests.clone(), ignored, left_out };
+        if let Err(why) = records(e, &pr.p.dir, &st, &name).and_then(|r| r.passed(inputs(pr, &st, &name, files), imported.clone(), pass)) {
+            e.progress.warning(format!("that the tests of {name} passed is not on record, so the next `rack test` runs them again: {why}"));
+        }
+        tested.push(Tested { name, target, tests, left_out, unchanged_since: None });
+    }
+    Ok(tested)
 }
 
 /// rack check's result.

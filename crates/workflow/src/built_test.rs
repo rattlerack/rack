@@ -10,7 +10,7 @@ use rack_bazel::{Confine, RunResult, Spec};
 use rack_failure::{Code, Result};
 use rack_transport::Cancel;
 
-use crate::built::{Record, read};
+use crate::built::{Artifacts, Of, Record, read};
 use crate::proofs_test::{bundle, index, key, record};
 use crate::untested_test::{Fails, PLAIN, Played, library};
 use crate::members_test::{lock_by_hand as lock_members, workspace};
@@ -203,8 +203,8 @@ fn a_build_of_the_same_is_used_by_rack_build_too() {
 fn a_failure_on_the_same_files_takes_the_build_back() {
     type Command = fn(&Env, &Path) -> Result<()>;
     let verify: Command = |e, dir| verify(e, dir, &Pick::Here, false).map(drop);
-    let test: Command = |e, dir| test(e, dir, &Pick::Here, false, None).map(drop);
-    let named: Command = |e, dir| crate::test(e, dir, &Pick::Here, false, Some("is_seven")).map(drop);
+    let test: Command = |e, dir| test(e, dir, &Pick::Here, false, None, false).map(drop);
+    let named: Command = |e, dir| crate::test(e, dir, &Pick::Here, false, Some("is_seven"), false).map(drop);
     let builds: Command = |e, dir| build(e, dir, &Pick::Here, false).map(drop);
     let proof = |target| Fails::Action(target, "RattleTheorem");
     let cases = [
@@ -250,6 +250,112 @@ fn a_failure_on_the_same_files_takes_the_build_back() {
     on(&f, &e, &failing(proof("//:app")), &|e| assert!(builds(e, &dir).is_err()));
     fs::write(dir.join(".rack/out/app"), "built").unwrap();
     build_again(&f, &e, &m, &dir).1.built_first();
+}
+
+/// What rack test says of the only member, and whether anything ran.
+fn test_on(f: &Fixture, e: &Env, m: &Machine, dir: &Path, only: Option<&str>, again: bool) -> (Tested, Did) {
+    let tested = std::cell::RefCell::new(vec![]);
+    let did = on(f, e, m, &|e| *tested.borrow_mut() = test(e, dir, &Pick::Here, false, only, again).unwrap().tested);
+    (tested.into_inner().remove(0), did)
+}
+
+/// A library with the test wire::is_seven, which the played Bazel's log names too.
+fn tested_library(f: &Fixture) -> PathBuf {
+    library(f, &format!("{PLAIN}\n#[test]\nfn is_seven() {{\n    assert!(seven() == 7);\n}}\n"))
+}
+
+#[test]
+fn tests_that_passed_run_again_only_after_a_change_or_when_asked() {
+    let f = Fixture::new();
+    let (e, m, dir) = (f.env(), machine(), tested_library(&f));
+    let (first, did) = test_on(&f, &e, &m, &dir, None, false);
+    assert!(did.built && !did.said.contains("tests again") && first.unchanged_since.is_none() && first.tests == ["wire::is_seven"], "{first:?} {did:?}");
+    // All of them speak for the one, by its whole name or a part of it, and for all of them.
+    for only in [None, Some("wire::is_seven"), Some("seven")] {
+        let (there, did) = test_on(&f, &e, &m, &dir, only, false);
+        assert!(!did.built && there.unchanged_since.is_some(), "{only:?}: {there:?} {did:?}");
+        assert_eq!(Tested { unchanged_since: None, ..there }, first, "{only:?}");
+    }
+    // A name of none is refused from what is on record.
+    let did = on(&f, &e, &m, &|e| want_code("no such test", test(e, &dir, &Pick::Here, false, Some("eight"), false), Code::InvalidArgument, "no test of wire has eight in its name; there is: wire::is_seven"));
+    assert!(!did.built, "{did:?}");
+    let (again, did) = test_on(&f, &e, &m, &dir, None, true);
+    assert!(did.built && again.unchanged_since.is_none() && !did.said.contains("tests again"), "{did:?}");
+    assert!(!test_on(&f, &e, &m, &dir, None, false).1.built);
+
+    let source = dir.join("src/lib.rt");
+    let edit = || fs::write(&source, fs::read_to_string(&source).unwrap() + "\n").unwrap();
+    edit();
+    let (_, did) = test_on(&f, &e, &m, &dir, Some("seven"), false);
+    assert!(did.built && did.said.contains("tests again: src/lib.rt has changed"), "{did:?}");
+    // Some tests speak for the same name, and for no other and not for all.
+    assert!(!test_on(&f, &e, &m, &dir, Some("seven"), false).1.built);
+    assert!(test_on(&f, &e, &m, &dir, Some("is_seven"), false).1.built);
+    assert!(test_on(&f, &e, &m, &dir, None, false).1.built);
+    // What passed of all of them stays when some of them pass again.
+    test_on(&f, &e, &m, &dir, Some("seven"), true);
+    assert!(!test_on(&f, &e, &m, &dir, None, false).1.built);
+    // Neither takes what the other left: a build is not tested, and what the tests built is no build.
+    assert!(build_again(&f, &e, &m, &dir).1.built);
+    edit();
+    build_again(&f, &e, &m, &dir);
+    assert!(test_on(&f, &e, &m, &dir, None, false).1.built);
+}
+
+// A test that is seen to fail does not go on passing from the record, whoever saw it; what says nothing of it changes nothing.
+#[test]
+fn a_failure_takes_back_that_the_tests_passed() {
+    let f = Fixture::new();
+    let (e, m, dir) = (f.env(), machine(), tested_library(&f));
+    let failing = |fails| Machine { bazel: Played { fails, ..m.bazel.clone() }, ..m.clone() };
+    let proof = |target| Fails::Action(target, "RattleTheorem");
+    type Command = fn(&Env, &Path) -> Result<()>;
+    let all: Command = |e, dir| test(e, dir, &Pick::Here, false, None, true).map(drop);
+    let named: Command = |e, dir| test(e, dir, &Pick::Here, false, Some("seven"), true).map(drop);
+    let verify: Command = |e, dir| verify(e, dir, &Pick::Here, false).map(drop);
+    test_on(&f, &e, &m, &dir, None, false);
+    for (what, command, fails, taken_back) in [
+        ("a test fails", all, Fails::Test, true),
+        ("one by its name fails", named, Fails::Test, true),
+        ("a proof fails in rack verify", verify, proof("//:wire"), true),
+        ("a proof of a test fails in rack verify", verify, proof("//:wire_test"), true),
+        ("memory runs out", all, Fails::ShortOfMemory("//:wire", "RattleTheorem"), false),
+        ("the run is cancelled", all, Fails::Cancelled, false),
+    ] {
+        on(&f, &e, &failing(fails), &|e| assert!(command(e, &dir).is_err(), "{what}"));
+        let (_, did) = test_on(&f, &e, &m, &dir, None, false);
+        assert_eq!(did.built, taken_back, "{what}: {did:?}");
+    }
+    // Nor is the record another user's, or another place's.
+    let theirs = f.temp("theirs");
+    fs::rename(&dir, &theirs).unwrap();
+    assert!(test_on(&f, &e, &m, &theirs, None, false).1.built);
+}
+
+// What an imported result proved for the tests is not known from the run itself, in which the project's code ran: every one
+// that was at hand counts.
+#[test]
+fn removing_an_imported_result_takes_back_the_tests_that_had_it_at_hand() {
+    let f = Fixture::new();
+    let (e, m, dir) = (f.env(), machine(), tested_library(&f));
+    let inst = f.manager.use_toolchain("0.1.0").unwrap();
+    let (toolchain, mut able) = (inst.record.archive_sha256.clone(), inst.manifest.clone());
+    inst.release().unwrap();
+    able.bazel.build_flags = vec!["--define=reuse=off".into()];
+    let (file, data) = (f.temp("results"), record(&key(1), b"proved"));
+    bundle(&file, &[index(&toolchain, &[(key(1), &data)]), (format!("{}.tar", key(1)), data.clone())]);
+    proofs_import(&e, &file, None).unwrap();
+    let reusing = Reusing::start(&e, &able, &toolchain, rack_project::Purpose::Test).unwrap().unwrap();
+    let at_hand = reusing.imported_at_hand().unwrap();
+    assert_eq!(at_hand, BTreeMap::from([(key(1), rack_project::sha256(&data))]));
+    drop(reusing);
+
+    test_on(&f, &e, &m, &dir, None, false);
+    change_record(&f, |r| r.imported = at_hand.clone());
+    assert!(!test_on(&f, &e, &m, &dir, None, false).1.built);
+    proofs_remove(&e, true).unwrap();
+    let (_, did) = test_on(&f, &e, &m, &dir, None, false);
+    assert!(did.built && did.said.contains("tests again: an imported proof result that was at hand is no longer kept"), "{did:?}");
 }
 
 #[test]
@@ -450,7 +556,10 @@ fn an_export_that_lacks_a_result_has_the_next_build_made() {
     let last = |n| fs::write(dir.join(".rack/reports").join(REPORT), serde_json::to_vec(&report(n)).unwrap()).unwrap();
     // The last build was of one part, and an earlier one, still in use, of the other.
     last(1);
-    change_record(&f, |r| r.proofs = Some(report(2)));
+    change_record(&f, |r| {
+        let Of::Build(Artifacts { proofs, .. }) = &mut r.of else { panic!("{r:?}") };
+        *proofs = Some(report(2));
+    });
     assert_eq!(proofs_export(&e, &dir, &f.temp("both")).unwrap().records, 2);
     build_again(&f, &e, &m, &dir).1.nothing_built();
 
@@ -500,8 +609,10 @@ impl Confine for OfMembers {
             return Ok(RunResult::default());
         }
         self.0.bazel.ran.lock().unwrap().push("build".into());
+        let tests = spec.command.iter().filter(|w| w.ends_with("_test") && spec.command.iter().any(|w| w == "test"));
+        let passed: String = tests.map(|t| format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n")).collect();
         for log in &spec.logs {
-            write(format!("logs/{log}"), "{\"id\":{},\"finished\":{}}\n");
+            write(format!("logs/{log}"), &if log == rack_bazel::EVENTS_LOG { format!("{passed}{{\"id\":{{}},\"finished\":{{}}}}\n") } else { "ok      it::holds\n1 passed, 0 failed\n".into() });
         }
         spec.results.iter().for_each(|r| write(format!("results/{r}"), "built"));
         Ok(RunResult::default())
@@ -573,6 +684,20 @@ fn a_workspaces_program_is_built_again_for_the_members_that_it_uses() {
     add("crates/a/src/lib.rt");
     assert_eq!(build_all().0, ["app", "floor", "mid"]);
     assert!(build_all().0.is_empty());
+
+    // So does rack test.
+    let test_all = || {
+        let all = test(&e, &top, &Pick::All, false, None, false).unwrap().tested;
+        assert_eq!(all.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), order, "each member once, in their order");
+        let mut ran: Vec<String> = all.into_iter().filter(|t| t.unchanged_since.is_none()).map(|t| t.name).collect();
+        ran.sort();
+        ran
+    };
+    assert_eq!(test_all(), ["app", "aside", "floor", "mid"]);
+    assert!(test_all().is_empty());
+    add("aside/src/lib.rt");
+    assert_eq!(test_all(), ["aside"]);
+    assert!(test_all().is_empty());
 }
 
 #[test]

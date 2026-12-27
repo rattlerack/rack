@@ -335,7 +335,7 @@ impl Confine for Scripted {
                 _ if log == rack_bazel::EVENTS_LOG => events.clone(),
                 Some(_) if log.ends_with(".test-list") => TESTS.iter().enumerate().map(|(i, t)| format!("{i} {t} \n")).collect(),
                 Some(name) => TESTS.iter().filter(|t| t.contains(name.as_str())).map(|t| format!("ok      {t}\n")).collect(),
-                None => "test app::adds ... ok\ntest app::clamps ... ok\n".into(),
+                None => TESTS.iter().map(|t| format!("ok      {t}\n")).collect(),
             };
             write(format!("logs/{log}"), text);
         }

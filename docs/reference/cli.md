@@ -198,7 +198,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
 | `build` | Builds the project from its lock, and copies the result to `.rack/out/`, or uses the last build [if nothing has changed since](#when-rack-builds). A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out, with a warning. It fails with `RESOLUTION` (exit 5), before it builds anything, when that leaves a can to be built without proofs whose own `#![targets(…)]` does not name this platform. | `{target, artifactPath, unchangedSince, verdict, toolchain, proofsChecked, proofResults, notProved}`. `verdict` is whether a program was proved as a whole, or null for a library. `proofsChecked` is `false` when the proofs of a can were left out, and `notProved` lists each such can, `{name, version, provedOn}`, with the platforms that have its proofs. `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results and where nothing was built. `unchangedSince` is the time of the build that was used, such as `2026-12-27T14:02:11Z`, or null for a new one; in a workspace each of the `members` has its own |
-| `test [NAME]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It leaves out the proofs that `build` does, and keeps no result. | `{target, tests, notRun, passed, only, notProved}`: `tests` names each that ran, `notRun` counts those that NAME left out, `only` is NAME or null, and `notProved` is as for `build`; for a project without tests, `target` is null and `tests` empty |
+| `test [NAME] [--again]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. Where [nothing has changed](#when-rack-builds) since they passed, it runs nothing and says when that was; `--again` runs them all the same. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It leaves out the proofs that `build` does, and keeps no result. | `{target, tests, notRun, unchangedSince, passed, only, notProved}`: `tests` names each that ran, `notRun` counts those that NAME left out, `unchangedSince` is when they passed if they did not run again, or null, `only` is NAME or null, and `notProved` is as for `build`; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, and writes the trust report `.rack/reports/trust-report.md`. It keeps what it proved for later builds. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Runs the program in the sandbox with ARGS. It starts the one that the last build made if nothing has changed since, and [builds it first](#when-rack-builds) otherwise. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
 | `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to `.rack/doc/`, in place of those there. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
@@ -269,12 +269,22 @@ builds again: src/main.rt has changed
 A build that is used again was as thorough as a new one: every proof was checked, or its result taken, when it was made.
 `rack verify` uses none, and checks everything from scratch.
 
+`rack test` does the same with the tests of each project or member. Where all of the above but the last is as it was when they passed, it says
+when that was, and runs nothing. A pass of all the tests answers for a NAME too, and a pass of a NAME for the same NAME alone. Every
+imported proof result counts that was kept when they ran. A test that fails only now and then, because of time or
+threads, goes on passing in this way: `rack test --again` runs it.
+
+```text
+app: 12 tests passed at 14:02, and nothing has changed since
+tests again: src/main.rt has changed
+```
+
 A failure takes the last build back, so that it is not used again, when it is of the same files, lock, toolchain and options, and what
 failed is the build or a proof: in `build`, `run`, `test`, `verify` or `can prepare`. A test that fails in `rack test` does not, since the
-program is built without its tests; in `verify` and `can prepare` it does. A command that was cancelled, or that ran out of memory or
+program is built without its tests; in `verify` and `can prepare` it does. That the tests passed is taken back by any of these failures. A command that was cancelled, or that ran out of memory or
 time, says nothing of the project, and changes nothing.
 
-rack compares with a record that it keeps in `$XDG_CACHE_HOME/rack/builds/`, and never with anything in the project. So
+rack compares with records that it keeps in `$XDG_CACHE_HOME/rack/builds/`, and never with anything in the project. So
 it builds a project that you got with a `.rack/` in it, and one that you moved or copied.
 
 ### Which commands wait for each other
@@ -468,7 +478,8 @@ the project. What is shorter is the run of the tests, and what you read of it. r
 did not. A test that was left out cannot fail the command, so run `rack test` before you rely on the project.
 
 A NAME that no test has fails with `INVALID_ARGUMENT`, and so does one that only tests with `#[ignore]` have. The error
-lists the project's tests, the closest first. It comes after the build, since the compiler is what knows every test.
+lists the project's tests, the closest first. It comes after the build, since the compiler is what knows every test, unless all
+the tests have passed and nothing has changed since.
 
 ### A project without tests
 
@@ -597,7 +608,7 @@ The logs hold what was written as it was, so they name files by their paths insi
 | Path | What it holds |
 |---|---|
 | `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record |
-| `$XDG_CACHE_HOME/rack/` (default `~/.cache/rack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `builds/`, a record of the last build of each project and member, by which rack tells [whether to build](#when-rack-builds); `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
+| `$XDG_CACHE_HOME/rack/` (default `~/.cache/rack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `builds/`, records of the last build of each project and member and of the last pass of its tests, by which rack tells [whether to build or test](#when-rack-builds); `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
 | `$XDG_CONFIG_HOME/rattlerack/config.json` (default `~/.config/rattlerack/`) | the default toolchain |
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |

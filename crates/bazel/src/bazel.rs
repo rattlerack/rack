@@ -412,6 +412,11 @@ impl Outcome {
         self.test_logs.iter().map(|(target, log)| Ok((target.clone(), read_log(log)?.passed))).collect()
     }
 
+    /// The tests that are ignored and did not run, by name, of each target.
+    pub fn ignored_tests(&self) -> Result<BTreeMap<String, Vec<String>>> {
+        self.test_logs.iter().map(|(target, log)| Ok((target.clone(), read_log(log)?.ignored))).collect()
+    }
+
     /// Of a run that chose among the tests: which there are and which ran, of each target.
     pub fn chosen_tests(&self) -> Result<BTreeMap<String, Chosen>> {
         let of = |(target, list): (&String, &PathBuf)| {

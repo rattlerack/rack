@@ -315,7 +315,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             }
             Ok(a)
         }
-        "test" => rack_workflow::test(&e, &dir, &pick, offline, line.one("name")).map(|r| tested(&r)),
+        "test" => rack_workflow::test(&e, &dir, &pick, offline, line.one("name"), line.on("again")).map(|r| tested(&r)),
         _ => rack_workflow::verify(&e, &dir, &pick, offline).map(|r| {
             let path = r.trust_report_path.to_string_lossy().into_owned();
             let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))];
@@ -371,23 +371,34 @@ fn not_proved_json(cans: &[rack_workflow::NotProved]) -> J {
 /// What rack test says of the tests that passed, and, when they were named, of those that did not run.
 fn tested(r: &rack_workflow::TestResult) -> Answer {
     let count = |n: usize| J::Int(n as i64);
-    let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests)), ("notRun", count(t.left_out))];
+    let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests)), ("notRun", count(t.left_out)), ("unchangedSince", t.unchanged_since.map_or(J::Null, |at| J::str(rack_schema::format_time(at))))];
     let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only)), ("notProved", not_proved_json(&r.not_proved))]);
     let of_one = |t: &rack_workflow::Tested| {
         let (ran, all) = (t.tests.len(), t.tests.len() + t.left_out);
         let count = if r.only.is_some() { format!("{ran} of {all}") } else { ran.to_string() };
         format!("{}: {count} test{}", t.name, if all == 1 { "" } else { "s" })
     };
-    let (ran, none): (Vec<_>, Vec<_>) = r.tested.iter().partition(|t| t.target.is_some());
-    let ran = (!ran.is_empty()).then(|| format!("{} passed", ran.into_iter().map(of_one).collect::<Vec<_>>().join(", ")));
-    let none = (!none.is_empty()).then(|| format!("{} {} no tests", none.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "), if none.len() == 1 { "has" } else { "have" }));
+    let say = |all: Vec<&rack_workflow::Tested>, passed: &str| {
+        let (ran, none): (Vec<_>, Vec<_>) = all.into_iter().partition(|t| t.target.is_some());
+        let ran = (!ran.is_empty()).then(|| format!("{} {passed}", ran.into_iter().map(of_one).collect::<Vec<_>>().join(", ")));
+        let none = (!none.is_empty()).then(|| format!("{} {} no tests", none.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "), if none.len() == 1 { "has" } else { "have" }));
+        ran.into_iter().chain(none).collect::<Vec<_>>().join("; ")
+    };
+    let now: Vec<_> = r.tested.iter().filter(|t| t.unchanged_since.is_none()).collect();
+    let ran_now = !now.is_empty();
     let how = if r.not_proved.is_empty() { "every proof checked".to_string() } else { format!("your own proofs checked, not those of {}", libraries(&r.not_proved)) };
-    let a = Answer::did(result, format!("{}, {how}", ran.into_iter().chain(none).collect::<Vec<_>>().join("; ")));
+    let mut said = if ran_now { vec![format!("{}, {how}", say(now, "passed"))] } else { vec![] };
+    for t in &r.tested {
+        let Some(at) = t.unchanged_since.map(rack_workflow::clock) else { continue };
+        said.push(format!("{}, and nothing has changed since", if t.target.is_some() { say(vec![t], &format!("passed at {at}")) } else { format!("{} had no tests at {at}", t.name) }));
+    }
+    let a = Answer::did(result, said.join("; "));
+    let a = if r.tested.iter().any(|t| t.unchanged_since.is_some() && t.target.is_some()) { a.more("`rack test --again` runs them again") } else { a };
     if r.only.is_none() {
         return a;
     }
     let names: Vec<&str> = r.tested.iter().flat_map(|t| &t.tests).map(String::as_str).collect();
-    let a = a.more(format!("ran {}", rack_workflow::listed(&names)));
+    let a = a.more(format!("{} {}", if ran_now { "ran" } else { "passed then:" }, rack_workflow::listed(&names)));
     match r.tested.iter().map(|t| t.left_out).sum() {
         0 => a,
         left => a.more(rack_workflow::did_not_run(left)),
@@ -625,17 +636,37 @@ mod tests {
 
     #[test]
     fn a_test_by_name_says_what_ran_and_that_not_every_test_did() {
-        let of = |name: &str, tests: &[&str], left_out| rack_workflow::Tested { name: name.into(), target: Some(format!("//:{name}_test")), tests: tests.iter().map(|t| t.to_string()).collect(), left_out };
-        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), took_results: false, not_proved: vec![] });
+        let of = |name: &str, tests: &[&str], left_out| rack_workflow::Tested { name: name.into(), target: Some(format!("//:{name}_test")), tests: tests.iter().map(|t| t.to_string()).collect(), left_out, unchanged_since: None };
+        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), not_proved: vec![] });
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds"], 4)], Some("adds"));
         assert_eq!(did, "wire: 1 of 5 tests passed, every proof checked");
         assert_eq!(more, ["ran wire::adds", "4 other tests did not run: `rack test` runs them all"]);
-        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"passed\":true,\"only\":\"adds\",\"notProved\":[]}\n");
+        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"unchangedSince\":null,\"passed\":true,\"only\":\"adds\",\"notProved\":[]}\n");
         let (did, more, _) = result(true, vec![of("wire", &["wire::adds"], 0), of("site", &[], 1)], Some("adds"));
         assert_eq!((did.as_str(), more.len()), ("wire: 1 of 1 test, site: 0 of 1 test passed, every proof checked", 2));
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds", "wire::ends"], 0)], None);
         assert_eq!((did.as_str(), more.len()), ("wire: 2 tests passed, every proof checked", 0));
         assert!(json.contains("\"notRun\":0") && json.contains("\"only\":null"), "{json}");
+    }
+
+    // Tests that did not run again are told apart from those that did, with when they passed and how to run them.
+    #[test]
+    fn a_test_says_what_passed_before() {
+        let at = rack_schema::Time::from_unix(1_700_000_000);
+        let clock = rack_workflow::clock(at);
+        let of = |name: &str, tests: &[&str], left_out, unchanged_since| rack_workflow::Tested { name: name.into(), target: (!tests.is_empty()).then(|| format!("//:{name}_test")), tests: tests.iter().map(|t| t.to_string()).collect(), left_out, unchanged_since };
+        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), not_proved: vec![] });
+        let again = "`rack test --again` runs them again";
+        let (did, more, json) = result(false, vec![of("wire", &["wire::adds", "wire::ends"], 0, Some(at))], None);
+        assert_eq!((did, more), (format!("wire: 2 tests passed at {clock}, and nothing has changed since"), vec![again.to_string()]));
+        assert!(json.contains("\"notRun\":0,\"unchangedSince\":\"2023-11-14T22:13:20Z\",\"passed\":true"), "{json}");
+        let (did, more, _) = result(false, vec![of("wire", &["wire::adds"], 1, Some(at))], Some("adds"));
+        assert_eq!(did, format!("wire: 1 of 2 tests passed at {clock}, and nothing has changed since"));
+        assert_eq!(more, [again, "passed then: wire::adds", "1 other test did not run: `rack test` runs them all"]);
+        let (did, _, _) = result(true, vec![of("wire", &["wire::adds"], 0, None), of("site", &["site::is"], 0, Some(at))], None);
+        assert_eq!(did, format!("wire: 1 test passed, every proof checked; site: 1 test passed at {clock}, and nothing has changed since"));
+        let (did, more, _) = result(false, vec![of("wire", &[], 0, Some(at))], None);
+        assert_eq!((did, more.len()), (format!("wire had no tests at {clock}, and nothing has changed since"), 0));
     }
 
     fn tested_text(r: &rack_workflow::TestResult) -> (String, Vec<String>, String) {

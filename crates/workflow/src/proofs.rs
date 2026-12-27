@@ -946,6 +946,13 @@ impl<'a> Reusing<'a> {
         self.using.records
     }
 
+    /// The imported results that the run may take, each by its key with the digest that [`imported_now`] gives.
+    pub fn imported_at_hand(&self) -> Result<BTreeMap<String, String>> {
+        let store = store(self.e);
+        let keys = stems(&store.folder(&self.toolchain, Origin::Imported))?;
+        Ok(keys.iter().map(|stem| name_of(stem)).filter_map(|key| store.imported(&self.toolchain, &key).map(|sha256| (key, sha256))).collect())
+    }
+
     /// What the run's sandbox is given.
     pub fn given(&self) -> KeptResults {
         let folders = Origin::ALL.iter().zip(&self.using.folders).map(|(o, folder)| (o.folder().to_string(), folder.clone())).collect();
@@ -1219,7 +1226,7 @@ pub fn proofs_export(e: &Env, dir: &Path, out: &Path) -> Result<Moved> {
         };
         let report: Report = serde_json::from_slice(&data).map_err(|err| Error::wrap(Code::Integrity, err, format!("{} does not parse", path.display())))?;
         let (records, toolchain) = (e.manager.dirs.builds(), &report.toolchain_archive_sha256);
-        let others = crate::built::of_project(&records, &o.p.dir)?.into_iter().filter_map(|r| r.proofs).filter(|p| p.toolchain_archive_sha256 == *toolchain);
+        let others = crate::built::proofs_of(&records, &o.p.dir)?.into_iter().filter(|p| p.toolchain_archive_sha256 == *toolchain);
         let keys = others.flat_map(|p| p.steps).chain(report.steps.iter().cloned()).map(|s| s.key).collect();
         store(e).export(toolchain, &keys, out, &e.progress).inspect_err(|err| {
             if let (Code::CacheMiss, Some(key)) = (err.code, err.details.get("key"))

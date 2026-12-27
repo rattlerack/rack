@@ -113,7 +113,7 @@ fn one_lock_is_for_all_members() {
     want_code("a fresh lock, and no sandbox", build(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
     // Its sources are no part of a lock; another member's manifest is.
     std::fs::write(top.join("crates/a/src/more.rt"), "// more\n").unwrap();
-    want_code("an edited source", test(&e, &mid, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox");
+    want_code("an edited source", test(&e, &mid, &Pick::Here, false, None, false), Code::UnsupportedHost, "no sandbox");
 
     // A member's own version is no part of a lock either, while it still meets the others' needs.
     let floor = top.join("crates/a/rack.toml");

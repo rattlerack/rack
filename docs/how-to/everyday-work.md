@@ -86,6 +86,9 @@ rack test adds
 
 The proofs are still checked, and rack says how many tests did not run. Run them all when the bug is fixed.
 
+rack does not run tests again that passed when nothing has changed since: it says when they passed. Run them all the same with
+`rack test --again`, for a test that fails only now and then.
+
 For a program, run it as a user would, in rack's sandbox, with its arguments after `--`:
 
 ```sh

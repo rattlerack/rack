@@ -1,10 +1,14 @@
-Usage: rack test [NAME] [--member MEMBER] [--all]
+Usage: rack test [NAME] [--member MEMBER] [--all] [--again]
 
 Run the tests from the lock.
 
 Every proof is checked, or its result taken as rack build takes it. In a member's folder
 of a workspace it is for that member, and at the workspace's top for all of them. A
 project without tests is built, and passes.
+
+Where the files, the lock, the toolchain, the build's options and rack are the same as
+when the tests last passed, rack says when that was and runs nothing. A test that fails
+only now and then, because of time or threads, goes on passing so: --again runs it.
 
 NAME is as rack prints it, such as wire::tests::adds, or a part of that. The same is built
 and proved as without it. rack says which tests ran and how many did not, and fails when
@@ -13,5 +17,6 @@ no test has the name.
   NAME             run only the test of this name, or all whose names contain it
   --member MEMBER  only the workspace's member of this name
   --all            every member of the workspace, each after those it depends on
+  --again          run the tests even where nothing has changed since they passed
 
 Every command also takes the flags that `rack --help` lists.

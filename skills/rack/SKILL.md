@@ -28,7 +28,7 @@ Run every command in the project's folder.
 
 1. A project with no `rack.lock` needs `rack lock` first.
 2. After each edit: `rack --json --progress none check`, or `rack --json --progress none check PREFIX` for the functions whose names start with PREFIX, and what they use. It checks types, contracts and proofs, the tests' too.
-3. When nothing is open: `rack test`, or `rack test NAME` for the tests whose names contain NAME. It proves the project, then runs the tests.
+3. When nothing is open: `rack test`, or `rack test NAME` for the tests whose names contain NAME. It proves the project, then runs the tests. If nothing has changed since they passed, it says when that was and runs nothing: `--again` runs them, for one that fails now and then.
 4. Before you say that something is proved: `rack build` and `rack test`, with no NAME. A pass of `rack check` is no proof of the project, and its answer says so: `"proofsChecked":false`. When `rack build` says that too, its `notProved` names the cans whose proofs nobody has published for this platform: the project's own code is proved, and the program as a whole is not (`"verdict":false`). Say so, with their names. `rack verify` proves them here, and the next `rack build` then proves the whole; it can take hours, so ask before you start it.
 
 `rack verify` proves everything again from scratch, taking no result that was kept, and keeps what it proved for later builds. It is for a release, or for cans without published proofs, not for each edit.

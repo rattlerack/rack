@@ -115,7 +115,7 @@ fn a_library_with_no_proofs_here_is_a_warning() {
     let report: serde_json::Value = serde_json::from_slice(&fs::read(p.dir.join(".rack/reports").join(REPORT)).unwrap()).unwrap();
     assert_eq!(report["notProved"], serde_json::json!(["wire@1.0.0"]));
 
-    let (tested, ran, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None).unwrap());
+    let (tested, ran, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).unwrap());
     assert!(tested.passed && tested.not_proved == built.not_proved && said.matches(WARNING).count() == 1, "{tested:?} {said}");
     assert_eq!(ran[0].line, "test --norun_validations //.rack/own:app //:app.unproved //:app_test");
     // Where nothing has changed the same program is used, and it is no more proved than it was.
@@ -135,7 +135,7 @@ fn what_verify_proved_here_is_taken_in_silence() {
     assert_whole(&built, &ran, &said);
     let counts = built.results.unwrap();
     assert_eq!((counts.proved, counts.taken, counts.published), (0, 4, 0), "{counts:?}");
-    let (tested, _, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None).unwrap());
+    let (tested, _, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).unwrap());
     assert!(tested.not_proved.is_empty() && !said.contains("warning:"), "{said}");
     // Once the results are gone, so is what they said.
     on(&p, |e| proofs_remove(e, false).unwrap());
@@ -186,7 +186,7 @@ fn a_can_that_names_other_platforms_alone_is_refused_before_the_build() {
         );
     };
     refused("a build", on(&p, |e| build(e, &p.dir, &Pick::Here, false).map(|_| ())));
-    refused("a test", on(&p, |e| test(e, &p.dir, &Pick::Here, false, None).map(|_| ())));
+    refused("a test", on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).map(|_| ())));
     let sink = || Arc::new(Mutex::new(Vec::<u8>::new()));
     refused("a run", on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], sink(), sink()).map(|_| ())));
 }

@@ -95,7 +95,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     });
     // A run of the tests makes no program: it neither asks for the file nor needs it.
     on(&mac, None, &|e| {
-        let r = test(e, &dir, &Pick::Here, false, None).unwrap();
+        let r = test(e, &dir, &Pick::Here, false, None, false).unwrap();
         assert!(r.passed && r.tested[0].target.as_deref() == Some("//:app_test"), "{r:?}");
     });
     std::fs::remove_file(&beside).unwrap();

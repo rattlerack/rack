@@ -438,7 +438,17 @@ fn a_test_is_run_by_its_name() {
     assert!(e.code == 0 && e.stderr.contains("✓ app: 1 of 2 tests passed, every proof checked"), "{e:?}");
     assert!(e.stderr.contains("ran app::clamps") && e.stderr.contains("1 other test did not run: `rack test` runs them all"), "{e:?}");
     let e = run(&["--json", "test", "clamps"]);
-    assert!(e.code == 0 && e.stdout.contains(r#""tests":["app::clamps"],"notRun":1,"passed":true,"only":"clamps""#), "{e:?}");
+    assert!(e.code == 0 && e.stdout.contains(r#""tests":["app::clamps"],"notRun":1,"unchangedSince":""#) && e.stdout.contains(r#","passed":true,"only":"clamps""#), "{e:?}");
+    // All of them, once passed, answer for each until a file changes, or somebody asks for a run.
+    let all = run(&["test"]);
+    assert!(all.stderr.contains("✓ app: 2 tests passed, every proof checked"), "{all:?}");
+    let e = run(&["test", "clamps"]);
+    assert!(e.code == 0 && e.stderr.contains("✓ app: 1 of 2 tests passed at ") && e.stderr.contains(", and nothing has changed since") && e.stderr.contains("passed then: app::clamps"), "{e:?}");
+    assert!(e.stderr.contains("`rack test --again` runs them again") && !e.stderr.contains("build and tests"), "{e:?}");
+    assert!(run(&["test", "--again"]).stderr.contains("✓ app: 2 tests passed, every proof checked"));
+    let refused = run(&["test", "clamp_s"]);
+    assert!(refused.code == 2 && refused.stderr.contains("there are: app::clamps, app::adds") && !refused.stderr.contains("build and tests"), "{refused:?}");
+    w.edit("app/src/main.rt");
     let e = run(&["test", "clamp_s"]);
     assert!(e.code == 2 && e.stderr.contains("no test of app has clamp_s in its name; there are: app::clamps, app::adds"), "{e:?}");
 }
