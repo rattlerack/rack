@@ -826,7 +826,7 @@ fn run_as(f: &Fixture, rack: &Rack, args: &[&str]) -> Ran {
 fn test_a_command_starts_the_daily_check_only_where_it_may() {
     let f = Fixture::new("cli-check");
     f.serve(&[("0.1.0", Status::Active)]);
-    let state = f.home.path().join("home/.cache/rattlerack/self-update.json");
+    let state = f.home.path().join("home/.cache/rack/self-update.json");
     let list = ["toolchain", "list"];
     for (why, variable, value) in [("CI", "CI", "true"), ("GitHub's CI", "GITHUB_ACTIONS", "true"), ("turned off", "RACK_SELF_UPDATE_CHECK", "off")] {
         let mut rack = released(&f);
@@ -982,7 +982,7 @@ fn test_setup_update_and_uninstall_commands() {
     assert!(asked["error"]["message"].as_str().unwrap().contains("rack self uninstall --yes"), "{asked}");
     assert!(installed.is_file(), "removed without --yes");
     assert_eq!(ran(&rack, 0, &["self", "uninstall", "--yes"])["result"]["uninstall"], serde_json::Value::Null);
-    assert!(!home.join(".local/share/rattlerack").exists() && !home.join(".cache/rattlerack").exists());
+    assert!(!home.join(".local/share/rattlerack").exists() && !home.join(".cache/rack").exists());
 
     // Of a rack that apt installed, only apt removes the rest: the question, the answer and its last line say how.
     let marker = serde_json::json!({ "format": 1, "manager": "apt", "program": rack.program, "update": "sudo apt install --only-upgrade rack", "uninstall": "sudo apt remove rack" });
@@ -994,6 +994,36 @@ fn test_setup_update_and_uninstall_commands() {
     assert!(r.code == 0 && r.stderr.trim_end().ends_with("rack itself is still installed: remove it with `sudo apt remove rack`"), "{} {}", r.stdout, r.stderr);
     assert!(rack.program.is_file() && !home.join(".local/share/rattlerack").exists());
     assert_eq!(ran(&rack, 0, &["self", "uninstall", "--yes"])["result"], serde_json::json!({ "removed": [], "uninstall": "sudo apt remove rack" }));
+}
+
+// The first command that uses the cache moves an older rack's, and says so once; one that does not leaves it, and starts no check.
+#[test]
+fn test_an_older_racks_cache_is_moved_by_the_first_command_that_uses_it() {
+    let f = Fixture::new("cli-moved");
+    f.serve(&[("0.1.0", Status::Active)]);
+    let (old, new) = (f.home.path().join("home/.cache/rattlerack"), f.home.path().join("home/.cache/rack"));
+    let rack = released(&f);
+    assert_eq!(run_as(&f, &rack, &["toolchain", "list"]).code, 0);
+    std::fs::rename(&new, &old).unwrap();
+    let started = rack.started.get();
+    assert_eq!(run_as(&f, &rack, &["--version"]).code, 0);
+    assert!(old.join("trust-state.json").exists() && !new.exists() && rack.started.get() == started, "a command that uses no cache touched it");
+    let ran = run_as(&f, &rack, &["--offline", "toolchain", "list"]);
+    let said = format!("moved rack's cache from {} to {}", old.display(), new.display());
+    assert!(ran.code == 0 && ran.stderr.contains(&said) && !ran.stdout.contains("moved"), "{} {}", ran.stdout, ran.stderr);
+    assert!(new.join("trust-state.json").exists() && !old.exists());
+
+    std::fs::rename(&new, &old).unwrap();
+    let ran = run_as(&f, &rack, &["self", "check"]);
+    assert!(ran.stderr.contains(&said) && !old.exists(), "{} {}", ran.stdout, ran.stderr);
+
+    // Beside this one's, an older rack's goes with a prune.
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("trust-state.json"), "1234").unwrap();
+    assert_eq!(run_as(&f, &rack, &["toolchain", "list"]).code, 0);
+    assert!(old.exists(), "it may still be in use");
+    let ran = run_as(&f, &rack, &["--json", "cache", "prune"]);
+    assert!(ran.code == 0 && ran.stdout.contains("\"removedBytes\":4") && !old.exists(), "{} {}", ran.stdout, ran.stderr);
 }
 
 // can list shows a new library's can and what it leaves out, with no lock, toolchain or catalog, and

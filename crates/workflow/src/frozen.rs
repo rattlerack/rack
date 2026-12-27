@@ -1029,7 +1029,8 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
 
 /// Removes the cached archives that no operation holds and no installed toolchain came from, and what
 /// quick checks prepared of each toolchain that none is using, and the proof results kept for toolchains that
-/// are not installed, and the records of builds whose project or program is gone (rack cache prune). A later offline build
+/// are not installed, the records of builds whose project or program is gone, and the cache that an older rack has made
+/// again (rack cache prune). A later offline build
 /// may need rack fetch again, and the next check prepares its toolchain again.
 pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let kept: std::collections::BTreeSet<String> = e.manager.installed_archives()?.into_iter().collect();
@@ -1038,6 +1039,11 @@ pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let (removed, retained) = crate::quick::prune(&e.manager.dirs.prepared())?;
     result.removed_bytes += removed;
     result.retained_bytes += retained;
+    match e.manager.dirs.remove_old_cache()? {
+        Some(bytes) => result.removed_bytes += bytes,
+        None if e.manager.dirs.caches().len() > 1 => e.progress.note(format!("{} stays: a command of an older rack uses it", e.manager.dirs.old_cache().display())),
+        None => {}
+    }
     let builds = crate::built::prune(&e.manager.dirs.builds(), e.lock_wait)?;
     result.removed_bytes += builds.removed_bytes;
     result.retained_bytes += builds.retained_bytes;

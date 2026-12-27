@@ -184,11 +184,12 @@ fn an_uninstall_under_a_package_manager_removes_what_is_the_users_and_leaves_the
     let link = u.setup("1.0.0", true, Time::now()).unwrap().program;
     let toolchain = executable(&u.dirs.data.join("toolchains/0.1.0/bin/rattle"), b"toolchain");
     let cached = executable(&u.dirs.cache.join("cas/sha256/0"), b"archive");
+    let old = executable(&u.dirs.old_cache().join("cas/sha256/0"), b"archive");
     let project = executable(&u.home.join("demo/src/main.rt"), b"fn main() {}");
 
     let done = u.uninstall().unwrap();
     assert_eq!(done.package.map(|p| p.uninstall).as_deref(), Some("sudo apt remove rack"));
-    for gone in [&link, &toolchain, &cached, &u.dirs.data, &u.dirs.cache] {
+    for gone in [&link, &toolchain, &cached, &old, &u.dirs.data, &u.dirs.cache, &u.dirs.old_cache()] {
         assert!(fs::symlink_metadata(gone).is_err(), "{} is left", gone.display());
     }
     assert_eq!(fs::read_to_string(u.home.join(".profile")).unwrap(), "", "the PATH lines are left");

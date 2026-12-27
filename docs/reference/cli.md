@@ -204,7 +204,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to `.rack/doc/`, in place of those there. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `skills` | Writes [the skills of an AI agent](#an-agents-skills) into the project, or at the top of its workspace, for its toolchain. Uses no network. | `{toolchain, written, unchanged, removed}`: the paths of the files and links written, of those that were right already, and of those that an earlier rack wrote and this one does not have |
-| `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, the kept proof results of toolchains that are not installed, and the records of builds whose project or program is gone. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
+| `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, the kept proof results of toolchains that are not installed, the records of builds whose project or program is gone, and [the cache of an older rack](#the-cache-of-an-older-rack). Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. Imported results save proof steps, but do not end the warning of [a can without published proofs](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack verify` does. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
@@ -264,7 +264,7 @@ uses the program built at 14:02
 builds again: src/main.rt has changed
 ```
 
-rack compares with a record that it keeps in `$XDG_CACHE_HOME/rattlerack/builds/`, and never with anything in the project. So
+rack compares with a record that it keeps in `$XDG_CACHE_HOME/rack/builds/`, and never with anything in the project. So
 it builds a project that you got with a `.rack/` in it, and one that you moved or copied. `rack build` always builds.
 
 ### Which commands wait for each other
@@ -587,7 +587,7 @@ The logs hold what was written as it was, so they name files by their paths insi
 | Path | What it holds |
 |---|---|
 | `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record |
-| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `builds/`, a record of the last build of each program, by which [`rack run`](#when-rack-run-builds) tells whether to build; `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
+| `$XDG_CACHE_HOME/rack/` (default `~/.cache/rack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `builds/`, a record of the last build of each program, by which [`rack run`](#when-rack-run-builds) tells whether to build; `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
 | `$XDG_CONFIG_HOME/rattlerack/config.json` (default `~/.config/rattlerack/`) | the default toolchain |
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |
@@ -597,6 +597,16 @@ The logs hold what was written as it was, so they name files by their paths insi
 
 In a workspace, `rack.lock` and `.rack/` are at its top, beside `rack-workspace.toml`, and members have neither. `fetch`
 also makes `.rack/bazel/` there, a module that depends on every member, to run Bazel in by hand.
+
+### The cache of an older rack
+
+An older rack keeps its cache in `$XDG_CACHE_HOME/rattlerack/`. The first command that uses the cache moves that folder to
+`$XDG_CACHE_HOME/rack/`, whole, and says so. It waits for a command of the older rack that uses it, for up to 30 minutes, then
+fails with `LOCKED`. Where the folder cannot be moved, as when it is a disk of its own, or something that is not rack's lies in
+`$XDG_CACHE_HOME/rack/`, the command fails with `IO` and says what to do.
+
+An older rack that you go on using makes its folder again. The two share nothing. This rack removes that folder once nothing in it
+has changed for 7 days, and `rack cache prune` removes it at once, unless a command uses it.
 
 ## The workspace's file
 

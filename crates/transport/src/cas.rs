@@ -1,5 +1,5 @@
 //! The content-addressed archive cache (specification section 7.6, N10):
-//! `$XDG_CACHE_HOME/rattlerack/cas/sha256/<digest>` holds complete archives whose SHA-256 is
+//! `$XDG_CACHE_HOME/rack/cas/sha256/<digest>` holds complete archives whose SHA-256 is
 //! their name, and nothing else ever does.
 
 use std::ffi::CString;

@@ -404,7 +404,7 @@ fn dirs_from_env() {
     let d = Dirs::from_env(|k| env.get(k).map(OsString::from)).unwrap();
     assert_eq!(
         d,
-        Dirs { data: "/home/u/.local/share/rattlerack".into(), cache: "/var/cache/u/rattlerack".into(), config: "/home/u/.config/rattlerack".into() }
+        Dirs { data: "/home/u/.local/share/rattlerack".into(), cache: "/var/cache/u/rack".into(), config: "/home/u/.config/rattlerack".into() }
     );
     env.insert("XDG_DATA_HOME", "relative");
     let err = Dirs::from_env(|k| env.get(k).map(OsString::from)).unwrap_err();
