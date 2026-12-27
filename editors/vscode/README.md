@@ -16,8 +16,8 @@ Without rack, files have colors only, and the panel says so.
 1. [Install rack](https://rattlerack.com/install) and run `rack setup`, which downloads the Rattle toolchain, about 0.9 GB.
 2. Open the folder of a project, one with a `rack.toml`, and trust it when VS Code asks: a check compiles the project. To make a new one,
    run `rack init demo --kind lib`, then `rack lock` in the folder `demo`.
-3. Open a `.rt` file. On Linux the first check takes a minute or so, and later ones a few seconds; on a Mac each takes over a
-   minute.
+3. Open a `.rt` file. On Linux the first check takes a minute or so, and later ones a few seconds. On a Mac the first one with a
+   toolchain takes about eleven minutes, the first after a new `rack.lock` four to five, and later ones about one.
 
 If the extension does not find your rack, give its path in the setting `rack.path`.
 
