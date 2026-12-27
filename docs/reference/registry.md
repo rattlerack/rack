@@ -156,7 +156,8 @@ one with the new version in it. It merges nothing. A version is new when all of 
 - Its tag is `X.Y.Z` or `vX.Y.Z`, the newest such tag, and newer than every version listed, withdrawn ones too. A tag with a suffix such as
   `-rc.1` does not count, nor one whose release on GitHub is marked as a pre-release.
 - The newest version listed is at the tag of its own number. Without that, the tags may be those of another library in the repository.
-- No pull request has brought it before. Closing the bot's pull request unmerged refuses that version alone.
+- No open pull request brings it, whoever opened that, and none of the bot's own was closed unmerged: closing the bot's pull request refuses that version
+  alone.
 
 An author who agreed to the recipe once need not agree to each version. `bot = false` in the entry ends it for every later version.
 
