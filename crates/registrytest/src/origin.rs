@@ -19,13 +19,13 @@ pub const TOOLCHAIN_HOST: &str = "toolchains.rattlerack.test";
 
 #[derive(Default)]
 struct Files {
-    bodies: BTreeMap<String, Vec<u8>>,
+    bodies: BTreeMap<String, Arc<[u8]>>,
     cut: BTreeMap<String, usize>,
     paced: BTreeMap<String, Duration>,
     /// Where a request is sent on to.
     moved: BTreeMap<String, String>,
     /// The toolchains' archives, by digest.
-    toolchains: BTreeMap<String, Vec<u8>>,
+    toolchains: BTreeMap<String, Arc<[u8]>>,
     hits: BTreeMap<String, u64>,
 }
 
@@ -60,28 +60,37 @@ impl Origin {
 
     /// Serves `body` at the URL.
     pub fn put(&self, raw: &str, body: Vec<u8>) {
+        self.put_shared(raw, body.into());
+    }
+
+    fn put_shared(&self, raw: &str, body: Arc<[u8]>) {
         let mut f = self.files.lock().unwrap();
         f.bodies.insert(key(raw), body);
         f.cut.remove(&key(raw));
     }
 
     /// Serves a toolchain's archive where the catalog's `record` says, and at its address on GitHub, which sends
-    /// a client on to the address where the bytes are ([`download_url`](crate::download_url)).
+    /// a client on to the address where the bytes are ([`download_url`](crate::download_url)). A real one is near 1 GB: it is held once.
     pub fn put_toolchain(&self, record: &ToolchainRecord, archive: Vec<u8>) {
-        self.put(&record.archive.url, archive.clone());
+        let archive: Arc<[u8]> = archive.into();
+        self.put_shared(&record.archive.url, archive.clone());
         self.files.lock().unwrap().toolchains.insert(record.archive.sha256.clone(), archive.clone());
-        self.put_file(&crate::linux_file(record), archive);
+        self.put_file_shared(&crate::linux_file(record), archive);
     }
 
     /// The archives of the toolchains it serves, by digest.
-    pub fn toolchains(&self) -> BTreeMap<String, Vec<u8>> {
+    pub fn toolchains(&self) -> BTreeMap<String, Arc<[u8]>> {
         self.files.lock().unwrap().toolchains.clone()
     }
 
     /// Serves a platform's file as GitHub does.
     pub fn put_file(&self, file: &PlatformFile, archive: Vec<u8>) {
+        self.put_file_shared(file, archive.into());
+    }
+
+    fn put_file_shared(&self, file: &PlatformFile, archive: Arc<[u8]>) {
         let to = crate::download_url(&file.archive.sha256);
-        self.put(&to, archive);
+        self.put_shared(&to, archive);
         self.redirect(&file.archive.url, &to);
     }
 

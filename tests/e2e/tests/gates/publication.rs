@@ -27,6 +27,8 @@ pub struct Listed {
     pub name: String,
     pub version: String,
     pub clone: PathBuf,
+    /// The second person who reviewed it: nobody, unless a gate says so.
+    pub reviewer: Option<&'static str>,
 }
 
 /// A maintainer's registry, started with one toolchain, and the index it follows.
@@ -47,15 +49,20 @@ impl Registry {
         fs::create_dir_all(index.join(CANS_DIR)).unwrap();
         let r = Registry { repo, index, rack: rack.into(), root, listed: 0 };
         let public = rack_schema::base64::encode(&key().verifying_key().to_bytes());
-        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--public-key", &public, "--review", "required"]);
-        let record = r.root.join("toolchain.json");
+        r.run(place, "init", &["--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--public-key", &public, "--review", "optional"]);
+        r.add_toolchain(place, toolchain);
+        r
+    }
+
+    /// Adds a toolchain, by the maintainer's command.
+    pub fn add_toolchain(&self, place: &Place, toolchain: &ToolchainRecord) {
+        let record = self.root.join(format!("toolchain-{}.json", toolchain.id));
         fs::write(&record, rack_schema::canonical(&toolchain.value()).unwrap()).unwrap();
-        r.run(place, "add-toolchain", &["--record", record.to_str().unwrap()]);
+        self.run(place, "add-toolchain", &["--record", record.to_str().unwrap()]);
         // Linux's file of it, which a catalog needs. Its address is GitHub's, which a gate cannot answer for: the event
         // is written as `rack registry add-platform` writes it once that address served the file.
         let file = rack_registrytest::linux_file(toolchain);
-        rack_publish::State::open(&r.repo).unwrap().append(rack_schema::Change::AddFile(file), rack_schema::Time::now()).unwrap();
-        r
+        rack_publish::State::open(&self.repo).unwrap().append(rack_schema::Change::AddFile(file), rack_schema::Time::now()).unwrap();
     }
 
     /// Runs rack registry COMMAND on the repository, which must succeed.
@@ -69,7 +76,7 @@ impl Registry {
         self.listed += 1;
         let name = clone.file_name().unwrap().to_str().unwrap();
         fs::write(self.index.join(CANS_DIR).join(format!("{name}.toml")), format!("schema = 1\nowner = \"{OWNER}\"\nowner-id = {OWNER_ID}\n\n{table}")).unwrap();
-        let listed = Listed { name: name.into(), version: version.into(), clone: clone.into() };
+        let listed = Listed { name: name.into(), version: version.into(), clone: clone.into(), reviewer: None };
         let index = self.index.to_str().unwrap();
         self.run(place, "validate", &["--index", index, "--name", name, "--version", version, "--source", clone.to_str().unwrap()]);
         listed
@@ -90,8 +97,14 @@ impl Registry {
     /// Builds a version in the sandbox with every proof checked and its tests run; its archive
     /// must be the one its author prepared.
     pub fn build(&self, place: &Place, v: &Listed, toolchain: &str, out: &Path, archive_sha256: &str) -> Built {
+        self.build_as("publish", place, v, toolchain, out, archive_sha256)
+    }
+
+    /// Builds a version for a `change` of the registry's: `publish`, or `attest` for one that is published and has not
+    /// been checked with the toolchain.
+    pub fn build_as(&self, change: &str, place: &Place, v: &Listed, toolchain: &str, out: &Path, archive_sha256: &str) -> Built {
         let built = place.cli(&self.rack, &self.root, 0, &self.build_args(v, toolchain, out));
-        assert!(built["archiveSha256"] == archive_sha256 && built["change"] == "publish", "registry build: {built}, want the prepared archive {archive_sha256}");
+        assert!(built["archiveSha256"] == archive_sha256 && built["change"] == change, "registry build: {built}, want to {change} the prepared archive {archive_sha256}");
         let b = read_built(out).unwrap();
         let r = &b.parsed;
         assert!(r.build.exit_code == 0 && r.test.as_ref().is_some_and(|t| t.exit_code == 0) && !r.tests.is_empty() && r.toolchain.id == toolchain, "the proof report: {r:?}");
@@ -99,9 +112,15 @@ impl Registry {
         b
     }
 
-    /// Uploads a checked build's assets to the origin and catalogues them, with a review by test
-    /// identities.
+    /// Uploads a checked build's assets to the origin and catalogues them, with what is said of the version's review.
     pub fn publish(&self, place: &Place, origin: &Origin, v: &Listed, toolchain: &str, out: &Path, b: &Built) {
+        assert_eq!(self.to_publish(place), [format!("publish {}@{}", v.name, v.version)]);
+        self.record(place, origin, v, toolchain, out, b);
+        assert!(self.to_publish(place).is_empty(), "a published version is still to publish");
+    }
+
+    /// The same for any build: of a new version, or of a published one with another toolchain.
+    pub fn record(&self, place: &Place, origin: &Origin, v: &Listed, toolchain: &str, out: &Path, b: &Built) {
         origin.put(&b.record.archive.url, b.archive.clone());
         origin.put(&b.record.proof_report_url_by_toolchain[toolchain], b.report.clone());
         if let (Some(a), Some(data)) = (&b.parsed.results, &b.results) {
@@ -112,14 +131,12 @@ impl Registry {
             version: v.version.clone(),
             submitter: OWNER.into(),
             index_commit: format!("{:040x}", self.listed),
-            reviewer: Some("test-reviewer".into()),
+            reviewer: v.reviewer.map(String::from),
             recipe: None,
         };
         let file = self.root.join(format!("review-{}.json", self.listed));
         fs::write(&file, rack_schema::canonical(&review.value()).unwrap()).unwrap();
-        assert_eq!(self.to_publish(place), [format!("publish {}@{}", v.name, v.version)]);
         self.run(place, "publish", &["--index", self.index.to_str().unwrap(), "--source", v.clone.to_str().unwrap(), "--build", out.to_str().unwrap(), "--review", file.to_str().unwrap()]);
-        assert!(self.to_publish(place).is_empty(), "a published version is still to publish");
     }
 
     /// Writes snapshot `sequence` and returns its folder.
@@ -193,7 +210,7 @@ pub fn t07_publication() -> Outcome {
     let inside = a.cli(&rack, &lib, 2, &["can", "prepare", "--out", lib.join("out").to_str().unwrap()]);
     assert_eq!(inside["code"], "INVALID_ARGUMENT", "an output inside the project: {inside}");
 
-    // The maintainer: the version listed in the index and reviewed, then its checked build.
+    // The maintainer: the version listed in the index, then its checked build.
     let mut registry = Registry::start(&rack, &site, &a, &toolchain);
     let listed = registry.list(&a, &lib, "0.1.0", &fs::read_to_string(text(&first["versionPath"])).unwrap());
     let out = site.path().join("build");

@@ -9,6 +9,7 @@
 //! | `RACK_E2E_RACK` | the rack executable under test, built with the fixture registry's trust root and release line |
 //! | `RACK_SUPPORTED_HOST` | `1` on a supported host (section 1.3), as the only process of a delegated cgroup scope |
 //! | `RACK_E2E_ARCHIVE` | the toolchain archive the gates install |
+//! | `RACK_E2E_ARCHIVE_BEFORE` | the archive of an older toolchain, for the gate that checks published cans with another one |
 //! | `RACK_E2E_RACK_BEFORE` | a rack from before programs were published, with the same trust root, for what it makes of a catalog with one |
 //! | `RACK_E2E_SLICE` | a slice of systemd's for every rack that is started, for a limit on the memory of all together; without it, the user's own |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |

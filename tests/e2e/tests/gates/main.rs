@@ -6,6 +6,7 @@
 //!
 //! - `embeds_the_fixture_root` runs anywhere, with `RACK_E2E_RACK`;
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
+//! - `published_cans_take_another_toolchain` needs a second real toolchain too, in `RACK_E2E_ARCHIVE_BEFORE`;
 //! - the others build with the real toolchain on a supported host, and are skipped elsewhere.
 
 mod consumer;
@@ -34,7 +35,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 16] = [
+    let tests: [Test; 17] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -50,6 +51,7 @@ fn main() {
         ("t07_publication", publication::t07_publication),
         ("a_program_is_published_and_installed", programs::a_program_is_published_and_installed),
         ("seeds_and_the_example", seeds::seeds_and_the_example),
+        ("published_cans_take_another_toolchain", seeds::published_cans_take_another_toolchain),
         ("measures", measures::measures),
     ];
     run_tests(&tests);
