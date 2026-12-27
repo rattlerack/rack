@@ -6,7 +6,7 @@ import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { ExtensionContext, ExtensionMode, Uri, env, window, workspace } from 'vscode';
+import { ExtensionContext, ExtensionMode, Uri, env, workspace } from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { Goals, showsGoals } from './goals';
 
@@ -49,21 +49,21 @@ async function refusal(rack: string): Promise<string | undefined> {
 }
 
 /** Starts the one server, however many ways ask for it. */
-function start(context: ExtensionContext, goals: Goals): Promise<void> {
-	return starting ??= serve(context, goals).finally(() => starting = undefined);
+function start(context: ExtensionContext, goals: Goals, again = false): Promise<void> {
+	return starting ??= serve(context, goals, again).finally(() => starting = undefined);
 }
 
 const install = async () => env.openExternal(Uri.parse(INSTALL));
 
-async function serve(context: ExtensionContext, goals: Goals): Promise<void> {
+async function serve(context: ExtensionContext, goals: Goals, again: boolean): Promise<void> {
 	if (client !== undefined) {
 		return;
 	}
 	const rack = await findRack();
-	const why = rack === undefined ? 'rack is not installed, so nothing here is checked.' : await refusal(rack);
+	const missing = again ? 'rack is still not found on PATH, nor where `rack setup` puts it' : 'rack is not installed';
+	const why = rack === undefined ? `${missing}, so nothing here is checked.` : await refusal(rack);
 	if (rack === undefined || why !== undefined) {
-		goals.unserved(why ?? '', true);
-		void ask(context, goals, why ?? '');
+		await goals.withoutRack(why ?? '');
 		return;
 	}
 	client = new LanguageClient('rack', 'RattleRack', { command: rack, args: ['lsp'] }, {
@@ -75,25 +75,14 @@ async function serve(context: ExtensionContext, goals: Goals): Promise<void> {
 	goals.follow(client);
 }
 
-async function ask(context: ExtensionContext, goals: Goals, why: string): Promise<void> {
-	const [how, again] = ['How to Install', 'Try Again'];
-	const chosen = await window.showErrorMessage(`RattleRack: ${why}`, how, again);
-	if (chosen === how) {
-		await install();
-		void ask(context, goals, why);
-	} else if (chosen === again) {
-		await start(context, goals);
-	}
-}
-
 export async function activate(context: ExtensionContext): Promise<unknown> {
-	const goals = new Goals(context.extensionUri, ['rattle', 'antt'], () => client, { install, again: () => start(context, goals) });
+	const goals = new Goals(context.extensionUri, ['rattle', 'antt'], () => client, { install, again: () => start(context, goals, true) });
 	context.subscriptions.push(goals);
 	// A check compiles the project, so only a trusted folder's is started.
 	if (workspace.isTrusted) {
 		await start(context, goals);
 	} else {
-		goals.unserved('Files have colors only until you trust this folder: a check compiles the project.', false);
+		goals.untrusted();
 		context.subscriptions.push(workspace.onDidGrantWorkspaceTrust(() => start(context, goals)));
 	}
 	return context.extensionMode === ExtensionMode.Test ? goals.test : undefined;

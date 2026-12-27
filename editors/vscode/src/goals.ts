@@ -1,7 +1,7 @@
 // The goal panel: a view that shows what `rack lsp` says of the function at the cursor. The server decides all of it.
 
 import { randomBytes } from 'node:crypto';
-import { Disposable, Range, Uri, ViewColumn, WebviewView, WebviewViewProvider, env, window } from 'vscode';
+import { Disposable, Range, Uri, ViewColumn, WebviewView, WebviewViewProvider, commands, env, window } from 'vscode';
 import { LanguageClient, StaticFeature } from 'vscode-languageclient/node';
 import { rest } from './panel/rest';
 import { type Act, type Answer, type Location, NO_RACK, placeOf } from './panel/view';
@@ -50,9 +50,17 @@ export class Goals implements WebviewViewProvider, Disposable {
 		);
 	}
 
-	/** Says why no server tells of goals yet: of a rack that is missing, with a way to one. */
-	unserved(why: string, missing: boolean): void {
-		this.show(said(why, missing ? NO_RACK : undefined));
+	/**
+	 * Says why no rack serves this editor, with a way to one, and opens the panel for it, leaving the cursor where it is. It is said here
+	 * alone: a message of VS Code's cannot be taken back once a rack is found.
+	 */
+	async withoutRack(why: string): Promise<void> {
+		this.show(said(why, NO_RACK));
+		await commands.executeCommand(`${Goals.view}.focus`, { preserveFocus: true });
+	}
+
+	untrusted(): void {
+		this.show(said('Files have colors only until you trust this folder: a check compiles the project.'));
 	}
 
 	/** Follows the checks of a server that has just started. */

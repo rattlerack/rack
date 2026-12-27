@@ -10,12 +10,14 @@ something that has to be proved. This extension shows which goals are still open
 ## What you need
 
 The extension starts [rack](https://rattlerack.com), the package manager and build tool for Rattle, which checks your project. rack runs on
-**Linux on x86-64** and needs 12 GiB of memory and 10 GiB of free disk. Without rack, files have colors only.
+**Linux on x86-64**, and on a **Mac with Apple silicon** and macOS 27 or later. On either it needs 12 GiB of memory and 10 GiB of free disk.
+Without rack, files have colors only, and the panel says so.
 
 1. [Install rack](https://rattlerack.com/install) and run `rack setup`, which downloads the Rattle toolchain, about 0.9 GB.
 2. Open the folder of a project, one with a `rack.toml`, and trust it when VS Code asks: a check compiles the project. To make a new one,
    run `rack init demo --kind lib`, then `rack lock` in the folder `demo`.
-3. Open a `.rt` file. The first check takes a minute or so, and later ones a few seconds.
+3. Open a `.rt` file. On Linux the first check takes a minute or so, and later ones a few seconds; on a Mac each takes over a
+   minute.
 
 If the extension does not find your rack, give its path in the setting `rack.path`.
 

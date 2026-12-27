@@ -1,20 +1,30 @@
-// Runs in VS Code's extension host, where no rack is: what a person sees of a project there.
+// Runs in VS Code's extension host, where no rack is: what a person sees of a project there, and of a rack that appears.
 const assert = require('node:assert/strict');
-const { join } = require('node:path');
-const { commands, extensions, workspace, window } = require('vscode');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+const { extensions, workspace, window } = require('vscode');
 
 exports.run = async () => {
-	await window.showTextDocument(await workspace.openTextDocument(join(workspace.workspaceFolders[0].uri.fsPath, 'src/lib.rt')));
+	const source = await workspace.openTextDocument(join(workspace.workspaceFolders[0].uri.fsPath, 'src/lib.rt'));
+	await window.showTextDocument(source);
 	const panel = await extensions.getExtension('BahramJoharshamshiri.rattlerack').activate();
-	await commands.executeCommand('rack.goals.focus');
-	// A page that is still loading does not answer.
+	// A panel that is not open, or whose page is still loading, does not answer.
 	const answers = () => Promise.race([panel.drawn(), new Promise(r => setTimeout(r, 500))]);
-	let page;
-	for (const end = Date.now() + 30_000; page === undefined; page = await answers()) {
-		assert.ok(Date.now() < end, 'the panel shows nothing');
-	}
-	const { drawn } = page;
-	for (const part of ['rack is not installed, so nothing here is checked.', 'How to Install', 'Try Again']) {
-		assert.ok(drawn.includes(part), `${part} is not in ${drawn}`);
-	}
+	const shows = async (...parts) => {
+		let page;
+		for (const end = Date.now() + 30_000; !parts.every(p => page?.drawn.includes(p)); page = await answers()) {
+			assert.ok(Date.now() < end, `the panel shows ${page?.drawn ?? 'nothing'}, not ${parts}`);
+		}
+	};
+	// It opens by itself, and the cursor stays in the file.
+	await shows('rack is not installed, so nothing here is checked.', 'How to Install', 'Try Again');
+	assert.equal(window.activeTextEditor?.document, source);
+	await panel.act({ do: 'again' });
+	await shows('rack is still not found on PATH, nor where `rack setup` puts it, so nothing here is checked.', 'Try Again');
+	// One that is there now is found, though this one knows no `lsp`.
+	const rack = join(process.env.XDG_DATA_HOME, 'rattlerack', 'bin', 'rack');
+	mkdirSync(dirname(rack), { recursive: true });
+	writeFileSync(rack, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+	await panel.act({ do: 'again' });
+	await shows(`${rack} is too old to serve an editor: run \`rack self update\`.`, 'Try Again');
 };
