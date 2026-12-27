@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rack_bazel::Confine;
 use rack_failure::{Code, Error, Result};
 use rack_publish::{CheckRequest, CheckResult, Prepared};
-use rack_project::{Generated, Member, Project, Workspace};
+use rack_project::{Generated, Member, Project, Work, Workspace};
 use rack_registry::{Catalogs, Mode};
 use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ProofReportStep, ToolchainRecord};
 use rack_toolchain::Installed;
@@ -15,7 +15,7 @@ use rack_trust::Catalog;
 
 use crate::archive::{check_can_archive, temp_dir};
 use crate::consumer::{count_of, Env, frozen_releases, lockable_toolchain, record_of, resolve_lock};
-use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare};
+use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_back};
 use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, build_staged, graph_text, same_graph, test_staged};
 
@@ -354,7 +354,7 @@ fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Mani
     let checked = (|| {
         let generated = p.read_generated(&Workspace::alone(m.clone(), text.to_vec())?, &inst.manifest)?;
         let c = alone(e, &p, dir, (m, text), cat, record, inst, &generated)?;
-        let checked = check_candidate(e, &p, &c);
+        let checked = check_candidate(e, &p, &c, inst);
         if let Some(held) = c.held {
             held.release();
         }
@@ -383,10 +383,15 @@ fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
 }
 
 /// Builds a candidate with every proof checked and runs its tests, keeping the reports of both in the project.
-fn check_candidate(e: &Env, p: &Project, c: &Candidate) -> Result<()> {
+fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed) -> Result<()> {
     let s = (e.sandbox)()?;
     let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
-    let (c, err) = check_library(e, &*s, &c.st, &parent.join("out"));
+    let (st, lock) = (&candidate.st, &candidate.lock_bytes);
+    let (c, err) = check_library(e, &*s, st, &parent.join("out"));
+    if let (Err(err), Some(build)) = (&err, &c.build) {
+        let ended = c.test.as_ref().unwrap_or(build).ended_with(err, st);
+        take_back(e, &p.dir, st, (&inst.record.archive_sha256, lock), &build.read, &Work::FromScratch, ended);
+    }
     let result = match &c.test {
         Some(test) => {
             let build = BUILD_REPORTS.keep(p, c.build.as_ref(), Ok(()));
@@ -436,7 +441,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     }
     step.done(count_of(tree.files.len(), "file"));
     let c = candidate()?;
-    let checked = check_candidate(e, p, &c);
+    let checked = check_candidate(e, p, &c, inst);
     if let Some(held) = c.held {
         held.release();
     }

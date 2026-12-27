@@ -329,7 +329,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
 fn built(r: &rack_workflow::BuildResult) -> Answer {
     let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
     let of = |b: &rack_workflow::Built| {
-        let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b))), ("verdict", b.verdict.map_or(J::Null, J::Bool))];
+        let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b))), ("unchangedSince", b.unchanged_since.map_or(J::Null, |at| J::str(rack_schema::format_time(at)))), ("verdict", b.verdict.map_or(J::Null, J::Bool))];
         // Only a macOS program's verdict says how far it reaches.
         members.extend(b.reach.as_ref().map(|r| {
             let threads = r.starts_threads.then(|| ("threadNotes", J::strs(r.thread_notes())));
@@ -340,14 +340,15 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
     let count = |n: usize| J::Int(n as i64);
     let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
     let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts), ("notProved", not_proved_json(&r.not_proved))]);
-    let names = r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
     let taken = r.results.as_ref().and_then(taken);
-    let did = match (r.not_proved.is_empty(), taken.is_some()) {
+    let names = r.built.iter().filter(|b| b.unchanged_since.is_none()).map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
+    let made = (!names.is_empty()).then(|| match (r.not_proved.is_empty(), taken.is_some()) {
         (false, _) => format!("built {names}: your own proofs are checked, not those of {}", libraries(&r.not_proved)),
         (true, true) => format!("built {names}"),
         (true, false) => format!("built {names}, every proof checked"),
-    };
-    let a = Answer::did(result, did).made(r.built.iter().map(path).collect());
+    });
+    let unchanged = r.built.iter().filter_map(|b| Some(format!("{} has not changed since the build at {}", b.name, rack_workflow::clock(b.unchanged_since?))));
+    let a = Answer::did(result, made.into_iter().chain(unchanged).collect::<Vec<_>>().join("; ")).made(r.built.iter().map(path).collect());
     let a = taken.into_iter().fold(a, Answer::more);
     let partly: Vec<&str> = r.built.iter().filter(|b| b.verdict == Some(false)).map(|b| b.name.as_str()).collect();
     if partly.is_empty() { a } else { a.more(not_whole(&partly.join(", "))) }
@@ -646,7 +647,7 @@ mod tests {
     #[test]
     fn a_build_without_a_librarys_proofs_says_so_and_what_to_do() {
         let of = |verdict| {
-            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), reach: None, verdict };
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), unchanged_since: None, reach: None, verdict };
             let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()] };
             let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: false, not_proved: vec![wire], results: None });
             assert_eq!(a.did.as_deref(), Some("built app: your own proofs are checked, not those of wire"));
@@ -664,17 +665,31 @@ mod tests {
     fn a_build_gives_a_reach_only_where_the_verdict_has_one() {
         let json = |reach: Option<&str>| {
             let reach = reach.map(|text| serde_json::from_str(text).unwrap());
-            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), reach, verdict: Some(true) };
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), unchanged_since: None, reach, verdict: Some(true) };
             let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref(), Some("built app, every proof checked"));
             String::from_utf8(a.result.encode()).unwrap()
         };
-        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n");
+        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"unchangedSince\":null,\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n");
         assert!(json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"#)).contains("\"startsThreads\":false,\"notes\":[\"whole\"]},"));
         assert_eq!(
             json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole"], "thread_notes": ["threads"]}"#)),
-            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n"
+            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"unchangedSince\":null,\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n"
         );
+    }
+
+    // What was not built again is said apart from what was, and since when it has not changed.
+    #[test]
+    fn a_build_says_what_it_used_again() {
+        let at = rack_schema::Time::from_unix(1_700_000_000);
+        let of = |name: &str, unchanged_since| rack_workflow::Built { name: name.into(), target: format!("//:{name}"), artifact_path: format!("/p/{name}").into(), unchanged_since, reach: None, verdict: Some(true) };
+        let answer = |workspace, all| built(&rack_workflow::BuildResult { workspace, built: all, toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], results: None });
+        let since = format!("has not changed since the build at {}", rack_workflow::clock(at));
+        let a = answer(false, vec![of("app", Some(at))]);
+        assert_eq!((a.did.unwrap(), a.made), (format!("app {since}"), vec!["/p/app".to_string()]));
+        assert!(String::from_utf8(a.result.encode()).unwrap().contains("\"unchangedSince\":\"2023-11-14T22:13:20Z\",\"verdict\":true,\"toolchain\""));
+        let a = answer(true, vec![of("app", Some(at)), of("wire", None)]);
+        assert_eq!((a.did.unwrap(), a.made.len()), (format!("built wire, every proof checked; app {since}"), 2));
     }
 
     #[test]

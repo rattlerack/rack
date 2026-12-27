@@ -1204,8 +1204,9 @@ fn room(e: &Env) -> Result<Room> {
     Ok(Room { cap: CAP, need: rack_toolchain::MIN_FREE_BYTES, free: (e.manager.host.free_bytes)(&dir).map_err(cannot)?, held: e.manager.dirs.held_bytes().map_err(cannot)? })
 }
 
-/// Writes the proof results that the last build of the project or workspace used and made to the
-/// new file `out` (rack proofs export).
+/// Writes the proof results that the last build of the project or workspace used and made, and those of the last build of
+/// each member that it left as it was, to the new file `out` (rack proofs export). Where one is no longer kept, the builds
+/// that rest on it are taken back, so that the next one is made.
 pub fn proofs_export(e: &Env, dir: &Path, out: &Path) -> Result<Moved> {
     let o = e.open(dir)?;
     let exported = (|| {
@@ -1217,7 +1218,16 @@ pub fn proofs_export(e: &Env, dir: &Path, out: &Path) -> Result<Moved> {
             data => data.map_err(io_err("cannot read", &path))?,
         };
         let report: Report = serde_json::from_slice(&data).map_err(|err| Error::wrap(Code::Integrity, err, format!("{} does not parse", path.display())))?;
-        store(e).export(&report.toolchain_archive_sha256, &report.steps.into_iter().map(|s| s.key).collect(), out, &e.progress)
+        let (records, toolchain) = (e.manager.dirs.builds(), &report.toolchain_archive_sha256);
+        let others = crate::built::of_project(&records, &o.p.dir)?.into_iter().filter_map(|r| r.proofs).filter(|p| p.toolchain_archive_sha256 == *toolchain);
+        let keys = others.flat_map(|p| p.steps).chain(report.steps.iter().cloned()).map(|s| s.key).collect();
+        store(e).export(toolchain, &keys, out, &e.progress).inspect_err(|err| {
+            if let (Code::CacheMiss, Some(key)) = (err.code, err.details.get("key"))
+                && let Err(why) = crate::built::forget_resting_on(&records, e.lock_wait, &o.p.dir, key)
+            {
+                e.progress.warning(format!("the next `rack build` may use what is built, which leaves no result: {why}"));
+            }
+        })
     })();
     o.p.close()?;
     exported

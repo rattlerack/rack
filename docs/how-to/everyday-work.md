@@ -93,13 +93,15 @@ rack run -- ARGUMENTS
 ```
 
 This starts the program that your last build made if nothing has changed since, and builds it first otherwise. It says
-which it did, and what has changed. [The reference](../reference/cli.md#when-rack-run-builds) lists what counts.
+which it did, and what has changed. [The reference](../reference/cli.md#when-rack-builds) lists what counts.
 
 ## Build and measure
 
 ```sh
 rack build
 ```
+
+If nothing has changed since your last build, rack uses that one and says so.
 
 A program's executable is `.rack/out/NAME`, built with every optimization. It is an ordinary program, so measure that
 file with the tools you know:

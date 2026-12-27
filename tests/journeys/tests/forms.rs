@@ -53,6 +53,20 @@ fn a_terminal_shows_a_live_view_and_the_path_once() {
     draws_a_view(&e, &[TOLD_ONCE, &app, &format!("✓ built app, every proof checked · {took}")]);
 }
 
+// A build of what has not changed ends at once, with the same path, and says since when.
+#[test]
+fn a_build_of_the_same_says_since_when_nothing_has_changed() {
+    let w = world("unchanged");
+    let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
+    build(&w).run();
+    let e = build(&w).run();
+    assert!(e.code == 0 && e.stdout == format!("{app}\n") && e.screen[0].starts_with("✓ app has not changed since the build at "), "{e:?}");
+    let e = w.rack("app", &["--json", "build"]).terminals(false, false, false).run();
+    let last: serde_json::Value = serde_json::from_str(e.stdout.lines().last().unwrap()).unwrap();
+    assert!(last["result"]["unchangedSince"].is_string() && last["result"]["artifactPath"] == app.as_str() && last["result"]["proofsChecked"] == true, "{last}");
+    assert!(!e.stdout.contains("\"step\":\"build\""), "{e:?}");
+}
+
 #[test]
 fn stdout_in_a_pipe_leaves_the_view_and_names_the_path_in_both() {
     let w = world("stdout-pipe");
@@ -111,6 +125,7 @@ fn colour_is_the_users_to_refuse_and_to_ask_for() {
         (w.rack("app", &["build", "--color", "never"]), false),
         (w.rack("app", &["build", "--color=always"]).env("NO_COLOR", Some("1")), true),
     ] {
+        w.edit("app/src/main.rt");
         let e = cmd.run();
         // The view is drawn all the same: moving the cursor is no colour.
         assert!(e.drawn.contains("\x1b[?25l"));
@@ -144,6 +159,7 @@ fn records(e: &Ended) -> Vec<serde_json::Value> {
 fn json_gives_records_and_the_answer_last() {
     let w = world("json");
     for terminals in [(false, false, false), (true, false, true)] {
+        w.edit("app/src/main.rt");
         let e = w.rack("app", &["--json", "build"]).terminals(terminals.0, terminals.1, terminals.2).slow(15).run();
         let r = records(&e);
         assert_eq!(r[0], serde_json::json!({ "type": "step", "step": "inputs", "index": 1, "of": 4, "state": "running" }));
@@ -174,10 +190,12 @@ fn json_answers_a_failure_too_and_alone_when_asked() {
 fn progress_says_which_form_whatever_the_place() {
     let w = world("progress");
     tells_lines(&w.rack("app", &["build", "--progress", "plain"]).run());
+    w.edit("app/src/main.rt");
     let live = w.rack("app", &["build", "--progress", "live"]).env("CI", Some("1")).run();
     assert!(live.code == 0 && live.drawn.contains("\x1b[?25l"), "{live:?}");
     let refused = w.rack("app", &["build", "--progress", "live"]).terminals(true, true, false).run();
     assert!(refused.code == 2 && refused.stderr.contains("--progress live needs stdin and stderr to be a terminal"), "{refused:?}");
+    w.edit("app/src/main.rt");
     let none = w.rack("app", &["build", "--progress", "none"]).terminals(false, false, false).run();
     assert!(none.code == 0 && none.stderr.starts_with("✓ built app") && none.stderr.lines().count() == 2, "{none:?}");
     let quiet = w.rack("app", &["build", "-q"]).terminals(false, false, false).run();

@@ -15,7 +15,7 @@ const SCRIPT: &str = include_str!("named_tests.sh");
 
 /// Where the script and the name lie in the stage: in rack's own folder of it, which rack makes anew for each run and
 /// to which nothing of the project's own .rack is copied.
-const FOLDER: &str = ".rack/named";
+pub(crate) const FOLDER: &str = ".rack/named";
 
 /// The most tests that a list names.
 const SHOWN: usize = 20;

@@ -69,6 +69,8 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
         assert!(report.contains("- `app`, for aarch64-macos: No theorem covers the whole executable.\n") && !report.contains("start threads"), "{report}");
         assert!(report.contains(&format!("- toolchain 0.1.0: archive `{}`, compiler `{}`", listed.files[1].archive.sha256, listed.files[1].compiler_sha256)), "{report}");
     });
+    let edit = || std::fs::write(dir.join("src/main.rt"), std::fs::read_to_string(dir.join("src/main.rt")).unwrap() + "\n").unwrap();
+    edit();
     on(&mac, Some(THREADS), &|e| {
         let r = build(e, &dir, &Pick::Here, false).unwrap();
         let reach = r.built[0].reach.as_ref().expect("a Mac's program says how far its verdict reaches");
@@ -81,6 +83,12 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
             assert!(report.contains(text), "no {text:?} in\n{report}");
         }
     });
+    // A build that is used again says it as the one that made it did.
+    on(&mac, None, &|e| {
+        let r = build(e, &dir, &Pick::Here, false).unwrap();
+        assert!(r.built[0].unchanged_since.is_some() && r.built[0].reach.as_ref().is_some_and(|r| r.starts_threads), "{r:?}");
+    });
+    edit();
     on(&mac, None, &|e| {
         want_code("a build without the file", build(e, &dir, &Pick::Here, false), Code::BuildFailed, "rack cannot tell what its verdict does not cover on macOS");
         want_code("a verify without the file", verify(e, &dir, &Pick::Here, false).map(|r| r.verified), Code::BuildFailed, "app.verdict.reach.json");

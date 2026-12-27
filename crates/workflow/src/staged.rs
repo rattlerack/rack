@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rack_bazel::{Confine, Limits, Outcome, can_repo};
 use rack_progress::Progress;
 use rack_failure::{Code, Error, Failure, Place, Result};
-use rack_project::{BUILD_FILE, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
+use rack_project::{BUILD_FILE, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
 use rack_schema::{LockedCan, ToolchainManifest};
 use rack_transport::Cancel;
@@ -18,14 +18,14 @@ use crate::archive::temp_dir;
 use crate::reach::Reach;
 use crate::without;
 
-/// The digest of each file under `dir`, by path from the stage, but not of the registry.
+/// The digest of each file under `dir`, by path from the stage, but not of the registry, nor of the name of the tests to run.
 fn digests(dir: &Path, rel: &str, out: &mut Vec<(String, String)>) -> Result<()> {
     let failed = |e| Error::wrap(Code::Io, e, format!("cannot read the staged {}", if rel.is_empty() { "project" } else { rel }));
     for e in fs::read_dir(dir).map_err(failed)? {
         let e = e.map_err(failed)?;
         let name = e.file_name().into_string().map_err(|name| Error::new(Code::Io, format!("{rel}/{} has a name that is not UTF-8", name.to_string_lossy())))?;
         let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        if at == REGISTRY_REL {
+        if at == REGISTRY_REL || at == crate::named::FOLDER {
             continue;
         }
         if e.file_type().map_err(failed)?.is_dir() {
@@ -262,7 +262,17 @@ impl Staged {
 
     /// Whether the proofs of a library below this member are left out, so that nothing gets a verdict here.
     pub(crate) fn lacks_proofs(&self, name: &str) -> bool {
-        !self.without.is_empty() && self.cans_below(name).iter().any(|can| self.without.contains(*can))
+        !self.without_below(name).is_empty()
+    }
+
+    /// The cans that this member reaches and whose proofs are left out.
+    pub(crate) fn without_below(&self, name: &str) -> BTreeSet<String> {
+        if self.without.is_empty() { BTreeSet::new() } else { self.cans_below(name).into_iter().filter(|can| self.without.contains(*can)).map(String::from).collect() }
+    }
+
+    /// Whether a build proves this member as a whole, if it is a program.
+    pub(crate) fn verdict(&self, name: &str) -> Option<bool> {
+        (self.member(name).manifest.kind == "bin").then(|| !self.lacks_proofs(name))
     }
 
     /// The cans that must build with no proof: those below a member that gets no verdict, proved or not, since Rattle compiles
@@ -359,7 +369,7 @@ impl Staged {
             Err(e) => return (None, Err(e)),
         };
         // Of the stage, which is what Bazel reads: the project's own files may change meanwhile.
-        let read = if matches!(kind, RunKind::Build) { self.program_files(&input) } else { Ok(BTreeMap::new()) };
+        let read = self.target_files(&input);
         let result = match read {
             Ok(read) => {
                 let (mut run, err) = self.run_staged(cancel, s, &input, export_dir, kind);
@@ -374,22 +384,18 @@ impl Staged {
         result
     }
 
-    /// The files that a build of the programs asked for would read now, as [`Staged::program_files`] gives them.
-    pub(crate) fn program_files_now(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+    /// The files that a build of the members asked for would read now, as [`Staged::target_files`] gives them.
+    pub(crate) fn target_files_now(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         // Where the archives lie in the sandbox stands in the registry alone, which is not among them.
         let input = self.stage("")?;
-        let files = self.program_files(&input);
+        let files = self.target_files(&input);
         let _ = rack_project::remove_tree(&input);
         files
     }
 
-    /// Of each program asked for, the digest of every staged file that its build reads, by path from the top: all that is
-    /// staged but the registry, which rack.lock decides, and the sources of members that the program does not use.
-    fn program_files(&self, input: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
-        let programs: Vec<&String> = self.targets.iter().filter(|n| self.member(n).manifest.kind == "bin").collect();
-        if programs.is_empty() {
-            return Ok(BTreeMap::new());
-        }
+    /// Of each member asked for, the digest of every staged file that its build reads, by path from the top: all that is
+    /// staged but the registry, which rack.lock decides, and the sources of members that it does not use.
+    fn target_files(&self, input: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
         let of = |name: &String| {
@@ -405,7 +411,7 @@ impl Staged {
             });
             files.collect()
         };
-        Ok(programs.into_iter().map(|n| (n.clone(), of(n))).collect())
+        Ok(self.targets.iter().map(|n| (n.clone(), of(n))).collect())
     }
 
     /// What a build of the member `name` is told besides its files, in words to compare. The jobs come from the processors
@@ -513,6 +519,11 @@ impl Staged {
     /// The file, under /scratch, in which the compiler says how far the verdict of a program reaches.
     fn reach_file(&self, name: &str) -> String {
         format!("{}/{}", self.built(name), Reach::file_name(name))
+    }
+
+    /// The name of the first file that a build of a member leaves: the program, or the library's interface.
+    pub(crate) fn first_artifact(&self, name: &str) -> String {
+        if self.member(name).manifest.kind == "bin" { name.into() } else { format!("{name}{}", LIBRARY_OUTPUTS[0]) }
     }
 
     /// The files, under /scratch, that a build of a member exports: the program, or the library's
@@ -638,8 +649,26 @@ pub struct StagedRun {
     pub left_out: BTreeMap<String, usize>,
     /// How far the verdict of each program reaches, by its member's name, where the toolchain's verdicts say so.
     pub reach: BTreeMap<String, Reach>,
-    /// Of a build, what each program was made from of the project's files, by its member's name: [`Staged::program_files`].
+    /// What each member was made from of the project's files, by its name: [`Staged::target_files`].
     pub read: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl StagedRun {
+    /// What a run of `st` that ended with this error says of the project: that it fails, or its tests do, or nothing, where no step
+    /// failed: Bazel's own failure, or a run that was ended or reached a limit, whose failed steps are not told.
+    pub(crate) fn ended_with(&self, err: &Error, st: &Staged) -> Ended {
+        let Some(o) = &self.outcome else { return Ended::Unfinished };
+        match err.code {
+            Code::TestFailed => Ended::TestsFailed,
+            Code::BuildFailed | Code::ProofFailed if o.failed_actions.is_empty() => Ended::Unfinished,
+            Code::BuildFailed | Code::ProofFailed => {
+                let tests: Vec<String> = st.targets.iter().map(|n| format!(":{}", rack_project::test_target(n))).collect();
+                let of_tests = |label: &str| tests.iter().any(|t| label.ends_with(t.as_str()));
+                if o.failed_actions.iter().all(|a| of_tests(&a.label)) { Ended::TestsFailed } else { Ended::Failed }
+            }
+            _ => Ended::Unfinished,
+        }
+    }
 }
 
 /// The files of a compiled library crate that rack build exports: its interface, codegen

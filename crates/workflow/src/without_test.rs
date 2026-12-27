@@ -118,9 +118,10 @@ fn a_library_with_no_proofs_here_is_a_warning() {
     let (tested, ran, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None).unwrap());
     assert!(tested.passed && tested.not_proved == built.not_proved && said.matches(WARNING).count() == 1, "{tested:?} {said}");
     assert_eq!(ran[0].line, "test --norun_validations //.rack/own:app //:app.unproved //:app_test");
-    // It is told again, since nothing has changed: only a proof that is there ends it.
-    let (_, _, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
-    assert_eq!(said.matches(WARNING).count(), 1, "{said}");
+    // Where nothing has changed the same program is used, and it is no more proved than it was.
+    let (again, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert!(ran.is_empty() && !said.contains("warning:"), "{ran:?} {said}");
+    assert!(again.built[0].unchanged_since.is_some() && again.built[0].verdict == Some(false) && !again.proofs_checked && again.not_proved == built.not_proved, "{again:?}");
 }
 
 // What rack verify proved on this computer is taken in silence, and the program is proved as a whole again.

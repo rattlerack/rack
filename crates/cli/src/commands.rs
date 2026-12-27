@@ -197,9 +197,11 @@ A can whose proofs the registry has not published for this platform is built wit
 unless `rack verify` proved it here: rack warns of it by name, and proves your own code
 against what it promises. A program that uses one is not proved as a whole.
 
-A program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. rack
-never locks again on its own: a stale lock fails with status 5.",
-        result: "{target, artifactPath, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}]}, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, verdict, reach}]",
+A program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. Where
+the files, the lock, the toolchain, the build's options and rack are the same as for the
+last build, that one is used, and rack says so. rack never locks again on its own: a
+stale lock fails with status 5.",
+        result: "{target, artifactPath, unchangedSince, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}]}, unchangedSince null for a new build, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, unchangedSince, verdict, reach}]",
         ..PLAIN
     },
     Command {

@@ -143,6 +143,7 @@ fn a_running_program_leaves_the_project_to_other_commands() {
         s
     };
     let mut s = start();
+    w.edit("app/src/main.rt");
     for args in [&["check"][..], &["build"], &["test"], &["cache", "prune"], &["run", "--", "once", "there"]] {
         let e = w.rack("app", args).terminals(false, false, false).run();
         assert!(e.code == 0 && !e.stderr.contains("waiting"), "rack {args:?} beside a running program: {e:?}");

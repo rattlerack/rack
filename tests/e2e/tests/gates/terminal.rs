@@ -1,6 +1,7 @@
 //! What a person at a terminal and a program see of real builds: rack's long commands with the real
 //! Toolchain, Bazel and sandbox. How rack speaks in every place is tests/journeys's, on a scripted sandbox.
 
+use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,8 @@ pub fn a_real_build_is_seen_told_and_cancelled() -> Outcome {
     }
 
     // Cancelled in the middle, a build ends at once, with every process of it, and the next one works.
+    let main = project.join("src/main.rt");
+    fs::write(&main, fs::read_to_string(&main).unwrap() + "\n").unwrap();
     let mut s = shown(&project, &["build"]);
     s.sees_within(LONG, " of ").types("\x03");
     let pressed = Instant::now();

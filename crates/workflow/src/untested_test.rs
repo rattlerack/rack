@@ -15,6 +15,23 @@ use crate::*;
 pub(crate) const PLAIN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n";
 const TESTED: &str = "\n#[test]\nfn is_seven() {\n    assert!(seven() == 7);\n}\n";
 
+/// How a run of the played Bazel fails.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Fails {
+    #[default]
+    Nothing,
+    /// An action of this kind of this target.
+    Action(&'static str, &'static str),
+    /// The test target, whose harness ran.
+    Test,
+    /// The same action, once the kernel has ended a process for want of memory.
+    ShortOfMemory(&'static str, &'static str),
+    /// Bazel itself, in no action.
+    Bazel,
+    /// Nothing, but the user ended it.
+    Cancelled,
+}
+
 /// Bazel as it answers for a project with no dependency: every target builds and every test passes.
 #[derive(Clone, Default)]
 pub(crate) struct Played {
@@ -22,6 +39,8 @@ pub(crate) struct Played {
     pub theorem: &'static str,
     /// What it writes of how far a program's verdict reaches, when it writes that file.
     pub reach: Option<&'static str>,
+    /// What fails of each run but a resolution.
+    pub fails: Fails,
     /// The command and targets of each run.
     pub ran: Arc<Mutex<Vec<String>>>,
 }
@@ -47,7 +66,10 @@ impl Confine for Played {
         };
         let mut events = String::new();
         for t in targets.iter().filter(|_| has("test")).filter(|t| t.ends_with("_test")) {
-            events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n"));
+            events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"{}\"}}}}\n", if self.fails == Fails::Test { "FAILED" } else { "PASSED" }));
+        }
+        if let Fails::Action(label, kind) | Fails::ShortOfMemory(label, kind) = self.fails {
+            events.push_str(&format!("{{\"id\":{{}},\"action\":{{\"success\":false,\"label\":\"@@{label}\",\"type\":\"{kind}\"}}}}\n"));
         }
         events.push_str("{\"id\":{},\"finished\":{}}\n");
         for log in &spec.logs {
@@ -61,7 +83,16 @@ impl Confine for Played {
                 _ => write(format!("results/{r}"), if r.ends_with(".tests.theorem") { self.theorem } else { "built" }),
             }
         }
-        Ok(RunResult::default())
+        Ok(RunResult {
+            exit_code: match self.fails {
+                Fails::Nothing | Fails::Cancelled => 0,
+                Fails::Test => 3,
+                _ => 1,
+            },
+            oom_kills: matches!(self.fails, Fails::ShortOfMemory(..)).into(),
+            cancelled: self.fails == Fails::Cancelled,
+            ..RunResult::default()
+        })
     }
 }
 

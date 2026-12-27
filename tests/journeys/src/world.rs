@@ -154,6 +154,13 @@ impl World {
         rack_workflow::lock(&e, &self.at(project), &LockOptions { regenerate: false, update: vec![] }).unwrap_or_else(|e| panic!("lock {project}: {e}"));
     }
 
+    /// Changes a file of the world as an author does who saves another text: an empty line comes at its end.
+    pub fn edit(&self, rel: &str) {
+        let file = self.at(rel);
+        let was = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, was + "\n").unwrap();
+    }
+
     /// A path in the world.
     pub fn at(&self, rel: &str) -> PathBuf {
         self.home.path().join(rel)

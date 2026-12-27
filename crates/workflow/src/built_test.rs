@@ -1,4 +1,4 @@
-//! When rack run starts the program that the last build left, and when it builds first. Bazel is played, and so is the
+//! When rack build and rack run use what the last build left, and when they build. Bazel is played, and so is the
 //! sandbox that the program runs in: what is told is whether Bazel ran, and which bytes were started.
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use rack_transport::Cancel;
 
 use crate::built::{Record, read};
 use crate::proofs_test::{bundle, index, key, record};
-use crate::untested_test::Played;
+use crate::untested_test::{Fails, PLAIN, Played, library};
 use crate::members_test::{lock_by_hand as lock_members, workspace};
 use crate::workflow_test::{Fixture, lock_by_hand, want_code};
 use crate::*;
@@ -81,6 +81,12 @@ impl Did {
         assert!(self.built && self.said.contains(&format!("builds again: {why}")) && !self.said.contains("uses the program"), "want {why:?}: {self:?}");
     }
 
+    /// rack build found it all there. The answer says so, and no note.
+    #[track_caller]
+    fn nothing_built(&self) {
+        assert!(!self.built && !self.said.contains("builds"), "{self:?}");
+    }
+
     /// Built as a program is the first time, with nothing said of an earlier build.
     #[track_caller]
     fn built_first(&self) {
@@ -105,6 +111,13 @@ fn build_on(f: &Fixture, e: &Env, m: &Machine, dir: &Path) {
     assert!(on(f, e, m, &|e| drop(build(e, dir, &Pick::Here, false).unwrap())).built);
 }
 
+/// rack build, where there may have been a build before.
+fn build_again(f: &Fixture, e: &Env, m: &Machine, dir: &Path) -> (Vec<Built>, Did) {
+    let built = std::cell::RefCell::new(vec![]);
+    let did = on(f, e, m, &|e| *built.borrow_mut() = build(e, dir, &Pick::Here, false).unwrap().built);
+    (built.into_inner(), did)
+}
+
 /// rack run, which has to start what the build made, whether it built or not.
 fn run_on(f: &Fixture, e: &Env, m: &Machine, dir: &Path) -> Did {
     m.started.lock().unwrap().clear();
@@ -120,6 +133,12 @@ fn app(f: &Fixture) -> PathBuf {
     let dir = f.project("app", "bin");
     lock_by_hand(f, &dir);
     dir
+}
+
+/// Writes the generated files for the sources as they are.
+fn generate(dir: &Path) {
+    let m = rack_project::read_manifest(dir).unwrap();
+    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(dir).unwrap()).unwrap()).unwrap();
 }
 
 /// The one record in the user's store.
@@ -149,8 +168,103 @@ fn a_program_that_is_built_is_started_without_bazel() {
     let other = app(&f);
     run_on(&f, &e, &m, &other).built_first();
     run_on(&f, &e, &m, &other).used_what_is_there();
-    // rack build always builds.
+    build_again(&f, &e, &m, &dir).1.nothing_built();
+}
+
+#[test]
+fn a_build_of_the_same_is_used_by_rack_build_too() {
+    let f = Fixture::new();
+    let e = f.env();
+    let of_library = Machine { bazel: Played::default(), ..Machine::default() };
+    for (m, dir, source, first_file, another) in [(machine(), app(&f), "src/main.rt", "app", "app"), (of_library, library(&f, PLAIN), "src/lib.rt", "wire.rti", "wire.rts")] {
+        let out = dir.join(".rack/out");
+        let start = rack_schema::Time::now().unix();
+        let (first, did) = build_again(&f, &e, &m, &dir);
+        did.built_first();
+        assert!(first[0].unchanged_since.is_none() && first[0].artifact_path == out.join(first_file), "{first:?}");
+        for _ in 0..2 {
+            let (there, did) = build_again(&f, &e, &m, &dir);
+            did.nothing_built();
+            let since = there[0].unchanged_since.expect("it is there").unix();
+            assert!((start..=rack_schema::Time::now().unix()).contains(&since) && there[0].artifact_path == first[0].artifact_path, "{there:?}");
+        }
+        fs::write(dir.join(source), format!("{}\n", fs::read_to_string(dir.join(source)).unwrap())).unwrap();
+        build_again(&f, &e, &m, &dir).1.built_since(&format!("{source} has changed"));
+        // Every file of a library counts, not the first alone.
+        fs::write(out.join(another), "other").unwrap();
+        build_again(&f, &e, &m, &dir).1.built_since(".rack/out/");
+        assert_eq!(fs::read(out.join(another)).unwrap(), b"built");
+    }
+}
+
+// What fails on the very files of the last build takes it back, unless only the tests fail that rack test ran. What says
+// nothing of the project does not, and neither does a failure on other files.
+#[test]
+fn a_failure_on_the_same_files_takes_the_build_back() {
+    type Command = fn(&Env, &Path) -> Result<()>;
+    let verify: Command = |e, dir| verify(e, dir, &Pick::Here, false).map(drop);
+    let test: Command = |e, dir| test(e, dir, &Pick::Here, false, None).map(drop);
+    let named: Command = |e, dir| crate::test(e, dir, &Pick::Here, false, Some("is_seven")).map(drop);
+    let builds: Command = |e, dir| build(e, dir, &Pick::Here, false).map(drop);
+    let proof = |target| Fails::Action(target, "RattleTheorem");
+    let cases = [
+        ("a proof fails in rack verify", verify, proof("//:app"), Code::ProofFailed, true),
+        ("a step fails in rack verify", verify, Fails::Action("//:app", "RattleCompile"), Code::BuildFailed, true),
+        ("a proof of a test fails in rack verify", verify, proof("//:app_test"), Code::ProofFailed, true),
+        ("a proof fails in rack test", test, proof("//:app"), Code::ProofFailed, true),
+        ("a proof fails in rack test NAME", named, proof("//:app"), Code::ProofFailed, true),
+        ("a proof of a test fails in rack test", test, proof("//:app_test"), Code::ProofFailed, false),
+        ("a test fails", test, Fails::Test, Code::TestFailed, false),
+        ("memory runs out in rack verify", verify, Fails::ShortOfMemory("//:app", "RattleTheorem"), Code::BuildFailed, false),
+        ("memory runs out in rack test", test, Fails::ShortOfMemory("//:app", "RattleTheorem"), Code::BuildFailed, false),
+        ("Bazel fails in rack verify", verify, Fails::Bazel, Code::BuildFailed, false),
+        ("rack verify is cancelled", verify, Fails::Cancelled, Code::BuildFailed, false),
+    ];
+    let f = Fixture::new();
+    let (e, m, dir) = (f.env(), machine(), app(&f));
+    let source = dir.join("src/main.rt");
+    fs::write(&source, format!("{}\n#[test]\nfn is_seven() {{}}\n", fs::read_to_string(&source).unwrap())).unwrap();
+    generate(&dir);
+    lock_by_hand(&f, &dir);
+    let failing = |fails| Machine { bazel: Played { fails, ..m.bazel.clone() }, ..m.clone() };
     build_on(&f, &e, &m, &dir);
+    for (what, command, fails, code, taken_back) in cases {
+        let did = on(&f, &e, &failing(fails), &|e| {
+            let err = command(e, &dir).unwrap_err();
+            assert_eq!(err.code, code, "{what}: {err}");
+        });
+        assert!(did.built, "{what}: {did:?}");
+        let (_, did) = build_again(&f, &e, &m, &dir);
+        assert_eq!(did.built, taken_back, "{what}: {did:?}");
+    }
+    // On other files, a failure says nothing of the build that was made from the old ones.
+    let was = fs::read_to_string(&source).unwrap();
+    fs::write(&source, format!("{was}\n")).unwrap();
+    for command in [verify, builds] {
+        on(&f, &e, &failing(proof("//:app")), &|e| assert!(command(e, &dir).is_err()));
+    }
+    fs::write(&source, was).unwrap();
+    build_again(&f, &e, &m, &dir).1.nothing_built();
+    // A build that fails on the same, made because what the last one left was harmed, takes it back too.
+    fs::write(dir.join(".rack/out/app"), "other").unwrap();
+    on(&f, &e, &failing(proof("//:app")), &|e| assert!(builds(e, &dir).is_err()));
+    fs::write(dir.join(".rack/out/app"), "built").unwrap();
+    build_again(&f, &e, &m, &dir).1.built_first();
+}
+
+#[test]
+fn a_can_that_fails_its_checks_takes_the_librarys_build_back() {
+    let f = Fixture::new();
+    let (e, m, dir) = (f.env(), Machine::default(), library(&f, PLAIN));
+    let prepare = |fails, code| {
+        let m = Machine { bazel: Played { fails, ..Played::default() }, ..Machine::default() };
+        on(&f, &e, &m, &|e| want_code("a library that fails", can_prepare(e, &dir, &f.temp("prepared")), code, ""));
+    };
+    build_on(&f, &e, &m, &dir);
+    prepare(Fails::Bazel, Code::BuildFailed);
+    build_again(&f, &e, &m, &dir).1.nothing_built();
+    prepare(Fails::Action("//:wire", "RattleTheorem"), Code::ProofFailed);
+    build_again(&f, &e, &m, &dir).1.built_first();
 }
 
 #[test]
@@ -319,6 +433,33 @@ fn removing_an_imported_result_takes_back_what_was_built_on_it() {
     run_on(&f, &e, &m, &dir).built_since("an imported proof result that it took is no longer kept");
 }
 
+// rack proofs export gives the results of each member's last build. Where one is no longer kept, the next build is made,
+// since that is what the error asks for.
+#[test]
+fn an_export_that_lacks_a_result_has_the_next_build_made() {
+    let f = Fixture::new();
+    let (e, m, dir) = (f.env(), machine(), app(&f));
+    build_on(&f, &e, &m, &dir);
+    let inst = f.manager.use_toolchain("0.1.0").unwrap();
+    let toolchain = inst.record.archive_sha256.clone();
+    inst.release().unwrap();
+    let (file, one, two) = (f.temp("results"), record(&key(1), b"one"), record(&key(2), b"two"));
+    bundle(&file, &[index(&toolchain, &[(key(1), &one), (key(2), &two)]), (format!("{}.tar", key(1)), one.clone()), (format!("{}.tar", key(2)), two.clone())]);
+    proofs_import(&e, &file, None).unwrap();
+    let report = |n| Report { schema: 1, toolchain_archive_sha256: toolchain.clone(), steps: vec![Step { step: format!("//:{n}.theorem"), key: key(n), taken: None }], not_proved: vec![] };
+    let last = |n| fs::write(dir.join(".rack/reports").join(REPORT), serde_json::to_vec(&report(n)).unwrap()).unwrap();
+    // The last build was of one part, and an earlier one, still in use, of the other.
+    last(1);
+    change_record(&f, |r| r.proofs = Some(report(2)));
+    assert_eq!(proofs_export(&e, &dir, &f.temp("both")).unwrap().records, 2);
+    build_again(&f, &e, &m, &dir).1.nothing_built();
+
+    proofs_remove(&e, false).unwrap();
+    last(2);
+    want_code("a result that is gone", proofs_export(&e, &dir, &f.temp("none")), Code::CacheMiss, "run `rack build`, then export again");
+    build_again(&f, &e, &m, &dir).1.built_first();
+}
+
 #[test]
 fn a_program_that_never_starts_holds_the_project_to_its_end() {
     let f = Fixture::new();
@@ -410,6 +551,28 @@ fn a_workspaces_program_is_built_again_for_the_members_that_it_uses() {
     add("rack.lock");
     run_app().built_since("rack.lock has changed");
     run_app().used_what_is_there();
+
+    // rack build makes the members that changed, and those that use them, and no other.
+    let order = rack_project::locate(&top).unwrap().read().unwrap().order;
+    let build_all = || {
+        let all = std::cell::RefCell::new(vec![]);
+        let did = did(&|| *all.borrow_mut() = build(&e, &top, &Pick::All, false).unwrap().built);
+        let all = all.into_inner();
+        assert_eq!(all.iter().map(|b| b.name.clone()).collect::<Vec<_>>(), order, "each member once, in their order");
+        assert!(all.iter().all(|b| b.artifact_path.exists()));
+        let mut made: Vec<String> = all.into_iter().filter(|b| b.unchanged_since.is_none()).map(|b| b.name).collect();
+        made.sort();
+        (made, did)
+    };
+    build_all();
+    let (made, did) = build_all();
+    assert!(made.is_empty() && !did.built, "{made:?} {did:?}");
+    add("aside/src/lib.rt");
+    let (made, did) = build_all();
+    assert!(made == ["aside"] && did.said.contains("builds aside again: aside/src/lib.rt has changed"), "{made:?} {did:?}");
+    add("crates/a/src/lib.rt");
+    assert_eq!(build_all().0, ["app", "floor", "mid"]);
+    assert!(build_all().0.is_empty());
 }
 
 #[test]

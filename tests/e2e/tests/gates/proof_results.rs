@@ -95,8 +95,12 @@ pub fn proof_results_are_reused() -> Outcome {
         let told = "cannot take proof results from earlier builds";
         let ran = a.raw(&rack, &one, &["build"]);
         assert!(ran.code == 0 && ran.stderr.contains(told) && ran.stderr.contains("every proof checked"), "{}\n{}", ran.stdout, ran.stderr);
+        // A build of the same is used again with this toolchain too, and the next one proves everything.
         let ran = a.raw(&rack, &one, &["build"]);
-        assert!(ran.code == 0 && !ran.stderr.contains(told), "{}", ran.stderr);
+        assert!(ran.code == 0 && ran.stderr.contains("one has not changed since the build at "), "{}", ran.stderr);
+        fs::write(one.join("src/lib.rt"), uses_base("one, again")).unwrap();
+        let ran = a.raw(&rack, &one, &["build"]);
+        assert!(ran.code == 0 && !ran.stderr.contains(told) && ran.stderr.contains("every proof checked"), "{}", ran.stderr);
         assert!(a.cli(&rack, &one, 0, &["build"])["proofResults"].is_null() && records(&a).is_empty());
         let e = a.cli(&rack, &one, 3, &["proofs", "export", "--out", "x.tar.gz"]);
         assert!(text(&e["message"]).contains("run `rack build` first"), "{e}");
@@ -119,7 +123,14 @@ pub fn proof_results_are_reused() -> Outcome {
         assert_eq!(s["taken"], want, "{step}: base is taken, and the project proved");
     }
     assert_eq!(built["proofResults"]["taken"], of_base.len());
-    assert_eq!(a.cli(&rack, &two, 0, &["build"])["proofResults"]["proved"], 0);
+    // With what it built gone, the build is made again, and takes every result; with it there, none is made.
+    let built_again = |want: i32| {
+        fs::remove_file(two.join(".rack/out/two.rti")).unwrap();
+        a.cli(&rack, &two, want, &["build"])
+    };
+    assert_eq!(built_again(0)["proofResults"]["proved"], 0);
+    let same = a.cli(&rack, &two, 0, &["build"]);
+    assert!(same["unchangedSince"].is_string() && same["proofResults"].is_null(), "{same}");
 
     // The same library is the same proof wherever it is built: the project becomes a member of a
     // workspace, in a folder of another name, and proves nothing again; a member that uses it proves
@@ -192,7 +203,7 @@ pub fn proof_results_are_reused() -> Outcome {
     let record = records(&a).into_keys().find(|p| p.to_string_lossy().contains(&key)).expect("base's theorem is kept");
     let record = if record.is_absolute() { record } else { store(&a).join(record) };
     forge(&record);
-    a.cli(&rack, &two, 6, &["build"]);
+    built_again(6);
     assert_eq!(steps(&two)["@base//:base.theorem"]["taken"], "own", "the build took the forged theorem");
     assert_eq!(a.cli(&rack, &two, 0, &["verify"])["proofsChecked"], true);
     // Once they are forgotten, everything is proved again.
