@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { Disposable, Range, Uri, ViewColumn, WebviewView, WebviewViewProvider, env, window } from 'vscode';
 import { LanguageClient, StaticFeature } from 'vscode-languageclient/node';
 import { rest } from './panel/rest';
-import { type Act, type Answer, type Location, placeOf } from './panel/view';
+import { type Act, type Answer, type Location, NO_RACK, placeOf } from './panel/view';
 
 /** How long the cursor has to rest before the server is asked. */
 const REST = 200;
@@ -19,9 +19,11 @@ export const showsGoals: StaticFeature = {
 	clear: () => {},
 };
 
-function said(message: string): Answer {
-	return { state: 'noProject', message, checking: false, edited: false, function: null, goals: [], nearest: null, moreGoals: 0, errors: [], advice: '', proofs: [], functions: [] };
+function said(message: string, state = 'noProject'): Answer {
+	return { state, message, checking: false, edited: false, function: null, goals: [], nearest: null, moreGoals: 0, errors: [], advice: '', proofs: [], functions: [] };
 }
+
+const OPEN = 'Open a file of a Rattle project to see its goals.';
 
 export class Goals implements WebviewViewProvider, Disposable {
 	static readonly view = 'rack.goals';
@@ -32,13 +34,14 @@ export class Goals implements WebviewViewProvider, Disposable {
 	private readonly subscriptions: Disposable[] = [];
 	private readonly rested = rest(() => void this.ask(), REST);
 	private view: WebviewView | undefined;
-	private answer = said('Open a file of a Rattle project to see its goals.');
+	private answer = said(OPEN);
 	/** Counts the answers, so that a late one is dropped and a button is about the one that is drawn. */
 	private asked = 0;
 	private serial = 0;
 	private drawn: ((text: { drawn: string; elements: string[] }) => void) | undefined;
 
-	constructor(extension: Uri, languages: string[], client: () => LanguageClient | undefined) {
+	/** Without a rack, `install` leads to one, and `again` looks for it once more. */
+	constructor(extension: Uri, languages: string[], client: () => LanguageClient | undefined, private readonly without: { install(): Promise<unknown>; again(): Promise<unknown> }) {
 		[this.folder, this.languages, this.client] = [Uri.joinPath(extension, 'dist'), languages, client];
 		this.subscriptions.push(
 			window.registerWebviewViewProvider(Goals.view, this),
@@ -47,8 +50,14 @@ export class Goals implements WebviewViewProvider, Disposable {
 		);
 	}
 
+	/** Says why no server tells of goals yet: of a rack that is missing, with a way to one. */
+	unserved(why: string, missing: boolean): void {
+		this.show(said(why, missing ? NO_RACK : undefined));
+	}
+
 	/** Follows the checks of a server that has just started. */
 	follow(client: LanguageClient): void {
+		this.show(said(OPEN));
 		this.subscriptions.push(client.onNotification('rack/goalsChanged', () => this.rested()));
 		this.rested();
 	}
@@ -122,6 +131,12 @@ export class Goals implements WebviewViewProvider, Disposable {
 				return env.clipboard.writeText(a.goals[act.index]?.start ?? '');
 			case 'copyAdvice':
 				return env.clipboard.writeText(a.advice);
+			case 'install':
+				await this.without.install();
+				return;
+			case 'again':
+				await this.without.again();
+				return;
 			case 'start': {
 				const goal = a.goals[act.index];
 				if (goal?.canStart && a.function !== null) {

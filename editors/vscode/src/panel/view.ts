@@ -22,6 +22,9 @@ export interface Goal {
 	answered: Location | null;
 }
 
+/** The state of an answer that the extension gives itself, when there is no rack that can serve it. */
+export const NO_RACK = 'noRack';
+
 /** An answer of `rack/goals`, as docs/reference/cli.md has it. */
 export interface Answer {
 	state: string;
@@ -41,7 +44,7 @@ export interface Answer {
 export type List = 'function' | 'goals' | 'answered' | 'errors' | 'proofs' | 'functions';
 
 /** What a button asks for: a place to open, a proof to start or a text to copy, by its index in the answer. */
-export type Act = { do: 'open'; list: List; index: number } | { do: 'start' | 'copy'; index: number } | { do: 'copyAdvice' };
+export type Act = { do: 'open'; list: List; index: number } | { do: 'start' | 'copy'; index: number } | { do: 'copyAdvice' | 'install' | 'again' };
 
 export type Tag = 'button' | 'details' | 'div' | 'h2' | 'h3' | 'li' | 'p' | 'pre' | 'section' | 'summary' | 'ul';
 export type Look = 'code' | 'goal' | 'link' | 'note' | 'old' | 'row' | 'second';
@@ -116,6 +119,9 @@ function goal(g: Goal, i: number, open: boolean): Part {
 /** The panel below its first line, which is the answer's `message`. */
 export function draw(a: Answer): Part[] {
 	const out: Part[] = [];
+	if (a.state === NO_RACK) {
+		out.push({ tag: 'div', look: 'row', parts: [{ tag: 'button', text: 'How to Install', act: { do: 'install' }, key: 'install' }, { tag: 'button', look: 'second', text: 'Try Again', act: { do: 'again' }, key: 'again' }] });
+	}
 	if (a.function !== null) {
 		out.push({ tag: 'h2', parts: [link(a.function.name, 'function', 0)] });
 	}

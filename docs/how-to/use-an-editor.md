@@ -28,7 +28,7 @@ This writes `rack.vsix` in that folder. To install it, choose **Install from VSI
 Then open the project's folder, and trust it when VS Code asks: a check compiles the project, so a folder that you have not
 trusted gets colors only.
 
-A panel beside the code shows [the goals of the function at the cursor](#work-on-the-goals-of-a-function). If it is closed, run
+A panel beside the code shows [the goals of the function at the cursor](#work-on-the-goals-of-a-function). If you do not see it, run
 **Goals: Focus on Goals View** from the Command Palette.
 
 The extension starts the `rack` on your `PATH`, or else the one that `rack setup` installed. To have it start another,

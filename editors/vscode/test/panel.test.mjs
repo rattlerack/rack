@@ -34,6 +34,11 @@ test('without goals it leads to proofs, errors and the functions that have some'
 	assert.deepEqual(draw(answer({ goals: [], function: null })), []);
 });
 
+test('without a rack it leads to one', () => {
+	const none = draw(answer({ state: 'noRack', message: 'rack is not installed', function: null, goals: [], nearest: null }));
+	assert.deepEqual(all(none).filter(x => x.act !== undefined).map(x => [x.text, x.act]), [['How to Install', { do: 'install' }], ['Try Again', { do: 'again' }]]);
+});
+
 const HOSTILE = '</pre><img src=x onerror="alert(1)"><script>alert(1)</script><a href="command:workbench.action.terminal.new">x</a>[y](command:z)&lt;';
 
 test('nothing that a goal says becomes markup or a command', () => {

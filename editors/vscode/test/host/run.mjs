@@ -1,4 +1,4 @@
-// Runs suite.cjs in a real VS Code, on a project that rack makes.
+// Runs without-rack.cjs and suite.cjs in a real VS Code, on a project that rack makes: first where no rack is, then with one.
 //
 //   RACK_TEST_RACK   the rack to test, which can check a project here
 //   RACK_TEST_CODE   a VS Code executable; without it, one is downloaded into .vscode-test
@@ -21,17 +21,23 @@ try {
 	run(temp, 'init', 'clamps', '--kind', 'lib');
 	const project = join(temp, 'clamps');
 	run(project, 'lock');
-	const user = join(temp, 'user');
-	mkdirSync(join(user, 'User'), { recursive: true });
-	writeFileSync(join(user, 'User', 'settings.json'), JSON.stringify({ 'rack.path': rack, 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'extensions.autoCheckUpdates': false }));
 	// Started in a terminal of VS Code, this variable would have it run as Node.
 	delete process.env.ELECTRON_RUN_AS_NODE;
-	await runTests({
-		vscodeExecutablePath: process.env.RACK_TEST_CODE,
-		extensionDevelopmentPath: root,
-		extensionTestsPath: join(root, 'test/host/suite.cjs'),
-		launchArgs: [project, '--user-data-dir', user, '--extensions-dir', join(temp, 'extensions'), '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--disable-gpu'],
-	});
+	const test = async (suite, settings, env) => {
+		const user = join(temp, suite);
+		mkdirSync(join(user, 'User'), { recursive: true });
+		writeFileSync(join(user, 'User', 'settings.json'), JSON.stringify({ ...settings, 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'extensions.autoCheckUpdates': false }));
+		await runTests({
+			vscodeExecutablePath: process.env.RACK_TEST_CODE,
+			extensionDevelopmentPath: root,
+			extensionTestsPath: join(root, 'test/host', `${suite}.cjs`),
+			extensionTestsEnv: env,
+			launchArgs: [project, '--user-data-dir', user, '--extensions-dir', join(temp, 'extensions'), '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--disable-gpu'],
+		});
+	};
+	// VSCODE_CLI keeps VS Code from reading PATH from a login shell.
+	await test('without-rack', {}, { PATH: join(temp, 'bin'), XDG_DATA_HOME: join(temp, 'data'), VSCODE_CLI: '1' });
+	await test('suite', { 'rack.path': rack }, {});
 } finally {
 	rmSync(temp, { recursive: true, force: true });
 }

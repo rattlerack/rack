@@ -24,7 +24,7 @@ If the extension does not find your rack, give its path in the setting `rack.pat
 - **Errors and goals**: what `rack check` finds is marked where it is. Point at an unproved goal to read it, with values that break it when
   it is false.
 - **The goals at the cursor**: a panel beside the code shows the open goals of the function you are in, what is known there and the values
-  that break them, and starts a proof that is missing in `proofs/`. If it is closed, run **Goals: Focus on Goals View** from the Command
+  that break them, and starts a proof that is missing in `proofs/`. If you do not see it, run **Goals: Focus on Goals View** from the Command
   Palette.
 - **From a function to its proofs**: Go to Implementations; and Go to Declaration from a proof to its function.
 - **What a name leads to**: point at a name in a `.rt` file to see its declaration with its contract, and its documentation; Go to
