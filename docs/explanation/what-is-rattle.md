@@ -70,7 +70,7 @@ not that it is what you meant.
 
 You still trust some things, such as the proof checker, the compiler's front end, and the model of the processor. Rattle's
 [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) lists them, and the holes that are
-known. On a Mac, RattleRack's build of Rattle [proves less](trust-and-proofs.md#on-a-mac) than on Linux.
+known.
 [What a Rattle proof means](trust-and-proofs.md#what-a-proof-means) says what rack adds to that.
 
 ## Its state

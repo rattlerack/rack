@@ -59,7 +59,7 @@ trusted to have checked the proof.** Who that is depends on where the result cam
 |---|---|---|---|
 | The standard library's and logic's | the toolchain's builder | every command, `rack verify` too | that the toolchain was built as its proof report says |
 | Your own, from earlier builds | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the toolchain's compiler and rules, as in any build |
-| Published with a can | the registry, when it checked the can before it published it | the same commands, by default, on Linux; those for a Mac [are coming](#on-a-mac) | that the registry really checked the can |
+| Published with a can | the registry, when it checked the can before it published it | the same commands, by default | that the registry really checked the can |
 | Imported | whoever wrote the file | the same commands, once you run `rack proofs import` | the maker of the file, and how it reached you |
 
 **`rack verify` takes none but the toolchain's.** It proves the project and all its cans itself. Run it before you rely on a
@@ -92,29 +92,9 @@ scratch space, no network, no home folder, no credentials and no host sockets, i
 own with bounded memory, processes, CPU, output and time. A host where rack cannot set that up is
 refused rather than used unconfined.
 
-On a Mac the system's own sandbox does this. A build reads the system's programs and libraries, Apple's Command Line Tools and what it is
-given; it writes a disk of a fixed size that is gone when it ends; and it reaches none of your files, no network, no keychain, clipboard or
-settings, and no program or process of yours. Three things are weaker than on Linux:
-
-- **Memory and processes.** macOS does not limit them for a group of processes, so rack measures ten times a second and ends a build that is
-  over. Processors are not limited.
-- **What a build can see.** The names of the programs you run, your user name, whether a file of a given path exists, and where disk
-  images are attached. It can read none of them.
-- **Paths.** They differ between two users, so two Macs may give different bytes for one project.
-
-## On a Mac
-
-A verdict covers less than on Linux. It proves that the program's code, before it is translated, meets its contracts on a model of macOS, and
-that the translation of each function to machine code is right on a model of Apple's processors. It does not cover the executable as a
-whole: how the program starts, its memory and threads, how it is linked, and macOS's own library are trusted, not proved. A program that
-calls foreign code, or has an `asm fn`, gets no verdict on macOS.
-
-The registry's proof results of cans are for Linux. Those for a Mac are not published yet, but they are coming. Until then your first build
-of a can checks its proofs on your Mac, and later builds take what that one proved.
-
 ## The research status
 
-RattleRack maintains a fork of Rattle, so that it serves more platforms than upstream's: its compiler, logic and standard library differ from
-upstream's where a platform needs it, and upstream has neither checked nor endorsed them. Rattle's maintainers caution against production use and against
+RattleRack maintains a fork of Rattle: its compiler, logic and standard library differ from upstream's in places, and upstream has neither checked
+nor endorsed them. Rattle's maintainers caution against production use and against
 running untrusted code. RattleRack inherits that caution and adds no guarantee to it: use it for
 research and controlled development.

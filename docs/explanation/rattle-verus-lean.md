@@ -13,7 +13,7 @@ Verus checks Rust code, and Lean is a proof assistant that is also a functional 
 | You write programs in | Rattle | A subset of Rust | Lean |
 | You write specifications in | AnTT, a dependent type theory | Verus's own syntax, close to Rust's | Lean |
 | Proofs are found by | Tactics such as `grind_qf`, and by hand in AnTT | An automatic solver, with hints from you | Tactics, and by hand |
-| What a proof reaches | On Linux, the bytes of the executable, on a model of the processor | The Rust source; the Rust compiler is trusted | What you state in Lean; its compiler is trusted when a program runs |
+| What a proof reaches | The bytes of the executable, on a model of the processor | The Rust source; the Rust compiler is trusted | What you state in Lean; its compiler is trusted when a program runs |
 | Its state | A research preview that is not maintained | Under active development | Maintained, with regular releases |
 
 ## Which suits what
