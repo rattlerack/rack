@@ -143,7 +143,7 @@ pub struct Spec {
     pub stderr: Option<Sink>,
     pub limits: Limits,
     /// Links the init makes in the workspace after staging the input, by path relative to it, to
-    /// absolute paths inside the sandbox, such as the project's .rack/toolchain to /toolchain.
+    /// absolute paths inside the sandbox, such as the staged project's .rack/toolchain to /toolchain.
     pub links: BTreeMap<String, String>,
     /// Asks the init to say when the command has started, which [`RunResult::started`] reports, and is
     /// called then, once. By then the input and the copies are in the scratch, so a command that is given no

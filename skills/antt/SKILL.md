@@ -10,11 +10,11 @@ metadata:
 
 # AnTT
 
-AnTT is a proof checker: dependent types, Agda-like syntax, a cubical core. A proof is a term. There are no tactic scripts: `rw`, `simp`, `omega` and `grind` are terms that stand where a proof is expected. Lean and Agda habits give wrong text often, so read the tables below before writing. In a project of rack, `rack check` runs AnTT on `specs/` and `proofs/`, and the `rattle` skill says how. The checker itself is `.rack/toolchain/bin/antt`, and its libraries are in `.rack/toolchain/rattle/antt/lib`. If `.rack/toolchain` isn't there, `rack fetch` makes it, once `rack lock` has made a lock.
+AnTT is a proof checker: dependent types, Agda-like syntax, a cubical core. A proof is a term. There are no tactic scripts: `rw`, `simp`, `omega` and `grind` are terms that stand where a proof is expected. Lean and Agda habits give wrong text often, so read the tables below before writing. In a project of rack, `rack check` runs AnTT on `specs/` and `proofs/`, and the `rattle` skill says how. The checker itself is `TOOLCHAIN/bin/antt`, and its libraries are in `TOOLCHAIN/rattle/antt/lib`. `TOOLCHAIN` here and below is the folder that `rack path toolchain` prints. If the toolchain isn't installed, `rack fetch` installs it, once `rack lock` has made a lock.
 
 ## Project and loop
 
-A lemma that is about your specs alone is quicker to work out in a scratch AnTT project, outside the project of rack. Write `TOOLCHAIN` below as the folder that `readlink -f .rack/toolchain` prints, and `antt` as `TOOLCHAIN/bin/antt`. `antt-project.json`, beside a folder `src/` whose root module is `src/Lib.antt`:
+A lemma that is about your specs alone is quicker to work out in a scratch AnTT project, outside the project of rack. Write `TOOLCHAIN` below as that folder, and `antt` as `TOOLCHAIN/bin/antt`. `antt-project.json`, beside a folder `src/` whose root module is `src/Lib.antt`:
 
 ```json
 {"name": "demo", "mounts": {"std": "TOOLCHAIN/rattle/antt/lib", "native": "TOOLCHAIN/rattle/antt/lib/native"}, "native-extensions": ["nat"]}
@@ -197,7 +197,7 @@ Each takes a list `(lemma, h x)`. `omega`, `grind`, `grind_qf`, `cc`, `search` a
 | `IsProp T`, `IsSet T`, `Discrete T` | `hlevel`, `hlevel le_prop` (`native.Bridge`) |
 | rewrite under `≤` | `grw (le_trans, h) t` |
 | several tries | `first_of (assumption, omega)`, cheap calls first |
-| ring, field, linarith | functions of `.rack/toolchain/rattle/antt/lib/solver`; see the last section of `.rack/toolchain/rattle/antt/lib/README.md` |
+| ring, field, linarith | functions of `TOOLCHAIN/rattle/antt/lib/solver`; see the last section of `TOOLCHAIN/rattle/antt/lib/README.md` |
 
 Try `omega`, then `grind`, before a proof by hand. In an induction, split by clauses and list the recursive call. "The goal does not follow" comes with values that break it: look there for the missing fact. `omega` treats `f (i + 1)` and `f (suc i)` as two unknowns; `grind` or `ap f omega` joins them. If `simp` rewrites too much in an induction step, use `rw` with the same list and leave out commutativity. To rewrite one occurrence, write `ap (λ x. …) p`.
 
@@ -206,11 +206,11 @@ Try `omega`, then `grind`, before a proof by hand. In an induction, split by cla
 There is no `exact?`. Search the mounted sources, then ask for the type:
 
 ```
-rg -L -n '^\s*((instance|unfoldable|abbrev|pub) )*\S*append\S*( \{[^}]*\})? :' .rack/toolchain/rattle/antt/lib/src .rack/toolchain/rattle/antt/lib/native/src
+rg -L -n '^\s*((instance|unfoldable|abbrev|pub) )*\S*append\S*( \{[^}]*\})? :' "$(rack path toolchain)/rattle/antt/lib/"{src,native/src}
 antt type src/Foo.antt std.List.length-append
 ```
 
-Names follow Lean's, respelled: snake case, and a dash between two names. So `add_comm` and `le_refl`, but `zero-add`, `length-append`, `to_list`. Writing a guess is cheap: a `Scope` error offers `use` lines or a near name; pick the module of your type. A lemma that states `A ↔ B` is a pair: `.0` is `A → B`. `.rack/toolchain/rattle/antt/lib/README.md` lists the modules.
+Names follow Lean's, respelled: snake case, and a dash between two names. So `add_comm` and `le_refl`, but `zero-add`, `length-append`, `to_list`. Writing a guess is cheap: a `Scope` error offers `use` lines or a near name; pick the module of your type. A lemma that states `A ↔ B` is a pair: `.0` is `A → B`. `TOOLCHAIN/rattle/antt/lib/README.md` lists the modules.
 
 ## Common errors
 
@@ -247,7 +247,7 @@ A `where` helper needs a signature, takes no `unfolding` line or `abbrev`, and c
 
 ## Where to read more
 
-These are in Rattle's own repository, at the version of this project's toolchain, and need a network, except for what is below `.rack/toolchain/`. Search by heading, and read only that section.
+These are in Rattle's own repository, at the version of this project's toolchain, and need a network, except for what is below `TOOLCHAIN/`. Search by heading, and read only that section.
 
 | for | open |
 |---|---|
@@ -255,7 +255,7 @@ These are in Rattle's own repository, at the version of this project's toolchain
 | goals, holes, an error's exact meaning | [`primer.md`]({{source}}/antt/docs/primer.md) §2, [`primer-goals.md`]({{source}}/antt/docs/primer-goals.md) |
 | what a tactic reads and why it refused | [`primer-tactics.md`]({{source}}/antt/docs/primer-tactics.md) |
 | paths, `IsProp`, `IsSet`, truncations | [`primer.md`]({{source}}/antt/docs/primer.md) §5 |
-| arithmetic, bits, bytes, native lists | [`primer.md`]({{source}}/antt/docs/primer.md) §6.3, §6.4, §6.10; `.rack/toolchain/rattle/antt/lib/native/src/OmegaExamples.antt` |
+| arithmetic, bits, bytes, native lists | [`primer.md`]({{source}}/antt/docs/primer.md) §6.3, §6.4, §6.10; `TOOLCHAIN/rattle/antt/lib/native/src/OmegaExamples.antt` |
 | squares, `hcom`, higher inductive types | [`primer-cubes.md`]({{source}}/antt/docs/primer-cubes.md) |
 | slow checks | [`slow-checks.md`]({{source}}/antt/docs/slow-checks.md), [`primer-pitfalls.md`]({{source}}/antt/docs/primer-pitfalls.md) |
 | checked examples to copy | [`Snippets.antt`]({{source}}/antt/docs/primer/src/Snippets.antt), [`Toy.antt`]({{source}}/antt/docs/primer/src/Toy.antt) |

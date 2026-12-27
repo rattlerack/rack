@@ -323,8 +323,9 @@ fn names_only_what_is_there(known: &Known, right: &[&str]) {
             for word in ["bazel", "cargo", "proved = false", "unproved", "axioms = ", "rattle build", "rattle_library", "rattle_binary", ".dev`", "--only", "@rattle//", "antt_src"] {
                 assert!(!lower.contains(word), "{word}: {}", at());
             }
-            // Each path of Rattle's repository is one below the toolchain's link.
-            let bare = own.replace(".rack/toolchain/rattle/", "").replace("TOOLCHAIN/rattle/", "").replace("https://github.com/rattlerack/rattle", "");
+            // Each path of Rattle's repository is one below the toolchain's folder.
+            assert!(!own.contains(".rack/toolchain"), "a link that no project has: {}", at());
+            let bare = own.replace("$(rack path toolchain)/rattle/", "").replace("TOOLCHAIN/rattle/", "").replace("https://github.com/rattlerack/rattle", "");
             for start in ["rattle/library", "rattle/logic", "rattle/docs", "rattle/tests", "rattle/examples", "rattle/compiler", "rattle/bazel", "antt/docs", "antt/crates", "ANTT/", "](../", "mathlib/"] {
                 let said = start == "rattle/library" || start == "rattle/logic";
                 assert!(!bare.contains(start) || said && bare.contains("What they name below"), "{start}: {}", at());

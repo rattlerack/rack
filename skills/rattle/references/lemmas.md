@@ -134,7 +134,7 @@ For `Perm.refl`, `Perm.symm`, `Perm.trans`, `Perm.cons`, `Perm.swap` and `Perm.a
 
 ## Numbers and bits
 
-`omega` proves linear facts, also with `/` and `%` by a numeral, so few need a lemma. The rest are in `.rack/toolchain/rattle/antt/lib/native/src`: `Nat.antt`, `DivMod.antt` and `Bits.antt`. To show that two words are equal, or what one bit of a word is, use `test_bit`:
+`omega` proves linear facts, also with `/` and `%` by a numeral, so few need a lemma. The rest are in `TOOLCHAIN/rattle/antt/lib/native/src`: `Nat.antt`, `DivMod.antt` and `Bits.antt`. To show that two words are equal, or what one bit of a word is, use `test_bit`:
 
 ```antt
 eq_of_test_bit-eq_of_lt : (w a b : ℕ) → a < 2 ^ w → b < 2 ^ w → ((i : ℕ) → i < w → test_bit a i ≡ test_bit b i) → a ≡ b
@@ -142,7 +142,7 @@ test_bit-bit_and : (a b i : ℕ) → test_bit (bit_and a b) i ≡ (test_bit a i 
 test_bit-div-two-pow : (k n i : ℕ) → test_bit (n / 2 ^ k) i ≡ test_bit n (k + i)
 ```
 
-What `count_ones`, `rotate_left` and their kin mean is in `.rack/toolchain/rattle/library/core/specs/Numbers/Bits.antt`.
+What `count_ones`, `rotate_left` and their kin mean is in `TOOLCHAIN/rattle/library/core/specs/Numbers/Bits.antt`.
 
 ## Floats
 
@@ -150,11 +150,11 @@ A clause sees an `f64` as a `Float` of `RattleIeee.Float`, compares by `le x y �
 
 | For | Folder | Start with |
 |---|---|---|
-| No NaN, order and bounds | `.rack/toolchain/rattle/logic/sep/src/Proofs/Ieee`, as `RattleSep.Proofs.Ieee` | `Nan`, `Order`, `Chain`, `Exact` |
-| Values as reals, and rounding errors | `.rack/toolchain/rattle/logic/floats/src/Proofs`, as `RattleFloats.Proofs` | `FloatOps`, `Rounding`, `Bounds` |
+| No NaN, order and bounds | `TOOLCHAIN/rattle/logic/sep/src/Proofs/Ieee`, as `RattleSep.Proofs.Ieee` | `Nan`, `Order`, `Chain`, `Exact` |
+| Values as reals, and rounding errors | `TOOLCHAIN/rattle/logic/floats/src/Proofs`, as `RattleFloats.Proofs` | `FloatOps`, `Rounding`, `Bounds` |
 
 To bound a result, work with the rational `val x` of `RattleFloats.Value`. `add_val` and `div_val` (`FloatOps`) say that a result is finite and is `fl` of the exact value, given `in_range` (`ErrorFree`). `fl_mono`, `fl_nonneg` (`Rounding`) and `fl-nat` (`RoundRat`) bound `fl`, `of_int_exact` (`Whole`) reads a cast, and `le_iff` (`Compare`) goes back to `le`. `lin (p & q) (reify atom) unfold follows in tt`, from `RattleFloats.Solve.Rat`, proves linear facts on rationals from at least one fact.
 
 ## The library's own
 
-The last section of `.rack/toolchain/rattle/library/core/README.md` and of `.rack/toolchain/rattle/library/std/README.md` lists each file of lemmas. A library's `proofs/` can't be imported, but they are good examples to copy from.
+The last section of `TOOLCHAIN/rattle/library/core/README.md` and of `TOOLCHAIN/rattle/library/std/README.md` lists each file of lemmas. A library's `proofs/` can't be imported, but they are good examples to copy from.

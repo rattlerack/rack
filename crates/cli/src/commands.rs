@@ -99,7 +99,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "lsp", "skills"]),
+    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "path", "lsp", "skills"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
@@ -226,6 +226,18 @@ ended it.",
         ..PLAIN
     },
     Command {
+        name: "path",
+        params: &[needed("what", "WHAT", "toolchain: the folder of the toolchain that the project selects")],
+        offline: true,
+        what: "print where something of the project's is",
+        more: "Prints one path and nothing else, for a script: \"$(rack path toolchain)\" is the folder
+that has the standard library's sources, below rattle/library/, and the toolchain's
+commands, in bin/. It waits for no other command and installs nothing: where the
+toolchain is not installed it fails with status 3.",
+        result: "{path}",
+        ..PLAIN
+    },
+    Command {
         name: "lsp",
         flags: &[switch("antt", OWN), switch("types", OWN)],
         json: false,
@@ -347,7 +359,7 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
     },
     Command {
         name: "fetch",
-        steps: &["inputs", "write", "proof results"],
+        steps: &["inputs", "proof results"],
         what: "cache and check every locked input for offline use",
         result: "{toolchain, cans: [{name, version, sha256}], prepared}",
         ..PLAIN

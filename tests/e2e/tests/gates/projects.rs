@@ -256,8 +256,9 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     let app = g.work.join("app");
     let fetched = g.cli(&app, 0, &["fetch"]);
     assert!(fetched["prepared"] == true && cans(&fetched).len() == 3, "fetch: {fetched}");
-    let link = fs::read_link(app.join(".rack/toolchain")).unwrap();
-    assert!(link.starts_with(&g.a.home), ".rack/toolchain points at {}", link.display());
+    let toolchain = g.a.raw(&g.rack, &app, &["path", "toolchain"]).stdout;
+    assert!(Path::new(toolchain.trim_end()).join("rattle/library").is_dir() && toolchain.starts_with(g.a.home.to_str().unwrap()), "rack path toolchain: {toolchain:?}");
+    assert!(["toolchain", "registry", "bazel"].iter().all(|name| !app.join(".rack").join(name).exists()), "a fetch writes into the project");
     let built = g.cli(&app, 0, &["build"]);
     let program = app.join(".rack/out/app");
     assert!(built["artifactPath"] == program.to_str().unwrap() && built["proofsChecked"] == true && built["target"] == "//:app", "build: {built}");

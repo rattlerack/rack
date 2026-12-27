@@ -13,6 +13,7 @@ Work on a project:
   run     run the program confined, built first if anything changed
   verify  check every proof again from scratch
   doc     write the reference pages of the project and its cans
+  path    print where something of the project's is
   lsp     serve an editor: errors and unproved goals on their lines
   skills  tell an AI agent how to work here: write its skills into the project
 

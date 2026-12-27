@@ -10,7 +10,7 @@ metadata:
 
 # Writing and proving Rattle
 
-Rattle looks like Rust, but contracts and proofs are written in AnTT, a proof assistant like Agda. This project is built with rack, and the `rack` skill has its commands. Rattle's library is on disk below `.rack/toolchain/`, a link in the project's folder, or at the top of its workspace. If it isn't there, `rack fetch` makes it, once `rack lock` has made a lock.
+Rattle looks like Rust, but contracts and proofs are written in AnTT, a proof assistant like Agda. This project is built with rack, and the `rack` skill has its commands. Rattle's library is on disk, in the project's toolchain: `TOOLCHAIN` below, and in `references/`, is the folder that `rack path toolchain` prints. If it isn't installed, `rack fetch` installs it, once `rack lock` has made a lock.
 
 Read [references/guide.md](references/guide.md) once (5,000 tokens). This page adds what the guide leaves you to find out. For AnTT's syntax and tactics, use the `antt` skill. Search the long documents by heading, and don't read them whole.
 
@@ -204,10 +204,10 @@ below-append limit (x ∷ xs) ys = grind (append_assoc, below-append limit xs ys
 Look for a lemma before you prove one. [references/lemmas.md](references/lemmas.md) lists those on lists, bits and floats, and this finds others:
 
 ```sh
-(cd .rack/toolchain/rattle && grep -RnE -A2 '^ *((abbrev|unfoldable) )?pub [^ ]*WORD' antt/lib/native/src antt/lib/src/List* library/*/specs logic/{floats,sep}/src/Proofs)
+(cd "$(rack path toolchain)/rattle" && grep -RnE -A2 '^ *((abbrev|unfoldable) )?pub [^ ]*WORD' antt/lib/native/src antt/lib/src/List* library/*/specs logic/{floats,sep}/src/Proofs)
 ```
 
-A library function's contract is in its source, as in `grep -Rn -A6 'fn swap' .rack/toolchain/rattle/library/core/src/slice`. Many rarer methods have none yet. In that folder, `Rattle.core.specs.X` is `library/core/specs/X.antt`, `native` is `antt/lib/native/src`, `std` is `antt/lib/src`, and a name like `RattleSep` is a folder of `logic`, with `RattleIeee` and `RattleIntegers` under `semantics`. Search only there, and with `grep -R` or `rg -L`, since `.rack/toolchain` is a link.
+A library function's contract is in its source, as in `grep -Rn -A6 'fn swap' "$(rack path toolchain)/rattle/library/core/src/slice"`. Many rarer methods have none yet. In that folder, `Rattle.core.specs.X` is `library/core/specs/X.antt`, `native` is `antt/lib/native/src`, `std` is `antt/lib/src`, and a name like `RattleSep` is a folder of `logic`, with `RattleIeee` and `RattleIntegers` under `semantics`. Search only there.
 
 ## Rust habits that fail
 
@@ -223,19 +223,19 @@ A contract can be too weak and still prove. Cover each case of the result and th
 
 ## What to copy
 
-What is below `.rack/toolchain/` is on disk. The links lead to Rattle's own repository, at the version of this project's toolchain, and need a network.
+What is below `TOOLCHAIN/` is on disk. The links lead to Rattle's own repository, at the version of this project's toolchain, and need a network.
 
 | Task | Start from |
 |---|---|
 | Claims about standard input and output | [`cat`]({{source}}/rattle/tests/programs/cat), and [`cp`]({{source}}/rattle/tests/programs/cp) or [`save`]({{source}}/rattle/tests/programs/save) for files |
 | Recursive enums, parsers, compilers | [`exprc`]({{source}}/rattle/examples/exprc), [`set`]({{source}}/rattle/tests/programs/set) |
 | A type with an invariant and a model | [`set`]({{source}}/rattle/tests/programs/set), [`slots`]({{source}}/rattle/tests/programs/by_hand/slots) |
-| Searching and sorting in place | `.rack/toolchain/rattle/library/core/src/slice` and `.rack/toolchain/rattle/library/core/proofs/Sequences` |
+| Searching and sorting in place | `TOOLCHAIN/rattle/library/core/src/slice` and `TOOLCHAIN/rattle/library/core/proofs/Sequences` |
 | Floats | [`roots`]({{source}}/rattle/tests/programs/quadratic/roots), and Floats in [references/lemmas.md](references/lemmas.md) |
 | SIMD | [`vectors`]({{source}}/rattle/tests/prover/vectors), [`simd`]({{source}}/rattle/tests/library/simd) |
 | Threads and locks | [`counter`]({{source}}/rattle/tests/programs/counter), [`forks`]({{source}}/rattle/tests/programs/forks) |
 | Trait laws | [`orders`]({{source}}/rattle/tests/programs/orders), [`earliest`]({{source}}/rattle/tests/dialect/earliest) |
-| Raw pointers | [`BY_HAND.md`]({{source}}/rattle/docs/BY_HAND.md), then the nearest folder of [`by_hand`]({{source}}/rattle/tests/programs/by_hand). For writes through a `&mut [T]`, `.rack/toolchain/rattle/library/core/proofs/Sequences/Sort/Swapping.antt`. |
+| Raw pointers | [`BY_HAND.md`]({{source}}/rattle/docs/BY_HAND.md), then the nearest folder of [`by_hand`]({{source}}/rattle/tests/programs/by_hand). For writes through a `&mut [T]`, `TOOLCHAIN/rattle/library/core/proofs/Sequences/Sort/Swapping.antt`. |
 | Existing Rust code | [`README.md`]({{source}}/rattle/tests/dialect/README.md) |
 
 ## Where to read more
@@ -247,4 +247,4 @@ What is below `.rack/toolchain/` is on disk. The links lead to Rattle's own repo
 | How goals and facts are named | [`derivation/README.md`]({{source}}/rattle/compiler/proving/derivation/README.md): Goals, Answers, What a goal knows |
 | Each clause, traits, hidden parts, levels | [references/reference.md](references/reference.md), then [`statements/README.md`]({{source}}/rattle/compiler/proving/statements/README.md) |
 | "no proof can be generated yet" | [`proof-terms/README.md`]({{source}}/rattle/compiler/proving/proof-terms/README.md): What is unsupported |
-| What a verdict claims, and contracts that mislead | `.rack/toolchain/rattle/docs/THREAT_MODEL.md`, `.rack/toolchain/rattle/docs/THREAT_MODEL_DETAILS.md` |
+| What a verdict claims, and contracts that mislead | `TOOLCHAIN/rattle/docs/THREAT_MODEL.md`, `TOOLCHAIN/rattle/docs/THREAT_MODEL_DETAILS.md` |

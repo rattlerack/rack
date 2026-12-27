@@ -14,7 +14,7 @@ Work in this order. Redoing proofs after a change of design is the largest avoid
 8. **Look for speed in this order:** algorithm and data layout, allocation, branches, SIMD, threads, assembly. Measure each trick alone, and drop what is within noise before proving it. `std::thread::join` over disjoint slices costs few proof lines.
 9. **Read O3's notes and the disassembly.** A function that O3 declines isn't optimized, and only a note says so, in `.rack/reports/build.log`. Keep a hot loop in a function of its own, move cold paths out, and copy fields to locals. On `Simd`, casts from or to floats, integer division, and swizzles whose indices aren't literals go a lane at a time.
 10. **For floats, budget the error on paper first,** and test extreme inputs. Prove one lemma for each operation, that its result is near a real value, and compose them. Let the cases of a branch overlap by a margin, so that either rounding is allowed. `Simd` and `MaybeNan` have no goals about NaN.
-11. **Use `asm fn` last,** for whole loops. It is never inlined. See `.rack/toolchain/rattle/logic/assembly/README.md`.
+11. **Use `asm fn` last,** for whole loops. It is never inlined. See `TOOLCHAIN/rattle/logic/assembly/README.md`.
 12. **Finish by planting bugs,** and see each proof fail. Time inputs that you didn't tune on, both large and tiny.
 
 Keep a short file of notes: the contracts that are settled, the goals that are open, and the lemmas that you have. [`zlib`]({{source}}/rattle/examples/zlib) and [`ray_tracer`]({{source}}/rattle/examples/ray_tracer) have a plain version and a fast one, and [`exprc`]({{source}}/rattle/examples/exprc) has contracts by stage. Their READMEs explain how.

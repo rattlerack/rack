@@ -3,7 +3,7 @@
 //! skill describes is checked by the toolchain's own AnTT.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rack_e2e::*;
@@ -25,10 +25,11 @@ fn blocks(text: &str) -> Vec<(&str, String)> {
     out
 }
 
-/// The paths below the toolchain's link that a text names.
+/// The paths below the toolchain's folder that a text names.
 fn named(text: &str) -> Vec<String> {
     let of = |rest: &str| rest.split(|c: char| !(c.is_ascii_alphanumeric() || "._-/".contains(c))).next().unwrap().trim_end_matches(['.', '/']).to_string();
-    text.split(".rack/toolchain/").skip(1).map(of).collect()
+    let text = text.replace("$(rack path toolchain)/", "TOOLCHAIN/");
+    text.split("TOOLCHAIN/").skip(1).map(of).collect()
 }
 
 pub fn what_the_skills_say_holds_on_the_toolchain() -> Outcome {
@@ -69,11 +70,11 @@ pub fn what_the_skills_say_holds_on_the_toolchain() -> Outcome {
     let e = a.cli(&rack, &project, 6, &["check", "small"]);
     assert_eq!(e["code"], "PROOF_FAILED", "{e}");
 
-    a.cli(&rack, &project, 0, &["fetch"]);
+    let at = PathBuf::from(text(&a.cli(&rack, &project, 0, &["path", "toolchain"])["path"]));
     let mut seen = 0;
     for path in files(&project.join(".agents")).into_keys() {
         for name in named(&fs::read_to_string(project.join(".agents").join(&path)).unwrap()) {
-            assert!(project.join(".rack/toolchain").join(&name).exists(), "{} names .rack/toolchain/{name}, which is not there", path.display());
+            assert!(at.join(&name).exists(), "{} names TOOLCHAIN/{name}, which is not there", path.display());
             seen += 1;
         }
     }
@@ -84,7 +85,6 @@ pub fn what_the_skills_say_holds_on_the_toolchain() -> Outcome {
     let of = |language: &str| shown.iter().find(|(l, _)| *l == language).map(|(_, code)| code).unwrap_or_else(|| panic!("the skill shows no {language}"));
     let scratch = work.join("scratch");
     fs::create_dir_all(scratch.join("src")).unwrap();
-    let at = fs::canonicalize(project.join(".rack/toolchain")).unwrap();
     fs::write(scratch.join("antt-project.json"), of("json").replace("TOOLCHAIN", &at.to_string_lossy())).unwrap();
     fs::write(scratch.join("src/Lib.antt"), of("antt")).unwrap();
     // Its last definition is left open on purpose.

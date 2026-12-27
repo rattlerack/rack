@@ -64,7 +64,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 |---|---|
 | Run the program, confined | `rack run -- ARGUMENTS` |
 | Get the program's file | `rack build`, then `.rack/out/NAME` |
-| Read the library's sources, with their contracts | `rack fetch` once, then search below `.rack/toolchain/rattle/library/` |
+| Read the library's sources, with their contracts | search below `TOOLCHAIN/rattle/library/`, where `rack path toolchain` prints `TOOLCHAIN` |
 | Find a verified library, a can | `rack search WORDS`, `rack info NAME` |
 | Use one | `rack add NAME@VERSION`, then `rack lock` |
 | See what the cans of the project offer | `rack doc`, which writes pages to `.rack/doc/` |

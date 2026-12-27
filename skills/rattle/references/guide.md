@@ -2,7 +2,7 @@
 
 <!-- Changed by RattleRack contributors, 2026, for projects of rack. The original: {{source}}/rattle/docs/GUIDE.md -->
 
-The links lead to Rattle's own repository, at the version of this project's toolchain. What they name below `rattle/library/` and `rattle/logic/` is on disk too, below `.rack/toolchain/rattle/`. What only concerns a build without rack is left out, and a line in italics says where.
+The links lead to Rattle's own repository, at the version of this project's toolchain. What they name below `rattle/library/` and `rattle/logic/` is on disk too, below `TOOLCHAIN/rattle/`, where `TOOLCHAIN` is the folder that `rack path toolchain` prints. What only concerns a build without rack is left out, and a line in italics says where.
 
 Rattle should feel familiar if you know Rust. Each value has a single owner, who can lend it to many readers with `&` or to one writer with `&mut`, and the language has structs, enums, pattern matching, generics, traits, closures and `async`.
 

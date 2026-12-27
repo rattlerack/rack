@@ -153,3 +153,26 @@ fn refused(w: &World, dir: &str, args: &[&str], option: &str, bad: &str) {
     let named = if bad.is_empty() { format!("{option} is empty") } else { format!("{option} {}", w.at(dir).join(bad).display()) };
     assert!(message.contains(&named), "{args:?}: no {named:?} in {said}");
 }
+
+// rack path toolchain gives the path alone, in a project, a workspace and a member, with no lock, and says what is missing
+// where the toolchain is not installed. It writes nothing.
+#[test]
+fn a_script_gets_the_toolchains_folder() {
+    let w = World::new(env!("CARGO_BIN_EXE_rack-on-a-world"), "path-toolchain");
+    fs::remove_file(w.at("app/rack.lock")).unwrap();
+    let before = w.files("app");
+    let of = |dir: &str, args: &[&str]| w.rack(dir, args).terminals(false, false, false).run();
+    for dir in ["app", "site", "site/wire"] {
+        let e = of(dir, &["path", "toolchain"]);
+        let path = Path::new(e.stdout.strip_suffix('\n').unwrap_or_else(|| panic!("{dir}: {e:?}")));
+        assert!(e.code == 0 && e.stderr.is_empty() && path.is_absolute() && path.join("toolchain.json").is_file() && path.ends_with("toolchains/0.1.0"), "{dir}: {e:?}");
+    }
+    let e = of("app", &["--json", "path", "toolchain"]);
+    assert!(e.stdout.contains(r#""result":{"path":"/"#) && e.stdout.lines().count() == 1, "{e:?}");
+    assert_eq!(w.files("app"), before, "it writes into the project");
+
+    let manifest = fs::read_to_string(w.at("app/rack.toml")).unwrap();
+    fs::write(w.at("app/rack.toml"), manifest.replace("toolchain = \"0.1.0\"", "toolchain = \"0.9.0\"")).unwrap();
+    let e = of("app", &["path", "toolchain"]);
+    assert!(e.code == 3 && e.stdout.is_empty() && e.stderr.contains("toolchain 0.9.0 is not installed"), "{e:?}");
+}

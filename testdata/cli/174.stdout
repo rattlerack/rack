@@ -1,0 +1,12 @@
+Usage: rack path WHAT
+
+Print where something of the project's is.
+
+Prints one path and nothing else, for a script: "$(rack path toolchain)" is the folder
+that has the standard library's sources, below rattle/library/, and the toolchain's
+commands, in bin/. It waits for no other command and installs nothing: where the
+toolchain is not installed it fails with status 3.
+
+  WHAT  toolchain: the folder of the toolchain that the project selects
+
+Every command also takes the flags that `rack --help` lists.

@@ -214,7 +214,7 @@ fn a_transaction_writes_the_files_of_every_member() {
 fn the_root_module_reads_each_member_from_its_folder() {
     let top = workspace("module", &[("crates/z", "a", "lib", "1.0.0", &[]), ("crates/a", "b", "lib", "1.0.0", &["a"])]);
     let w = read(&top).unwrap();
-    let text = String::from_utf8(generate_root_module(&w, &crate::generate_test::test_toolchain(), ".rack/toolchain", &|m| format!("members/{}", m.manifest.name))).unwrap();
+    let text = String::from_utf8(generate_root_module(&w, &crate::generate_test::test_toolchain(), &|m| format!("members/{}", m.manifest.name))).unwrap();
     let want = "\nbazel_dep(name = \"can.a\", version = \"1.0.0\", repo_name = \"a\")\nlocal_path_override(module_name = \"can.a\", path = \"members/a\")\n\nbazel_dep(name = \"can.b\", version = \"1.0.0\", repo_name = \"b\")\nlocal_path_override(module_name = \"can.b\", path = \"members/b\")\n";
     assert!(text.ends_with(want) && text.contains("path = \".rack/toolchain/rattle\""), "{text}");
     remove_tree(&top).unwrap();

@@ -266,6 +266,10 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         "add" => requirements(s, "a can to add", "there is no can to add", |n| Ok(n.libraries(&s.catalog()?.parsed)))?,
         "update" => requirements(s, "a dependency to update", "rack.toml has no dependency", |n| Ok(n.dependencies()))?,
         "remove" if line.all("cans").is_empty() => vec![s.chosen("cans", "a dependency to remove", false, "rack.toml has no dependency", Near::read(s).map(|n| n.dependencies()))?],
+        "path" => match line.one("what") {
+            Some("toolchain") => vec![],
+            what => return Err(Error::new(Code::InvalidArgument, format!("{}: `rack path toolchain` prints the toolchain's folder", what.map_or("what to print the path of is missing".into(), |w| format!("rack has no path of {w}"))))),
+        },
         _ => line.all("cans").to_vec(),
     };
     let m = s.manager()?;
@@ -297,6 +301,10 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             let result = J::obj([("toolchain", J::str(&r.toolchain)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]);
             Answer::did(result, format!("toolchain {} and {} can(s) are ready for offline use", r.toolchain, r.cans.len()))
         }),
+        "path" => {
+            let path = rack_workflow::toolchain_path(&e, &dir)?.to_string_lossy().into_owned();
+            Ok(Answer::shows(J::obj([("path", J::str(&path))]), format!("{path}\n")))
+        }
         "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| built(&r)),
         "check" => check(s, &e, &dir, &pick),
         "doc" => {

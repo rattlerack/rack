@@ -10,7 +10,7 @@ toolchain's words are in its row of `TOOLCHAINS`.
 - `rack/` is rack's own, about its commands.
 
 An adapted text says nothing of building without rack. Where a passage of the original is left out for that, a line in italics
-stands there. A path of Rattle's repository is one below `.rack/toolchain/` when the toolchain has it, and otherwise an address at
+stands there. A path of Rattle's repository is one below `TOOLCHAIN/`, the folder that `rack path toolchain` prints, when the toolchain has it, and otherwise an address at
 the commit that the toolchain was made from.
 
 ## A new toolchain

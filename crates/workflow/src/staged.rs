@@ -172,7 +172,7 @@ impl Staged {
 
     fn stage_into(&self, dir: &Path, root: &str) -> Result<()> {
         if self.workspace.listed {
-            let module = rack_project::generate_root_module(&self.workspace, &self.toolchain, rack_project::TOOLCHAIN_LINK, &|m| self.staged_folder(&m.manifest.name));
+            let module = rack_project::generate_root_module(&self.workspace, &self.toolchain, &|m| self.staged_folder(&m.manifest.name));
             for (name, data) in [(MODULE_FILE, module), (BUILD_FILE, vec![])] {
                 fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the workspace"))?;
             }
@@ -402,8 +402,8 @@ impl Staged {
             let used: Vec<&str> = self.workspace.closure(std::slice::from_ref(name)).iter().map(|m| m.manifest.name.as_str()).collect();
             let files = all.iter().filter_map(|(at, sha256)| {
                 let Some((member, rest)) = at.strip_prefix(MEMBERS).and_then(|p| p.strip_prefix('/')).and_then(|p| p.split_once('/')) else {
-                    // A workspace's root module is rack's own, and is at .rack/bazel where rack fetch writes one.
-                    let shown = if self.workspace.listed { format!("{STATE_DIR}/bazel/{at}") } else { at.clone() };
+                    // A workspace's root module is rack's own, and in none of its files.
+                    let shown = if self.workspace.listed { format!("{at} of the workspace's build") } else { at.clone() };
                     return Some((shown, sha256.clone()));
                 };
                 let source = rest.split_once('/').is_some_and(|(folder, _)| rack_project::SOURCE_FOLDERS.contains(&folder));

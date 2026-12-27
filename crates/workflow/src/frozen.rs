@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Ended, Library, Project, Purpose, Work, Workspace, library, member_path};
+use rack_project::{Ended, Library, Project, Purpose, Work, Workspace, library};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
 use rack_toolchain::{Installed, Manager};
@@ -278,36 +278,10 @@ fn with_prepared<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, f: impl FnO
     result
 }
 
-/// Prepares the frozen inputs (rack fetch): it checks the lock, the toolchain and the catalog, caches
-/// and checks every locked archive, and writes the project's .rack/registry and .rack/toolchain link
-/// for Bazel run by hand; for a workspace also .rack/bazel, the root module to run it in. A later
-/// offline build needs nothing more.
+/// Prepares the frozen inputs (rack fetch): it checks the lock, the toolchain and the catalog, and caches
+/// and checks every locked archive. A later offline build needs nothing more.
 pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
     with_prepared(e, dir, &Pick::Here, false, |pr| {
-        let step = e.progress.begin("write");
-        let reg = pr.p.state("registry");
-        if reg.exists() {
-            rack_project::remove_tree(&reg).map_err(|err| Error::wrap(Code::Io, err, format!("cannot replace {}", reg.display())))?;
-        }
-        let cache = e.manager.cache();
-        rack_registry::materialize(&reg, &pr.releases, &pr.inst().manifest, &cache.dir.to_string_lossy())?;
-        let link = pr.p.dir.join(rack_project::TOOLCHAIN_LINK);
-        if let Ok(meta) = fs::symlink_metadata(&link)
-            && !meta.file_type().is_symlink()
-        {
-            return Err(Error::new(Code::Io, format!("{} is not a link", link.display())));
-        }
-        let _ = fs::remove_file(&link);
-        std::os::unix::fs::symlink(&pr.inst().dir, &link).map_err(|err| Error::wrap(Code::Io, err, format!("cannot link {}", link.display())))?;
-        if pr.w.listed {
-            let root = pr.p.state("bazel");
-            let module = rack_project::generate_root_module(&pr.w, &pr.inst().manifest, "../toolchain", &|m| member_path(&m.folder, "").trim_end_matches('/').split('/').filter(|n| !n.is_empty()).fold("../..".to_string(), |at, n| at + "/" + n));
-            fs::create_dir_all(&root).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", root.display())))?;
-            for (name, data) in [(rack_project::MODULE_FILE, &module[..]), (rack_project::BUILD_FILE, b"")] {
-                rack_project::write_file_atomic(&root.join(name), data, 0o644)?;
-            }
-        }
-        step.done("what Bazel run by hand reads");
         let step = e.progress.begin("proof results");
         fetch_results(e, pr)?;
         let none_here = !pr.l.cans.is_empty() && proved_by_registry(e, pr).iter().all(|(_, proved)| proved.here.is_none());
@@ -318,6 +292,16 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         });
         Ok(FetchResult { toolchain: pr.l.toolchain_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
+}
+
+/// The folder of the installed toolchain that the project or workspace here selects (rack path toolchain). It reads the
+/// manifests alone, waits for no other command in the project, and installs nothing.
+pub fn toolchain_path(e: &Env, dir: &Path) -> Result<PathBuf> {
+    let id = rack_project::locate(dir)?.read()?.toolchain().to_string();
+    let inst = e.manager.hold_toolchain(&id)?;
+    let path = inst.dir.clone();
+    inst.release()?;
+    Ok(path)
 }
 
 /// A fresh path under the project's state folder for a run's exports, and the folder that holds

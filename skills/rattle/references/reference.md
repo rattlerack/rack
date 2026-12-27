@@ -2,7 +2,7 @@
 
 <!-- Changed by RattleRack contributors, 2026, for projects of rack. The original: {{source}}/rattle/docs/REFERENCE.md -->
 
-The links lead to Rattle's own repository, at the version of this project's toolchain. What they name below `rattle/library/` and `rattle/logic/` is on disk too, below `.rack/toolchain/rattle/`. What only concerns a build without rack is left out, and a line in italics says where.
+The links lead to Rattle's own repository, at the version of this project's toolchain. What they name below `rattle/library/` and `rattle/logic/` is on disk too, below `TOOLCHAIN/rattle/`, where `TOOLCHAIN` is the folder that `rack path toolchain` prints. What only concerns a build without rack is left out, and a line in italics says where.
 
 In Rattle each value has one owner, who can lend it to many readers with `&`, or to one writer with `&mut`. It has structs, enums, pattern matching, generics, traits, closures and `async`.
 
@@ -90,7 +90,7 @@ abbrev pub larger : ℕ → ℕ → ℕ
 larger x y = cond (ltb x y) y x
 ```
 
-[AnTT's primer]({{source}}/antt/docs/primer.md) teaches that language, and `.rack/toolchain/bin/antt` is its command. A clause gets [the prelude's names]({{source}}/rattle/logic/generated/src/Prelude.antt), such as `⊤`, but a file of `specs/` imports what it uses, such as `length` from `native.List`.
+[AnTT's primer]({{source}}/antt/docs/primer.md) teaches that language, and `TOOLCHAIN/bin/antt` is its command. A clause gets [the prelude's names]({{source}}/rattle/logic/generated/src/Prelude.antt), such as `⊤`, but a file of `specs/` imports what it uses, such as `length` from `native.List`.
 
 | Written | Means |
 |---|---|
