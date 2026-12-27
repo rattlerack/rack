@@ -220,12 +220,13 @@ The same source always gives the same archive, byte for byte.
 
 ## Check it on each push
 
-GitHub can check the library on each push and each pull request, as `rack can prepare` does. Commit `rack.lock`, then add
+GitHub can check the library on each push to its default branch and in each pull request, as `rack can prepare` does. Commit `rack.lock`, then add
 `.github/workflows/check.yml` to the repository:
 
 ```yaml
 on:
   push:
+    branches: [main]
   pull_request:
   schedule:
     - cron: '23 5 * * 1'
@@ -240,6 +241,7 @@ jobs:
       - uses: rattlerack/check-can@VERSION
 ```
 
+For `main`, put the name of the repository's default branch; any other branch is checked once it has a pull request.
 For `VERSION`, put the tag of [its newest release](https://github.com/rattlerack/check-can/releases/latest). A release never changes.
 
 It installs rack and the toolchain that `rack.lock` names, checks every proof, runs the tests, and holds the library to
