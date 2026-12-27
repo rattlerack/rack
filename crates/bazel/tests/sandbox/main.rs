@@ -25,6 +25,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some(rack_bazel::INIT_COMMAND) => std::process::exit(rack_bazel::init(&args[2..])),
+        Some(rack_bazel::TERMINAL_COMMAND) => std::process::exit(rack_bazel::terminal(&args[2..])),
+        #[cfg(target_os = "linux")]
+        Some(platform::SESSION) => platform::hold_a_session(),
         #[cfg(target_os = "macos")]
         Some(try_one::TRY) => std::process::exit(try_one::try_one(&args[2..])),
         _ => {}

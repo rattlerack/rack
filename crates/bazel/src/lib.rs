@@ -29,6 +29,7 @@ mod seccomp;
 #[cfg(target_os = "macos")]
 mod slot;
 mod spec;
+mod terminal;
 #[cfg(target_os = "macos")]
 mod watch;
 
@@ -46,5 +47,6 @@ pub use sandbox::{Sandbox, find_bwrap};
 #[cfg(target_os = "linux")]
 pub use seccomp::user_namespace_filter;
 pub use spec::{
-    BUILD_LIMITS, CAS_PATH, Confine, GATHERED, GIVEN_PATH, Gather, HOME_PATH, INPUT_PATH, Limits, Over, PROBE_LIMITS, PROGRAMS_PATH, RUN_LIMITS, RunResult, SCRATCH_PATH, Sink, Spec, Started, TEMP_PATH, TOOLCHAIN_PATH, Tree, WORKSPACE_PATH, look_path, read_links, without_root,
+    BUILD_LIMITS, CAS_PATH, Confine, DEBUG_LIMITS, GATHERED, GIVEN_PATH, Gather, HOME_PATH, INPUT_PATH, Limits, Over, PROBE_LIMITS, PROGRAMS_PATH, RUN_LIMITS, RunResult, SCRATCH_PATH, Sink, Spec, Started, TEMP_PATH, TOOLCHAIN_PATH, Tree, WORKSPACE_PATH, look_path, read_links, without_root,
 };
+pub use terminal::{Keyboard, Size, TERMINAL_COMMAND, on_terminal, terminal};

@@ -12,6 +12,9 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(rack_bazel::INIT_COMMAND) {
         std::process::exit(rack_bazel::init(&args[2..]));
     }
+    if args.get(1).map(String::as_str) == Some(rack_bazel::TERMINAL_COMMAND) {
+        std::process::exit(rack_bazel::terminal(&args[2..]));
+    }
     #[cfg(target_os = "linux")]
     if rack_cli::confines(&args[1..]) {
         rack_bazel::enter_scope(&args[1..]);

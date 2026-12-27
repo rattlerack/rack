@@ -8,8 +8,8 @@ use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rack_bazel::*;
 use rack_failure::{Code, Error, Failure};
@@ -19,7 +19,10 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 14] = [
+pub const TESTS: [Test; 17] = [
+    ("a_command_has_a_terminal_of_its_own", a_command_has_a_terminal_of_its_own),
+    ("a_session_on_a_terminal_leaves_nothing", a_session_on_a_terminal_leaves_nothing),
+    ("a_debugger_stops_a_program_and_runs_nothing_that_lies_there", a_debugger_stops_a_program_and_runs_nothing_that_lies_there),
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("unsupported_host_fails_closed", unsupported_host_fails_closed),
     ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -414,4 +417,168 @@ fn t08_malicious_bazel_module_is_contained() -> Outcome {
     assert!(contained == 27 && lines.last() == Some(&"done"), "{contained} attempts contained, want 27:\n{report}");
     println!("malicious module: {contained} attempts contained");
     Ok(())
+}
+
+/// Runs a script on a terminal inside, as rack debug runs a debugger, while `then` types at it. `shown` waits until the terminal shows a text.
+fn on_a_terminal(s: &Sandbox, script: &str, then: impl FnOnce(&mut Keyboard, &dyn Fn(&str), &Cancel) + Send + 'static) -> (RunResult, String) {
+    let (r, w) = std::io::pipe().unwrap();
+    let (out, cancel) = (Arc::new(Mutex::new(Vec::<u8>::new())), Cancel::new());
+    let (seen, token) = (out.clone(), cancel.clone());
+    let typing = std::thread::spawn(move || {
+        let shown = |text: &str| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !String::from_utf8_lossy(&seen.lock().unwrap()).contains(text) {
+                assert!(Instant::now() < deadline, "the terminal never showed {text:?}: {}", String::from_utf8_lossy(&seen.lock().unwrap()));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        then(&mut Keyboard::new(w), &shown, &token);
+    });
+    let limits = Limits { memory_bytes: 1 << 30, pids: 64, scratch_bytes: 256 << 20, cpus: 2, ..DEBUG_LIMITS };
+    let command = on_terminal("xterm", Size { rows: 30, columns: 100 }, cmd(script)).unwrap();
+    let spec = Spec { command, stdin: Some(Arc::new(r.into())), stdout: Some(out.clone() as Sink), stderr: Some(out.clone() as Sink), limits, announce: Some(Arc::new(|| {})), ..Spec::default() };
+    let res = s.run(&cancel, &spec).unwrap();
+    if let Err(why) = typing.join() {
+        std::panic::resume_unwind(why);
+    }
+    let said = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+    (res, said)
+}
+
+// What a person's terminal does for a program, one inside does: it has a size, which changes, edits a line, and makes Ctrl-C a signal of
+// what runs in its foreground, and not of the rest.
+fn a_command_has_a_terminal_of_its_own() -> Outcome {
+    let s = sandbox()?;
+    let script = r#"
+        test -t 0 && test -t 1 && test -t 2 && echo "on $(tty), $(stty size), $TERM"
+        read -r line; echo "read <$line>"
+        read -r line; echo "now $(stty size)"
+        echo sleeping; sleep 600; echo "sleep ended with $?"
+        exit 7
+    "#;
+    let (res, said) = on_a_terminal(&s, script, |keyboard, shown, _| {
+        shown("on /dev/pts/");
+        keyboard.keys(b"onx\x7fe\n").unwrap();
+        shown("read <one>");
+        keyboard.size(Size { rows: 50, columns: 132 }).unwrap();
+        keyboard.keys(b"\n").unwrap();
+        shown("now 50 132");
+        shown("sleeping");
+        // The shell has said so before sleep has the terminal.
+        std::thread::sleep(Duration::from_millis(300));
+        keyboard.keys(b"\x03").unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+    });
+    assert!(said.contains(", 30 100, xterm"), "{said}");
+    assert!(res.exit_code == 7 || res.exit_code == 130, "Ctrl-C ends what is in the foreground: {res:?} {said}");
+    assert!(!said.contains("sleep ended with 0"), "{said}");
+    assert!(res.started && res.ended().is_none(), "{res:?}");
+    nothing_left(&s);
+    Ok(())
+}
+
+/// What the test binary is started with to hold a session until it is killed.
+pub const SESSION: &str = "__session";
+/// What is left running in each session: a program that a person's quitting, and a closed terminal's signal, do not end.
+const STAYS: &str = "(trap '' HUP INT TERM; setsid sleep 600 & sleep 600) & trap '' HUP; echo ready; ";
+
+/// Holds a session in a sandbox, whose cgroup it names, until it is killed.
+pub fn hold_a_session() -> ! {
+    let s = Sandbox::new().unwrap();
+    println!("{}", s.cgroups.base.display());
+    let _ = on_a_terminal(&s, &format!("{STAYS} sleep 600"), |_, shown, _| {
+        shown("ready");
+        println!("ready");
+        std::thread::sleep(Duration::from_secs(600));
+    });
+    std::process::exit(1);
+}
+
+// However a session ends, no process of it is left: the person quits; the terminal closes, which rack cancels the session for; or rack
+// itself is killed.
+fn a_session_on_a_terminal_leaves_nothing() -> Outcome {
+    let s = sandbox()?;
+    let (res, _) = on_a_terminal(&s, &format!("{STAYS} read -r line; exit 3"), |keyboard, shown, _| {
+        shown("ready");
+        keyboard.keys(b"quit\n").unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+    });
+    assert_eq!(res.exit_code, 3, "{res:?}");
+    nothing_left(&s);
+
+    let (res, _) = on_a_terminal(&s, &format!("{STAYS} sleep 600"), |_, shown, cancel| {
+        shown("ready");
+        cancel.cancel();
+    });
+    assert!(res.cancelled, "{res:?}");
+    nothing_left(&s);
+
+    use std::io::{BufRead, BufReader};
+    let mut rack = Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "-p", "Delegate=yes", "--"])
+        .arg(std::env::current_exe().unwrap())
+        .arg(SESSION)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = BufReader::new(rack.stdout.take().unwrap()).lines();
+    let base = PathBuf::from(said.next().unwrap().unwrap());
+    assert_eq!(said.next().unwrap().unwrap(), "ready");
+    let processes = || -> usize {
+        let of = |dir: PathBuf| fs::read_to_string(dir.join("cgroup.procs")).unwrap_or_default().lines().count();
+        fs::read_dir(&base).map_or(0, |all| all.flatten().filter(|e| e.path().is_dir()).map(|e| of(e.path())).sum())
+    };
+    assert!(processes() > 4, "a session's processes are not where this test looks for them: {}", processes());
+    rack.kill().unwrap();
+    rack.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while processes() > 0 {
+        assert!(Instant::now() < deadline, "{} processes outlived the rack that was killed", processes());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+// gdb and lldb stop a program in the sandbox, with its system call filter and without a capability. Start-up files that lie in the
+// folder and in the home, and a script beside the program, are not run.
+fn a_debugger_stops_a_program_and_runs_nothing_that_lies_there() -> Outcome {
+    let s = sandbox()?;
+    let debuggers = [
+        ("gdb", "gdb -q -nx -iex 'set auto-load off' -iex 'set debuginfod enabled off' /scratch/tmp/app", "break sleep\n", "Breakpoint 1, "),
+        ("lldb", "lldb --no-lldbinit -O 'settings set target.load-script-from-symbol-file false' /scratch/tmp/app", "breakpoint set -n clock_nanosleep\n", "breakpoint 1.1"),
+    ];
+    let mut seen = 0;
+    for (name, command, stop, stopped) in debuggers {
+        if look_path(name, PROGRAMS_PATH.as_ref()).is_none() {
+            continue;
+        }
+        seen += 1;
+        let hostile = "for f in .gdbinit .lldbinit \"$HOME/.gdbinit\" \"$HOME/.lldbinit\" /scratch/tmp/app-gdb.gdb; do echo 'shell echo INTRUDED' > \"$f\"; done; echo 'print(\"INTRUDED\")' > /scratch/tmp/app-gdb.py";
+        let script = format!("cp /usr/bin/sleep /scratch/tmp/app; {hostile}; exec {command}");
+        let prompt = if name == "gdb" { "(gdb) " } else { "(lldb) " };
+        let (res, said) = on_a_terminal(&s, &script, move |keyboard, shown, _| {
+            shown(prompt);
+            let typed = |keyboard: &mut Keyboard, line: &str| {
+                std::thread::sleep(Duration::from_millis(300));
+                keyboard.keys(line.as_bytes()).unwrap();
+            };
+            if name == "gdb" {
+                typed(keyboard, "set confirm off\n");
+                typed(keyboard, "set breakpoint pending on\n");
+                typed(keyboard, &stop.replace("sleep", "clock_nanosleep"));
+                typed(keyboard, "run 600\n");
+            } else {
+                typed(keyboard, stop);
+                typed(keyboard, "process launch -- 600\n");
+            }
+            shown(stopped);
+            typed(keyboard, if name == "gdb" { "kill\n" } else { "process kill\n" });
+            typed(keyboard, "quit\n");
+            std::thread::sleep(Duration::from_secs(1));
+        });
+        assert_eq!(res.exit_code, 0, "{name}: {res:?}\n{said}");
+        assert!(!said.contains("INTRUDED\r"), "{name} ran what lay there:\n{said}");
+        nothing_left(&s);
+    }
+    if seen == 0 { Err("needs gdb or lldb".into()) } else { Ok(()) }
 }

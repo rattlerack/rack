@@ -59,6 +59,10 @@ pub const BUILD_LIMITS: Limits = Limits {
 /// A program run's limits: the same bounds, for 60 seconds (N10).
 pub const RUN_LIMITS: Limits = Limits { timeout: Duration::from_secs(60), ..BUILD_LIMITS };
 
+/// A debugger's limits, with the program that it runs: a run's, but for the time and the output. A person sits at it, who may come back the
+/// next day, and what a terminal shows is passed on as it comes and kept nowhere.
+pub const DEBUG_LIMITS: Limits = Limits { timeout: Duration::MAX, output_bytes: i64::MAX, ..RUN_LIMITS };
+
 /// The limits of the sandbox the probe makes: the build's, for ten seconds, so that a probe
 /// establishes exactly the limits a build gets.
 pub const PROBE_LIMITS: Limits = Limits { timeout: Duration::from_secs(10), ..BUILD_LIMITS };
