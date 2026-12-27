@@ -43,7 +43,8 @@ rack itself:
   self check      look for a newer rack
   self update     replace rack by its newest release
   self uninstall  remove rack and everything it keeps
-  cache prune     remove cached archives nothing needs
+  cache list      list what rack keeps, by project, with its size
+  cache prune     remove what nothing needs, or what rack keeps for a project
   proofs export   write the last build's proof results to a file, for another machine
   proofs import   take the proof results in a file, all or none
   proofs remove   forget kept proof results

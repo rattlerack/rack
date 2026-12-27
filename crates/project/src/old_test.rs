@@ -100,6 +100,7 @@ fn nothing_behind_a_link_is_touched() {
     let (done, said) = opened(&top, &at);
     done.unwrap();
     assert!(said.len() == 1 && said[0].contains("is a link"), "{said:?}");
+    assert_eq!(opened(&top, &at).1, [""; 0], "it is said at every command");
     fs::remove_file(top.join(".rack")).unwrap();
     // The parts of a `.rack/` can be links as well.
     fs::create_dir(top.join(".rack")).unwrap();
@@ -141,6 +142,7 @@ fn a_project_that_nobody_may_write_to_is_used_with_a_warning() {
     // SAFETY: geteuid has no preconditions and cannot fail.
     if unsafe { libc::geteuid() } != 0 {
         assert!(said.len() == 1 && said[0].contains("cannot be removed") && said[0].contains("rack reads nothing there"), "{said:?}");
+        assert_eq!(opened(&top, &at).1, [""; 0], "it is said at every command");
         mode(0o755);
     }
     done.unwrap();

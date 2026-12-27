@@ -17,7 +17,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Lock, TEMP_PREFIX};
+use rack_project::{Asker, Cleared, Lock, StaysWhy, TEMP_PREFIX};
 use rack_schema::Time;
 use rack_toolchain::{Check, Dirs, FAIL, NOT_APPLICABLE, PASS};
 use rack_transport::{Cancel, Cas, Limits};
@@ -69,6 +69,8 @@ pub struct Done {
 pub struct Uninstalled {
     /// What was removed, each in words.
     pub removed: Vec<String>,
+    /// What stays, since nobody can make it again or an editor has it open, each with why.
+    pub left: Vec<(PathBuf, String)>,
     /// The package manager's install that is left, for its manager to remove.
     pub package: Option<Package>,
 }
@@ -280,13 +282,34 @@ impl Installation {
     }
 
     /// Removes what setup added to the startup files, then rack's folders with everything in them. A
-    /// rack that a package manager installed stays, since only its manager removes that. Refused
+    /// rack that a package manager installed stays, since only its manager removes that. So do the copies of files that
+    /// were edited by hand, and a change of a project's files that was cut off and cannot be finished now. Refused
     /// while another rack operation runs.
     pub fn uninstall(&self) -> Result<Uninstalled> {
         // The link that tells whose rack this is goes with the folders.
         let package = self.package()?;
         let _held = self.hold_everything()?;
-        let mut removed = vec![];
+        let homes = self.dirs.homes();
+        let kept = homes.all()?;
+        for k in &kept {
+            if k.is_held()? {
+                return Err(running());
+            }
+        }
+        let (mut removed, mut left) = (vec![], vec![]);
+        for k in &kept {
+            match k.clear(Asker::Named, Time::now())? {
+                Cleared::Left(StaysWhy::InUse) => return Err(running()),
+                Cleared::Left(why) => return Err(Error::new(Code::Internal, format!("{} is not cleared: {why:?}", k.home.dir.display()))),
+                Cleared::Gone { change, editor, .. } => {
+                    left.extend(change.map(|c| (c.at, format!("a change of {} that rack was cut off in, and cannot finish: {}", c.files.join(" and "), c.why))));
+                    left.extend(editor.map(|at| (at, "an editor has files in it open".into())));
+                }
+            }
+        }
+        if rack_project::bytes_under(&homes.replaced).map_err(io_err(format!("cannot read {}", homes.replaced.display())))? > 0 {
+            left.push((homes.replaced.clone(), "copies of files that you edited by hand".into()));
+        }
         let line = self.source_line(&self.dirs.data.join("env"));
         for file in self.record()?.map(|r| r.path_edits).unwrap_or_default() {
             let text = match fs::read_to_string(&file) {
@@ -306,12 +329,19 @@ impl Installation {
         }
         // The data folder goes last: it holds the record a second run would need.
         for dir in [&self.dirs.config, &self.dirs.cache, &self.dirs.data] {
-            if fs::symlink_metadata(dir).is_ok() {
+            if fs::symlink_metadata(dir).is_err() {
+                continue;
+            }
+            let stays: Vec<&Path> = left.iter().map(|(path, _)| path.as_path()).filter(|p| p.starts_with(dir)).collect();
+            if stays.is_empty() {
                 rack_project::remove_tree(dir).map_err(io_err(format!("cannot remove {}", dir.display())))?;
                 removed.push(dir.display().to_string());
+            } else {
+                remove_around(dir, &stays)?;
+                removed.push(format!("{}, but what stays in it", dir.display()));
             }
         }
-        Ok(Uninstalled { removed, package })
+        Ok(Uninstalled { removed, left, package })
     }
 
     /// Takes every lock an operation on this user's toolchains or on rack itself holds.
@@ -326,7 +356,7 @@ impl Installation {
             let path = e.map_err(io_err(format!("cannot read {}", self.dirs.locks().display())))?.path();
             held.push(
                 rack_project::acquire(&path, Some(Duration::ZERO))
-                    .map_err(|e| if e.code == Code::Locked { Error::new(Code::Locked, "another rack operation is running: remove rack when it has ended") } else { e })?,
+                    .map_err(|e| if e.code == Code::Locked { running() } else { e })?,
             );
         }
         Ok(held)
@@ -379,6 +409,27 @@ impl Installation {
             None => Ok(Some(format!("{shown}; not on this shell's PATH yet: open a new shell"))),
         }
     }
+}
+
+fn running() -> Error {
+    Error::new(Code::Locked, "another rack operation is running: remove rack when it has ended")
+}
+
+/// Removes everything in `dir` but the paths that stay, and what a project's home says of itself beside them.
+fn remove_around(dir: &Path, stays: &[&Path]) -> Result<()> {
+    let cannot = || io_err(format!("cannot remove what is in {}", dir.display()));
+    for e in fs::read_dir(dir).map_err(cannot())? {
+        let path = e.map_err(cannot())?.path();
+        if stays.contains(&path.as_path()) || path.file_name().is_some_and(|n| n == rack_project::PROJECT_NAME) {
+            continue;
+        }
+        if stays.iter().any(|s| s.starts_with(&path)) {
+            remove_around(&path, stays)?;
+        } else {
+            rack_project::remove_tree(&path).map_err(cannot())?;
+        }
+    }
+    Ok(())
 }
 
 /// Fetches, checks and unpacks a release into `work`; returns its executable, which ran and said

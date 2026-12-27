@@ -5,6 +5,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use rack_failure::Code;
 use rack_registrytest::{Home, Origin, ReleaseLine, digest, stand_in};
@@ -94,6 +95,47 @@ fn setup_installs_rack_first_on_path_and_uninstall_leaves_nothing() {
     assert!(!u.dirs.data.exists() && !u.dirs.cache.exists() && !u.home.join(".config/fish/conf.d/rack.fish").exists());
     assert_eq!(fs::read_to_string(u.home.join(".profile")).unwrap(), "");
     assert_eq!(fs::read_to_string(&dotfiles).unwrap(), "export A=1\n");
+}
+
+// What nobody can make again outlives rack: copies of files edited by hand, and a change that was cut off.
+#[test]
+fn uninstall_leaves_what_nobody_can_make_again() {
+    let _one = one_at_a_time();
+    let home = Home::new("uninstall-left");
+    let u = user(&home);
+    u.setup("1.0.0", false, Time::now()).unwrap();
+    let homes = u.dirs.homes();
+    let project = |name: &str| {
+        let top = home.path().join(name);
+        fs::create_dir_all(&top).unwrap();
+        fs::write(top.join("rack.toml"), "m").unwrap();
+        let wait = rack_project::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false };
+        rack_project::Project::open(&top, &homes, wait).unwrap()
+    };
+    let (plain, edited, cut) = (project("plain"), project("edited"), project("cut"));
+    let copy = edited.backup("BUILD.bazel", b"mine").unwrap();
+    let txn = cut.state("txn");
+    fs::create_dir(&txn).unwrap();
+    let digest = rack_project::sha256(b"new");
+    fs::write(txn.join("journal.json"), format!("[{{\"after\":\"{digest}\",\"before\":null,\"name\":\"rack.lock\"}}]")).unwrap();
+    fs::write(txn.join("rack.lock"), "new").unwrap();
+    // Somebody made the file since.
+    fs::write(home.path().join("cut/rack.lock"), "theirs").unwrap();
+    edited.close().unwrap();
+    cut.close().unwrap();
+    // A command that works on a project is not cut short.
+    assert_eq!(u.uninstall().unwrap_err().code, Code::Locked);
+    assert!(u.program().is_file() && plain.state("").exists());
+    let gone = plain.state("");
+    plain.close().unwrap();
+
+    let done = u.uninstall().unwrap();
+    let left: Vec<&Path> = done.left.iter().map(|(p, _)| p.as_path()).collect();
+    assert_eq!(left, [txn.as_path(), homes.replaced.as_path()], "{done:?}");
+    assert_eq!((fs::read_to_string(&copy).unwrap().as_str(), fs::read_to_string(txn.join("rack.lock")).unwrap().as_str()), ("mine", "new"));
+    assert!(!gone.exists() && !u.dirs.toolchains().exists() && !u.program().exists() && !u.dirs.config.exists());
+    let names = |d: &Path| fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+    assert_eq!((names(&u.dirs.cache), names(&u.dirs.data)), (vec!["projects".to_string()], vec!["replaced".to_string()]));
 }
 
 #[test]

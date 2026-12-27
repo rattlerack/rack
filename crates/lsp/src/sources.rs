@@ -19,11 +19,10 @@ use rack_transport::Cas;
 
 use crate::goals::{Member, Texts};
 
-/// Where AnTT's servers find a project's files, each in a folder of its own.
-/// It is in the project's home.
-pub const EDITOR_FOLDER: &str = "editor";
 /// Where the locked cans' files are for the editor to open, in the project's home.
 pub const CANS: &str = "editor/cans";
+/// The same, in the folder there that is the editor's.
+const CANS_THERE: &str = "cans";
 /// What the folder starts with in which a can is laid out before it gets its name.
 const NEW: &str = ".new-";
 /// How many cans this process has begun to lay out.
@@ -188,6 +187,8 @@ pub struct Names {
     cans: HashMap<String, Rc<Known>>,
     /// The files that decide what is read, as they were then.
     looked: Vec<(PathBuf, Stamp)>,
+    /// Keeps the cans' files from being cleared while an editor may have them open.
+    _open: Option<rack_project::Lock>,
     /// What could not be read, and why.
     pub missing: Vec<String>,
 }
@@ -231,17 +232,17 @@ impl Names {
         let mut known_cans = HashMap::new();
         // Nothing is made for a project that has no cans, but what it had is cleared.
         let made = stores.homes.of(top).and_then(|home| {
-            let all = home.at(CANS);
-            if cans.is_empty() && !all.exists() {
+            if cans.is_empty() && !home.at(CANS).exists() {
                 return Ok(None);
             }
-            home.make()?;
-            rack_project::ensure_private_dir(&all).map(|()| Some(all))
+            let (editor, open) = home.open_editor()?;
+            let all = editor.join(CANS_THERE);
+            rack_project::ensure_private_dir(&all).map(|()| Some((all, open)))
         });
-        let all = made.unwrap_or_else(|e| {
+        let (all, open) = made.unwrap_or_else(|e| {
             missing.push(e.to_string());
             None
-        });
+        }).unzip();
         for can in &cans {
             let archive = stores.cache.path(&can.archive_sha256);
             looked.push((archive.clone(), stamp(&archive)));
@@ -267,7 +268,9 @@ impl Names {
             Own { member, texts, known }
         });
         let own = own.collect();
-        Names::joined(&all.unwrap_or_default(), toolchain, stores, libraries, own, &cans, known_cans, looked, missing)
+        let mut names = Names::joined(&all.unwrap_or_default(), toolchain, stores, libraries, own, &cans, known_cans, looked, missing);
+        names._open = open;
+        names
     }
 
     /// Those of a toolchain's library alone.
@@ -319,7 +322,7 @@ impl Names {
             let uses = library.chain(dependencies.iter().map(|d| (d.clone(), by_name.get(d.as_str()).copied()))).collect();
             all.push((known.clone(), uses, as_seen(of("std"))));
         }
-        Names { world: World::new(all), places, own, cans: known_cans, looked, missing }
+        Names { world: World::new(all), places, own, cans: known_cans, looked, _open: None, missing }
     }
 
     /// What the name at a byte of a file leads to, when the source settles it. `text` is the file as the editor has it: another than was read has no answer.

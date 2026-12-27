@@ -1,2 +1,2 @@
 error: --offline is not allowed with cache prune
-hint: usage: rack cache prune
+hint: usage: rack cache prune [--here] [--project PATH] [--all]

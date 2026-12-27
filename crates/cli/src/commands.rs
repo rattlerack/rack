@@ -103,7 +103,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
-    ("rack itself", &["self check", "self update", "self uninstall", "cache prune", "proofs export", "proofs import", "proofs remove"]),
+    ("rack itself", &["self check", "self update", "self uninstall", "cache list", "cache prune", "proofs export", "proofs import", "proofs remove"]),
 ];
 
 pub const COMMANDS: &[Command] = &[
@@ -480,19 +480,43 @@ and the archive's digest verify against the roots rack was built with.",
         what: "remove rack and everything it keeps",
         more: "Removes rack, its toolchains, cache and settings, and the lines rack setup added to your
 shell's startup files. Projects stay. So does a rack that a package manager installed:
-rack says the command that removes it.",
-        result: "{removed, uninstall}",
+rack says the command that removes it. Copies of files that you edited by hand stay too,
+and a change of a project's files that rack was cut off in and cannot finish.",
+        result: "{removed, left, uninstall}",
+        ..PLAIN
+    },
+    Command {
+        name: "cache list",
+        offline: true,
+        what: "list what rack keeps, by project, with its size",
+        more: "Lists each project that rack keeps something for, with its path, when rack last worked on
+it, and how much its programs, what quick checks keep and all of it take. A project whose
+folder is no longer there is marked as gone. Below are the archives, prepared toolchains
+and proof results, which projects share, and how many copies of files that you edited by
+hand rack keeps, and where. Nothing is changed.",
+        result: "{projects: [{project, folder, there, lastUsed, builtBytes, checksBytes, bytes}], archivesBytes, preparedBytes, proofResultsBytes, replacedFiles, replacedPath}",
         ..PLAIN
     },
     Command {
         name: "cache prune",
-        what: "remove cached archives nothing needs",
+        flags: &[switch("here", "clear what rack keeps for this project or workspace, and nothing else"), flag("project", "PATH", false, "the same for the one at PATH, which may be gone"), switch("all", "the same for every project")],
+        what: "remove what nothing needs, or what rack keeps for a project",
         more: "Removes the cached can and toolchain archives that no running operation holds and no
 installed toolchain came from; what quick checks prepared of each toolchain that none is
-using, which the next check prepares again; and the kept proof results of toolchains
-that are not installed. The catalog and trust state stay. A later offline build may need
-rack fetch again.",
-        result: "{removedBytes, retainedBytes}",
+using, which the next check prepares again; the kept proof results of toolchains that
+are not installed; and all that rack keeps for projects that are gone. The catalog and
+trust state stay. A later offline build may need rack fetch again.
+
+With --here, --project or --all it clears projects instead: their programs, logs, pages,
+and what quick checks keep. The next build makes them again. What a command is using or
+an editor has open stays, and so does a change of a project's files that rack was cut off
+in, if it cannot finish it now. Copies of files that you edited by hand are never
+removed.
+
+rack also tidies by itself, at the end of the commands that check, build, test, run or
+verify: a project that has been gone and unused for 7 days, and what quick checks keep
+beyond 10 GiB, or beyond what leaves the disk room, the least recently used first.",
+        result: "{removedBytes, retainedBytes, projects: [{project, removedBytes, left, why}]}",
         ..PLAIN
     },
     Command {
@@ -667,7 +691,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("toolchain", "install, choose and remove toolchains"),
     ("can", "prepare a crate to be published as a can"),
     ("self", "keep rack itself current, or remove it"),
-    ("cache", "tidy what rack keeps"),
+    ("cache", "list and clear what rack keeps"),
     ("proofs", "move kept proof results between your machines, or forget them"),
     ("registry", "the registry maintainer's commands"),
 ];

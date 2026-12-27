@@ -1,0 +1,11 @@
+Usage: rack cache list
+
+List what rack keeps, by project, with its size.
+
+Lists each project that rack keeps something for, with its path, when rack last worked on
+it, and how much its programs, what quick checks keep and all of it take. A project whose
+folder is no longer there is marked as gone. Below are the archives, prepared toolchains
+and proof results, which projects share, and how many copies of files that you edited by
+hand rack keeps, and where. Nothing is changed.
+
+Every command also takes the flags that `rack --help` lists.

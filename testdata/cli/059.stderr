@@ -1,2 +1,2 @@
-error: cache needs a command: prune
+error: cache needs a command: list, prune
 hint: `rack cache --help` says what each does

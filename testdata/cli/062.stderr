@@ -1,2 +1,2 @@
 error: cache prune takes no argument, got 1
-hint: usage: rack cache prune
+hint: usage: rack cache prune [--here] [--project PATH] [--all]

@@ -272,8 +272,8 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     g.cli(&app, 0, &["--offline", "build"]);
     assert_eq!(file_sha256(&program), program_sha256, "the offline build made another program");
     assert_eq!(g.cli(&app, 0, &["--offline", "test"])["passed"], true);
-    // Prune keeps the archive of the installed toolchain and the proof results that the builds here left of it, and drops the
-    // cans' archives, which the offline build then misses; a fetch brings them back.
+    // Prune keeps the archive of the installed toolchain and the proof results that the builds here left of it, and what is kept
+    // for projects that are there, and drops the cans' archives, which the offline build then misses; a fetch brings them back.
     let archives = || -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(g.a.home.join("cache/rattlerack/cas/sha256")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
@@ -286,7 +286,9 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     let of_results: u64 = results.keys().map(|p| fs::metadata(store(&g.a).join(p)).unwrap().len()).sum();
     let pruned = g.cli(&app, 0, &["cache", "prune"]);
     assert!(pruned["removedBytes"].as_i64().unwrap() > 0, "prune: {pruned}");
-    assert_eq!(pruned["retainedBytes"], toolchain.size_bytes as u64 + of_results, "the toolchain's archive and {} proof results of {of_results} bytes", results.len());
+    let of_projects = rack_project::bytes_under(&g.a.home.join("cache/rattlerack/projects")).unwrap();
+    assert_eq!(pruned["retainedBytes"], toolchain.size_bytes as u64 + of_results + of_projects, "the toolchain's archive, {} proof results of {of_results} bytes, and what is kept for projects, of {of_projects}", results.len());
+    assert_eq!(pruned["projects"], serde_json::json!([]), "a project that is there was cleared");
     assert_eq!(archives(), [toolchain.sha256.as_str()], "the archives that prune left");
     assert_eq!(records(&g.a), results, "prune changed the proof results of an installed toolchain");
     g.refused(&app, 3, "CACHE_MISS", &["--offline", "build"]);

@@ -54,7 +54,8 @@ rack looks for a newer release about once a day and tells you of it. It installs
 stay as they are.
 
 To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run
-`sudo apt remove rack` after it. Your projects stay.
+`sudo apt remove rack` after it. Your projects stay, and so do copies of files in them that you
+edited by hand and rack replaced: rack says where those are.
 
 apt keeps rack's repository and the packages that it installed for rack, such as GCC. To remove the repository, run
 `sudo rm /etc/apt/sources.list.d/rattlerack.list /usr/share/keyrings/rattlerack.gpg`. `sudo apt autoremove` lists the packages that

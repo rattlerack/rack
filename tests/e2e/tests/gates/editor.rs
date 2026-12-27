@@ -35,6 +35,15 @@ impl Editor {
     fn new(place: &Place, rack: &Path, dir: &Path) -> Editor {
         let mut c = place.command(rack, dir, &["lsp"]);
         c.env("XDG_RUNTIME_DIR", std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR must name the user's runtime folder"));
+        // The racks that it starts make scopes of their own, which are to be in the slice too.
+        if let Ok(slice) = std::env::var("RACK_E2E_SLICE") {
+            let bin = place.home.join("in-slice");
+            fs::create_dir_all(&bin).unwrap();
+            let run = bin.join("systemd-run");
+            fs::write(&run, format!("#!/bin/sh\nexec /usr/bin/systemd-run --slice={slice} \"$@\"\n")).unwrap();
+            fs::set_permissions(&run, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            c.env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+        }
         let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let (send, from) = channel();

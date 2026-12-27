@@ -60,7 +60,8 @@ An input is not in the cache, or the cache is full.
 - **offline**: an offline build needs every locked input cached. Go online and run `rack fetch`.
 - **"would pass its cap" or "bytes free"**: the cache holds 12 GiB of archives at most, and rack does
   not fill the disk. Run `rack cache prune`, which removes archives that no installed toolchain and no
-  running operation needs, or free disk space. Pruned archives are fetched again when needed.
+  running operation needs and what rack keeps for projects that are gone, or free disk space. Pruned archives are fetched again when
+  needed. `rack cache list` shows which projects take the most, and `rack cache prune --project PATH` clears one of them.
 
 ## NETWORK (exit 4)
 

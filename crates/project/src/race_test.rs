@@ -136,6 +136,25 @@ fn acquire_times_out_with_locked() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// Whoever waited for a lock whose file is removed with what it guards does not end up with a file that nobody else sees.
+#[test]
+fn a_lock_that_is_removed_leaves_one_holder_among_those_that_wait() {
+    let dir = temp_dir("removed-lock");
+    let path = dir.join("state.lock");
+    let first = acquire(&path, None).unwrap();
+    std::thread::scope(|s| {
+        let waits = s.spawn(|| acquire(&path, Some(Duration::from_secs(10))).unwrap());
+        // It has opened the file by then, and waits for it.
+        std::thread::sleep(Duration::from_millis(200));
+        first.remove().unwrap();
+        let second = waits.join().unwrap();
+        assert_eq!(acquire(&path, Some(Duration::ZERO)).unwrap_err().code, Code::Locked, "two hold the lock");
+        second.release().unwrap();
+        acquire(&path, Some(Duration::ZERO)).unwrap();
+    });
+    remove_tree(&dir).unwrap();
+}
+
 #[test]
 fn ensure_private_dir_refuses_unsafe_directories() {
     let base = temp_dir("private");

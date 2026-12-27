@@ -24,7 +24,7 @@ Every command takes these flags, before its name or after it:
 | `--color WHEN` | `auto`, the default, colours a terminal; `always`; `never`. |
 | `--json` | Print [records](#records) on stdout, one a line, the last of them the result. `run` and `lsp` take no `--json`: the program, and the protocol, own stdout. |
 | `--input FILE` | Read the command's arguments and flags [as JSON](#input-as-json) from FILE, or from stdin for `-`. |
-| `--offline` | Use no network. Allowed for `doctor`, `toolchain list`, `search`, `info`, `deps`, `check`, `build`, `test`, `verify`, `run`, `doc` and `path`; every other command refuses it. Needs a cached catalog and every input on disk; rack says that later yanks and revocations are unknown. |
+| `--offline` | Use no network. Allowed for `doctor`, `toolchain list`, `search`, `info`, `deps`, `check`, `build`, `test`, `verify`, `run`, `doc`, `path` and `cache list`; every other command refuses it. Needs a cached catalog and every input on disk; rack says that later yanks and revocations are unknown. |
 | `-v` | Say more: digests, addresses and each action of a build. |
 | `-q` | Say only errors. |
 | `--help`, `-h` | Print the command's help, or rack's, and exit. With `--json` the help is a record: a command's arguments, flags, steps and result. |
@@ -182,7 +182,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `setup [--toolchain ID\|none] [--no-modify-path]` | Installs the rack you run for this user: copies it to `bin/rack` in rack's data folder, puts that folder first on `PATH` in the startup files of your shells (`.profile` always; `.bash_profile`, `.bashrc`, `.zshenv` and fish's `conf.d` where you use them), installs the toolchain this rack ships with, from the one archive this rack was built for: a catalog that lists another under that version is refused with `INTEGRITY` (`--toolchain` names a toolchain to take as the catalog lists it, or none) and makes it the default when there is none. Run again, it repairs what is missing. `--no-modify-path` leaves the startup files alone. A rack that a package manager installed is linked to, not copied. | `{version, program, manager, pathEdits, toolchain}` |
 | `self check` | Looks for a newer release on this rack's channel, now. | `{version, newest, update}`: the newest release, and the command that installs it when it is newer |
 | `self update` | Replaces the installed rack by the newest release of its channel, if that is newer. It checks what it downloads, and that the new executable runs and is that release. A release that fails is refused and named, and the installed rack stays. Toolchains and projects are untouched. | `{from, to}`, equal when rack was current |
-| `self uninstall [--yes]` | Removes rack, its toolchains, cache and settings, and the lines `setup` added to your startup files. Projects stay. So does a rack that a package manager installed: rack says the command that removes it. Without `--yes` it says what it would remove, and asks. Refused while another rack operation runs. | `{removed, uninstall}`; `uninstall` is the package manager's command that removes rack itself, or null |
+| `self uninstall [--yes]` | Removes rack, its toolchains, cache and settings, and the lines `setup` added to your startup files. Projects stay. So does a rack that a package manager installed: rack says the command that removes it. [Copies of files that you edited by hand](#what-rack-keeps-and-clears) stay, and rack says where they are. Without `--yes` it says what it would remove, and asks. Refused while another rack operation runs. | `{removed, left, uninstall}`; `left` has the paths that stay in rack's folders, and `uninstall` is the package manager's command that removes rack itself, or null |
 | `doctor` | Checks the host (OS, CPU, memory, disk, Bash, GCC, the C libraries, coreutils, bubblewrap, delegated cgroups and a sandbox probe), the catalog and the registry it comes from (`trust-state`), the default toolchain with a smoke check of its Bazel, compiler and AnTT, and rack itself: `release-line`, where its releases come from; `newest-rack`, what the last check found; and `setup`, which fails when another `rack` comes first on `PATH`. Installs nothing. Before any toolchain is installed or catalog fetched, those checks are `not-applicable`. Fails with `UNSUPPORTED_HOST` if a required check fails. | `{host: {os, arch}, toolchain, checks: [{name, status, message}]}`; status `pass`, `warning`, `fail` or `not-applicable`. Only `fail` fails the command; `trust-state` is a `warning` when the cached catalog was issued more than 90 days ago |
 | `toolchain list` | The installed toolchains and, online, the catalog's. | `{installed: [{id, target, status, default, sha256}], available: [{id, status}], catalogSequence}` |
 | `toolchain install ID` | Refreshes the catalog, downloads toolchain ID's archive for this computer's platform from GitHub, checks its SHA-256 and size while streaming, extracts it safely, checks every file against its inventory and its identity against the catalog record, runs each of its tools once (Bazel, the compiler and AnTT), and only then installs it. It does not change the default toolchain: `toolchain default` does. | `{id, sha256, installed}` |
@@ -205,7 +205,9 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `path [WHAT] [--member NAME]` | Prints [where something is](#where-things-are): what was built, or `log`, `report`, `docs` or `toolchain`. | `{path, builtAt}`: `builtAt` is when it was built, such as `2026-12-27T14:02:11Z`, and null for all but what was built |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `skills` | Writes [the skills of an AI agent](#an-agents-skills) into the project, or at the top of its workspace, for its toolchain. Uses no network. | `{toolchain, written, unchanged, removed}`: the paths of the files and links written, of those that were right already, and of those that an earlier rack wrote and this one does not have |
-| `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
+| `cache list` | Lists [what rack keeps for each project](#what-rack-keeps-and-clears), with its path, when rack last worked on it, and its size; then what projects share, and how many copies of files that you edited by hand there are. A project that is no longer there is marked as gone. Changes nothing. | `{projects: [{project, folder, there, lastUsed, builtBytes, checksBytes, bytes}], archivesBytes, preparedBytes, proofResultsBytes, replacedFiles, replacedPath}` |
+| `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, the kept proof results of toolchains that are not installed, and [all that rack keeps](#what-rack-keeps-and-clears) for projects that are gone. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes, projects: [{project, removedBytes, left, why}]}`: `left` has the paths that stay, and `why` says why all of it does, or is null |
+| `cache prune --here`, `--project PATH`, `--all` | Clears what rack keeps for this project or workspace, for the one at PATH, which may be gone, or for every one, and nothing else. | the same |
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made, of each member in a workspace, to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. In the second case the next `rack build` builds again, so that you can export after it. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. Imported results save proof steps, but do not end the warning of [a can without published proofs](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack verify` does. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
@@ -300,7 +302,8 @@ starts. A running program holds nothing: every command here goes through beside 
 or ends it. It is the program as it was when it started, whatever is built meanwhile.
 
 `toolchain remove` and `self uninstall` do not wait: they are refused while a command uses the toolchain, and a program that
-`rack run` has started does not. `cache prune` keeps the archives that a command uses. `proofs remove` waits for the commands, in any
+`rack run` has started does not. `cache prune` keeps the archives that a command uses, and waits for nothing: a project that a command has is left, and
+named. `proofs remove` waits for the commands, in any
 project, that may take kept proof results.
 
 ### An agent's skills
@@ -663,6 +666,36 @@ logs or records. A project that you move is new to rack, which builds it again.
 
 Where a project has a `.rack/` of an earlier rack, the first command that works on the project removes it and says so. rack reads nothing
 in it. It moves copies of files that you edited by hand to `replaced/`, and leaves files there that rack did not make.
+
+### What rack keeps and clears
+
+What rack makes for a project stays as long as the project does. `rack cache list` shows how much that is:
+
+```text
+PROJECT                LAST USED             BUILT     CHECKS      TOTAL
+/home/you/demo         14:02                2.1 MB   131.0 MB   133.4 MB
+/home/you/old (gone)   09:40 on 2026-11-12  1.0 MB    94.2 MB    95.3 MB
+For all projects: archives 906.5 MB, prepared toolchains 1204.3 MB, proof results 8192 bytes
+```
+
+A project is gone when its folder is not there, or has no `rack.toml` or `rack-workspace.toml` any more. One that you moved is gone from
+its old place.
+
+| What | Cleared by |
+|---|---|
+| all that rack keeps for a project that is gone | `rack cache prune`; or rack itself, once it is 7 days since a command worked on the project, so that a disk that is not plugged in loses nothing at once |
+| what quick checks keep | rack itself, where that of all projects together takes more than 10 GiB, or leaves less room on the disk than `rack doctor` asks for. That of the least recently used goes first, and the next check there prepares it again |
+| all that rack keeps for a project of yours | `rack cache prune --here`, `--project PATH` or `--all` |
+
+rack tidies by itself at the end of `check`, `build`, `test`, `verify`, `fetch` and a `run` that built, and says what it cleared. Nothing of rack
+runs in the background for it.
+
+Some things stay, whatever you clear:
+
+- copies of files that you edited by hand, in `replaced/`. `rack self uninstall` leaves them too, and says where they are;
+- what a command is using, and files that an editor has open;
+- a change of a project's files that rack was cut off in. rack finishes it first, and where it cannot, since the project is gone or a file was edited
+  meanwhile, it leaves the files and names them.
 
 ## The workspace's file
 

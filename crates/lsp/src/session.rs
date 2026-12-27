@@ -15,18 +15,14 @@ use std::time::Duration;
 
 use rack_bazel::{Limits, Spec, TOOLCHAIN_PATH};
 use rack_failure::{Code, Error, Result};
-use rack_project::Home;
+use rack_project::{HELD, Home};
 use rack_toolchain::{Installed, Inventory};
 use rack_transport::Cancel;
 use rack_workflow::Env;
 use serde_json::{Value, json};
 
 use crate::layout::{self, Crate, EDITOR, Layout, PROJECT, given};
-use crate::sources::EDITOR_FOLDER;
 use crate::{place, wire};
-
-/// Held by the server whose folder it is in.
-const HELD: &str = "held.lock";
 
 /// The bounds of a server, which lives as long as its editor: a session's worth of output, and no limit on its time.
 const LIMITS: Limits =
@@ -41,14 +37,14 @@ fn io_err(what: impl Into<String>) -> impl FnOnce(io::Error) -> Error {
 struct Folder {
     dir: PathBuf,
     _held: rack_project::Lock,
+    /// Keeps the folder around it from being cleared.
+    _open: rack_project::Lock,
 }
 
 impl Folder {
     /// A new one in the project's `home`, after those of servers that were killed are removed.
     fn new(home: &Home) -> Result<Folder> {
-        home.make()?;
-        let all = home.at(EDITOR_FOLDER);
-        rack_project::ensure_private_dir(&all)?;
+        let (all, open) = home.open_editor()?;
         for e in fs::read_dir(&all).map_err(io_err(format!("cannot read {}", all.display())))?.flatten() {
             // One that is being made has no lock yet, and is left alone.
             if e.path().join(HELD).exists() && let Ok(held) = rack_project::acquire(&e.path().join(HELD), Some(Duration::ZERO)) {
@@ -60,7 +56,7 @@ impl Folder {
         rack_project::remove_tree(&dir).map_err(io_err(format!("cannot replace {}", dir.display())))?;
         fs::create_dir(&dir).map_err(io_err(format!("cannot make {}", dir.display())))?;
         let held = rack_project::acquire(&dir.join(HELD), Some(Duration::ZERO))?;
-        Ok(Folder { dir, _held: held })
+        Ok(Folder { dir, _held: held, _open: open })
     }
 }
 

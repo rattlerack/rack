@@ -1,2 +1,2 @@
 error: unknown command "cache clean"
-hint: cache has prune
+hint: cache has list, prune

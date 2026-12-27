@@ -4,7 +4,7 @@
 
 fn main() -> lungo_build::Result<()> {
     let mut build = lungo_build::configure().facade_namespace("Rack").deny_axioms(true);
-    for module in ["Catalog", "Ledger", "ToolchainStore", "Project", "SelfUpdate", "Check", "Workspace", "Terminal", "Index", "Recipe", "Proofs", "Platforms", "Editor", "Names", "Types", "Skills", "Built"] {
+    for module in ["Catalog", "Ledger", "ToolchainStore", "Project", "SelfUpdate", "Check", "Workspace", "Terminal", "Index", "Recipe", "Proofs", "Platforms", "Editor", "Names", "Types", "Skills", "Built", "Clearing"] {
         build = build.root_module(format!("RackFormal.{module}")).assurance_module(format!("RackFormal.{module}Laws"));
     }
     for claim in [
@@ -68,6 +68,8 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Skills.plan",
         "Rack.Built.decide",
         "Rack.Built.after",
+        "Rack.Clearing.decide",
+        "Rack.Clearing.checksKept",
     ] {
         build = build.require_claims(claim);
     }

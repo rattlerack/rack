@@ -394,37 +394,16 @@ impl Dirs {
         self.config.join("config.json")
     }
 
-    /// What rack holds on disk: the bytes of every file of its installed toolchains, of its cache and of
-    /// what quick checks prepared. The proof results kept for reuse are left out: they are the first
+    /// What rack holds on disk: the bytes of every file of its installed toolchains, of its cache, of
+    /// what quick checks prepared and of what it keeps for each project. The proof results kept for reuse are left out: they are the first
     /// to go when room is short, and [`Dirs::proof_bytes`] counts them.
     /// A folder that does not exist holds none.
     pub fn held_bytes(&self) -> io::Result<u64> {
-        [self.toolchains(), self.cas(), self.prepared()].iter().map(|root| bytes_under(root)).sum()
+        [self.toolchains(), self.cas(), self.prepared(), self.homes().projects].iter().map(|root| rack_project::bytes_under(root)).sum()
     }
 
     /// The bytes of the proof results kept for reuse.
     pub fn proof_bytes(&self) -> io::Result<u64> {
-        bytes_under(&self.proofs())
-    }
-}
-
-/// The bytes of every file under `root`; none when it does not exist.
-fn bytes_under(root: &Path) -> io::Result<u64> {
-    fn walk(dir: &Path) -> io::Result<u64> {
-        let mut total = 0;
-        for e in fs::read_dir(dir)? {
-            let e = e?;
-            let t = e.file_type()?;
-            if t.is_dir() {
-                total += walk(&e.path())?;
-            } else if t.is_file() {
-                total += e.metadata()?.len();
-            }
-        }
-        Ok(total)
-    }
-    match walk(root) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !root.exists() => Ok(0),
-        n => n,
+        rack_project::bytes_under(&self.proofs())
     }
 }

@@ -9,6 +9,7 @@
 //! | `RACK_E2E_RACK` | the rack executable under test, built with the fixture registry's trust root and release line |
 //! | `RACK_SUPPORTED_HOST` | `1` on a supported host (section 1.3), as the only process of a delegated cgroup scope |
 //! | `RACK_E2E_ARCHIVE` | the toolchain archive the gates install |
+//! | `RACK_E2E_SLICE` | a slice of systemd's for every rack that is started, for a limit on the memory of all together; without it, the user's own |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |
 //! | `RACK_MEASURES_OUT` | a folder for the raw times of section 11's measurements |
 
@@ -258,7 +259,10 @@ impl Place {
     pub fn scoped(&self, rack: &Path, dir: &Path, args: &[&str]) -> Command {
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR must name the user's runtime folder, for systemd-run --user");
         let mut c = Command::new("systemd-run");
-        c.args(["--user", "--scope", "-p", "Delegate=yes", "--quiet", "--", "env", "-i"]);
+        c.args(["--user", "--scope", "-p", "Delegate=yes", "--quiet"]);
+        // A scope is beside the one that this runs in, and not under its limits.
+        c.args(std::env::var("RACK_E2E_SLICE").ok().map(|slice| format!("--slice={slice}")));
+        c.args(["--", "env", "-i"]);
         c.args(self.env.iter().map(|(k, v)| format!("{k}={v}"))).arg(rack).args(args);
         c.env_clear().env("PATH", "/usr/bin:/bin").env("XDG_RUNTIME_DIR", runtime).current_dir(dir);
         c

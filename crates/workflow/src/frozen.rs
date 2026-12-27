@@ -11,7 +11,7 @@ use rack_project::{Ended, Library, OUT, Project, Purpose, Work, Workspace, libra
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
 use rack_toolchain::{Installed, Manager};
-use rack_transport::{Held, PruneResult};
+use rack_transport::Held;
 use rack_trust::{Catalog, Proved, Use, locked_state};
 
 use crate::archive::{generation_toolchain, temp_dir};
@@ -274,6 +274,7 @@ pub struct VerifyResult {
 fn with_prepared<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, f: impl FnOnce(&Prepared) -> Result<T>) -> Result<T> {
     let pr = prepare(e, dir, pick, offline)?;
     let result = f(&pr);
+    crate::clear::tidy(e);
     pr.close()?;
     result
 }
@@ -746,6 +747,7 @@ pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>
     let picked = |o: &Open| if only.is_some() { o.picked_one(pick, "a check of some functions").map(|n| vec![n]) } else { o.picked(pick) };
     let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, |m, _, id| m.hold_toolchain(id))))?;
     let result = check_prepared(e, &pr, only);
+    crate::clear::tidy(e);
     pr.close()?;
     result
 }
@@ -988,7 +990,9 @@ fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Vec<u8>> {
         }
         Found::Build { why } => {
             why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
-            let built = &build_prepared(e, pr, vec![name.to_string()])?.built[0].artifact_path;
+            let made = build_prepared(e, pr, vec![name.to_string()]);
+            crate::clear::tidy(e);
+            let built = &made?.built[0].artifact_path;
             fs::read(built).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", built.display())))
         }
     }
@@ -1124,21 +1128,4 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
     })();
     o.p.close()?;
     result
-}
-
-/// Removes the cached archives that no operation holds and no installed toolchain came from, and what
-/// quick checks prepared of each toolchain that none is using, and the proof results kept for toolchains that
-/// are not installed, and the records of builds whose project or program is gone (rack cache prune). A later offline build
-/// may need rack fetch again, and the next check prepares its toolchain again.
-pub fn cache_prune(e: &Env) -> Result<PruneResult> {
-    let kept: std::collections::BTreeSet<String> = e.manager.installed_archives()?.into_iter().collect();
-    let cas = e.manager.cache();
-    let mut result = if cas.dir.exists() { cas.prune(|d| kept.contains(d))? } else { PruneResult { removed_bytes: 0, retained_bytes: 0 } };
-    let (removed, retained) = crate::quick::prune(&e.manager.dirs.prepared())?;
-    result.removed_bytes += removed;
-    result.retained_bytes += retained;
-    let proofs = crate::proofs::prune(e, &kept)?;
-    result.removed_bytes += proofs.removed_bytes;
-    result.retained_bytes += proofs.retained_bytes;
-    Ok(result)
 }

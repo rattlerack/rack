@@ -8,7 +8,8 @@ use rack_project::{Member, Skills};
 use rack_publish::{Compared, Difference};
 use rack_toolchain::{Installed, Manager};
 use rack_terminal::Choice;
-use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick, What};
+use rack_project::{Cleared, StaysWhy};
+use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick, What, Which};
 
 use crate::Context;
 use crate::discover::{cans, versions};
@@ -566,11 +567,116 @@ fn size(bytes: u64) -> String {
     if bytes < 1_000_000 { format!("{bytes} bytes") } else { format!("{:.1} MB", bytes as f64 / 1e6) }
 }
 
+/// Whose a project's folder in the cache is, for a person.
+fn whose(project: Option<&PathBuf>, folder: &Path) -> String {
+    project.map_or_else(|| format!("a project that {} does not name", folder.display()), |p| p.display().to_string())
+}
+
+pub(crate) fn cache_list(s: &Session) -> Result<Answer> {
+    let l = rack_workflow::cache_list(s.manager()?)?;
+    let int = |bytes: u64| J::Int(bytes as i64);
+    let of = |p: &rack_workflow::Listed| {
+        J::obj([
+            ("project", p.project.as_ref().map_or(J::Null, |p| J::str(p.to_string_lossy()))),
+            ("folder", J::str(p.folder.to_string_lossy())),
+            ("there", J::Bool(p.there)),
+            ("lastUsed", p.used.map_or(J::Null, |at| J::str(rack_schema::format_time(at)))),
+            ("builtBytes", int(p.built_bytes)),
+            ("checksBytes", int(p.checks_bytes)),
+            ("bytes", int(p.bytes)),
+        ])
+    };
+    let result = J::obj([
+        ("projects", J::Arr(l.projects.iter().map(of).collect())),
+        ("archivesBytes", int(l.archives_bytes)),
+        ("preparedBytes", int(l.prepared_bytes)),
+        ("proofResultsBytes", int(l.proofs_bytes)),
+        ("replacedFiles", int(l.replaced_files)),
+        ("replacedPath", J::str(l.replaced.to_string_lossy())),
+    ]);
+    let mut rows = vec![["PROJECT".to_string(), "LAST USED".into(), "BUILT".into(), "CHECKS".into(), "TOTAL".into()]];
+    for p in &l.projects {
+        let gone = if p.there { "" } else { " (gone)" };
+        rows.push([format!("{}{gone}", whose(p.project.as_ref(), &p.folder)), p.used.map_or("not known".into(), rack_workflow::clock), size(p.built_bytes), size(p.checks_bytes), size(p.bytes)]);
+    }
+    let width = |n: usize| rows.iter().map(|r| r[n].chars().count()).max().unwrap_or(0);
+    let widths = [width(0), width(1), width(2), width(3), width(4)];
+    let mut text = String::new();
+    if !l.projects.is_empty() {
+        for [project, used, built, checks, total] in &rows {
+            text.push_str(&format!("{project:<0$}  {used:<1$}  {built:>2$}  {checks:>3$}  {total:>4$}\n", widths[0], widths[1], widths[2], widths[3], widths[4]));
+        }
+    }
+    text.push_str(&format!("For all projects: archives {}, prepared toolchains {}, proof results {}\n", size(l.archives_bytes), size(l.prepared_bytes), size(l.proofs_bytes)));
+    if l.replaced_files > 0 {
+        text.push_str(&format!("Copies of files edited by hand: {} in {}, which rack never clears\n", l.replaced_files, l.replaced.display()));
+    }
+    Ok(Answer::shows(result, text))
+}
+
+/// The projects whose folders a prune is told to clear, if it is told any.
+fn which(s: &Session) -> Result<Option<Which>> {
+    match (s.line.on("here"), s.line.one("project"), s.line.on("all")) {
+        (false, None, false) => Ok(None),
+        (true, None, false) => Ok(Some(Which::At(rack_project::locate(&s.ctx.cwd()?)?.top))),
+        (false, Some(path), false) => Ok(Some(Which::At(s.path("project", path)?))),
+        (false, None, true) => Ok(Some(Which::All)),
+        _ => Err(Error::new(Code::InvalidArgument, "--here, --project and --all exclude each other")),
+    }
+}
+
 pub(crate) fn cache_prune(s: &Session) -> Result<Answer> {
-    let m = s.manager()?;
-    let r = rack_workflow::cache_prune(&workflow_env(s.ctx, m))?;
-    let result = J::obj([("removedBytes", J::Int(r.removed_bytes as i64)), ("retainedBytes", J::Int(r.retained_bytes as i64))]);
-    Ok(Answer::did(result, format!("removed {}; the cache keeps {}", size(r.removed_bytes), size(r.retained_bytes))))
+    let which = which(s)?;
+    let e = workflow_env(s.ctx, s.manager()?);
+    let r = match &which {
+        None => rack_workflow::cache_prune(&e)?,
+        Some(which) => rack_workflow::clear_projects(&e, which)?,
+    };
+    let (mut lines, mut projects) = (vec![], vec![]);
+    for p in &r.projects {
+        let who = whose(p.project.as_ref(), &p.folder);
+        let (mut bytes, mut stays, mut why) = (0, vec![], J::Null);
+        match &p.cleared {
+            Cleared::Left(reason) => {
+                let said = match reason {
+                    StaysWhy::Unknown => "nobody can tell whose it is: `rack cache prune --all` clears it",
+                    StaysWhy::There => "the project is there",
+                    StaysWhy::Recent => "the project was used in the last 7 days",
+                    StaysWhy::InUse => "a command is using it",
+                    StaysWhy::NothingMore => "nothing more may go",
+                };
+                lines.push(format!("left what rack keeps for {who}: {said}"));
+                (stays, why) = (vec![p.folder.clone()], J::str(said));
+            }
+            Cleared::Gone { bytes: went, finished, change, editor } => {
+                bytes = *went;
+                if !finished.is_empty() {
+                    lines.push(format!("finished a change of {} in {who}, which rack was cut off in", finished.join(" and ")));
+                }
+                if *went > 0 {
+                    lines.push(format!("cleared what rack kept for {who}, {}", size(*went)));
+                }
+                if let Some(c) = change {
+                    s.progress.warning(rack_workflow::told_of(c));
+                    stays.push(c.at.clone());
+                }
+                if let Some(at) = editor {
+                    lines.push(format!("left {}, which an editor has open", at.display()));
+                    stays.push(at.clone());
+                }
+            }
+        }
+        projects.push(J::obj([
+            ("project", p.project.as_ref().map_or(J::Null, |p| J::str(p.to_string_lossy()))),
+            ("removedBytes", J::Int(bytes as i64)),
+            ("left", J::strs(&stays.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>())),
+            ("why", why),
+        ]));
+    }
+    let result = J::obj([("removedBytes", J::Int(r.removed_bytes as i64)), ("retainedBytes", J::Int(r.retained_bytes as i64)), ("projects", J::Arr(projects))]);
+    // Named projects are cleared alone, so what is told of the rest is only of the projects'.
+    let keeps = if which.is_none() { "the cache keeps" } else { "for projects it keeps" };
+    Ok(lines.into_iter().fold(Answer::did(result, format!("removed {}; {keeps} {}", size(r.removed_bytes), size(r.retained_bytes))), Answer::more))
 }
 
 /// The recipe that a can is made by, when the line gives one.

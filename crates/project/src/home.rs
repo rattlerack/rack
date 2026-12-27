@@ -12,16 +12,25 @@ use rack_failure::{Code, Error, Result};
 use rack_schema::{Mode, Time, Value, m};
 
 use crate::manifest::{read_bounded, sha256};
-use crate::{STATE_DIR, ensure_private_dir, write_file_atomic};
+use crate::{Lock, STATE_DIR, acquire_shared, ensure_private_dir, write_file_atomic};
 
 /// Which project a home is of, in the home.
-const PROJECT_NAME: &str = "project.json";
+pub const PROJECT_NAME: &str = "project.json";
 /// Which of the logs is the one to read, in the home.
 const LOG_NAME: &str = "log.json";
+/// What a person was told of once for all, in the home, each a line.
+const TOLD_NAME: &str = "told.txt";
 /// The folder of the logs and reports, in a home.
 pub const REPORTS: &str = "reports";
 /// The folder of what was built, in a home.
 pub const OUT: &str = "out";
+
+/// The folder of what rack lsp writes for an editor, in a home.
+pub const EDITOR: &str = "editor";
+/// In that folder, held by whoever has files of it open.
+pub(crate) const OPEN: &str = "open.lock";
+/// In the folder there of one server of AnTT, held by that.
+pub const HELD: &str = "held.lock";
 
 /// The bound on each of the two files.
 const LIMIT: u64 = 1 << 20;
@@ -62,20 +71,29 @@ impl Homes {
     /// The home of the project or workspace in the folder `top`. Nothing is made.
     pub fn of(&self, top: &Path) -> Result<Home> {
         let project = fs::canonicalize(top).map_err(io_err("cannot find the real path of", top))?;
-        let Some(path) = project.to_str() else {
+        let Some(name) = Homes::name_of(&project) else {
             return Err(Error::new(Code::InvalidArgument, format!("the path of the project, {}, is not UTF-8: rack keeps what it builds by that path", project.display())));
         };
+        Ok(self.home(&name, project))
+    }
+
+    /// The name of the home of the project at this real path; none where the path is not UTF-8.
+    pub(crate) fn name_of(project: &Path) -> Option<String> {
+        let path = project.to_str()?;
         let own = project.file_name().map_or("root".into(), |n| n.to_string_lossy());
         let end = (0..=own.len().min(NAME_BYTES)).rev().find(|n| own.is_char_boundary(*n)).unwrap_or(0);
-        let name = format!("{}-{}", &own[..end], &sha256(path.as_bytes())[..16]);
-        Ok(Home { dir: self.projects.join(&name), lock: self.projects.join(format!("{name}.lock")), replaced: self.replaced.join(name), within: false, project })
+        Some(format!("{}-{}", &own[..end], &sha256(path.as_bytes())[..16]))
+    }
+
+    pub(crate) fn home(&self, name: &str, project: PathBuf) -> Home {
+        Home { dir: self.projects.join(name), lock: self.projects.join(format!("{name}.lock")), replaced: self.replaced.join(name), within: false, project }
     }
 
     /// The project whose home has this file, and the file's path in the home. A home that does not say whose it is has none.
     pub fn whose(&self, file: &Path) -> Option<(PathBuf, PathBuf)> {
         let rest = file.strip_prefix(&self.projects).ok()?;
         let name = rest.components().next()?;
-        let project = read_project(&self.projects.join(name)).ok()??;
+        let (project, _) = Home::read_record(&self.projects.join(name)).ok()??;
         Some((project, rest.strip_prefix(name).expect("it starts so").to_path_buf()))
     }
 }
@@ -97,14 +115,31 @@ fn written(v: &Value) -> Vec<u8> {
     rack_schema::canonical(v).expect("texts encode")
 }
 
-/// The project that the home `dir` says it is of, if it says so yet.
-fn read_project(dir: &Path) -> Result<Option<PathBuf>> {
-    let at = dir.join(PROJECT_NAME);
-    let Some(v) = parsed(&at)? else { return Ok(None) };
-    text(&v, "path").map(|p| Some(p.into())).ok_or_else(|| Error::new(Code::Io, format!("{} is damaged: it names no project", at.display())))
-}
-
 impl Home {
+    /// The project that the home `dir` says it is of, and when that was last used, if it says so yet.
+    pub(crate) fn read_record(dir: &Path) -> Result<Option<(PathBuf, Option<Time>)>> {
+        let at = dir.join(PROJECT_NAME);
+        let Some(v) = parsed(&at)? else { return Ok(None) };
+        let Some(project) = text(&v, "path") else { return Err(Error::new(Code::Io, format!("{} is damaged: it names no project", at.display()))) };
+        Ok(Some((project.into(), text(&v, "used").and_then(|t| rack_schema::parse_time(&t).ok()))))
+    }
+
+    /// Makes the folder for what rack lsp writes for an editor, and keeps it from being cleared until the lock is dropped.
+    pub fn open_editor(&self) -> Result<(PathBuf, Lock)> {
+        let dir = self.at(EDITOR);
+        let mut tries = 0;
+        loop {
+            self.make()?;
+            ensure_private_dir(&dir)?;
+            match acquire_shared(&dir.join(OPEN), Some(std::time::Duration::from_secs(30))) {
+                Ok(lock) => return Ok((dir, lock)),
+                // The home was cleared between the two.
+                Err(_) if tries < 10 && !dir.exists() => tries += 1,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     /// The home of a project that rack made for itself for a while: in its own folder, with which it goes.
     pub(crate) fn within(dir: &Path) -> Home {
         let state = dir.join(STATE_DIR);
@@ -123,8 +158,8 @@ impl Home {
 
     /// Refuses a home that is another project's, as only a digest that two paths share could make it.
     pub fn check(&self) -> Result<()> {
-        match read_project(&self.dir).map_err(|e| self.with_hint(e))? {
-            Some(other) if other != self.project => Err(self.with_hint(Error::new(Code::Io, format!("{} is the folder of {}, and not of {}", self.dir.display(), other.display(), self.project.display())))),
+        match Home::read_record(&self.dir).map_err(|e| self.with_hint(e))? {
+            Some((other, _)) if other != self.project => Err(self.with_hint(Error::new(Code::Io, format!("{} is the folder of {}, and not of {}", self.dir.display(), other.display(), self.project.display())))),
             _ => Ok(()),
         }
     }
@@ -144,6 +179,19 @@ impl Home {
         self.check()?;
         let path = self.project.to_string_lossy();
         write_file_atomic(&self.dir.join(PROJECT_NAME), &written(&Value::obj(vec![m("path", Value::str(path)), m("used", Value::str(rack_schema::format_time(Time::now())))])), 0o600)
+    }
+
+    /// Whether a person has yet to be told this: it is noted that they are now.
+    pub(crate) fn tells_first(&self, text: &str) -> bool {
+        let at = self.dir.join(TOLD_NAME);
+        let told = read_bounded(&at, LIMIT).ok().flatten().map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default();
+        let text = text.replace('\n', " ");
+        if told.lines().any(|l| l == text) {
+            return false;
+        }
+        // Where it cannot be noted, it is told again.
+        let _ = write_file_atomic(&at, format!("{told}{text}\n").as_bytes(), 0o600);
+        true
     }
 
     /// Notes what the `command` left: the log to read, if it wrote one, and whether it failed. A failure stands until the

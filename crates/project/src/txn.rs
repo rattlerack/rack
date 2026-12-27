@@ -20,8 +20,8 @@ use crate::{Lock, TEMP_PREFIX, folders, skills, Wait, acquire_telling, clean_tem
 /// The folder in the copy of a project that Bazel is given, where rack puts the toolchain's link and the registry that
 /// MODULE.bazel names. A project itself has none, but one that an earlier rack left ([`Project::end_old_state`]).
 pub const STATE_DIR: &str = ".rack";
-const TXN_NAME: &str = "txn";
-const JOURNAL_NAME: &str = "journal.json";
+pub(crate) const TXN_NAME: &str = "txn";
+pub(crate) const JOURNAL_NAME: &str = "journal.json";
 
 /// The files a project transaction may replace: the project's declaration, its lock and the
 /// generated files.
@@ -163,6 +163,15 @@ impl Project {
         Ok(p)
     }
 
+    /// The project of a home that is being cleared, whose `lock` is held. What was cut off in it is not finished.
+    pub(crate) fn of_home(home: Home, lock: Lock) -> Project {
+        Project { dir: home.project().to_path_buf(), home, lock }
+    }
+
+    pub(crate) fn into_lock(self) -> Lock {
+        self.lock
+    }
+
     /// Releases the project.
     pub fn close(self) -> Result<()> {
         self.lock.release()
@@ -246,7 +255,51 @@ impl Project {
 
     /// Puts a committed transaction's files in place. A file that has its new bytes is done, and one that has the bytes from
     /// before is replaced. Any other was edited since the transaction was cut off: then nothing is written over.
-    fn finish(&self) -> Result<()> {
+    pub(crate) fn finish(&self) -> Result<()> {
+        let txn = self.state(TXN_NAME);
+        for (name, data) in self.to_replace()? {
+            if skills::is_skills_own(&name) {
+                self.make_folders_of(&name)?;
+            }
+            let target = self.dir.join(&name);
+            let new = beside(&target);
+            write_new(&new, &data)?;
+            changed();
+            fs::rename(&new, &target).map_err(|e| {
+                let _ = fs::remove_file(&new);
+                Error::wrap(Code::Io, e, format!("cannot replace {}", target.display()))
+            })?;
+            changed();
+            sync_dir(target.parent().expect("a project's file lies in a folder"))?;
+        }
+        sync_dir(&self.dir)?;
+        // The transaction ends whole, its journal and the members' folders at once: what a
+        // crash leaves of it from here on is a temporary folder, which the next operation clears.
+        let state = self.state("");
+        let done = state.join(format!("{TEMP_PREFIX}{TXN_NAME}-{}", random_suffix()));
+        fs::rename(&txn, &done).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
+        changed();
+        sync_dir(&state)?;
+        crate::remove_tree(&done).map_err(|e| Error::wrap(Code::Io, e, "cannot clear the finished transaction"))
+    }
+
+    /// Whether [`Project::finish`] can put every file of a committed transaction in place.
+    pub(crate) fn can_finish(&self) -> Result<()> {
+        for (name, _) in self.to_replace()? {
+            // The nearest folder that is there: a skill's may have to be made.
+            let folder = self.dir.join(&name).ancestors().skip(1).find(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(|| self.dir.clone());
+            let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(folder.as_os_str())).map_err(|e| Error::wrap(Code::Io, e, "a path has a zero byte"))?;
+            // SAFETY: the path is a string that ends in a zero byte and outlives the call.
+            if unsafe { libc::access(path.as_ptr(), libc::W_OK) } != 0 {
+                return Err(Error::wrap(Code::Io, io::Error::last_os_error(), format!("cannot write to {}", folder.display())));
+            }
+        }
+        Ok(())
+    }
+
+    /// The files of a committed transaction that are not in place yet, with their new bytes. A file that somebody edited since is
+    /// an error, and so is a damaged transaction.
+    fn to_replace(&self) -> Result<Vec<(String, Vec<u8>)>> {
         let txn = self.state(TXN_NAME);
         let shown = txn.display();
         let data = fs::read(txn.join(JOURNAL_NAME)).map_err(|e| Error::wrap(Code::Io, e, format!("{shown} is damaged: it has no journal")))?;
@@ -274,32 +327,9 @@ impl Project {
                     .with("folder", shown.to_string()));
             }
             let new = read_bounded(&txn.join(name), PROJECT_FILE_LIMIT)?.filter(|data| sha256(data) == e.after);
-            replace.push((name, new.ok_or_else(|| Error::new(Code::Io, format!("{shown} is damaged: it has not the new {name}")))?));
+            replace.push((name.clone(), new.ok_or_else(|| Error::new(Code::Io, format!("{shown} is damaged: it has not the new {name}")))?));
         }
-        for (name, data) in replace {
-            if skills::is_skills_own(name) {
-                self.make_folders_of(name)?;
-            }
-            let target = self.dir.join(name);
-            let new = beside(&target);
-            write_new(&new, &data)?;
-            changed();
-            fs::rename(&new, &target).map_err(|e| {
-                let _ = fs::remove_file(&new);
-                Error::wrap(Code::Io, e, format!("cannot replace {}", target.display()))
-            })?;
-            changed();
-            sync_dir(target.parent().expect("a project's file lies in a folder"))?;
-        }
-        sync_dir(&self.dir)?;
-        // The transaction ends whole, its journal and the members' folders at once: what a
-        // crash leaves of it from here on is a temporary folder, which the next operation clears.
-        let state = self.state("");
-        let done = state.join(format!("{TEMP_PREFIX}{TXN_NAME}-{}", random_suffix()));
-        fs::rename(&txn, &done).map_err(|e| Error::wrap(Code::Io, e, "cannot finish the transaction"))?;
-        changed();
-        sync_dir(&state)?;
-        crate::remove_tree(&done).map_err(|e| Error::wrap(Code::Io, e, "cannot clear the finished transaction"))
+        Ok(replace)
     }
 
     /// Makes the folders that a skill's file lies in, those that are not there, and puts them on disk. None is made behind a link.

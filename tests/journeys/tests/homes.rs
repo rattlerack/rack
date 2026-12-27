@@ -197,3 +197,38 @@ fn a_cache_on_another_disk_serves_as_well() {
     }
     assert_eq!(disk(&path(&w, "app", &[])), disk(&away.0));
 }
+
+#[test]
+fn what_is_kept_is_listed_and_cleared() {
+    let w = world("cache");
+    run(&w, "app", &["build"]);
+    run(&w, "site", &["build"]);
+    let e = run(&w, "", &["cache", "list"]);
+    let rows: Vec<&str> = e.stdout.lines().collect();
+    assert!(rows[0].starts_with("PROJECT") && rows[1].starts_with(w.at("app").to_str().unwrap()) && rows[2].starts_with(w.at("site").to_str().unwrap()) && rows[3].starts_with("For all projects: archives "), "{e:?}");
+    // A program that runs has nothing of it: it is cleared beside the program, which goes on.
+    let mut s = w.rack("app", &["run"]).terminals(true, true, true).start();
+    s.sees("ready");
+    let e = run(&w, "app", &["cache", "prune", "--here"]);
+    assert!(e.stderr.contains(&format!("cleared what rack kept for {}, ", w.at("app").display())), "{e:?}");
+    assert!(!w.kept("app", "").exists() && w.kept("site", "out/probe").exists());
+    s.types("\x03");
+    assert_eq!(s.end().code, 7);
+    // While a build runs it is left.
+    let mut s = w.rack("app", &["build"]).slow(40).start();
+    s.sees("of 100");
+    let e = run(&w, "", &["cache", "prune", "--all"]);
+    assert!(e.stderr.contains(&format!("left what rack keeps for {}: a command is using it", w.at("app").display())) && !w.kept("site", "").exists(), "{e:?}");
+    let e = s.end();
+    assert!(e.code == 0 && Path::new(e.stdout.trim_end()).exists(), "{e:?}");
+
+    let gone = w.kept("app", "");
+    fs::remove_dir_all(w.at("app")).unwrap();
+    assert!(run(&w, "", &["cache", "list"]).stdout.contains("app (gone)"));
+    let json: Value = serde_json::from_str(run(&w, "", &["--json", "cache", "prune"]).stdout.lines().last().unwrap()).unwrap();
+    assert!(json["result"]["projects"][0]["project"] == w.at("app").to_str().unwrap() && json["result"]["projects"][0]["left"] == serde_json::json!([]) && !gone.exists(), "{json}");
+    let e = w.rack("", &["cache", "prune", "--project", "app"]).terminals(false, false, false).run();
+    assert!(e.code == 2 && e.stderr.contains("rack keeps nothing for a project at"), "{e:?}");
+    let e = w.rack("site", &["cache", "prune", "--here", "--all"]).terminals(false, false, false).run();
+    assert!(e.code == 2 && e.stderr.contains("exclude each other"), "{e:?}");
+}

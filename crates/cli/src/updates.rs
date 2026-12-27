@@ -216,6 +216,7 @@ fn self_uninstall(s: &Session) -> Result<Answer> {
         let package = rack.package()?;
         let holds = if package.is_some() { "its toolchains, cache and settings" } else { "rack, its toolchains, cache and settings" };
         let left = package.map_or_else(String::new, |p| format!("; the rack {} installed stays until `{}`", p.manager, p.uninstall));
+        let left = format!("{left}. Copies of files that you edited by hand stay");
         let all = format!("{}, {} and {} with everything in them ({holds}), and the lines rack setup added to your shell's startup files{left}", d.data.display(), d.cache.display(), d.config.display());
         if s.asks() {
             s.progress.note(format!("this removes {all}"));
@@ -234,8 +235,9 @@ fn self_uninstall(s: &Session) -> Result<Answer> {
         (Some(_), _) => "removed what rack kept",
     };
     let next = done.package.map(|p| p.uninstall);
-    let result = J::obj([("removed", J::strs(&done.removed)), ("uninstall", J::opt(&next))]);
+    let result = J::obj([("removed", J::strs(&done.removed)), ("left", J::strs(&done.left.iter().map(|(p, _)| p.display().to_string()).collect::<Vec<_>>())), ("uninstall", J::opt(&next))]);
     let answer = done.removed.iter().fold(Answer::did(result, did), |a, r| a.more(r.clone()));
+    let answer = done.left.iter().fold(answer, |a, (path, why)| a.more(format!("left {}: {why}", path.display())));
     Ok(match next {
         Some(command) => answer.more(format!("rack itself is still installed: remove it with `{command}`")),
         None => answer,

@@ -9,13 +9,12 @@ use std::time::Duration;
 use rack_failure::{Code, Error, Result};
 
 use crate::folders::is_folder;
-use crate::home::REPORTS;
+use crate::home::{EDITOR, HELD, REPORTS};
 use crate::manifest::sha256;
-use crate::{Project, STATE_DIR, TEMP_PREFIX, Wait, acquire, acquire_telling, ensure_private_dir, remove_tree, write_file_atomic};
+use crate::{Project, STATE_DIR, TEMP_PREFIX, Wait, acquire, acquire_telling, bytes_under, ensure_private_dir, remove_tree, write_file_atomic};
 
 const LOCK: &str = "project.lock";
 const TXN: &str = "txn";
-const EDITOR: &str = "editor";
 /// All that a rack ever kept there, by name.
 const MADE: [&str; 11] = ["out", REPORTS, "check", "doc", EDITOR, TXN, "toolchain", "sdk", "registry", "bazel", LOCK];
 /// What the name of a copy of a file that was edited by hand has in it.
@@ -36,7 +35,7 @@ fn names(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// Every regular file below a folder, by path from it. No link is followed.
-fn files(dir: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         for name in names(&dir.join(rel))? {
             let rel = rel.join(name);
@@ -52,14 +51,6 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = vec![];
     walk(dir, Path::new(""), &mut out)?;
     Ok(out)
-}
-
-fn size(path: &Path) -> u64 {
-    match fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => fs::read_dir(path).into_iter().flatten().flatten().map(|e| size(&e.path())).sum(),
-        Ok(m) if m.is_file() => m.len(),
-        _ => 0,
-    }
 }
 
 /// A size for a person.
@@ -84,7 +75,7 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
 
 impl Project {
     /// Ends the `.rack/` that an earlier rack left in `folder`, the project's or a member's, and says so. Where it cannot, as in
-    /// a project that nobody may write to, it warns: nothing there is read. A rack or an editor that still works there is
+    /// a project that nobody may write to, it warns, once: nothing there is read. A rack or an editor that still works there is
     /// waited for or left alone.
     pub fn end_old_state(&self, folder: &Path, wait: Wait) -> Result<()> {
         let old = folder.join(STATE_DIR);
@@ -94,14 +85,20 @@ impl Project {
         match fs::symlink_metadata(&old) {
             Ok(m) if m.is_dir() => {}
             Ok(m) if m.is_symlink() => {
-                wait.progress.note(format!("{} is a link, which rack leaves as it is: it keeps nothing there any more, so remove it when you like", old.display()));
+                let text = format!("{} is a link, which rack leaves as it is: it keeps nothing there any more, so remove it when you like", old.display());
+                if self.home().tells_first(&text) {
+                    wait.progress.note(text);
+                }
                 return Ok(());
             }
             _ => return Ok(()),
         }
         match self.end_in(&old, wait) {
             Err(e) if e.code != Code::Locked => {
-                wait.progress.warning(format!("{} is of an earlier rack and cannot be removed: {e}. rack reads nothing there", old.display()));
+                let text = format!("{} is of an earlier rack and cannot be removed: {e}. rack reads nothing there", old.display());
+                if self.home().tells_first(&text) {
+                    wait.progress.warning(text);
+                }
                 Ok(())
             }
             ended => ended,
@@ -135,7 +132,7 @@ impl Project {
             } else if editing && name == EDITOR {
                 wait.progress.note(format!("an editor still uses {}: it goes once that editor is closed", old.join(&name).display()));
             } else if name != LOCK {
-                bytes += size(&old.join(&name));
+                bytes += bytes_under(&old.join(&name)).unwrap_or(0);
                 remove_tree(&old.join(&name)).map_err(io_err("cannot remove", &old.join(&name)))?;
             }
         }
@@ -159,7 +156,7 @@ impl Project {
     /// Whether an editor's server works in the folder.
     fn is_edited(&self, editor: &Path) -> Result<bool> {
         for name in if is_folder(editor) { names(editor)? } else { vec![] } {
-            let held = editor.join(name).join("held.lock");
+            let held = editor.join(name).join(HELD);
             if held.is_file() {
                 match acquire(&held, Some(Duration::ZERO)) {
                     Ok(free) => free.release()?,

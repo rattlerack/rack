@@ -174,3 +174,6 @@ skills now
 path --help
 path out
 --json path out
+cache list --help
+cache prune --help
+cache prune --here --all

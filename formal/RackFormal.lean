@@ -32,3 +32,5 @@ import RackFormal.Skills
 import RackFormal.SkillsLaws
 import RackFormal.Built
 import RackFormal.BuiltLaws
+import RackFormal.Clearing
+import RackFormal.ClearingLaws

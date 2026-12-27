@@ -22,6 +22,8 @@ use rack_failure::{Code, Error, Result};
 
 mod built;
 mod check;
+mod clear;
+mod clearing;
 pub mod folders;
 mod fresh;
 mod generate;
@@ -37,13 +39,15 @@ pub(crate) mod txn;
 mod workspace;
 
 pub use built::{BuiltAction, BuiltFacts, Ended, Need, RecordKind, RecordPlace, RecordStep, Tests, Work, WorkWhy, after, decide_built};
+pub use clear::{Cleared, Kept, Unfinished, bytes_under};
+pub use clearing::{Asker, Change, Checks, Clear, ClearAction, GRACE, HomeFacts, StaysWhy, checks_kept, decide_clear};
 pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason, Said, decide_check, decide_part, goes_on, say};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
     BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, UNPROVED_SUFFIX, generate_build, generate_build_without_verdict, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
-pub use home::{Home, Homes, OUT, REPORTS};
+pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_with_skills, rename_no_replace};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
@@ -244,6 +248,18 @@ pub fn acquire_shared(path: &Path, wait: Option<Duration>) -> Result<Lock> {
 }
 
 fn acquire_how(path: &Path, how: libc::c_int, wait: Option<Duration>, stop: &dyn Fn() -> bool) -> Result<Lock> {
+    let deadline = wait.map(|w| Instant::now() + w);
+    loop {
+        let lock = acquire_file(path, how, deadline, stop)?;
+        // Its last holder may have cleared the lock with what it guards, and another may have made it anew: the one to have
+        // is the one that is there.
+        if lock.is_there() {
+            return Ok(lock);
+        }
+    }
+}
+
+fn acquire_file(path: &Path, how: libc::c_int, deadline: Option<Instant>, stop: &dyn Fn() -> bool) -> Result<Lock> {
     let shown = path.display();
     let file = OpenOptions::new()
         .read(true)
@@ -253,7 +269,6 @@ fn acquire_how(path: &Path, how: libc::c_int, wait: Option<Duration>, stop: &dyn
         .mode(0o600)
         .open(path)
         .map_err(|e| Error::wrap(Code::Io, e, format!("cannot open lock {shown}")))?;
-    let deadline = wait.map(|w| Instant::now() + w);
     loop {
         // SAFETY: the descriptor is the open file's own, alive for the call.
         if unsafe { libc::flock(file.as_raw_fd(), how | libc::LOCK_NB) } == 0 {
@@ -272,6 +287,20 @@ fn acquire_how(path: &Path, how: libc::c_int, wait: Option<Duration>, stop: &dyn
 }
 
 impl Lock {
+    /// Whether the file that is locked is the one at the lock's path.
+    fn is_there(&self) -> bool {
+        let of = |m: fs::Metadata| (m.dev(), m.ino());
+        match (self.file.metadata(), fs::metadata(&self.path)) {
+            (Ok(held), Ok(there)) => of(held) == of(there),
+            _ => false,
+        }
+    }
+
+    /// Removes the lock's file, once what it guards is gone, and gives the lock up. Whoever waits for it makes a new one.
+    pub(crate) fn remove(self) -> Result<()> {
+        fs::remove_file(&self.path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", self.path.display())))
+    }
+
     /// Gives the lock up.
     pub fn release(self) -> Result<()> {
         self.unlock().map_err(|e| Error::wrap(Code::Io, e, format!("cannot unlock {}", self.path.display())))

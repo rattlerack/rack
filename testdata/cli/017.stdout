@@ -1,7 +1,8 @@
 Usage: rack cache COMMAND
 
-Tidy what rack keeps.
+List and clear what rack keeps.
 
-  cache prune  remove cached archives nothing needs
+  cache list   list what rack keeps, by project, with its size
+  cache prune  remove what nothing needs, or what rack keeps for a project
 
 `rack cache COMMAND --help` says all about one.

@@ -242,6 +242,7 @@ fn dispatch(s: &Session) -> Result<Ended> {
             Some(("can", "list")) => project::can_list(s),
             Some(("can", _)) => project::can_prepare(s),
             Some(("proofs", sub)) => project::proofs(s, sub),
+            Some(("cache", "list")) => project::cache_list(s),
             Some(_) => project::cache_prune(s),
             None => match name {
                 "init" => project::init(s),
