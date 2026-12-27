@@ -11,7 +11,8 @@ code: `rack init` writes the program.
 
 It takes about ten minutes on a computer with four cores. Much of it is the checked builds: every
 `rack test`, `build`, `run` and `verify` builds the program and checks every proof afresh in a new
-sandbox, and each takes from half a minute to a minute or so, by how fast the computer is.
+sandbox, and each takes from half a minute to a minute or so, by how fast the computer is. On a Mac each takes several
+minutes, so allow an hour there.
 
 ## Before you start
 

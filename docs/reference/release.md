@@ -6,7 +6,7 @@ order: 2
 
 What rack runs on, what is installed, and the limits rack holds to.
 
-## Supported platforms
+## Supported platform
 
 Linux on x86-64 with AVX2, and macOS on Apple silicon.
 
@@ -36,6 +36,7 @@ What differs from Linux:
 | | On a Mac |
 |---|---|
 | What a proof covers | The contracts, and each function's machine code. Not the start, memory, threads, link and macOS's own library. [Trust and proofs](../explanation/trust-and-proofs.md#on-a-mac) says more |
+| Speed of a build | Several minutes each time, where Linux takes about one |
 | Speed of what you build | Slower than on Linux: the code is not optimized |
 | The sandbox | The same rules, held in other ways, and three are [weaker](../explanation/trust-and-proofs.md#why-builds-are-confined) |
 | `rack.lock` | The same file on both. A project locked on one builds on the other |

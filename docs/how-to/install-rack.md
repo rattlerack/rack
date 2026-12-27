@@ -40,7 +40,7 @@ System Settings, under Privacy & Security.
 
   Where the bus runs already, this changes nothing. If apt installs rack, run it once after that too.
 
-[Supported platforms](../reference/release.md#supported-platforms) has the whole list. On another
+[Supported platforms](../reference/release.md#supported-platform) has the whole list. On another
 distribution, install the same from its own packages: `rack doctor` names what is still missing, and warns that rack is not
 tested there.
 
