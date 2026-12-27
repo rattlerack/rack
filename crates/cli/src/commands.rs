@@ -477,9 +477,8 @@ rack says the command that removes it.",
         more: "Removes the cached can and toolchain archives that no running operation holds and no
 installed toolchain came from; what quick checks prepared of each toolchain that none is
 using, which the next check prepares again; the kept proof results of toolchains that
-are not installed; the records of builds whose project or program is gone; and
-~/.cache/rattlerack, where an older rack beside this one keeps its cache. The catalog
-and trust state stay. A later offline build may need rack fetch again.",
+are not installed; and the records of builds whose project or program is gone. The
+catalog and trust state stay. A later offline build may need rack fetch again.",
         result: "{removedBytes, retainedBytes}",
         ..PLAIN
     },

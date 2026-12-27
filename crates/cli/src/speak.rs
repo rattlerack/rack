@@ -340,17 +340,9 @@ impl<'a> Session<'a> {
     /// The toolchain manager the command runs with, reporting to this session.
     pub fn manager(&self) -> Result<&Manager> {
         if self.manager.get().is_none() {
-            let m = (self.ctx.environment)(self.ctx.getenv, &self.progress)?;
-            self.settle_cache(&m.dirs, m.lock_wait)?;
-            let _ = self.manager.set(m);
+            let _ = self.manager.set((self.ctx.environment)(self.ctx.getenv, &self.progress)?);
         }
         Ok(self.manager.get().expect("the manager just made"))
-    }
-
-    /// Moves an older rack's cache to its place, before a command uses the cache.
-    pub fn settle_cache(&self, dirs: &rack_toolchain::Dirs, limit: std::time::Duration) -> Result<()> {
-        let wait = rack_project::Wait { limit, progress: &self.progress, stop: &|| self.ctx.cancel.is_cancelled() };
-        dirs.settle_cache(wait.or(rack_toolchain::DEFAULT_LOCK_WAIT))
     }
 
     /// Whether a person is there to answer.

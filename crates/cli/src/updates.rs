@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_release::{Installation, Setting, Version};
@@ -55,10 +54,6 @@ pub(crate) fn after_command(ctx: &Context, line: &Line, global: &Global, styles:
     let looks = !global.offline && !ctx.cancel.is_cancelled() && !matches!(line.command.name.split(' ').next(), Some("run" | "lsp" | "setup" | "self"));
     let setting = Setting { released: true, ci: in_ci(ctx.getenv), off, looks };
     let Ok(rack) = installation(ctx) else { return };
-    // The command that is to move the cache is one that uses it.
-    if rack.dirs.cache_to_move() {
-        return;
-    }
     let (state, now) = (rack.dirs.update_state(), Time::now());
     if ctx.attached.stderr
         && !global.asked.json
@@ -177,8 +172,8 @@ fn set_up(s: &Session, toolchain: &SetupToolchain, modify_path: bool) -> Result<
 
 pub(crate) fn self_command(s: &Session, sub: &str) -> Result<Answer> {
     match sub {
-        "check" => self_check(s),
-        "update" => self_update(s),
+        "check" => self_check(s.ctx),
+        "update" => self_update(s.ctx),
         _ => self_uninstall(s),
     }
 }
@@ -188,11 +183,9 @@ fn source<'a>(ctx: &'a Context) -> Result<&'a ReleaseSource> {
     ctx.releases.as_ref().ok_or_else(|| Error::new(Code::InvalidArgument, "this rack was built from source, so it has no release line: build the newer source, or install a release"))
 }
 
-fn self_check(s: &Session) -> Result<Answer> {
-    let ctx = s.ctx;
+fn self_check(ctx: &Context) -> Result<Answer> {
     let source = source(ctx)?;
     let rack = installation(ctx)?;
-    s.settle_cache(&rack.dirs, Duration::ZERO)?;
     let update = rack.update_command()?;
     let newest = rack_release::check(&rack.dirs.update_state(), &source.bounded(), ctx.cancel, Time::now())?.map(|r| r.version);
     let newer = newest.filter(|v| rack_release::newer(*v, current()));
@@ -209,12 +202,9 @@ fn self_check(s: &Session) -> Result<Answer> {
     Ok(Answer::shows(result, format!("{text}\n")))
 }
 
-fn self_update(s: &Session) -> Result<Answer> {
-    let ctx = s.ctx;
+fn self_update(ctx: &Context) -> Result<Answer> {
     let source = source(ctx)?;
-    let rack = installation(ctx)?;
-    s.settle_cache(&rack.dirs, Duration::ZERO)?;
-    let done = rack.update(source, current(), ctx.cancel, Time::now())?;
+    let done = installation(ctx)?.update(source, current(), ctx.cancel, Time::now())?;
     let text = if done.from == done.to { format!("rack {} is the newest on the {} channel", done.to, source.line.channel) } else { format!("rack {} is installed (it was {})", done.to, done.from) };
     Ok(Answer::did(J::obj([("from", J::str(done.from.to_string())), ("to", J::str(done.to.to_string()))]), text))
 }
@@ -226,7 +216,7 @@ fn self_uninstall(s: &Session) -> Result<Answer> {
         let package = rack.package()?;
         let holds = if package.is_some() { "its toolchains, cache and settings" } else { "rack, its toolchains, cache and settings" };
         let left = package.map_or_else(String::new, |p| format!("; the rack {} installed stays until `{}`", p.manager, p.uninstall));
-        let all = format!("{}, {} and {} with everything in them ({holds}), and the lines rack setup added to your shell's startup files{left}", d.data.display(), d.caches().iter().map(|c| c.display().to_string()).collect::<Vec<_>>().join(", "), d.config.display());
+        let all = format!("{}, {} and {} with everything in them ({holds}), and the lines rack setup added to your shell's startup files{left}", d.data.display(), d.cache.display(), d.config.display());
         if s.asks() {
             s.progress.note(format!("this removes {all}"));
         }

@@ -375,7 +375,7 @@ fn without_toolchain(w: &World) {
     for path in ["home/.local/share/rattlerack/installs/0.1.0.json", "home/.config/rattlerack/config.json"] {
         std::fs::remove_file(w.at(path)).unwrap();
     }
-    std::fs::remove_dir_all(w.at("home/.cache/rack/cas")).unwrap();
+    std::fs::remove_dir_all(w.at("home/.cache/rattlerack/cas")).unwrap();
 }
 
 fn has_toolchain(w: &World) -> bool {

@@ -650,7 +650,7 @@ impl Config {
     }
 }
 
-/// `$XDG_CACHE_HOME/rack/trust-state.json`: the highest catalog rack has accepted, with
+/// `$XDG_CACHE_HOME/rattlerack/trust-state.json`: the highest catalog rack has accepted, with
 /// the envelope that carried it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustState {

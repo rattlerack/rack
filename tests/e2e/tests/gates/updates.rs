@@ -18,7 +18,7 @@ pub fn rack_updates_itself_over_https() -> Outcome {
     line.publish(&origin, "999.0.0", stand_in("999.0.0"));
     let site = Site::new("e2e-updates", &origin);
     let a = site.place("a");
-    let state = a.home.join("cache/rack/self-update.json");
+    let state = a.home.join("cache/rattlerack/self-update.json");
 
     // This registry lists a synthetic toolchain under the version rack ships with: setup refuses it, and takes it named.
     let refused = a.rack(&rack, 4, &["setup"]);
@@ -44,7 +44,7 @@ pub fn rack_updates_itself_over_https() -> Outcome {
     assert!(found()["checkedAt"].as_u64().unwrap() > 0);
     let started = Instant::now();
     while found()["latest"] != "999.0.0" {
-        assert!(started.elapsed() < Duration::from_secs(30), "the check recorded {}; its log: {:?}", found(), std::fs::read_to_string(a.home.join("cache/rack/self-update.log")));
+        assert!(started.elapsed() < Duration::from_secs(30), "the check recorded {}; its log: {:?}", found(), std::fs::read_to_string(a.home.join("cache/rattlerack/self-update.log")));
         std::thread::sleep(Duration::from_millis(50));
     }
 

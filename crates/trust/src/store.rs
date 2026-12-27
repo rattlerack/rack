@@ -316,7 +316,7 @@ impl Catalog {
 #[derive(Debug, Clone)]
 pub struct Store {
     pub root: Root,
-    /// `$XDG_CACHE_HOME/rack`.
+    /// `$XDG_CACHE_HOME/rattlerack`.
     pub dir: PathBuf,
     /// How long an operation waits for another's lock.
     pub lock_wait: Duration,

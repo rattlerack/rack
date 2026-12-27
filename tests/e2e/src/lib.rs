@@ -159,7 +159,7 @@ impl Site {
     /// A place of its own at `name` under the site: a home with its own XDG folders.
     pub fn place(&self, name: &str) -> Place {
         let place = Place::new(self.path().join(name), &self.ca_file);
-        let cached = place.home.join("cache/rack/cas/sha256");
+        let cached = place.home.join("cache/rattlerack/cas/sha256");
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&cached).unwrap();
         for archive in fs::read_dir(self.path().join("toolchains")).unwrap() {
             let archive = archive.unwrap();

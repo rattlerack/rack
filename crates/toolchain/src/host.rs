@@ -300,7 +300,7 @@ impl Dirs {
     /// defaulting under HOME as the XDG base directory specification says. A base that is set
     /// must be absolute.
     pub fn from_env(getenv: impl Fn(&str) -> Option<OsString>) -> Result<Dirs> {
-        let base = |variable: &str, fallback: &str, name: &str| -> Result<PathBuf> {
+        let base = |variable: &str, fallback: &str| -> Result<PathBuf> {
             let v = match getenv(variable).filter(|v| !v.is_empty()) {
                 Some(v) => PathBuf::from(v),
                 None => {
@@ -314,9 +314,9 @@ impl Dirs {
             if !v.is_absolute() {
                 return Err(Error::new(Code::InvalidArgument, format!("{variable} is {:?}, not an absolute path", v.display().to_string())));
             }
-            Ok(clean(&v).join(name))
+            Ok(clean(&v).join("rattlerack"))
         };
-        Ok(Dirs { data: base("XDG_DATA_HOME", ".local/share", "rattlerack")?, cache: base("XDG_CACHE_HOME", ".cache", "rack")?, config: base("XDG_CONFIG_HOME", ".config", "rattlerack")? })
+        Ok(Dirs { data: base("XDG_DATA_HOME", ".local/share")?, cache: base("XDG_CACHE_HOME", ".cache")?, config: base("XDG_CONFIG_HOME", ".config")? })
     }
 
     pub fn toolchains(&self) -> PathBuf {
@@ -409,7 +409,7 @@ impl Dirs {
 }
 
 /// The bytes of every file under `root`; none when it does not exist.
-pub(crate) fn bytes_under(root: &Path) -> io::Result<u64> {
+fn bytes_under(root: &Path) -> io::Result<u64> {
     fn walk(dir: &Path) -> io::Result<u64> {
         let mut total = 0;
         for e in fs::read_dir(dir)? {

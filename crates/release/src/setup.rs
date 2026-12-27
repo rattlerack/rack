@@ -305,8 +305,7 @@ impl Installation {
             }
         }
         // The data folder goes last: it holds the record a second run would need.
-        let caches = self.dirs.caches();
-        for dir in std::iter::once(&self.dirs.config).chain(&caches).chain(std::iter::once(&self.dirs.data)) {
+        for dir in [&self.dirs.config, &self.dirs.cache, &self.dirs.data] {
             if fs::symlink_metadata(dir).is_ok() {
                 rack_project::remove_tree(dir).map_err(io_err(format!("cannot remove {}", dir.display())))?;
                 removed.push(dir.display().to_string());

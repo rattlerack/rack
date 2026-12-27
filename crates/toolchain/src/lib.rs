@@ -5,7 +5,6 @@ mod decide;
 mod doctor;
 mod host;
 mod inventory;
-mod moved;
 mod smoke;
 mod store;
 
@@ -18,7 +17,5 @@ pub use store::{AvailableToolchain, DEFAULT_LOCK_WAIT, DefaultResult, InstallRes
 
 #[cfg(test)]
 mod doctor_test;
-#[cfg(test)]
-mod moved_test;
 #[cfg(test)]
 mod store_test;
