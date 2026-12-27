@@ -124,13 +124,21 @@ fn under(path: &str, mount: &str) -> bool {
 impl Layout {
     /// The layout of these crates over the logic of the toolchain, whose files are `inventory`, installed at `toolchain`.
     pub fn new<'a>(crates: &[Crate], inventory: impl Iterator<Item = &'a str>, toolchain: &Path) -> Result<Layout> {
-        let mut logic = BTreeMap::new();
+        let mut logic: BTreeMap<String, String> = BTreeMap::new();
         for file in inventory.filter(|f| LOGIC.iter().any(|l| f.starts_with(l)) && f.ends_with(PROJECT_FILE)) {
             let folder = file.trim_end_matches(PROJECT_FILE).trim_end_matches('/');
             let data = fs::read(toolchain.join(file)).map_err(io_err(format!("cannot read the toolchain's {file}")))?;
             let v: Value = serde_json::from_slice(&data).map_err(|e| Error::wrap(Code::Integrity, e, format!("the toolchain's {file} is not JSON")))?;
             let name = v["name"].as_str().ok_or_else(|| Error::new(Code::Integrity, format!("the toolchain's {file} has no name")))?;
-            logic.insert(name.to_string(), folder.to_string());
+            // A platform's own files of a library lie in a folder of it, as a library of its name: the outer one is the library.
+            let within = |inner: &str, outer: &str| inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('/'));
+            match logic.get(name) {
+                Some(other) if within(folder, other) => {}
+                Some(other) if !within(other, folder) => return Err(Error::new(Code::Integrity, format!("the toolchain's {other} and {folder} are both the library {name}"))),
+                _ => {
+                    logic.insert(name.to_string(), folder.to_string());
+                }
+            }
         }
         let mut libraries: BTreeMap<String, Library> = BTreeMap::new();
         let mut texts: BTreeMap<String, String> = BTreeMap::new();
@@ -365,6 +373,26 @@ mod tests {
         let project: Value = serde_json::from_slice(&fs::read(out.join("wire_specs/antt-project.json")).unwrap()).unwrap();
         assert_eq!(project["mounts"], json!({"Rattle.wire.specs": ".", "RattleSep": "/slot/0/toolchain/rattle/logic/sep"}));
         assert_eq!(fs::read_link(out.join("wire_specs/src/Lib.antt")).unwrap(), Path::new("/slot/0/given/project/wire/specs/Lib.antt"));
+    }
+
+    // A toolchain keeps a platform's own files of a library in a folder of that library, under the same name.
+    #[test]
+    fn of_two_libraries_of_a_name_the_outer_folder_is_mounted_and_strangers_are_refused() {
+        let f = Folder::new("same-name");
+        let toolchain = f.0.join("toolchain");
+        let project = |folder: &str| {
+            fs::create_dir_all(toolchain.join(folder)).unwrap();
+            fs::write(toolchain.join(folder).join(PROJECT_FILE), r#"{"name": "RattleSystem"}"#).unwrap();
+            format!("{folder}/{PROJECT_FILE}")
+        };
+        let (outer, inner) = (project("rattle/logic/system"), project("rattle/logic/system/macos"));
+        for order in [[&outer, &inner], [&inner, &outer]] {
+            let l = Layout::new(&[], order.into_iter().map(String::as_str), &toolchain).unwrap();
+            assert_eq!(l.logic["RattleSystem"], "rattle/logic/system", "{order:?}");
+        }
+        let other = project("rattle/logic/systematic");
+        let e = Layout::new(&[], [&outer, &other].into_iter().map(String::as_str), &toolchain).unwrap_err();
+        assert!(e.code == Code::Integrity && e.to_string().contains("rattle/logic/systematic"), "{e}");
     }
 
     #[test]
