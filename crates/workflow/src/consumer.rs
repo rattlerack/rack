@@ -219,8 +219,12 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
                 check_release(catalog, name, minimum, &m.toolchain)?;
                 // The lock needs its source next, and only that says what kind of crate it is.
                 let r = record_of(catalog, name, minimum).expect("the release just checked");
-                if crate::program::can_kind(e, r, false)? != "lib" {
-                    return Err(crate::archive::is_program(r));
+                match crate::program::can_kind(e, r, false) {
+                    Ok(kind) if kind != "lib" => return Err(crate::archive::is_program(r)),
+                    Err(why) if matches!(why.code, Code::Network | Code::CacheMiss) && !e.cancel.is_cancelled() => {
+                        e.progress.note(format!("whether {name}@{minimum} is a library is not known yet, since only its source says so; `rack lock` fetches that: {why}"));
+                    }
+                    kind => drop(kind?),
                 }
             }
             m.dependencies.insert(name.clone(), minimum.clone());

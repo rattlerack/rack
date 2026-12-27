@@ -27,6 +27,9 @@ fn main() {
         });
         registry.advance(to.parse().expect("a catalog's number"), forged);
     }
+    if let Ok(name) = std::env::var("RACK_WORLD_LOST") {
+        registry.lose(&name);
+    }
     if std::env::var_os("RACK_WORLD_NO_NETWORK").is_some() {
         registry.origin.server.stop();
     }

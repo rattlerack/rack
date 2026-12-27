@@ -366,10 +366,8 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
         }));
         members
     };
-    let count = |n: usize| J::Int(n as i64);
-    let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
-    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts), ("notProved", not_proved_json(&r.not_proved))]);
-    let taken = r.results.as_ref().and_then(taken);
+    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts_json(r.results)), ("notProved", not_proved_json(&r.not_proved))]);
+    let taken = r.results.as_ref().and_then(|c| taken(c, "rack verify"));
     let names = r.built.iter().filter(|b| b.unchanged_since.is_none()).map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
     let made = (!names.is_empty()).then(|| match (r.not_proved.is_empty(), taken.is_some()) {
         (false, _) => format!("built {names}: your own proofs are checked, not those of {}", libraries(&r.not_proved)),
@@ -395,6 +393,12 @@ fn libraries(cans: &[rack_workflow::NotProved]) -> String {
 /// The libraries whose proofs were not part of a run, each with the platforms that have them.
 fn not_proved_json(cans: &[rack_workflow::NotProved]) -> J {
     J::Arr(cans.iter().map(|c| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("provedOn", J::strs(&c.platforms))])).collect())
+}
+
+/// How many proof steps ran and how many results were taken, or null where none could be.
+pub(crate) fn counts_json(c: Option<rack_workflow::Counts>) -> J {
+    let count = |n: usize| J::Int(n as i64);
+    c.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]))
 }
 
 /// What rack test says of the tests that passed, and, when they were named, of those that did not run.
@@ -519,12 +523,12 @@ fn check(s: &Session, e: &Env, dir: &Path, pick: &Pick) -> Result<Answer> {
     Ok(Answer::did(result, format!("no open goals in {what}")).more("a quick check is not a build: `rack build` checks every proof"))
 }
 
-/// What a build's summary says of the proof results that it took, when it took any.
-fn taken(c: &rack_workflow::Counts) -> Option<String> {
+/// What a build's summary says of the proof results that it took, when it took any; `all` is the command that takes none.
+pub(crate) fn taken(c: &rack_workflow::Counts, all: &str) -> Option<String> {
     let from = [(c.taken - c.imported - c.published, "of your earlier builds"), (c.imported, "you imported"), (c.published, "the registry publishes")];
     let from: Vec<String> = from.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
     let steps = |n: usize| format!("{n} proof step{}", if n == 1 { "" } else { "s" });
-    (c.taken > 0).then(|| format!("proved {} and took the results of {}: {}; `rack verify` proves everything itself", steps(c.proved), steps(c.taken), from.join(", ")))
+    (c.taken > 0).then(|| format!("proved {} and took the results of {}: {}; `{all}` proves everything itself", steps(c.proved), steps(c.taken), from.join(", ")))
 }
 
 pub(crate) fn proofs(s: &Session, sub: &str) -> Result<Answer> {
@@ -860,10 +864,10 @@ mod tests {
     #[test]
     fn a_summary_tells_only_of_results_that_were_taken() {
         let c = rack_workflow::Counts { proved: 3, taken: 0, imported: 0, published: 0 };
-        assert_eq!(taken(&c), None);
+        assert_eq!(taken(&c, "rack verify"), None);
         let c = rack_workflow::Counts { proved: 1, taken: 6, imported: 2, published: 3 };
-        assert_eq!(taken(&c).unwrap(), "proved 1 proof step and took the results of 6 proof steps: 1 of your earlier builds, 2 you imported, 3 the registry publishes; `rack verify` proves everything itself");
+        assert_eq!(taken(&c, "rack verify").unwrap(), "proved 1 proof step and took the results of 6 proof steps: 1 of your earlier builds, 2 you imported, 3 the registry publishes; `rack verify` proves everything itself");
         let c = rack_workflow::Counts { proved: 0, taken: 4, imported: 0, published: 4 };
-        assert!(taken(&c).unwrap().contains("results of 4 proof steps: 4 the registry publishes;"));
+        assert!(taken(&c, "rack verify").unwrap().contains("results of 4 proof steps: 4 the registry publishes;"));
     }
 }

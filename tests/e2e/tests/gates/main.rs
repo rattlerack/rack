@@ -13,6 +13,7 @@ mod editor;
 mod failures;
 mod measures;
 mod old_catalog;
+mod programs;
 mod projects;
 mod proof_results;
 mod publication;
@@ -33,7 +34,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 15] = [
+    let tests: [Test; 16] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -47,6 +48,7 @@ fn main() {
         ("a_real_build_is_seen_told_and_cancelled", terminal::a_real_build_is_seen_told_and_cancelled),
         ("a_year_old_catalog_stops_nothing", old_catalog::a_year_old_catalog_stops_nothing),
         ("t07_publication", publication::t07_publication),
+        ("a_program_is_published_and_installed", programs::a_program_is_published_and_installed),
         ("seeds_and_the_example", seeds::seeds_and_the_example),
         ("measures", measures::measures),
     ];

@@ -59,6 +59,11 @@ impl Registry {
         Registry { origin, toolchain: cat.toolchains[0].archive.sha256.clone(), catalog: cat }
     }
 
+    /// Has the registry's host lose the archives of a can that the catalog lists.
+    pub fn lose(&self, name: &str) {
+        self.catalog.cans.iter().filter(|r| r.name == name).for_each(|r| self.origin.remove(&r.archive.url));
+    }
+
     /// Goes on to this catalog of the registry's, each after the one before:
     ///
     /// 2. the programs framed 0.1.0, which is built from the cans left and base, demanding, which no

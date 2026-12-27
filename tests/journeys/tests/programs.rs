@@ -251,7 +251,16 @@ fn other_commands_know_a_program() {
     let manifest = fs::read(w.at("app/rack.toml")).unwrap();
     let e = refused(add("framed@0.1.0"), 5, "framed@0.1.0 is a program, and a project is built from libraries alone");
     assert!(e.stderr.contains("`rack install framed` installs it") && fs::read(w.at("app/rack.toml")).unwrap() == manifest, "{e:?}");
+    // Where the source cannot be had, the dependency is added and that is said; what is cached needs no network.
+    let e = good(add("left@1.0.0").env("RACK_WORLD_LOST", Some("left")));
+    assert!(e.stderr.contains("whether left@1.0.0 is a library is not known yet"), "{e:?}");
+    good(at(&w, 2, &["remove", "left"]).within(&w, "app"));
     good(add("left@1.0.0"));
+    good(at(&w, 2, &["remove", "left"]).within(&w, "app"));
+    let e = good(add("left@1.0.0").env("RACK_WORLD_LOST", Some("left")));
+    assert!(!e.stderr.contains("not known"), "{e:?}");
+    let e = refused(add("framed@0.1.0").env("RACK_WORLD_FORGED", Some("program")), 5, "is a program");
+    assert!(e.stdout.is_empty(), "{e:?}");
 
     let e = good(at(&w, 2, &["info", "framed"]));
     assert!(e.stdout.contains("a program:    `rack install framed@0.1.0`"), "{e:?}");

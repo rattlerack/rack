@@ -1,0 +1,193 @@
+//! A program published as a can, on the real toolchain, through the CLI: a program that uses a can and has a test of
+//! its own is prepared by its author and reviewed, built, published and signed by the maintainer as a library is; a fresh
+//! user installs it by name, runs it, updates it and uninstalls it. The registry's proof results of the program and of its
+//! can are taken, and with --verify none is; whatever is changed on the way is refused, and what was installed stays.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rack_e2e::*;
+use rack_publish::Built;
+use rack_registrytest::{Catalog, Origin, Outcome};
+use serde_json::Value;
+
+use crate::publication::{Registry, commit_project};
+
+/// The program: its test is of the can's function, and its exit status tells its version.
+fn source(status: u8) -> String {
+    format!(
+        "//! Ends with the status {status}.\n\n/// 200, lowered to 100.\n#[total]\nfn lowered() -> u8 {{\n    ranges::clamp(200, 10, 100)\n}}\n\nfn main() -> u8 {{\n    if lowered() == 100 {{ {status} }} else {{ 1 }}\n}}\n\n#[test]\nfn is_lowered() {{\n    assert!(lowered() == 100);\n}}\n"
+    )
+}
+
+/// The status that the installed command ends with, or none where it is not there.
+fn status(user: &Place, name: &str) -> Option<i32> {
+    Command::new(command(user, name)).env_clear().status().ok()?.code()
+}
+
+fn command(user: &Place, name: &str) -> PathBuf {
+    user.home.join("data/rattlerack/bin").join(name)
+}
+
+/// An author and the maintainer, who are at one place here.
+struct Maker<'a> {
+    rack: &'a Path,
+    a: Place,
+    site: &'a Site,
+    origin: &'a Origin,
+    toolchain: String,
+    registry: Registry,
+    published: i64,
+}
+
+impl Maker<'_> {
+    /// Has the author prepare the committed project, and the maintainer publish it in a new catalog. `before` are the tables of the
+    /// can's earlier versions; it returns them with this one's, and the checked build.
+    fn publish(&mut self, project: &Path, version: &str, before: &str) -> (String, Built) {
+        let name = project.file_name().unwrap().to_str().unwrap();
+        let prepared = self.a.cli(self.rack, project, 0, &["can", "prepare", "--out", self.a.work().join(format!("{name}-{version}")).to_str().unwrap()]);
+        let table = format!("{before}{}\n", fs::read_to_string(text(&prepared["versionPath"])).unwrap());
+        let listed = self.registry.list(&self.a, project, version, &table);
+        let out = self.site.path().join(format!("build-{name}-{version}"));
+        let b = self.registry.build(&self.a, &listed, &self.toolchain, &out, text(&prepared["sha256"]));
+        self.registry.publish(&self.a, self.origin, &listed, &self.toolchain, &out, &b);
+        self.published += 1;
+        self.registry.deploy(&self.a, self.origin, self.published);
+        (table, b)
+    }
+}
+
+/// Every record of a published can that a user fetches, each with its bytes: the archive, the proof report and its results.
+fn assets(b: &Built, toolchain: &str) -> Vec<(&'static str, String, Vec<u8>)> {
+    let results = b.parsed.results.as_ref().expect("the release's proof results");
+    vec![
+        ("archive", b.record.archive.url.clone(), b.archive.clone()),
+        ("proof report", b.record.proof_report_url_by_toolchain[toolchain].clone(), b.report.clone()),
+        ("proof results", results.url.clone(), b.results.clone().expect("the release's proof results")),
+    ]
+}
+
+pub fn a_program_is_published_and_installed() -> Outcome {
+    let (rack, archive) = real_toolchain()?;
+    let manifest = manifest_of(&archive);
+    if !manifest.bazel.build_flags.iter().any(|f| f == "--define=reuse=off") {
+        return Err(format!("needs a toolchain that takes proof results, and {} takes none", manifest.id));
+    }
+    let origin = public_origin()?;
+    let issued = a_minute_ago();
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone()], cans: vec![], files: vec![], before: None });
+    let site = Site::new("e2e-programs", &origin);
+    let a = site.place("a");
+    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
+    let registry = Registry::start(&rack, &site, &a, &toolchain);
+    let mut maker = Maker { rack: &rack, a, site: &site, origin: &origin, toolchain: manifest.id.clone(), registry, published: 0 };
+
+    // A library, and the program that uses it.
+    let work = maker.a.work();
+    maker.a.cli(&rack, &work, 0, &["init", "ranges", "--kind", "lib"]);
+    let ranges = work.join("ranges");
+    maker.a.cli(&rack, &ranges, 0, &["lock"]);
+    commit_project(&ranges);
+    let (_, of_can) = maker.publish(&ranges, "0.1.0", "");
+    maker.a.cli(&rack, &work, 0, &["init", "framed", "--kind", "bin"]);
+    let framed = work.join("framed");
+    fs::remove_dir_all(framed.join("specs")).unwrap();
+    fs::write(framed.join("src/main.rt"), source(0)).unwrap();
+    fs::copy(repository().join("LICENSE"), framed.join("LICENSE")).unwrap();
+    edit(
+        &framed.join("rack.toml"),
+        "\n[dependencies]\n",
+        "description = \"Ends with a status\"\nhomepage = \"https://example.test/framed\"\nlicense = \"Apache-2.0\"\n\n[host]\nsystem = \"linux\"\nprocessor = \"x86_64\"\nfeatures = [\"avx2\"]\nkernel = \"5.14\"\n\n[dependencies]\n",
+    );
+    maker.a.cli(&rack, &framed, 0, &["add", "ranges@0.1.0"]);
+    maker.a.cli(&rack, &framed, 0, &["lock"]);
+    commit_project(&framed);
+    let (tables, first) = maker.publish(&framed, "0.1.0", "");
+    let r = &first.parsed;
+    assert!(r.graph.len() == 1 && r.graph[0].name == "ranges" && r.build.targets[0] == "//:framed" && r.test.as_ref().unwrap().targets[0] == "//:framed_test", "the program's proof report: {r:?}");
+
+    // A fresh user, who has nothing of rack's yet: the toolchain comes with the first program.
+    let user = site.place("user");
+    let home = user.home.clone();
+    let install = |want: i32, args: &[&str]| user.cli(&rack, &home, want, &[&["install"], args].concat());
+    let installed = install(0, &["framed"]);
+    assert!(installed["version"] == "0.1.0" && installed["installed"] == true && installed["toolchain"] == manifest.id.as_str(), "{installed}");
+    let counts = &installed["proofResults"];
+    assert!(counts["published"].as_u64() >= Some(6) && counts["taken"] == counts["published"] && counts["proved"] == 0 && installed["provedHere"] == false, "each result of the program and its can is the registry's: {installed}");
+    assert_eq!(status(&user, "framed"), Some(0));
+    assert_eq!(install(0, &["framed"])["installed"], false);
+
+    // Changed on the way: whichever of the six files it is, the install is refused, and what is there stays.
+    let cache = home.join("cache/rattlerack");
+    let forget = |b: &Built| {
+        let archive = cache.join("cas/sha256").join(&b.record.archive.sha256);
+        if archive.exists() {
+            fs::remove_file(archive).unwrap();
+        }
+        rack_project::remove_tree(&cache.join("proofs")).unwrap();
+    };
+    for (whose, b) in [("ranges", &of_can), ("framed", &first)] {
+        for (what, url, bytes) in assets(b, &manifest.id) {
+            forget(&of_can);
+            forget(&first);
+            let mut changed = bytes.clone();
+            let middle = changed.len() / 2;
+            changed[middle] ^= 1;
+            origin.put(&url, changed);
+            let refused = install(4, &["framed", "--force"]);
+            origin.put(&url, bytes);
+            assert_eq!(refused["code"], "INTEGRITY", "the {what} of {whose} with one bit changed: {refused}");
+            assert_eq!(status(&user, "framed"), Some(0), "after the changed {what} of {whose}");
+        }
+    }
+
+    // With --verify every proof is checked here, though the results are at hand.
+    assert!(install(0, &["framed", "--force"])["proofResults"]["taken"].as_u64() > Some(0));
+    let proved = install(0, &["framed", "--verify"]);
+    assert!(proved["installed"] == true && proved["provedHere"] == true && proved["proofResults"].is_null(), "{proved}");
+    assert_eq!(status(&user, "framed"), Some(0));
+
+    // The next version, which the same command installs.
+    fs::write(framed.join("src/main.rt"), source(7)).unwrap();
+    edit(&framed.join("rack.toml"), "version = \"0.1.0\"", "version = \"0.2.0\"");
+    maker.a.cli(&rack, &framed, 0, &["lock"]);
+    git(&framed, &["add", "-A"]);
+    git(&framed, &["commit", "-q", "-m", "framed 0.2.0"]);
+    maker.publish(&framed, "0.2.0", &tables);
+    user.rack(&rack, 0, &["search", "framed"]);
+    let list = || user.rack(&rack, 0, &["install", "--list"])["programs"].clone();
+    assert!(list()[0]["version"] == "0.1.0" && list()[0]["newer"] == "0.2.0", "{}", list());
+    let updated = install(0, &["framed"]);
+    assert!(updated["version"] == "0.2.0" && updated["replaced"] == "0.1.0", "{updated}");
+    assert_eq!(status(&user, "framed"), Some(7));
+
+    user.rack(&rack, 0, &["uninstall", "framed"]);
+    assert!(list() == Value::Array(vec![]) && fs::symlink_metadata(command(&user, "framed")).is_err());
+    let left: Vec<_> = fs::read_dir(home.join("data/rattlerack/programs")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(left.is_empty(), "an uninstall left {left:?}");
+
+    released_rack_goes_on(&site, &framed);
+    Ok(())
+}
+
+/// A rack from before programs takes the catalog that lists one, and adds the library that stands beside it.
+fn released_rack_goes_on(site: &Site, project: &Path) {
+    let Some(old) = std::env::var_os("RACK_E2E_RACK_BEFORE").map(PathBuf::from) else {
+        println!("without RACK_E2E_RACK_BEFORE, what an older rack makes of the catalog is not checked");
+        return;
+    };
+    let place = site.place("before");
+    let found = place.rack(&old, 0, &["search", ""]);
+    let names: Vec<&str> = found["cans"].as_array().unwrap().iter().map(|c| text(&c["name"])).collect();
+    assert_eq!(names, ["framed", "ranges"]);
+    assert_eq!(place.rack(&old, 0, &["info", "framed"])["version"], "0.2.0");
+    // A project of the author's that does not use the library yet, which an old rack can read.
+    let plain = place.work().join("plain");
+    copy_into(&[project.join("src"), project.join("proofs")], &plain);
+    let toolchain = rack_project::read_manifest(project).unwrap().toolchain;
+    fs::write(plain.join("rack.toml"), rack_schema::Manifest::new("plain", "bin", "0.1.0", &toolchain).text()).unwrap();
+    assert_eq!(place.cli(&old, &plain, 0, &["add", "ranges@0.1.0"])["name"], "ranges");
+}

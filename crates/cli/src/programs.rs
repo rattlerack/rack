@@ -11,7 +11,7 @@ use rack_workflow::{InstallOptions, InstallResult, ListedProgram, State, Taken};
 
 use crate::Context;
 use crate::json::J;
-use crate::project::workflow_env;
+use crate::project::{counts_json, taken, workflow_env};
 use crate::speak::{Answer, Session};
 
 pub(crate) fn install(s: &Session) -> Result<Answer> {
@@ -51,6 +51,7 @@ fn installed(s: &Session, r: &InstallResult) -> Answer {
         ("replaced", J::opt(&r.replaced)),
         ("proofsChecked", J::Bool(true)),
         ("provedHere", J::Bool(r.proved)),
+        ("proofResults", counts_json(r.results)),
         ("onPath", J::Bool(matches!(reach, Reach::First { .. }))),
     ]);
     let did = match (&r.replaced, r.installed) {
@@ -60,6 +61,7 @@ fn installed(s: &Session, r: &InstallResult) -> Answer {
     };
     let a = Answer::did(result, did).made(vec![command.clone()]);
     let a = if r.installed { a } else { a.more("`--force` builds it again") };
+    let a = r.results.as_ref().and_then(|c| taken(c, "--verify")).into_iter().fold(a, Answer::more);
     match reach {
         Reach::First { hides: None } => a.more(format!("run it with `{}`", r.name)),
         Reach::First { hides: Some(other) } => a.more(format!("run it with `{}`, which was {} until now", r.name, other.display())),

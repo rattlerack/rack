@@ -1,4 +1,4 @@
-//! Installing programs (rack install and rack uninstall; sections 7.6, 8.2 and F25): a program's can is fetched, checked
+//! Installing programs (rack install and rack uninstall; sections 7.6 and 8.2): a program's can is fetched, checked
 //! against the signed catalog and built on this computer, in the sandbox, from the versions it was published with, and its
 //! command is put on the user's PATH. What is decided on the way is `rack_programs`'s, which follows the Lean model.
 
@@ -47,6 +47,8 @@ pub struct InstallResult {
     pub replaced: Option<String>,
     /// Every proof was checked on this computer.
     pub proved: bool,
+    /// How many proof steps ran and how many results were taken; none where nothing was built, or none could be taken.
+    pub results: Option<Counts>,
 }
 
 /// What rack uninstall did.
@@ -205,6 +207,7 @@ struct Made {
     toolchain: String,
     cans: Vec<LockedCan>,
     proved: bool,
+    results: Option<Counts>,
 }
 
 /// A program that is held by this operation, and what is there of it.
@@ -238,7 +241,7 @@ impl<'a> Held<'a> {
 
     fn there(&self) -> InstallResult {
         let r = self.record().expect("what is there and stays has its record");
-        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved }
+        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, results: None }
     }
 
     /// Puts what was built in place of what was there.
@@ -256,7 +259,7 @@ impl<'a> Held<'a> {
             proved: made.proved,
             installed_at: rack_schema::format_time(Time::now()),
         };
-        let (toolchain, proved) = (record.toolchain.clone(), record.proved);
+        let (toolchain, proved, results) = (record.toolchain.clone(), record.proved, made.results);
         self.programs.put(record, &[(m.name.clone(), File { data: made.program, executable: true })].into())?;
         let command = self.programs.command(&m.name);
         // The program is installed by now: what is left of another is no reason to say that it is not.
@@ -265,7 +268,7 @@ impl<'a> Held<'a> {
         }
         step.done(command.display().to_string());
         let replaced = self.record().map(|r| r.version.clone()).filter(|v| *v != m.version);
-        Ok(InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved })
+        Ok(InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved, results })
     }
 }
 
@@ -386,7 +389,7 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
     let (name, at) = run.artifacts.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?;
     let program = fs::read(at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {name}")))?;
     say_reach(e, name, run.reach.get(name));
-    Ok(Made { program, toolchain: inst.id.clone(), cans: run.graph, proved: counts.is_none_or(|c| c.taken == 0) })
+    Ok(Made { program, toolchain: inst.id.clone(), cans: run.graph, proved: counts.is_none_or(|c| c.taken == 0), results: counts })
 }
 
 /// Installs the program of a project, from its lock (rack install --path DIR).
@@ -402,7 +405,7 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
     let (r, program, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;
     // Where nothing was built, how the last build came to its proofs is not known here.
     let proved = opts.verify || (r.built[0].unchanged_since.is_none() && r.results.is_none_or(|c| c.taken == 0));
-    held.put(&m, Made { program, toolchain: r.toolchain, cans: lock.cans, proved }, (None, Some(&place.top)))
+    held.put(&m, Made { program, toolchain: r.toolchain, cans: lock.cans, proved, results: r.results }, (None, Some(&place.top)))
 }
 
 /// Uninstalls a program (rack uninstall NAME).
