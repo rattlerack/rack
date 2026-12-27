@@ -135,5 +135,8 @@ exports.run = async () => {
 	await commands.executeCommand('editor.action.formatDocument');
 	await until('formatted file', 20_000, () => spec.getText() === tidy);
 	await spec.save();
+	// Its check ends before the editor does: one that is under way then still writes into the project, which is removed.
+	await until('check of the formatted file', 20_000, () => panel.answer().checking);
+	await until('end of that check', 60_000, () => !panel.answer().checking);
 	assert.deepEqual(languages.getDiagnostics(spec.uri).map(m => m.message), []);
 };
