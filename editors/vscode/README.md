@@ -41,5 +41,5 @@ Types of expressions, and the fields and methods after a `.`, come from the proj
 
 ## Before you rely on it
 
-RattleRack is independent tooling, not affiliated with or endorsed by Rattle's authors. Rattle is experimental research software: a passing
-check is not a build's verdict, nor a guarantee for production.
+RattleRack is independent, community-operated tooling, not affiliated with or endorsed by Rattle's authors. Rattle is experimental research
+software: a passing check is not a build's verdict, nor a guarantee for production.
