@@ -189,7 +189,7 @@ verdict.
 
 ### A limit that stops a build
 
-A build or check that passes 30 minutes, or writes more output than it may, is stopped and fails. Two other limits make a step of it
+A build or check that passes 4 hours, or writes more output than it may, is stopped and fails. Two other limits make a step of it
 fail, and rack then names the limit and not the step, since a proof step that could not go on decides nothing about its proof:
 
 ```text

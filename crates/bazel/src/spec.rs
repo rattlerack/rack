@@ -37,7 +37,7 @@ pub struct Limits {
 }
 
 /// A build's or a test's limits: 24 GiB of memory, 1024 processes and threads, 12 CPUs, a 10 GiB
-/// scratch tmpfs and 30 minutes (N10).
+/// scratch tmpfs and 4 hours (N10).
 ///
 /// The processes and threads are about twice what 12 jobs can ask for at once, by thread counts sampled
 /// on 2026-12-25 with toolchain 0.3.58, which may lie a little below the true peaks: 12 proof
@@ -46,6 +46,9 @@ pub struct Limits {
 /// so its memory is what holds back the larger kinds: 8 contracts steps fit, and 3 theorems. A check of
 /// nine cans used 267. None of it grows with the machine: there are at most `cpus` jobs, and what
 /// sizes itself by the processors it finds is told the jobs instead.
+///
+/// The time is for a large program with every proof checked from nothing: about two hours are expected of
+/// one of 40 crates on 4 processors, and its longest single step does not get shorter with more of them.
 pub const BUILD_LIMITS: Limits = Limits {
     memory_bytes: 24 << 30,
     pids: 1024,
@@ -53,7 +56,7 @@ pub const BUILD_LIMITS: Limits = Limits {
     scratch_bytes: 10 << 30,
     file_bytes: 10 << 30,
     output_bytes: 64 << 20,
-    timeout: Duration::from_secs(30 * 60),
+    timeout: Duration::from_secs(4 * 60 * 60),
 };
 
 /// A program run's limits: the same bounds, for 60 seconds (N10).
@@ -285,4 +288,24 @@ pub fn read_links(export_dir: &Path, tree: &str) -> Result<BTreeMap<String, Stri
         }
     }
     Ok(links)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pages that a person looks the limits up in give the ones that rack holds to.
+    #[test]
+    fn the_documentation_gives_the_time_limits() {
+        let hours = BUILD_LIMITS.timeout.as_secs() / 3600;
+        let limits = format!("{hours} hours a build, {} seconds a run", RUN_LIMITS.timeout.as_secs());
+        assert_eq!(Duration::from_secs(hours * 3600), BUILD_LIMITS.timeout);
+        for (page, says) in [
+            (include_str!("../../../docs/reference/cli.md"), &limits),
+            (include_str!("../../../docs/reference/release.md"), &limits),
+            (include_str!("../../../docs/how-to/troubleshoot.md"), &format!("A build or check that passes {hours} hours")),
+        ] {
+            assert!(page.contains(says.as_str()), "{says}");
+        }
+    }
 }
