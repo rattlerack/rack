@@ -287,7 +287,7 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     let pruned = g.cli(&app, 0, &["cache", "prune"]);
     assert!(pruned["removedBytes"].as_i64().unwrap() > 0, "prune: {pruned}");
     assert_eq!(pruned["retainedBytes"], toolchain.size_bytes as u64 + of_results, "the toolchain's archive and {} proof results of {of_results} bytes", results.len());
-    assert_eq!(archives(), [toolchain.sha256.clone()], "the archives that prune left");
+    assert_eq!(archives(), [toolchain.sha256.as_str()], "the archives that prune left");
     assert_eq!(records(&g.a), results, "prune changed the proof results of an installed toolchain");
     g.refused(&app, 3, "CACHE_MISS", &["--offline", "build"]);
     g.origin.server.resume().unwrap();
