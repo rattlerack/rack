@@ -982,7 +982,7 @@ pub(crate) fn pack_release(toolchain_archive_sha256: &str, export_dir: &Path, ou
 /// none is told of when a run starts.
 pub(crate) fn tell_proved_here(e: &Env, toolchain: &ToolchainManifest, archive_sha256: &str) -> Result<()> {
     if takes_results(toolchain) && store(e).first_told(archive_sha256)? {
-        e.progress.note(format!("the registry publishes no proof results of cans for {}, so their proofs are checked on this computer; later builds take what it proved", e.manager.host.platform()));
+        e.progress.note(format!("the proofs of cans for {} are not published yet, but they are coming; until then their proofs are checked on this computer, and later builds take what it proved", e.manager.host.platform()));
     }
     Ok(())
 }

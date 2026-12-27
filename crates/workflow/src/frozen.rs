@@ -296,7 +296,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         fetch_results(e, pr)?;
         step.done(match (crate::proofs::takes_results(&pr.inst().manifest), published_here(pr)) {
             (false, _) => takes_none(pr),
-            (true, false) => "none: the registry's are of another platform".into(),
+            (true, false) => "none: those for this platform are not published yet".into(),
             (true, true) => "what the registry publishes with the cans".into(),
         });
         Ok(FetchResult { toolchain: pr.l.toolchain_id.clone(), cans: refs(&pr.l.cans), prepared: true })
