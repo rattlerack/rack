@@ -11,8 +11,16 @@ definitions; a defect is fixed here first.
 commit, and which the root of the repository has. Reading the commit, and the
 publication policy, which checks the files taken as it does any can's, are
 outside the model.
+
+`next` reads what the index lists of a can, the tags of its author's repository
+and the pull requests on the index, and says which new version is to be brought,
+or why none is. Reading them, and building the version, are outside the model.
 -/
+import RackFormal.Project
+
 namespace Rack.Recipe
+
+open Rack.Project (Version)
 
 /-- A file of a can, by what it is. -/
 inductive Name where
@@ -81,5 +89,98 @@ def take (folder top : List Name) : Verdict :=
         [(.manifest, .recipe), (.module, .generated), (.build, .generated), (.license, license)]
         ++ ((pick folder top .notice).toList.map (fun o => (.notice, o))
         ++ (folder.filter own).map (fun n => (n, .folder))))
+
+/-! ## The next version -/
+
+/-- A version of the can in the index, a withdrawn one too. -/
+structure Listed where
+  version : Version
+  /-- The author's commit that it is made from. -/
+  commit : String
+  /-- A recipe packages it, and not its author. -/
+  recipe : Bool
+  deriving DecidableEq, Repr
+
+/-- A tag X.Y.Z or vX.Y.Z of the author's repository. Any other tag, one with a
+suffix among them, is no version and is not here. -/
+structure Tag where
+  version : Version
+  /-- The commit that it points to, through the tag's own object if it has one. -/
+  commit : String
+  /-- Its release on GitHub is marked as a pre-release. -/
+  pre : Bool
+  deriving DecidableEq, Repr
+
+/-- What is known of a can. -/
+structure Can where
+  listed : List Listed
+  tags : List Tag
+  /-- The versions of it that a pull request on the index brings or brought,
+  open or closed. -/
+  pulls : List Version
+  /-- Its entry says that new versions are not to be brought. -/
+  stopped : Bool
+  deriving DecidableEq, Repr
+
+/-- Which version is to be brought, or why none is. -/
+inductive Next where
+  /-- Bring this version, made from this commit. -/
+  | bring (version : Version) (commit : String)
+  /-- No tag is newer than what is listed. -/
+  | current
+  /-- The newest tag's version has a pull request. -/
+  | asked (version : Version)
+  /-- The newest tag's version has two tags, at different commits. -/
+  | unclear (version : Version)
+  /-- The entry says that new versions are not to be brought. -/
+  | stopped
+  /-- The index lists no version of the can. -/
+  | unlisted
+  /-- The newest listed version has no recipe: its author packages it. -/
+  | byAuthor
+  /-- The newest listed version has no tag of its number. -/
+  | untagged (version : Version)
+  /-- The newest listed version has a tag of its number, at another commit than
+  the one it is made from. -/
+  | moved (version : Version)
+  deriving DecidableEq, Repr
+
+/-- The listed version with the greatest number. -/
+def newest : List Listed → Option Listed
+  | [] => none
+  | l :: rest =>
+    match newest rest with
+    | none => some l
+    | some n => if n.version.le l.version then some l else some n
+
+/-- The tag with the greatest number. -/
+def latest : List Tag → Option Tag
+  | [] => none
+  | t :: rest =>
+    match latest rest with
+    | none => some t
+    | some n => if n.version.le t.version then some t else some n
+
+/-- Which new version of a can is to be brought. A tag may be another library's
+of the same repository, so tags count only where the newest listed version is at
+the tag of its own number. -/
+def next (c : Can) : Next :=
+  if c.stopped then .stopped
+  else
+    match newest c.listed with
+    | none => .unlisted
+    | some l =>
+      let own := c.tags.filter (fun t => t.version = l.version)
+      let news := c.tags.filter (fun t => !t.pre && !t.version.le l.version)
+      if !l.recipe then .byAuthor
+      else if own.isEmpty then .untagged l.version
+      else if !own.any (fun t => t.commit = l.commit) then .moved l.version
+      else
+        match latest news with
+        | none => .current
+        | some t =>
+          if c.pulls.contains t.version then .asked t.version
+          else if news.all (fun u => u.version ≠ t.version || u.commit = t.commit) then .bring t.version t.commit
+          else .unclear t.version
 
 end Rack.Recipe

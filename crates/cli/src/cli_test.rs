@@ -1056,6 +1056,44 @@ fn test_can_list_by_a_recipe() {
     assert_eq!(v["result"]["fromRoot"], serde_json::json!(["LICENSE"]), "{v}");
 }
 
+// registry news lists the cans to look at, and then says of each what is to be brought, with the recipe for it.
+#[test]
+fn test_registry_news() {
+    let home = Home::new("cli-registry-news");
+    let index = home.path().join("index");
+    let recipe = "schema = 1\nname = \"wire\"\nkind = \"lib\"\nversion = \"1.0.0\"\ntoolchain = \"0.1.0\"\n";
+    std::fs::create_dir_all(index.join("cans")).unwrap();
+    std::fs::create_dir_all(index.join("recipes/wire")).unwrap();
+    std::fs::write(index.join("recipes/wire/1.0.0.toml"), recipe).unwrap();
+    let entry = format!(
+        "schema = 1\nowner = \"alice\"\nowner-id = 5\n\n[[version]]\nversion = \"1.0.0\"\nrepository = \"https://github.com/alice/wire\"\nfolder = \"lib\"\ncommit = \"{}\"\nsha256 = \"{}\"\nrecipe = \"{}\"\n",
+        "a".repeat(40),
+        "0".repeat(64),
+        rack_project::sha256(recipe.as_bytes())
+    );
+    std::fs::write(index.join("cans/wire.toml"), &entry).unwrap();
+    let ran = |args: &[&str]| {
+        let r = invoke_in(&no_env, home.path(), &[&["--json", "registry", "news", "--index", "index"], args].concat());
+        (r.code, serde_json::from_str::<serde_json::Value>(&r.stdout).unwrap())
+    };
+    let (code, v) = ran(&[]);
+    assert_eq!((code, &v["result"]["cans"]), (0, &serde_json::json!([{"name": "wire", "version": "1.0.0", "repository": "https://github.com/alice/wire", "folder": "lib"}])));
+    let tag = |name: &str, c: &str| serde_json::json!({"name": name, "commit": c.repeat(40)});
+    let seen = serde_json::json!({"schema": 1, "cans": [{"name": "wire", "tags": [tag("v1.0.0", "a"), tag("v1.1.0", "b")], "preReleases": [], "pulls": []}]});
+    std::fs::write(home.path().join("seen.json"), seen.to_string()).unwrap();
+    let (code, v) = ran(&["--seen", "seen.json"]);
+    let can = &v["result"]["cans"][0];
+    assert_eq!((code, &can["answer"]), (0, &"bring".into()), "{v}");
+    assert_eq!(can["next"], serde_json::json!({"version": "1.1.0", "commit": "b".repeat(40), "tag": "v1.1.0", "recipe": recipe.replace("1.0.0", "1.1.0")}));
+    // One that says stop is not looked at, and is told of.
+    std::fs::write(index.join("cans/wire.toml"), entry.replace("owner-id = 5\n", "owner-id = 5\nbot = false\n")).unwrap();
+    assert_eq!(ran(&[]).1["result"]["cans"], serde_json::json!([]));
+    assert_eq!(ran(&["--seen", "seen.json"]).1["result"]["cans"][0]["answer"], "stopped");
+    std::fs::write(home.path().join("seen.json"), "{}").unwrap();
+    let (code, v) = ran(&["--seen", "seen.json"]);
+    assert!(code == 2 && v["error"]["message"].as_str().unwrap().contains("--seen"), "{v}");
+}
+
 // On a catalog a year old the commands that read it succeed, and say once how old it is: on stderr,
 // or with --json in a record of its own.
 #[test]

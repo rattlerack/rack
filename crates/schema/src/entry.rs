@@ -14,7 +14,7 @@ pub const MAX_ENTRY_BYTES: usize = 256 << 10;
 /// The folder a version gives when its can is its repository's root.
 pub const ROOT_FOLDER: &str = ".";
 
-const FIELDS: [&str; 4] = ["schema", "owner", "owner-id", "version"];
+const FIELDS: [&str; 5] = ["schema", "owner", "owner-id", "bot", "version"];
 const VERSION_FIELDS: [&str; 8] = ["version", "repository", "folder", "commit", "sha256", "recipe", "yanked", "revoked"];
 
 /// What the index says of a can.
@@ -27,6 +27,9 @@ pub struct Entry {
     /// The owner's numeric GitHub id, which stays theirs when a login is given up and taken by
     /// someone else.
     pub owner_id: u64,
+    /// The registry looks for new versions of the can, where a recipe packages its newest one: true
+    /// unless the entry says otherwise.
+    pub bot: bool,
     pub versions: Vec<EntryVersion>,
 }
 
@@ -115,6 +118,10 @@ impl Entry {
         let owner = top.string("owner", &check_login)?;
         let owner_id = top.integer("owner-id")?;
         let owner_id = u64::try_from(owner_id).ok().filter(|n| *n > 0).ok_or_else(|| top.error("owner-id", format!("must be a GitHub account's id, not {owner_id}")))?;
+        let bot = match top.table.get("bot") {
+            None => true,
+            Some(item) => item.as_bool().ok_or_else(|| top.error("bot", format!("must be a boolean, not {}", item.type_name())))?,
+        };
         let tables = match top.table.get("version") {
             Some(Item::ArrayOfTables(tables)) => tables,
             Some(_) => return Err(top.error("version", "must be a [[version]] table for each version")),
@@ -124,7 +131,7 @@ impl Entry {
         for (i, table) in tables.iter().enumerate() {
             versions.push(EntryVersion::read(&Fields { text, table, path: index("version", i) })?);
         }
-        Ok(Entry { name: name.to_string(), owner, owner_id, versions })
+        Ok(Entry { name: name.to_string(), owner, owner_id, bot, versions })
     }
 
     /// The version of this can, if the entry lists it.

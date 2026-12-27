@@ -166,6 +166,9 @@ fn edits_leave_the_authors_layout() {
     let mine = "# My project.\nname='demo'   # its name\nschema = 1\nkind = \"bin\"\nversion = \"0.1.0\"\ntoolchain   =   '0.1.0' # the one I tested\n\n[dependencies] # few\n  # frames\n  tincan = \"1.0.0\" # pinned\n\n  # last\n  zlib = \"2.0.0\"\n# the end";
     assert_eq!(edited(mine, |_| {}), mine);
     assert_eq!(edited(mine, |m| m.toolchain = "0.2.0".into()), mine.replace("'0.1.0'", "\"0.2.0\""));
+    let next = edited(mine, |m| m.version = "7.8.9".into());
+    let changed: Vec<_> = mine.lines().zip(next.lines()).filter(|(a, b)| a != b).collect();
+    assert!(next.lines().count() == mine.lines().count() && changed.len() == 1 && changed[0].1.contains("\"7.8.9\""), "{changed:?}");
     assert_eq!(edited(mine, add("tincan", "1.1.0")), mine.replace("\"1.0.0\"", "\"1.1.0\""));
     assert_eq!(edited(mine, add("unpack", "1.0.0")), mine.replace("# pinned\n", "# pinned\n  unpack = \"1.0.0\"\n"));
     assert_eq!(edited(mine, add("hexbite", "1.0.0")), mine.replace("# few\n", "# few\n  hexbite = \"1.0.0\"\n"));

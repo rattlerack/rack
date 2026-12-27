@@ -514,6 +514,21 @@ root says so.",
         ..PLAIN
     },
     Command {
+        name: "registry news",
+        flags: &[INDEX, flag("seen", "FILE", false, "what was seen of them on GitHub")],
+        what: "show the new versions of the cans that a recipe packages",
+        more: "Without --seen, lists the cans to look at: those whose newest version has a recipe, but
+for the ones whose entry says bot = false. FILE is JSON, and gives what was seen of each:
+{schema: 1, cans: [{name, tags: [{name, commit}], preReleases, pulls}]}, where preReleases
+are the tags whose release is one, and pulls the versions that a pull request brings.
+
+A version is new when a tag X.Y.Z or vX.Y.Z is newer than all that are listed, and only
+where the newest listed version is at the tag of its own number: the tags may be another
+library's of the same repository otherwise.",
+        result: "{cans: [{name, version, repository, folder}]}; with --seen, also answer and why, and for the answer bring next: {version, commit, tag, recipe}",
+        ..PLAIN
+    },
+    Command {
         name: "registry validate",
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE],
         what: "review a version against the publication policy and ledger",

@@ -128,6 +128,7 @@ TOML 1.1, at most 256 KiB:
 | `schema` | 1 |
 | `owner` | the owner's GitHub login |
 | `owner-id` | the owner's numeric GitHub id, which stays theirs when a login is given up and taken by someone else |
+| `bot` | `false` when the bot is not to look for [new versions](#new-versions-by-a-recipe) of the can; absent or `true` otherwise. It stands above the first `[[version]]` |
 | `[[version]]` | a table for each version, at least one |
 
 | Field of a version | |
@@ -145,6 +146,19 @@ nobody merged, as the repository's own.
 
 A pull request may not list a version twice, take a published version away, give one another repository, folder, commit, digest or recipe, or
 take back a revocation. Each recipe is named by its version, and each version that names one has it there. A version withdrawn before it was published never is.
+
+### New versions by a recipe
+
+When a recipe packages a can's newest version, a bot looks for the next one among the tags of the author's repository. It builds
+what it finds, with every proof checked and its tests run, and opens a pull request with the version and its recipe, which is the last
+one with the new version in it. It merges nothing. A version is new when all of this holds:
+
+- Its tag is `X.Y.Z` or `vX.Y.Z`, the newest such tag, and newer than every version listed, withdrawn ones too. A tag with a suffix such as
+  `-rc.1` does not count, nor one whose release on GitHub is marked as a pre-release.
+- The newest version listed is at the tag of its own number. Without that, the tags may be those of another library in the repository.
+- No pull request has brought it before. Closing the bot's pull request unmerged refuses that version alone.
+
+An author who agreed to the recipe once need not agree to each version. `bot = false` in the entry ends it for every later version.
 
 ## The publication policy
 

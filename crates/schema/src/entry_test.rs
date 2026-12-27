@@ -43,6 +43,13 @@ fn reads_an_entry() {
     assert!(e.version("9.9.9").is_none());
 }
 
+// New versions are looked for unless the entry says that they are not to be.
+#[test]
+fn reads_whether_new_versions_are_looked_for() {
+    let with = |line: &str| parse(&entry().replace("owner-id = 583231\n", &format!("owner-id = 583231\n{line}"))).unwrap().bot;
+    assert!(with("") && with("bot = true\n") && !with("bot = false\n"));
+}
+
 // The table an author is given to paste reads back as itself, whatever the reason holds.
 #[test]
 fn a_versions_text_reads_back() {
@@ -64,6 +71,7 @@ fn refuses_by_field_and_line() {
         ("owner-id = 583231", "owner-id = 0", "line 3: owner-id: must be a GitHub account's id, not 0"),
         ("owner-id = 583231", "owner-id = \"583231\"", "line 3: owner-id: must be an integer"),
         ("owner-id = 583231\n", "owner-id = 583231\nmaintainers = []\n", "line 4: maintainers: is not a known field"),
+        ("owner-id = 583231\n", "owner-id = 583231\nbot = \"no\"\n", "line 4: bot: must be a boolean, not string"),
         ("version = \"1.0.0\"", "version = \"1.0\"", "line 6: version[0].version:"),
         ("https://github.com/alice/hexbite", "https://gitlab.com/alice/hexbite", "line 7: version[0].repository:"),
         ("https://github.com/alice/hexbite", "http://github.com/alice/hexbite", "line 7: version[0].repository:"),
