@@ -17,8 +17,15 @@ fn of_mac() -> String {
 
 /// A registry with hexbite 1.0.0, checked on Linux, and toolchain 0.1.0 for a Mac.
 fn registry() -> Fixture {
+    registry_of("")
+}
+
+/// The same, whose crate has this line at its head.
+fn registry_of(head: &str) -> Fixture {
     let mut f = Fixture::new();
-    let rel = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    let tree = lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let source = [head.as_bytes(), tree.get("src/lib.rt").unwrap()].concat();
+    let rel = f.submit(&tree.set("src/lib.rt", &source), "alice", None);
     f.publish(&rel);
     let now = f.tick();
     let m = f.toolchain.manifest.clone();
@@ -149,4 +156,13 @@ fn a_check_on_a_platform_is_of_a_published_release_and_the_ledgers_toolchain() {
     let now = f.tick();
     set_release(&mut f.reg.state, "hexbite", "1.0.0", Status::Revoked, "broken", now).unwrap();
     assert_eq!(proved(&mut f, "1.0.0", MACOS_ARM64, &of_mac(), true).map(|_| ()).unwrap_err().code, Code::Policy);
+}
+
+// The compiler would say it only once most of the build is done.
+#[test]
+fn a_crate_that_names_other_targets_is_refused_before_its_build() {
+    let on_mac = |head: &str| proved(&mut registry_of(head), "1.0.0", MACOS_ARM64, &of_mac(), true).map(|_| ());
+    let e = on_mac("// A can.\n#![targets(\"x86_64-linux\")]\n").unwrap_err();
+    assert!(rule_of(&e) == RULE_SOURCE && e.to_string().contains("line 2 of its src/lib.rt names x86_64-linux alone") && e.to_string().contains("adds \"aarch64-macos\""), "{e}");
+    on_mac("#![targets(\"x86_64-linux\", \"aarch64-macos\")]\n").unwrap();
 }

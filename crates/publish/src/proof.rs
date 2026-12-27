@@ -9,7 +9,7 @@ use rack_transport::{CAN_LIMITS, Cancel, Cas, Policy};
 
 use crate::archive::archive_root;
 use crate::build::{Checker, Subject, checked, toolchain_on};
-use crate::policy::{RULE_REPORT, RULE_STATUS, RULE_TOOLCHAIN, policy_error, read_manifest};
+use crate::policy::{RULE_REPORT, RULE_SOURCE, RULE_STATUS, RULE_TOOLCHAIN, policy_error, read_manifest};
 use crate::publication::{Uploads, check_report, make_temp_dir, read_asset};
 use crate::review::{asset_url, report_name, results_name};
 use crate::snapshot::{prepare_out, write_new};
@@ -65,6 +65,25 @@ impl Release {
     }
 }
 
+/// Refuses a release whose crate says that it does not support the platform, which the compiler would only after most of a build.
+fn check_targets(r: &Release) -> Result<()> {
+    let target = rack_schema::rattle_target(&r.file.platform).ok_or_else(|| Error::new(Code::Internal, format!("no target of Rattle's is known for {}", r.file.platform)))?;
+    let root = ["src/lib.rt", "src/lib.rs"].into_iter().find_map(|p| Some((p, std::str::from_utf8(r.tree.get(p)?).ok()?)));
+    if let Some((path, text)) = root
+        && let Some((line, targets)) = rack_source::written_targets(text)
+        && !targets.iter().any(|t| t == target)
+    {
+        let (name, version) = (&r.record.name, &r.record.version);
+        return Err(policy_error(
+            RULE_SOURCE,
+            path,
+            format!("{name}@{version} does not support {target}: line {line} of its {path} names {} alone, in #![targets(…)]. Its author adds \"{target}\" to that line, or takes the line out, in a new version", targets.join(" and ")),
+        )
+        .with("line", line.to_string()));
+    }
+    Ok(())
+}
+
 /// The address that a file of a release is published at.
 fn url_of(s: &State, record: &CanRecord, file: &str) -> String {
     asset_url(&s.config.release_registry, &record.name, &record.version, file)
@@ -84,6 +103,7 @@ pub fn prove(s: &State, (name, version): (&str, &str), platform: &str, toolchain
     s.ledger.apply(&Change::Prove(proof.clone()))?;
     prepare_out(out)?;
     let release = release(s, found, cancel, policy, out)?;
+    check_targets(&release)?;
     let subject = Subject { record: &release.record, tree: &release.tree, manifest: &release.manifest, toolchain, toolchain_archive: archive, platform: Some(platform) };
     let report = checked(s, &subject, check, cas, cancel, policy, out, now)?;
     check_report(&ProofReport::parse(&report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?, &release.record, &release.tree, &release.toolchain())?;

@@ -7,7 +7,7 @@
 //! It knows no AnTT, so it reads the text of a contract as if it were Rattle: the words of one count too, and a quote in a comment there
 //! starts a string.
 
-use crate::lex::{Lexeme, Unclosed, rattle_token};
+use crate::lex::{Lexeme, Unclosed, lex, rattle_token};
 
 /// A piece of source outside comments and literals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,9 +65,46 @@ pub fn shows_tests(source: &[u8]) -> bool {
     false
 }
 
+/// The targets that a crate's root file says it supports, in a `#![targets("…")]`, and the line that says it; none when it
+/// says nothing of them, and so supports each that its dependencies do.
+pub fn written_targets(root: &str) -> Option<(usize, Vec<String>)> {
+    let mut all = lex(root).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc)).peekable();
+    // A crate's own attributes come before its first item.
+    while all.next_if(|t| t.text == "#").is_some() && all.next_if(|t| t.text == "!").is_some() && all.next_if(|t| t.text == "[").is_some() {
+        let (mut depth, mut inside) = (1, Vec::new());
+        while depth > 0 {
+            let t = all.next()?;
+            depth += i32::from(t.text == "[") - i32::from(t.text == "]");
+            inside.push(t);
+        }
+        if inside[0].text == "targets" {
+            let line = 1 + root[..inside[0].at].matches('\n').count();
+            return Some((line, inside.iter().filter(|t| t.kind == Lexeme::Quoted).map(|t| t.text.trim_matches('"').to_string()).collect()));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_targets_of_a_crate_are_those_its_root_writes() {
+        let of = |source: &str| written_targets(source).map(|(line, targets)| (line, targets.join(" ")));
+        for (source, want) in [
+            ("//! Hex.\n#![total]\n#![targets(\"x86_64-linux\")]\npub fn a() {}", Some((3, "x86_64-linux"))),
+            ("#![targets(\"x86_64-linux\", /* a Mac */\n    \"aarch64-macos\")]", Some((1, "x86_64-linux aarch64-macos"))),
+            ("// #![targets(\"x86_64-linux\")]\n#![uses([a], [b])]\n# ! [ targets(\"aarch64-macos\") ]", Some((3, "aarch64-macos"))),
+            ("#![total]\n#[derive(Clone)]\nstruct A;", None),
+            ("pub mod inner { #![targets(\"x86_64-linux\")] }", None),
+            ("const S: &str = \"#![targets(\\\"x86_64-linux\\\")]\";", None),
+            ("#![targets(", None),
+            ("", None),
+        ] {
+            assert_eq!(of(source), want.map(|(line, targets)| (line, targets.to_string())), "{source}");
+        }
+    }
 
     // A crate with tests is never taken for one without, wherever its tests are written.
     #[test]

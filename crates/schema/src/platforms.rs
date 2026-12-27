@@ -33,6 +33,15 @@ pub fn toolchain_target(platform: &str) -> Option<&'static str> {
     }
 }
 
+/// What Rattle calls a platform, as in a crate's `#![targets("…")]`, or `None` for one that this rack does not know.
+pub fn rattle_target(platform: &str) -> Option<&'static str> {
+    match platform {
+        LINUX_X86_64 => Some("x86_64-linux"),
+        MACOS_ARM64 => Some("aarch64-macos"),
+        _ => None,
+    }
+}
+
 /// The most files a list may have: 1,024 toolchains for 8 platforms.
 const MAX_FILES: usize = 1024 * 8;
 /// The most proofs a list may have.
