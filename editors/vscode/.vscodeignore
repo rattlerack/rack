@@ -7,6 +7,7 @@
 !dist/page.js
 !dist/page.css
 !resources/goals.svg
+!resources/icon.png
 !dist/LICENSES.txt
 !syntaxes/*.json
 !*.language-configuration.json

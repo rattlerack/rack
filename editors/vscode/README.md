@@ -1,24 +1,44 @@
 # RattleRack for Visual Studio Code
 
-Errors and unproved goals of [Rattle](https://github.com/rattlerack/rattle) projects on their lines, each time you save a
-file, and colors for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
+Each time you save a file of a [Rattle](https://github.com/rattlerack/rattle) project, see its errors and its unproved goals on their lines.
 
-- **Errors and goals**: what [`rack check`](https://rattlerack.com) finds is marked where it is. Point at an unproved goal
-  to read it, with values that break it when it is false.
+Rattle is an experimental research language in which a function carries a contract, and the build proves that its code meets it. A *goal* is
+something that has to be proved. This extension shows which goals are still open, and why.
+
+![VS Code with a function named above, whose code takes 1 too much. Beside the code the goals panel says that there is 1 open goal: that the result is value - low. Below it are why it is open, with values that break it, what is known there, folded, and a button that starts its proof.](https://raw.githubusercontent.com/rattlerack/rack/ee175c81832ddc548cf1380f436a14ac53e96b08/docs/how-to/goal-panel.png)
+
+## What you need
+
+The extension starts [rack](https://rattlerack.com), the package manager and build tool for Rattle, which checks your project. rack runs on
+**Linux on x86-64** and needs 12 GiB of memory and 10 GiB of free disk. Without rack, files have colors only.
+
+1. [Install rack](https://rattlerack.com/install) and run `rack setup`, which downloads the Rattle toolchain, about 0.9 GB.
+2. Open the folder of a project, one with a `rack.toml`, and trust it when VS Code asks: a check compiles the project. To make a new one,
+   run `rack init demo --kind lib`, then `rack lock` in the folder `demo`.
+3. Open a `.rt` file. The first check takes a minute or so, and later ones a few seconds.
+
+If the extension does not find your rack, give its path in the setting `rack.path`.
+
+## What it does
+
+- **Errors and goals**: what `rack check` finds is marked where it is. Point at an unproved goal to read it, with values that break it when
+  it is false.
 - **The goals at the cursor**: a panel beside the code shows the open goals of the function you are in, what is known there and the values
-  that break them, and starts a proof that is missing in `proofs/`.
+  that break them, and starts a proof that is missing in `proofs/`. If it is closed, run **Goals: Focus on Goals View** from the Command
+  Palette.
 - **From a function to its proofs**: Go to Implementations; and Go to Declaration from a proof to its function.
-- **What a name leads to**: point at a name in a `.rt` file to see its declaration with its contract, and its documentation; Go to Definition
-  opens it, in the project, its cans or Rattle's library. With a toolchain that has `bin/rattle-names`, methods, fields, locals and other
-  expressions show their types too.
-- **Names as you type**: the fields, methods, functions, types and macros that fit at the cursor, each with its signature.
-- **Specs and proofs**: hover, Go to Definition and Format Document in `.antt` files, by the AnTT of the project's own
-  toolchain.
-- **Not checked is not right**: when rack cannot check a project, for a stale `rack.lock` say, every open file says so,
-  and what to do.
+- **What a name leads to**: point at a name in a `.rt` file to see its declaration with its contract, and its documentation; Go to
+  Definition opens it, in the project, its libraries or Rattle's own.
+- **Names as you type**: the functions, types, modules and macros that fit at the cursor, each with its signature.
+- **Specs and proofs**: hover, Go to Definition and Format Document in `.antt` files, which hold the specifications and proofs.
+- **Colors** for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
+- **Not checked is not right**: when rack cannot check a project, for a stale `rack.lock` say, every open file says so, and what to do.
 
-It needs [rack](https://rattlerack.com), which it finds on `PATH` or where `rack setup` puts it; the setting `rack.path`
-names another. A folder that you have not trusted gets colors only, because a check compiles the project.
+Types of expressions, and the fields and methods after a `.`, need a toolchain that has `bin/rattle-names`. Toolchain 0.3.58 has none.
 
-> RattleRack is independent tooling, not affiliated with or endorsed by Rattle's authors. Rattle is experimental research
-> software: a passing check is not a build's verdict, nor a guarantee for production.
+[The guide](https://rattlerack.com/docs/how-to/use-an-editor) says more, and how to set up Neovim and other editors.
+
+## Before you rely on it
+
+RattleRack is independent tooling, not affiliated with or endorsed by Rattle's authors. Rattle is experimental research software: a passing
+check is not a build's verdict, nor a guarantee for production.
