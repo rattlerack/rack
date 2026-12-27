@@ -1,11 +1,11 @@
 ---
 title: Set up VS Code or Neovim for Rattle
-description: Rattle in VS Code, Neovim and other editors, with errors and unproved goals on their lines, completion, types and formatting from the language server of rack.
+description: Rattle in VS Code, with an extension from the Marketplace, and in Neovim and other editors. Errors and unproved goals on their lines, completion and types.
 order: 7
 ---
 
-rack has a Rattle language server and a VS Code extension: each time you save a file, every error and unproved goal is
-marked on its line. It assumes [rack and its toolchain](install-rack.md).
+rack has a Rattle language server, and a VS Code extension that is on the Marketplace: each time you save a file, every error and
+unproved goal is marked on its line. This guide assumes [rack and its toolchain](install-rack.md).
 
 The editor starts `rack lsp`, the language server, which runs [`rack check`](everyday-work.md#check-an-edit) for you. So the
 marks are what `rack check` prints, no more and no less, and they are the same in every editor.
