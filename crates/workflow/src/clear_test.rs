@@ -90,6 +90,31 @@ fn a_build_tidies_projects_that_are_gone_for_a_week() {
     assert!(f.said().contains(&format!("cleared what rack kept for {}, which is gone", gone.display())), "{}", f.said());
 }
 
+// A change that nobody can finish stays for good. What a command tidies by itself is told when it goes, and not again at every
+// command from then on; who asks is told each time.
+#[test]
+fn a_change_that_stays_is_told_of_once() {
+    let mut f = Fixture::new();
+    let (there, gone) = (built(&f, 10, 0), built(&f, 10, 0));
+    let (home, txn) = (f.at(&gone, ""), f.at(&gone, "txn"));
+    std::fs::create_dir(&txn).unwrap();
+    let digest = rack_project::sha256(b"new");
+    std::fs::write(txn.join("journal.json"), format!("[{{\"after\":\"{digest}\",\"before\":null,\"name\":\"rack.lock\"}}]")).unwrap();
+    std::fs::write(txn.join("rack.lock"), "new").unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
+    later(&mut f, 8 * 86400);
+    builds(&f, &there);
+    assert!(f.said().contains(&format!("cleared what rack kept for {}, which is gone", gone.display())) && f.said().contains("cannot finish it: its project is gone"), "{}", f.said());
+    f.progress.lock().unwrap().clear();
+    builds(&f, &there);
+    assert!(!f.said().contains("cleared what rack kept") && !f.said().contains("cannot finish"), "{}", f.said());
+    assert!(txn.join("rack.lock").exists() && !home.join("out").exists());
+    for _ in 0..2 {
+        let r = cache_prune(&f.env()).unwrap();
+        assert!(matches!(&r.projects[..], [ClearedProject { cleared: Cleared::Gone { bytes: 0, change: Some(c), .. }, .. }] if c.files == ["rack.lock"]), "{r:?}");
+    }
+}
+
 #[test]
 fn a_build_keeps_quick_checks_within_the_room_there_is() {
     let mut f = Fixture::new();

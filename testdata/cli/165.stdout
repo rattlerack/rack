@@ -16,7 +16,7 @@ the pages with --out, in a folder of your home whose name does not start with a 
   --all            every member of the workspace, each after those it depends on
   --private        the private items of the project's own crates too
   --open           show the pages in your browser
-  --out DIR        write the pages to DIR, a new or empty folder, and not to rack's
-                   cache
+  --out DIR        write the pages to DIR, and not to rack's cache: a new folder, or one
+                   with pages that this wrote
 
 Every command also takes the flags that `rack --help` lists.

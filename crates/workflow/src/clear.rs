@@ -150,7 +150,11 @@ pub(crate) fn tidy(e: &Env) {
 
 fn tidy_gone(e: &Env, homes: &Homes) -> Result<()> {
     for p in clear(e, &homes.all()?, Asker::Tidy)? {
-        let (Cleared::Gone { change, .. }, Some(project)) = (&p.cleared, &p.project) else { continue };
+        let (Cleared::Gone { bytes, change, .. }, Some(project)) = (&p.cleared, &p.project) else { continue };
+        // What has to stay was told of when the rest went. Nobody asked now, and nothing is cleared.
+        if *bytes == 0 {
+            continue;
+        }
         e.progress.note(format!("cleared what rack kept for {}, which is gone", project.display()));
         if let Some(c) = change {
             e.progress.warning(told_of(c));

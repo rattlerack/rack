@@ -429,7 +429,8 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let layouts = a.kept(&project, "editor");
     let running = |want: usize, what: &str| {
         let start = Instant::now();
-        while fs::read_dir(&layouts).unwrap().count() != want {
+        // Each has a folder of its own there, beside the lock of all that are open.
+        while fs::read_dir(&layouts).unwrap().filter(|e| e.as_ref().unwrap().path().is_dir()).count() != want {
             assert!(start.elapsed() < Duration::from_secs(20), "{what}");
             std::thread::sleep(Duration::from_millis(50));
         }

@@ -18,6 +18,8 @@ use crate::pick::Pick;
 
 /// Where a project's pages are, from its top.
 pub(crate) const DOC: &str = "doc";
+/// Beside pages that went to a folder of the user's: each file that rack wrote there, with its digest.
+const PAGES: &str = "rack-pages.sha256";
 
 /// The stylesheet beside a registry's pages.
 const REFERENCE_STYLE: &str = "reference.css";
@@ -122,7 +124,7 @@ pub struct DocResult {
 }
 
 /// Writes the reference of the members picked, those they use and their locked cans to the folder doc in the project's home, in place of what was
-/// there, or to `out`, a new or empty folder. It reads the sources that a build reads, checked as for one, and proves nothing.
+/// there, or to `out`, a folder that is new or empty, or has the pages of an earlier run. It reads the sources that a build reads, checked as for one, and proves nothing.
 pub fn doc(e: &Env, dir: &Path, pick: &Pick, offline: bool, private: bool, out: Option<&Path>) -> Result<DocResult> {
     let pr = prepare_sources(e, dir, pick, offline)?;
     let result = write(e, &pr, private, out);
@@ -167,8 +169,10 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
     let pages = local_pages(own).map_err(|u| unread(&u, pr.w.by_name(&u.name).map(|m| m.folder.as_str())))?;
 
     if out.is_some() {
-        // A folder of the user's: nothing in it is replaced.
-        rack_publish::prepare_out(&to)?;
+        clear_pages(&to)?;
+        // The list first: pages that are cut off half way are still known as rack's.
+        let list: String = pages.iter().map(|(file, text)| format!("{}  {file}\n", rack_project::sha256(text.as_bytes()))).collect();
+        put(&to.join(PAGES), &list)?;
         pages.iter().try_for_each(|(file, text)| put(&to.join(file), text))?;
     } else {
         let made = temp_dir(&pr.p.state(""), "doc-")?;
@@ -178,6 +182,50 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
     }
     step.done(format!("{} of {}", count_of(pages.keys().filter(|f| f.ends_with(".html")).count(), "page"), count_of(crates.len(), "crate")));
     Ok(DocResult { index: to.join(INDEX), crates })
+}
+
+/// Makes room in a folder of the user's for new pages: it is not there, or empty, or holds pages of an earlier run and nothing
+/// else, which are removed. Every file is compared with the list that rack left there before any goes.
+fn clear_pages(out: &Path) -> Result<()> {
+    let refused = |what: String| Error::new(Code::InvalidArgument, format!("--out {} holds {what}: give a new folder, or remove this one first", out.display()));
+    let mut files = vec![];
+    let mut folders = vec![out.to_path_buf()];
+    let mut next = 0;
+    while let Some(dir) = folders.get(next).cloned() {
+        next += 1;
+        let cannot = || io_err(format!("cannot read --out {}", dir.display()));
+        let entries = match fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && dir == out => return Ok(()),
+            entries => entries.map_err(cannot())?,
+        };
+        for e in entries {
+            let e = e.map_err(cannot())?;
+            let (path, kind) = (e.path(), e.file_type().map_err(cannot())?);
+            let name = path.strip_prefix(out).expect("it lies there").to_string_lossy().into_owned();
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                files.push((name, path));
+            } else {
+                return Err(refused(format!("{name}, which rack doc did not write")));
+            }
+        }
+    }
+    files.sort();
+    let list = fs::read_to_string(out.join(PAGES)).unwrap_or_default();
+    let ours: BTreeMap<&str, &str> = list.lines().filter_map(|l| l.split_once("  ").map(|(digest, file)| (file, digest))).collect();
+    for (name, path) in files.iter().filter(|(name, _)| name != PAGES) {
+        match ours.get(name.as_str()) {
+            None => return Err(refused(format!("{name}, which rack doc did not write"))),
+            Some(digest) if rack_project::sha256(&fs::read(path).map_err(io_err(format!("cannot read {}", path.display())))?) != **digest => return Err(refused(format!("{name}, which is not as rack doc wrote it"))),
+            Some(_) => {}
+        }
+    }
+    // The list goes last: what is cut off here is still known as rack's.
+    for (_, path) in files.iter().filter(|(name, _)| name != PAGES).chain(files.iter().filter(|(name, _)| name == PAGES)) {
+        fs::remove_file(path).map_err(io_err(format!("cannot remove {}", path.display())))?;
+    }
+    folders[1..].iter().rev().try_for_each(|dir| fs::remove_dir(dir).map_err(io_err(format!("cannot remove {}", dir.display()))))
 }
 
 fn put(file: &Path, text: &str) -> Result<()> {

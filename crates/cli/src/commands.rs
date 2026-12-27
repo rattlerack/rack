@@ -288,7 +288,7 @@ path, and so does `rack path report`.",
     },
     Command {
         name: "doc",
-        flags: &[MEMBER, ALL, switch("private", "the private items of the project's own crates too"), switch("open", "show the pages in your browser"), flag("out", "DIR", false, "write the pages to DIR, a new or empty folder, and not to rack's cache")],
+        flags: &[MEMBER, ALL, switch("private", "the private items of the project's own crates too"), switch("open", "show the pages in your browser"), flag("out", "DIR", false, "write the pages to DIR, and not to rack's cache: a new folder, or one with pages that this wrote")],
         offline: true,
         steps: &["inputs", "pages"],
         what: "write the reference pages of the project and its cans",

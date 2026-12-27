@@ -184,10 +184,31 @@ fn the_pages_go_to_a_folder_of_the_users_that_is_empty() {
     let (dir, out) = (locked(&f), f.temp("pages"));
     let r = doc(&f.env(), &dir, &Pick::Here, false, false, Some(&out)).unwrap();
     assert!(r.index == out.join("index.html") && r.crates.iter().all(|c| c.path.starts_with(&out) && c.path.is_file()) && !f.at(&dir, "doc").exists(), "{r:?}");
-    let written = tree(&out);
-    want_code("pages that are there", doc(&f.env(), &dir, &Pick::Here, false, false, Some(&out)), Code::InvalidArgument, "is not empty: give a new output folder");
+    let mut written = tree(&out);
+    // Pages of an earlier run are replaced, and those that there are no more go.
+    std::fs::write(out.join("crates/gone.html"), "an old page").unwrap();
+    let list = out.join("rack-pages.sha256");
+    let old = format!("{}{}  crates/gone.html\n", std::fs::read_to_string(&list).unwrap(), rack_project::sha256(b"an old page"));
+    std::fs::write(&list, old).unwrap();
+    doc(&f.env(), &dir, &Pick::Here, false, false, Some(&out)).unwrap();
     assert_eq!(tree(&out), written);
-    // They are those that go to the cache.
+    // Anything else in the folder is somebody's: nothing is touched then, and the refusal says what to do.
+    let refused = |what: &str| {
+        let before = tree(&out);
+        want_code(what, doc(&f.env(), &dir, &Pick::Here, false, false, Some(&out)), Code::InvalidArgument, "give a new folder, or remove this one first");
+        assert_eq!(tree(&out), before, "{what}");
+    };
+    std::fs::write(out.join("notes.txt"), "mine").unwrap();
+    refused("a file of theirs");
+    std::fs::remove_file(out.join("notes.txt")).unwrap();
+    let index = std::fs::read(out.join("index.html")).unwrap();
+    std::fs::write(out.join("index.html"), "mine").unwrap();
+    refused("a page that was changed");
+    std::fs::write(out.join("index.html"), index).unwrap();
+    std::fs::rename(&list, out.with_extension("list")).unwrap();
+    refused("pages that nothing says are rack's");
+    // They are those that go to the cache, which needs no such list.
     doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
+    written.remove("rack-pages.sha256").unwrap();
     assert_eq!(tree(&f.at(&dir, "doc")), written);
 }
