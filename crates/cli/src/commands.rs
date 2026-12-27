@@ -520,8 +520,8 @@ root says so.",
         more: "Without --seen, lists the cans to look at: those whose newest version has a recipe, but
 for the ones whose entry says bot = false. FILE is JSON, and gives what was seen of each:
 {schema: 1, cans: [{name, tags: [{name, commit}], preReleases, pulls}]}, where preReleases
-are the tags whose release is one, and pulls the versions that an open pull request brings,
-or that one of the bot's own brought and was closed unmerged.
+are the tags whose release is one, and pulls the versions that an open pull request
+brings, or that one of the bot's own brought and was closed unmerged.
 
 A version is new when a tag X.Y.Z or vX.Y.Z is newer than all that are listed, and only
 where the newest listed version is at the tag of its own number: the tags may be another
