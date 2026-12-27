@@ -16,7 +16,7 @@ use rack_schema::{CanRecord, Lock, LockedCan, Manifest, Time};
 use rack_transport::Cas;
 use rack_trust::{Catalog, Status, Use, locked_state};
 
-use crate::archive::unpack_can;
+use crate::archive::{kind_of, unpack_can};
 use crate::can::{keep_logs, relocated};
 use crate::consumer::{Env, count_of, fetch_and_check, frozen_releases, lockable_toolchain, record_of, toolchain_record_of};
 use crate::frozen::{BUILD_REPORTS, build_program, proved, proved_by, say_reach};
@@ -317,6 +317,11 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
     made
 }
 
+/// The kind of a release's can, `lib` or `bin`: the catalog does not say it, so its source is fetched for it.
+pub fn can_kind(e: &Env, r: &CanRecord, offline: bool) -> Result<String> {
+    kind_of(fetch(e, r, offline)?, r)
+}
+
 /// A can's archive, from the cache or the registry, checked against its signed record's digest.
 fn fetch(e: &Env, r: &CanRecord, offline: bool) -> Result<fs::File> {
     let (cas, size, key): (Cas, u64, String) = (e.manager.cache(), r.archive.size_bytes as u64, key(&r.name, &r.version));
@@ -445,6 +450,16 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
         }
     };
     Ok(programs.all()?.into_iter().map(of).collect())
+}
+
+/// The installed programs in which something was revoked, by the catalog at hand, each with the first thing that was.
+pub fn programs_revoked(e: &Env, cat: &Catalog) -> Result<Vec<(String, String, Withdrawn)>> {
+    let revoked = |p: Program| {
+        let r = p.installed?.record?;
+        let found = withdrawn(cat, &r).into_iter().find(|w| w.revoked)?;
+        Some((r.name, r.version, found))
+    };
+    Ok(Programs::new(&e.manager.dirs).all()?.into_iter().filter_map(revoked).collect())
 }
 
 /// Clears what installs that failed left in the cache, where none is at work, and returns how many bytes that were.

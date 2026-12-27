@@ -853,13 +853,16 @@ fn test_check_can_archive() {
         ("edited rules", with("BUILD.bazel", &build), "left-1.0.0", "BUILD.bazel that is not what rack generates"),
         ("another dependency", with("rack.toml", &other_manifest(&|m| { m.dependencies.insert("base".into(), "1.1.0".into()); })), "left-1.0.0", "declares dependencies"),
         ("another version, whose module file is the same", with("rack.toml", &other_manifest(&|m| m.version = "1.0.1".into())), "left-1.0.0", "calls itself left@1.0.1"),
-        ("a program", rack_registrytest::Library::new("left", "1.0.0", &[("base", "1.0.0")], "fn main() {}\n".into(), &["0.1.0"]).as_program(Default::default()).files().unwrap(), "left-1.0.0", "not a library"),
         ("an unlisted toolchain", with("rack.toml", &other_manifest(&|m| m.toolchain = "0.9.0".into())), "left-1.0.0", "toolchain 0.9.0"),
     ];
     for (name, entries, top, mention) in cases {
         let err = check_can_archive(open(&entries, top).as_slice(), &r, &scratch).err().unwrap_or_else(|| panic!("{name}: accepted"));
         assert!(code_of(&err) == Code::Integrity && err.to_string().contains(mention), "{name}: {err}");
     }
+    // A program is a can as good as any other, but no dependency.
+    let program = rack_registrytest::Library::new("left", "1.0.0", &[("base", "1.0.0")], "fn main() {}\n".into(), &["0.1.0"]).as_program(Default::default());
+    let err = check_can_archive(open(&program.files().unwrap(), "left-1.0.0").as_slice(), &r, &scratch).unwrap_err();
+    assert!(code_of(&err) == Code::Resolution && err.to_string().contains("left@1.0.0 is a program") && err.hinted() == Some("`rack install left` installs it"), "{err}");
     assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0, "the checks left files behind");
 }
 

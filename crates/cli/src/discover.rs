@@ -56,7 +56,13 @@ pub(crate) fn info(s: &Session) -> Result<Answer> {
     for url in res.proof_reports.iter_mut().map(|p| &mut p.url).chain([&mut res.archive.url]) {
         *url = root.can_url(url);
     }
-    Ok(Answer::shows(info_json(&res), info_text(&res, s.styles.out, s.verbose())))
+    let record = cat.parsed.cans.iter().find(|r| r.name == res.name && r.version == res.version).expect("the release just shown");
+    let kind = rack_workflow::can_kind(&crate::project::workflow_env(s.ctx, s.manager()?), record, s.global.offline);
+    if let Err(why) = &kind {
+        s.progress.note(format!("whether it is a library or a program is not known here, since only its source says so: {why}"));
+    }
+    let kind = kind.ok();
+    Ok(Answer::shows(info_json(&res, &kind), info_text(&res, kind.as_deref(), s.styles.out, s.verbose())))
 }
 
 fn search_json(res: &SearchResult) -> J {
@@ -83,11 +89,12 @@ fn search_text(res: &SearchResult, style: Style) -> String {
     b
 }
 
-fn info_json(r: &InfoResult) -> J {
+fn info_json(r: &InfoResult, kind: &Option<String>) -> J {
     J::obj([
         ("catalogSequence", J::Int(r.catalog_sequence)),
         ("name", J::str(&r.name)),
         ("version", J::str(&r.version)),
+        ("kind", J::opt(kind)),
         ("owner", J::str(&r.owner)),
         ("publisher", J::str(&r.publisher)),
         ("description", J::str(&r.description)),
@@ -109,12 +116,18 @@ fn info_json(r: &InfoResult) -> J {
     ])
 }
 
-fn info_text(r: &InfoResult, style: Style, verbose: bool) -> String {
+fn info_text(r: &InfoResult, kind: Option<&str>, style: Style, verbose: bool) -> String {
     let mut b = format!("{} {} ({})\n", style.paint(Paint::Name, &r.name), r.version, r.state);
     if let Some(reason) = &r.reason {
         b.push_str(&format!("  reason:       {reason}\n"));
     }
     b.push_str(&format!("  {}\n", r.description));
+    let release = format!("{}@{}", r.name, r.version);
+    match kind {
+        Some("bin") => b.push_str(&format!("  a program:    `rack install {release}` builds it here and puts it on PATH\n")),
+        Some(_) => b.push_str(&format!("  a library:    `rack add {release}` adds it to a project\n")),
+        None => {}
+    }
     b.push_str(&format!("  owner:        {} (published by {} at {})\n", r.owner, r.publisher, r.published_at));
     b.push_str(&format!("  homepage:     {}\n", r.homepage));
     b.push_str(&format!("  licence:      {}\n", r.license));

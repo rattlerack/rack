@@ -1017,7 +1017,7 @@ fn test_setup_update_and_uninstall_commands() {
     let r = run_as(&f, &rack, &["self", "uninstall", "--yes"]);
     assert!(r.code == 0 && r.stderr.trim_end().ends_with("rack itself is still installed: remove it with `sudo apt remove rack`"), "{} {}", r.stdout, r.stderr);
     assert!(rack.program.is_file() && !home.join(".local/share/rattlerack").exists());
-    assert_eq!(ran(&rack, 0, &["self", "uninstall", "--yes"])["result"], serde_json::json!({ "removed": [], "left": [], "uninstall": "sudo apt remove rack" }));
+    assert_eq!(ran(&rack, 0, &["self", "uninstall", "--yes"])["result"], serde_json::json!({ "removed": [], "programs": [], "left": [], "uninstall": "sudo apt remove rack" }));
 }
 
 // can list shows a new library's can and what it leaves out, with no lock, toolchain or catalog, and

@@ -326,7 +326,7 @@ A build takes the results of that check; rack verify checks all again.",
         more: "Shows its owner and publisher, licence, dependencies, whether anyone but its author and
 the registry's maintainer reviewed it, the toolchains it was checked against, and its
 status, with every version of the can. -v adds the digests and addresses.",
-        result: "{catalogSequence, name, version, owner, publisher, description, homepage, license, dependencies, supportedToolchains, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
+        result: "{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, dependencies, supportedToolchains, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
         ..PLAIN
     },
     Command {
@@ -521,7 +521,7 @@ and the archive's digest verify against the roots rack was built with.",
 shell's startup files. Projects stay. So does a rack that a package manager installed:
 rack says the command that removes it. Copies of files that you edited by hand stay too,
 and a change of a project's files that rack was cut off in and cannot finish.",
-        result: "{removed, left, uninstall}",
+        result: "{removed, programs, left, uninstall}",
         ..PLAIN
     },
     Command {

@@ -64,6 +64,12 @@ impl Cmd {
         self
     }
 
+    /// Runs in this folder of the world.
+    pub fn within(mut self, world: &World, dir: &str) -> Cmd {
+        self.dir = world.at(dir);
+        self
+    }
+
     /// Each line of Bazel's takes this long.
     pub fn slow(self, ms: u32) -> Cmd {
         self.env("RACK_WORLD_LINE_MS", Some(&ms.to_string()))

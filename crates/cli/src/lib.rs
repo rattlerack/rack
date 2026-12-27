@@ -382,6 +382,7 @@ fn doctor(s: &Session) -> Result<Answer> {
         Ok(i) => r.checks.extend(i.checks(ctx.releases.as_ref(), rack_schema::Time::now())),
         Err(e) => r.checks.push(rack_toolchain::Check { name: "setup".into(), status: rack_toolchain::FAIL.into(), message: e.to_string() }),
     }
+    r.checks.push(programs::checked(ctx, m));
     let failed = r.failed();
     let mut text = String::new();
     for c in &r.checks {

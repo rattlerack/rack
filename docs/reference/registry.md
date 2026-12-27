@@ -11,7 +11,7 @@ How to search [the registry of Rattle crates](https://rattlerack.com/cans), how 
 | Command | `result` with `--json` |
 |---|---|
 | `rack search [QUERY]` | `{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}`: each can by its newest active release, whose name or description contains QUERY ignoring case; every can when QUERY is absent; sorted by name; at most 100. A can with no active release is not listed. |
-| `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, owner, publisher, description, homepage, license, dependencies, supportedToolchains, proofReports: [{toolchain, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], proofScope}`. |
+| `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, dependencies, supportedToolchains, proofReports: [{toolchain, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], proofScope}`. `kind` is `lib` for a library and `bin` for a program. Only the source says which, so rack fetches it into its cache; it is null where that cannot be had. |
 
 Both refresh the catalog first. With `--offline` they read the cached
 catalog, and say that later yanks and revocations are unknown. An unknown can or version, or a can with no

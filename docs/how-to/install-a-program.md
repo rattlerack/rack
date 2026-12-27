@@ -74,4 +74,4 @@ This removes the command and the program's files. What the program itself wrote 
 - **Yanked** versions have a fault that their author wants nobody new to get. rack installs an older version instead, or refuses the one
   you name. A program that is built from a yanked can is installed, with a warning.
 - **Revoked** ones are harmful. rack refuses them, also as a can or the toolchain of another program. One that you installed before still
-  starts: `rack install --list` says what was revoked, why, and how to remove it.
+  starts. rack says after a command, at most once a day, what was revoked, why, and how to remove it, and so does `rack install --list`.

@@ -62,7 +62,7 @@ pub(crate) fn go_map(m: &std::collections::BTreeMap<String, String>) -> String {
 /// Checks a cached can archive against its signed record before Bazel reads it (sections
 /// 8.3 and 8.4): it unpacks safely under the root folder NAME-VERSION; it holds only what a
 /// can may; its rack.toml names the record's can, version and dependencies, as a
-/// library for a toolchain the record supports; and its MODULE.bazel and BUILD.bazel are exactly what
+/// library for a toolchain the record supports, a program being refused with RESOLUTION; and its MODULE.bazel and BUILD.bazel are exactly what
 /// rack generates from that rack.toml. It fails with INTEGRITY. `archive` is the open file
 /// [`rack_transport::Cas::open`] checked against the record's digest, so the bytes checked here
 /// are the bytes it checked.
@@ -70,10 +70,24 @@ pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> R
     let dest = temp_path(scratch, "can-")?;
     let result = unpack_can(archive, r, &dest).and_then(|m| match m.kind.as_str() {
         "lib" => Ok(()),
-        _ => Err(bad(r, "is not a library crate")),
+        _ => Err(is_program(r)),
     });
     let _ = rack_project::remove_tree(&dest);
     result
+}
+
+/// The refusal of a program where a library is needed.
+pub(crate) fn is_program(r: &CanRecord) -> Error {
+    let key = rack_registry::key(&r.name, &r.version);
+    Error::new(Code::Resolution, format!("{key} is a program, and a project is built from libraries alone")).with("can", key).hint(format!("`rack install {}` installs it", r.name))
+}
+
+/// The kind of a can, `lib` or `bin`, which its rack.toml in the archive says and the catalog does not.
+pub(crate) fn kind_of(archive: impl Read, r: &CanRecord) -> Result<String> {
+    let at = format!("{}-{}/{MANIFEST_FILE}", r.name, r.version);
+    let (text, _) = rack_transport::read_plain_tar(flate2::read::GzDecoder::new(archive), &at, rack_schema::MAX_MANIFEST_BYTES as u64)?;
+    let text = text.ok_or_else(|| bad(r, format!("has no {MANIFEST_FILE}")))?;
+    Manifest::parse(&text).map(|m| m.kind).map_err(|e| bad(r, format!("has an invalid {MANIFEST_FILE}: {e}")))
 }
 
 fn bad(r: &CanRecord, message: impl std::fmt::Display) -> Error {

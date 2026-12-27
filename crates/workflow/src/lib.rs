@@ -33,7 +33,7 @@ pub use doc::{Documented, DocResult, doc, registry_reference};
 pub use built::clock;
 pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, Compiled, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, check, compiled, deps, fetch, run, test, verify};
 pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_check};
-pub use program::{InstallOptions, InstallResult, ListedProgram, State, Taken, UninstallResult, Withdrawn, install, install_project, parse_release, programs_list, uninstall};
+pub use program::{InstallOptions, InstallResult, ListedProgram, State, Taken, UninstallResult, Withdrawn, can_kind, install, install_project, parse_release, programs_list, programs_revoked, uninstall};
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use quick::{Quick, Trial};
 pub use reach::Reach;

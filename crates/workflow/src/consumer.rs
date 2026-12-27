@@ -215,7 +215,13 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
                 if catalog.is_none() {
                     catalog = Some(e.manager.catalog(e.cancel, false)?);
                 }
-                check_release(catalog.as_ref().expect("the catalog just read"), name, minimum, &m.toolchain)?;
+                let catalog = catalog.as_ref().expect("the catalog just read");
+                check_release(catalog, name, minimum, &m.toolchain)?;
+                // The lock needs its source next, and only that says what kind of crate it is.
+                let r = record_of(catalog, name, minimum).expect("the release just checked");
+                if crate::program::can_kind(e, r, false)? != "lib" {
+                    return Err(crate::archive::is_program(r));
+                }
             }
             m.dependencies.insert(name.clone(), minimum.clone());
             changed = true;

@@ -453,6 +453,11 @@ impl Dirs {
         self.cache.join("self-update.log")
     }
 
+    /// When rack last said that an installed program was revoked.
+    pub fn revoked_told(&self) -> PathBuf {
+        self.cache.join("revoked-told")
+    }
+
     /// What quick checks read of each toolchain, made from it (section 7.6).
     pub fn prepared(&self) -> PathBuf {
         self.cache.join("prepared")

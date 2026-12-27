@@ -50,6 +50,7 @@ pub(crate) fn installation(ctx: &Context) -> Result<Installation> {
 /// After a command: tells a newer release an earlier check found, and starts a check when one is
 /// due. The command's own result stands whatever goes wrong here, and `rack self check` says it.
 pub(crate) fn after_command(ctx: &Context, line: &Line, global: &Global, styles: Styles, off: bool) {
+    tell_revoked(ctx, line, global, styles);
     let Some(source) = &ctx.releases else { return };
     let looks = !global.offline && !ctx.cancel.is_cancelled() && !matches!(line.command.name.split(' ').next(), Some("run" | "lsp" | "setup" | "self"));
     let setting = Setting { released: true, ci: in_ci(ctx.getenv), off, looks };
@@ -65,6 +66,19 @@ pub(crate) fn after_command(ctx: &Context, line: &Line, global: &Global, styles:
     }
     if rack_release::start_check(&state, &source.line, setting, now) {
         let _ = (ctx.background)(&rack.dirs.update_log());
+    }
+}
+
+/// Tells a person that a program they installed was revoked, at most once a day. It needs no network and is no check for a
+/// newer rack, so turning that off leaves it.
+fn tell_revoked(ctx: &Context, line: &Line, global: &Global, styles: Styles) {
+    let reads = ctx.attached.stderr && !global.asked.json && !global.asked.quiet && !in_ci(ctx.getenv);
+    // The list says it anyway, and what a program or an editor writes is not to be written into.
+    if !reads || line.on(crate::LIST) || ctx.cancel.is_cancelled() || matches!(line.command.name, "run" | "lsp" | "self uninstall") {
+        return;
+    }
+    if let Some(says) = crate::programs::revoked_line(ctx, Time::now()) {
+        ctx.err(&format!("{} {says}\n", styles.err.paint(Paint::Doubtful, "warning:")));
     }
 }
 
@@ -172,7 +186,12 @@ fn set_up(s: &Session, toolchain: &SetupToolchain, modify_path: bool) -> Result<
 
 pub(crate) fn self_command(s: &Session, sub: &str) -> Result<Answer> {
     match sub {
-        "check" => self_check(s.ctx),
+        "check" => {
+            if s.line.on("background") {
+                crate::programs::refresh(s.ctx);
+            }
+            self_check(s.ctx)
+        }
         "update" => self_update(s.ctx),
         _ => self_uninstall(s),
     }
@@ -209,15 +228,22 @@ fn self_update(ctx: &Context) -> Result<Answer> {
     Ok(Answer::did(J::obj([("from", J::str(done.from.to_string())), ("to", J::str(done.to.to_string()))]), text))
 }
 
+/// The names of the installed programs, which go with rack's data folder. One that cannot be read is no reason to keep rack.
+fn programs_of(rack: &Installation) -> Vec<String> {
+    rack_programs::Programs::new(&rack.dirs).all().unwrap_or_default().into_iter().map(|p| p.name).collect()
+}
+
 fn self_uninstall(s: &Session) -> Result<Answer> {
     let rack = installation(s.ctx)?;
     if !s.line.on("yes") {
         let d = &rack.dirs;
         let package = rack.package()?;
+        let programs = programs_of(&rack);
+        let programs = if programs.is_empty() { String::new() } else { format!(", and the installed programs {}", programs.join(", ")) };
         let holds = if package.is_some() { "its toolchains, cache and settings" } else { "rack, its toolchains, cache and settings" };
         let left = package.map_or_else(String::new, |p| format!("; the rack {} installed stays until `{}`", p.manager, p.uninstall));
         let left = format!("{left}. Copies of files that you edited by hand stay");
-        let all = format!("{}, {} and {} with everything in them ({holds}), and the lines rack setup added to your shell's startup files{left}", d.data.display(), d.cache.display(), d.config.display());
+        let all = format!("{}, {} and {} with everything in them ({holds}{programs}), and the lines rack setup added to your shell's startup files{left}", d.data.display(), d.cache.display(), d.config.display());
         if s.asks() {
             s.progress.note(format!("this removes {all}"));
         }
@@ -228,6 +254,7 @@ fn self_uninstall(s: &Session) -> Result<Answer> {
             None => return Err(Error::new(Code::InvalidArgument, format!("`rack self uninstall --yes` removes {all}")).hint("give --yes to remove it")),
         }
     }
+    let programs = programs_of(&rack);
     let done = rack.uninstall()?;
     let did = match (&done.package, done.removed.is_empty()) {
         (_, true) => "rack keeps nothing here",
@@ -235,8 +262,9 @@ fn self_uninstall(s: &Session) -> Result<Answer> {
         (Some(_), _) => "removed what rack kept",
     };
     let next = done.package.map(|p| p.uninstall);
-    let result = J::obj([("removed", J::strs(&done.removed)), ("left", J::strs(&done.left.iter().map(|(p, _)| p.display().to_string()).collect::<Vec<_>>())), ("uninstall", J::opt(&next))]);
+    let result = J::obj([("removed", J::strs(&done.removed)), ("programs", J::strs(&programs)), ("left", J::strs(&done.left.iter().map(|(p, _)| p.display().to_string()).collect::<Vec<_>>())), ("uninstall", J::opt(&next))]);
     let answer = done.removed.iter().fold(Answer::did(result, did), |a, r| a.more(r.clone()));
+    let answer = if programs.is_empty() { answer } else { answer.more(format!("the installed programs {} went with it", programs.join(", "))) };
     let answer = done.left.iter().fold(answer, |a, (path, why)| a.more(format!("left {}: {why}", path.display())));
     Ok(match next {
         Some(command) => answer.more(format!("rack itself is still installed: remove it with `{command}`")),

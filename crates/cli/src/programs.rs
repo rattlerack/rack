@@ -3,9 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
+use rack_progress::Progress;
+use rack_schema::Time;
 use rack_terminal::{Choice, Paint};
+use rack_toolchain::{Check, Manager};
 use rack_workflow::{InstallOptions, InstallResult, ListedProgram, State, Taken};
 
+use crate::Context;
 use crate::json::J;
 use crate::project::workflow_env;
 use crate::speak::{Answer, Session};
@@ -175,4 +179,66 @@ pub(crate) fn uninstall(s: &Session) -> Result<Answer> {
         Some(file) => a.more(format!("{} stays: rack did not put it there", file.display())),
         None => a,
     })
+}
+
+/// Whether every installed program is as it was built and nothing in it was revoked, as rack doctor tells it.
+pub(crate) fn checked(ctx: &Context, m: &Manager) -> Check {
+    let check = |status: &str, message: String| Check { name: "programs".into(), status: status.into(), message };
+    let all = match m.catalog(ctx.cancel, true) {
+        Err(e) if e.code == Code::CacheMiss => rack_workflow::programs_list(&workflow_env(ctx, m), None),
+        cat => cat.and_then(|cat| rack_workflow::programs_list(&workflow_env(ctx, m), Some(&cat))),
+    };
+    let all = match all {
+        Err(e) => return check(rack_toolchain::WARNING, format!("rack cannot tell how the installed programs are: {e}")),
+        Ok(all) => all,
+    };
+    let wrong = |p: &ListedProgram| match p.state {
+        State::Damaged => Some(format!("the files of {} are not those that were built", p.name)),
+        State::NoCommand => Some(format!("{} is not the command of {}", p.command.display(), p.name)),
+        State::Whole => p.withdrawn.iter().find(|w| w.revoked).map(|w| format!("in {}, {} was revoked: {}", p.name, w.what, w.reason)),
+    };
+    let found: Vec<String> = all.iter().filter_map(wrong).collect();
+    match (all.len(), found.is_empty()) {
+        (0, _) => check(rack_toolchain::NOT_APPLICABLE, "none is installed".into()),
+        (_, true) => check(rack_toolchain::PASS, all.iter().map(|p| format!("{} {}", p.name, p.version.as_deref().unwrap_or_default())).collect::<Vec<_>>().join(", ")),
+        (_, false) => check(rack_toolchain::WARNING, format!("{}; `rack install --list` says what to do", found.join("; "))),
+    }
+}
+
+/// After a command: the line that says that an installed program was revoked, by the catalog that was fetched last, if it is
+/// to be said now. It is marked said first; where that cannot be done it is not said, or it would be after every command.
+pub(crate) fn revoked_line(ctx: &Context, now: Time) -> Option<String> {
+    let m = (ctx.environment)(ctx.getenv, &Progress::default()).ok()?;
+    let (at, now) = (m.dirs.revoked_told(), u64::try_from(now.unix()).ok()?);
+    // What is there of a file that is not rack's says nothing.
+    let told_at = std::fs::read_to_string(&at).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    // Most users have no program, and nothing is said twice a day: neither needs the catalog.
+    if !rack_programs::tell(true, true, told_at, now).0 || none_installed(&m) {
+        return None;
+    }
+    let cat = m.catalog(ctx.cancel, true).ok()?;
+    let found = rack_workflow::programs_revoked(&workflow_env(ctx, &m), &cat).ok()?;
+    let (says, told_at) = rack_programs::tell(true, !found.is_empty(), told_at, now);
+    if !says {
+        return None;
+    }
+    rack_project::write_file_atomic(&at, told_at.to_string().as_bytes(), 0o600).ok()?;
+    let (name, version, w) = found.first()?;
+    let what = if w.what == format!("{name} {version}") { format!("the installed {} was revoked", w.what) } else { format!("{}, which the installed {name} {version} was built with, was revoked", w.what) };
+    let more = if found.len() > 1 { format!("; {} more: `rack install --list`", found.len() - 1) } else { String::new() };
+    Some(format!("{what}: {}: `rack uninstall {name}` removes it{more}", w.reason))
+}
+
+fn none_installed(m: &Manager) -> bool {
+    rack_programs::Programs::new(&m.dirs).all().is_ok_and(|all| all.is_empty())
+}
+
+/// Has the catalog at hand say what was revoked lately, where a program is installed: once a day, in the background.
+pub(crate) fn refresh(ctx: &Context) {
+    if let Ok(m) = (ctx.environment)(ctx.getenv, &Progress::default())
+        && !none_installed(&m)
+    {
+        // What it could not learn today, it asks again tomorrow.
+        let _ = m.catalog(ctx.cancel, false);
+    }
 }

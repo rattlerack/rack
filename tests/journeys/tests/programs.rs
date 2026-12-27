@@ -242,3 +242,66 @@ fn a_damaged_program_is_told_and_built_again() {
     assert!(builds(&good(at(&w, 2, &["install", "framed"]))));
     assert_eq!(answers(&w, "framed").as_deref(), Some("hello there\n"));
 }
+
+// Every other command knows a program for what it is.
+#[test]
+fn other_commands_know_a_program() {
+    let w = world("programs-known");
+    let add = |release: &str| at(&w, 2, &["add", release]).within(&w, "app");
+    let manifest = fs::read(w.at("app/rack.toml")).unwrap();
+    let e = refused(add("framed@0.1.0"), 5, "framed@0.1.0 is a program, and a project is built from libraries alone");
+    assert!(e.stderr.contains("`rack install framed` installs it") && fs::read(w.at("app/rack.toml")).unwrap() == manifest, "{e:?}");
+    good(add("left@1.0.0"));
+
+    let e = good(at(&w, 2, &["info", "framed"]));
+    assert!(e.stdout.contains("a program:    `rack install framed@0.1.0`"), "{e:?}");
+    assert_eq!(result(&good(at(&w, 2, &["--json", "info", "framed"])))["kind"], "bin");
+    assert_eq!(result(&good(at(&w, 2, &["--json", "--offline", "info", "left"])))["kind"], "lib");
+    // Offline, and with no source cached, rack says that it does not know.
+    let e = good(at(&w, 2, &["--offline", "info", "demanding"]));
+    assert!(e.stderr.contains("is not known here") && !e.stdout.contains("a program") && !e.stdout.contains("a library"), "{e:?}");
+
+    let doctor = |catalog| at(&w, catalog, &["doctor"]).run().stdout.lines().find(|l| l.starts_with("programs ")).unwrap().split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+    assert_eq!(doctor(2), "not-applicable none is installed");
+    good(at(&w, 2, &["install", "framed"]));
+    assert_eq!(doctor(2), "pass framed 0.1.0");
+    good(at(&w, 5, &["search", "framed"]));
+    assert_eq!(doctor(5), "warning in framed, framed 0.1.0 was revoked: framed 0.1.0 has a defect; `rack install --list` says what to do");
+
+    let e = refused(at(&w, 5, &["self", "uninstall"]), 2, "and the installed programs framed)");
+    assert!(answers(&w, "framed").is_some(), "{e:?}");
+    let r = result(&good(at(&w, 5, &["--json", "self", "uninstall", "--yes"])));
+    assert!(r["programs"] == serde_json::json!(["framed"]) && answers(&w, "framed").is_none(), "{r}");
+}
+
+// A program that was revoked is told of on a terminal, after any command, once a day and by the catalog at hand. It starts.
+#[test]
+fn a_revoked_program_is_told_of_once_a_day() {
+    let w = world("programs-revoked");
+    let says = "warning: the installed framed 0.1.0 was revoked: framed 0.1.0 has a defect: `rack uninstall framed` removes it";
+    let told = |cmd: Cmd| {
+        let e = good(cmd.terminals(false, false, true).size(200, 30));
+        e.screen.iter().any(|l| l.contains(says))
+    };
+    let search = |catalog| at(&w, catalog, &["search", "framed"]);
+    assert!(!told(search(5)), "nothing is installed");
+    let w = world("programs-revoked-since");
+    let search = |catalog| at(&w, catalog, &["search", "framed"]);
+    good(at(&w, 2, &["install", "framed"]));
+    assert!(!told(search(3)) && !told(search(4)), "yanked cans are no reason");
+    // Not to a program, nor in CI, and what is not said is not taken for said.
+    good(search(5));
+    assert!(!told(search(5).env("CI", Some("true"))) && !told(at(&w, 5, &["-q", "search", "framed"])));
+    let e = good(at(&w, 5, &["--json", "search", "framed"]).terminals(false, false, true));
+    assert!(!e.screen.iter().any(|l| l.contains("revoked")), "{e:?}");
+
+    assert!(told(search(5)));
+    assert!(!told(search(5)) && !told(at(&w, 5, &["--offline", "search", "framed"])), "it was said today");
+    let at_file = w.at("home/.cache/rattlerack/revoked-told");
+    let when: u64 = fs::read_to_string(&at_file).unwrap().parse().unwrap();
+    fs::write(&at_file, (when - 86_400).to_string()).unwrap();
+    assert!(told(at(&w, 5, &["--offline", "search", "framed"])), "a day later, with no network");
+    assert_eq!(answers(&w, "framed").as_deref(), Some("hello there\n"));
+    fs::write(&at_file, "0").unwrap();
+    assert!(!told(at(&w, 5, &["uninstall", "framed"])), "it is gone");
+}
