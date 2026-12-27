@@ -20,5 +20,5 @@ file, and colors for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
 It needs [rack](https://rattlerack.com), which it finds on `PATH` or where `rack setup` puts it; the setting `rack.path`
 names another. A folder that you have not trusted gets colors only, because a check compiles the project.
 
-> RattleRack is independent tooling, not affiliated with or endorsed by Rattle's authors. Rattle is experimental research
-> software: a passing check is not a build's verdict, nor a guarantee for production.
+> RattleRack is independent, community-operated tooling, not affiliated with or endorsed by Rattle's authors. Rattle is
+> experimental research software: a passing check is not a build's verdict, nor a guarantee for production.
