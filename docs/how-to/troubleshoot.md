@@ -208,6 +208,11 @@ A file could not be read or written (check permissions and free space), or anoth
 holds the project's or the toolchain store's lock. Wait for it to finish; locks are released when their
 command ends, even if it was killed.
 
+"rack was cut off while it changed FILE, which was edited since" means that rack or the computer was stopped in the middle of a
+command such as `rack lock`, and that you changed FILE before the next one. rack finishes such a change by itself, but never
+writes over an edit. Compare FILE with the new one at the path that the error gives, put what you want into FILE, remove the folder
+that it names, and run `rack lock`.
+
 ## POLICY (exit 8)
 
 `rack can prepare` refused the library: the message names the rule. `name` means that the name is taken,

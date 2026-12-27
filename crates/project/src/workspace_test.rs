@@ -268,6 +268,10 @@ fn a_crash_at_any_step_leaves_all_old_or_all_new() {
         seen.extend(found);
         let left: Vec<_> = fs::read_dir(cut.join(".rack")).unwrap().flatten().map(|e| e.file_name()).filter(|n| n != "project.lock").collect();
         assert!(left.is_empty(), "cut off after step {step}: {left:?} is left");
+        for folder in ["", "crates/a", "crates/deep/c", "b"] {
+            let beside: Vec<_> = fs::read_dir(cut.join(folder)).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().starts_with(".rack-tmp-")).collect();
+            assert!(beside.is_empty(), "cut off after step {step}: {beside:?} is left in {folder:?}");
+        }
     }
     assert!(steps.get() >= 10 && seen.len() == 2, "{} steps, {seen:?}", steps.get());
     for dir in [top, copies] {

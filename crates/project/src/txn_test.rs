@@ -40,35 +40,62 @@ fn commit_replaces_every_file() {
     remove_tree(&dir).unwrap();
 }
 
-/// The journal as Go's encoding/json writes it.
-fn go_journal(entries: &[(&str, &str)]) -> String {
-    let items: Vec<String> = entries.iter().map(|(n, d)| format!("{{\"name\":\"{n}\",\"sha256\":\"{}\"}}", sha256(d.as_bytes()))).collect();
-    format!("[{}]", items.join(","))
+/// Leaves in `dir` what a rack that was cut off after its commit does: of each file its name, its bytes before, if it was there,
+/// and its new ones.
+fn cut_off(dir: &std::path::Path, changes: &[(&str, Option<&str>, &str)]) -> std::path::PathBuf {
+    let txn = dir.join(STATE_DIR).join("txn");
+    fs::create_dir_all(&txn).unwrap();
+    let digest = |text: &str| format!("\"{}\"", sha256(text.as_bytes()));
+    let entry = |(name, before, after): &(&str, Option<&str>, &str)| format!("{{\"after\":{},\"before\":{},\"name\":\"{name}\"}}", digest(after), before.map_or("null".into(), digest));
+    fs::write(txn.join("journal.json"), format!("[{}]", changes.iter().map(entry).collect::<Vec<_>>().join(","))).unwrap();
+    changes.iter().for_each(|(name, _, after)| fs::write(txn.join(name), after).unwrap());
+    txn
 }
 
-// A crash after the commit point: the journal and some staged files remain, one file already
-// moved. Opening the project finishes the transaction.
+// A crash after the commit point: the journal and the staged files remain, and one file is already
+// in place. Opening the project finishes the transaction.
 #[test]
 fn open_finishes_a_committed_transaction() {
     let dir = temp_dir("finish");
     fs::write(dir.join(MANIFEST_FILE), "old manifest").unwrap();
-    fs::write(dir.join(LOCK_FILE), "new lock").unwrap(); // already moved
-    let txn = dir.join(STATE_DIR).join("txn");
-    fs::create_dir_all(&txn).unwrap();
-    fs::write(txn.join(MANIFEST_FILE), "new manifest").unwrap();
-    fs::write(txn.join("journal.json"), go_journal(&[(MANIFEST_FILE, "new manifest"), (LOCK_FILE, "new lock")])).unwrap();
+    fs::write(dir.join(LOCK_FILE), "new lock").unwrap();
+    // The third was cut off while it was written beside its place.
+    let half = dir.join(format!("{TEMP_PREFIX}txn-{MODULE_FILE}"));
+    fs::write(&half, "new mo").unwrap();
+    let txn = cut_off(&dir, &[(MANIFEST_FILE, Some("old manifest"), "new manifest"), (LOCK_FILE, None, "new lock"), (MODULE_FILE, None, "new module")]);
     Project::open(&dir, SECOND).unwrap().close().unwrap();
-    assert_eq!(read(&dir.join(MANIFEST_FILE)), "new manifest", "the transaction was not finished");
-    assert_eq!(read(&dir.join(LOCK_FILE)), "new lock");
-    assert!(!txn.exists(), "the transaction folder remains");
+    for (name, want) in [(MANIFEST_FILE, "new manifest"), (LOCK_FILE, "new lock"), (MODULE_FILE, "new module")] {
+        assert_eq!(read(&dir.join(name)), want, "the transaction was not finished");
+    }
+    assert!(!txn.exists() && !half.exists(), "something of the transaction remains");
     remove_tree(&dir).unwrap();
 }
 
-// The journal's bytes are fixed, so that any rack finishes a transaction another began.
+// A file that somebody edited, made or removed after the crash is theirs. None is written then, the others neither, and
+// the error says which it is, where the new one lies, and how to go on.
 #[test]
-fn commit_writes_the_journal_as_fixed() {
-    let entries = vec![(LOCK_FILE.to_string(), sha256(b"l")), (MANIFEST_FILE.to_string(), sha256(b"m"))];
-    assert_eq!(String::from_utf8(txn::journal_for_test(&entries)).unwrap(), go_journal(&[(LOCK_FILE, "l"), (MANIFEST_FILE, "m")]));
+fn a_file_that_was_edited_since_is_never_written_over() {
+    for (what, now) in [("edited", Some("mine")), ("removed", None)] {
+        let dir = temp_dir("edited");
+        fs::write(dir.join(LOCK_FILE), "old lock").unwrap();
+        now.iter().for_each(|text| fs::write(dir.join(MANIFEST_FILE), text).unwrap());
+        let txn = cut_off(&dir, &[(LOCK_FILE, Some("old lock"), "new lock"), (MANIFEST_FILE, Some("old manifest"), "new manifest")]);
+        for _ in 0..2 {
+            let err = Project::open(&dir, SECOND).unwrap_err();
+            assert!(err.code == Code::Io && err.to_string().contains("rack.toml, which was edited since") && err.details["file"] == MANIFEST_FILE, "{what}: {err}");
+            assert!(read(&dir.join(LOCK_FILE)) == "old lock" && dir.join(MANIFEST_FILE).exists() == now.is_some() && read(&txn.join(MANIFEST_FILE)) == "new manifest", "{what}");
+        }
+        // As the error says.
+        fs::copy(txn.join(MANIFEST_FILE), dir.join(MANIFEST_FILE)).unwrap();
+        remove_tree(&txn).unwrap();
+        Project::open(&dir, SECOND).unwrap().close().unwrap();
+        remove_tree(&dir).unwrap();
+    }
+    let dir = temp_dir("made");
+    fs::write(dir.join(LOCK_FILE), "mine").unwrap();
+    cut_off(&dir, &[(LOCK_FILE, None, "new lock")]);
+    assert!(Project::open(&dir, SECOND).is_err() && read(&dir.join(LOCK_FILE)) == "mine", "one that was made since");
+    remove_tree(&dir).unwrap();
 }
 
 // A crash before the commit point leaves only a staging folder, which is discarded: the
@@ -90,8 +117,24 @@ fn open_discards_an_uncommitted_transaction() {
 #[test]
 fn open_refuses_a_damaged_transaction() {
     let dir = temp_dir("damaged");
-    fs::create_dir_all(dir.join(STATE_DIR).join("txn")).unwrap();
-    assert_eq!(Project::open(&dir, SECOND).unwrap_err().code, Code::Io);
+    let txn = dir.join(STATE_DIR).join("txn");
+    fs::create_dir_all(&txn).unwrap();
+    let refused = |says: &str| {
+        let err = Project::open(&dir, SECOND).unwrap_err();
+        assert!(err.code == Code::Io && err.to_string().contains(says), "{says}: {err}");
+        assert!(!dir.join(LOCK_FILE).exists());
+    };
+    refused("it has no journal");
+    let digest = sha256(b"new lock");
+    for bad in ["{}", "[7]", "[{\"name\":\"rack.lock\"}]", &format!("[{{\"after\":\"{digest}\",\"name\":\"rack.lock\"}}]"), "[{\"after\":\"00\",\"before\":null,\"name\":\"rack.lock\"}]"] {
+        fs::write(txn.join("journal.json"), bad).unwrap();
+        refused("its journal does not parse");
+    }
+    cut_off(&dir, &[("src", None, "new lock")]);
+    refused("its journal names src");
+    cut_off(&dir, &[(LOCK_FILE, None, "new lock")]);
+    fs::write(txn.join(LOCK_FILE), "half").unwrap();
+    refused("it has not the new rack.lock");
     remove_tree(&dir).unwrap();
 }
 

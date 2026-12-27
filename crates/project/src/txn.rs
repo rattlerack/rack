@@ -80,39 +80,53 @@ pub(crate) fn make_temp_dir(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
     }
 }
 
-/// The journal of a committed transaction: each file's name and the SHA-256 of its new bytes,
-/// sorted by name, as Go's encoding/json writes the list.
-fn journal(entries: &[(String, String)]) -> Vec<u8> {
-    let v = Value::arr(entries.iter().map(|(name, digest)| Value::obj(vec![rack_schema::m("name", Value::str(name)), rack_schema::m("sha256", Value::str(digest))])).collect());
-    rack_schema::canonical(&v).expect("a journal of names and digests encodes")
+/// A file that a transaction replaces: its path, and the SHA-256 of the bytes that it had before, if it was there, and of
+/// its new ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    name: String,
+    before: Option<String>,
+    after: String,
 }
 
-/// Reads a journal: a list of objects, each with a string name and sha256. Other members are
-/// ignored, as Go's encoding/json ignores them.
-fn read_journal(data: &[u8]) -> std::result::Result<Vec<(String, String)>, String> {
+/// The journal of a committed transaction: its files, sorted by name.
+fn journal(entries: &[Entry]) -> Vec<u8> {
+    let of = |e: &Entry| Value::obj(vec![rack_schema::m("after", Value::str(&e.after)), rack_schema::m("before", e.before.as_ref().map_or(Value::Null, Value::str)), rack_schema::m("name", Value::str(&e.name))]);
+    rack_schema::canonical(&Value::arr(entries.iter().map(of).collect())).expect("a journal of names and digests encodes")
+}
+
+/// Reads a journal, which has just what [`journal`] writes.
+fn read_journal(data: &[u8]) -> std::result::Result<Vec<Entry>, String> {
     let v = rack_schema::parse(data, Mode::IJson, 0).map_err(|e| e.to_string())?;
     let Value::Array(items) = v else { return Err("it is not a list".into()) };
-    let field = |members: &[Member], name: &str| -> std::result::Result<String, String> {
-        match members.iter().find(|m| m.name == name).map(|m| &m.value) {
-            Some(Value::String(s)) => Ok(s.clone()),
-            None | Some(Value::Null) => Ok(String::new()),
-            Some(other) => Err(format!("its {name} is a {}", other.kind())),
-        }
+    let digest = |v: &Value| match v {
+        Value::String(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => Ok(s.clone()),
+        _ => Err("an entry has something else than a digest".to_string()),
     };
-    items
-        .iter()
-        .map(|item| match item {
-            Value::Object(members) => Ok((field(members, "name")?, field(members, "sha256")?)),
-            other => Err(format!("an entry is a {}", other.kind())),
-        })
-        .collect()
+    let entry = |item: &Value| {
+        let Value::Object(members) = item else { return Err(format!("an entry is a {}", item.kind())) };
+        let of = |name: &str| members.iter().find(|m: &&Member| m.name == name).map(|m| &m.value).ok_or_else(|| format!("an entry has no {name}"));
+        let before = match of("before")? {
+            Value::Null => None,
+            v => Some(digest(v)?),
+        };
+        let Value::String(name) = of("name")? else { return Err("an entry's name is no text".into()) };
+        Ok(Entry { name: name.clone(), before, after: digest(of("after")?)? })
+    };
+    items.iter().map(entry).collect()
+}
+
+/// Where a file's new bytes lie before they are renamed over it: beside it, so that the rename stays on one disk. The name
+/// is always the same, so that what a crash leaves there is written over, or removed, by the operation that goes on.
+fn beside(target: &Path) -> PathBuf {
+    target.with_file_name(format!("{TEMP_PREFIX}{TXN_NAME}-{}", target.file_name().unwrap_or_default().to_string_lossy()))
 }
 
 /// Puts the entries of a staging folder and of every folder below it that holds one of these files
 /// on disk, the deepest first: the rename that commits them must lead to all of them after a power
 /// cut too.
-fn sync_staged(staging: &Path, entries: &[(String, String)]) -> Result<()> {
-    let mut folders: Vec<&Path> = entries.iter().flat_map(|(name, _)| Path::new(name).ancestors().skip(1)).collect();
+fn sync_staged(staging: &Path, entries: &[Entry]) -> Result<()> {
+    let mut folders: Vec<&Path> = entries.iter().flat_map(|e| Path::new(&e.name).ancestors().skip(1)).collect();
     folders.sort_by_key(|f| (std::cmp::Reverse(f.components().count()), *f));
     folders.dedup();
     folders.into_iter().try_for_each(|f| if f.as_os_str().is_empty() { Ok(()) } else { sync_dir(&staging.join(f)) })?;
@@ -162,9 +176,9 @@ impl Project {
 
     /// Replaces the given files of the project, all or none: each new file is written and
     /// synced in a temporary folder with a journal of the set; the folder is renamed to
-    /// .rack/txn, which commits the transaction; then each file is renamed into place and the
-    /// folder removed. A crash before the commit leaves the project as it was; one after it is
-    /// finished when the project is next opened.
+    /// .rack/txn, which commits the transaction; then each file is copied beside the one it replaces and renamed over it,
+    /// and the folder removed. A crash before the commit leaves the project as it was; one after it is
+    /// finished when the project is next opened. The project may be on another disk than rack's folder.
     pub fn commit(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
         if files.is_empty() {
             return Ok(());
@@ -174,13 +188,13 @@ impl Project {
             if !transacted(name) {
                 return Err(Error::new(Code::Internal, format!("a project transaction cannot write {name}")));
             }
-            entries.push((name.clone(), sha256(data)));
+            entries.push(Entry { name: name.clone(), before: self.digest_of(name)?, after: sha256(data) });
         }
         let state = self.state("");
         let staging = make_temp_dir(&state, &format!("{TEMP_PREFIX}{TXN_NAME}-")).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project's files"))?;
         let committed = (|| {
-            for (name, _) in &entries {
-                write_new(&staging.join(name), &files[name])?;
+            for e in &entries {
+                write_new(&staging.join(&e.name), &files[&e.name])?;
                 changed();
             }
             write_new(&staging.join(JOURNAL_NAME), &journal(&entries))?;
@@ -198,6 +212,20 @@ impl Project {
         self.finish()
     }
 
+    /// The digest of one of the project's files as it is now, if it is there.
+    fn digest_of(&self, name: &str) -> Result<Option<String>> {
+        if skills::is_skills_own(name) {
+            let mut above: Vec<&str> = name.split('/').collect();
+            above.pop();
+            match folders::find(&self.dir, &above) {
+                folders::Found::Folder(_) => {}
+                folders::Found::None => return Ok(None),
+                folders::Found::Refused(at) => return Err(Error::new(Code::Io, folders::refused(&at))),
+            }
+        }
+        Ok(read_bounded(&self.dir.join(name), PROJECT_FILE_LIMIT)?.map(|data| sha256(&data)))
+    }
+
     /// Finishes a committed transaction, if one is left.
     fn recover(&self) -> Result<()> {
         match fs::symlink_metadata(self.state(TXN_NAME)) {
@@ -206,35 +234,55 @@ impl Project {
         }
     }
 
-    /// Moves a committed transaction's files into place. A file already moved has left the
-    /// folder; it must then hold the journal's bytes.
+    /// Puts a committed transaction's files in place. A file that has its new bytes is done, and one that has the bytes from
+    /// before is replaced. Any other was edited since the transaction was cut off: then nothing is written over.
     fn finish(&self) -> Result<()> {
         let txn = self.state(TXN_NAME);
         let shown = txn.display();
         let data = fs::read(txn.join(JOURNAL_NAME)).map_err(|e| Error::wrap(Code::Io, e, format!("{shown} is damaged: it has no journal")))?;
         let entries = read_journal(&data).map_err(|e| Error::wrap(Code::Io, io::Error::other(e), format!("{shown} is damaged: its journal does not parse")))?;
-        for (name, digest) in &entries {
+        let mut replace = Vec::new();
+        for e in &entries {
+            let name = &e.name;
             if !transacted(name) {
                 return Err(Error::new(Code::Io, format!("{shown} is damaged: its journal names {name}")));
             }
-            let staged = txn.join(name);
-            let target = self.dir.join(name);
-            if fs::symlink_metadata(&staged).is_ok() {
-                if skills::is_skills_own(name) {
-                    self.make_folders_of(name)?;
-                }
-                fs::rename(&staged, &target).map_err(|e| Error::wrap(Code::Io, e, format!("cannot replace {}", target.display())))?;
-                changed();
-                sync_dir(target.parent().expect("a project's file lies in a folder"))?;
+            let now = self.digest_of(name)?;
+            // What a crash left there is no file of the project's, whatever becomes of the transaction.
+            let left = beside(&self.dir.join(name));
+            match fs::remove_file(&left) {
+                Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Err(Error::wrap(Code::Io, e, format!("cannot remove {}", left.display()))),
+                _ => {}
+            }
+            if now.as_ref() == Some(&e.after) {
                 continue;
             }
-            match fs::read(&target) {
-                Ok(got) if sha256(&got) == *digest => {}
-                _ => return Err(Error::new(Code::Io, format!("{shown} is damaged: {name} is neither staged nor in place"))),
+            if now != e.before {
+                return Err(Error::new(Code::Io, format!("rack was cut off while it changed {name}, which was edited since: nothing is written over"))
+                    .hint(format!("what rack would have written is {}: put what you want into {name}, then remove {shown}", txn.join(name).display()))
+                    .with("file", name.clone())
+                    .with("folder", shown.to_string()));
             }
+            let new = read_bounded(&txn.join(name), PROJECT_FILE_LIMIT)?.filter(|data| sha256(data) == e.after);
+            replace.push((name, new.ok_or_else(|| Error::new(Code::Io, format!("{shown} is damaged: it has not the new {name}")))?));
+        }
+        for (name, data) in replace {
+            if skills::is_skills_own(name) {
+                self.make_folders_of(name)?;
+            }
+            let target = self.dir.join(name);
+            let new = beside(&target);
+            write_new(&new, &data)?;
+            changed();
+            fs::rename(&new, &target).map_err(|e| {
+                let _ = fs::remove_file(&new);
+                Error::wrap(Code::Io, e, format!("cannot replace {}", target.display()))
+            })?;
+            changed();
+            sync_dir(target.parent().expect("a project's file lies in a folder"))?;
         }
         sync_dir(&self.dir)?;
-        // The transaction ends whole, its journal and the members' empty folders at once: what a
+        // The transaction ends whole, its journal and the members' folders at once: what a
         // crash leaves of it from here on is a temporary folder, which the next operation clears.
         let state = self.state("");
         let done = state.join(format!("{TEMP_PREFIX}{TXN_NAME}-{}", random_suffix()));
@@ -273,9 +321,4 @@ impl Project {
         write_file_atomic(&path, data, 0o644)?;
         Ok(path)
     }
-}
-
-#[cfg(test)]
-pub(crate) fn journal_for_test(entries: &[(String, String)]) -> Vec<u8> {
-    journal(entries)
 }
