@@ -55,7 +55,7 @@ cmp rack.lock ORIGINAL/rack.lock
 ```
 
 `rack fetch` also installs the toolchain that the lock names, if the host lacks it. `rack build` builds exactly the locked graph, and `cmp` shows the lock is the same bytes. Every build
-runs in the sandbox at the same internal paths, whatever folder the project is in; to compare the
+runs in the sandbox at the same internal paths, whatever folder the project is in (on a Mac they are the same for one user); to compare the
 results, compare the executables' SHA-256 (`sha256sum .rack/out/NAME` on each host).
 
 The two are the same bytes though the hosts have different distributions, versions of GCC and C libraries:
