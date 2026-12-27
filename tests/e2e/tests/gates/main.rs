@@ -9,6 +9,7 @@
 //! - the others build with the real toolchain on a supported host, and are skipped elsewhere.
 
 mod consumer;
+mod debug;
 mod editor;
 mod failures;
 mod measures;
@@ -33,7 +34,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 15] = [
+    let tests: [Test; 16] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -45,6 +46,7 @@ fn main() {
         ("what_the_skills_say_holds_on_the_toolchain", skills::what_the_skills_say_holds_on_the_toolchain),
         ("an_editor_is_told_what_a_check_finds", editor::an_editor_is_told_what_a_check_finds),
         ("a_real_build_is_seen_told_and_cancelled", terminal::a_real_build_is_seen_told_and_cancelled),
+        ("a_program_is_stepped_through_in_a_debugger", debug::a_program_is_stepped_through_in_a_debugger),
         ("a_year_old_catalog_stops_nothing", old_catalog::a_year_old_catalog_stops_nothing),
         ("t07_publication", publication::t07_publication),
         ("seeds_and_the_example", seeds::seeds_and_the_example),
