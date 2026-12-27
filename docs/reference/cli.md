@@ -260,8 +260,8 @@ when all of these are the same as then:
 Otherwise it builds first. On stderr it says which, unless this is the program's first build:
 
 ```text
-note: uses the program built at 14:02
-note: builds again: src/main.rt has changed
+uses the program built at 14:02
+builds again: src/main.rt has changed
 ```
 
 rack compares with a record that it keeps in `$XDG_CACHE_HOME/rattlerack/builds/`, and never with anything in the project. So
