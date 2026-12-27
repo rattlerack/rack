@@ -21,7 +21,9 @@ use serde_json::{Value, json};
 
 use crate::layout::{self, Crate, EDITOR, Layout, PROJECT, given};
 use crate::sources::EDITOR_FOLDER;
-use crate::{place, wire};
+use rack_workflow::wire;
+
+use crate::place;
 
 /// Held by the server whose folder it is in.
 const HELD: &str = "held.lock";

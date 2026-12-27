@@ -20,7 +20,9 @@ use crate::typing::decide::{self, Comes, Reply, Wait};
 use crate::typing::join::Place;
 use crate::typing::offer::{self, Takes, Typed};
 use crate::typing::program::{About as Of, Files, Programs, Said, Settled};
-use crate::{layout, place, proofs, wire};
+use rack_workflow::wire;
+
+use crate::{layout, place, proofs};
 
 /// What the server runs with.
 pub struct Setup {

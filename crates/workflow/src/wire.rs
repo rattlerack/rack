@@ -1,11 +1,12 @@
-//! The protocol's messages on a stream: JSON, each after a header that gives its length.
+//! The messages of an editor's protocols on a stream, the language server's and the debugger's: JSON, each after a header that gives its
+//! length.
 
 use std::io::{self, BufRead, Read, Write};
 
 use serde_json::Value;
 
 /// The longest message taken: a source file of rack's is far smaller, and a header cannot ask for all memory.
-const MAX_MESSAGE: usize = 64 << 20;
+pub const MAX_MESSAGE: usize = 64 << 20;
 
 fn bad(what: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what.into())

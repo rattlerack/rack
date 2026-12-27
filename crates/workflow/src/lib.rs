@@ -19,6 +19,7 @@ mod proofs;
 mod quick;
 mod reach;
 mod staged;
+pub mod wire;
 
 pub use archive::{check_can_archive, generation_toolchain};
 pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_toolchain};

@@ -22,7 +22,6 @@ mod server;
 pub mod session;
 mod sources;
 pub mod typing;
-mod wire;
 
 pub use server::{Setup, serve};
 pub use sources::Stores;
