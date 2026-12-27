@@ -1,7 +1,7 @@
 //! The frozen commands, which read everything from the lock: fetch, build, test, verify, run and
 //! deps, and cache prune.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -525,25 +525,29 @@ pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildRes
 fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let (mut there, mut changed) = (BTreeMap::new(), vec![]);
     let mut st = frozen_staged(e, pr);
-    let not_proved = without_here(e, pr, &mut st, Purpose::Build);
+    let mut not_proved = without_here(e, pr, &mut st, Purpose::Build);
+    let mut left_out = BTreeSet::new();
     for (name, found) in built_already(e, pr, &st)? {
         match found {
-            Found::Built { at, reach, .. } => {
+            Found::Built { at, reach, without, .. } => {
                 say_reach(e, &name, reach.as_ref());
-                there.insert(name, (at, reach));
+                left_out.extend(without.iter().cloned());
+                there.insert(name, (at, reach, without.is_empty()));
             }
             Found::Build { why } => {
                 let of = if pr.picked.len() == 1 { String::new() } else { format!("{name} ") };
                 why.iter().for_each(|why| e.progress.note(format!("builds {of}again: {why}")));
+                left_out.extend(st.without_below(&name));
                 changed.push(name);
             }
         }
     }
     let none = || BuildResult { workspace: pr.w.listed, built: vec![], toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, not_proved: vec![], results: None };
     let mut r = if changed.is_empty() { none() } else { build_prepared(e, pr, changed, Purpose::Build)? };
-    for (name, (at, reach)) in there {
-        r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name), name });
+    for (name, (at, reach, whole)) in there {
+        r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name).map(|_| whole), name });
     }
+    not_proved.retain(|can| left_out.contains(&can.name));
     (r.proofs_checked, r.not_proved) = (not_proved.is_empty(), not_proved);
     r.built.sort_by_key(|b| pr.picked.iter().position(|n| *n == b.name));
     Ok(r)
@@ -684,14 +688,16 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>,
     only.map_or(Ok(()), crate::named::validate)?;
     with_prepared(e, dir, pick, offline, |pr| {
         let mut st = frozen_staged(e, pr);
-        let not_proved = without_here(e, pr, &mut st, Purpose::Test);
+        let mut not_proved = without_here(e, pr, &mut st, Purpose::Test);
+        let mut without_now = BTreeSet::new();
         let mut files = st.target_files_now()?;
         let toolchain = &pr.inst().record.archive_sha256;
         let (mut there, mut complete, mut changed) = (vec![], vec![], vec![]);
         for name in &pr.picked {
             let now = inputs(pr, &st, name, files.remove(name).unwrap_or_default());
             match records(&pr.p, &st, name).look_tests(only, again, &now, |key| crate::proofs::imported_now(e, toolchain, key))? {
-                FoundTests::Passed { at, target, tests, left_out, all } => {
+                FoundTests::Passed { at, target, tests, left_out, all, without } => {
+                    without_now.extend(without);
                     complete.push(all);
                     there.push(Tested { name: name.clone(), target, tests, left_out, unchanged_since: Some(at) });
                 }
@@ -716,8 +722,13 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>,
         }
         if !changed.is_empty() {
             let names = if only.is_some() { std::mem::take(&mut there); pr.picked.clone() } else { changed.into_iter().map(|(name, _)| name).collect() };
+            if only.is_some() {
+                without_now.clear();
+            }
+            names.iter().for_each(|name| without_now.extend(st.without_below(name)));
             there.extend(test_prepared(e, pr, names, only)?);
         }
+        not_proved.retain(|can| without_now.contains(&can.name));
         there.sort_by_key(|t| pr.picked.iter().position(|n| *n == t.name));
         Ok(TestResult { workspace: pr.w.listed, tested: there, passed: true, only: only.map(str::to_string), not_proved })
     })
@@ -1016,19 +1027,27 @@ impl UntilStarted {
 /// else the one that it builds.
 fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Vec<u8>> {
     let mut st = frozen_staged(e, pr);
-    without_here(e, pr, &mut st, Purpose::Build);
+    let not_proved = without_here(e, pr, &mut st, Purpose::Build);
+    let say_not_whole = |cans: Vec<NotProved>| {
+        if !cans.is_empty() {
+            e.progress.note(crate::without::not_whole(name, &cans, crate::without::PROVE_WHOLE));
+        }
+    };
     let (_, found) = built_already(e, pr, &st)?.remove(0);
     match found {
-        Found::Built { data, at, reach } => {
+        Found::Built { data, at, reach, without } => {
             e.progress.note(format!("uses the program built at {}", clock(at)));
             say_reach(e, name, reach.as_ref());
+            say_not_whole(not_proved.into_iter().filter(|can| without.contains(&can.name)).collect());
             Ok(data)
         }
         Found::Build { why } => {
             why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
             let made = build_prepared(e, pr, vec![name.to_string()], Purpose::Build);
             crate::clear::tidy(e);
-            let built = &made?.built[0].artifact_path;
+            let made = made?;
+            let built = &made.built[0].artifact_path;
+            say_not_whole(made.not_proved);
             fs::read(built).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", built.display())))
         }
     }

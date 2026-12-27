@@ -144,7 +144,8 @@ impl Record {
 /// What there is of the last build.
 pub(crate) enum Found {
     /// What a build now would make is there. `data` are the bytes of its first file, the very ones that were checked.
-    Built { data: Vec<u8>, at: Time, reach: Option<Reach> },
+    /// `without` are the cans whose proofs it left out.
+    Built { data: Vec<u8>, at: Time, reach: Option<Reach>, without: BTreeSet<String> },
     /// It has to be built, and why, when the user would not expect it.
     Build { why: Option<String> },
 }
@@ -152,8 +153,8 @@ pub(crate) enum Found {
 /// What there is of the last pass of the tests.
 pub(crate) enum FoundTests {
     /// They passed on what a run now would be made from: those asked for that ran, and how many others there are. `all` is the
-    /// whole record, where it names every test.
-    Passed { at: Time, target: Option<String>, tests: Vec<String>, left_out: usize, all: Option<Passed> },
+    /// whole record, where it names every test, and `without` the cans whose proofs the run left out.
+    Passed { at: Time, target: Option<String>, tests: Vec<String>, left_out: usize, all: Option<Passed>, without: BTreeSet<String> },
     /// They have to run, and why, when the user would not expect it.
     Run { why: Option<String> },
 }
@@ -171,7 +172,7 @@ pub(crate) struct Records {
 }
 
 /// A record that has yet to be compared: nothing is known of it.
-const NOTHING: BuiltFacts = BuiltFacts { recorded: false, rack: false, toolchain: false, options: false, lock: false, files: false, imported: false, kind: RecordKind::Build, intact: false };
+const NOTHING: BuiltFacts = BuiltFacts { recorded: false, rack: false, toolchain: false, options: false, lock: false, files: false, proofs: false, imported: false, kind: RecordKind::Build, intact: false };
 
 impl Records {
     pub fn of(p: &Project, member: &str, first: String) -> Records {
@@ -249,9 +250,10 @@ impl Records {
             recorded: true,
             rack: was.rack == now.rack,
             toolchain: was.toolchain == now.toolchain,
-            options: was.options == now.options && was.without == now.without,
+            options: was.options == now.options,
             lock: was.lock == now.lock,
             files: was.files == now.files,
+            proofs: was.without.is_subset(&now.without),
             imported: record.imported.iter().all(|(key, sha256)| imported(key).as_ref() == Some(sha256)),
             kind,
             intact,
@@ -281,7 +283,7 @@ impl Records {
         match (action, there.remove(self.first.as_str())) {
             (BuiltAction::Use, Some(data)) => {
                 let reach = there.remove(Reach::file_name(&self.member).as_str()).map(|data| Reach::parse(&self.member, &data)).transpose()?;
-                Ok(Found::Built { data, at: Time::from_unix(record.at), reach })
+                Ok(Found::Built { data, at: Time::from_unix(record.at), reach, without: record.inputs.without })
             }
             (action, _) => Ok(Found::Build { why: self.why(action, Some(&record), now) }),
         }
@@ -298,7 +300,7 @@ impl Records {
         match decide_built(&need, &self.compare(&record, now, imported, RecordKind::Passed(passed.which()), true)) {
             BuiltAction::Use => {
                 let (tests, left_out) = passed.say(only);
-                Ok(FoundTests::Passed { at: Time::from_unix(record.at), target: passed.target.clone(), tests, left_out, all: passed.is_complete().then_some(passed) })
+                Ok(FoundTests::Passed { at: Time::from_unix(record.at), target: passed.target.clone(), tests, left_out, all: passed.is_complete().then_some(passed), without: record.inputs.without })
             }
             action => Ok(FoundTests::Run { why: self.why(action, Some(&record), now) }),
         }
@@ -314,6 +316,10 @@ impl Records {
             WorkWhy::OtherOptions => "the build's options have changed, such as how many processors it may use".into(),
             WorkWhy::OtherLock => "rack.lock has changed".into(),
             WorkWhy::OtherFiles => difference(&record.inputs.files, &now.files),
+            WorkWhy::MoreProofs => {
+                let there: Vec<&str> = record.inputs.without.difference(&now.without).map(String::as_str).collect();
+                format!("the proofs of {} are there now", there.join(", "))
+            }
             WorkWhy::ImportedGone => format!("an imported proof result that {} is no longer kept", if matches!(record.of, Of::Build(_)) { "it took" } else { "was at hand" }),
             WorkWhy::Changed => format!("{} is not as it was built", self.first),
         })

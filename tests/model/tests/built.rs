@@ -28,14 +28,14 @@ fn use_model_agrees() {
             Need::TestsAgain(t) => formal::Need::TestsAgain { which: tests(t) },
             Need::FromScratch => formal::Need::FromScratch,
         };
-        for (kind, bits) in kinds.iter().flat_map(|k| (0..1u32 << 8).map(move |bits| (k, bits))) {
+        for (kind, bits) in kinds.iter().flat_map(|k| (0..1u32 << 9).map(move |bits| (k, bits))) {
             let on = |n: u32| bits & (1 << n) != 0;
-            let f = BuiltFacts { recorded: on(0), rack: on(1), toolchain: on(2), options: on(3), lock: on(4), files: on(5), imported: on(6), kind: kind.clone(), intact: on(7) };
+            let f = BuiltFacts { recorded: on(0), rack: on(1), toolchain: on(2), options: on(3), lock: on(4), files: on(5), imported: on(6), kind: kind.clone(), intact: on(7), proofs: on(8) };
             let kind = match kind {
                 RecordKind::Build => formal::Kind::Build,
                 RecordKind::Passed(t) => formal::Kind::Passed { which: tests(t) },
             };
-            let facts = formal::Facts { recorded: f.recorded, rack: f.rack, toolchain: f.toolchain, options: f.options, lock: f.lock, files: f.files, imported: f.imported, kind, intact: f.intact };
+            let facts = formal::Facts { recorded: f.recorded, rack: f.rack, toolchain: f.toolchain, options: f.options, lock: f.lock, files: f.files, proofs: f.proofs, imported: f.imported, kind, intact: f.intact };
             let want = match formal::decide(formal_need.clone(), facts) {
                 formal::Action::Use => BuiltAction::Use,
                 formal::Action::Work { why } => BuiltAction::Work(match why {
@@ -46,6 +46,7 @@ fn use_model_agrees() {
                     formal::Why::OtherOptions => WorkWhy::OtherOptions,
                     formal::Why::OtherLock => WorkWhy::OtherLock,
                     formal::Why::OtherFiles => WorkWhy::OtherFiles,
+                    formal::Why::MoreProofs => WorkWhy::MoreProofs,
                     formal::Why::ImportedGone => WorkWhy::ImportedGone,
                     formal::Why::OtherKind => WorkWhy::OtherKind,
                     formal::Why::Changed => WorkWhy::Changed,

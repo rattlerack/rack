@@ -37,6 +37,10 @@ impl Confine for Played {
             spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
             return Ok(RunResult::default());
         }
+        // The program itself, under rack run.
+        if !has("build") && !has("test") {
+            return Ok(RunResult { started: true, ..RunResult::default() });
+        }
         let input = spec.input.as_ref().unwrap();
         let ran = Ran {
             line: spec.command.iter().skip_while(|w| !["build", "test"].contains(&w.as_str())).filter(|w| !w.starts_with("--") || *w == "--norun_validations").cloned().collect::<Vec<_>>().join(" "),
@@ -118,6 +122,9 @@ fn a_library_with_no_proofs_here_is_a_warning() {
     let (tested, ran, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).unwrap());
     assert!(tested.passed && tested.not_proved == built.not_proved && said.matches(WARNING).count() == 1, "{tested:?} {said}");
     assert_eq!(ran[0].line, "test --norun_validations //.rack/own:app //:app.unproved //:app_test");
+    // rack run says it before the program starts, of one that is there too.
+    let (_, _, said) = on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], Arc::new(Mutex::new(Vec::<u8>::new())), Arc::new(Mutex::new(Vec::<u8>::new()))));
+    assert!(said.contains("uses the program built at") && said.contains("app as a whole is not proved, since wire is not: `rack verify`") && !said.contains("warning:"), "{said}");
     // Where nothing has changed the same program is used, and it is no more proved than it was.
     let (again, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert!(ran.is_empty() && !said.contains("warning:"), "{ran:?} {said}");
@@ -132,13 +139,18 @@ fn what_verify_proved_here_is_taken_in_silence() {
     let (_, ran, said) = on(&p, |e| verify(e, &p.dir, &Pick::Here, false).unwrap());
     assert!(ran[0].line == "build //:app //:app_test" && ran[0].own.is_none() && !said.contains("warning:"), "verify leaves nothing out: {ran:?} {said}");
     let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert!(said.contains("builds again: the proofs of wire are there now"), "{said}");
     assert_whole(&built, &ran, &said);
     let counts = built.results.unwrap();
     assert_eq!((counts.proved, counts.taken, counts.published), (0, 4, 0), "{counts:?}");
     let (tested, _, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).unwrap());
     assert!(tested.not_proved.is_empty() && !said.contains("warning:"), "{said}");
-    // Once the results are gone, so is what they said.
+    // Once the results are gone, what they proved is proved still, and what is new is not.
     on(&p, |e| proofs_remove(e, false).unwrap());
+    let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert!(ran.is_empty() && built.proofs_checked && built.built[0].verdict == Some(true) && !said.contains("warning:"), "{built:?} {said}");
+    let main = p.dir.join("src/main.rt");
+    fs::write(&main, fs::read_to_string(&main).unwrap() + "\n// Changed.\n").unwrap();
     let (built, _, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert!(!built.proofs_checked && said.contains(WARNING), "{said}");
 }

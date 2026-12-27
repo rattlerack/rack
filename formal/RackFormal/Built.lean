@@ -76,6 +76,10 @@ structure Facts where
   and none less: manifests, generated files, sources, specifications, proofs and,
   for tests, theirs. -/
   files : Bool
+  /-- Each can whose proofs it left out would be left out now too (`Rack.Proofs.library`).
+  Where one of them has its proofs by now, the work gives more than there is; what was
+  proved stays so when the results that it took are gone. -/
+  proofs : Bool
   /-- Each proof result that it took and the user had imported is kept still: to
   remove those takes back what rests on them. -/
   imported : Bool
@@ -96,6 +100,8 @@ inductive Why where
   | otherOptions
   | otherLock
   | otherFiles
+  /-- Proofs that it left out are there by now. -/
+  | moreProofs
   | importedGone
   /-- The record is of something else, such as of other tests. -/
   | otherKind
@@ -123,6 +129,7 @@ def decide (need : Need) (f : Facts) : Action :=
   else if !f.options then .work .otherOptions
   else if !f.lock then .work .otherLock
   else if !f.files then .work .otherFiles
+  else if !f.proofs then .work .moreProofs
   else if !f.imported then .work .importedGone
   else if !f.kind.meets need then .work .otherKind
   else if !f.intact then .work .changed

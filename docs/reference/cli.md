@@ -261,8 +261,9 @@ build, when all of these are the same as then:
 - rack's version;
 - each [imported proof result](../explanation/trust-and-proofs.md#whose-checks-you-take) that the build took, which must still
   be kept;
-- the program, or every file of the library, byte for byte, and on a Mac the file beside a program that says what
-  its verdict does not cover.
+- the cans [whose proofs were left out](../explanation/trust-and-proofs.md#a-can-without-published-proofs): none of them has its proofs
+  by now, published or from `rack verify`;
+- the program, or every file of the library, byte for byte.
 
 Otherwise they build. In a workspace this is decided for each member, and `rack build` makes only the members that changed and
 those that use them. rack says which, and what has changed, unless there was no build before:
@@ -272,7 +273,8 @@ app has not changed since the build at 14:02
 builds again: src/main.rt has changed
 ```
 
-A build that is used again was as thorough as a new one: every proof was checked, or its result taken, when it was made.
+A build that is used again was as thorough as a new one: every proof was checked, or its result taken, when it was made. If it left out the proofs
+of a can, `rack build` and `rack run` say again that the program is not proved as a whole.
 `rack verify` uses none, and checks everything from scratch.
 
 `rack test` does the same with the tests of each project or member. Where all of the above but the last is as it was when they passed, it says

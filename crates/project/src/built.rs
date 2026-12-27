@@ -75,6 +75,8 @@ pub struct BuiltFacts {
     pub lock: bool,
     /// The project's files are those that it read, with none more and none less.
     pub files: bool,
+    /// Each can whose proofs it left out would be left out now too.
+    pub proofs: bool,
     /// Each proof result that it took and the user had imported is kept still.
     pub imported: bool,
     /// What it is of.
@@ -94,6 +96,8 @@ pub enum WorkWhy {
     OtherOptions,
     OtherLock,
     OtherFiles,
+    /// Proofs that it left out are there by now.
+    MoreProofs,
     /// The user removed an imported proof result that it took.
     ImportedGone,
     /// The record is of something else, such as of other tests.
@@ -127,6 +131,8 @@ pub fn decide_built(need: &Need, f: &BuiltFacts) -> BuiltAction {
         BuiltAction::Work(WorkWhy::OtherLock)
     } else if !f.files {
         BuiltAction::Work(WorkWhy::OtherFiles)
+    } else if !f.proofs {
+        BuiltAction::Work(WorkWhy::MoreProofs)
     } else if !f.imported {
         BuiltAction::Work(WorkWhy::ImportedGone)
     } else if !f.kind.meets(need) {

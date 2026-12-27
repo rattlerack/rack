@@ -15,13 +15,13 @@ namespace Rack.Built
 abbrev Decision := Need → Facts → Action
 
 /-- What is there is used only when there is a record of it, every input is the
-one it was made from, what it took on another's word is still taken, the record
+one it was made from, no proof that it left out is there by now, what it took on another's word is still taken, the record
 is of what is needed, and what was made is as it was made. -/
 @[lungo_spec "lungo.state"]
 def UsesOnlyWhatIsTheSame (d : Decision) : Prop :=
   ∀ need f, d need f = .use →
     f.recorded = true ∧ f.rack = true ∧ f.toolchain = true ∧ f.options = true ∧
-    f.lock = true ∧ f.files = true ∧ f.imported = true ∧ f.kind.meets need = true ∧
+    f.lock = true ∧ f.files = true ∧ f.proofs = true ∧ f.imported = true ∧ f.kind.meets need = true ∧
     f.intact = true
 
 /-- And then it always is, but where the command is to do the work: nothing is
@@ -29,7 +29,7 @@ built or tested twice from the same. -/
 @[lungo_spec "lungo.state"]
 def UsesWhatIsTheSame (d : Decision) : Prop :=
   ∀ need kind, need.always = false → kind.meets need = true →
-    d need ⟨true, true, true, true, true, true, true, kind, true⟩ = .use
+    d need ⟨true, true, true, true, true, true, true, true, kind, true⟩ = .use
 
 /-- rack verify, the checks of a release and rack test --again use no record. -/
 @[lungo_spec "lungo.state"]
@@ -52,6 +52,7 @@ def Why.holds (need : Need) (f : Facts) : Why → Prop
   | .otherOptions => f.options = false
   | .otherLock => f.lock = false
   | .otherFiles => f.files = false
+  | .moreProofs => f.proofs = false
   | .importedGone => f.imported = false
   | .otherKind => f.kind.meets need = false
   | .changed => f.intact = false
@@ -88,12 +89,12 @@ theorem decide_uses_each_for_itself : UsesEachForItself decide := by
   intro f
   constructor
   · intro h
-    have m := (decide_uses_only_what_is_the_same _ _ h).2.2.2.2.2.2.2.1
+    have m := (decide_uses_only_what_is_the_same _ _ h).2.2.2.2.2.2.2.2.1
     cases k : f.kind with
     | build => rfl
     | passed ran => simp [k, Kind.meets] at m
   · intro which h
-    have m := (decide_uses_only_what_is_the_same _ _ h).2.2.2.2.2.2.2.1
+    have m := (decide_uses_only_what_is_the_same _ _ h).2.2.2.2.2.2.2.2.1
     cases k : f.kind with
     | build => simp [k, Kind.meets] at m
     | passed ran =>

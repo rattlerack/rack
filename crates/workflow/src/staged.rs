@@ -399,10 +399,21 @@ impl Staged {
     }
 
     /// Of each member asked for, the digest of every staged file that its build reads, by path from the top: all that is
-    /// staged but the registry, which rack.lock decides, and the sources of members that it does not use.
+    /// staged but the registry, which rack.lock decides, and the sources of members that it does not use. What rack stages of
+    /// its own to leave out proofs is no file of the project: a member's BUILD.bazel stands for itself.
     fn target_files(&self, input: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
+        all.retain(|(at, _)| Path::new(at).parent() != Some(Path::new(without::PACKAGE)));
+        for m in self.workspace.members.iter().filter(|m| self.lacks_proofs(&m.manifest.name)) {
+            let staged = if self.workspace.listed { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
+            let own = member_path(&m.folder, BUILD_FILE);
+            let data = match self.overrides.get(&own) {
+                Some(data) => data.clone(),
+                None => fs::read(self.top.join(&own)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {own}")))?,
+            };
+            all.iter_mut().filter(|(at, _)| *at == staged).for_each(|(_, sha256)| *sha256 = rack_project::sha256(&data));
+        }
         let of = |name: &String| {
             let used: Vec<&str> = self.workspace.closure(std::slice::from_ref(name)).iter().map(|m| m.manifest.name.as_str()).collect();
             let files = all.iter().filter_map(|(at, sha256)| {

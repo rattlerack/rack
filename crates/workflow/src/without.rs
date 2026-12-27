@@ -43,6 +43,9 @@ impl NotProved {
     }
 }
 
+/// How a project's program comes to be proved as a whole.
+pub const PROVE_WHOLE: &str = "`rack verify` proves everything here, and then `rack build` proves the whole";
+
 /// What a person is told of a program that uses these and was built with no verdict, `how` saying what proves it whole.
 pub fn not_whole(program: &str, cans: &[NotProved], how: &str) -> String {
     let names: Vec<&str> = cans.iter().map(|c| c.name.as_str()).collect();

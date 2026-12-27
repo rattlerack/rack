@@ -35,6 +35,7 @@ fn record(name: &str, version: &str) -> Record {
         cans: vec![RecordedCan { name: "tincan".into(), version: "1.0.0".into() }],
         files: BTreeMap::new(),
         proved: false,
+        not_proved: vec![],
         installed_at: "2026-12-27T00:00:00Z".into(),
     }
 }
