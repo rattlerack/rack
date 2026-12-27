@@ -58,6 +58,7 @@ rattle/docs/REFERENCE.md of Rattle, github.com/anthropics/rattle at commit 3237c
 Copyright 2026 Anthropic PBC, licensed under the Apache License, Version 2.0.
 Rattle's NOTICE says: "This product includes software developed at Anthropic PBC."
 skills/LICENSE and skills/NOTICE go into the project with them.
+docs/reference/rattle-errors.md is adapted from the same skills/, under the same licence.
 
 crates/licenses/texts/ holds the texts of the licences a can may
 use, from the SPDX License List.

@@ -141,7 +141,7 @@ error: a proof does not check: //:wire.tests (RattleTheorem)
   log: /home/you/wire/.rack/reports/build.log
 ```
 
-If the goal is false, fix the code or its contract. If it is true, answer it by its name in `proofs/`: the log has the
+[Rattle error messages and open goals](../reference/rattle-errors.md) has the messages by their words. If the goal is false, fix the code or its contract. If it is true, answer it by its name in `proofs/`: the log has the
 facts the goal may use and the lines to start from.
 
 **"the crate's rule lacks `const_eval = True`"**: a constant takes another crate's code or layout. Leave `BUILD.bazel`

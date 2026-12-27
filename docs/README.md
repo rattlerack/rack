@@ -29,6 +29,7 @@ changes. The registry checks every proof before it publishes one, and `rack veri
 - [Install Rattle on Linux and macOS](how-to/install-rack.md)
 - [A Rattle tutorial for your first program](tutorials/first-program.md): make a program, build, test, prove and run it, and
   build it again offline
+- [Rattle examples](tutorials/examples.md): hello world, a loop with an invariant, a proof by hand
 
 ## Do a task
 
@@ -47,6 +48,7 @@ changes. The registry checks every proof before it publishes one, and `rack veri
 
 - [rack commands](reference/cli.md): every command and flag, exit statuses, error codes and files
 - [Platforms and limits](reference/release.md): what rack runs on, what is installed and how large it may get
+- [Rattle error messages and open goals](reference/rattle-errors.md): by the words of the message
 - [The registry of Rattle crates](reference/registry.md): searching it, and what a can must be to be in it
 
 ## Understand

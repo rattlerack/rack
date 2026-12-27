@@ -83,6 +83,7 @@ known. On a Mac, RattleRack's build of Rattle [proves less](trust-and-proofs.md#
 
 ## Learn more
 
+- [Rattle examples](../tutorials/examples.md), from hello world to a proof by hand
 - [Rattle for Rust programmers](rattle-for-rust-programmers.md): what is the same, and what differs
 - [Rattle, Verus and Lean](rattle-verus-lean.md): which of them suits what
 - [A package manager for Rattle](package-manager.md): how a project uses other people's crates

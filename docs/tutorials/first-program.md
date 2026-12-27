@@ -148,6 +148,7 @@ You installed a checked toolchain without building a compiler, built and tested 
 proof checked, ran it confined and unconfined, and reproduced the build from the project's files
 alone, offline. Next:
 
+- [Rattle examples](examples.md): a loop with an invariant, and a proof by hand
 - [Check, test and release Rattle code](../how-to/everyday-work.md): the quick check, and reading what failed
 - [Build offline and on another host](../how-to/build-offline.md)
 - [Publish a Rattle crate](../how-to/publish-a-can.md)

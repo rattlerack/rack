@@ -27,7 +27,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 
 [docs/](docs/README.md) is the documentation for those who use rack, which [rattlerack.com](https://rattlerack.com/docs) shows.
 
-- Tutorial: [a Rattle tutorial for your first program](docs/tutorials/first-program.md)
+- Tutorials: [a Rattle tutorial for your first program](docs/tutorials/first-program.md), [examples](docs/tutorials/examples.md)
 - How-to guides: [install Rattle on Linux and macOS](docs/how-to/install-rack.md),
   [check, test and release Rattle code](docs/how-to/everyday-work.md),
   [work on several projects in one repository](docs/how-to/use-a-workspace.md),
@@ -38,7 +38,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
   [write Rattle with an AI agent](docs/how-to/work-with-an-ai-agent.md),
   [fix build, proof and install errors](docs/how-to/troubleshoot.md)
 - Reference: [rack commands](docs/reference/cli.md), [platforms and limits](docs/reference/release.md),
-  [the registry of Rattle crates](docs/reference/registry.md)
+  [the registry of Rattle crates](docs/reference/registry.md), [Rattle error messages](docs/reference/rattle-errors.md)
 - Explanation: [what Rattle is](docs/explanation/what-is-rattle.md), [Rattle for Rust programmers](docs/explanation/rattle-for-rust-programmers.md),
   [a package manager for Rattle](docs/explanation/package-manager.md), [Rattle, Verus and Lean](docs/explanation/rattle-verus-lean.md),
   [what a Rattle proof means](docs/explanation/trust-and-proofs.md)
