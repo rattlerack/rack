@@ -167,7 +167,7 @@ you: `bound` says that a count is at most the length of its list.
 rack test
 ```
 
-This checks every proof from the start and runs the tests.
+This builds the library with every proof checked, and runs the tests.
 
 ## Next
 
