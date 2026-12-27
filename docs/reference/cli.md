@@ -276,8 +276,8 @@ it builds a project that you got with a `.rack/` in it, and one that you moved o
 each variable is. It checks syntax, types and borrows, and no proof. A toolchain without that program fails with `TOOLCHAIN_MISSING` (exit 3), and a machine
 without gdb and lldb in `/usr/bin` or `/bin` with `UNSUPPORTED_HOST` (exit 3).
 
-A toolchain without the folder `debugger/` has an earlier `rattle-debug`, which tells lines and callers alone. `rack debug` then says that it shows no
-variables, and works in every other way.
+A toolchain without the folder `debugger/` tells lines and callers alone. `rack debug` then says that it shows no variables, and works in
+every other way.
 
 The build is kept nowhere. `rack run` neither starts it nor builds again because of it.
 
