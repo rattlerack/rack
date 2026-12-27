@@ -67,6 +67,19 @@ licence requires one, or if the can holds something made from another's work, su
 files. It goes beside `rack.toml`: one at the root of a repository that holds the can in a subfolder is not in
 the can, and rack reminds you of it.
 
+## Write its README
+
+Once the can is published, its page on [rattlerack.com](https://rattlerack.com/cans) shows its `README.md`. Write it for the person who
+finds the can there and decides whether to use it:
+
+- Say what the can does, how to add it, with `rack add NAME`, and show a first use.
+- Leave out what is true only before it is published, such as that it is not in the registry yet, or how to take it from your
+  repository meanwhile.
+- Leave out the can's own version: the page shows it.
+
+The README is part of the can, so each version keeps the one it was published with. A correction reaches the page with the can's next
+version.
+
 ## Know what the can holds
 
 The library's folder can be the root of its repository, with other files beside it. rack decides by name what
