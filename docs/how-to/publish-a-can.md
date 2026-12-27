@@ -188,8 +188,14 @@ An author may want the repository to stay plain Bazel, with no `rack.toml` and n
 [recipe](../reference/registry.md#recipes): its `rack.toml`, which lies in the index of cans beside the entry. Its author can write
 one, and so can anyone else to whom the author has agreed.
 
-1. Clone the author's repository, and check out the release's tag.
-2. Write the recipe in your fork of [rattlerack/cans](https://github.com/rattlerack/cans), as `recipes/NAME/VERSION.toml`:
+You need rack on a host that has what a build needs: [Install rack and the Rattle toolchain](install-rack.md).
+
+If the crate is listed already, go to [Submit its next version](#submit-its-next-version). For a new one:
+
+1. Fork [rattlerack/cans](https://github.com/rattlerack/cans) on GitHub, and clone your fork, here to `~/cans`.
+2. Clone the author's repository, and check out the release's tag. If it has no tags, check out the commit to publish, which has to be on a
+   branch of that repository on GitHub.
+3. Write the recipe in your clone of the fork, as `recipes/NAME/VERSION.toml`:
 
    ```toml
    schema = 1
@@ -202,9 +208,10 @@ one, and so can anyone else to whom the author has agreed.
    license = "Apache-2.0"
    ```
 
-   Give the version that the author gave the release. The description and the homepage say what the author says of the library, and the licence is
+   Give the version that the author gave the release, or `0.1.0` if the author numbers none. The toolchain is the one to build the crate with:
+   `rack toolchain list` shows those there are. The description and the homepage say what the author says of the library, and the licence is
    the one whose text is in the author's `LICENSE`.
-3. In the library's folder of the clone, see what the can holds, then prepare it:
+4. In the library's folder of the author's clone, see what the can holds, then prepare it:
 
    ```sh
    rack can list --recipe ~/cans/recipes/snakebyte/1.0.0.toml
@@ -212,12 +219,36 @@ one, and so can anyone else to whom the author has agreed.
    ```
 
    `LICENSE` and `NOTICE` are taken from the root of the repository when the library's folder has none, and `rack can list` says so of each.
-   The author's own Bazel files are left out, and nothing is written in the clone.
-4. Add the table from `~/prepared/version.toml` to `cans/NAME.toml`, and open one pull request with the entry and the recipe. The `owner` of the
-   entry is the author, whoever opens it.
+   The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
+5. Make `cans/NAME.toml` as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
+   author, whoever opens the pull request.
+6. Commit the entry and the recipe, and open one pull request with both, using its template.
 
-A new version takes a recipe of its own; the ones before it stay as they are. Once the author keeps a `rack.toml` in the library's folder, the
-next version is submitted without a recipe.
+### Submit its next version
+
+Each version has a recipe of its own, and the ones before it stay as they are. For version 1.1.0 of a crate whose last one is 1.0.0:
+
+1. Bring your fork of [rattlerack/cans](https://github.com/rattlerack/cans) up to date, or make one, and clone it, here to `~/cans`.
+2. Copy the last recipe to the new version's name:
+
+   ```sh
+   cp ~/cans/recipes/snakebyte/1.0.0.toml ~/cans/recipes/snakebyte/1.1.0.toml
+   ```
+
+   In the copy, change `version` to `1.1.0`. Keep the rest, unless the crate now needs a newer toolchain or its description, homepage or licence
+   has changed.
+3. In a clone of the author's repository, check out the new release: its tag, or a commit that is on a branch on GitHub. Go to the library's
+   folder, which is `folder` in `~/cans/cans/snakebyte.toml`, and prepare the can into a new folder:
+
+   ```sh
+   rack can prepare --recipe ~/cans/recipes/snakebyte/1.1.0.toml --out ~/prepared-1.1.0
+   ```
+
+4. Add the table from `~/prepared-1.1.0/version.toml` at the end of `~/cans/cans/snakebyte.toml`, below the older versions, and change nothing
+   else there.
+5. Commit the two files, `cans/snakebyte.toml` and `recipes/snakebyte/1.1.0.toml`, and open a pull request with them, using its template.
+
+Once the author keeps a `rack.toml` in the library's folder, the next version is submitted without a recipe.
 
 ## Withdraw a version, or hand the can over
 
