@@ -9,7 +9,7 @@ use rack_registrytest::{Catalog, Library, Outcome, publish};
 use rack_schema::names::can_leave_tests_out;
 
 /// A library whose tests alone use the can gauge.
-const TESTED: &str = "//! A level, which its tests measure with gauge.\n\n/// The level.\n#[total]\npub fn level() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n\n#[test]\nfn is_what_gauge_says() {\n    assert!(level() == gauge::seven());\n}\n";
+const TESTED: &str = "//! A level, which its tests measure with gauge.\n\n/// The level.\n#[total]\npub fn level() -> u8 {\n    7\n}\n\n#[test]\nfn is_what_gauge_says() {\n    assert!(level() == gauge::seven());\n}\n";
 const GAUGE: &str = "//! What a level should be.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n";
 const USER: &str = "//! Exits with tested's level.\n\n#[total]\nfn main() -> u8 {\n    tested::level()\n}\n";
 
@@ -41,7 +41,7 @@ pub fn cans_of_the_tests_are_spared_to_a_user() -> Outcome {
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
     a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
     let project = |name: &str, kind: &str, root: &str, source: &str| {
-        a.rack(&rack, 0, &["init", name, "--kind", kind]);
+        a.cli(&rack, &a.work(), 0, &["init", name, "--kind", kind]);
         let dir = a.work().join(name);
         fs::write(dir.join(root), source).unwrap();
         if kind == "lib" {
@@ -62,7 +62,7 @@ pub fn cans_of_the_tests_are_spared_to_a_user() -> Outcome {
     let source = mine.join("src/lib.rt");
     edit(&source, "{\n    7\n}", "{\n    gauge::seven()\n}");
     let e = a.cli(&rack, &mine, 6, &["build"]);
-    assert!(e["code"] == "BUILD_FAILED" && e["details"]["failures"][0]["file"] == "src/lib.rt" && e.to_string().contains("gauge"), "{e}");
+    assert!(e["code"] == "BUILD_FAILED" && e["details"]["failures"][0]["file"] == "src/lib.rt" && text(&e["details"]["failures"][0]["message"]) == "nothing named `gauge` is in scope", "{e}");
     a.cli(&rack, &mine, 0, &["remove", "gauge"]);
     a.cli(&rack, &mine, 0, &["add", "gauge@1.0.0"]);
     a.cli(&rack, &mine, 0, &["lock"]);
@@ -73,7 +73,7 @@ pub fn cans_of_the_tests_are_spared_to_a_user() -> Outcome {
     let b = site.place("b");
     b.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
     b.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
-    b.rack(&rack, 0, &["init", "user", "--kind", "bin"]);
+    b.cli(&rack, &b.work(), 0, &["init", "user", "--kind", "bin"]);
     let user = b.work().join("user");
     fs::write(user.join("src/main.rt"), USER).unwrap();
     b.cli(&rack, &user, 0, &["add", "tested@1.0.0"]);
