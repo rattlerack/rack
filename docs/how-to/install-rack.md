@@ -1,33 +1,15 @@
 ---
-title: Install Rattle on Linux and macOS
-description: Install the Rattle programming language prebuilt, with apt on Ubuntu and Debian or Homebrew on a Mac with Apple silicon. There is no compiler to build from source.
+title: Install Rattle on Linux
+description: Install the Rattle programming language prebuilt, with apt on Ubuntu and Debian or as a download. There is no compiler to build from source.
 order: 1
 ---
 
-To install Rattle, install rack with apt or Homebrew and run `rack setup`: it brings the Rattle compiler, the AnTT proof checker and
+To install Rattle, install rack with apt or as a download, and run `rack setup`: it brings the Rattle compiler, the AnTT proof checker and
 the standard library, prebuilt. This is RattleRack's community-made build of Rattle, from [our own fork](https://github.com/rattlerack/rattle), and not
 Anthropic's own release.
 
 rack is a [package manager for Rattle](../explanation/package-manager.md) and its build tool. New to the language? Read
 [what Rattle is](../explanation/what-is-rattle.md).
-
-## Install on a Mac
-
-A Mac with Apple silicon and macOS 27 or later. [Homebrew](https://brew.sh) installs rack:
-
-```sh
-brew install rattlerack/tap/rack
-```
-
-It needs Apple's Command Line Tools, which Homebrew installs too (`xcode-select --install`), 12 GiB of memory and 10 GiB of free disk. Nothing else has to be
-installed, and [`rack doctor`](troubleshoot.md) names what is missing.
-
-Each can in the registry today is made for Linux and names it alone, so none is promised for a Mac. One whose code needs nothing of Linux may still build there;
-rack then checks every proof on your Mac, as for your own code. Versions made for the Mac follow. Your own code builds, and so does any can whose crate names
-`aarch64-macos` or no platform.
-
-rack is signed and not notarized by Apple. macOS runs what Homebrew or `curl` brings, and refuses a copy that a browser downloaded, until you allow it in
-System Settings, under Privacy & Security.
 
 ## What Linux needs
 
@@ -69,10 +51,10 @@ Both go in your home folder, for you alone. [Files](../reference/cli.md#files) s
 
 rack looks for a newer release about once a day and tells you of it. It installs one only when you say so: with
 `sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. Your toolchains and projects
-stay as they are. With Homebrew it is `brew upgrade rack`.
+stay as they are.
 
 To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run
-`sudo apt remove rack` after it, and with Homebrew `brew uninstall rack`. Your projects stay.
+`sudo apt remove rack` after it. Your projects stay.
 
 apt keeps rack's repository and the packages that it installed for rack, such as GCC. To remove the repository, run
 `sudo rm /etc/apt/sources.list.d/rattlerack.list /usr/share/keyrings/rattlerack.gpg`. `sudo apt autoremove` lists the packages that
