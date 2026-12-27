@@ -92,9 +92,26 @@ scratch space, no network, no home folder, no credentials and no host sockets, i
 own with bounded memory, processes, CPU, output and time. A host where rack cannot set that up is
 refused rather than used unconfined.
 
+On a Mac the system's own sandbox does this. A build reads the system's programs and libraries, Apple's Command Line Tools and what it is
+given; it writes a disk of a fixed size that is gone when it ends; and it reaches none of your files, no network, no keychain, clipboard or
+settings, and no program or process of yours. Three things are weaker than on Linux:
+
+- **Memory and processes.** macOS does not limit them for a group of processes, so rack measures ten times a second and ends a build that is
+  over. Processors are not limited.
+- **What a build can see.** The names of the programs you run, your user name, whether a file of a given path exists, and where disk
+  images are attached. It can read none of them.
+- **Paths.** They differ between two users, so two Macs may give different bytes for one project.
+
+## On a Mac
+
+A verdict covers less than on Linux. It proves that the program's code, before it is translated, meets its contracts on a model of macOS, and
+that the translation of each function to machine code is right on a model of Apple's processors. It does not cover the executable as a
+whole: how the program starts, its memory and threads, how it is linked, and macOS's own library are trusted, not proved. A program that
+calls foreign code, or has an `asm fn`, gets no verdict on macOS.
+
 ## The research status
 
-RattleRack distributes Rattle as its upstream publishes it, adapting only where tools and paths are
-found, and where a proof step's result may be taken from, never what a proof means. Rattle's maintainers caution against production use and against
+RattleRack maintains a fork of Rattle, so that it serves more platforms than upstream's: its compiler, logic and standard library differ from
+upstream's where a platform needs it, and upstream has neither reviewed nor endorsed them. Rattle's maintainers caution against production use and against
 running untrusted code. RattleRack inherits that caution and adds no guarantee to it: use it for
 research and controlled development.

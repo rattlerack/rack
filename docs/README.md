@@ -17,8 +17,8 @@ order: 0
 
 RattleRack is a set of developer tools for the Rattle language: `rack`, a package manager and build tool; a prebuilt,
 pinned Rattle toolchain; a package registry of verified Rattle libraries; and reproducible Bazel builds that check every proof.
-It runs on Linux x86-64 with AVX2, and is tested on Ubuntu 24.04, Debian 12 and Debian 13
-([supported platform](reference/release.md#supported-platform)).
+It runs on Linux x86-64 with AVX2, tested on Ubuntu 24.04, Debian 12 and Debian 13, and on Macs with Apple silicon
+([supported platforms](reference/release.md#supported-platforms)).
 
 A crate in the registry is a **can**, short for rattle can: its source, specifications and proofs, in one archive that never
 changes. The registry checks every proof before it publishes one, and `rack verify` checks them all again on your machine.
