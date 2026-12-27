@@ -13,6 +13,8 @@ use rack_registrytest::{Catalog, Library, Origin, Outcome, REGISTRY_ID, Syntheti
 use rack_schema::{Lock, ToolchainRecord, Status};
 use serde_json::Value;
 
+use crate::proof_results::{records, store};
+
 const DIAMOND_PROGRAM: &str = "//! Exits with the level of the base that the graph selected.
 
 #[total]
@@ -270,10 +272,23 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     g.cli(&app, 0, &["--offline", "build"]);
     assert_eq!(file_sha256(&program), program_sha256, "the offline build made another program");
     assert_eq!(g.cli(&app, 0, &["--offline", "test"])["passed"], true);
-    // Prune keeps the toolchain's archive and drops the cans', which the offline build then misses; a
-    // fetch brings them back.
+    // Prune keeps the archive of the installed toolchain and the proof results that the builds here left of it, and drops the
+    // cans' archives, which the offline build then misses; a fetch brings them back.
+    let archives = || -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(g.a.home.join("cache/rattlerack/cas/sha256")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    let toolchain = &g.toolchain.archive;
+    assert!(archives().len() > 1 && archives().contains(&toolchain.sha256), "the cached archives: {:?}", archives());
+    let results = records(&g.a);
+    assert!(!results.is_empty() && results.keys().all(|p| p.starts_with(&toolchain.sha256)), "the proof results kept: {results:?}");
+    let of_results: u64 = results.keys().map(|p| fs::metadata(store(&g.a).join(p)).unwrap().len()).sum();
     let pruned = g.cli(&app, 0, &["cache", "prune"]);
-    assert!(pruned["removedBytes"].as_i64().unwrap() > 0 && pruned["retainedBytes"] == g.toolchain.archive.size_bytes, "prune: {pruned}");
+    assert!(pruned["removedBytes"].as_i64().unwrap() > 0, "prune: {pruned}");
+    assert_eq!(pruned["retainedBytes"], toolchain.size_bytes as u64 + of_results, "the toolchain's archive and {} proof results of {of_results} bytes", results.len());
+    assert_eq!(archives(), [toolchain.sha256.clone()], "the archives that prune left");
+    assert_eq!(records(&g.a), results, "prune changed the proof results of an installed toolchain");
     g.refused(&app, 3, "CACHE_MISS", &["--offline", "build"]);
     g.origin.server.resume().unwrap();
     g.cli(&app, 0, &["fetch"]);

@@ -29,12 +29,13 @@ fn project(a: &Place, rack: &Path, name: &str) -> PathBuf {
     dir
 }
 
-fn store(a: &Place) -> PathBuf {
+/// The store of a place's kept proof results.
+pub fn store(a: &Place) -> PathBuf {
     PathBuf::from(a.getenv("XDG_CACHE_HOME").expect("a place has a cache of its own")).join("rattlerack/proofs")
 }
 
 /// The records of a place's store, by path, each with its digest.
-fn records(a: &Place) -> BTreeMap<PathBuf, String> {
+pub fn records(a: &Place) -> BTreeMap<PathBuf, String> {
     if !store(a).exists() {
         return BTreeMap::new();
     }
