@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What rack's decisions about reusing proof results guarantee, proved, and
-registered with lungo as claims about `reuse`, `decideRecord`, `decideImport`,
+registered with lungo as claims about `reuse`, `library`, `decideRecord`, `decideImport`,
 `budget` and `kept`.
 -/
 import Lungo
@@ -13,15 +13,21 @@ namespace Rack.Proofs
 
 abbrev ReuseDecision := Bool → Purpose → Reuse
 
-/-- rack verify, and the check of a release, take no result and add none. -/
+/-- rack verify, and the check of a release, take no result, and the latter adds
+none. -/
 @[lungo_spec "lungo.state"]
 def ProvesAllItself (d : ReuseDecision) : Prop :=
-  ∀ able p, p.provesAll = true → d able p = { takes := false, adds := false }
+  ∀ able p, p.provesAll = true → (d able p).takes = false ∧ (p = .release → (d able p).adds = false)
 
 /-- No run in which a project's own code runs adds a result. -/
 @[lungo_spec "lungo.state"]
 def ProjectCodeAddsNothing (d : ReuseDecision) : Prop :=
   ∀ able p, p.runsProject = true → (d able p).adds = false
+
+/-- What rack verify proved is there for later builds. -/
+@[lungo_spec "lungo.state"]
+def VerifyAdds (d : ReuseDecision) : Prop :=
+  (d true .verify).adds = true
 
 /-- A toolchain whose rules cannot take results is used as if there were none. -/
 @[lungo_spec "lungo.state"]
@@ -31,17 +37,53 @@ def NothingWithoutTheToolchain (d : ReuseDecision) : Prop :=
 @[lungo_claim "lungo.law" subject reuse spec ProvesAllItself]
 theorem reuse_proves_all_itself : ProvesAllItself reuse := by
   intro able p h
-  simp [reuse, h]
+  exact ⟨by simp [reuse, h], fun e => by simp [reuse, e]⟩
 
 @[lungo_claim "lungo.law" subject reuse spec ProjectCodeAddsNothing]
 theorem reuse_project_code_adds_nothing : ProjectCodeAddsNothing reuse := by
   intro able p h
   simp [reuse, h]
 
+@[lungo_claim "lungo.law" subject reuse spec VerifyAdds]
+theorem reuse_verify_adds : VerifyAdds reuse := rfl
+
 @[lungo_claim "lungo.law" subject reuse spec NothingWithoutTheToolchain]
 theorem reuse_nothing_without_the_toolchain : NothingWithoutTheToolchain reuse := by
   intro p
   simp [reuse]
+
+abbrev LibraryDecision := Bool → Purpose → Bool → Bool → Library
+
+/-- A library whose proofs the registry has for this platform, or that this
+computer proved, is never left out: there is nothing to warn of. -/
+@[lungo_spec "lungo.state"]
+def ProvedWhereItCanBe (d : LibraryDecision) : Prop :=
+  ∀ able p published kept, published = true ∨ kept = true → d able p published kept = .proved
+
+/-- No proof that is missing is forced on a build, a test or a check. -/
+@[lungo_spec "lungo.state"]
+def ForcesNoProof (d : LibraryDecision) : Prop :=
+  ∀ p, p.provesAll = false → d true p false false = .without
+
+/-- rack verify and the check of a release leave no library out. -/
+@[lungo_spec "lungo.state"]
+def LeavesNoneOutOfAWholeProof (d : LibraryDecision) : Prop :=
+  ∀ able p published kept, p.provesAll = true → d able p published kept = .proved
+
+@[lungo_claim "lungo.law" subject library spec ProvedWhereItCanBe]
+theorem library_proved_where_it_can_be : ProvedWhereItCanBe library := by
+  intro able p published kept h
+  rcases h with rfl | rfl <;> simp [library]
+
+@[lungo_claim "lungo.law" subject library spec ForcesNoProof]
+theorem library_forces_no_proof : ForcesNoProof library := by
+  intro p h
+  simp [library, h]
+
+@[lungo_claim "lungo.law" subject library spec LeavesNoneOutOfAWholeProof]
+theorem library_leaves_none_out_of_a_whole_proof : LeavesNoneOutOfAWholeProof library := by
+  intro able p published kept h
+  simp [library, h]
 
 abbrev RecordDecision := RecordFacts → RecordAction
 

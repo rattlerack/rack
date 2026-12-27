@@ -86,6 +86,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             progress: Default::default(),
             results: None,
             run_under: None,
+            validations: true,
         };
         let out = |name: &str| site.path().join(format!("{name}-{i}"));
         let (o, ended) = build(&Cancel::new(), &sandbox, &w, &targets(&["//bounds", "//app"]), &targets(&["workspace/bazel-bin/app/app"]), &out("build"));

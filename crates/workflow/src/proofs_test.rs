@@ -394,7 +394,7 @@ fn pruning_forgets_the_results_of_toolchains_that_are_gone() {
 }
 
 /// A record that holds these outputs, each with its name for its content.
-fn record_of(key: &str, outputs: &[&str]) -> Vec<u8> {
+pub(crate) fn record_of(key: &str, outputs: &[&str]) -> Vec<u8> {
     let mut tar = tar::Builder::new(Vec::new());
     for (name, data) in outputs.iter().map(|o| (*o, o.to_string())).chain([("key", format!("{key}\n"))]) {
         let mut h = tar::Header::new_gnu();
@@ -443,7 +443,7 @@ fn what_steps_leave_is_read_by_step() {
     );
     let names: BTreeSet<String> = made.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
     assert_eq!(names, [format!("{}.tar", key(1)), format!("{}.tar", key(4))].into());
-    assert_eq!(Report { schema: 1, toolchain_archive_sha256: toolchain(), steps }.counts(), Counts { proved: 2, taken: 2, imported: 1, published: 0 });
+    assert_eq!(Report { schema: 1, toolchain_archive_sha256: toolchain(), steps, not_proved: vec![] }.counts(), Counts { proved: 2, taken: 2, imported: 1, published: 0 });
     // A build with no proof step left nothing, and a step that failed an empty folder.
     assert_eq!(left(&home, &[]).unwrap(), (vec![], vec![]));
     fs::create_dir_all(home.path().join("gathered/app.theorem.record")).unwrap();

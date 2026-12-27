@@ -61,6 +61,7 @@ impl Env<'_> {
             expect: None,
             results: None,
             only: None,
+            without: Default::default(),
         }
     }
 }

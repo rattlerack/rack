@@ -46,10 +46,28 @@ structure Reuse where
   adds : Bool
   deriving DecidableEq, Repr
 
-/-- `able` says that the toolchain's rules can take results. -/
+/-- `able` says that the toolchain's rules can take results. What a release's
+check proves goes to the registry, and not to the store. -/
 def reuse (able : Bool) (p : Purpose) : Reuse :=
   { takes := able && !p.provesAll
-    adds := able && !p.provesAll && !p.runsProject }
+    adds := able && !p.runsProject && p != .release }
+
+/-- What a run does about the proofs of a library that a project uses. -/
+inductive Library where
+  /-- They are part of the run: each is checked, or its result taken. -/
+  | proved
+  /-- They are left out, and the user is told. The project's own code is proved
+  against what the library promises, and nobody here has checked that it keeps
+  that. -/
+  | without
+  deriving DecidableEq, Repr
+
+/-- `published` says that the registry has the library's proofs for this
+platform and toolchain, and `kept` that this computer proved it before and has
+the results still. A toolchain that can take no result would never have a
+library's proofs, so with it they are all checked. -/
+def library (able : Bool) (p : Purpose) (published kept : Bool) : Library :=
+  if !able || p.provesAll || published || kept then .proved else .without
 
 /-- What rack finds of a record in the user's store. -/
 structure RecordFacts where

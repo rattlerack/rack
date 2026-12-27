@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime};
 use rack_failure::{Code, Error, Result};
 use rack_project::{Fault, Harm, ImportFacts, ImportVerdict, Lock, Purpose, RecordAction, RecordFacts, TEMP_PREFIX, decide_import, decide_record, reuse};
 use rack_bazel::KeptResults;
-use rack_schema::{CanRecord, ProofReport, ToolchainManifest};
+use rack_schema::{CanRecord, LockedCan, ProofReport, ToolchainManifest};
 use rack_progress::{Progress, Unit};
 use rack_transport::{Cancel, PruneResult};
 use rack_trust::PublishedReport;
@@ -43,6 +43,8 @@ const TOLD: &str = "told";
 /// In a toolchain's folder: of each release whose published results were taken, by its proof report's
 /// digest, the keys that they have.
 const RELEASES: &str = "releases";
+/// The folder of what this computer proved of cans, each a file that lists its results.
+const PROVED: &str = "proved";
 
 /// Where a result came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -673,6 +675,25 @@ impl Store {
         change.release()
     }
 
+    /// Notes which records hold the proofs of a can that this computer proved, `of` standing for them
+    /// ([`crate::without::proofs_of`]).
+    fn note_proved(&self, toolchain: &str, of: &str, keys: &BTreeSet<String>) -> Result<()> {
+        let change = self.change()?;
+        let folder = self.dir.join(toolchain).join(PROVED);
+        for dir in [&self.dir.join(toolchain), &folder] {
+            rack_project::ensure_private_dir(dir)?;
+        }
+        let data = serde_json::to_vec(keys).map_err(|e| Error::wrap(Code::Internal, e, "cannot note a can's proof results"))?;
+        rack_project::write_file_atomic(&folder.join(of).with_extension(SEAL), &data, 0o600)?;
+        change.release()
+    }
+
+    /// Whether this computer proved a can, and has every result of that still.
+    pub(crate) fn has_proved(&self, toolchain: &str, of: &str) -> bool {
+        let noted = fs::read(self.dir.join(toolchain).join(PROVED).join(of).with_extension(SEAL)).ok().and_then(|d| serde_json::from_slice::<BTreeSet<String>>(&d).ok());
+        noted.is_some_and(|keys| !keys.is_empty() && keys.iter().all(|k| Origin::ALL.iter().any(|o| seal_at(&self.folder(toolchain, *o).join(k)).exists())))
+    }
+
     /// Whether all the records that were noted are here still.
     fn has_release(&self, toolchain: &str, digest: &str) -> bool {
         let noted = fs::read(self.release_at(toolchain, digest)).ok().and_then(|d| serde_json::from_slice::<BTreeSet<String>>(&d).ok());
@@ -852,6 +873,9 @@ pub struct Report {
     pub schema: u32,
     pub toolchain_archive_sha256: String,
     pub steps: Vec<Step>,
+    /// The cans whose proofs were not part of the build, each NAME@VERSION; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_proved: Vec<String>,
 }
 
 /// One proof step of a build: what it proved, its key, and where its result came from when it was
@@ -934,8 +958,34 @@ impl<'a> Reusing<'a> {
         let took: Vec<(Origin, String)> = steps.iter().filter_map(|s| Some((s.taken?, s.key.clone()))).collect();
         store.took(&self.toolchain, &took)?;
         store.add(&self.toolchain, &made, &|| room(self.e), &self.e.progress)?;
-        Ok(Some(Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps }))
+        Ok(Some(Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps, not_proved: vec![] }))
     }
+}
+
+/// Keeps what a run proved that took nothing, as rack verify does, whose export folder is `export_dir`.
+pub(crate) fn keep_all(e: &Env, toolchain: &str, export_dir: &Path) -> Result<Vec<Step>> {
+    let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED))?;
+    store(e).add(toolchain, &made, &|| room(e), &e.progress)?;
+    Ok(steps)
+}
+
+/// Notes the cans that a run proved, all of whose proofs were part of it, so that a later build takes them in silence.
+pub(crate) fn note_proved(e: &Env, toolchain: &str, steps: &[Step], graph: &[LockedCan]) -> Result<()> {
+    let store = store(e);
+    for can in graph {
+        let own = format!("@{}//", can.name);
+        let keys: BTreeSet<String> = steps.iter().filter(|s| s.step.starts_with(&own)).map(|s| s.key.clone()).collect();
+        let of = crate::without::proofs_of(&can.name, graph);
+        if !keys.is_empty() && !store.has_proved(toolchain, &of) {
+            store.note_proved(toolchain, &of, &keys)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether this computer proved a can of this graph with a toolchain, and has the results.
+pub(crate) fn proved_here(e: &Env, toolchain: &str, name: &str, graph: &[LockedCan]) -> bool {
+    store(e).has_proved(toolchain, &crate::without::proofs_of(name, graph))
 }
 
 /// What a release's checked build is given: an empty folder in `state`, so that every step runs, and
@@ -977,15 +1027,6 @@ pub(crate) fn pack_release(toolchain_archive_sha256: &str, export_dir: &Path, ou
         return Ok(false);
     }
     Ok(true)
-}
-
-/// Tells the user, once for a toolchain, that the registry has no proof results for this platform. One that takes
-/// none is told of when a run starts.
-pub(crate) fn tell_proved_here(e: &Env, toolchain: &ToolchainManifest, archive_sha256: &str) -> Result<()> {
-    if takes_results(toolchain) && store(e).first_told(archive_sha256)? {
-        e.progress.note(format!("the proofs of cans for {} are not published yet, but they are coming; until then their proofs are checked on this computer, and later builds take what it proved", e.manager.host.platform()));
-    }
-    Ok(())
 }
 
 /// Fetches the proof results that the registry publishes with these cans for a toolchain, those not here

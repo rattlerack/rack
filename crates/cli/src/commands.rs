@@ -179,7 +179,7 @@ project without tests is built, and passes.
 NAME is as rack prints it, such as wire::tests::adds, or a part of that. The same is built
 and proved as without it. rack says which tests ran and how many did not, and fails when
 no test has the name.",
-        result: "{target, tests, notRun, passed, only}; in a workspace, members: [{name, target, tests, notRun}]",
+        result: "{target, tests, notRun, passed, only, notProved: [{name, version, provedOn}]}; in a workspace, members: [{name, target, tests, notRun}]",
         ..PLAIN
     },
     Command {
@@ -191,10 +191,15 @@ no test has the name.",
         what: "build from the lock",
         more: "Every proof is checked, or its result taken where the compiler, the step's arguments and
 all that it reads are the same: the result of an earlier build of yours, one you
-imported, or the one the registry publishes with a can. rack says how many it took. A
-program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. rack
+imported, or the one the registry publishes with a can. rack says how many it took.
+
+A can whose proofs the registry has not published for this platform is built without them,
+unless `rack verify` proved it here: rack warns of it by name, and proves your own code
+against what it promises. A program that uses one is not proved as a whole.
+
+A program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. rack
 never locks again on its own: a stale lock fails with status 5.",
-        result: "{target, artifactPath, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}}, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, reach}]",
+        result: "{target, artifactPath, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}]}, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, verdict, reach}]",
         ..PLAIN
     },
     Command {

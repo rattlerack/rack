@@ -1,6 +1,6 @@
 //! rack's decisions about reusing proof results. They follow the Lean model in
 //! formal/RackFormal/Proofs.lean, definition by definition, check for check in the same order:
-//! [`reuse`], [`decide_record`], [`decide_import`], [`budget`] and [`kept`]. tests/model checks the
+//! [`reuse`], [`library`], [`decide_record`], [`decide_import`], [`budget`] and [`kept`]. tests/model checks the
 //! two against each other; a defect is fixed in the model first.
 
 /// What a sandboxed run is for.
@@ -37,9 +37,26 @@ pub struct Reuse {
     pub adds: bool,
 }
 
-/// The model's reuse; `able` says that the toolchain's rules can take results.
+/// The model's reuse; `able` says that the toolchain's rules can take results. What a release's check proves goes
+/// to the registry, and not to the store.
 pub fn reuse(able: bool, p: Purpose) -> Reuse {
-    Reuse { takes: able && !p.proves_all(), adds: able && !p.proves_all() && !p.runs_project() }
+    Reuse { takes: able && !p.proves_all(), adds: able && !p.runs_project() && p != Purpose::Release }
+}
+
+/// What a run does about the proofs of a library that a project uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Library {
+    /// They are part of the run: each is checked, or its result taken.
+    Proved,
+    /// They are left out, and the user is told. The project's own code is proved against what the library promises, and
+    /// nobody here has checked that it keeps that.
+    Without,
+}
+
+/// The model's library: `published` says that the registry has the library's proofs for this platform and toolchain, and
+/// `kept` that this computer proved it before and has the results still.
+pub fn library(able: bool, p: Purpose, published: bool, kept: bool) -> Library {
+    if !able || p.proves_all() || published || kept { Library::Proved } else { Library::Without }
 }
 
 /// What rack finds of a record in the user's store, or in a file to import.

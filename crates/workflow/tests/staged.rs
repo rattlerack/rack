@@ -121,6 +121,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         progress: Default::default(),
         results: None,
         only: None,
+        without: Default::default(),
     }
 }
 
@@ -341,6 +342,7 @@ fn workspace(s: &Sandbox, st: &Staged) -> rack_bazel::Workspace {
         progress: Default::default(),
         results: None,
         run_under: st.only.as_ref().map(|_| format!("{}/.rack/named/run.sh", rack_bazel::WORKSPACE_PATH)),
+        validations: true,
     }
 }
 

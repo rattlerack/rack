@@ -1,0 +1,138 @@
+//! Libraries that a project uses and whose proofs are left out of a run, since neither the registry has them for this
+//! platform nor this computer proved them (sections 7.6 and 8.2; `rack_project::library` decides it). The project's own
+//! code is proved against what such a library promises. A program above one gets no verdict: Rattle gives it to a program
+//! as a whole alone, so the program is then built unproved, beside the proofs of its own code.
+
+use std::collections::BTreeSet;
+
+use rack_bazel::can_repo;
+use rack_schema::LockedCan;
+
+/// A library whose proofs a run left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotProved {
+    pub name: String,
+    pub version: String,
+    /// The other platforms that its proofs are published for, as the platform list names them.
+    pub platforms: Vec<String>,
+}
+
+/// A platform as people call it.
+fn people_say(platform: &str) -> &str {
+    match platform {
+        rack_schema::LINUX_X86_64 => "Linux",
+        rack_schema::MACOS_ARM64 => "macOS",
+        other => other,
+    }
+}
+
+impl NotProved {
+    /// What a person is told of it, on `platform`.
+    pub fn warning(&self, platform: &str) -> String {
+        let can = format!("{} {}", self.name, self.version);
+        if self.platforms.is_empty() {
+            return format!("{can}: nobody has published a proof of it, for any platform");
+        }
+        let elsewhere: Vec<&str> = self.platforms.iter().map(|p| people_say(p)).collect();
+        format!("{can}: proved on {}, not yet on {}", elsewhere.join(" and "), people_say(platform))
+    }
+}
+
+/// A can of a graph and every one below it, by name.
+fn reached<'a>(name: &str, graph: &'a [LockedCan]) -> BTreeSet<&'a str> {
+    let mut found = BTreeSet::new();
+    let mut next = vec![name];
+    while let Some(name) = next.pop() {
+        if let Some(can) = graph.iter().find(|c| c.name == name)
+            && found.insert(can.name.as_str())
+        {
+            next.extend(can.dependencies.keys().map(String::as_str));
+        }
+    }
+    found
+}
+
+/// What stands for the proofs of a can in this graph: its archive and those of all below it, whose contracts its proofs
+/// read. With others below it, its proofs are others.
+pub(crate) fn proofs_of(name: &str, graph: &[LockedCan]) -> String {
+    let below = reached(name, graph);
+    let text: String = graph.iter().filter(|c| below.contains(c.name.as_str())).map(|c| format!("{} {}\n", c.name, c.archive_sha256)).collect();
+    rack_project::sha256(format!("{name}\n{text}").as_bytes())
+}
+
+/// The cans that these direct dependencies reach.
+pub(crate) fn reached_from<'a>(direct: impl Iterator<Item = &'a String>, graph: &'a [LockedCan]) -> BTreeSet<&'a str> {
+    direct.flat_map(|name| reached(name, graph)).collect()
+}
+
+/// The package of the stage that asks for the proofs of the project's own crates, and of cans whose proofs are part of the
+/// run, and for no other's: the target of a crate asks for those of all below it.
+pub(crate) const PACKAGE: &str = ".rack/own";
+
+/// The rule of that package. A library's proofs are its theorem, checked with its types; a program's, without its
+/// verdict, are its theorem alone.
+const RULE: &str = r#"load("@rattle//bazel:proofs.bzl", "ProofInfo")
+
+def _own_proofs_impl(ctx):
+    files = []
+    for crate in ctx.attr.crates:
+        if ProofInfo in crate:
+            files += [depset([crate[ProofInfo].theorem]), crate[OutputGroupInfo].code]
+        else:
+            files.append(crate[OutputGroupInfo].theorem)
+    return [DefaultInfo(files = depset(transitive = files))]
+
+own_proofs = rule(implementation = _own_proofs_impl, attrs = {"crates": attr.label_list()})
+"#;
+
+/// The target of that package for a member.
+pub(crate) fn own_target(name: &str) -> String {
+    format!("//{PACKAGE}:{name}")
+}
+
+/// A can's crate, as any module's files name it.
+pub(crate) fn can_crate(name: &str) -> String {
+    format!("@@{}//:{name}", can_repo(name))
+}
+
+/// The files of the package, by name: `targets` are the crates whose proofs each member's target asks for.
+pub(crate) fn package(targets: &[(String, Vec<String>)]) -> [(&'static str, String); 2] {
+    let mut build = "load(\":own.bzl\", \"own_proofs\")\n".to_string();
+    for (name, crates) in targets {
+        let crates: String = crates.iter().map(|c| format!("        \"{c}\",\n")).collect();
+        build.push_str(&format!("\nown_proofs(\n    name = \"{name}\",\n    crates = [\n{crates}    ],\n)\n"));
+    }
+    [("own.bzl", RULE.to_string()), ("BUILD.bazel", build)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn can(name: &str, archive: &str, below: &[&str]) -> LockedCan {
+        LockedCan { name: name.into(), version: "1.0.0".into(), archive_sha256: archive.into(), dependencies: below.iter().map(|b| (b.to_string(), "1.0.0".to_string())).collect() }
+    }
+
+    #[test]
+    fn a_warning_says_where_a_library_is_proved() {
+        let on = |platforms: &[&str]| NotProved { name: "tincan".into(), version: "0.4.35".into(), platforms: platforms.iter().map(|p| p.to_string()).collect() };
+        assert_eq!(on(&["linux-x86_64"]).warning("macos-arm64"), "tincan 0.4.35: proved on Linux, not yet on macOS");
+        assert_eq!(on(&["macos-arm64"]).warning("linux-x86_64"), "tincan 0.4.35: proved on macOS, not yet on Linux");
+        assert_eq!(on(&["linux-x86_64", "macos-arm64"]).warning("linux-arm64"), "tincan 0.4.35: proved on Linux and macOS, not yet on linux-arm64");
+        assert_eq!(on(&[]).warning("linux-x86_64"), "tincan 0.4.35: nobody has published a proof of it, for any platform");
+    }
+
+    // What this computer proved of a can counts only for the very graph below it.
+    #[test]
+    fn a_cans_proofs_are_of_all_below_it() {
+        let graph = |base: &str, aside: &str| [can("aside", aside, &[]), can("base", base, &[]), can("top", "t", &["base"])];
+        let of = |name: &str, base: &str, aside: &str| proofs_of(name, &graph(base, aside));
+        assert_eq!(of("top", "b", "a"), of("top", "b", "other"), "a can that it does not use");
+        assert_ne!(of("top", "b", "a"), of("top", "other", "a"));
+        assert_ne!(of("top", "b", "a"), of("base", "b", "a"));
+        assert_eq!(reached_from(["top".to_string()].iter(), &graph("b", "a")), ["base", "top"].into());
+        // A graph that goes in a circle ends.
+        let circle = [can("one", "1", &["two"]), can("two", "2", &["one"])];
+        assert_eq!(reached("one", &circle), ["one", "two"].into());
+    }
+}

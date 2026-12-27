@@ -36,13 +36,13 @@ mod workspace;
 pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason, Said, decide_check, decide_part, goes_on, say};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, generate_build, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, UNPROVED_SUFFIX, generate_build, generate_build_without_verdict, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_with_skills, rename_no_replace};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
-pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, reuse};
+pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, library, reuse};
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use source::project_shows_tests;
 pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};

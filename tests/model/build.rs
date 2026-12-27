@@ -38,6 +38,7 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Index.plan",
         "Rack.Recipe.take",
         "Rack.Proofs.reuse",
+        "Rack.Proofs.library",
         "Rack.Proofs.decideRecord",
         "Rack.Proofs.decideImport",
         "Rack.Proofs.budget",

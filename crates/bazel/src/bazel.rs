@@ -44,6 +44,9 @@ pub struct Workspace {
     /// A script, by its path inside the sandbox ([`Confine::root`] comes before it), that runs each test program
     /// in its place, to choose among its tests. What is built does not depend on it.
     pub run_under: Option<String>,
+    /// Whether what a target has checked beside its files is part of a build: the tests' proofs of a program, and with them
+    /// those of every library below it.
+    pub validations: bool,
 }
 
 /// Proof results kept from earlier builds, for a build to take.
@@ -195,6 +198,9 @@ impl Workspace {
         if let Some(r) = &self.results {
             // After the toolchain's flags, which turn it off: the last one counts.
             argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| format!("{root}{}", KeptResults::inside(name))).collect::<Vec<_>>().join(":")));
+        }
+        if !self.validations {
+            argv.push("--norun_validations".into());
         }
         if let Some(script) = self.run_under.as_ref().filter(|_| command == "test") {
             argv.push(format!("--run_under={root}{script}"));
@@ -783,7 +789,7 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, run_under: None };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, run_under: None, validations: true };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
@@ -808,6 +814,7 @@ mod tests {
             progress: Default::default(),
             results: None,
             run_under: None,
+            validations: true,
         };
         let last = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
         assert_eq!(last(&w).unwrap(), "--define=reuse=off");

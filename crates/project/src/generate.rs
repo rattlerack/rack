@@ -180,26 +180,48 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// (o3); and, when the crate `has_tests`, its tests, NAME_test, run by upstream's harness, which
 /// refuses a crate without one. [`crate::project_shows_tests`] says whether a project has any.
 pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
+    build_file(m, has_tests, false)
+}
+
+/// What ends the name of the target of a program that is built with no proof.
+pub const UNPROVED_SUFFIX: &str = ".unproved";
+
+/// The BUILD.bazel that rack stages in place of the project's for a build in which the proofs of a library below it are
+/// missing. The crate itself is as in [`generate_build`], and so are its proofs. Rattle gives no verdict to a program whose
+/// libraries are not all proved, nor to the harness of such a crate's tests: so the program is NAME.unproved beside it, and
+/// the harness is built with no verdict.
+pub fn generate_build_without_verdict(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
+    build_file(m, has_tests, true)
+}
+
+fn build_file(m: &Manifest, has_tests: bool, no_verdict: bool) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
     deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
     b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {}{})\n", starlark(rule), if has_tests { ", \"rattle_test\"" } else { "" }));
-    b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(&m.name)));
-    for d in &deps {
-        b.push_str(&format!("        {},\n", starlark(d)));
+    let unproved = (no_verdict && m.kind == "bin").then(|| format!("{}{UNPROVED_SUFFIX}", m.name));
+    for (name, proved) in [(&m.name, true)].into_iter().chain(unproved.as_ref().map(|name| (name, false))) {
+        b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(name)));
+        for d in &deps {
+            b.push_str(&format!("        {},\n", starlark(d)));
+        }
+        b.push_str("    ],\n");
+        if m.const_eval {
+            b.push_str("    const_eval = True,\n");
+        }
+        if m.kind == "bin" {
+            b.push_str("    o3 = True,\n");
+        }
+        if !proved {
+            b.push_str("    proved = False,\n");
+        }
+        b.push_str(")\n");
     }
-    b.push_str("    ],\n");
-    if m.const_eval {
-        b.push_str("    const_eval = True,\n");
-    }
-    if m.kind == "bin" {
-        b.push_str("    o3 = True,\n");
-    }
-    b.push_str(")\n");
     if has_tests {
-        b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n)\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
+        let proved = if no_verdict { "    proved = False,\n" } else { "" };
+        b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n{proved})\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
     }
     Ok(seal(b))
 }

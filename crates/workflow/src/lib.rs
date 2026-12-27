@@ -17,6 +17,7 @@ mod proofs;
 mod quick;
 mod reach;
 mod staged;
+mod without;
 
 pub use archive::{check_can_archive, generation_toolchain};
 pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_toolchain};
@@ -28,6 +29,7 @@ pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use quick::{Quick, Trial};
 pub use reach::Reach;
+pub use without::NotProved;
 pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, check_staged, resolve, test_staged};
 
 #[cfg(test)]
@@ -44,5 +46,7 @@ mod recipe_test;
 mod untested_test;
 #[cfg(test)]
 mod reach_test;
+#[cfg(test)]
+mod without_test;
 #[cfg(test)]
 mod workflow_test;

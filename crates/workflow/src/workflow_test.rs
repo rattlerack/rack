@@ -53,7 +53,7 @@ pub(crate) struct Fixture {
 }
 
 /// Progress written to `out` as lines, each thing worked on told.
-fn told(out: &Arc<Mutex<Vec<u8>>>) -> rack_progress::Progress {
+pub(crate) fn told(out: &Arc<Mutex<Vec<u8>>>) -> rack_progress::Progress {
     rack_progress::Progress::to(rack_terminal::Lines::new(out.clone(), rack_terminal::Style::default(), true, &[]))
 }
 
@@ -440,19 +440,19 @@ fn test_a_lock_is_one_for_every_platform() {
 }
 
 /// A Mac, and a project there that is locked with the can wire, whose proofs the registry has for Linux.
-struct MacProject {
-    f: Fixture,
-    mac: Manager,
+pub(crate) struct MacProject {
+    pub f: Fixture,
+    pub mac: Manager,
     /// What is served, whose platform list has no proofs yet.
-    catalog: Catalog,
+    pub catalog: Catalog,
     /// The report of wire's proofs on Linux.
     linux: rack_schema::ProofReport,
-    dir: PathBuf,
-    said: Arc<Mutex<Vec<u8>>>,
+    pub dir: PathBuf,
+    pub said: Arc<Mutex<Vec<u8>>>,
 }
 
 impl MacProject {
-    fn new() -> MacProject {
+    pub fn new() -> MacProject {
         let f = Fixture::new();
         let (mac, before) = f.mac();
         let library = rack_registrytest::Library::new("wire", "1.0.0", &[], "pub fn f() {}\n".into(), &["0.1.0"]);
@@ -504,7 +504,7 @@ impl MacProject {
     }
 
     /// The Mac's report, with these results.
-    fn report(&self, results: &[u8]) -> rack_schema::ProofReport {
+    pub fn report(&self, results: &[u8]) -> rack_schema::ProofReport {
         let of_mac = &self.catalog.files[1];
         let url = format!("{}/wire/release/1.0.0/results-macos-arm64.tar.gz", rack_registrytest::RELEASES);
         self.f.origin.put(&url, results.to_vec());
@@ -516,7 +516,7 @@ impl MacProject {
     }
 
     /// Serves the next catalog, whose platform list names this report as that of wire's proofs on a Mac.
-    fn prove(&self, report: &rack_schema::ProofReport) -> String {
+    pub fn prove(&self, report: &rack_schema::ProofReport) -> String {
         let (next, url) = (self.catalog.next(), format!("{}/wire/release/1.0.0/report-macos-arm64.json", rack_registrytest::RELEASES));
         let report = rack_schema::canonical(&report.value()).unwrap();
         let mut list = next.platforms();
@@ -546,7 +546,7 @@ impl MacProject {
 }
 
 // The catalog's own record of a can has its report on Linux, whose toolchain has another archive than a Mac's: a Mac does
-// not ask for it, proves the can, and says so once. When the platform list has the Mac's own, that one is taken, for a
+// not ask for it. When the platform list has the Mac's own, that one is taken, for a
 // lock made before it too.
 #[test]
 fn a_mac_takes_the_published_results_of_its_own_platform_alone() {
@@ -556,7 +556,6 @@ fn a_mac_takes_the_published_results_of_its_own_platform_alone() {
         p.fetch().expect("a can with Linux's proof results, on a Mac");
     }
     let said = told(&p);
-    assert_eq!(said.matches("their proofs are checked on this computer").count(), 1, "{said}");
     assert!(p.kept().is_empty() && said.contains("those for this platform are not published yet"), "{said}");
 
     let (results, names) = crate::proofs_test::results_with(&p.catalog.files[1].archive.sha256);
@@ -855,6 +854,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         progress: Default::default(),
         results: None,
         only: None,
+        without: Default::default(),
     };
     let staged = st.stage("").unwrap();
     let mut files = Vec::new();

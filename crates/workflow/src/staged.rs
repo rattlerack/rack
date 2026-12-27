@@ -2,7 +2,7 @@
 //! resolves, builds and checks proofs; rack decides what Bazel may read and validates what it
 //! chose.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,7 @@ use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
 use crate::reach::Reach;
+use crate::without;
 
 /// A project, or members of a workspace, to resolve, build or test in the sandbox: the workspace
 /// with its folder, which of its members are asked for, the installed toolchain, the registry of can releases Bazel may read, and the folder that holds their
@@ -56,6 +57,8 @@ pub struct Staged {
     /// The name of the tests that a test runs, or none for all: [`crate::named`]. Whatever it is, the same is built
     /// and proved.
     pub only: Option<String>,
+    /// The cans whose proofs are left out, by name: only a run that is told the graph may have any ([`Staged::expect`]).
+    pub without: BTreeSet<String>,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -163,6 +166,12 @@ impl Staged {
                     continue;
                 }
                 let from = member_path(&m.folder, name);
+                if name == BUILD_FILE && self.lacks_proofs(&m.manifest.name) {
+                    let has_tests = rack_project::project_shows_tests(&self.top.join(&m.folder))?;
+                    let build = rack_project::generate_build_without_verdict(&m.manifest, has_tests)?;
+                    fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
+                    continue;
+                }
                 match self.overrides.get(&from) {
                     Some(data) => fs::write(to.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?,
                     None => copy_regular(&self.top.join(&from), &to.join(name), name != LOCK_FILE)?,
@@ -175,6 +184,14 @@ impl Staged {
         fs::create_dir_all(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
         if let Some(only) = &self.only {
             crate::named::stage(dir, only)?;
+        }
+        if self.leaves_out() {
+            let package = dir.join(without::PACKAGE);
+            fs::create_dir_all(&package).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project's proofs"))?;
+            let targets: Vec<_> = self.targets.iter().map(|n| (n.clone(), self.crates_to_prove(n))).collect();
+            for (name, text) in without::package(&targets) {
+                fs::write(package.join(name), text).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project's proofs"))?;
+            }
         }
         rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, &format!("{root}{}", rack_bazel::CAS_PATH))
     }
@@ -211,6 +228,51 @@ impl Staged {
         Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown))
     }
 
+    /// The cans that a member uses, those that members below it use and those below them.
+    fn cans_below(&self, name: &str) -> BTreeSet<&str> {
+        let graph = self.expect.as_deref().unwrap_or_default();
+        let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
+        without::reached_from(members.iter().flat_map(|m| m.manifest.dependencies.keys()), graph)
+    }
+
+    /// The cans that the members asked for use, and those below them.
+    pub(crate) fn cans_used(&self) -> BTreeSet<String> {
+        self.targets.iter().flat_map(|n| self.cans_below(n)).map(String::from).collect()
+    }
+
+    /// Whether the proofs of a library below this member are left out, so that nothing gets a verdict here.
+    pub(crate) fn lacks_proofs(&self, name: &str) -> bool {
+        !self.without.is_empty() && self.cans_below(name).iter().any(|can| self.without.contains(*can))
+    }
+
+    /// Whether this run leaves out the proofs of any library.
+    fn leaves_out(&self) -> bool {
+        self.targets.iter().any(|n| self.lacks_proofs(n))
+    }
+
+    /// The crates whose proofs are part of the run for this member: its own and those of the members below it, each with its
+    /// tests', and those of the cans that are not left out.
+    fn crates_to_prove(&self, name: &str) -> Vec<String> {
+        let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
+        let of = |m: &&Member| [self.label(&m.manifest.name, &m.manifest.name), self.label(&m.manifest.name, &format!("{}.tests", m.manifest.name))];
+        let cans = self.cans_below(name).into_iter().filter(|can| !self.without.contains(*can)).map(without::can_crate);
+        members.iter().flat_map(of).chain(cans).collect()
+    }
+
+    /// The targets that build and prove this member.
+    fn whole_targets(&self, name: &str) -> Vec<String> {
+        if !self.leaves_out() {
+            return vec![self.label(name, name)];
+        }
+        let program = (self.member(name).manifest.kind == "bin").then(|| self.label(name, &self.program_target(name)));
+        [without::own_target(name)].into_iter().chain(program).collect()
+    }
+
+    /// The target of a program that is built: the crate itself, by its verdict, or what is built beside it with none.
+    fn program_target(&self, name: &str) -> String {
+        if self.lacks_proofs(name) { format!("{name}{}", rack_project::UNPROVED_SUFFIX) } else { name.into() }
+    }
+
     /// The Bazel workspace of a staged folder.
     pub(crate) fn bazel_workspace(&self, input: &Path) -> rack_bazel::Workspace {
         rack_bazel::Workspace {
@@ -226,6 +288,8 @@ impl Staged {
             progress: self.progress.clone(),
             results: self.results.clone(),
             run_under: self.only.as_ref().map(|_| crate::named::script()),
+            // They reach every library below, and the tests' proofs are asked for by name where one is left out.
+            validations: !self.leaves_out(),
         }
     }
 
@@ -235,6 +299,9 @@ impl Staged {
         }
         if self.toolchain.id != self.workspace.toolchain() {
             return Err(Error::new(Code::Internal, format!("the project selects toolchain {}, not {}", self.workspace.toolchain(), self.toolchain.id)));
+        }
+        if !self.without.is_empty() && self.expect.is_none() {
+            return Err(Error::new(Code::Internal, "a build that leaves out proofs needs the graph that the lock pins"));
         }
         Ok(())
     }
@@ -286,7 +353,7 @@ impl Staged {
         }
         let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new() };
         let w = self.bazel_workspace(input);
-        let crates: Vec<String> = self.targets.iter().map(|n| self.label(n, n)).collect();
+        let crates: Vec<String> = self.targets.iter().flat_map(|n| self.whole_targets(n)).collect();
         // From the stage, which is what Bazel reads.
         let mut tested = Vec::new();
         for n in &self.targets {
@@ -310,9 +377,10 @@ impl Staged {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
                 let paths: Vec<String> = results.iter().map(|(_, p)| p).chain(&beside).cloned().collect();
                 let (outcome, err) = rack_bazel::build(cancel, s, &w, &crates, &paths, export_dir);
-                if err.is_ok() {
-                    r.artifacts = results.into_iter().map(|(n, p)| (n, export_dir.join("results").join(p))).collect();
-                }
+                let err = err.and_then(|()| {
+                    r.artifacts = results.into_iter().map(|(n, p)| named_as_ever(export_dir.join("results").join(p)).map(|p| (n, p))).collect::<Result<_>>()?;
+                    Ok(())
+                });
                 (outcome, err)
             }
         };
@@ -362,7 +430,7 @@ impl Staged {
     /// The members whose verdict says how far it reaches: a macOS toolchain's programs.
     fn reaching(&self) -> impl Iterator<Item = &str> {
         let macos = self.toolchain.target == rack_schema::MACOS_ARM64;
-        self.targets.iter().map(String::as_str).filter(move |n| macos && self.member(n).manifest.kind == "bin")
+        self.targets.iter().map(String::as_str).filter(move |n| macos && self.member(n).manifest.kind == "bin" && !self.lacks_proofs(n))
     }
 
     /// The file, under /scratch, in which the compiler says how far the verdict of a program reaches.
@@ -373,12 +441,20 @@ impl Staged {
     /// The files, under /scratch, that a build of a member exports: the program, or the library's
     /// compiled crate.
     fn results(&self, name: &str) -> Vec<String> {
-        let bin = format!("{}/{name}", self.built(name));
         if self.member(name).manifest.kind == "bin" {
-            return vec![bin];
+            return vec![format!("{}/{}", self.built(name), self.program_target(name))];
         }
+        let bin = format!("{}/{name}", self.built(name));
         LIBRARY_OUTPUTS.iter().map(|ext| format!("{bin}{ext}")).collect()
     }
+}
+
+/// Gives an exported program that was built with no verdict the name that it has with one, and returns its path.
+fn named_as_ever(path: PathBuf) -> Result<PathBuf> {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(rack_project::UNPROVED_SUFFIX)) else { return Ok(path) };
+    let to = path.with_file_name(name);
+    fs::rename(&path, &to).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read the built {name}")))?;
+    Ok(to)
 }
 
 /// `text` with each path that starts with one of `places` starting with what stands for it instead.
@@ -498,8 +574,8 @@ enum RunKind {
     Check,
 }
 
-/// Resolves the project's graph and builds its crate in the sandbox, with every proof checked,
-/// exporting its results and logs to `export_dir`, which must not exist. A program is built with
+/// Resolves the project's graph and builds its crate in the sandbox, with every proof checked but those of the cans that
+/// are left out ([`Staged::without`]), exporting its results and logs to `export_dir`, which must not exist. A program is built with
 /// every pass (o3).
 pub fn build_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Build)

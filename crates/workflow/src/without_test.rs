@@ -1,0 +1,167 @@
+//! What a build, a test and a verify make of a library whose proofs are missing on this platform. Bazel is played here: it
+//! leaves the proof results that Rattle's rules leave, by what the stage asks for; tests/e2e has the real one.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::sync::{Arc, Mutex};
+
+use rack_bazel::{Confine, KeptResults, RunResult, Spec};
+use rack_failure::Result;
+use rack_transport::Cancel;
+
+use crate::proofs_test::{record_of, results_with};
+use crate::workflow_test::{MacProject, told};
+use crate::*;
+
+/// The proof steps of a crate that Rattle's rules make, by what they write.
+const STEPS: [&str; 3] = ["contracts", "theorem", "typing"];
+
+/// One run of Bazel: its command line, and what the stage's packages say.
+#[derive(Clone, Debug)]
+struct Ran {
+    line: String,
+    build: String,
+    /// The package that asks for the project's own proofs, where there is one.
+    own: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Played(Arc<Mutex<Vec<Ran>>>);
+
+impl Confine for Played {
+    fn run(&self, _: &Cancel, spec: &Spec) -> Result<RunResult> {
+        let has = |word: &str| spec.command.iter().any(|w| w == word);
+        if has("mod") {
+            let rattle = r#"{"key":"rattle@_","name":"rattle","dependencies":[]}"#;
+            let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{rattle},{{"key":"can.wire@1.0.0","name":"can.wire","dependencies":[{{"key":"rattle@_","name":"rattle","unexpanded":true}}]}}]}}"#);
+            spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
+            return Ok(RunResult::default());
+        }
+        let input = spec.input.as_ref().unwrap();
+        let ran = Ran {
+            line: spec.command.iter().skip_while(|w| !["build", "test"].contains(&w.as_str())).filter(|w| !w.starts_with("--") || *w == "--norun_validations").cloned().collect::<Vec<_>>().join(" "),
+            build: fs::read_to_string(input.join("BUILD.bazel")).unwrap(),
+            own: fs::read_to_string(input.join(".rack/own/BUILD.bazel")).ok(),
+        };
+        let out = spec.export_dir.as_ref().unwrap();
+        let write = |rel: &str, body: &[u8]| {
+            fs::create_dir_all(out.join(rel).parent().unwrap()).unwrap();
+            fs::write(out.join(rel), body).unwrap();
+        };
+        let mut events = String::new();
+        if has("test") {
+            events.push_str("{\"id\":{\"testSummary\":{\"label\":\"//:app_test\"}},\"testSummary\":{\"overallStatus\":\"PASSED\"}}\n");
+        }
+        events.push_str("{\"id\":{},\"finished\":{}}\n");
+        for log in &spec.logs {
+            write(&format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { events.as_bytes() } else { b"ok      app::t\n1 passed, 0 failed\n" });
+        }
+        for r in &spec.results {
+            let body = if r.ends_with(".reach.json") { r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"# } else { r };
+            write(&format!("results/{r}"), body.as_bytes());
+        }
+        // A library's contracts are made for whoever is proved above it; the rest is made where its proofs are asked for.
+        let wire = ran.own.as_ref().is_none_or(|own| own.contains("//:wire"));
+        for (folder, name, steps) in [("", "app", &["theorem"][..]), ("external/can.wire+/", "wire", if wire { &STEPS[..] } else { &STEPS[..1] })] {
+            for step in steps.iter().filter(|_| spec.gather.is_some()) {
+                let (output, key) = (format!("{name}.{step}"), rack_registrytest::digest(format!("{name}.{step}").as_bytes()));
+                let at = format!("gathered/{folder}{output}{}", rack_bazel::RECORD_SUFFIX);
+                match spec.given.iter().find(|(_, dir)| dir.join(format!("{key}.tar")).exists()) {
+                    Some((origin, _)) => write(&format!("{at}/{key}.taken"), KeptResults::inside(origin).as_bytes()),
+                    None => write(&format!("{at}/{key}.tar"), &record_of(&key, &[&output])),
+                }
+            }
+        }
+        self.0.lock().unwrap().push(ran);
+        Ok(RunResult::default())
+    }
+}
+
+/// What a command on the Mac's project gives, the runs of Bazel and what rack said.
+fn on<T>(p: &MacProject, run: impl Fn(&Env) -> T) -> (T, Vec<Ran>, String) {
+    p.said.lock().unwrap().clear();
+    let played = Played::default();
+    let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
+    let result = run(&Env { manager: &p.mac, sandbox: &sandbox, progress: told(&p.said), ..p.f.env() });
+    let (ran, said) = (played.0.lock().unwrap().clone(), String::from_utf8(p.said.lock().unwrap().clone()).unwrap());
+    (result, ran, said)
+}
+
+const WARNING: &str = "warning: wire 1.0.0: proved on Linux, not yet on macOS";
+
+/// The whole of a project, whose program is proved as a whole.
+fn assert_whole(built: &BuildResult, ran: &[Ran], said: &str) {
+    assert!(built.proofs_checked && built.not_proved.is_empty() && built.built[0].verdict == Some(true), "{built:?}");
+    assert!(ran.len() == 1 && ran[0].line == "build //:app" && ran[0].own.is_none() && !ran[0].build.contains("proved = False"), "{ran:?}");
+    assert!(!said.contains("warning:"), "{said}");
+}
+
+// Nobody proved the library for a Mac: the project builds, with its own proofs and one warning by name, and says what is
+// missing wherever its result is read. The program has the name that it has always.
+#[test]
+fn a_library_with_no_proofs_here_is_a_warning() {
+    let p = MacProject::new();
+    let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert_eq!(said.matches(WARNING).count(), 1, "{said}");
+    assert!(said.contains("your own proofs checked, not those of wire"), "{said}");
+    assert_eq!(built.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()] }]);
+    assert!(!built.proofs_checked && built.built[0].verdict == Some(false) && built.built[0].reach.is_none(), "{built:?}");
+    assert!(built.built[0].artifact_path.ends_with("out/app") && built.built[0].artifact_path.is_file(), "{built:?}");
+    let [ran] = &ran[..] else { panic!("{ran:?}") };
+    assert_eq!(ran.line, "build --norun_validations //.rack/own:app //:app.unproved");
+    let own = ran.own.as_ref().unwrap();
+    assert!(own.contains("\"//:app\",\n        \"//:app.tests\",\n    ]") && !own.contains("wire"), "{own}");
+    assert!(ran.build.contains("name = \"app.unproved\"") && ran.build.matches("proved = False").count() == 2, "the program beside it, and the tests' harness: {}", ran.build);
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(p.dir.join(".rack/reports").join(REPORT)).unwrap()).unwrap();
+    assert_eq!(report["notProved"], serde_json::json!(["wire@1.0.0"]));
+
+    let (tested, ran, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None).unwrap());
+    assert!(tested.passed && tested.not_proved == built.not_proved && said.matches(WARNING).count() == 1, "{tested:?} {said}");
+    assert_eq!(ran[0].line, "test --norun_validations //.rack/own:app //:app.unproved //:app_test");
+    // It is told again, since nothing has changed: only a proof that is there ends it.
+    let (_, _, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert_eq!(said.matches(WARNING).count(), 1, "{said}");
+}
+
+// What rack verify proved on this computer is taken in silence, and the program is proved as a whole again.
+#[test]
+fn what_verify_proved_here_is_taken_in_silence() {
+    let p = MacProject::new();
+    on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    let (_, ran, said) = on(&p, |e| verify(e, &p.dir, &Pick::Here, false).unwrap());
+    assert!(ran[0].line == "build //:app //:app_test" && ran[0].own.is_none() && !said.contains("warning:"), "verify leaves nothing out: {ran:?} {said}");
+    let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert_whole(&built, &ran, &said);
+    let counts = built.results.unwrap();
+    assert_eq!((counts.proved, counts.taken, counts.published), (0, 4, 0), "{counts:?}");
+    let (tested, _, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None).unwrap());
+    assert!(tested.not_proved.is_empty() && !said.contains("warning:"), "{said}");
+    // Once the results are gone, so is what they said.
+    on(&p, |e| proofs_remove(e, false).unwrap());
+    let (built, _, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert!(!built.proofs_checked && said.contains(WARNING), "{said}");
+}
+
+// A library whose proofs the registry has for this platform is no warning, and nothing is lost.
+#[test]
+fn a_library_that_is_proved_here_is_no_warning() {
+    let p = MacProject::new();
+    let (results, names) = results_with(&p.catalog.files[1].archive.sha256);
+    p.prove(&p.report(&results));
+    let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert_whole(&built, &ran, &said);
+    let kept: BTreeSet<String> = fs::read_dir(p.mac.dirs.proofs().join(&p.catalog.files[1].archive.sha256).join("published")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".tar")).collect();
+    assert_eq!(kept, names, "the registry's results are there for the build");
+}
+
+// Linux goes on as it was: the registry has the proofs of every library there.
+#[test]
+fn linux_is_as_it_was() {
+    let p = MacProject::new();
+    let played = Played::default();
+    let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
+    let e = Env { sandbox: &sandbox, ..p.f.env() };
+    let built = build(&e, &p.dir, &Pick::Here, false).unwrap();
+    let ran = played.0.lock().unwrap().clone();
+    assert_whole(&built, &ran, &p.f.said());
+}

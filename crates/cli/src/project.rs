@@ -329,7 +329,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
 fn built(r: &rack_workflow::BuildResult) -> Answer {
     let path = |b: &rack_workflow::Built| b.artifact_path.to_string_lossy().into_owned();
     let of = |b: &rack_workflow::Built| {
-        let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b)))];
+        let mut members = vec![("target", J::str(&b.target)), ("artifactPath", J::str(path(b))), ("verdict", b.verdict.map_or(J::Null, J::Bool))];
         // Only a macOS program's verdict says how far it reaches.
         members.extend(b.reach.as_ref().map(|r| {
             let threads = r.starts_threads.then(|| ("threadNotes", J::strs(r.thread_notes())));
@@ -339,19 +339,39 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
     };
     let count = |n: usize| J::Int(n as i64);
     let counts = r.results.map_or(J::Null, |c| J::obj([("proved", count(c.proved)), ("taken", count(c.taken)), ("imported", count(c.imported)), ("published", count(c.published))]));
-    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts)]);
+    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts), ("notProved", not_proved_json(&r.not_proved))]);
     let names = r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
     let taken = r.results.as_ref().and_then(taken);
-    let did = if taken.is_some() { format!("built {names}") } else { format!("built {names}, every proof checked") };
+    let did = match (r.not_proved.is_empty(), taken.is_some()) {
+        (false, _) => format!("built {names}: your own proofs are checked, not those of {}", libraries(&r.not_proved)),
+        (true, true) => format!("built {names}"),
+        (true, false) => format!("built {names}, every proof checked"),
+    };
     let a = Answer::did(result, did).made(r.built.iter().map(path).collect());
-    taken.into_iter().fold(a, Answer::more)
+    let a = taken.into_iter().fold(a, Answer::more);
+    let partly: Vec<&str> = r.built.iter().filter(|b| b.verdict == Some(false)).map(|b| b.name.as_str()).collect();
+    if partly.is_empty() { a } else { a.more(not_whole(&partly.join(", "))) }
+}
+
+/// What a person is told of a program that was built with no verdict.
+fn not_whole(programs: &str) -> String {
+    format!("{programs} as a whole is not proved, so nothing says that it is safe to run: `rack verify` proves the libraries here, and then `rack build` proves the whole")
+}
+
+fn libraries(cans: &[rack_workflow::NotProved]) -> String {
+    cans.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// The libraries whose proofs were not part of a run, each with the platforms that have them.
+fn not_proved_json(cans: &[rack_workflow::NotProved]) -> J {
+    J::Arr(cans.iter().map(|c| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("provedOn", J::strs(&c.platforms))])).collect())
 }
 
 /// What rack test says of the tests that passed, and, when they were named, of those that did not run.
 fn tested(r: &rack_workflow::TestResult) -> Answer {
     let count = |n: usize| J::Int(n as i64);
     let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests)), ("notRun", count(t.left_out))];
-    let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only))]);
+    let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only)), ("notProved", not_proved_json(&r.not_proved))]);
     let of_one = |t: &rack_workflow::Tested| {
         let (ran, all) = (t.tests.len(), t.tests.len() + t.left_out);
         let count = if r.only.is_some() { format!("{ran} of {all}") } else { ran.to_string() };
@@ -360,7 +380,8 @@ fn tested(r: &rack_workflow::TestResult) -> Answer {
     let (ran, none): (Vec<_>, Vec<_>) = r.tested.iter().partition(|t| t.target.is_some());
     let ran = (!ran.is_empty()).then(|| format!("{} passed", ran.into_iter().map(of_one).collect::<Vec<_>>().join(", ")));
     let none = (!none.is_empty()).then(|| format!("{} {} no tests", none.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "), if none.len() == 1 { "has" } else { "have" }));
-    let a = Answer::did(result, format!("{}, every proof checked", ran.into_iter().chain(none).collect::<Vec<_>>().join("; ")));
+    let how = if r.not_proved.is_empty() { "every proof checked".to_string() } else { format!("your own proofs checked, not those of {}", libraries(&r.not_proved)) };
+    let a = Answer::did(result, format!("{}, {how}", ran.into_iter().chain(none).collect::<Vec<_>>().join("; ")));
     if r.only.is_none() {
         return a;
     }
@@ -604,11 +625,11 @@ mod tests {
     #[test]
     fn a_test_by_name_says_what_ran_and_that_not_every_test_did() {
         let of = |name: &str, tests: &[&str], left_out| rack_workflow::Tested { name: name.into(), target: Some(format!("//:{name}_test")), tests: tests.iter().map(|t| t.to_string()).collect(), left_out };
-        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), took_results: false });
+        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), took_results: false, not_proved: vec![] });
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds"], 4)], Some("adds"));
         assert_eq!(did, "wire: 1 of 5 tests passed, every proof checked");
         assert_eq!(more, ["ran wire::adds", "4 other tests did not run: `rack test` runs them all"]);
-        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"passed\":true,\"only\":\"adds\"}\n");
+        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"passed\":true,\"only\":\"adds\",\"notProved\":[]}\n");
         let (did, more, _) = result(true, vec![of("wire", &["wire::adds"], 0), of("site", &[], 1)], Some("adds"));
         assert_eq!((did.as_str(), more.len()), ("wire: 1 of 1 test, site: 0 of 1 test passed, every proof checked", 2));
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds", "wire::ends"], 0)], None);
@@ -626,16 +647,16 @@ mod tests {
     fn a_build_gives_a_reach_only_where_the_verdict_has_one() {
         let json = |reach: Option<&str>| {
             let reach = reach.map(|text| serde_json::from_str(text).unwrap());
-            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), reach };
-            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, results: None });
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), reach, verdict: Some(true) };
+            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref(), Some("built app, every proof checked"));
             String::from_utf8(a.result.encode()).unwrap()
         };
-        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null}\n");
+        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n");
         assert!(json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"#)).contains("\"startsThreads\":false,\"notes\":[\"whole\"]},"));
         assert_eq!(
             json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole"], "thread_notes": ["threads"]}"#)),
-            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null}\n"
+            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n"
         );
     }
 

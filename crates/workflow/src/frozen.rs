@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Project, Purpose, Workspace, member_path};
+use rack_project::{Library, Project, Purpose, Workspace, library, member_path};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{CanRecord, Lock, LockedCan, format_time};
 use rack_toolchain::{Installed, Manager};
@@ -19,6 +19,7 @@ use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::proofs::{Counts, Reusing};
 use crate::reach::Reach;
+use crate::without::NotProved;
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, roots, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
@@ -206,6 +207,9 @@ pub struct Built {
     pub artifact_path: PathBuf,
     /// How far a program's verdict reaches, where it says so: on macOS.
     pub reach: Option<Reach>,
+    /// Whether a program was proved as a whole, which gives it its verdict; none for a library. It is not where the proofs
+    /// of a library below it were not part of the build.
+    pub verdict: Option<bool>,
 }
 
 /// rack build's result.
@@ -215,7 +219,10 @@ pub struct BuildResult {
     pub workspace: bool,
     pub built: Vec<Built>,
     pub toolchain: String,
+    /// Every proof was part of the build, those of the cans too.
     pub proofs_checked: bool,
+    /// The cans whose proofs were not.
+    pub not_proved: Vec<NotProved>,
     /// How many proof steps ran, and how many results were taken from earlier builds or an import; none
     /// when the toolchain cannot take any, and every step ran.
     pub results: Option<Counts>,
@@ -243,6 +250,8 @@ pub struct TestResult {
     pub only: Option<String>,
     /// Whether proof results may have been taken, and not every proof checked by this run.
     pub took_results: bool,
+    /// The cans whose proofs were not part of the run.
+    pub not_proved: Vec<NotProved>,
 }
 
 /// rack verify's result.
@@ -390,7 +399,10 @@ fn shown(st: &Staged, target: fn(&str) -> String) -> String {
 }
 
 /// What came of a build's proofs, for the end of its step.
-fn proved(results: Option<&Counts>) -> String {
+fn proved(results: Option<&Counts>, not_proved: &[NotProved]) -> String {
+    if !not_proved.is_empty() {
+        return format!("your own proofs checked, not those of {}", names_of(not_proved));
+    }
     match results.filter(|c| c.taken > 0) {
         Some(c) => format!("{} proved, {} taken", count_of(c.proved, "proof step"), count_of(c.taken, "result")),
         None => "every proof checked".into(),
@@ -406,16 +418,35 @@ pub(crate) fn proved_by_registry<'a>(e: &Env, pr: &'a Prepared) -> Vec<(&'a CanR
 }
 
 /// Fetches the proof results that the registry publishes for this platform with the project's cans. Those for
-/// another platform serve nothing here and are not asked for: such a can is proved on this computer.
+/// another platform serve nothing here and are not asked for.
 fn fetch_results(e: &Env, pr: &Prepared) -> Result<()> {
     if pr.asked.replace(true) {
         return Ok(());
     }
     let (toolchain, archive, cans) = (&pr.inst().manifest, &pr.inst().record.archive_sha256, proved_by_registry(e, pr));
-    if !cans.is_empty() && cans.iter().all(|(_, proved)| proved.here.is_none()) {
-        return crate::proofs::tell_proved_here(e, toolchain, archive);
-    }
     crate::proofs::fetch_published(e, toolchain, archive, cans.into_iter().filter_map(|(can, proved)| Some((can, proved.here?))))
+}
+
+/// `tincan, hexbite`
+fn names_of(cans: &[NotProved]) -> String {
+    cans.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// Has a run leave out the proofs that it need not have: of each can that its members use and that neither the registry
+/// proved for this platform nor this computer. The user is told of each by its name.
+fn leave_out(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Vec<NotProved> {
+    let (toolchain, archive, platform) = (&pr.inst().manifest, &pr.inst().record.archive_sha256, e.manager.host.platform());
+    let able = crate::proofs::takes_results(toolchain);
+    let used = st.cans_used();
+    let left_out: Vec<NotProved> = proved_by_registry(e, pr)
+        .into_iter()
+        .filter(|(can, _)| used.contains(&can.name))
+        .filter(|(can, proved)| library(able, purpose, proved.here.is_some(), crate::proofs::proved_here(e, archive, &can.name, &pr.l.cans)) == Library::Without)
+        .map(|(can, proved)| NotProved { name: can.name.clone(), version: can.version.clone(), platforms: proved.platforms.iter().map(|p| p.to_string()).collect() })
+        .collect();
+    left_out.iter().for_each(|can| e.progress.warning(can.warning(&platform)));
+    st.without = left_out.iter().map(|can| can.name.clone()).collect();
+    left_out
 }
 
 /// What the step of the proof results comes to with a toolchain that cannot take any.
@@ -443,15 +474,21 @@ fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option
     Ok(reusing)
 }
 
-/// Keeps what a build proved, and leaves the report of it in place of the last build's.
-fn keep_results(p: &Project, reusing: Option<Reusing>, export_dir: &Path) -> Result<Option<Counts>> {
+/// Keeps what a build proved, and leaves the report of it in place of the last build's. `whole` says that the build passed:
+/// then all the cans whose proofs it had are proved.
+fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &Path, whole: bool, not_proved: &[NotProved]) -> Result<Option<Counts>> {
+    let p = &pr.p;
     let reports = p.dir.join(rack_project::REPORTS_DIR);
     let at = reports.join(crate::proofs::REPORT);
     match fs::remove_file(&at) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", at.display()))),
         _ => {}
     }
-    let Some(report) = reusing.map(|r| r.finish(export_dir)).transpose()?.flatten() else { return Ok(None) };
+    let Some(mut report) = reusing.map(|r| r.finish(export_dir)).transpose()?.flatten() else { return Ok(None) };
+    if whole && not_proved.is_empty() {
+        crate::proofs::note_proved(e, &report.toolchain_archive_sha256, &report.steps, &pr.l.cans)?;
+    }
+    report.not_proved = not_proved.iter().map(|can| rack_registry::key(&can.name, &can.version)).collect();
     fs::create_dir_all(&reports).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", reports.display())))?;
     let data = serde_json::to_vec_pretty(&report).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the report of the proof results"))?;
     rack_project::write_file_atomic(&at, &data, 0o644)?;
@@ -472,18 +509,19 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let result = (|| {
         let reusing = reusing(e, pr, Purpose::Build)?;
         st.results = reusing.as_ref().map(Reusing::given);
+        let not_proved = leave_out(e, pr, &mut st, Purpose::Build);
         let step = e.progress.begin("build");
         e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = build_staged(e.cancel, &*s, &st, &out);
         // What a build that failed did prove is kept too.
-        let results = keep_results(&pr.p, reusing, &out);
+        let results = keep_results(e, pr, reusing, &out, err.is_ok(), &not_proved);
         let built = BUILD_REPORTS.keep(&pr.p, run.as_ref(), err);
         if let (Err(_), Err(why)) = (&built, &results) {
             e.progress.warning(format!("the build's proof results are not kept: {why}"));
         }
         built?;
         let results = results?;
-        step.done(proved(results.as_ref()));
+        step.done(proved(results.as_ref(), &not_proved));
         let step = e.progress.begin("result");
         let run = run.expect("a finished build has its run");
         let dest = pr.p.state("out");
@@ -504,7 +542,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
                         let said = fs::read(&from).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {file}")))?;
                         rack_project::write_file_atomic(&dest.join(&file), &said, 0o644)?;
                     }
-                    built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, reach })
+                    built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, reach, verdict: (st.member(name).manifest.kind == "bin").then(|| !st.lacks_proofs(name)) })
                 }
                 Some(b) if base.ends_with(".rti") => b.artifact_path = target,
                 Some(_) => {}
@@ -514,7 +552,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
         for (name, reach) in &run.reach {
             reach.thread_notes().iter().for_each(|note| e.progress.note(format!("{name}: {note}")));
         }
-        Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, results })
+        Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: not_proved.is_empty(), not_proved, results })
     })();
     let _ = rack_project::remove_tree(&parent);
     result
@@ -534,6 +572,7 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>)
         st.only = only.map(str::to_string);
         let reusing = reusing(e, pr, Purpose::Test)?;
         st.results = reusing.as_ref().map(Reusing::given);
+        let not_proved = leave_out(e, pr, &mut st, Purpose::Test);
         let step = e.progress.begin("build and tests");
         e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = test_staged(e.cancel, &*s, &st, &out);
@@ -545,14 +584,18 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>)
         let _ = rack_project::remove_tree(&parent);
         result?;
         let mut passed = passed?;
-        let how = if st.results.is_some() { "each proof checked or its result taken" } else { "every proof checked" };
+        let how = match (not_proved.is_empty(), st.results.is_some()) {
+            (false, _) => format!("your own proofs checked, not those of {}", names_of(&not_proved)),
+            (true, true) => "each proof checked or its result taken".into(),
+            (true, false) => "every proof checked".into(),
+        };
         let ran = if untested.len() == pr.picked.len() { "no tests".into() } else { format!("{} passed", count_of(passed.values().map(Vec::len).sum(), "test")) };
         step.done(format!("{how}, {ran}"));
         let tested = pr.picked.iter().map(|name| {
             let target = (!untested.contains(name)).then(|| st.label(name, &rack_project::test_target(name)));
             Tested { name: name.clone(), left_out: left_out.get(name).copied().unwrap_or(0), tests: target.as_ref().and_then(|t| passed.remove(t)).unwrap_or_default(), target }
         });
-        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true, only: st.only.clone(), took_results: st.results.is_some() })
+        Ok(TestResult { workspace: pr.w.listed, tested: tested.collect(), passed: true, only: st.only.clone(), took_results: st.results.is_some(), not_proved })
     })
 }
 
@@ -686,14 +729,24 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         let s = (e.sandbox)()?;
         let (out, parent) = export_dir(&pr.p)?;
         let mut st = frozen_staged(e, pr);
-        st.results = reusing(e, pr, Purpose::Verify)?.as_ref().map(Reusing::given);
+        // It takes no result, and what it proves is there for later builds.
+        st.results = crate::proofs::recording(&pr.inst().manifest, &parent)?;
         let step = e.progress.begin("proofs");
         e.progress.working_on(pr.picked.join(", "));
         let (run, err) = check_staged(e.cancel, &*s, &st, &out);
         let (untested, reach) = run.as_ref().map(|r| (r.untested.clone(), r.reach.clone())).unwrap_or_default();
+        let kept = if st.results.is_some() && err.is_ok() {
+            let archive = &pr.inst().record.archive_sha256;
+            crate::proofs::keep_all(e, archive, &out).and_then(|steps| crate::proofs::note_proved(e, archive, &steps, &pr.l.cans))
+        } else {
+            Ok(())
+        };
         let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
         let _ = rack_project::remove_tree(&parent);
         result?;
+        if let Err(why) = kept {
+            e.progress.warning(format!("what was proved is not kept, so the next build does not have it: {why}"));
+        }
         step.done("each checked from scratch");
         let step = e.progress.begin("trust report");
         let report = pr.p.state("reports/trust-report.md");

@@ -3,7 +3,7 @@
 
 use lungo::{List, Nat};
 use rack_model::proofs as formal;
-use rack_project::{Fault, Harm, ImportFacts, ImportVerdict, Purpose, RecordAction, RecordFacts, Reuse};
+use rack_project::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse};
 
 mod go_rand;
 use go_rand::Pcg;
@@ -36,8 +36,15 @@ fn reuse_model_agrees() {
     ];
     for able in [false, true] {
         for (p, m) in purposes.clone() {
-            let m = formal::reuse(able, m);
-            assert_eq!(rack_project::reuse(able, p), Reuse { takes: m.takes, adds: m.adds }, "{able} {p:?}");
+            let reuse = formal::reuse(able, m.clone());
+            assert_eq!(rack_project::reuse(able, p), Reuse { takes: reuse.takes, adds: reuse.adds }, "{able} {p:?}");
+            for (published, kept) in [(false, false), (false, true), (true, false), (true, true)] {
+                let want = match formal::library(able, m.clone(), published, kept) {
+                    formal::Library::Proved => Library::Proved,
+                    formal::Library::Without => Library::Without,
+                };
+                assert_eq!(rack_project::library(able, p, published, kept), want, "{able} {p:?} {published} {kept}");
+            }
         }
     }
 }
