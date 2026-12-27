@@ -113,7 +113,14 @@ fn a_running_program_has_ctrl_c_and_its_own_status() {
     assert_eq!(e.code, 7, "{e:?}");
     let said: Vec<&str> = e.screen.iter().map(|l| l.trim_start_matches("^C")).collect();
     assert_eq!(said, [TOLD_ONCE, "ready", "interrupted", "rack: the program exited with status 7"]);
+    // It is built by now, and starts with no build.
+    let mut s = w.rack("app", &["run"]).terminals(true, true, true).start();
+    s.sees("ready").types(CTRL_C);
+    let e = s.end();
+    assert!(e.code == 7 && e.screen[0].starts_with("uses the program built at ") && !e.screen.iter().any(|l| l.contains("builds again")), "{e:?}");
     // Before the program has started, Ctrl-C is rack's.
+    let source = w.at("app/src/main.rt");
+    std::fs::write(&source, std::fs::read_to_string(&source).unwrap() + "\n").unwrap();
     let mut s = w.rack("app", &["run"]).slow(30).start();
     s.sees("of 100").types(CTRL_C);
     let e = s.end();
@@ -133,7 +140,8 @@ fn a_program_that_rack_ends_is_told_of_on_the_terminal_too() {
     // SAFETY: the process is the one this test started, and is not waited for yet.
     unsafe { libc::kill(s.pid(), libc::SIGTERM) };
     let e = s.end();
-    assert_eq!(e.screen, ["ready", "error: rack run was cancelled before it was done"]);
+    assert!(e.screen[0].starts_with("uses the program built at "), "{e:?}");
+    assert_eq!(e.screen[1..], ["ready", "error: rack run was cancelled before it was done"]);
     assert_eq!(e.code, 130);
 }
 

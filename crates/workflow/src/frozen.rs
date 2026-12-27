@@ -14,13 +14,14 @@ use rack_transport::{Held, PruneResult};
 use rack_trust::{Catalog, Proved, Use, locked_state};
 
 use crate::archive::{generation_toolchain, temp_dir};
+use crate::built::{Builds, Found, Inputs, clock};
 use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, frozen_releases, locked_inputs, record_of, refs, toolchain_record_of};
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::proofs::{Counts, Reusing};
 use crate::reach::Reach;
 use crate::without::NotProved;
-use crate::staged::{Staged, StagedRun, build_staged, check_staged, copy_regular, roots, test_staged};
+use crate::staged::{Staged, StagedRun, build_staged, check_staged, roots, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
 /// lock (F09, F10).
@@ -477,8 +478,8 @@ fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option
 }
 
 /// Keeps what a build proved, and leaves the report of it in place of the last build's. `whole` says that the build passed:
-/// then all the cans whose proofs it had are proved.
-fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &Path, whole: bool, not_proved: &[NotProved]) -> Result<Option<Counts>> {
+/// then all the cans whose proofs it had are proved. It returns the counts, and the imported results that the build took.
+fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &Path, whole: bool, not_proved: &[NotProved]) -> Result<Option<(Counts, BTreeMap<String, String>)>> {
     let p = &pr.p;
     let reports = p.dir.join(rack_project::REPORTS_DIR);
     let at = reports.join(crate::proofs::REPORT);
@@ -486,7 +487,7 @@ fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &P
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", at.display()))),
         _ => {}
     }
-    let Some(mut report) = reusing.map(|r| r.finish(export_dir)).transpose()?.flatten() else { return Ok(None) };
+    let Some((mut report, imported)) = reusing.map(|r| r.finish(export_dir)).transpose()?.flatten() else { return Ok(None) };
     if whole && not_proved.is_empty() {
         crate::proofs::note_proved(e, &report.toolchain_archive_sha256, &report.steps, &pr.l.cans)?;
     }
@@ -494,7 +495,7 @@ fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &P
     fs::create_dir_all(&reports).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", reports.display())))?;
     let data = serde_json::to_vec_pretty(&report).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the report of the proof results"))?;
     rack_project::write_file_atomic(&at, &data, 0o644)?;
-    Ok(Some(report.counts()))
+    Ok(Some((report.counts(), imported)))
 }
 
 /// Builds the project, or the members picked, frozen from the lock (rack build), every proof
@@ -502,6 +503,24 @@ fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &P
 /// crate to .rack/out/NAME.EXT.
 pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildResult> {
     with_prepared(e, dir, pick, offline, |pr| build_prepared(e, pr))
+}
+
+/// The records of the builds of one program of the project.
+fn builds(e: &Env, pr: &Prepared, name: &str) -> Result<Builds> {
+    Builds::of(e.manager.dirs.builds(), e.lock_wait, &pr.p.dir, name)
+}
+
+/// All that a build of the program `name` is made from, with these files of the project's.
+fn inputs(pr: &Prepared, st: &Staged, name: &str, files: BTreeMap<String, String>) -> Inputs {
+    Inputs::new(&pr.inst().record.archive_sha256, st.options(name), &pr.lock_bytes, files)
+}
+
+/// Whether the program that the last build left is the one that a build now would make.
+fn built_already(e: &Env, pr: &Prepared, name: &str) -> Result<Found> {
+    let st = frozen_staged(e, pr);
+    let files = st.program_files_now()?.remove(name).unwrap_or_default();
+    let toolchain = &pr.inst().record.archive_sha256;
+    builds(e, pr, name)?.look(&inputs(pr, &st, name, files), |key| crate::proofs::imported_now(e, toolchain, key))
 }
 
 fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
@@ -522,19 +541,23 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
             e.progress.warning(format!("the build's proof results are not kept: {why}"));
         }
         built?;
-        let results = results?;
+        let (results, imported) = results?.map_or((None, BTreeMap::new()), |(counts, imported)| (Some(counts), imported));
         step.done(proved(results.as_ref(), &not_proved));
         let step = e.progress.begin("result");
         let run = run.expect("a finished build has its run");
         let dest = pr.p.state("out");
         fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
         let mut built: Vec<Built> = Vec::new();
+        // Of each program, the digest of each file written.
+        let mut made: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (name, a) in &run.artifacts {
             let base = a.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let data = fs::read(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
             let mode = if st.member(name).manifest.kind == "bin" { 0o755 } else { 0o644 };
             let target = dest.join(&base);
             rack_project::write_file_atomic(&target, &data, mode)?;
+            let files = made.entry(name.clone()).or_default();
+            files.insert(base.clone(), rack_project::sha256(&data));
             match built.last_mut().filter(|b| b.name == *name) {
                 None => {
                     let reach = run.reach.get(name).cloned();
@@ -543,11 +566,18 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
                         let from = a.with_file_name(&file);
                         let said = fs::read(&from).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {file}")))?;
                         rack_project::write_file_atomic(&dest.join(&file), &said, 0o644)?;
+                        files.insert(file, rack_project::sha256(&said));
                     }
                     built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, reach, verdict: (st.member(name).manifest.kind == "bin").then(|| !st.lacks_proofs(name)) })
                 }
                 Some(b) if base.ends_with(".rti") => b.artifact_path = target,
                 Some(_) => {}
+            }
+        }
+        for (name, files) in run.read {
+            let recorded = builds(e, pr, &name).and_then(|b| b.record(inputs(pr, &st, &name, files), imported.clone(), made.remove(&name).unwrap_or_default()));
+            if let Err(why) = recorded {
+                e.progress.warning(format!("this build of {name} is not on record, so the next `rack run` builds again: {why}"));
             }
         }
         step.done(rack_project::STATE_DIR.to_string() + "/out");
@@ -829,8 +859,9 @@ fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Rea
     b
 }
 
-/// Builds the program frozen from its lock and runs it in the sandbox with `args`, its output on
-/// stdout and stderr (rack run). It returns the program's exit status: its own from 0, or 128
+/// Runs the program frozen from its lock in the sandbox with `args`, its output on stdout and
+/// stderr (rack run). It starts the one that the last build left where a build now would be made
+/// from the same, and builds it first otherwise. It returns the program's exit status: its own from 0, or 128
 /// plus the signal that ended it. A library has nothing to run.
 pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
     let picked = |o: &Open| {
@@ -843,14 +874,27 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
     let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
     let ran = (|| {
         let (pr, name) = (&pr, &pr.picked[0]);
-        let built = build_prepared(e, pr)?;
+        let program = match built_already(e, pr, name)? {
+            Found::Built { program, at, reach } => {
+                e.progress.note(format!("uses the program built at {}", clock(at)));
+                reach.iter().flat_map(Reach::thread_notes).for_each(|note| e.progress.note(format!("{name}: {note}")));
+                program
+            }
+            Found::Build { why } => {
+                why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
+                let built = &build_prepared(e, pr)?.built[0].artifact_path;
+                fs::read(built).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", built.display())))?
+            }
+        };
         let s = (e.sandbox)()?;
         let input = temp_dir(&pr.p.state(""), "run-").map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
         let result = (|| {
-            let program = input.join(name);
-            copy_regular(&built.built[0].artifact_path, &program, true)?;
+            // The bytes that were compared with what was built, or read after the build: not read again.
+            let staged = input.join(name);
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
+            fs::write(&staged, &program)
+                .and_then(|()| fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)))
+                .map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
             e.progress.hand_over();
             let mut command = vec![format!("{}{}/{}", s.root(), rack_bazel::WORKSPACE_PATH, name)];
             command.extend(args.iter().cloned());
@@ -941,7 +985,7 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
 
 /// Removes the cached archives that no operation holds and no installed toolchain came from, and what
 /// quick checks prepared of each toolchain that none is using, and the proof results kept for toolchains that
-/// are not installed (rack cache prune). A later offline build
+/// are not installed, and the records of builds whose project or program is gone (rack cache prune). A later offline build
 /// may need rack fetch again, and the next check prepares its toolchain again.
 pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let kept: std::collections::BTreeSet<String> = e.manager.installed_archives()?.into_iter().collect();
@@ -950,6 +994,9 @@ pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let (removed, retained) = crate::quick::prune(&e.manager.dirs.prepared())?;
     result.removed_bytes += removed;
     result.retained_bytes += retained;
+    let builds = crate::built::prune(&e.manager.dirs.builds(), e.lock_wait)?;
+    result.removed_bytes += builds.removed_bytes;
+    result.retained_bytes += builds.retained_bytes;
     let proofs = crate::proofs::prune(e, &kept)?;
     result.removed_bytes += proofs.removed_bytes;
     result.retained_bytes += proofs.retained_bytes;

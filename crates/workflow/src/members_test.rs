@@ -20,7 +20,7 @@ fn open(dir: &Path) -> rack_failure::Result<Open> {
 
 /// A workspace of three members in folders of other names: floor, which stands alone, mid, which
 /// uses it, and the program app, which uses mid.
-fn workspace(parent: &Path) -> PathBuf {
+pub(crate) fn workspace(parent: &Path) -> PathBuf {
     let top = parent.join("ws");
     std::fs::create_dir_all(top.join("crates")).unwrap();
     let toolchain = generation_toolchain("0.1.0");
@@ -43,7 +43,7 @@ fn write(dir: &Path, m: &Manifest) {
 }
 
 /// Writes the lock that rack lock would for a workspace that uses no can.
-fn lock_by_hand(f: &Fixture, top: &Path) {
+pub(crate) fn lock_by_hand(f: &Fixture, top: &Path) {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
     let inst = f.manager.use_toolchain("0.1.0").unwrap();
     let o = open(top).unwrap();
@@ -247,7 +247,7 @@ fn each_member_has_its_own_test_log() {
             o.tests.insert(target.clone(), status.to_string());
             o.test_logs.insert(target, log);
         }
-        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new() }
+        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new() }
     };
     let keep = |r: &StagedRun, result| crate::frozen::TEST_REPORTS.keep(&p, Some(r), result);
     let read = |name: &str| std::fs::read_to_string(home.path().join(".rack/reports").join(name)).ok();

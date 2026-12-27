@@ -73,9 +73,9 @@ rack checked every proof of the program, then ran the tests: it prints
 rack build
 ```
 
-It prints where the executable is: `.rack/out/demo`. Run it in rack's sandbox. Each rack command
-builds in a fresh sandbox and keeps nothing of an earlier build but its exported results, so `run`
-builds and checks the program again before it runs it:
+It prints where the executable is: `.rack/out/demo`. Run it in rack's sandbox. Nothing has changed since
+the build, so `run` starts the program that is there and says when it was built. After a change it builds and checks
+the program again first:
 
 ```sh
 rack run

@@ -1,9 +1,13 @@
 Usage: rack run [--member MEMBER] [-- ARGUMENTS...]
 
-Build the program and run it confined.
+Run the program confined, built first if anything changed.
 
-Its output is the program's, and so are Ctrl-C and the exit status once it has started:
-rack exits with its status, or 128 plus the signal that ended it.
+Starts the program that the last build made when its files, its lock, the toolchain, the
+build's options and rack are the same as then, and builds it first otherwise. It says
+which, and what has changed. A program that rack did not build here, or that was changed
+since, is never started. The output is the program's, and so are Ctrl-C and the exit
+status once it has started: rack exits with its status, or 128 plus the signal that
+ended it.
 
   --member MEMBER  only the workspace's member of this name
 

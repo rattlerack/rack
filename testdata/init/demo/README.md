@@ -13,7 +13,7 @@ rack lock      # resolve and lock the dependencies
 rack check     # while you edit: find open goals and errors quickly
 rack test      # run the tests, with every proof checked
 rack build     # build .rack/out/demo, with every proof checked
-rack run       # build and run it
+rack run       # run it, built first if anything changed
 rack verify    # check every proof again from scratch
 ```
 

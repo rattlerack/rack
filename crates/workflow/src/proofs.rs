@@ -308,6 +308,13 @@ impl Store {
         Ok(f)
     }
 
+    /// The digest of the imported result that is kept under this key, if one is.
+    fn imported(&self, toolchain: &str, key: &str) -> Option<String> {
+        let stem = self.folder(toolchain, Origin::Imported).join(key);
+        let seal: Seal = serde_json::from_slice(&fs::read(seal_at(&stem)).ok()?).ok()?;
+        (seal.key == key && record_at(&stem).is_file()).then_some(seal.sha256)
+    }
+
     fn seal(&self, stem: &Path, sha256: String, stamp: Stamp, boot: &str) -> Result<()> {
         let seal = Seal { key: name_of(stem), sha256, stamp, boot: boot.into() };
         let data = serde_json::to_vec(&seal).map_err(|e| Error::wrap(Code::Internal, e, "cannot write a seal"))?;
@@ -946,19 +953,26 @@ impl<'a> Reusing<'a> {
     }
 
     /// Adds what a run left under its export folder to the user's results, and says of each step what
-    /// it did; nothing of a run that may add none.
-    pub fn finish(self, export_dir: &Path) -> Result<Option<Report>> {
+    /// it did; nothing of a run that may add none. With the report come the imported results that it took, as
+    /// [`imported_now`] gives them.
+    pub fn finish(self, export_dir: &Path) -> Result<Option<(Report, BTreeMap<String, String>)>> {
         if !self.adds {
             return Ok(None);
         }
         let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED))?;
+        let store = store(self.e);
+        // While none of them can go.
+        let imported = steps.iter().filter(|s| s.taken == Some(Origin::Imported)).map(|s| {
+            let gone = || Error::new(Code::Internal, format!("the imported proof result {} went while a build used it", s.key));
+            Ok((s.key.clone(), store.imported(&self.toolchain, &s.key).ok_or_else(gone)?))
+        });
+        let imported = imported.collect::<Result<_>>()?;
         // Others may use the store on; this run is done with it.
         drop(self.using);
-        let store = store(self.e);
         let took: Vec<(Origin, String)> = steps.iter().filter_map(|s| Some((s.taken?, s.key.clone()))).collect();
         store.took(&self.toolchain, &took)?;
         store.add(&self.toolchain, &made, &|| room(self.e), &self.e.progress)?;
-        Ok(Some(Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps, not_proved: vec![] }))
+        Ok(Some((Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps, not_proved: vec![] }, imported)))
     }
 }
 
@@ -1172,6 +1186,11 @@ pub(crate) fn left_by_steps(gathered: &Path) -> Result<(Vec<Step>, Vec<PathBuf>)
         steps.push(Step { step, key, taken });
     }
     Ok((steps, made))
+}
+
+/// The digest of the imported result of a toolchain that is kept now under this key, if one is.
+pub(crate) fn imported_now(e: &Env, toolchain: &str, key: &str) -> Option<String> {
+    store(e).imported(toolchain, key)
 }
 
 fn store(e: &Env) -> Store {

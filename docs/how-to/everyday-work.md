@@ -92,6 +92,9 @@ For a program, run it as a user would, in rack's sandbox, with its arguments aft
 rack run -- ARGUMENTS
 ```
 
+This starts the program that your last build made if nothing has changed since, and builds it first otherwise. It says
+which it did, and what has changed. [The reference](../reference/cli.md#when-rack-run-builds) lists what counts.
+
 ## Build and measure
 
 ```sh
@@ -105,7 +108,8 @@ file with the tools you know:
 time .rack/out/NAME
 ```
 
-`rack run` builds before it runs, so its time is not the program's.
+`rack run` checks the project and the toolchain before it starts the program, and may build first, so its time is not the
+program's.
 
 ## When rack warns that a can is not proved
 

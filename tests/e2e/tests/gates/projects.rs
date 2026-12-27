@@ -321,6 +321,15 @@ fn t06(g: &Gate, lock: &[u8]) {
     // rack run passes the program's status through.
     let ran = g.a.raw(&g.rack, &app, &["run"]);
     assert!(ran.code == 11 && ran.stderr.contains("exited with status 11"), "run: {ran:?}");
+    // Once it is built, it is started without a build, until a source changes.
+    let ran = g.a.raw(&g.rack, &app, &["run"]);
+    assert!(ran.code == 11 && ran.stderr.contains("uses the program built at "), "a second run: {ran:?}");
+    let main = app.join("src/main.rt");
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(&main, format!("{source}\n")).unwrap();
+    let ran = g.a.raw(&g.rack, &app, &["run"]);
+    assert!(ran.code == 11 && ran.stderr.contains("builds again: src/main.rt has changed"), "a run after a change: {ran:?}");
+    fs::write(&main, source).unwrap();
     // A real proved program that prints its arguments.
     g.cli(&g.work, 0, &["init", "echo", "--kind", "bin"]);
     let echo = g.work.join("echo");
