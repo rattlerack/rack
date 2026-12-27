@@ -26,7 +26,7 @@ that rack ships with is not among them. To add one:
 
 ## The originals
 
-A digest that 0.26.372 lacks is the same as for 0.3.58.
+A digest that 0.27.376 lacks is the same as for 0.3.58.
 
 | Original | SHA-256 for 0.3.58, commit 3237c1496bb7566637d2bacf51c67d8c984d4e56 of anthropics/rattle |
 |---|---|
@@ -39,7 +39,7 @@ A digest that 0.26.372 lacks is the same as for 0.3.58.
 | `rattle/docs/REFERENCE.md` | `612e849fb5d5f546a192e9f1a13b76b964a4dc7116c4cd6373153925c4ae6b15` |
 | `LICENSE` | `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2` |
 
-| Original | SHA-256 for 0.26.372, commit 20cce0d9f729082dbd15954f90fe0d75d563b800 of rattlerack/rattle |
+| Original | SHA-256 for 0.27.376, commit 20cce0d9f729082dbd15954f90fe0d75d563b800 of rattlerack/rattle |
 |---|---|
 | `rattle/docs/GUIDE.md` | `e231e6914382d234d82d2e249844c2df0d07b3e4f8a5e16aa196ba91f4d410a8` |
 | `rattle/docs/REFERENCE.md` | `b7269ad56396fa50aef786ce51a3d93cbeed45fb32c81a792d80668a4452d08a` |

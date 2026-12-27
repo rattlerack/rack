@@ -266,9 +266,9 @@ fn a_toolchain_that_the_skills_are_not_written_for_is_refused() {
 fn each_toolchain_has_its_own_platforms_and_calls() {
     let text = |id: &str, file: &str| String::from_utf8(Skills::of(id).unwrap().files[&format!(".agents/skills/rattle/references/{file}")].clone()).unwrap();
     for file in ["guide.md", "reference.md"] {
-        assert!(!text("0.3.58", file).contains("read_ready") && text("0.26.372", file).contains("`std::io::read_ready`"), "{file}");
+        assert!(!text("0.3.58", file).contains("read_ready") && text("0.27.376", file).contains("`std::io::read_ready`"), "{file}");
     }
-    let (before, now) = (text("0.3.58", "reference.md"), text("0.26.372", "reference.md"));
+    let (before, now) = (text("0.3.58", "reference.md"), text("0.27.376", "reference.md"));
     assert!(before.contains("That is the only target so far.") && !before.contains("macos"));
     assert!(!now.contains("only target so far") && now.contains("The targets are `x86_64-linux` and `aarch64-macos`.") && now.contains("\n\nA program for `aarch64-macos` has weaker guarantees."));
 }

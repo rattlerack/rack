@@ -51,7 +51,7 @@ pub(crate) const TOOLCHAINS: &[Known] = &[
         ],
     },
     Known {
-        id: "0.26.372",
+        id: "0.27.376",
         source: "https://github.com/rattlerack/rattle/blob/20cce0d9f729082dbd15954f90fe0d75d563b800",
         says: [
             ("{{calls that return, in short}}", " but the calls that Linux answers at once: reading a clock, as `SystemTime::checked_now` does, random bytes by `std::random::fill_ready`, a wait with a finite timeout, and reads and writes that don't wait (`std::io::read_ready`, `std::io::write_ready`)"),
