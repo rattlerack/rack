@@ -125,10 +125,8 @@ impl Fixture {
         let (index, reviewed) = (self.index(), self.review_of(s));
         let now = self.tick();
         let uploads = Uploads { policy: self.server.policies().1, scratch: self.reg.home.path().to_path_buf(), cancel: &self.cancel };
-        let reg = &mut self.reg;
-        let (toolchain, names) = (reg.toolchain.manifest.clone(), reg.toolchain.names.clone());
-        let toolchains = move |id: &str| if id == toolchain.id { Ok((toolchain.clone(), names.clone())) } else { Err(rack_failure::Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed"))) };
-        publish(&mut reg.state, &index, &s.clone, out, &reviewed, &toolchains, &uploads, now)
+        let toolchains = self.reg.toolchains();
+        publish(&mut self.reg.state, &index, &s.clone, out, &reviewed, &toolchains, &uploads, now)
     }
 
     /// Takes a version from review through a checked build and upload to the ledger.
@@ -326,6 +324,47 @@ fn test_an_unreviewed_can_is_published_where_review_is_optional() {
     let payload = Envelope::parse(&envelope).unwrap().payload;
     let err = sign(&payload, &f.key, None, ReviewPolicy::Required, f.now).unwrap_err();
     assert_eq!(code_of(&err), Code::Integrity, "{err}");
+}
+
+// A published can gets the registry's next toolchain by a checked build with it, whether or not a second person
+// reviewed the can: the release keeps what it said of that, and a client that trusts the catalog before takes the one after.
+#[test]
+fn test_a_later_toolchain_is_added_to_a_can_reviewed_or_not() {
+    let mut f = Fixture::with(ReviewPolicy::Optional);
+    let mut cans = vec![];
+    for (name, reviewer) in [("buzztail", Some("reviewer")), ("hexbite", None)] {
+        f.reviewer = reviewer.map(String::from);
+        let s = f.submit_tree(name, "1.0.0", &[], "alice");
+        f.publish(&s);
+        cans.push((s, f.reviewer.clone()));
+    }
+    let client = f.client();
+    let first = f.snapshot();
+    let before = f.taken(&client, &first).unwrap().parsed.cans;
+
+    let now = f.tick();
+    let next = new_toolchain("0.2.0");
+    f.state.append(rack_schema::Change::AddToolchain(next.record.clone()), now).unwrap();
+    f.state.append(rack_schema::Change::AddFile(rack_schema::PlatformFile { toolchain: "0.2.0".into(), ..platform_file(rack_schema::LINUX_X86_64) }), now).unwrap();
+    let earlier = std::mem::replace(&mut f.reg.toolchain, next);
+    f.reg.earlier.push(earlier);
+    for (s, reviewer) in &cans {
+        f.reviewer = reviewer.clone();
+        assert!(f.review(s, "0.2.0").unwrap().attest, "{} is published already", s.name);
+        f.publish(s);
+    }
+    f.reopen();
+    let second = f.snapshot();
+    let after = f.taken(&client, &second).expect("the catalog with the later toolchain").parsed.cans;
+    assert_eq!(after.iter().map(|r| (r.name.as_str(), r.reviewed)).collect::<Vec<_>>(), [("buzztail", true), ("hexbite", false)]);
+    for (old, new) in before.iter().zip(&after) {
+        assert_eq!((old.supported_toolchains.clone(), new.supported_toolchains.clone()), (vec!["0.1.0".to_string()], vec!["0.1.0".to_string(), "0.2.0".to_string()]));
+        let mut same = new.clone();
+        same.supported_toolchains.pop();
+        same.proof_report_sha256_by_toolchain.remove("0.2.0").expect("its proof report");
+        same.proof_report_url_by_toolchain.remove("0.2.0").expect("its proof report's address");
+        assert_eq!(&same, old, "the later toolchain changed more of the release");
+    }
 }
 
 // Where review is required, as production's is, the same can is refused at publication, and

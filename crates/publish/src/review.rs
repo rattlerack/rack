@@ -88,14 +88,14 @@ impl Candidate {
     }
 
     /// A review such as the candidate may yet have, for asking the ledger everything but whether
-    /// a second person reviewed it.
-    fn review_to_come(&self) -> Review {
+    /// a second person reviewed it. A `published` release has said that already, and never says another.
+    fn review_to_come(&self, published: Option<&CanRecord>) -> Review {
         Review {
             name: self.record.name.clone(),
             version: self.record.version.clone(),
             submitter: self.record.owner.clone(),
             index_commit: String::new(),
-            reviewer: Some(String::new()),
+            reviewer: published.is_none_or(|p| p.reviewed).then(String::new),
             recipe: self.recipe.clone(),
         }
     }
@@ -196,7 +196,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     let c = Candidate { entry: indexed.data.clone(), can, recipe: v.recipe.clone(), archive, attest: published.is_some(), toolchain: target_toolchain, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
     // checked build has yet to write.
-    s.ledger.apply(&c.change(&c.review_to_come(), "", ""))?;
+    s.ledger.apply(&c.change(&c.review_to_come(published), "", ""))?;
     Ok(c)
 }
 

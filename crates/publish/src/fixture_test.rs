@@ -75,7 +75,10 @@ pub(crate) struct TestRegistry {
     pub repo: PathBuf,
     pub key: SigningKey,
     pub state: State,
+    /// The toolchain that cans are made for and checked with.
     pub toolchain: FixtureToolchain,
+    /// The toolchains before it, installed too.
+    pub earlier: Vec<FixtureToolchain>,
 }
 
 /// A version of a can that the index lists, and the clone of the can's repository.
@@ -103,19 +106,14 @@ pub(crate) fn new_registry(toolchain: FixtureToolchain, review: ReviewPolicy) ->
     init_state(&repo, &cfg).unwrap();
     let mut state = State::open(&repo).unwrap();
     state.append(Change::AddToolchain(toolchain.record.clone()), T0).unwrap();
-    TestRegistry { home, repo, key, state, toolchain }
+    TestRegistry { home, repo, key, state, toolchain, earlier: vec![] }
 }
 
 impl TestRegistry {
-    /// The installed toolchains: the fixture's alone.
-    pub fn toolchains(&self) -> impl Fn(&str) -> Result<(ToolchainManifest, ToolchainNames)> + '_ {
-        move |id: &str| {
-            if id == self.toolchain.manifest.id {
-                Ok((self.toolchain.manifest.clone(), self.toolchain.names.clone()))
-            } else {
-                Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed")))
-            }
-        }
+    /// The installed toolchains: the fixture's and those before it.
+    pub fn toolchains(&self) -> impl Fn(&str) -> Result<(ToolchainManifest, ToolchainNames)> + use<> {
+        let installed: Vec<_> = self.earlier.iter().chain([&self.toolchain]).map(|t| (t.manifest.clone(), t.names.clone())).collect();
+        move |id: &str| installed.iter().find(|(m, _)| m.id == id).cloned().ok_or_else(|| Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed")))
     }
 
     /// Reads the registry's state from disk again.
