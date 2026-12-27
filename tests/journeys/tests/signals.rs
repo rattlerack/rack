@@ -127,6 +127,42 @@ fn a_running_program_has_ctrl_c_and_its_own_status() {
     assert!(e.code == 130 && !e.stdout.contains("ready"), "{e:?}");
 }
 
+/// What rack left in the project's folder of its own that is no result.
+fn staged(w: &World) -> Vec<String> {
+    let names = std::fs::read_dir(w.at("app/.rack")).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned());
+    names.filter(|n| n.starts_with(".rack-tmp-")).collect()
+}
+
+#[test]
+fn a_running_program_leaves_the_project_to_other_commands() {
+    let w = world("beside");
+    builds(&w);
+    let start = || {
+        let mut s = w.rack("app", &["run"]).terminals(true, true, true).start();
+        s.sees("ready");
+        s
+    };
+    let mut s = start();
+    for args in [&["check"][..], &["build"], &["test"], &["cache", "prune"], &["run", "--", "once", "there"]] {
+        let e = w.rack("app", args).terminals(false, false, false).run();
+        assert!(e.code == 0 && !e.stderr.contains("waiting"), "rack {args:?} beside a running program: {e:?}");
+        assert_eq!(staged(&w), [""; 0], "after rack {args:?}");
+    }
+    // It ran on, and still ends as it likes.
+    s.types(CTRL_C);
+    let e = s.end();
+    assert!(e.code == 7 && e.screen.iter().any(|l| l.trim_start_matches("^C") == "interrupted"), "{e:?}");
+    assert_eq!(staged(&w), [""; 0]);
+    // However rack is ended, nothing of the program is left in the project, without a next command to clear it.
+    for (signal, code) in [(libc::SIGTERM, 130), (libc::SIGKILL, 128 + libc::SIGKILL)] {
+        let s = start();
+        // SAFETY: the process is the one this test started, and is not waited for yet.
+        unsafe { libc::kill(s.pid(), signal) };
+        assert_eq!(s.end().code, code);
+        assert_eq!(staged(&w), [""; 0], "after signal {signal}");
+    }
+}
+
 #[test]
 fn a_program_that_rack_ends_is_told_of_on_the_terminal_too() {
     let w = world("ended");

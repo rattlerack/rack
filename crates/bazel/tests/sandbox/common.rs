@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -13,9 +14,11 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::platform::{nothing_left, sandbox};
 
-pub const TESTS: [Test; 7] = [
+pub const TESTS: [Test; 9] = [
     ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
     ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
+    ("a_started_command_needs_its_input_no_more", a_started_command_needs_its_input_no_more),
+    ("a_command_whose_input_does_not_fit_never_starts", a_command_whose_input_does_not_fit_never_starts),
     ("a_frozen_sandbox_stands_still", a_frozen_sandbox_stands_still),
     ("a_command_reads_only_the_stdin_it_is_given", a_command_reads_only_the_stdin_it_is_given),
     ("export_only_results_of_success_and_no_links", export_only_results_of_success_and_no_links),
@@ -103,7 +106,7 @@ pub fn announced(s: &Sandbox, script: &str, limits: Limits, then: impl FnOnce(&C
         }
         then(&token);
     });
-    let res = s.run(&cancel, &Spec { command: cmd(script), stdout: Some(out.clone() as Sink), announce: true, limits, ..Spec::default() }).unwrap();
+    let res = s.run(&cancel, &Spec { command: cmd(script), stdout: Some(out.clone() as Sink), announce: Some(Arc::new(|| {})), limits, ..Spec::default() }).unwrap();
     acting.join().unwrap();
     let said = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
     (res, said)
@@ -128,6 +131,48 @@ fn an_interrupt_is_the_programs() -> Outcome {
     });
     let res = s.run(&cancel, &Spec { command: cmd("sleep 600"), limits: test_limits(), ..Spec::default() }).unwrap();
     assert!(res.cancelled && !cancel.interrupt(), "{res:?}");
+    nothing_left(&s);
+    Ok(())
+}
+
+/// A folder with a file of this many bytes, whose last line alone is not zeros.
+fn large_input(dir: &Scratch, bytes: usize) -> PathBuf {
+    let input = input(dir, "input", &[]);
+    let mut data = vec![0u8; bytes];
+    data.extend_from_slice(b"\nthe end\n");
+    fs::write(input.join("large"), data).unwrap();
+    input
+}
+
+// It is said to have started only once all of its input is copied, however long that takes: whoever hears it may
+// remove the input.
+fn a_started_command_needs_its_input_no_more() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("started");
+    let input = large_input(&dir, 100 << 20);
+    let (removes, times) = (input.clone(), Arc::new(AtomicUsize::new(0)));
+    let told = times.clone();
+    let announce: Started = Arc::new(move || {
+        told.fetch_add(1, Ordering::SeqCst);
+        fs::remove_dir_all(&removes).unwrap();
+    });
+    let script = format!("while [ -e {}/input/large ]; do sleep 0.05; done; wc -c < large; tail -n 1 large", s.root());
+    let (res, out, err) = run(&s, Spec { input: Some(input.clone()), command: cmd(&script), announce: Some(announce), limits: test_limits(), ..Spec::default() });
+    let said: Vec<&str> = out.lines().map(str::trim).collect();
+    assert!(res.started && res.exit_code == 0 && said == [((100 << 20) + 9).to_string().as_str(), "the end"], "{res:?} {out:?} {err:?}");
+    assert!(times.load(Ordering::SeqCst) == 1 && !input.exists());
+    nothing_left(&s);
+    Ok(())
+}
+
+fn a_command_whose_input_does_not_fit_never_starts() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("no-room");
+    let input = large_input(&dir, 100 << 20);
+    let announce: Started = Arc::new(|| panic!("a command without its input was said to have started"));
+    let limits = Limits { scratch_bytes: 32 << 20, ..test_limits() };
+    let (res, out, err) = run(&s, Spec { input: Some(input), command: cmd("echo ran"), announce: Some(announce), limits, ..Spec::default() });
+    assert!(!res.started && res.exit_code != 0 && out.is_empty() && err.contains("cannot stage the input"), "{res:?} {out:?} {err:?}");
     nothing_left(&s);
     Ok(())
 }

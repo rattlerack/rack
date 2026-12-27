@@ -176,7 +176,7 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
         }
         env.insert(k.clone(), v.clone());
     }
-    if spec.announce && spec.export_dir.is_some() {
+    if spec.announce.is_some() && spec.export_dir.is_some() {
         return Err(Error::new(Code::Internal, "a sandboxed command cannot both announce and export"));
     }
     for (rel, target) in &spec.links {
@@ -214,7 +214,7 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
         probe,
         links: spec.links.clone(),
         copies: spec.copies.clone(),
-        announce: spec.announce,
+        announce: spec.announce.is_some(),
     })
     .map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the sandbox's configuration"))?;
     Ok((cfg, env))
@@ -289,7 +289,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
     let mut export_reader = export_r;
     let export_thread = {
         let sink = export_file.as_ref().map(|(f, _)| f.try_clone()).transpose().map_err(|e| Error::wrap(Code::Io, e, "cannot write the sandbox's exported files"))?;
-        let (announced, announce) = (announced.clone(), spec.announce);
+        let (announced, announce) = (announced.clone(), spec.announce.clone());
         std::thread::spawn(move || -> io::Result<()> {
             match sink {
                 Some(mut f) => {
@@ -303,8 +303,9 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
                 }
                 None => {
                     let mut first = [0u8; 1];
-                    if export_reader.read(&mut first).ok() == Some(1) && first[0] == STARTED_BYTE && announce {
+                    if export_reader.read(&mut first).ok() == Some(1) && first[0] == STARTED_BYTE && let Some(told) = announce {
                         announced.store(true, Ordering::SeqCst);
+                        told();
                     }
                     let _ = io::copy(&mut export_reader, &mut io::sink());
                     Ok(())
@@ -332,7 +333,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
 
     let mut result = RunResult::default();
     let first = child.id() as libc::pid_t;
-    let under = Arc::new(Under { hold: hold.clone(), first, program: spec.announce, started: announced.clone(), frozen: Mutex::default() });
+    let under = Arc::new(Under { hold: hold.clone(), first, program: spec.announce.is_some(), started: announced.clone(), frozen: Mutex::default() });
     let known = cancel.runs(under.clone());
     // How long it ran, or None while it is frozen.
     let ran = || {

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rack_bazel::{Confine, RunResult, Sink, Spec};
+use rack_bazel::{Confine, RunResult, Sink, Spec, Started};
 use rack_failure::{Code, Error, Result};
 use rack_transport::{Cancel, Running};
 
@@ -222,11 +222,16 @@ impl Scripted {
     }
 
     /// Runs the user's program, which is a script here.
-    fn program(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
+    fn program(&self, cancel: &Cancel, spec: &Spec, announce: &Started) -> Result<RunResult> {
         let name = spec.command[0].rsplit('/').next().unwrap();
-        let mut child = Command::new(spec.input.as_ref().unwrap().join(name)).args(&spec.command[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
+        // A copy of its own is started, as in the real sandbox.
+        let scratch = Path::new(&std::env::var("RACK_WORLD").unwrap()).join(format!("scratch-{}", std::process::id()));
+        fs::create_dir(&scratch).unwrap();
+        fs::copy(spec.input.as_ref().unwrap().join(name), scratch.join(name)).unwrap();
+        let mut child = Command::new(scratch.join(name)).args(&spec.command[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
         let group = child.id() as libc::pid_t;
         let _known = cancel.runs(Arc::new(Program(group)));
+        announce();
         let mut out = child.stdout.take().unwrap();
         let to = spec.stdout.clone();
         let telling = std::thread::spawn(move || {
@@ -251,6 +256,7 @@ impl Scripted {
             std::thread::sleep(Duration::from_millis(5));
         };
         telling.join().unwrap();
+        fs::remove_dir_all(&scratch).unwrap();
         result.exit_code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap());
         Ok(result)
     }
@@ -276,8 +282,8 @@ impl Confine for Scripted {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
         // The real sandbox refuses the same folders.
         spec.folders()?;
-        if spec.announce {
-            return self.program(cancel, spec);
+        if let Some(announce) = &spec.announce {
+            return self.program(cancel, spec, announce);
         }
         // The trial of a quick check, which passes.
         if spec.command[0] == "bash" {
@@ -352,5 +358,6 @@ impl Confine for Scripted {
 /// The tests of a project whose tests are run by name.
 const TESTS: [&str; 2] = ["app::adds", "app::clamps"];
 
-/// The program every build makes: it runs until it is interrupted, and then ends as it likes.
-const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile :; do sleep 0.05; done\n";
+/// The program every build makes: it runs until it is interrupted, and then ends as it likes. It ends with its rack too, as
+/// the real sandbox sees to.
+const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile kill -0 $PPID 2> /dev/null; do sleep 0.05; done\n";

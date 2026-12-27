@@ -103,6 +103,9 @@ pub trait Confine: Send + Sync {
 /// Where a sandboxed command's output goes.
 pub type Sink = Arc<Mutex<dyn Write + Send>>;
 
+/// What is done once a sandboxed command has started.
+pub type Started = Arc<dyn Fn() + Send + Sync>;
+
 /// One sandboxed command.
 #[derive(Clone, Default)]
 pub struct Spec {
@@ -142,9 +145,10 @@ pub struct Spec {
     /// Links the init makes in the workspace after staging the input, by path relative to it, to
     /// absolute paths inside the sandbox, such as the project's .rack/toolchain to /toolchain.
     pub links: BTreeMap<String, String>,
-    /// Asks the init to say when the command has started, which [`RunResult::started`] reports;
-    /// it cannot be set with `export_dir`.
-    pub announce: bool,
+    /// Asks the init to say when the command has started, which [`RunResult::started`] reports, and is
+    /// called then, once. By then the input and the copies are in the scratch, so a command that is given no
+    /// other folder needs none of the host's any more: `input` may be removed. It cannot be set with `export_dir`.
+    pub announce: Option<Started>,
 }
 
 impl Spec {
