@@ -17,7 +17,7 @@ rack check
 ```
 
 `rack check` finds errors in the code, its contracts and its proofs, its tests' included, and does again only what
-your edit changed, so on Linux it answers in seconds; on a Mac it takes over a minute. The first check with a toolchain prepares it, and so does the first with a
+your edit changed, so on Linux it answers in seconds; on a Mac it takes about a minute. The first check with a toolchain prepares it, and so does the first with a
 new `rack.lock`: those take a minute or so.
 
 Say that a library `ranges`, made by `rack init ranges --kind lib`, gets this function in `src/lib.rt`:
