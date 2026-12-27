@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{Library, Project, Purpose, Workspace, library, member_path};
@@ -859,10 +860,58 @@ fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Rea
     b
 }
 
+/// What a run holds until its program has started: the project, the toolchain and the cans' archives, and the folder that
+/// the program is staged from. The sandbox starts a copy of its own and is given nothing else, so from then on none of
+/// it is read, and other commands may have it.
+struct UntilStarted {
+    held: Option<(Prepared, PathBuf)>,
+    closed: Result<()>,
+}
+
+impl UntilStarted {
+    /// Removes the folder, while the project is still held, and lets all of it go. Called again, it does nothing.
+    fn let_go(&mut self) {
+        if let Some((pr, input)) = self.held.take() {
+            let _ = rack_project::remove_tree(&input);
+            self.closed = pr.close();
+        }
+    }
+}
+
+/// The program that a run starts: the one that the last build left where a build now would be made from the same, and
+/// else the one that it builds.
+fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Vec<u8>> {
+    match built_already(e, pr, name)? {
+        Found::Built { program, at, reach } => {
+            e.progress.note(format!("uses the program built at {}", clock(at)));
+            reach.iter().flat_map(Reach::thread_notes).for_each(|note| e.progress.note(format!("{name}: {note}")));
+            Ok(program)
+        }
+        Found::Build { why } => {
+            why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
+            let built = &build_prepared(e, pr)?.built[0].artifact_path;
+            fs::read(built).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", built.display())))
+        }
+    }
+}
+
+/// Puts the program in a new folder of the project's state, which is returned.
+fn stage_program(p: &Project, name: &str, program: &[u8]) -> Result<PathBuf> {
+    let input = temp_dir(&p.state(""), "run-").map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
+    let staged = input.join(name);
+    use std::os::unix::fs::PermissionsExt;
+    let written = fs::write(&staged, program).and_then(|()| fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)));
+    written.map(|()| input.clone()).map_err(|err| {
+        let _ = rack_project::remove_tree(&input);
+        Error::wrap(Code::Io, err, "cannot stage the program")
+    })
+}
+
 /// Runs the program frozen from its lock in the sandbox with `args`, its output on stdout and
 /// stderr (rack run). It starts the one that the last build left where a build now would be made
 /// from the same, and builds it first otherwise. It returns the program's exit status: its own from 0, or 128
-/// plus the signal that ended it. A library has nothing to run.
+/// plus the signal that ended it. A library has nothing to run. Once the program has started, the project is free
+/// for other commands.
 pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
     let picked = |o: &Open| {
         let name = o.picked_one(pick, "a run")?;
@@ -872,59 +921,54 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         Ok(vec![name])
     };
     let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
-    let ran = (|| {
-        let (pr, name) = (&pr, &pr.picked[0]);
-        let program = match built_already(e, pr, name)? {
-            Found::Built { program, at, reach } => {
-                e.progress.note(format!("uses the program built at {}", clock(at)));
-                reach.iter().flat_map(Reach::thread_notes).for_each(|note| e.progress.note(format!("{name}: {note}")));
-                program
-            }
-            Found::Build { why } => {
-                why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
-                let built = &build_prepared(e, pr)?.built[0].artifact_path;
-                fs::read(built).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", built.display())))?
-            }
-        };
+    let name = pr.picked[0].clone();
+    let ready = (|| {
+        // The bytes that were compared with what was built, or read after the build: not read again.
+        let program = program_to_run(e, &pr, &name)?;
         let s = (e.sandbox)()?;
-        let input = temp_dir(&pr.p.state(""), "run-").map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
-        let result = (|| {
-            // The bytes that were compared with what was built, or read after the build: not read again.
-            let staged = input.join(name);
-            use std::os::unix::fs::PermissionsExt;
-            fs::write(&staged, &program)
-                .and_then(|()| fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)))
-                .map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
-            e.progress.hand_over();
-            let mut command = vec![format!("{}{}/{}", s.root(), rack_bazel::WORKSPACE_PATH, name)];
-            command.extend(args.iter().cloned());
-            let spec = rack_bazel::Spec {
-                input: Some(input.clone()),
-                command,
-                stdout: Some(stdout.clone()),
-                stderr: Some(stderr.clone()),
-                limits: e.run_limits,
-                announce: true,
-                ..Default::default()
-            };
-            let res = s.run(e.cancel, &spec)?;
-            if res.cancelled {
-                return Err(Error::new(Code::Cancelled, format!("{name} was ended: rack was cancelled")));
-            }
-            if let Some(why) = res.ended() {
-                e.progress.warning(format!("the program was ended: {why}"));
-                return Ok(128 + 9);
-            }
-            if !res.started {
-                return Err(Error::new(Code::Internal, format!("the sandbox could not start {name} (status {})", res.exit_code)));
-            }
-            Ok(res.exit_code)
-        })();
-        let _ = rack_project::remove_tree(&input);
-        result
+        Ok((s, stage_program(&pr.p, &name, &program)?))
     })();
-    pr.close()?;
-    ran
+    let (s, input) = match ready {
+        Ok(ready) => ready,
+        Err(err) => {
+            pr.close()?;
+            return Err(err);
+        }
+    };
+    let until_started = Arc::new(Mutex::new(UntilStarted { held: Some((pr, input.clone())), closed: Ok(()) }));
+    let started = until_started.clone();
+    e.progress.hand_over();
+    let mut command = vec![format!("{}{}/{}", s.root(), rack_bazel::WORKSPACE_PATH, name)];
+    command.extend(args.iter().cloned());
+    let spec = rack_bazel::Spec {
+        input: Some(input),
+        command,
+        stdout: Some(stdout),
+        stderr: Some(stderr),
+        limits: e.run_limits,
+        announce: Some(Arc::new(move || started.lock().expect("letting go never panics").let_go())),
+        ..Default::default()
+    };
+    let ran = s.run(e.cancel, &spec);
+    let closed = {
+        let mut u = until_started.lock().expect("letting go never panics");
+        // Of a program that never started.
+        u.let_go();
+        std::mem::replace(&mut u.closed, Ok(()))
+    };
+    closed?;
+    let res = ran?;
+    if res.cancelled {
+        return Err(Error::new(Code::Cancelled, format!("{name} was ended: rack was cancelled")));
+    }
+    if let Some(why) = res.ended() {
+        e.progress.warning(format!("the program was ended: {why}"));
+        return Ok(128 + 9);
+    }
+    if !res.started {
+        return Err(Error::new(Code::Internal, format!("the sandbox could not start {name} (status {})", res.exit_code)));
+    }
+    Ok(res.exit_code)
 }
 
 /// rack deps's result.

@@ -267,6 +267,21 @@ builds again: src/main.rt has changed
 rack compares with a record that it keeps in `$XDG_CACHE_HOME/rattlerack/builds/`, and never with anything in the project. So
 it builds a project that you got with a `.rack/` in it, and one that you moved or copied. `rack build` always builds.
 
+### Which commands wait for each other
+
+One command at a time has a project, or a workspace with all its members. These take it, and wait for the one that has it:
+`add`, `remove`, `update`, `lock`, `deps`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `doc`, `skills`, `toolchain use`,
+`proofs export`, `can prepare` without `--recipe`, and `init` below a workspace. An editor's checks are `rack check`, and wait too.
+A command waits for up to 30 minutes, then fails with `LOCKED`. Commands in different projects do not wait for each other here.
+
+`rack run` has the project while it checks, builds and copies the program into the sandbox, and lets it go when the program
+starts. A running program holds nothing: every command here goes through beside it, another `rack run` too, and none of them changes
+or ends it. It is the program as it was when it started, whatever is built meanwhile.
+
+`toolchain remove` and `self uninstall` do not wait: they are refused while a command uses the toolchain, and a program that
+`rack run` has started does not. `cache prune` keeps the archives that a command uses. `proofs remove` waits for the commands, in any
+project, that may take kept proof results.
+
 ### An agent's skills
 
 `rack skills` writes, for the toolchain that `rack.toml` selects:

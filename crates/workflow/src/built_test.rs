@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rack_bazel::{Confine, RunResult, Spec};
-use rack_failure::Result;
+use rack_failure::{Code, Result};
 use rack_transport::Cancel;
 
 use crate::built::{Record, read};
 use crate::proofs_test::{bundle, index, key, record};
 use crate::untested_test::Played;
 use crate::members_test::{lock_by_hand as lock_members, workspace};
-use crate::workflow_test::{Fixture, lock_by_hand};
+use crate::workflow_test::{Fixture, lock_by_hand, want_code};
 use crate::*;
 
 /// Bazel and the program's sandbox.
@@ -25,13 +25,34 @@ struct Machine {
     started: Arc<Mutex<Vec<Vec<u8>>>>,
     /// The file that the user writes to while Bazel builds.
     edits: Option<PathBuf>,
+    /// The project whose program never starts, as when the sandbox has no room for it.
+    never_starts: Option<PathBuf>,
+}
+
+/// The folders that programs of the project are staged from.
+fn staged_from(dir: &Path) -> usize {
+    fs::read_dir(dir.join(".rack")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".rack-tmp-run-")).count()
+}
+
+/// Whether another command could have the project now.
+fn is_free(dir: &Path) -> bool {
+    match rack_project::acquire(&dir.join(".rack/project.lock"), Some(std::time::Duration::ZERO)) {
+        Ok(_) => true,
+        Err(e) if e.code == Code::Locked => false,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 impl Confine for Machine {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
-        if spec.announce {
+        if let Some(announce) = &spec.announce {
+            if let Some(dir) = &self.never_starts {
+                assert!(staged_from(dir) == 1 && !is_free(dir), "the project is let go before its program has started");
+                return Ok(RunResult { exit_code: 125, ..RunResult::default() });
+            }
             let name = spec.command[0].rsplit('/').next().unwrap();
             self.started.lock().unwrap().push(fs::read(spec.input.as_ref().unwrap().join(name)).unwrap());
+            announce();
             return Ok(RunResult { started: true, ..RunResult::default() });
         }
         if let Some(file) = &self.edits {
@@ -298,13 +319,26 @@ fn removing_an_imported_result_takes_back_what_was_built_on_it() {
     run_on(&f, &e, &m, &dir).built_since("an imported proof result that it took is no longer kept");
 }
 
+#[test]
+fn a_program_that_never_starts_holds_the_project_to_its_end() {
+    let f = Fixture::new();
+    let (e, m, dir) = (f.env(), machine(), app(&f));
+    build_on(&f, &e, &m, &dir);
+    let m = Machine { never_starts: Some(dir.clone()), ..m };
+    on(&f, &e, &m, &|e| {
+        let sink: Arc<Mutex<Vec<u8>>> = Default::default();
+        want_code("a program that never starts", run(e, &dir, &Pick::Here, false, &[], sink.clone(), sink), Code::Internal, "the sandbox could not start app (status 125)");
+    });
+    assert!(staged_from(&dir) == 0 && is_free(&dir));
+}
+
 /// Bazel as it answers for the workspace of floor, mid and app, and aside, which none of them uses.
 #[derive(Clone)]
 struct OfMembers(Machine);
 
 impl Confine for OfMembers {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
-        if spec.announce {
+        if spec.announce.is_some() {
             return self.0.run(cancel, spec);
         }
         let write = |rel: String, body: &str| {
