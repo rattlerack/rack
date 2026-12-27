@@ -167,13 +167,14 @@ with their name in `details.field`.
 Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox
 (bubblewrap with fresh namespaces, read-only inputs, bounded scratch) inside a cgroup v2 of its own,
 with these limits: 24 GiB of memory, 1024 processes and threads, 12 cores,
-30 minutes a build, 60 seconds a run, 10 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
+30 minutes a build, 60 seconds a run, 10 GiB of scratch space, and 64 MiB of what a build or a run prints. A session of `debug`
+has no limit of time or of what it shows, and the others are those of a run. A build on 12 cores needs about half of the 1024, on a machine of any size:
 the limit is there to stop a program that starts others without end. A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). For that rack starts itself in a scope of its own, which your systemd
 user session gives it. You have that session when you log in on the console, over SSH or in a desktop session.
 
 Without one, a command that confines fails with `UNSUPPORTED_HOST` (exit 3) and names what is
 missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `update`, `check`, `build`, `test`,
-`verify`, `run` and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
+`verify`, `run`, `debug` and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
 
 ## Commands
 
@@ -201,6 +202,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `test [NAME]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It keeps no result. | `{target, tests, notRun, passed, only}`: `tests` names each that ran, `notRun` counts those that NAME left out, and `only` is NAME or null; for a project without tests, `target` is null and `tests` empty |
 | `verify` | Checks every proof again from scratch, taking no result that was kept or imported, and writes the trust report `.rack/reports/trust-report.md`. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Runs the program in the sandbox with ARGS. It starts the one that the last build made if nothing has changed since, and [builds it first](#when-rack-run-builds) otherwise. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
+| `debug [--debugger gdb\|lldb] [-- ARGS...]` | Compiles the program [for a debugger](#what-rack-debug-starts), with no proof checked, and opens gdb or lldb on it at your terminal, in the sandbox; the program gets ARGS. By default it takes gdb if this machine has it, or else lldb. `.rack/out/` stays as it is. It takes no `--json`, and needs a terminal. rack's exit status is the debugger's. | none |
 | `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to `.rack/doc/`, in place of those there. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `skills` | Writes [the skills of an AI agent](#an-agents-skills) into the project, or at the top of its workspace, for its toolchain. Uses no network. | `{toolchain, written, unchanged, removed}`: the paths of the files and links written, of those that were right already, and of those that an earlier rack wrote and this one does not have |
@@ -267,19 +269,36 @@ builds again: src/main.rt has changed
 rack compares with a record that it keeps in `$XDG_CACHE_HOME/rattlerack/builds/`, and never with anything in the project. So
 it builds a project that you got with a `.rack/` in it, and one that you moved or copied. `rack build` always builds.
 
+### What `rack debug` starts
+
+`rack debug` compiles the program and all that it uses, the standard library too, from the locked sources with the toolchain's
+`bin/rattle-debug`. That is the compiler without its optimizer, and it writes tables that tell a debugger which line each instruction is of. It
+checks syntax, types and borrows, and no proof. A toolchain without that program fails with `TOOLCHAIN_MISSING` (exit 3), and a machine
+without gdb and lldb in `/usr/bin` or `/bin` with `UNSUPPORTED_HOST` (exit 3).
+
+The build is kept nowhere. `rack run` neither starts it nor builds again because of it.
+
+The debugger and the program run in the sandbox together:
+
+- **Its limits** are those of `rack run`, but for the time and for what it shows, which have none. The session ends when you quit the debugger,
+  when your terminal closes, or when rack ends, and nothing of it goes on running.
+- **No start-up file is read:** no `.gdbinit` or `.lldbinit`, neither yours nor the project's, and no script beside the program. A project that you
+  got from somebody else cannot run commands by being debugged.
+- **It has copies of the sources,** so that an edit you make meanwhile does not show. It has no network and none of your files.
+
 ### Which commands wait for each other
 
 One command at a time has a project, or a workspace with all its members. These take it, and wait for the one that has it:
-`add`, `remove`, `update`, `lock`, `deps`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `doc`, `skills`, `toolchain use`,
+`add`, `remove`, `update`, `lock`, `deps`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `debug`, `doc`, `skills`, `toolchain use`,
 `proofs export`, `can prepare` without `--recipe`, and `init` below a workspace. An editor's checks are `rack check`, and wait too.
 A command waits for up to 30 minutes, then fails with `LOCKED`. Commands in different projects do not wait for each other here.
 
 `rack run` has the project while it checks, builds and copies the program into the sandbox, and lets it go when the program
 starts. A running program holds nothing: every command here goes through beside it, another `rack run` too, and none of them changes
-or ends it. It is the program as it was when it started, whatever is built meanwhile.
+or ends it. It is the program as it was when it started, whatever is built meanwhile. `rack debug` does the same once the debugger has started.
 
 `toolchain remove` and `self uninstall` do not wait: they are refused while a command uses the toolchain, and a program that
-`rack run` has started does not. `cache prune` keeps the archives that a command uses. `proofs remove` waits for the commands, in any
+`rack run` or a debugger that `rack debug` has started does not. `cache prune` keeps the archives that a command uses. `proofs remove` waits for the commands, in any
 project, that may take kept proof results.
 
 ### An agent's skills
@@ -497,7 +516,7 @@ rack never updates itself on its own. Nothing is checked or told:
 - in CI: when `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `JENKINS_URL`, `TF_BUILD` or
   `TEAMCITY_VERSION` is set, to anything but `false` or `0`;
 - with `RACK_SELF_UPDATE_CHECK=off` (`on` is the default, and any other value an error);
-- with `--offline`, and by `rack run`, `rack setup` and `rack self`;
+- with `--offline`, and by `rack run`, `rack debug`, `rack setup` and `rack self`;
 - by a rack built from source.
 
 A check that fails says nothing. It is recorded for `rack doctor`, and tried again a day later.

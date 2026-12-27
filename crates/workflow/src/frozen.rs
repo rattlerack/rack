@@ -834,20 +834,25 @@ fn stage_program(p: &Project, name: &str, program: &[u8]) -> Result<PathBuf> {
     })
 }
 
+/// [`prepare`] for one program, which `what` takes.
+pub(crate) fn prepare_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, what: &str) -> Result<Prepared> {
+    let picked = |o: &Open| {
+        let name = o.picked_one(pick, what)?;
+        if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
+            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
+        }
+        Ok(vec![name])
+    };
+    prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))
+}
+
 /// Runs the program frozen from its lock in the sandbox with `args`, its output on stdout and
 /// stderr (rack run). It starts the one that the last build left where a build now would be made
 /// from the same, and builds it first otherwise. It returns the program's exit status: its own from 0, or 128
 /// plus the signal that ended it. A library has nothing to run. Once the program has started, the project is free
 /// for other commands.
 pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
-    let picked = |o: &Open| {
-        let name = o.picked_one(pick, "a run")?;
-        if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
-            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
-        }
-        Ok(vec![name])
-    };
-    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
+    let pr = prepare_program(e, dir, pick, offline, "a run")?;
     let name = pr.picked[0].clone();
     let ready = (|| {
         // The bytes that were compared with what was built, or read after the build: not read again.
@@ -862,20 +867,19 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
             return Err(err);
         }
     };
-    let until_started = Arc::new(Mutex::new(UntilStarted { held: Some((pr, input.clone())), closed: Ok(()) }));
-    let started = until_started.clone();
-    e.progress.hand_over();
     let mut command = vec![format!("{}{}/{}", s.root(), rack_bazel::WORKSPACE_PATH, name)];
     command.extend(args.iter().cloned());
-    let spec = rack_bazel::Spec {
-        input: Some(input),
-        command,
-        stdout: Some(stdout),
-        stderr: Some(stderr),
-        limits: e.run_limits,
-        announce: Some(Arc::new(move || started.lock().expect("letting go never panics").let_go())),
-        ..Default::default()
-    };
+    let spec = rack_bazel::Spec { input: Some(input.clone()), command, stdout: Some(stdout), stderr: Some(stderr), limits: e.run_limits, ..Default::default() };
+    run_staged(e, pr, input, &*s, spec, &name)
+}
+
+/// Runs a user's own program confined, and returns its status, or 128 plus the signal that ended it. Once it has started, the project is
+/// let go, and `folder` removed, which is all that the sandbox is given.
+pub(crate) fn run_staged(e: &Env, pr: Prepared, folder: PathBuf, s: &dyn rack_bazel::Confine, spec: rack_bazel::Spec, name: &str) -> Result<i32> {
+    let until_started = Arc::new(Mutex::new(UntilStarted { held: Some((pr, folder)), closed: Ok(()) }));
+    let started = until_started.clone();
+    e.progress.hand_over();
+    let spec = rack_bazel::Spec { announce: Some(Arc::new(move || started.lock().expect("letting go never panics").let_go())), ..spec };
     let ran = s.run(e.cancel, &spec);
     let closed = {
         let mut u = until_started.lock().expect("letting go never panics");

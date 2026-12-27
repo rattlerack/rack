@@ -1,0 +1,2 @@
+error: rack debug needs a terminal: you talk to the debugger there
+hint: start it in a terminal, with neither its input nor its output from or to a file or another program

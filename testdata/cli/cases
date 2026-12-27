@@ -171,3 +171,8 @@ skills --help
 --json skills --help
 skills now
 --offline skills
+debug --help
+debug
+--json debug --help
+debug --debugger lldb -- --fast
+debug now

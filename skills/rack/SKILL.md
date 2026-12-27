@@ -63,6 +63,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 | To | Run |
 |---|---|
 | Run the program, confined | `rack run -- ARGUMENTS` |
+| Step through it, a person at a terminal only | `rack debug -- ARGUMENTS` |
 | Get the program's file | `rack build`, then `.rack/out/NAME` |
 | Read the library's sources, with their contracts | `rack fetch` once, then search below `.rack/toolchain/rattle/library/` |
 | Find a verified library, a can | `rack search WORDS`, `rack info NAME` |

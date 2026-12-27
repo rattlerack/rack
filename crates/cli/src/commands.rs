@@ -99,7 +99,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "lsp", "skills"]),
+    ("Work on a project", &["check", "test", "build", "run", "debug", "verify", "doc", "lsp", "skills"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
@@ -212,6 +212,25 @@ which, and what has changed. A program that rack did not build here, or that was
 since, is never started. The output is the program's, and so are Ctrl-C and the exit
 status once it has started: rack exits with its status, or 128 plus the signal that
 ended it.",
+        ..PLAIN
+    },
+    Command {
+        name: "debug",
+        confines: true,
+        flags: &[MEMBER, flag("debugger", "gdb|lldb", false, "the debugger to use; by default, gdb if this machine has it, or else lldb")],
+        offline: true,
+        json: false,
+        rest: true,
+        steps: &["inputs", "build"],
+        what: "step through the program's lines in gdb or lldb",
+        more: "Builds the program a second time for the debugger, without the optimizer and with no proof
+checked, and opens the debugger on it at your terminal. That is not the program that
+`rack run` starts, and .rack/out stays as it is. Stop at a line with
+`break src/main.rt:12` in gdb, or `breakpoint set -f main.rt -l 12` in lldb, and start
+with `run`. The arguments after -- are the program's.
+
+The debugger and the program run confined, for as long as you like. The debugger reads no
+start-up file, neither yours nor one in the project.",
         ..PLAIN
     },
     Command {

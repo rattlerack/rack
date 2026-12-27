@@ -252,6 +252,50 @@ pub(crate) fn run(s: &Session) -> Result<i32> {
     Ok(status)
 }
 
+/// The terminal that this rack was started on.
+struct OwnScreen;
+
+impl rack_workflow::Screen for OwnScreen {
+    fn open(&self) -> std::io::Result<()> {
+        rack_terminal::hand_on()
+    }
+
+    fn close(&self) {
+        rack_terminal::give_back();
+    }
+
+    fn size(&self) -> rack_bazel::Size {
+        let (rows, columns) = rack_terminal::rows_and_columns();
+        rack_bazel::Size { rows, columns }
+    }
+
+    fn read(&self, wait: std::time::Duration) -> std::io::Result<Vec<u8>> {
+        rack_terminal::typed(wait)
+    }
+}
+
+/// Runs the project's program in a debugger, and returns the debugger's status.
+pub(crate) fn debug(s: &Session) -> Result<i32> {
+    let ctx = s.ctx;
+    // Before anything is built: a person talks to the debugger.
+    if !(ctx.attached.stdin && ctx.attached.stdout) || ctx.attached.background {
+        return Err(Error::new(Code::InvalidArgument, "rack debug needs a terminal: you talk to the debugger there").hint("start it in a terminal, with neither its input nor its output from or to a file or another program"));
+    }
+    let debugger = match s.line.one("debugger") {
+        None => None,
+        Some(name) => match rack_workflow::Debugger::ALL.into_iter().find(|d| d.name() == name) {
+            Some(d) => Some(d),
+            None => return Err(Error::new(Code::InvalidArgument, format!("--debugger {} is neither gdb nor lldb", rack_publish::go_quote(name)))),
+        },
+    };
+    let m = s.manager()?;
+    let dir = ctx.cwd()?;
+    let pick = program(s, &dir)?;
+    let terminal = (ctx.getenv)("TERM").map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
+    let asked = rack_workflow::Asked { args: &s.line.rest, debugger, look: &rack_workflow::of_the_system, terminal: &terminal, screen: std::sync::Arc::new(OwnScreen), limits: rack_bazel::DEBUG_LIMITS };
+    rack_workflow::debug(&workflow_env(ctx, m), &dir, &pick, s.global.offline, &asked, ctx.stdout.clone())
+}
+
 pub(crate) fn project_command(s: &Session) -> Result<Answer> {
     let (ctx, line, offline) = (s.ctx, s.line, s.global.offline);
     let pick = match (line.one("member"), line.on("all")) {

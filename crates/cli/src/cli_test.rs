@@ -127,7 +127,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "skills", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "doc", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
+        "init", "skills", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "debug", "doc", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -510,6 +510,7 @@ fn test_project_commands_reject_invalid_invocations() {
         &["build", "--", "x"],
         &["test", "now", "then"],
         &["--json", "run"],
+        &["--json", "debug"],
         &["--json", "lsp"],
         &["cache"],
         &["cache", "clean"],

@@ -7,6 +7,7 @@ mod decide;
 mod keys;
 mod lines;
 mod live;
+mod raw;
 mod style;
 
 pub use ask::{Asker, Choice};
@@ -18,4 +19,5 @@ pub use decide::{
 };
 pub use lines::{Clock, Lines, Out, Warnings, count_text};
 pub use live::Live;
+pub use raw::{hand_on, rows_and_columns, typed};
 pub use style::{Paint, Style, time_text, utf8_locale};

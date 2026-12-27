@@ -62,7 +62,23 @@ fn quieten(from: &libc::termios) -> io::Result<()> {
     set(&t)
 }
 
-fn set(t: &libc::termios) -> io::Result<()> {
+/// Notes the terminal's settings, for [`give_back`] to put back, and returns them.
+pub(crate) fn keep() -> io::Result<libc::termios> {
+    give_back_on_panic();
+    // SAFETY: a zeroed termios is valid for the call to fill.
+    let before = unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(libc::STDIN_FILENO, &mut t) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        t
+    };
+    *lock(&SAVED) = Some(before);
+    GIVEN_BACK.store(false, Ordering::SeqCst);
+    Ok(before)
+}
+
+pub(crate) fn set(t: &libc::termios) -> io::Result<()> {
     // SAFETY: t is a whole termios, and the call only reads it.
     if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSADRAIN, t) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
@@ -120,17 +136,7 @@ pub struct Block(Arc<Mutex<Drawn>>);
 impl Block {
     /// Opens a block on `out`, which is the terminal that stdin reads. One may be open at a time.
     pub fn open(out: Out, style: Style) -> io::Result<Block> {
-        give_back_on_panic();
-        // SAFETY: a zeroed termios is valid for the call to fill.
-        let before = unsafe {
-            let mut t: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(libc::STDIN_FILENO, &mut t) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            t
-        };
-        *lock(&SAVED) = Some(before);
-        GIVEN_BACK.store(false, Ordering::SeqCst);
+        let before = keep()?;
         let drawn = Arc::new(Mutex::new(Drawn { out, style, rows: vec![], shown: 0 }));
         *lock(&OPEN) = Some(drawn.clone());
         let block = Block(drawn);
@@ -163,7 +169,7 @@ impl Drop for Block {
     }
 }
 
-/// Gives the terminal back as it was before a block was opened, if one is open: for a command that
+/// Gives the terminal back as it was before a block was opened or it was handed on, if either is so: for a command that
 /// ends without closing it.
 pub fn give_back() {
     // A thread that panics or ends the command may hold any of the locks already.

@@ -7,6 +7,7 @@
 mod archive;
 mod built;
 mod consumer;
+mod debug;
 mod declared;
 mod doc;
 mod frozen;
@@ -23,6 +24,7 @@ pub use archive::{check_can_archive, generation_toolchain};
 pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_toolchain};
 pub use named::{did_not_run, listed};
 pub use pick::Pick;
+pub use debug::{Asked, Debugger, Screen, debug, of_the_system};
 pub use doc::{Documented, DocResult, doc, registry_reference};
 pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, Compiled, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, cache_prune, check, compiled, deps, fetch, run, test, verify};
 pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_check};
@@ -33,6 +35,8 @@ pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, c
 
 #[cfg(test)]
 mod built_test;
+#[cfg(test)]
+mod debug_test;
 #[cfg(test)]
 mod doc_test;
 #[cfg(test)]

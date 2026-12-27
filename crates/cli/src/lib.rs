@@ -235,6 +235,7 @@ fn dispatch(s: &Session) -> Result<Ended> {
     match s.line.command.name {
         "lsp" => lsp(s).map(Ended::Program),
         "run" => project::run(s).map(Ended::Program),
+        "debug" => project::debug(s).map(Ended::Program),
         name => match name.split_once(' ') {
             Some(("toolchain", sub)) => toolchain_command(s, sub),
             Some(("registry", sub)) => registry::registry_command(s, sub),

@@ -40,6 +40,20 @@ fn no_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
     Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
 }
 
+/// The synthetic toolchain `id`. 0.1.0 has the compiler for debuggers, and the library's sources that it reads.
+fn synthetic(id: &str) -> SyntheticToolchain {
+    let mut syn = SyntheticToolchain::new(id);
+    if id == "0.1.0" {
+        syn.entries.insert("bin/rattle-debug".into(), Entry::exe("#!/bin/sh\n"));
+        for (name, uses) in [("core", ""), ("os", "core"), ("access", "os"), ("heap", "access"), ("global", "core"), ("alloc", "global"), ("std", "heap")] {
+            let at = |file: &str| format!("rattle/library/{name}/{file}");
+            syn.entries.insert(at("BUILD.bazel"), Entry::file(format!("rattle_library(\n    name = \"{name}\",\n    deps = [\"//library/{uses}\"],\n)\n")));
+            syn.entries.insert(at("src/lib.rt"), Entry::file(format!("//! {name}\n")));
+        }
+    }
+    syn
+}
+
 /// A registry serving the fixture libraries and the synthetic toolchains 0.1.0 and 0.9.0, and a user
 /// whose store has toolchain 0.1.0 installed.
 pub(crate) struct Fixture {
@@ -69,7 +83,7 @@ impl Fixture {
         let progress = Arc::new(Mutex::new(Vec::new()));
         let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
         for id in ["0.1.0", "0.9.0"] {
-            let syn = SyntheticToolchain::new(id);
+            let syn = synthetic(id);
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
             origin.put_toolchain(&r, archive);
@@ -128,7 +142,7 @@ impl Fixture {
         self.origin.remove(&format!("{}/catalog/platforms/1.json", rack_registrytest::ORIGIN));
         std::fs::remove_file(self.manager.dirs.cache.join("platforms/1.json")).unwrap();
         // The Mac's toolchain has another compiler and other bundled inputs than Linux's.
-        let (linux, mut own) = (SyntheticToolchain::new("0.1.0"), SyntheticToolchain::new("0.1.0"));
+        let (linux, mut own) = (synthetic("0.1.0"), synthetic("0.1.0"));
         own.entries.insert("bin/rattle".into(), Entry::exe("#!/bin/sh\necho 'usage: rattle STEP (a Mac)'\n"));
         own.entries.insert("distfiles/rules.tar.gz".into(), Entry::file("a Mac's"));
         own.manifest.compiler_sha256 = rack_registrytest::digest(&own.entries["bin/rattle"].body);

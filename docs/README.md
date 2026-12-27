@@ -32,7 +32,7 @@ changes. The registry checks every proof before it publishes one, and `rack veri
 
 ## Do a task
 
-- [Developing Rattle projects with rack](how-to/everyday-work.md): check an edit, read what failed, find a bug, build, measure and
+- [Developing Rattle projects with rack](how-to/everyday-work.md): check an edit, read what failed, find a bug, step through a program, build, measure and
   release
 - [Work on several projects in one repository](how-to/use-a-workspace.md): a workspace, whose members use each other from
   source

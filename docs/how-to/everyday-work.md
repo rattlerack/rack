@@ -95,6 +95,41 @@ rack run -- ARGUMENTS
 This starts the program that your last build made if nothing has changed since, and builds it first otherwise. It says
 which it did, and what has changed. [The reference](../reference/cli.md#when-rack-run-builds) lists what counts.
 
+## Step through a program
+
+You need gdb or lldb from your system's packages, a toolchain that has `bin/rattle-debug`, and a terminal.
+
+```sh
+rack debug -- ARGUMENTS
+```
+
+rack builds the program a second time for the debugger and opens gdb on it, or lldb where gdb is missing. `--debugger` chooses.
+Then stop at a line, start the program and step:
+
+| | gdb | lldb |
+|---|---|---|
+| Stop at a line | `break src/main.rt:12` | `breakpoint set -f main.rt -l 12` |
+| Stop at a function | `break app::add_up`, with its whole path | `breakpoint set -n app::add_up` |
+| Start | `run` | `run` |
+| To the next line, over a call or into it | `next`, `step` | `next`, `step` |
+| Show the callers | `backtrace` | `bt` |
+| Go on, leave | `continue`, `quit` | `continue`, `quit` |
+
+Ctrl-C stops the running program and gives you the prompt back.
+
+**What you see:** each line in its order, and every caller with its file and line, in each thread, in your crates, your cans and the
+standard library.
+
+**What you do not see:**
+
+- The values of variables.
+- A line inside a macro: it shows as the line that calls the macro.
+- Contracts and proofs: they have no code to stop in.
+- The finished program. This build comes from the same sources, without the optimizer and with no proof checked. It is slower, takes
+  more stack, and its threads take turns differently, so a fault that depends on time or on the stack may show in only one of the two.
+
+[The reference](../reference/cli.md#what-rack-debug-starts) says what the debugger may do.
+
 ## Build and measure
 
 ```sh

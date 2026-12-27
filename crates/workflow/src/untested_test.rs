@@ -74,13 +74,14 @@ pub(crate) fn library(f: &Fixture, source: &str) -> PathBuf {
     dir
 }
 
-/// What rack lock writes in BUILD.bazel for the sources as they are.
-fn write_generated(dir: &Path) {
+/// What rack lock writes in MODULE.bazel and BUILD.bazel for the manifest and the sources as they are.
+pub(crate) fn write_generated(dir: &Path) {
     let p = rack_project::Project::open(dir, std::time::Duration::from_secs(1)).unwrap();
     let w = rack_project::Workspace::alone(rack_project::read_manifest(dir).unwrap(), vec![]).unwrap();
     let g = p.read_generated(&w, &generation_toolchain("0.1.0")).unwrap().remove(0);
     p.close().unwrap();
     std::fs::write(dir.join(rack_project::BUILD_FILE), g.want_build).unwrap();
+    std::fs::write(dir.join(rack_project::MODULE_FILE), g.want_module).unwrap();
 }
 
 pub(crate) fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> T) -> (T, Vec<String>) {

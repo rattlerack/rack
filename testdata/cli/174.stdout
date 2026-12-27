@@ -1,0 +1,18 @@
+Usage: rack debug [--member MEMBER] [--debugger gdb|lldb] [-- ARGUMENTS...]
+
+Step through the program's lines in gdb or lldb.
+
+Builds the program a second time for the debugger, without the optimizer and with no proof
+checked, and opens the debugger on it at your terminal. That is not the program that
+`rack run` starts, and .rack/out stays as it is. Stop at a line with
+`break src/main.rt:12` in gdb, or `breakpoint set -f main.rt -l 12` in lldb, and start
+with `run`. The arguments after -- are the program's.
+
+The debugger and the program run confined, for as long as you like. The debugger reads no
+start-up file, neither yours nor one in the project.
+
+  --member MEMBER      only the workspace's member of this name
+  --debugger gdb|lldb  the debugger to use; by default, gdb if this machine has it, or
+                       else lldb
+
+Every command also takes the flags that `rack --help` lists; this one not --json.
