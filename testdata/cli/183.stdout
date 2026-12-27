@@ -1,0 +1,1 @@
+{"type":"result","ok":true,"result":{"command":"uninstall","usage":"rack uninstall NAME","what":"remove an installed program and its command","arguments":[{"name":"program","shown":"NAME","required":true,"several":false,"what":"the program"}],"flags":[],"argumentsAfterDashes":false,"offline":false,"json":true,"steps":[],"result":"{name, version, runs}"}}

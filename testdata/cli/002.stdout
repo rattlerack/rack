@@ -27,6 +27,10 @@ Its cans:
   deps    show the locked graph, each can direct or transitive
   fetch   cache and check every locked input for offline use
 
+Programs:
+  install    build a program from its source and put its command on PATH
+  uninstall  remove an installed program and its command
+
 Submit a crate:
   can list     show the files this crate's can holds, and what it leaves out
   can prepare  check, build and test this crate and write its archive and its table for

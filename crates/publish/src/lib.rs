@@ -22,7 +22,7 @@ mod targets;
 mod tree;
 
 pub use archive::{archive_name, archive_root, file_hashes, pack};
-pub use build::{CheckRequest, CheckResult, Checker, build};
+pub use build::{CheckRequest, CheckResult, Checker, build, select_toolchain};
 pub use flate::Deflater;
 pub use index::{CANS_DIR, Index, IndexSource, Indexed, Listing, RECIPES_DIR, RecipeFile, Refusal as IndexRefusal, Release as IndexRelease, Step, follow, plan};
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};

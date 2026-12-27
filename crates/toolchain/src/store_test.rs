@@ -604,6 +604,17 @@ fn test_what_a_host_lacks_of_a_programs_needs() {
     }
     let more = HostNeeds { features: list(&["fma", "avx2", "avx512f"]), kernel: Some((6, 10)), ..all.clone() };
     assert_eq!(h.lacks(&more).unwrap(), list(&["a processor with avx512f, fma, which this one is without", "Linux 6.10 or newer, and this is 6.8.0-45-generic"]));
+    let set = |setting: &str, value: &str| {
+        fs::create_dir_all(home.path().join(setting).parent().unwrap()).unwrap();
+        fs::write(home.path().join(setting), value).unwrap();
+    };
+    assert_eq!(h.withholds_from(&all, false), list(&[]));
+    set("proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1\n");
+    set("proc/sys/user/max_user_namespaces", "0\n");
+    let withheld = |setting: &str| format!("leave to make user namespaces, which this system withholds: {setting}");
+    assert_eq!(h.withholds_from(&all, false), [withheld("user.max_user_namespaces is 0"), withheld("kernel.apparmor_restrict_unprivileged_userns is 1")]);
+    assert_eq!(h.withholds_from(&all, true), [withheld("user.max_user_namespaces is 0")]);
+    assert_eq!(h.withholds_from(&HostNeeds::default(), false), list(&[]));
     fs::write(home.path().join("proc/sys/kernel/osrelease"), "mine\n").unwrap();
     assert!(h.lacks(&all).unwrap_err().to_string().contains("cannot tell which Linux runs here"));
     (h.os, h.arch) = ("macos".into(), "arm64".into());

@@ -1,7 +1,7 @@
 ---
 title: Build a Rattle project offline and on another host
 description: Build a Rattle project from its lock with no network, and get the same build on another computer.
-order: 4
+order: 5
 ---
 
 This guide is for building a project from its lock with no network, and for reproducing a build on

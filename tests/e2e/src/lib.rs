@@ -420,7 +420,7 @@ pub fn scale_libraries(toolchain: &str) -> Vec<Library> {
                 toolchains: vec![toolchain.into()],
                 state: Status::Active,
                 reason: String::new(),
-                program: false,
+                program: None,
             });
         }
     }

@@ -20,6 +20,7 @@ mod discover;
 mod failures;
 pub mod json;
 mod line;
+mod programs;
 mod project;
 mod registry;
 pub mod signals;
@@ -144,7 +145,7 @@ impl Context<'_> {
 /// Whether `args` ask for a command that runs something in the sandbox, and not for its help. rack lsp itself runs nothing
 /// there, and has no scope: those that it starts for AnTT and for types, each with a flag of its own, do.
 pub fn confines(args: &[String]) -> bool {
-    matches!(parse(args).asks, Ok(Asks::Run(line)) if line.command.confines || line.on(ANTT) || line.on(TYPES))
+    matches!(parse(args).asks, Ok(Asks::Run(line)) if line.command.confines && !line.on(LIST) || line.on(ANTT) || line.on(TYPES))
 }
 
 /// Executes one rack invocation and returns its exit status.
@@ -205,6 +206,9 @@ fn read_input(from: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// The flag of rack install that only lists, and so needs nothing of what an install does.
+pub(crate) const LIST: &str = "list";
+
 /// The flag with which rack lsp starts AnTT's server for a project.
 const ANTT: &str = "antt";
 /// The one with which it starts the toolchain's rattle-names for the crate of the current folder.
@@ -247,6 +251,8 @@ fn dispatch(s: &Session) -> Result<Ended> {
             None => match name {
                 "init" => project::init(s),
                 "skills" => project::skills(s),
+                "install" => programs::install(s),
+                "uninstall" => programs::uninstall(s),
                 "setup" => updates::setup_command(s),
                 "doctor" => doctor(s),
                 "search" => discover::search(s),

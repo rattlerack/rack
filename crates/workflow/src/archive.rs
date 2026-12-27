@@ -67,42 +67,51 @@ pub(crate) fn go_map(m: &std::collections::BTreeMap<String, String>) -> String {
 /// [`rack_transport::Cas::open`] checked against the record's digest, so the bytes checked here
 /// are the bytes it checked.
 pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> Result<()> {
-    let key = rack_registry::key(&r.name, &r.version);
-    let bad = |message: String| Error::new(Code::Integrity, format!("can {key} {message}")).with("can", key.clone());
     let dest = temp_path(scratch, "can-")?;
-    let result = (|| {
-        let files = rack_transport::extract(archive, &dest, rack_transport::CAN_LIMITS, &format!("{}-{}", r.name, r.version))
-            .map_err(|e| Error::wrap(e.code, e, format!("can {key} does not unpack safely")).with("can", key.clone()))?;
-        for file in &files {
-            if !allowed_can_path(&file.path) {
-                return Err(bad(format!("holds {}, which a can may not", file.path)));
-            }
-        }
-        let read = |name: &str| std::fs::read(dest.join(name)).map_err(|_| bad(format!("has no {name}")));
-        let m = Manifest::parse(&read(MANIFEST_FILE)?).map_err(|e| Error::wrap(Code::Integrity, e, format!("can {key} has an invalid rack.toml")).with("can", key.clone()))?;
-        if m.name != r.name || m.version != r.version {
-            return Err(bad(format!("calls itself {}@{}", m.name, m.version)));
-        }
-        if m.kind != "lib" {
-            return Err(bad("is not a library crate".into()));
-        }
-        if m.dependencies != r.dependencies {
-            return Err(bad(format!("declares dependencies {}, but its signed record says {}", go_map(&m.dependencies), go_map(&r.dependencies))));
-        }
-        if !r.supported_toolchains.contains(&m.toolchain) {
-            return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));
-        }
-        let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
-        let want_build = rack_project::generate_build(&m, rack_project::project_shows_tests(&dest)?)?;
-        for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
-            if read(name)? != want {
-                return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml and sources")));
-            }
-        }
-        Ok(())
-    })();
+    let result = unpack_can(archive, r, &dest).and_then(|m| match m.kind.as_str() {
+        "lib" => Ok(()),
+        _ => Err(bad(r, "is not a library crate")),
+    });
     let _ = rack_project::remove_tree(&dest);
     result
+}
+
+fn bad(r: &CanRecord, message: impl std::fmt::Display) -> Error {
+    let key = rack_registry::key(&r.name, &r.version);
+    Error::new(Code::Integrity, format!("can {key} {message}")).with("can", key)
+}
+
+/// Unpacks a can archive into the new folder `dest`, checked as [`check_can_archive`] does, whatever its kind, and returns
+/// its manifest. What a failure leaves of the folder is not a can.
+pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Result<Manifest> {
+    let key = rack_registry::key(&r.name, &r.version);
+    let bad = |message: String| bad(r, message);
+    let files = rack_transport::extract(archive, dest, rack_transport::CAN_LIMITS, &format!("{}-{}", r.name, r.version))
+        .map_err(|e| Error::wrap(e.code, e, format!("can {key} does not unpack safely")).with("can", key.clone()))?;
+    for file in &files {
+        if !allowed_can_path(&file.path) {
+            return Err(bad(format!("holds {}, which a can may not", file.path)));
+        }
+    }
+    let read = |name: &str| std::fs::read(dest.join(name)).map_err(|_| bad(format!("has no {name}")));
+    let m = Manifest::parse(&read(MANIFEST_FILE)?).map_err(|e| Error::wrap(Code::Integrity, e, format!("can {key} has an invalid rack.toml")).with("can", key.clone()))?;
+    if m.name != r.name || m.version != r.version {
+        return Err(bad(format!("calls itself {}@{}", m.name, m.version)));
+    }
+    if m.dependencies != r.dependencies {
+        return Err(bad(format!("declares dependencies {}, but its signed record says {}", go_map(&m.dependencies), go_map(&r.dependencies))));
+    }
+    if !r.supported_toolchains.contains(&m.toolchain) {
+        return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));
+    }
+    let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
+    let want_build = rack_project::generate_build(&m, rack_project::project_shows_tests(dest)?)?;
+    for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
+        if read(name)? != want {
+            return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml and sources")));
+        }
+    }
+    Ok(m)
 }
 
 /// A path for a new temporary folder in `parent`, which does not exist yet.

@@ -301,7 +301,8 @@ pub fn conflict(ctx: &Context, global: &Global) -> Result<Form> {
 impl<'a> Session<'a> {
     pub fn new(ctx: &'a Context<'a>, line: &'a Line, global: &'a Global, form: Form) -> Session<'a> {
         let styles = styles(ctx, global);
-        let (steps, verbose) = (line.command.steps, global.asked.verbose);
+        let verbose = global.asked.verbose;
+        let steps = if line.on(crate::LIST) { &[] } else { line.command.steps };
         let lines = || Lines::new(ctx.stderr.clone(), styles.err, verbose, steps);
         let mut view = None;
         let records = || Records { out: ctx.stdout.clone(), steps, verbose, began: Instant::now(), last: Mutex::default() };

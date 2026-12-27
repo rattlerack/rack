@@ -1,0 +1,178 @@
+//! rack install and rack uninstall.
+
+use std::path::{Path, PathBuf};
+
+use rack_failure::{Code, Error, Result};
+use rack_terminal::{Choice, Paint};
+use rack_workflow::{InstallOptions, InstallResult, ListedProgram, State, Taken};
+
+use crate::json::J;
+use crate::project::workflow_env;
+use crate::speak::{Answer, Session};
+
+pub(crate) fn install(s: &Session) -> Result<Answer> {
+    let (line, offline) = (s.line, s.global.offline);
+    let (given, path) = (line.one("program"), line.one("path"));
+    let excluded = |a: &str, b: &str| Err(Error::new(Code::InvalidArgument, format!("{a} and {b} exclude each other")));
+    if line.on("list") {
+        return match (given, path) {
+            (Some(_), _) => excluded("--list", "NAME"),
+            (_, Some(_)) => excluded("--list", "--path"),
+            _ if line.on("force") || line.on("verify") => excluded("--list", "--force or --verify"),
+            _ => list(s),
+        };
+    }
+    let opts = InstallOptions { verify: line.on("verify"), force: line.on("force"), offline };
+    let r = match (given, path) {
+        (Some(_), Some(_)) => return excluded("--path", "NAME"),
+        (None, Some(dir)) => rack_workflow::install_project(&workflow_env(s.ctx, s.manager()?), &s.path("path", dir)?, opts)?,
+        (given, None) => {
+            let given = given.map_or_else(|| s.typed("program", "The program to install", "NAME, or NAME@VERSION"), |g| Ok(g.to_string()))?;
+            let (name, version) = rack_workflow::parse_release(&given)?;
+            rack_workflow::install(&workflow_env(s.ctx, s.manager()?), &name, version.as_deref(), opts)?
+        }
+    };
+    Ok(installed(s, &r))
+}
+
+fn installed(s: &Session, r: &InstallResult) -> Answer {
+    let command = r.command.to_string_lossy().into_owned();
+    let reach = reach(s, &r.name, &r.command);
+    let result = J::obj([
+        ("name", J::str(&r.name)),
+        ("version", J::str(&r.version)),
+        ("toolchain", J::str(&r.toolchain)),
+        ("command", J::str(&command)),
+        ("installed", J::Bool(r.installed)),
+        ("replaced", J::opt(&r.replaced)),
+        ("proofsChecked", J::Bool(true)),
+        ("provedHere", J::Bool(r.proved)),
+        ("onPath", J::Bool(matches!(reach, Reach::First { .. }))),
+    ]);
+    let did = match (&r.replaced, r.installed) {
+        (_, false) => format!("{} {} is installed already", r.name, r.version),
+        (Some(old), true) => format!("installed {} {} in place of {old}", r.name, r.version),
+        (None, true) => format!("installed {} {}", r.name, r.version),
+    };
+    let a = Answer::did(result, did).made(vec![command.clone()]);
+    let a = if r.installed { a } else { a.more("`--force` builds it again") };
+    match reach {
+        Reach::First { hides: None } => a.more(format!("run it with `{}`", r.name)),
+        Reach::First { hides: Some(other) } => a.more(format!("run it with `{}`, which was {} until now", r.name, other.display())),
+        Reach::Behind(other) => a.more(format!("`{}` still runs {}, which comes first on PATH: `rack setup` puts rack's folder before it", r.name, other.display())),
+        Reach::Nowhere => a.more(format!("its folder is not on this shell's PATH: `rack setup` puts it there; until then, run {command}")),
+    }
+}
+
+/// What a shell runs by a program's name.
+enum Reach {
+    /// The program, in place of another further on.
+    First { hides: Option<PathBuf> },
+    /// Another command.
+    Behind(PathBuf),
+    /// Nothing.
+    Nowhere,
+}
+
+fn reach(s: &Session, name: &str, command: &Path) -> Reach {
+    let path = (s.ctx.getenv)("PATH").unwrap_or_default();
+    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let own = command.parent().expect("a command lies in a folder");
+    let find = |among: &[PathBuf]| std::env::join_paths(among).ok().and_then(|p| rack_bazel::look_path(name, &p));
+    let at = folders.iter().position(|f| f == own);
+    match find(&folders[..at.unwrap_or(folders.len())]) {
+        Some(other) => Reach::Behind(other),
+        None => at.map_or(Reach::Nowhere, |at| Reach::First { hides: find(&folders[at + 1..]).filter(|p| p.parent() != Some(own)) }),
+    }
+}
+
+fn list(s: &Session) -> Result<Answer> {
+    let m = s.manager()?;
+    // What the last command that read the catalog left: the list needs no network.
+    let catalog = match m.catalog(s.ctx.cancel, true) {
+        Err(e) if e.code == Code::CacheMiss => None,
+        cat => Some(cat?),
+    };
+    let all = rack_workflow::programs_list(&workflow_env(s.ctx, m), catalog.as_ref())?;
+    let of = |p: &ListedProgram| {
+        let state = match p.state {
+            State::Whole => "installed",
+            State::Damaged => "damaged",
+            State::NoCommand => "no-command",
+        };
+        let withdrawn = p.withdrawn.iter().map(|w| J::obj([("what", J::str(&w.what)), ("state", J::str(if w.revoked { "revoked" } else { "yanked" })), ("reason", J::str(&w.reason))]));
+        let project = match &p.taken {
+            Some(Taken::Project(dir)) => Some(dir.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        J::obj([
+            ("name", J::str(&p.name)),
+            ("version", J::opt(&p.version)),
+            ("toolchain", J::opt(&p.toolchain)),
+            ("project", J::opt(&project)),
+            ("command", J::str(p.command.to_string_lossy())),
+            ("state", J::str(state)),
+            ("provedHere", J::Bool(p.proved)),
+            ("newer", J::opt(&p.newer)),
+            ("withdrawn", J::Arr(withdrawn.collect())),
+        ])
+    };
+    let result = J::obj([("programs", J::Arr(all.iter().map(of).collect())), ("catalogSequence", catalog.as_ref().map_or(J::Null, |c| J::Int(c.parsed.sequence)))]);
+    let mut text = if all.is_empty() { "no program is installed: `rack install NAME` installs one\n".to_string() } else { String::new() };
+    all.iter().for_each(|p| text.push_str(&shown(s, p)));
+    if let Some(c) = catalog.filter(|_| !all.is_empty()) {
+        text.push_str(&format!("by catalog {}, the last one fetched\n", c.parsed.sequence));
+    }
+    Ok(Answer::shows(result, text))
+}
+
+/// A program in the list: a line, and one more for each thing to know of it.
+fn shown(s: &Session, p: &ListedProgram) -> String {
+    let paint = |p: Paint, text: &str| s.styles.out.paint(p, text);
+    let from = match &p.taken {
+        Some(Taken::Project(dir)) => format!("  from {}", dir.display()),
+        _ => String::new(),
+    };
+    let more = if s.verbose() { p.toolchain.as_ref().map_or(String::new(), |t| format!("  toolchain {t}{}  {}", if p.proved { ", every proof checked here" } else { "" }, p.command.display())) } else { String::new() };
+    let mut out = format!("{}  {}{from}{more}\n", paint(Paint::Name, &p.name), p.version.as_deref().unwrap_or("of a version that rack cannot read"));
+    let mut say = |how: Paint, text: String| out.push_str(&format!("    {}\n", paint(how, &text)));
+    // A project's program is built again from where it is, and not from the registry.
+    let again = match &p.taken {
+        Some(Taken::Project(dir)) => format!("rack install --force --path {}", dir.display()),
+        _ => format!("rack install --force {}", p.name),
+    };
+    match p.state {
+        State::Whole => {}
+        State::Damaged => say(Paint::Bad, format!("its files are not those that were built: `{again}` builds it again")),
+        State::NoCommand => say(Paint::Bad, format!("{} is not its command: `{again}` builds it again, and `rack uninstall {}` removes what is left", p.command.display(), p.name)),
+    }
+    for w in &p.withdrawn {
+        let state = if w.revoked { "revoked" } else { "yanked" };
+        let what = if p.version.as_ref().is_some_and(|v| w.what == format!("{} {v}", p.name)) { String::new() } else { format!("{} in it is ", w.what) };
+        let remedy = if w.revoked { format!(": `rack uninstall {}` removes it", p.name) } else { String::new() };
+        say(if w.revoked { Paint::Bad } else { Paint::Doubtful }, format!("{what}{state}: {}{remedy}", w.reason));
+    }
+    if let Some(newer) = &p.newer {
+        say(Paint::Active, format!("{newer} is there: `rack install {}` installs it", p.name));
+    }
+    out
+}
+
+pub(crate) fn uninstall(s: &Session) -> Result<Answer> {
+    let name = match s.line.one("program") {
+        Some(name) => name.to_string(),
+        None => {
+            let programs = rack_workflow::programs_list(&workflow_env(s.ctx, s.manager()?), None)?;
+            let choices = programs.into_iter().map(|p| Choice { what: p.version.unwrap_or_default(), value: p.name }).collect();
+            s.chosen("program", "a program to uninstall", false, "no program is installed", Ok(choices))?
+        }
+    };
+    let r = rack_workflow::uninstall(&workflow_env(s.ctx, s.manager()?), &name)?;
+    let result = J::obj([("name", J::str(&r.name)), ("version", J::opt(&r.version)), ("runs", J::Bool(r.runs))]);
+    let a = Answer::did(result, format!("uninstalled {}{}", r.name, r.version.map_or(String::new(), |v| format!(" {v}"))));
+    let a = if r.runs { a.more("it still runs, so its files stay until rack next installs or uninstalls a program") } else { a };
+    Ok(match r.other {
+        Some(file) => a.more(format!("{} stays: rack did not put it there", file.display())),
+        None => a,
+    })
+}

@@ -1,12 +1,12 @@
 ---
 title: Publish a Rattle crate
 description: Name a Rattle library or program, prepare it, and open a pull request to have it in the registry of crates.
-order: 5
+order: 6
 ---
 
 This guide is for the author of a Rattle library or program: naming it, preparing it, having it added to the registry by a pull request, and withdrawing a version.
 Published there, the crate is a **can**: its source, specifications and proofs, in one
-archive that never changes. Anyone adds a library to a project with `rack add NAME`. The can of a program is its source too, never
+archive that never changes. Anyone adds a library to a project with `rack add NAME`, and installs a program with `rack install NAME`. The can of a program is its source too, never
 a program already built.
 
 You need rack with its toolchain, on [a host that has what a build needs](../reference/release.md#supported-platform):
@@ -76,7 +76,7 @@ the can, and rack reminds you of it.
 Once the can is published, its page on [rattlerack.com](https://rattlerack.com/cans) shows its `README.md`. Write it for the person who
 finds the can there and decides whether to use it:
 
-- Say what the can does, how to add it, with `rack add NAME`, and show a first use.
+- Say what the can does, how to add it, with `rack add NAME`, or to install it, with `rack install NAME`, and show a first use.
 - Leave out what is true only before it is published, such as that it is not in the registry yet, or how to take it from your
   repository meanwhile.
 - Leave out the can's own version: the page shows it.
@@ -250,7 +250,8 @@ one file, `cans/NAME.toml`. Your source stays in your own repository.
 
 - **A new version**: add its table at the end of the file.
 
-Once it is merged by the community, the crate is available in the registry: anyone adds it with `rack add NAME`.
+Once it is merged by the community, the crate is available in the registry: anyone adds a library with `rack add NAME`, or installs a
+program with `rack install NAME`.
 
 ## Publish a crate whose repository has no packaging files
 

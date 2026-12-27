@@ -1,0 +1,24 @@
+Usage: rack install [NAME[@VERSION]] [--path DIR] [--force] [--verify] [--list]
+
+Build a program from its source and put its command on PATH.
+
+Fetches the program's can, checks it against the signed catalog, and builds it on this
+computer, in the sandbox, with the versions of its cans that it was published with. The
+command is a link in rack's bin folder, which rack setup puts on PATH; it runs as any
+program of yours, in no sandbox. Where the version is installed already, nothing is
+built. The same command installs a newer version once there is one. If the build fails,
+what was installed stays.
+
+The registry's signed proof results are taken where they are of the very same source.
+What this computer lacks of what the program needs is told before anything is built.
+
+--list needs no network: it says what is newer or withdrawn by the catalog last fetched.
+
+  NAME[@VERSION]  the program, in this version or its newest
+  --path DIR      install the program of the project in DIR instead, from its rack.lock
+  --force         build and install it though it is there already
+  --verify        check every proof here, and take no result from the registry or an
+                  earlier build
+  --list          list the installed programs instead
+
+Every command also takes the flags that `rack --help` lists.

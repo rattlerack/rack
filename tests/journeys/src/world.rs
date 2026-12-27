@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_progress::Progress;
-use rack_registrytest::{Catalog, Entry, Home, Origin, SyntheticToolchain, download_url, fixtures, record, root};
+use rack_registrytest::{Catalog, Entry, Home, Library, Origin, SyntheticToolchain, download_url, fixtures, record, root};
 use rack_schema::{Status, Time};
 use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
@@ -22,6 +22,18 @@ pub struct Registry {
     pub origin: Origin,
     /// The installed toolchain's digest, which rack setup looks for.
     pub toolchain: String,
+    catalog: Catalog,
+}
+
+/// What a journey has somebody change on the way from the registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forged {
+    /// The archive of the program framed.
+    Program,
+    /// The archive of a can that it is built from.
+    Can,
+    /// What the catalog says of a release, with no signature for it.
+    Catalog,
 }
 
 impl Registry {
@@ -44,7 +56,57 @@ impl Registry {
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
         cat.serve(&origin);
-        Registry { origin, toolchain: cat.toolchains[0].archive.sha256.clone() }
+        Registry { origin, toolchain: cat.toolchains[0].archive.sha256.clone(), catalog: cat }
+    }
+
+    /// Goes on to this catalog of the registry's, each after the one before:
+    ///
+    /// 2. the programs framed 0.1.0, which is built from the cans left and base, demanding, which no
+    ///    computer runs, and lone, which needs no can and was checked with both toolchains;
+    /// 3. framed 0.2.0;
+    /// 4. framed 0.2.0 and the can left are yanked;
+    /// 5. framed 0.1.0 is revoked.
+    pub fn advance(&mut self, to: i64, forged: Option<Forged>) {
+        const NEVER: rack_schema::HostNeeds = rack_schema::HostNeeds { system: None, processor: None, features: vec![], kernel: Some((99, 0)), allows: vec![] };
+        let program = |name: &str, version: &str, needs| Library::new(name, version, &[("left", "1.0.0")], "//! A fixture program.\n\nfn main() {}\n".into(), &["0.1.0"]).as_program(needs);
+        while self.catalog.sequence < to {
+            let mut next = self.catalog.next();
+            let new = match next.sequence {
+                2 => vec![program("framed", "0.1.0", Default::default()), program("demanding", "1.0.0", rack_schema::HostNeeds { system: Some("linux".into()), ..NEVER }), Library { deps: Default::default(), toolchains: vec!["0.1.0".into(), "0.2.0".into()], ..program("lone", "1.0.0", Default::default()) }],
+                3 => vec![program("framed", "0.2.0", Default::default())],
+                _ => vec![],
+            };
+            next.cans.extend(rack_registrytest::publish(Some(&self.origin), &new, next.issued).unwrap());
+            let withdrawn: &[(&str, &str, Status)] = match next.sequence {
+                4 => &[("framed", "0.2.0", Status::Yanked), ("left", "1.0.0", Status::Yanked)],
+                5 => &[("framed", "0.1.0", Status::Revoked)],
+                _ => &[],
+            };
+            for (name, version, state) in withdrawn {
+                let r = next.cans.iter_mut().find(|r| r.name == *name && r.version == *version).unwrap();
+                (r.state, r.reason) = (*state, Some(format!("{name} {version} has a defect")));
+            }
+            next.cans.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+            next.serve(&self.origin);
+            self.catalog = next;
+        }
+        let change = |name: &str| {
+            for r in self.catalog.cans.iter().filter(|r| r.name == name) {
+                self.origin.put(&r.archive.url, vec![0; r.archive.size_bytes as usize]);
+            }
+        };
+        match forged {
+            None => {}
+            Some(Forged::Program) => change("framed"),
+            Some(Forged::Can) => change("base"),
+            Some(Forged::Catalog) => {
+                let envelope = |c: &Catalog| rack_schema::Envelope::parse(&c.envelope()).unwrap();
+                let mut other = self.catalog.clone();
+                other.cans.iter_mut().filter(|r| r.name == "framed").for_each(|r| r.archive.sha256 = "0".repeat(64));
+                let forged = rack_schema::Envelope { payload: envelope(&other).payload, ..envelope(&self.catalog) };
+                rack_registrytest::serve_envelopes(&self.origin, self.catalog.sequence, rack_schema::canonical(&forged.value()).unwrap(), self.catalog.platforms_envelope());
+            }
+        }
     }
 }
 
@@ -71,6 +133,7 @@ pub fn host(at: &Path) -> Host {
     };
     write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n");
     write("proc/meminfo", "MemTotal:       32809472 kB\n");
+    write("proc/sys/kernel/osrelease", "6.8.0-45-generic\n");
     write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
     let mut h = Host::system();
     h.root = at.into();

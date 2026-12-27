@@ -177,3 +177,16 @@ path out
 cache list --help
 cache prune --help
 cache prune --here --all
+install --help
+--json install --help
+uninstall --help
+--json uninstall --help
+install
+--json install
+install framed --path x
+install --list framed
+install Framed
+--json install framed@1
+install framed left
+install --bogus
+--offline uninstall framed

@@ -87,6 +87,9 @@ pub enum Mode {
     /// The releases are read from the locked snapshot, and none may be revoked in the latest
     /// catalog; a yanked one stays usable, as it was active when locked (F15, S03).
     ForFrozenLock,
+    /// The releases that a published program is built from: those that its least versions give, as when it was
+    /// published. None may be revoked, and one that was yanked since is used, as from a lock.
+    ForProgram,
 }
 
 /// What a discovery reads: the snapshot the releases come from and the latest catalog whose
@@ -176,6 +179,8 @@ fn check_use(c: Catalogs, r: &CanRecord, toolchain_id: &str, mode: Mode, by: &st
     let use_ = match mode {
         Mode::ForNewLock => Use::Fresh,
         Mode::ForFrozenLock => Use::Locked(locked_state(r.state)),
+        // Each was active when the program was published: the registry takes none otherwise.
+        Mode::ForProgram => Use::Locked(rack_trust::Status::Active),
     };
     c.latest.use_can(&r.name, &r.version, use_).map_err(|e| e.with("requestedBy", by))?;
     if !r.supported_toolchains.iter().any(|id| id == toolchain_id) {

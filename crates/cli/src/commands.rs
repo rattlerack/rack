@@ -101,6 +101,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
     ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "path", "lsp", "skills"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
+    ("Programs", &["install", "uninstall"]),
     ("Submit a crate", &["can list", "can prepare"]),
     ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
     ("rack itself", &["self check", "self update", "self uninstall", "cache list", "cache prune", "proofs export", "proofs import", "proofs remove"]),
@@ -378,6 +379,41 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
         steps: &["inputs", "proof results"],
         what: "cache and check every locked input for offline use",
         result: "{toolchain, cans: [{name, version, sha256}], prepared}",
+        ..PLAIN
+    },
+    Command {
+        name: "install",
+        offline: true,
+        confines: true,
+        params: &[Param { field: "program", shown: "NAME[@VERSION]", many: Many::Optional, what: "the program, in this version or its newest" }],
+        flags: &[
+            flag("path", "DIR", false, "install the program of the project in DIR instead, from its rack.lock"),
+            switch("force", "build and install it though it is there already"),
+            switch("verify", "check every proof here, and take no result from the registry or an earlier build"),
+            switch(crate::LIST, "list the installed programs instead"),
+        ],
+        steps: &["catalog", "source", "cans", "proof results", "build", "install"],
+        what: "build a program from its source and put its command on PATH",
+        more: "Fetches the program's can, checks it against the signed catalog, and builds it on this
+computer, in the sandbox, with the versions of its cans that it was published with. The
+command is a link in rack's bin folder, which rack setup puts on PATH; it runs as any
+program of yours, in no sandbox. Where the version is installed already, nothing is
+built. The same command installs a newer version once there is one. If the build fails,
+what was installed stays.
+
+The registry's signed proof results are taken where they are of the very same source.
+What this computer lacks of what the program needs is told before anything is built.
+
+--list needs no network: it says what is newer or withdrawn by the catalog last fetched.",
+        result: "{name, version, toolchain, command, installed, replaced, proofsChecked, provedHere, onPath}; with --list, {programs: [{name, version, toolchain, project, command, state, provedHere, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
+        ..PLAIN
+    },
+    Command {
+        name: "uninstall",
+        params: &[needed("program", "NAME", "the program")],
+        what: "remove an installed program and its command",
+        more: "The files of a program that still runs go when rack next installs or uninstalls one.",
+        result: "{name, version, runs}",
         ..PLAIN
     },
     Command {

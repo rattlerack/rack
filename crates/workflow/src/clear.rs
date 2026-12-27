@@ -119,8 +119,8 @@ pub fn cache_prune(e: &Env) -> Result<Pruned> {
     let mut all = if cas.dir.exists() { cas.prune(|d| kept.contains(d))? } else { PruneResult { removed_bytes: 0, retained_bytes: 0 } };
     let (gone, stay) = crate::quick::prune(&e.manager.dirs.prepared())?;
     let proofs = crate::proofs::prune(e, &kept)?;
-    all.removed_bytes += gone + proofs.removed_bytes + removed(&projects);
-    all.retained_bytes += stay + proofs.retained_bytes + measured(&homes.projects)?;
+    all.removed_bytes += gone + proofs.removed_bytes + removed(&projects) + crate::program::prune(e)?;
+    all.retained_bytes += stay + proofs.retained_bytes + measured(&homes.projects)? + measured(&e.manager.dirs.installing())?;
     projects.retain(|p| !matches!(p.cleared, Cleared::Left(StaysWhy::There)));
     Ok(Pruned { removed_bytes: all.removed_bytes, retained_bytes: all.retained_bytes, projects })
 }

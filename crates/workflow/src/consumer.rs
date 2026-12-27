@@ -325,17 +325,17 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
             &|m| m.folder == here,
         )?;
     }
-    let (toolchain_record, inst) = lockable_toolchain(e, &cat, w.toolchain())?;
+    let (toolchain_record, inst) = lockable_toolchain(e, &cat, w.toolchain(), false)?;
     let result = lock_with(e, &o.p, &w, &cat, &toolchain_record, &inst, opts, files);
     inst.release()?;
     result
 }
 
 /// The toolchain a new lock is made with: active in the catalog, and installed from its archive, now if it was not.
-pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str) -> Result<(ToolchainRecord, Installed)> {
+pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str, offline: bool) -> Result<(ToolchainRecord, Installed)> {
     cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
     let record = toolchain_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no toolchain {id}")))?;
-    e.manager.ensure_installed(e.cancel, id, None, false)?;
+    e.manager.ensure_installed(e.cancel, id, None, offline)?;
     let inst = e.manager.use_toolchain(e.cancel, id)?;
     let checked = archive_here(e, cat, id, &record.archive.sha256).and_then(|listed| {
         if inst.record.archive_sha256 == listed {

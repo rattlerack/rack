@@ -2,5 +2,11 @@
 //! it takes, what it may replace, when an old version goes, and what is said of a revoked one.
 
 mod decide;
+mod running;
+mod store;
 
 pub use decide::{Act, Asked, At, Choice, Folder, Release, Standing, Toolchain, Why, act, goes, pick, revoked, tell};
+pub use store::{in_the_way, File, Installed, Program, Programs, Record, RecordedCan, Removed};
+
+#[cfg(test)]
+mod store_test;

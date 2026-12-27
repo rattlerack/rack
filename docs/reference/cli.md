@@ -173,7 +173,7 @@ user session gives it. You have that session when you log in on the console, ove
 
 Without one, a command that confines fails with `UNSUPPORTED_HOST` (exit 3) and names what is
 missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `update`, `check`, `build`, `test`,
-`verify`, `run` and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
+`verify`, `run`, `install` (not `--list`) and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
 
 ## Commands
 
@@ -211,6 +211,9 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made, of each member in a workspace, to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. In the second case the next `rack build` builds again, so that you can export after it. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. Imported results save proof steps, but do not end the warning of [a can without published proofs](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack verify` does. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
+| `install NAME[@VERSION]`, `install --path DIR` | Builds a program from its can, or that of the project in DIR from its lock, and puts [its command on `PATH`](#installed-programs). The newest version that is not withdrawn is taken, or VERSION. Where it is installed already, nothing is built, unless `--force`. `--verify` checks every proof here and takes no result. A failed build leaves what was installed. | `{name, version, toolchain, command, installed, replaced, proofsChecked, provedHere, onPath}`: `installed` is false where nothing was built, and `replaced` is the version that was there before, or null |
+| `install --list` | The installed programs, with what is newer or withdrawn by the catalog last fetched. Uses no network. | `{programs: [{name, version, toolchain, project, command, state, provedHere, newer, withdrawn: [{what, state, reason}]}], catalogSequence}`: `state` is `installed`, `damaged` when its files are not those that were built, or `no-command` when its command is gone or another's; `project` is the folder that `--path` named, or null |
+| `uninstall NAME` | Removes an installed program: its command and its files. | `{name, version, runs}`: `runs` is true when it still runs |
 | `can list [--recipe FILE]`, `can prepare --out DIR [--recipe FILE]` | See the [registry reference](registry.md#author-commands). | |
 | `search [QUERY]`, `info NAME [--version V]` | See the [registry reference](registry.md#discovery-commands). | |
 
@@ -222,7 +225,7 @@ nothing re-locks on its own.
 
 ### A missing toolchain
 
-`init`, `lock`, `update`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `can prepare` and `toolchain use` install the toolchain
+`init`, `lock`, `update`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `install`, `can prepare` and `toolchain use` install the toolchain
 they need when it is not installed, and then go on. rack says first which one it fetches, from where and how large the
 download is. It asks nothing, in scripts too. It takes exactly the toolchain that `rack.toml` and the lock name, never a newer one,
 and checks it as `toolchain install` does: one that the catalog revokes, yanks or does not list is refused before it is
@@ -612,12 +615,28 @@ The logs hold what was written as it was, so they name files by their paths insi
 `/scratch/workspace` is the project, or holds each member NAME of a workspace in `.rack/members/NAME` there, which Bazel calls
 `external/can.NAME+`. `check.log` names them from the project's folder.
 
+`install` and `uninstall` have the program that they are for, and wait for another that has it. `install --path` takes the project too, while it builds.
+
+### Installed programs
+
+`rack install` puts the files of a program in `programs/NAME/VERSION/` of rack's data folder, and its command in `bin/` there, which
+`rack setup` puts on `PATH`. The command is a link into the program's folder, and is switched in one step once everything is
+there. An install that is cut off leaves the version before or the new one, never a mixture.
+
+- **What it is built from.** The can's source, checked against its digest in the signed catalog; the versions of its cans that its
+  `rack.toml` asks for, as when it was published; and the newest toolchain that the registry checked it with and that is not withdrawn. The tests are not built.
+- **A file that is not rack's.** Where one is in the command's place, nothing is built and it stays.
+- **Another command of the same name.** rack says what the name ran until now, or what comes before it on `PATH`.
+- **An old version that still runs** keeps its files until rack next installs or uninstalls a program.
+- **A failed build** leaves its logs in `installing/NAME/reports/` of the cache, and the message names the one to read. `rack cache prune` removes them.
+- **What stays.** `cache prune` and `toolchain remove` leave installed programs as they are: they need neither to run.
+
 ## Files
 
 | Path | What it holds |
 |---|---|
-| `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record; `replaced/NAME-ID/`, for each project copies of the files that you edited by hand and rack replaced. Nothing clears them, since nobody can make them again |
-| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `projects/NAME-ID/`, [what rack makes for each project](#where-things-are); `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
+| `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack, and the commands of installed programs; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record; `programs/NAME/VERSION/`, each [installed program](#installed-programs), and `VERSION.json` beside it, what it was built from; `replaced/NAME-ID/`, for each project copies of the files that you edited by hand and rack replaced. Nothing clears them, since nobody can make them again |
+| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `projects/NAME-ID/`, [what rack makes for each project](#where-things-are); `installing/NAME/`, where `rack install` builds; `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
 | `$XDG_CONFIG_HOME/rattlerack/config.json` (default `~/.config/rattlerack/`) | the default toolchain |
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |

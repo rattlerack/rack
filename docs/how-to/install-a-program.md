@@ -1,0 +1,77 @@
+---
+title: Install a program written in Rattle
+description: Build a published Rattle program from its source with rack install, run it by its name, update it and remove it.
+order: 2
+---
+
+This guide is for whoever wants to use a program that is published as a can. You need no project, only
+[rack](install-rack.md), on [a host that has what a build needs](../reference/release.md#supported-platform).
+
+`rack install` does what `cargo install` does. It fetches the program's source, checks it against the signed catalog, builds it on your
+computer and puts its command on your `PATH`. The registry has no finished programs.
+
+## Install it
+
+```sh
+rack install NAME
+```
+
+For a version of your choice, write `NAME@1.2.3`. Then run the program by its name:
+
+```sh
+NAME
+```
+
+If the shell does not find it, run `rack setup` and open a new shell.
+
+- **How long it takes** depends on the program: from under a minute to hours, for a large one whose proofs are all checked here. rack takes the proof
+  results that the registry publishes with the program and its cans, where they are of the very same source, and checks the rest.
+  The first install also fetches the toolchain, if you lack the one that the program was checked with.
+- **To check every proof yourself**, add `--verify`. rack then takes no result, not even one of your own earlier builds.
+- **What the program needs of your computer**, such as a newer Linux, rack compares before it fetches or builds more than the source, and names
+  what is missing.
+
+The program is built in [rack's sandbox](../explanation/trust-and-proofs.md#why-builds-are-confined). Once installed, it runs as any other
+program of yours does, with your rights and outside the sandbox.
+
+## See what is installed, and update it
+
+```sh
+rack install --list
+```
+
+This shows each program with its version, and says when a newer version is there or when something in it was withdrawn. It needs no network: it
+goes by the catalog that rack fetched last.
+
+To update a program, install it again:
+
+```sh
+rack install NAME
+```
+
+If the build fails, the version that you have stays.
+
+## Install your own program
+
+In a project's folder, or with the path of one:
+
+```sh
+rack install --path .
+```
+
+This builds the program from the project's `rack.lock`, and replaces the installed one whatever its version.
+
+## Remove it
+
+```sh
+rack uninstall NAME
+```
+
+This removes the command and the program's files. What the program itself wrote elsewhere stays.
+
+## If something is withdrawn
+
+- **Yanked** versions have a fault that their author wants nobody new to get. rack installs an older version instead, or refuses the one
+  you name. A program that is built from a yanked can is installed, with a warning.
+- **Revoked** ones are harmful. rack refuses them, also as a can or the toolchain of another program. One that you installed before still
+  starts: `rack install --list` says what was revoked, why, and how to remove it.

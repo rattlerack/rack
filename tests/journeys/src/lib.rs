@@ -19,4 +19,4 @@ pub fn timeless(line: &str) -> &str {
 
 pub use scripted::{Build, Scripted};
 pub use terminal::{Cmd, Ended, Session};
-pub use world::{Registry, World, host, manager};
+pub use world::{Forged, Registry, World, host, manager};

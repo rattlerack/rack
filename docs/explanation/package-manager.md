@@ -37,6 +37,7 @@ proof before it publishes one, and `rack verify` checks them all again on your m
 | Build, test, run | `cargo build`, `cargo test`, `cargo run` | `rack build`, `rack test`, `rack run` |
 | Check every proof afresh | | `rack verify` |
 | Read the documentation | `cargo doc --open` | `rack doc --open` |
+| Install a program | `cargo install NAME` | [`rack install NAME`](../how-to/install-a-program.md) |
 | Publish | `cargo publish` | [A pull request](../how-to/publish-a-can.md) |
 | Manifest and lock | `Cargo.toml`, `Cargo.lock` | `rack.toml`, `rack.lock` |
 

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rack_bazel::{Limits, PROBE_LIMITS, PROGRAMS_PATH, Sandbox};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{FEATURES_X86_64, HostNeeds};
+use rack_schema::{FEATURES_X86_64, HostNeeds, USER_NAMESPACES};
 use rack_transport::Cancel;
 
 /// The distributions rack is tested on (section 1.3): ID and VERSION_ID of /etc/os-release, and the
@@ -241,6 +241,24 @@ impl Host {
         Ok(lacks)
     }
 
+    /// What the system does not let this user's programs do, of what a program needs, each as it is told.
+    pub fn withholds(&self, needs: &HostNeeds) -> Vec<String> {
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let root = unsafe { libc::geteuid() } == 0;
+        self.withholds_from(needs, root)
+    }
+
+    pub(crate) fn withholds_from(&self, needs: &HostNeeds, root: bool) -> Vec<String> {
+        if !needs.allows.iter().any(|a| a == USER_NAMESPACES) {
+            return vec![];
+        }
+        let is = |setting: &str, value: &str| fs::read_to_string(self.file(&format!("proc/sys/{}", setting.replace('.', "/")))).is_ok_and(|v| v.trim() == value);
+        // The last two bind everybody but root.
+        let settings = [("user.max_user_namespaces", "0", true), ("kernel.unprivileged_userns_clone", "0", !root), ("kernel.apparmor_restrict_unprivileged_userns", "1", !root)];
+        let found = settings.iter().filter(|(setting, value, binds)| *binds && is(setting, value));
+        found.map(|(setting, value, _)| format!("leave to make user namespaces, which this system withholds: {setting} is {value}")).collect()
+    }
+
     pub(crate) fn mem_total(&self) -> io::Result<u64> {
         if self.is_mac() {
             return (self.mac_memory)();
@@ -396,7 +414,22 @@ impl Dirs {
         self.locks().join(format!("toolchain-{id}.lock"))
     }
 
-    /// The folder of the installed rack, which `rack setup` puts on PATH.
+    /// The programs that `rack install` built: a folder of each, with a folder of each of its versions.
+    pub fn programs(&self) -> PathBuf {
+        self.data.join("programs")
+    }
+
+    /// Held by whoever installs, uninstalls or clears the program `name`.
+    pub fn program_lock(&self, name: &str) -> PathBuf {
+        self.locks().join(format!("program-{name}.lock"))
+    }
+
+    /// Where `rack install` builds each program, and leaves the logs of a build that failed.
+    pub fn installing(&self) -> PathBuf {
+        self.cache.join("installing")
+    }
+
+    /// The folder of the installed rack and of the commands of installed programs, which `rack setup` puts on PATH.
     pub fn bin(&self) -> PathBuf {
         self.data.join("bin")
     }

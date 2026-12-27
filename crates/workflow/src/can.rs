@@ -228,7 +228,7 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
             return Err(rack_publish::policy_error(rack_publish::RULE_UNPUBLISHED, &file, format!("{} depends on {}, {are} not published: publish {them} first", m.manifest.name, names.join(" and ")))
                 .with("members", awaited.into_iter().map(|(name, _)| name).collect::<Vec<_>>().join(",")));
         }
-        let (record, inst) = lockable_toolchain(e, &cat, &m.manifest.toolchain)?;
+        let (record, inst) = lockable_toolchain(e, &cat, &m.manifest.toolchain, false)?;
         step.done(format!("toolchain {} checked", inst.id));
         let made = can_prepare_with(e, &o.p, m, &inst, &cat, out, true, || {
             let generated: Vec<_> = o.p.read_generated(&o.w, &inst.manifest)?.into_iter().filter(|g| g.folder == m.folder).collect();
@@ -306,7 +306,7 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
     let m = &packaged.manifest;
     check_host(e, m)?;
     let cat = e.manager.catalog(e.cancel, false)?;
-    let (record, inst) = lockable_toolchain(e, &cat, &m.toolchain)?;
+    let (record, inst) = lockable_toolchain(e, &cat, &m.toolchain, false)?;
     step.done(format!("toolchain {} checked", inst.id));
     let step = e.progress.begin("files");
     for path in &packaged.from_root {
@@ -368,12 +368,12 @@ fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Mani
 }
 
 /// Where the logs of the project in `dir` are, which [`check_apart`] made.
-fn logs_of(dir: &Path) -> PathBuf {
+pub(crate) fn logs_of(dir: &Path) -> PathBuf {
     dir.join(rack_project::STATE_DIR).join(rack_project::REPORTS)
 }
 
 /// Moves the logs of the project in `dir` to `to`, if its build left any.
-fn keep_logs(dir: &Path, to: &Path) -> Result<()> {
+pub(crate) fn keep_logs(dir: &Path, to: &Path) -> Result<()> {
     match fs::rename(logs_of(dir), to) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::wrap(Code::Io, err, format!("cannot keep the logs in {}", to.display()))),
         _ => Ok(()),
@@ -381,7 +381,7 @@ fn keep_logs(dir: &Path, to: &Path) -> Result<()> {
 }
 
 /// A failure that names a log of the project in `dir`, naming it where [`keep_logs`] put it.
-fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
+pub(crate) fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
     if let Some(log) = err.details.get_mut("log")
         && let Ok(rest) = Path::new(log.as_str()).strip_prefix(logs_of(dir))
     {

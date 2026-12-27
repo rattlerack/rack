@@ -88,14 +88,24 @@ fn stage(c: &Subject, dir: &Path) -> Result<()> {
     if c.toolchain.id == c.manifest.toolchain {
         return Ok(());
     }
-    let mut m = c.manifest.clone();
-    m.toolchain = c.toolchain.id.clone();
-    let manifest = rack_project::edit_manifest(c.tree.get(MANIFEST_FILE).unwrap_or_default(), &m)?;
-    let module = rack_project::generate_module(&m, c.toolchain)?;
-    for (name, data) in [(MANIFEST_FILE, manifest), (MODULE_FILE, module)] {
+    select_toolchain(dir, c.toolchain).map(drop)
+}
+
+/// Has the can in `dir` select another toolchain that it was checked with, in its rack.toml and its MODULE.bazel, and
+/// returns its manifest with that. Whoever builds a can with that toolchain does so from the same bytes, so that what was
+/// proved of the one is proved of the other.
+pub fn select_toolchain(dir: &Path, toolchain: &ToolchainManifest) -> Result<Manifest> {
+    let file = dir.join(MANIFEST_FILE);
+    let text = fs::read(&file).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", file.display())))?;
+    let mut m = Manifest::parse(&text).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{} is invalid", file.display())))?;
+    if m.toolchain == toolchain.id {
+        return Ok(m);
+    }
+    m.toolchain = toolchain.id.clone();
+    for (name, data) in [(MANIFEST_FILE, rack_project::edit_manifest(&text, &m)?), (MODULE_FILE, rack_project::generate_module(&m, toolchain)?)] {
         fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {name}")))?;
     }
-    Ok(())
+    Ok(m)
 }
 
 /// Runs the checked build of a reviewed candidate (sections 8.5, F14 and S06) and writes its

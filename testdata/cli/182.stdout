@@ -1,0 +1,9 @@
+Usage: rack uninstall NAME
+
+Remove an installed program and its command.
+
+The files of a program that still runs go when rack next installs or uninstalls one.
+
+  NAME  the program
+
+Every command also takes the flags that `rack --help` lists; this one not --offline.

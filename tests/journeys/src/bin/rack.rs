@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rack_cli::{Attached, Context, ShippedToolchain};
-use rack_journeys::{Build, Registry, Scripted, manager};
+use rack_journeys::{Build, Forged, Registry, Scripted, manager};
 use rack_transport::Cancel;
 
 fn main() {
@@ -18,6 +18,15 @@ fn main() {
     drop(ran);
     let pace = std::env::var("RACK_WORLD_PACE_MS").ok().map(|ms| Duration::from_millis(ms.parse().expect("milliseconds")));
     let (mut registry, script) = (Registry::new(issued, pace), Scripted::from_env());
+    if let Ok(to) = std::env::var("RACK_WORLD_CATALOG") {
+        let forged = std::env::var("RACK_WORLD_FORGED").ok().map(|what| match what.as_str() {
+            "program" => Forged::Program,
+            "can" => Forged::Can,
+            "catalog" => Forged::Catalog,
+            other => panic!("nobody forges {other:?}"),
+        });
+        registry.advance(to.parse().expect("a catalog's number"), forged);
+    }
     if std::env::var_os("RACK_WORLD_NO_NETWORK").is_some() {
         registry.origin.server.stop();
     }

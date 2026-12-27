@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use rack_failure::{Code, Error, Result};
 use rack_project::{Ended, Library, OUT, Project, Purpose, Work, Workspace, library};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
+use rack_schema::{CanRecord, Lock, Time, format_time};
 use rack_toolchain::{Installed, Manager};
 use rack_transport::Held;
 use rack_trust::{Catalog, Proved, Use, locked_state};
@@ -385,7 +385,7 @@ fn shown(st: &Staged, target: fn(&str) -> String) -> String {
 }
 
 /// What came of a build's proofs, for the end of its step.
-fn proved(results: Option<&Counts>, not_proved: &[NotProved]) -> String {
+pub(crate) fn proved(results: Option<&Counts>, not_proved: &[NotProved]) -> String {
     if !not_proved.is_empty() {
         return format!("your own proofs checked, not those of {}", names_of(not_proved));
     }
@@ -398,9 +398,14 @@ fn proved(results: Option<&Counts>, not_proved: &[NotProved]) -> String {
 /// Each can of the project, and where the registry says that its proofs passed with the locked toolchain: on this
 /// platform or not, and on which. The latest catalog says it, since a report may come after the lock was made.
 pub(crate) fn proved_by_registry<'a>(e: &Env, pr: &'a Prepared) -> Vec<(&'a CanRecord, Proved<'a>)> {
-    let (latest, platform) = (pr.latest.as_ref().expect("a prepared project holds the latest catalog"), e.manager.host.platform());
-    let of = |can: &LockedCan| Some((record_of(latest, &can.name, &can.version)?, latest.proved(&can.name, &can.version, &pr.l.toolchain_id, &platform)));
-    pr.l.cans.iter().filter_map(of).collect()
+    let latest = pr.latest.as_ref().expect("a prepared project holds the latest catalog");
+    proved_by(e, latest, &pr.l.toolchain_id, pr.l.cans.iter().map(|can| (can.name.as_str(), can.version.as_str())))
+}
+
+/// The same of these cans, each by its name and version, by a catalog and with a toolchain.
+pub(crate) fn proved_by<'a, 'n>(e: &Env, cat: &'a Catalog, toolchain: &str, cans: impl Iterator<Item = (&'n str, &'n str)>) -> Vec<(&'a CanRecord, Proved<'a>)> {
+    let platform = e.manager.host.platform();
+    cans.filter_map(|(name, version)| Some((record_of(cat, name, version)?, cat.proved(name, version, toolchain, &platform)))).collect()
 }
 
 /// Fetches the proof results that the registry publishes for this platform with the project's cans. Those for
@@ -495,31 +500,45 @@ fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &P
 /// crate to out/NAME.EXT. Of each member of which the last build left what a build now would make, that
 /// build is used, and only the others are built.
 pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildResult> {
-    with_prepared(e, dir, pick, offline, |pr| {
-        let (mut there, mut changed) = (BTreeMap::new(), vec![]);
-        let mut st = frozen_staged(e, pr);
-        let not_proved = without_here(e, pr, &mut st, Purpose::Build);
-        for (name, found) in built_already(e, pr, &st)? {
-            match found {
-                Found::Built { at, reach, .. } => {
-                    say_reach(e, &name, reach.as_ref());
-                    there.insert(name, (at, reach));
-                }
-                Found::Build { why } => {
-                    let of = if pr.picked.len() == 1 { String::new() } else { format!("{name} ") };
-                    why.iter().for_each(|why| e.progress.note(format!("builds {of}again: {why}")));
-                    changed.push(name);
-                }
+    with_prepared(e, dir, pick, offline, |pr| build_in(e, pr))
+}
+
+fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
+    let (mut there, mut changed) = (BTreeMap::new(), vec![]);
+    let mut st = frozen_staged(e, pr);
+    let not_proved = without_here(e, pr, &mut st, Purpose::Build);
+    for (name, found) in built_already(e, pr, &st)? {
+        match found {
+            Found::Built { at, reach, .. } => {
+                say_reach(e, &name, reach.as_ref());
+                there.insert(name, (at, reach));
+            }
+            Found::Build { why } => {
+                let of = if pr.picked.len() == 1 { String::new() } else { format!("{name} ") };
+                why.iter().for_each(|why| e.progress.note(format!("builds {of}again: {why}")));
+                changed.push(name);
             }
         }
-        let none = || BuildResult { workspace: pr.w.listed, built: vec![], toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, not_proved: vec![], results: None };
-        let mut r = if changed.is_empty() { none() } else { build_prepared(e, pr, changed)? };
-        for (name, (at, reach)) in there {
-            r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name), name });
-        }
-        (r.proofs_checked, r.not_proved) = (not_proved.is_empty(), not_proved);
-        r.built.sort_by_key(|b| pr.picked.iter().position(|n| *n == b.name));
-        Ok(r)
+    }
+    let none = || BuildResult { workspace: pr.w.listed, built: vec![], toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, not_proved: vec![], results: None };
+    let mut r = if changed.is_empty() { none() } else { build_prepared(e, pr, changed, Purpose::Build)? };
+    for (name, (at, reach)) in there {
+        r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name), name });
+    }
+    (r.proofs_checked, r.not_proved) = (not_proved.is_empty(), not_proved);
+    r.built.sort_by_key(|b| pr.picked.iter().position(|n| *n == b.name));
+    Ok(r)
+}
+
+/// Builds the one member picked for [`crate::install`], and gives what was built of it and the project's lock. It uses what
+/// the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
+pub(crate) fn build_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, Vec<u8>, Lock)> {
+    with_prepared(e, dir, pick, offline, |pr| {
+        let r = if prove { build_prepared(e, pr, pr.picked.clone(), Purpose::Verify)? } else { build_in(e, pr)? };
+        let at = &r.built.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?.artifact_path;
+        // While the project is held, so that no other build replaces it.
+        let data = fs::read(at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))?;
+        Ok((r, data, pr.l.clone()))
     })
 }
 
@@ -556,19 +575,19 @@ pub(crate) fn take_back(e: &Env, p: &Project, st: &Staged, (toolchain, lock): (&
 }
 
 /// Says what the verdict of a program that can start threads does not cover, on a Mac.
-fn say_reach(e: &Env, name: &str, reach: Option<&Reach>) {
+pub(crate) fn say_reach(e: &Env, name: &str, reach: Option<&Reach>) {
     reach.iter().flat_map(|r| r.thread_notes()).for_each(|note| e.progress.note(format!("{name}: {note}")));
 }
 
 /// Builds these members, whatever is there of them.
-fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>) -> Result<BuildResult> {
+fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>, purpose: Purpose) -> Result<BuildResult> {
     let s = (e.sandbox)()?;
     let (out, parent) = export_dir(&pr.p)?;
     let mut st = Staged { targets: names, ..frozen_staged(e, pr) };
     let result = (|| {
-        let reusing = reusing(e, pr, Purpose::Build)?;
+        let reusing = reusing(e, pr, purpose)?;
         st.results = reusing.as_ref().map(Reusing::given);
-        let not_proved = leave_out(e, pr, &mut st, Purpose::Build)?;
+        let not_proved = leave_out(e, pr, &mut st, purpose)?;
         let step = e.progress.begin("build");
         e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = build_staged(e.cancel, &*s, &st, &out);
@@ -990,7 +1009,7 @@ fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Vec<u8>> {
         }
         Found::Build { why } => {
             why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
-            let made = build_prepared(e, pr, vec![name.to_string()]);
+            let made = build_prepared(e, pr, vec![name.to_string()], Purpose::Build);
             crate::clear::tidy(e);
             let built = &made?.built[0].artifact_path;
             fs::read(built).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", built.display())))

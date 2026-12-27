@@ -1,7 +1,7 @@
 ---
 title: Check, test and release Rattle code
 description: Check an edit quickly, read a proof that fails, find a bug, and build, measure and release a Rattle program.
-order: 2
+order: 3
 ---
 
 This guide is for writing Rattle day to day: checking an edit quickly, reading a proof that fails, finding a bug, and
@@ -208,7 +208,8 @@ The setting is for the crate that has the constant. A project that depends on it
 
    `rack verify` writes a report of what was checked, and what that trusts, and prints where it is.
 3. Commit, and tag the commit.
-4. Copy the program that `rack build` made to where its users get it: `cp "$(rack path)" DIR/NAME`. To publish it as a can, see
+4. For yourself, install the program: `rack install --path .`. For others, copy the one that `rack build` made to where they get it,
+   `cp "$(rack path)" DIR/NAME`, or publish it as a can, which they install by its name: see
    [Publish a Rattle crate](publish-a-can.md).
 
 ## Use rack from a script or an agent

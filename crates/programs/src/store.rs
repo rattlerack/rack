@@ -1,0 +1,300 @@
+//! The installed programs on disk (specification section 7.6): `programs/NAME/VERSION/` with the program's files, beside
+//! it `VERSION.json`, which says what they were built from, and `bin/NAME`, a link into that folder. The link alone says
+//! which version is installed, so that putting it in place is one step, before which a crash leaves the version that was
+//! there and after which the new one. A folder that no link leads to is removed once nothing runs from it.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rack_failure::{Code, Error, Result};
+use rack_project::{Lock, TEMP_PREFIX, Wait};
+use rack_release::Version;
+use rack_toolchain::Dirs;
+use serde::{Deserialize, Serialize};
+
+use crate::decide::{At, Folder, goes};
+use crate::running::executables;
+
+/// The bound on a record.
+const LIMIT: u64 = 1 << 20;
+
+/// A can that a program was built from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedCan {
+    pub name: String,
+    pub version: String,
+}
+
+/// What an installed version was built from, and what is there of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Record {
+    pub schema: u32,
+    pub name: String,
+    pub version: String,
+    pub toolchain: String,
+    /// The can's archive, for a program from the registry.
+    pub archive_sha256: Option<String>,
+    /// The project's folder, for one that --path named.
+    pub project: Option<String>,
+    pub cans: Vec<RecordedCan>,
+    /// The SHA-256 of each file, by its path in the folder.
+    pub files: BTreeMap<String, String>,
+    /// Every proof was checked on this computer, for this very build.
+    pub proved: bool,
+    /// When it was installed, as rack writes times.
+    pub installed_at: String,
+}
+
+/// A file to install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    pub data: Vec<u8>,
+    pub executable: bool,
+}
+
+/// The version of a program that its command leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    /// The name of its folder: its version, or, where a version was built again, that with a number.
+    pub folder: String,
+    /// None where it cannot be read.
+    pub record: Option<Record>,
+}
+
+/// What is there of a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    pub name: String,
+    /// What is where its command goes.
+    pub at: At,
+    pub installed: Option<Installed>,
+    /// Every folder of its versions.
+    pub folders: Vec<String>,
+}
+
+/// What an uninstall did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removed {
+    /// The version that was installed, where that can be told.
+    pub version: Option<String>,
+    /// A program still runs from its folder, which goes with the next install or uninstall.
+    pub runs: bool,
+    /// The file where its command would be, which is not rack's and stays.
+    pub other: Option<PathBuf>,
+}
+
+/// The programs of one user.
+#[derive(Debug, Clone)]
+pub struct Programs {
+    dirs: Dirs,
+}
+
+fn io_err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> Error {
+    let what = format!("{what} {}", path.display());
+    move |e| Error::wrap(Code::Io, e, what)
+}
+
+/// The names in a folder, sorted, or none where it is not there.
+fn names(dir: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        entries => entries.and_then(|d| d.collect::<io::Result<Vec<_>>>()).map_err(io_err("cannot read", dir))?,
+    };
+    let mut names: Vec<String> = entries.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    Ok(names)
+}
+
+impl Programs {
+    pub fn new(dirs: &Dirs) -> Programs {
+        Programs { dirs: dirs.clone() }
+    }
+
+    /// Where the command of the program `name` is.
+    pub fn command(&self, name: &str) -> PathBuf {
+        self.dirs.bin().join(name)
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        self.dirs.programs().join(name)
+    }
+
+    /// Where a command's link leads, from the folder that it is in.
+    fn target(name: &str, folder: &str) -> PathBuf {
+        Path::new("../programs").join(name).join(folder).join(name)
+    }
+
+    fn locks(&self) -> Result<()> {
+        [&self.dirs.data, &self.dirs.locks()].into_iter().try_for_each(|dir| rack_project::ensure_private_dir(dir))
+    }
+
+    /// Holds the program `name` for one operation, telling when that waits for another.
+    pub fn hold(&self, name: &str, wait: Wait) -> Result<Lock> {
+        self.locks()?;
+        rack_project::acquire_telling(&self.dirs.program_lock(name), wait)
+    }
+
+    /// Looks at the program `name`.
+    pub fn look(&self, name: &str) -> Result<Program> {
+        let dir = self.folder(name);
+        let folders = names(&dir)?.into_iter().filter(|n| !n.starts_with(TEMP_PREFIX) && dir.join(n).is_dir()).collect();
+        let command = self.command(name);
+        let to = match fs::symlink_metadata(&command) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(io_err("cannot read", &command)(e)),
+            Ok(m) if m.is_symlink() => Some(fs::read_link(&command).map_err(io_err("cannot read", &command))?),
+            Ok(_) => Some(PathBuf::new()),
+        };
+        let folder = |to: &Path| {
+            let folder = to.parent()?.file_name()?.to_str()?.to_string();
+            (Programs::target(name, &folder) == to).then_some(folder)
+        };
+        let (at, installed) = match to.as_deref().map(folder) {
+            None => (At::Nothing, None),
+            Some(None) => (At::Other, None),
+            Some(Some(folder)) => (At::Ours, Some(Installed { record: self.record(name, &folder), folder })),
+        };
+        Ok(Program { name: name.into(), at, installed, folders })
+    }
+
+    /// What a version's record says; none where it is not there or is not one, as after something else than rack wrote there.
+    fn record(&self, name: &str, folder: &str) -> Option<Record> {
+        let data = rack_project::read_bounded(&self.folder(name).join(format!("{folder}.json")), LIMIT).ok()??;
+        let r: Record = serde_json::from_slice(&data).ok()?;
+        (r.schema == 1 && r.name == name && Version::parse(&r.version).is_ok()).then_some(r)
+    }
+
+    fn remove_record(&self, name: &str, folder: &str) -> Result<()> {
+        let at = self.folder(name).join(format!("{folder}.json"));
+        match fs::remove_file(&at) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_err("cannot remove", &at)(e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Every program that is installed, by name, one whose command is gone among them. What an uninstall had to leave of
+    /// a program that still runs has no record, and is none.
+    pub fn all(&self) -> Result<Vec<Program>> {
+        let all = names(&self.dirs.programs())?.into_iter().filter(|n| rack_schema::names::is_name(n)).map(|n| self.look(&n)).collect::<Result<Vec<_>>>()?;
+        Ok(all.into_iter().filter(|p| p.at == At::Ours || p.folders.iter().any(|f| self.record(&p.name, f).is_some())).collect())
+    }
+
+    /// Whether every file of an installed version is there as it was built.
+    pub fn whole(&self, name: &str, installed: &Installed) -> bool {
+        let Some(record) = &installed.record else { return false };
+        let dir = self.folder(name).join(&installed.folder);
+        let same = |(rel, sha256): (&String, &String)| {
+            let file = dir.join(rel);
+            fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) && fs::read(&file).is_ok_and(|data| rack_project::sha256(&data) == *sha256)
+        };
+        let runs = fs::metadata(dir.join(name)).is_ok_and(|m| m.permissions().mode() & 0o100 != 0);
+        runs && record.files.iter().all(same)
+    }
+
+    /// Installs a version: its files and its record in a folder of their own, and then, in one step, its command. `record`
+    /// lists no files yet. The program is held.
+    pub fn put(&self, mut record: Record, files: &BTreeMap<String, File>) -> Result<Program> {
+        let name = record.name.clone();
+        let (dir, bin) = (self.folder(&name), self.dirs.bin());
+        for d in [&self.dirs.programs(), &dir, &bin] {
+            rack_project::ensure_private_dir(d)?;
+        }
+        rack_project::clean_temp(&dir)?;
+        // A version that is there stays as it is, since a program may run from it.
+        let taken = |f: &String| dir.join(f).exists();
+        let folder = std::iter::once(record.version.clone()).chain((2..).map(|n| format!("{}.{n}", record.version))).find(|f| !taken(f)).expect("the numbers do not end");
+        let staged = dir.join(format!("{TEMP_PREFIX}{folder}"));
+        for (rel, file) in files {
+            let to = staged.join(rel);
+            let parent = to.parent().expect("a file lies in a folder");
+            fs::create_dir_all(parent).map_err(io_err("cannot make", parent))?;
+            rack_project::write_file_atomic(&to, &file.data, if file.executable { 0o755 } else { 0o644 })?;
+            record.files.insert(rel.clone(), rack_project::sha256(&file.data));
+        }
+        rack_project::sync_dir(&staged)?;
+        let data = serde_json::to_vec_pretty(&record).map_err(|e| Error::wrap(Code::Internal, e, "cannot write a program's record"))?;
+        rack_project::write_file_atomic(&dir.join(format!("{folder}.json")), &data, 0o644)?;
+        let at = dir.join(&folder);
+        fs::rename(&staged, &at).map_err(io_err("cannot put in place", &at))?;
+        rack_project::sync_dir(&dir)?;
+        let command = self.command(&name);
+        if self.look(&name)?.at == At::Other {
+            return Err(in_the_way(&command));
+        }
+        let link = bin.join(format!("{TEMP_PREFIX}{name}"));
+        rack_project::remove_tree(&link).map_err(io_err("cannot replace", &link))?;
+        std::os::unix::fs::symlink(Programs::target(&name, &folder), &link).and_then(|()| fs::rename(&link, &command)).map_err(io_err("cannot link", &command))?;
+        rack_project::sync_dir(&bin)?;
+        self.look(&name)
+    }
+
+    /// Uninstalls a program: its command, and then its files. The program is held.
+    pub fn remove(&self, name: &str) -> Result<Removed> {
+        let p = self.look(name)?;
+        let command = self.command(name);
+        if p.at == At::Ours {
+            fs::remove_file(&command).map_err(io_err("cannot remove", &command))?;
+            rack_project::sync_dir(&self.dirs.bin())?;
+        }
+        for folder in &p.folders {
+            self.remove_record(name, folder)?;
+        }
+        self.clear(name)?;
+        Ok(Removed {
+            version: p.installed.and_then(|i| i.record).map(|r| r.version),
+            runs: !self.look(name)?.folders.is_empty(),
+            other: (p.at == At::Other).then_some(command),
+        })
+    }
+
+    /// Removes the folders of a program that no command leads to and nothing runs from. The program is held.
+    pub fn clear(&self, name: &str) -> Result<()> {
+        let (p, dir) = (self.look(name)?, self.folder(name));
+        if !dir.exists() {
+            return Ok(());
+        }
+        rack_project::clean_temp(&dir)?;
+        let real = dir.canonicalize().map_err(io_err("cannot find", &dir))?;
+        let running = executables().map_err(|e| Error::wrap(Code::Io, e, "cannot tell which programs run"))?;
+        let current = p.installed.as_ref().map(|i| i.folder.as_str());
+        for folder in &p.folders {
+            let facts = Folder { current: current == Some(folder), held: running.iter().any(|exe| exe.starts_with(real.join(folder))) };
+            if goes(facts) {
+                let at = dir.join(folder);
+                rack_project::remove_tree(&at).map_err(io_err("cannot remove", &at))?;
+            }
+        }
+        let left = self.look(name)?.folders;
+        for record in names(&dir)?.iter().filter_map(|n| n.strip_suffix(".json")).filter(|n| !left.iter().any(|f| f == n) && current != Some(*n)) {
+            self.remove_record(name, record)?;
+        }
+        match fs::remove_dir(&dir) {
+            Err(e) if e.kind() != io::ErrorKind::DirectoryNotEmpty => Err(io_err("cannot remove", &dir)(e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Clears what earlier installs and uninstalls of other programs than `but` had to leave, where nobody holds them.
+    pub fn sweep(&self, but: &str) -> Result<()> {
+        self.locks()?;
+        for name in names(&self.dirs.programs())?.iter().filter(|n| *n != but && rack_schema::names::is_name(n)) {
+            match rack_project::acquire(&self.dirs.program_lock(name), Some(Duration::ZERO)) {
+                Ok(_held) => self.clear(name)?,
+                Err(e) if e.code == Code::Locked => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The refusal of a command that would replace a file which rack did not put there.
+pub fn in_the_way(command: &Path) -> Error {
+    Error::new(Code::InvalidArgument, format!("{} is there, and rack did not put it there: nothing is installed over it", command.display())).hint("move it away, then install again")
+}

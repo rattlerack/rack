@@ -1,7 +1,7 @@
 ---
 title: Work on several Rattle projects in one repository
 description: Make a workspace of Rattle projects that use each other from source, and move a Bazel repository into one.
-order: 3
+order: 4
 ---
 
 This guide is for a repository that holds several Rattle projects that use each other: how to make it a workspace, work

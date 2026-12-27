@@ -1,0 +1,196 @@
+//! Programs put in place, replaced and removed, on a disk of the test's own.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use rack_registrytest::Home;
+use rack_toolchain::Dirs;
+
+use crate::*;
+
+struct Fixture {
+    home: Home,
+    dirs: Dirs,
+    programs: Programs,
+}
+
+fn fixture(name: &str) -> Fixture {
+    let home = Home::new(name);
+    let dirs = Dirs::from_env(|k| (k == "HOME").then(|| home.path().into())).unwrap();
+    Fixture { programs: Programs::new(&dirs), home, dirs }
+}
+
+fn record(name: &str, version: &str) -> Record {
+    Record {
+        schema: 1,
+        name: name.into(),
+        version: version.into(),
+        toolchain: "0.1.0".into(),
+        archive_sha256: Some("a".repeat(64)),
+        project: None,
+        cans: vec![RecordedCan { name: "tincan".into(), version: "1.0.0".into() }],
+        files: BTreeMap::new(),
+        proved: false,
+        installed_at: "2026-12-27T00:00:00Z".into(),
+    }
+}
+
+/// The files of a program that says its version, with a file that it reads.
+fn files(name: &str, version: &str) -> BTreeMap<String, File> {
+    let script = format!("#!/bin/sh\necho {version} \"$1\"\n");
+    [(name.to_string(), File { data: script.into(), executable: true }), ("data/words.txt".to_string(), File { data: b"words\n".to_vec(), executable: false })].into()
+}
+
+impl Fixture {
+    fn put(&self, name: &str, version: &str) -> Program {
+        self.programs.put(record(name, version), &files(name, version)).unwrap()
+    }
+
+    fn says(&self, name: &str) -> String {
+        String::from_utf8(Command::new(self.programs.command(name)).arg("there").output().unwrap().stdout).unwrap()
+    }
+
+    fn at(&self, rel: &str) -> PathBuf {
+        self.dirs.programs().join(rel)
+    }
+}
+
+fn version(p: &Program) -> Option<&str> {
+    p.installed.as_ref()?.record.as_ref().map(|r| r.version.as_str())
+}
+
+#[test]
+fn a_program_is_installed_replaced_and_removed() {
+    let f = fixture("programs");
+    assert_eq!(f.programs.look("framed").unwrap(), Program { name: "framed".into(), at: At::Nothing, installed: None, folders: vec![] });
+    let p = f.put("framed", "0.1.0");
+    assert!(version(&p) == Some("0.1.0") && p.at == At::Ours && p.folders == ["0.1.0"], "{p:?}");
+    assert_eq!(f.says("framed"), "0.1.0 there\n");
+    assert_eq!(fs::read(f.at("framed/0.1.0/data/words.txt")).unwrap(), b"words\n");
+    let found = p.installed.unwrap();
+    assert!(f.programs.whole("framed", &found) && found.record.as_ref().unwrap().files.len() == 2);
+
+    // Another version, and then the same one again, each beside what is there until that is cleared.
+    assert_eq!(f.put("framed", "0.2.0").folders, ["0.1.0", "0.2.0"]);
+    f.programs.clear("framed").unwrap();
+    let p = f.put("framed", "0.2.0");
+    assert!(version(&p) == Some("0.2.0") && p.installed.as_ref().unwrap().folder == "0.2.0.2", "{p:?}");
+    f.programs.clear("framed").unwrap();
+    assert_eq!(f.programs.look("framed").unwrap().folders, ["0.2.0.2"]);
+    assert_eq!(fs::read_dir(f.at("framed")).unwrap().count(), 2, "a folder and its record");
+    assert_eq!(f.says("framed"), "0.2.0 there\n");
+
+    f.put("another", "1.0.0");
+    assert_eq!(f.programs.all().unwrap().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["another", "framed"]);
+    let gone = f.programs.remove("framed").unwrap();
+    assert_eq!(gone, Removed { version: Some("0.2.0".into()), runs: false, other: None });
+    assert!(!f.at("framed").exists() && fs::symlink_metadata(f.programs.command("framed")).is_err());
+    assert_eq!(f.says("another"), "1.0.0 there\n");
+}
+
+#[test]
+fn what_was_changed_or_lost_is_not_whole() {
+    let f = fixture("programs-whole");
+    let harms: [(&str, &dyn Fn(&Path)); 4] = [
+        ("changed", &|p| fs::write(p.join("framed"), "#!/bin/sh\necho forged\n").unwrap()),
+        ("lost", &|p| fs::remove_file(p.join("data/words.txt")).unwrap()),
+        ("a link", &|p| {
+            fs::rename(p.join("framed"), p.join("moved")).unwrap();
+            symlink("moved", p.join("framed")).unwrap();
+        }),
+        ("no record", &|p| fs::write(p.with_extension("json").with_file_name(format!("{}.json", p.file_name().unwrap().to_str().unwrap())), "{}").unwrap()),
+    ];
+    for (what, harm) in harms {
+        let found = f.put("framed", "0.1.0").installed.unwrap();
+        assert!(f.programs.whole("framed", &found), "{what}: before");
+        harm(&f.at("framed").join(&found.folder));
+        let found = f.programs.look("framed").unwrap().installed.unwrap();
+        assert!(!f.programs.whole("framed", &found), "{what}");
+    }
+}
+
+// A file that rack did not put at a command's place is never replaced or removed, a link of somebody else's among them.
+#[test]
+fn a_file_that_is_not_racks_stays() {
+    let f = fixture("programs-other");
+    f.put("other", "1.0.0");
+    let command = f.programs.command("framed");
+    let puts: [&dyn Fn(); 3] = [&|| fs::write(&command, "mine\n").unwrap(), &|| symlink("/bin/true", &command).unwrap(), &|| symlink("../programs/other/1.0.0/other", &command).unwrap()];
+    for put in puts {
+        put();
+        let was = (fs::read(&command).unwrap(), fs::read_link(&command).ok());
+        assert_eq!(f.programs.look("framed").unwrap().at, At::Other);
+        assert!(f.programs.put(record("framed", "0.1.0"), &files("framed", "0.1.0")).unwrap_err().to_string().contains("rack did not put it there"));
+        assert_eq!(f.programs.remove("framed").unwrap().other.as_ref(), Some(&command));
+        assert_eq!((fs::read(&command).unwrap(), fs::read_link(&command).ok()), was);
+        assert!(!f.at("framed").exists());
+        fs::remove_file(&command).unwrap();
+    }
+}
+
+// Whatever an install that was cut off leaves, the command is the old version's or the new one's, and what is left of the
+// other goes.
+#[test]
+fn an_install_that_was_cut_off_leaves_one_version() {
+    let f = fixture("programs-cut");
+    f.put("framed", "0.1.0");
+    let left: [&dyn Fn(); 3] = [
+        &|| {
+            fs::create_dir(f.at("framed/.rack-tmp-0.2.0")).unwrap();
+            fs::write(f.at("framed/.rack-tmp-0.2.0/framed"), "half").unwrap();
+        },
+        &|| fs::write(f.at("framed/0.2.0.json"), "{}").unwrap(),
+        &|| {
+            fs::create_dir(f.at("framed/0.2.0")).unwrap();
+            fs::write(f.at("framed/0.2.0/framed"), "whole, and no command leads to it").unwrap();
+        },
+    ];
+    for leave in left {
+        leave();
+        assert_eq!((version(&f.programs.look("framed").unwrap()), f.says("framed").as_str()), (Some("0.1.0"), "0.1.0 there\n"));
+        f.programs.clear("framed").unwrap();
+        let there: Vec<_> = fs::read_dir(f.at("framed")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(there.len() == 2 && f.programs.look("framed").unwrap().folders == ["0.1.0"], "{there:?}");
+    }
+    // An uninstall that was cut off after the command went.
+    fs::remove_file(f.programs.command("framed")).unwrap();
+    assert_eq!(f.programs.all().unwrap().len(), 1);
+    f.programs.remove("framed").unwrap();
+    assert!(f.programs.all().unwrap().is_empty());
+}
+
+// A version that a program runs from stays until it has ended, though its command is another's or gone.
+#[test]
+fn a_version_that_runs_stays() {
+    let f = fixture("programs-runs");
+    let sleep = |version: &str| {
+        let data = fs::read(fs::canonicalize("/bin/sleep").unwrap()).unwrap();
+        f.programs.put(record("sleeper", version), &[("sleeper".to_string(), File { data, executable: true })].into()).unwrap()
+    };
+    sleep("1.0.0");
+    let mut runs = Command::new(f.programs.command("sleeper")).arg("60").spawn().unwrap();
+    sleep("2.0.0");
+    f.programs.clear("sleeper").unwrap();
+    let there = f.programs.look("sleeper").unwrap().folders;
+    let removed = f.programs.remove("sleeper").unwrap();
+    f.programs.sweep("another").unwrap();
+    let left = f.programs.look("sleeper").unwrap().folders;
+    let listed = f.programs.all().unwrap();
+    runs.kill().unwrap();
+    runs.wait().unwrap();
+    assert_eq!((there, removed.runs, left), (vec!["1.0.0".to_string(), "2.0.0".to_string()], true, vec!["1.0.0".to_string()]));
+    assert_eq!(listed, [], "it is uninstalled, though it runs");
+    // Not while another rack works on it.
+    let quiet = rack_project::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false };
+    let held = f.programs.hold("sleeper", quiet).unwrap();
+    f.programs.sweep("another").unwrap();
+    assert!(f.at("sleeper").exists());
+    drop(held);
+    f.programs.sweep("another").unwrap();
+    assert!(!f.at("sleeper").exists());
+    assert!(f.home.path().exists());
+}

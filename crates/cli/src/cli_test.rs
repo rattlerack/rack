@@ -133,7 +133,7 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
     // Every command of the command reference is among them.
     for command in [
-        "init", "skills", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "doc", "path", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self",
+        "init", "skills", "doctor", "toolchain", "add", "remove", "update", "lock", "deps", "fetch", "check", "build", "test", "verify", "run", "doc", "path", "lsp", "cache", "proofs", "can", "search", "info", "registry", "setup", "self", "install", "uninstall",
     ] {
         assert!(seen.contains(command), "no recorded invocation of rack {command}");
     }
@@ -709,7 +709,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         toolchains: vec!["0.1.0".into()],
         state: Status::Active,
         reason: String::new(),
-        program: false,
+        program: None,
     };
     let tree = rack_publish::Tree::new(lib.files().unwrap().into_iter().map(|(path, e)| rack_publish::File { path, data: e.body }).collect());
     let clone = f.home.path().join("hexbite");

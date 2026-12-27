@@ -28,6 +28,7 @@ changes. The registry checks every proof before it publishes one, and `rack veri
 
 - [What is Rattle?](explanation/what-is-rattle.md): the language, with a program to try
 - [Install Rattle on Linux](how-to/install-rack.md)
+- [Install a program written in Rattle](how-to/install-a-program.md)
 - [A Rattle tutorial for your first program](tutorials/first-program.md): make a program, build, test, prove and run it, and
   build it again offline
 - [Rattle examples](tutorials/examples.md): hello world, a loop with an invariant, a proof by hand
