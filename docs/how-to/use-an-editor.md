@@ -12,7 +12,27 @@ marks are what `rack check` prints, no more and no less, and they are the same i
 
 ## Visual Studio Code
 
-The extension is one file, `rack.vsix`, which you make from rack's public source. That takes Git and
+Install [RattleRack](https://marketplace.visualstudio.com/items?itemName=BahramJoharshamshiri.rattlerack) from the Marketplace: search for
+`rattlerack` in the Extensions view, or run
+
+```sh
+code --install-extension BahramJoharshamshiri.rattlerack
+```
+
+An editor without that Marketplace, such as VSCodium, takes the extension as [a file that you make](#make-the-extension-from-source).
+
+Then open the project's folder, and trust it when VS Code asks: a check compiles the project, so a folder that you have not
+trusted gets colors only.
+
+A panel beside the code shows [the goals of the function at the cursor](#work-on-the-goals-of-a-function). If you do not see it, run
+**Goals: Focus on Goals View** from the Command Palette.
+
+The extension starts the `rack` on your `PATH`, or else the one that `rack setup` installed. To have it start another,
+give its path in the setting `rack.path`.
+
+### Make the extension from source
+
+The extension is one file, `rack.vsix`, which you can make from rack's public source. That takes Git and
 [Node.js](https://nodejs.org) 24.5 or later:
 
 ```sh
@@ -24,15 +44,6 @@ npm run package
 
 This writes `rack.vsix` in that folder. To install it, choose **Install from VSIX…** in the menu of the Extensions view, or run
 `code --install-extension rack.vsix`.
-
-Then open the project's folder, and trust it when VS Code asks: a check compiles the project, so a folder that you have not
-trusted gets colors only.
-
-A panel beside the code shows [the goals of the function at the cursor](#work-on-the-goals-of-a-function). If you do not see it, run
-**Goals: Focus on Goals View** from the Command Palette.
-
-The extension starts the `rack` on your `PATH`, or else the one that `rack setup` installed. To have it start another,
-give its path in the setting `rack.path`.
 
 ## Neovim
 
