@@ -978,6 +978,15 @@ pub(crate) fn pack_release(toolchain_archive_sha256: &str, export_dir: &Path, ou
     Ok(true)
 }
 
+/// Tells the user, once for a toolchain, that the registry has no proof results for this platform. One that takes
+/// none is told of when a run starts.
+pub(crate) fn tell_proved_here(e: &Env, toolchain: &ToolchainManifest, archive_sha256: &str) -> Result<()> {
+    if takes_results(toolchain) && store(e).first_told(archive_sha256)? {
+        e.progress.note(format!("the registry publishes no proof results of cans for {}, so their proofs are checked on this computer; later builds take what it proved", e.manager.host.platform()));
+    }
+    Ok(())
+}
+
 /// Fetches the proof results that the registry publishes with these cans for a toolchain, those not here
 /// yet: the signed record names a release's proof report by its digest, and the report its results.
 /// What does not match is an error that names the can. Where results cannot be reached, or there is

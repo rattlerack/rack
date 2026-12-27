@@ -49,7 +49,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     let f = Fixture::new();
     let dir = f.project("app", "bin");
     lock_by_hand(&f, &dir);
-    let (mac, _) = f.mac();
+    let (mac, listed) = f.mac();
     let beside = dir.join(".rack/out/app.verdict.reach.json");
     let notes = |reach: &Reach| reach.notes.clone();
 
@@ -67,6 +67,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
         assert!(!said.contains("thread") && !said.contains("No theorem covers"), "{said}");
         let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
         assert!(report.contains("- `app`, for aarch64-macos: No theorem covers the whole executable.\n") && !report.contains("start threads"), "{report}");
+        assert!(report.contains(&format!("- toolchain 0.1.0: archive `{}`, compiler `{}`", listed.files[1].archive.sha256, listed.files[1].compiler_sha256)), "{report}");
     });
     on(&mac, Some(THREADS), &|e| {
         let r = build(e, &dir, &Pick::Here, false).unwrap();

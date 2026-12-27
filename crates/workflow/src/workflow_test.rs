@@ -133,6 +133,7 @@ impl Fixture {
         own.entries.insert("distfiles/rules.tar.gz".into(), Entry::file("a Mac's"));
         own.manifest.compiler_sha256 = rack_registrytest::digest(&own.entries["bin/rattle"].body);
         own.manifest.target = MACOS_ARM64.into();
+        own.manifest.bazel.build_flags.push("--define=reuse=off".into());
         let file = |s: &SyntheticToolchain, platform| rack_registrytest::platform_record(&s.manifest, &s.archive(), platform, self.catalog.issued);
         let (of_linux, of_mac) = (file(&linux, LINUX_X86_64), file(&own, MACOS_ARM64));
         self.origin.put_file(&of_mac, own.archive());
@@ -436,6 +437,65 @@ fn test_a_lock_is_one_for_every_platform() {
     wrong.files[0].upstream_inputs_sha256 = "9".repeat(64);
     wrong.serve(&f.origin);
     want_code("a changed file", fetch(&e, &dir), Code::Integrity, "refused");
+}
+
+// The proof report that a catalog names of a can is of Linux's toolchain, and so are the results it names. On a Mac,
+// whose toolchain has another archive, they are not asked for: the can is proved there, and rack says so once.
+#[test]
+fn a_mac_proves_the_cans_whose_published_results_are_linuxs() {
+    let f = Fixture::new();
+    let (mac, before) = f.mac();
+    let library = rack_registrytest::Library::new("wire", "1.0.0", &[], "pub fn f() {}\n".into(), &["0.1.0"]);
+    let archive = library.archive().unwrap();
+    let mut can = library.record(&archive, before.issued);
+    let linux = &before.toolchains[0];
+    let step = |name: &str| rack_schema::ProofReportStep { targets: vec![name.into()], exit_code: 0, events_sha256: rack_registrytest::digest(b"events") };
+    let report = rack_schema::ProofReport {
+        name: can.name.clone(),
+        version: can.version.clone(),
+        archive_sha256: can.archive.sha256.clone(),
+        source_repo: can.source_repo.clone(),
+        source_commit: can.source_commit.clone(),
+        source_path: can.source_path.clone(),
+        toolchain: rack_schema::ProofReportToolchain {
+            id: linux.id.clone(),
+            archive_sha256: linux.archive.sha256.clone(),
+            compiler_sha256: linux.compiler_sha256.clone(),
+            proof_report_sha256: linux.proof_report_sha256.clone(),
+        },
+        graph: vec![],
+        build: step("//:wire"),
+        test: None,
+        tests: BTreeMap::new(),
+        assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
+        checked_at: before.issued,
+        results: None,
+    };
+    let report = rack_schema::canonical(&report.value()).unwrap();
+    let url = can.proof_report_url_by_toolchain["0.1.0"].clone();
+    can.proof_report_sha256_by_toolchain.insert("0.1.0".into(), rack_registrytest::digest(&report));
+    f.origin.put(&url, report);
+    f.origin.put(&can.archive.url, archive);
+    let mut catalog = before.next();
+    catalog.cans.push(can);
+    catalog.serve(&f.origin);
+
+    let dir = f.project("app", "bin");
+    let mut m = rack_project::read_manifest(&dir).unwrap();
+    m.dependencies.insert("wire".into(), "1.0.0".into());
+    std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap()).unwrap();
+    lock_by_hand(&f, &dir);
+
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let e = Env { manager: &mac, progress: told(&said), ..f.env() };
+    for _ in 0..2 {
+        fetch(&e, &dir).expect("a can with Linux's proof results, on a Mac");
+    }
+    assert_eq!(f.origin.hits(&url), 0, "a Mac asked for Linux's proof report");
+    let said = String::from_utf8(said.lock().unwrap().clone()).unwrap();
+    assert_eq!(said.matches("their proofs are checked on this computer").count(), 1, "{said}");
 }
 
 // F13: rack can prepare checks the lock, the project's kind, where its output goes and

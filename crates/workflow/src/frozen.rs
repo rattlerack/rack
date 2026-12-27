@@ -294,7 +294,11 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         step.done("what Bazel run by hand reads");
         let step = e.progress.begin("proof results");
         fetch_results(e, pr)?;
-        step.done(if crate::proofs::takes_results(&pr.inst().manifest) { "what the registry publishes with the cans".into() } else { takes_none(pr) });
+        step.done(match (crate::proofs::takes_results(&pr.inst().manifest), published_here(pr)) {
+            (false, _) => takes_none(pr),
+            (true, false) => "none: the registry's are of another platform".into(),
+            (true, true) => "what the registry publishes with the cans".into(),
+        });
         Ok(FetchResult { toolchain: pr.l.toolchain_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
 }
@@ -389,10 +393,20 @@ fn proved(results: Option<&Counts>) -> String {
     }
 }
 
-/// Fetches the proof results that the registry publishes with the project's cans.
+/// Whether the registry's proof results are of the toolchain that is installed: the reports that the catalog
+/// names are of the archive that it lists, which is Linux's.
+fn published_here(pr: &Prepared) -> bool {
+    pr.inst().record.archive_sha256 == pr.l.toolchain_archive_sha256
+}
+
+/// Fetches the proof results that the registry publishes with the project's cans. Those of another platform's
+/// toolchain serve nothing here: they are not asked for, and the cans are proved on this computer.
 fn fetch_results(e: &Env, pr: &Prepared) -> Result<()> {
     if pr.asked.replace(true) {
         return Ok(());
+    }
+    if !published_here(pr) {
+        return if pr.l.cans.is_empty() { Ok(()) } else { crate::proofs::tell_proved_here(e, &pr.inst().manifest, &pr.inst().record.archive_sha256) };
     }
     let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
     let cans = pr.l.cans.iter().filter_map(|can| record_of(snapshot, &can.name, &can.version));
@@ -722,7 +736,7 @@ fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Rea
     ));
     b.push_str(&format!(
         "- toolchain {}: archive `{}`, compiler `{}`, Bazel {}, upstream `{}` at `{}`\n",
-        l.toolchain_id, l.toolchain_archive_sha256, toolchain.compiler_sha256, l.bazel_version, toolchain.source_repo, toolchain.source_commit
+        l.toolchain_id, pr.inst().record.archive_sha256, toolchain.compiler_sha256, l.bazel_version, toolchain.source_repo, toolchain.source_commit
     ));
     b.push_str(&format!(
         "- toolchain proof report: `{}` in the toolchain (sha256 `{}`): what the toolchain's checked results mean and what they trust\n",
