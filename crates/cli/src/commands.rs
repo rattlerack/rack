@@ -288,7 +288,7 @@ path, and so does `rack path report`.",
     },
     Command {
         name: "doc",
-        flags: &[MEMBER, ALL, switch("private", "the private items of the project's own crates too"), switch("open", "show the pages in your browser")],
+        flags: &[MEMBER, ALL, switch("private", "the private items of the project's own crates too"), switch("open", "show the pages in your browser"), flag("out", "DIR", false, "write the pages to DIR, a new or empty folder, and not to rack's cache")],
         offline: true,
         steps: &["inputs", "pages"],
         what: "write the reference pages of the project and its cans",
@@ -297,7 +297,10 @@ path: a crate's items with their contracts, as the source has them, their docume
 and its files. They are read from the sources that rack build proves, with links between
 the crates, and open with no server and no network. It needs a fresh lock and no
 toolchain, and proves nothing. What a macro writes is not shown: the page says where one
-is called.",
+is called.
+
+A browser that is a snap, as Firefox is on Ubuntu, may not read rack's cache: give it
+the pages with --out, in a folder of your home whose name does not start with a dot.",
         result: "{path, crates: [{name, version, own, path}]}",
         ..PLAIN
     },

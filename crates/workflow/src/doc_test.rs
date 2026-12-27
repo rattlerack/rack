@@ -38,7 +38,7 @@ fn locked(f: &Fixture) -> PathBuf {
 fn the_pages_hold_the_project_and_all_its_locked_cans() {
     let f = Fixture::new();
     let dir = locked(&f);
-    let r = doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+    let r = doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
     assert_eq!(r.index, f.at(&dir, "doc/index.html"));
     assert!(r.crates[0].own && r.crates[0].name == "mine", "{:?}", r.crates);
     let cans: Vec<&str> = r.crates[1..].iter().map(|c| c.name.as_str()).collect();
@@ -51,7 +51,7 @@ fn the_pages_hold_the_project_and_all_its_locked_cans() {
 
     // What was there goes, and private items come when they are asked for. Offline, all is here.
     std::fs::write(f.at(&dir, "doc/old.html"), "").unwrap();
-    let r = doc(&f.env(), &dir, &Pick::Here, true, true).unwrap();
+    let r = doc(&f.env(), &dir, &Pick::Here, true, true, None).unwrap();
     assert!(!f.at(&dir, "doc/old.html").exists());
     assert!(std::fs::read_to_string(&r.crates[0].path).unwrap().contains("within"));
     let left: Vec<_> = std::fs::read_dir(f.at(&dir, "")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains("doc-")).collect();
@@ -62,31 +62,31 @@ fn the_pages_hold_the_project_and_all_its_locked_cans() {
 fn it_needs_no_toolchain_and_never_locks() {
     let f = Fixture::new();
     let dir = locked(&f);
-    doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+    doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
     let store = f.manager.dirs.installs();
     std::fs::rename(f.manager.dirs.toolchains(), f.temp("away")).unwrap();
-    doc(&f.env(), &dir, &Pick::Here, true, false).unwrap();
+    doc(&f.env(), &dir, &Pick::Here, true, false, None).unwrap();
     assert!(!f.manager.dirs.toolchains().join("0.1.0").exists() && store.exists());
     std::fs::remove_file(dir.join("rack.lock")).unwrap();
-    want_code("no lock", doc(&f.env(), &dir, &Pick::Here, true, false), Code::StaleLock, "rack lock");
+    want_code("no lock", doc(&f.env(), &dir, &Pick::Here, true, false, None), Code::StaleLock, "rack lock");
 }
 
 #[test]
 fn source_that_cannot_be_read_is_named_and_the_old_pages_stay() {
     let f = Fixture::new();
     let dir = locked(&f);
-    doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+    doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
     let before = tree(&f.at(&dir, "doc"));
     std::fs::write(dir.join("src/lib.rt"), "\npub fn broken(\n").unwrap();
-    let e = doc(&f.env(), &dir, &Pick::Here, false, false).unwrap_err();
+    let e = doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap_err();
     assert_eq!(e.code, Code::BuildFailed);
     let [Failure::Compiler { place: Some(place), .. }] = &e.failures[..] else { panic!("{:?}", e.failures) };
     assert_eq!((place.file.as_str(), place.line), ("src/lib.rt", 2));
     std::fs::write(dir.join("src/lib.rt"), [0xff, 0xfe]).unwrap();
-    want_code("no text", doc(&f.env(), &dir, &Pick::Here, false, false), Code::Io, "src/lib.rt is not UTF-8 text");
+    want_code("no text", doc(&f.env(), &dir, &Pick::Here, false, false, None), Code::Io, "src/lib.rt is not UTF-8 text");
     std::fs::remove_file(dir.join("src/lib.rt")).unwrap();
     std::os::unix::fs::symlink("/etc/hostname", dir.join("src/lib.rt")).unwrap();
-    want_code("a link", doc(&f.env(), &dir, &Pick::Here, false, false), Code::Io, "src/lib.rt is not a regular file");
+    want_code("a link", doc(&f.env(), &dir, &Pick::Here, false, false, None), Code::Io, "src/lib.rt is not a regular file");
     assert_eq!(tree(&f.at(&dir, "doc")), before);
 }
 
@@ -164,7 +164,7 @@ fn an_agents_skills_are_in_no_page_can_or_stage() {
         files
     };
     let pages = || {
-        doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
+        doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
         tree(&f.at(&dir, "doc"))
     };
     let (stage, page, can) = (staged(), pages(), can_list(&dir).unwrap());
@@ -176,4 +176,18 @@ fn an_agents_skills_are_in_no_page_can_or_stage() {
     let with = can_list(&dir).unwrap();
     assert_eq!((staged(), pages(), &with.tree), (stage, page, &can.tree));
     assert_eq!(&with.left_out[..2], [".agents/", ".claude/"]);
+}
+
+#[test]
+fn the_pages_go_to_a_folder_of_the_users_that_is_empty() {
+    let f = Fixture::new();
+    let (dir, out) = (locked(&f), f.temp("pages"));
+    let r = doc(&f.env(), &dir, &Pick::Here, false, false, Some(&out)).unwrap();
+    assert!(r.index == out.join("index.html") && r.crates.iter().all(|c| c.path.starts_with(&out) && c.path.is_file()) && !f.at(&dir, "doc").exists(), "{r:?}");
+    let written = tree(&out);
+    want_code("pages that are there", doc(&f.env(), &dir, &Pick::Here, false, false, Some(&out)), Code::InvalidArgument, "is not empty: give a new output folder");
+    assert_eq!(tree(&out), written);
+    // They are those that go to the cache.
+    doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
+    assert_eq!(tree(&f.at(&dir, "doc")), written);
 }

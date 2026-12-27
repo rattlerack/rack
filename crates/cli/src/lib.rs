@@ -29,7 +29,7 @@ mod updates;
 use json::J;
 use line::{Asks, Global, parse};
 use speak::{Answer, Ended, Session};
-pub use browse::browse;
+pub use browse::{Unshown, browse};
 pub use updates::{ReleaseSource, start_background_check};
 
 /// Where a command writes: stdout or stderr, shared with what reports progress.
@@ -89,7 +89,7 @@ pub struct Context<'a> {
     /// Starts `rack self check --background`, detached, writing to the log it is given.
     pub background: &'a dyn Fn(&std::path::Path) -> std::io::Result<()>,
     /// Shows a page, a file on this machine, in the user's browser.
-    pub browse: &'a dyn Fn(&std::path::Path) -> std::io::Result<()>,
+    pub browse: &'a dyn Fn(&std::path::Path) -> std::result::Result<(), Unshown>,
 }
 
 /// The registry trust root this build embeds (section 7.4, S02), set when it is built: the

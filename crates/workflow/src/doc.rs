@@ -122,15 +122,15 @@ pub struct DocResult {
 }
 
 /// Writes the reference of the members picked, those they use and their locked cans to the folder doc in the project's home, in place of what was
-/// there. It reads the sources that a build reads, checked as for one, and proves nothing.
-pub fn doc(e: &Env, dir: &Path, pick: &Pick, offline: bool, private: bool) -> Result<DocResult> {
+/// there, or to `out`, a new or empty folder. It reads the sources that a build reads, checked as for one, and proves nothing.
+pub fn doc(e: &Env, dir: &Path, pick: &Pick, offline: bool, private: bool, out: Option<&Path>) -> Result<DocResult> {
     let pr = prepare_sources(e, dir, pick, offline)?;
-    let result = write(e, &pr, private);
+    let result = write(e, &pr, private, out);
     pr.close()?;
     result
 }
 
-fn write(e: &Env, pr: &Prepared, private: bool) -> Result<DocResult> {
+fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<DocResult> {
     let step = e.progress.begin("pages");
     let versions: BTreeMap<&str, &str> = pr.l.cans.iter().map(|c| (c.name.as_str(), c.version.as_str())).chain(pr.w.members.iter().map(|m| (m.manifest.name.as_str(), m.manifest.version.as_str()))).collect();
     // The version of each is the one that is locked, not the least that is asked for.
@@ -162,16 +162,20 @@ fn write(e: &Env, pr: &Prepared, private: bool) -> Result<DocResult> {
     own.sort_by(|a, b| a.subject.name.cmp(&b.subject.name));
     cans.sort_by(|a, b| a.subject.name.cmp(&b.subject.name));
     own.extend(cans);
-    let to = pr.p.state(DOC);
+    let to = out.map_or_else(|| pr.p.state(DOC), Path::to_path_buf);
     let crates: Vec<Documented> = own.iter().map(|l| Documented { name: l.subject.name.clone(), version: l.subject.version.clone(), own: l.own, path: to.join(Page::Reference.file(&l.subject.name, &l.subject.version, Place::Files)) }).collect();
     let pages = local_pages(own).map_err(|u| unread(&u, pr.w.by_name(&u.name).map(|m| m.folder.as_str())))?;
 
-    let made = temp_dir(&pr.p.state(""), "doc-")?;
-    for (file, text) in &pages {
-        put(&made.join(file), text)?;
+    if out.is_some() {
+        // A folder of the user's: nothing in it is replaced.
+        rack_publish::prepare_out(&to)?;
+        pages.iter().try_for_each(|(file, text)| put(&to.join(file), text))?;
+    } else {
+        let made = temp_dir(&pr.p.state(""), "doc-")?;
+        pages.iter().try_for_each(|(file, text)| put(&made.join(file), text))?;
+        rack_project::remove_tree(&to).map_err(io_err(format!("cannot replace {}", to.display())))?;
+        fs::rename(&made, &to).map_err(io_err(format!("cannot write {}", to.display())))?;
     }
-    rack_project::remove_tree(&to).map_err(io_err(format!("cannot replace {}", to.display())))?;
-    fs::rename(&made, &to).map_err(io_err(format!("cannot write {}", to.display())))?;
     step.done(format!("{} of {}", count_of(pages.keys().filter(|f| f.ends_with(".html")).count(), "page"), count_of(crates.len(), "crate")));
     Ok(DocResult { index: to.join(INDEX), crates })
 }

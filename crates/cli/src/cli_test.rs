@@ -57,6 +57,8 @@ struct Rack {
     /// The page it showed, and whether there is no browser to show one.
     browsed: std::cell::RefCell<Option<PathBuf>>,
     no_browser: bool,
+    /// The snap that its browser is, which may not read the page.
+    snap: Option<&'static str>,
 }
 
 /// Runs rack in-process with `environment`, in `cwd`, as a build from source with no environment.
@@ -88,7 +90,11 @@ fn invoke_as(rack: &Rack, environment: Environment, cwd: &Path, args: &[&str]) -
         background: &background,
         browse: &|page| {
             rack.browsed.replace(Some(page.to_path_buf()));
-            if rack.no_browser { Err(std::io::Error::other("no browser in this test")) } else { Ok(()) }
+            match rack.snap {
+                Some(snap) => Err(crate::Unshown::Closed(snap.into())),
+                None if rack.no_browser => Err(crate::Unshown::Failed(std::io::Error::other("no browser in this test"))),
+                None => Ok(()),
+            }
         },
     };
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -387,6 +393,12 @@ fn test_doc_command() {
     rack.no_browser = true;
     let ran = invoke_as(&rack, &env, &dir, &["doc", "--open"]);
     assert!(ran.code == 7 && ran.stderr.contains(&format!("open {} in one", index.display())), "{} {}", ran.code, ran.stderr);
+    rack.snap = Some("firefox");
+    let ran = invoke_as(&rack, &env, &dir, &["doc", "--open"]);
+    assert!(ran.code == 7 && ran.stderr.contains("the snap firefox, may not read") && ran.stderr.contains("rack doc --open --out ~/NAME-pages"), "{} {}", ran.code, ran.stderr);
+    // Where they are written is read against the folder that rack runs in.
+    let out = f.home.path().join("pages/index.html");
+    assert!(f.cli_in(&dir, 0, &["doc", "--out", "../pages"]).contains(&format!("\"path\":\"{}\"", out.display())) && out.is_file());
 }
 
 // The toolchain that this rack ships with has its skills: what they say is compared with what it was made from when it changes,

@@ -148,7 +148,8 @@ rack doc --open
 
 This opens the reference of your project and of every can that it uses, in the version it is locked to: each public item with
 its contract and documentation, and links to the source. The pages are files in rack's cache, and need no
-network. `rack path docs` prints where the first one is.
+network. `rack path docs` prints where the first one is. If your browser is a snap, as Firefox is on Ubuntu, it may not read
+that folder: use `rack doc --open --out ~/NAME-pages`.
 
 Run it again after you change the code or the lock. To see your own crate's private items too, add `--private`.
 [Reference pages](../reference/cli.md#reference-pages) says what they show, and what they do not.

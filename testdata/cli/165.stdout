@@ -1,4 +1,4 @@
-Usage: rack doc [--member MEMBER] [--all] [--private] [--open]
+Usage: rack doc [--member MEMBER] [--all] [--private] [--open] [--out DIR]
 
 Write the reference pages of the project and its cans.
 
@@ -9,9 +9,14 @@ the crates, and open with no server and no network. It needs a fresh lock and no
 toolchain, and proves nothing. What a macro writes is not shown: the page says where one
 is called.
 
+A browser that is a snap, as Firefox is on Ubuntu, may not read rack's cache: give it
+the pages with --out, in a folder of your home whose name does not start with a dot.
+
   --member MEMBER  only the workspace's member of this name
   --all            every member of the workspace, each after those it depends on
   --private        the private items of the project's own crates too
   --open           show the pages in your browser
+  --out DIR        write the pages to DIR, a new or empty folder, and not to rack's
+                   cache
 
 Every command also takes the flags that `rack --help` lists.

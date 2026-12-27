@@ -11,7 +11,7 @@ use rack_terminal::Choice;
 use rack_project::{Cleared, StaysWhy};
 use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick, What, Which};
 
-use crate::Context;
+use crate::{Context, Unshown};
 use crate::discover::{cans, versions};
 use crate::json::J;
 use crate::speak::{Answer, Session};
@@ -324,7 +324,8 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| built(&r)),
         "check" => check(s, &e, &dir, &pick),
         "doc" => {
-            let r = rack_workflow::doc(&e, &dir, &pick, offline, line.on("private"))?;
+            let out = line.one("out").map(|out| s.path("out", out)).transpose()?.map(|out| PathBuf::from(rack_publish::clean_path(&out.to_string_lossy())));
+            let r = rack_workflow::doc(&e, &dir, &pick, offline, line.on("private"), out.as_deref())?;
             let path = |p: &Path| p.to_string_lossy().into_owned();
             let of = |c: &rack_workflow::Documented| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("own", J::Bool(c.own)), ("path", J::str(path(&c.path)))]);
             let result = J::obj([("path", J::str(path(&r.index))), ("crates", J::Arr(r.crates.iter().map(of).collect()))]);
@@ -335,7 +336,11 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             };
             let a = Answer::did(result, format!("wrote the reference of {}{cans}", named(true))).made(vec![path(&r.index)]);
             if line.on("open") {
-                (ctx.browse)(&r.index).map_err(|e| Error::wrap(Code::Io, e, format!("the pages are written, and no browser could be started: open {} in one", r.index.display())))?;
+                (ctx.browse)(&r.index).map_err(|e| match e {
+                    Unshown::Failed(e) => Error::wrap(Code::Io, e, format!("the pages are written, and no browser could be started: open {} in one", r.index.display())),
+                    Unshown::Closed(browser) => Error::new(Code::Io, format!("the pages are written to {}, which your browser, the snap {browser}, may not read", r.index.display()))
+                        .hint("write them where it may: `rack doc --open --out ~/NAME-pages`"),
+                })?;
             }
             Ok(a)
         }
