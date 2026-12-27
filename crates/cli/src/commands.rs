@@ -292,7 +292,7 @@ status, with every version of the can. -v adds the digests and addresses.",
     Command {
         name: "add",
         params: &[CANS],
-        flags: &[switch("test", "that only the project's tests need")],
+        flags: &[switch("test", "for the project's tests alone")],
         what: "add cans to rack.toml as direct dependencies",
         more: "Each release must be active and checked with the project's toolchain. Another member of
 the workspace is added by its name alone, in the version it has. Nothing is resolved: the

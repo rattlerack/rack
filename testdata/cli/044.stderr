@@ -1,2 +1,2 @@
 error: unknown flag "--force"
-hint: usage: rack add NAME@MINIMUM...
+hint: usage: rack add NAME@MINIMUM... [--test]

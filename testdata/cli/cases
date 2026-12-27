@@ -171,3 +171,4 @@ skills --help
 --json skills --help
 skills now
 --offline skills
+registry news --help
