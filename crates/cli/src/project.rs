@@ -355,7 +355,7 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
 
 /// What a person is told of a program that was built with no verdict.
 fn not_whole(programs: &str) -> String {
-    format!("{programs} as a whole is not proved, so nothing says that it is safe to run: `rack verify` proves the libraries here, and then `rack build` proves the whole")
+    format!("{programs} as a whole is not proved, since those libraries are not: `rack verify` proves them here, and then `rack build` proves the whole")
 }
 
 fn libraries(cans: &[rack_workflow::NotProved]) -> String {
@@ -640,6 +640,23 @@ mod tests {
     fn tested_text(r: &rack_workflow::TestResult) -> (String, Vec<String>, String) {
         let a = tested(r);
         (a.did.unwrap(), a.more, String::from_utf8(a.result.encode()).unwrap())
+    }
+
+    // A program above a library with no proofs says at the end that it is not proved as a whole, and a library does not.
+    #[test]
+    fn a_build_without_a_librarys_proofs_says_so_and_what_to_do() {
+        let of = |verdict| {
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), reach: None, verdict };
+            let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()] };
+            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: false, not_proved: vec![wire], results: None });
+            assert_eq!(a.did.as_deref(), Some("built app: your own proofs are checked, not those of wire"));
+            (a.more, String::from_utf8(a.result.encode()).unwrap())
+        };
+        let (more, json) = of(Some(false));
+        assert_eq!(more, ["app as a whole is not proved, since those libraries are not: `rack verify` proves them here, and then `rack build` proves the whole"]);
+        assert!(json.contains("\"verdict\":false") && json.ends_with("\"proofsChecked\":false,\"proofResults\":null,\"notProved\":[{\"name\":\"wire\",\"version\":\"1.0.0\",\"provedOn\":[\"linux-x86_64\"]}]}\n"), "{json}");
+        let (more, json) = of(None);
+        assert!(more.is_empty() && json.contains("\"verdict\":null"), "{more:?} {json}");
     }
 
     // A Mac's program has its reach in --json, and a build for Linux has no such member.

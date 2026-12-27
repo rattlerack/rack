@@ -87,18 +87,13 @@ With a toolchain whose rules cannot take results, every build proves everything 
 
 The registry publishes the proof results of a can for each platform by itself, so a can may have none for yours yet. Then rack does not prove
 the can on your computer, which could take hours. It builds it, proves your own code against what the can's contracts promise, and warns of each
-such can by name, in every build and test:
-
-```text
-warning: tincan 0.4.35: nobody has published a proof of it, for any platform
-```
-
-When the can is proved on another platform, the warning names that one. A can whose results are published for your platform gives no warning.
+such can by name, in every build and test. The warning names the platforms that the can is proved on, if there are
+any. A can whose results are published for your platform gives no warning.
 
 What you trust is then more: **nobody has checked on your platform that such a can keeps its promises**, and the proofs of your own code hold
 only if it does. A program that uses one, itself or through another can, is not proved as a whole. Rattle gives its verdict, which reaches the
-machine code, only to a program whose libraries are all proved. Without it nothing says that the program is safe to run, not even that it leaves
-its memory intact. rack says so at the end of the build, and `--json` has `"proofsChecked":false`, with the cans in `notProved`.
+machine code, only to a program whose libraries are all proved. Of a build without it, Rattle's own documentation says that it "guarantees
+nothing, and safe code in it can corrupt memory". rack says so at the end of the build, and `--json` has `"proofsChecked":false`, with the cans in `notProved`.
 
 `rack verify` proves everything, those cans too, and keeps the results for your account. From then on your builds take them, without a warning,
 and the program is proved as a whole again, until you use another version of the can or of one below it, or another toolchain. Imported results
