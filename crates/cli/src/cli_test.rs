@@ -1006,15 +1006,15 @@ fn test_can_list() {
     std::fs::create_dir(dir.join("tools")).unwrap();
     std::fs::write(dir.join("tools/check.sh"), "#!/bin/sh\n").unwrap();
     let ran = invoke_in(&no_env, &dir, &["can", "list"]);
-    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  tools/\nThe project is in no git repository: rack can prepare packs the files as they are here.\n";
+    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Allows.antt\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  tools/\nThe project is in no git repository: rack can prepare packs the files as they are here.\n";
     assert_eq!((ran.code, ran.stdout.as_str(), ran.stderr.as_str()), (0, want, ""));
     assert!(!dir.join(".rack").exists(), "can list wrote to the project");
 
     let ran = invoke_in(&no_env, &dir, &["--json", "can", "list"]);
     let v: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
     let r = &v["result"];
-    assert_eq!(r["files"][7]["path"], "src/lib.rt", "{r}");
-    assert_eq!(r["files"][7]["sizeBytes"], std::fs::metadata(dir.join("src/lib.rt")).unwrap().len(), "{r}");
+    assert_eq!(r["files"][8]["path"], "src/lib.rt", "{r}");
+    assert_eq!(r["files"][8]["sizeBytes"], std::fs::metadata(dir.join("src/lib.rt")).unwrap().len(), "{r}");
     assert_eq!(r["leftOut"], serde_json::json!([".gitignore", "tools/"]), "{r}");
     assert!(r["repository"] == false && r["commit"].is_null() && r["notAsCommitted"] == serde_json::json!([]), "{r}");
     assert!(r["noticeOutside"].is_null() && r["fromRoot"] == serde_json::json!([]), "{r}");
@@ -1049,7 +1049,7 @@ fn test_can_list_by_a_recipe() {
         assert!(run.unwrap().success(), "git {args:?}");
     }
     let ran = invoke_in(&no_env, &lib, &["can", "list", "--recipe", "../../0.1.0.toml"]);
-    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE  (from the root of the author's repository)\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  BUILD.bazel  (the author's own)\n";
+    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE  (from the root of the author's repository)\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Allows.antt\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  BUILD.bazel  (the author's own)\n";
     assert_eq!((ran.code, ran.stdout.as_str(), ran.stderr.as_str()), (0, want, ""));
     let ran = invoke_in(&no_env, &lib, &["--json", "can", "list", "--recipe", "../../0.1.0.toml"]);
     let v: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();

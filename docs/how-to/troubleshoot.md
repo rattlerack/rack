@@ -141,6 +141,11 @@ error: a proof does not check: //:wire.tests (RattleTheorem)
 If the goal is false, fix the code or its contract. If it is true, answer it by its name in `proofs/`: the log has the
 facts the goal may use and the lines to start from.
 
+**A goal whose name ends in `-effects`**: the function does more than its crate's `specs/Allows.antt` lets it, as a function that
+uses the heap does in a new library. No contract is at fault. Change the line in that file:
+[Say what its functions may do](publish-a-can.md#say-what-its-functions-may-do). If the call is to a can that has no such file,
+the can's author has to add it, or your function needs `unrestricted`.
+
 **"the crate's rule lacks `const_eval = True`"**: a constant takes another crate's code or layout. Leave `BUILD.bazel`
 as it is, and set `const-eval` in `rack.toml`:
 [Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant).

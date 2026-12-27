@@ -1,0 +1,11 @@
+-- What the crate's functions may do beside giving their results. `no_more` is nothing.
+-- An open goal whose name ends in `-effects` is about this line, not about a contract: for a function that uses the heap,
+-- put `allocations` in place of `no_more`; for one that may do anything, `unrestricted`.
+from Prim.Native.String use String
+from RattleDescriptions.Mode use Allowance, allocations, no_more, unrestricted
+from std.List use List, [], ◌∷◌
+
+abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
+allowances = [
+  ("", no_more),
+]

@@ -97,6 +97,7 @@ snakebyte@1.0.0 holds:
   README.md
   proofs/Lib.antt
   rack.toml
+  specs/Allows.antt
   specs/Lib.antt
   src/lib.rt
 not in the can:
@@ -127,6 +128,52 @@ the definitions in `specs/`: each name after `specs.` is a link to them. The com
 text and an image as a link. A relative link leads to a file of the crate here, and to that file in your repository once the can is
 published.
 
+## Say what its functions may do
+
+A contract says what a function gives. `specs/Allows.antt` says what the crate's functions may do besides: use the heap, for
+example, or call the system. Without that file Rattle takes them as able to do anything, so a crate that proves such limits
+of its own cannot call them, and nothing in your own build shows it.
+
+`rack init` writes the file for a new library, with the least there is:
+
+```antt
+from Prim.Native.String use String
+from RattleDescriptions.Mode use Allowance, allocations, no_more, unrestricted
+from std.List use List, [], ◌∷◌
+
+abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
+allowances = [
+  ("", no_more),
+]
+```
+
+The line `("", no_more)` is for every function of the crate. One that does more, such as a first function that makes a `Vec`,
+then has an open goal whose name ends in `-effects`:
+
+```text
+error: a proof does not check: //:snakebyte.tests (RattleTheorem)
+  error: `thrice` has goals that its tactic doesn't prove
+    --> src/lib.rt:27:1
+    not proved at line 28: DoesNoOther (vec-from_elem-allows …) (thrice-allows this-call args.value)
+      goal vec!from_elem-effects
+```
+
+Its contract is not at fault. Line 28 does more than the file allows, so change the word in the file's line `("", no_more)`:
+
+| Write | For functions that |
+|---|---|
+| `no_more` | do nothing besides |
+| `allocations` | use the heap |
+| `unrestricted` | may do anything |
+
+Give the least that builds. A line of its own gives a module or a function another allowance, and the longest path that a
+function is in decides: with `("", no_more)` and `("text", allocations)`, only the functions of the module `text` use the heap.
+
+A library that has no such file yet takes the one above, and the line `pub mod Allows` in `specs/Lib.antt`, above its imports.
+`rack can prepare` warns when the file is missing. If your functions may do anything, write `("", unrestricted)`: that tells
+your users so, and rack says no more of it. The [reference](../reference/registry.md#what-a-cans-functions-may-do) has the
+other allowances.
+
 ## Decide on tests
 
 A can needs no tests: the registry checks every proof, and the can's page says openly when there are no tests. A test still shows a
@@ -147,7 +194,8 @@ rack can prepare --out ~/prepared
 the can: whoever clones the repository then builds with the versions you did.
 
 rack checks the lock as `rack build` does, checks the can against the publication policy and the commit, says what it
-leaves out, builds it with every proof checked and runs its tests, if it has any, from the lock, and only then writes:
+leaves out, warns when nothing [says what its functions may do](#say-what-its-functions-may-do), builds it with every proof
+checked and runs its tests, if it has any, from the lock, and only then writes:
 
 - `~/prepared/version.toml`: the version's table for your pull request;
 - `~/prepared/can-NAME-VERSION-SHA256.tar.gz`: the can's archive, to look into. It is not submitted.

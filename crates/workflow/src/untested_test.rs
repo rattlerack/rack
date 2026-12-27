@@ -132,6 +132,30 @@ fn a_library_without_tests_is_tested_verified_prepared_and_checked() {
     assert!(r.test.is_none() && r.tests.is_empty() && r.evidence.keys().eq(["build/events.json"]), "{r:?}");
 }
 
+// A library that does not declare what its functions may do is prepared, with a warning that names it, the file and what
+// the lack costs whoever uses it.
+#[test]
+fn a_library_whose_allowances_are_not_declared_is_prepared_with_a_warning() {
+    let f = Fixture::new();
+    let dir = library(&f, PLAIN);
+    let prepare = |out: &str| {
+        let out = f.temp(out);
+        with(&f, "", |e| can_prepare(e, &dir, &out).unwrap());
+        assert!(out.exists());
+        f.said()
+    };
+    let said = prepare("declared");
+    assert!(!said.contains("Allows.antt"), "{said}");
+
+    std::fs::remove_file(dir.join("specs/Allows.antt")).unwrap();
+    let said = prepare("undeclared");
+    let warned: Vec<&str> = said.lines().filter(|l| l.contains("specs/Allows.antt")).collect();
+    let [warned] = warned[..] else { panic!("{said}") };
+    for part in ["warning", "wire has no specs/Allows.antt", "cannot call them", "(\"\", unrestricted)"] {
+        assert!(warned.contains(part), "no {part:?} in: {warned}");
+    }
+}
+
 // A macro of another crate can write a test that the project's sources do not show. Its tests would not
 // run, so nothing may pass.
 #[test]

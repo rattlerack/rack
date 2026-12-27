@@ -7,6 +7,8 @@ A Rattle library crate, made with `rack init example --kind lib` for Rattle tool
 - `rack lock` resolves the dependencies and writes `rack.lock`. Commit both files.
 - `MODULE.bazel` and `BUILD.bazel` are generated from `rack.toml`: do not edit them.
 - `src/lib.rt` is the crate, `specs/` what its contracts say, and `proofs/` how they are proved.
+- `specs/Allows.antt` says what the crate's functions may do beside giving their results: nothing, until you change it.
+  A function that uses the heap needs `allocations` there.
 - The crate's can holds `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, `LICENSE`, this README and all of
   `src/`, `specs/` and `proofs/`, with `lemmas/` and `NOTICE` if you add them. What else you keep here,
   such as `examples/` or `tools/`, is not in it.
