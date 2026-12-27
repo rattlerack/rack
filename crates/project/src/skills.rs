@@ -30,14 +30,42 @@ const RECORD_SCHEMA: i64 = 1;
 /// The bound on a file that rack compares or reads here.
 const FILE_LIMIT: u64 = 1 << 20;
 
-/// The toolchains that the skills are written for, each with where its sources are on the web, at the commit that it was made
-/// from. skills/README.md says how one is added.
-const TOOLCHAINS: &[(&str, &str)] = &[("0.3.58", "https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56")];
+/// A toolchain that the skills are written for.
+pub(crate) struct Known {
+    pub id: &'static str,
+    /// Where its sources are on the web, at the commit that it was made from.
+    pub source: &'static str,
+    /// What the texts say of it alone, by the placeholder that stands there.
+    says: [(&'static str, &'static str); 3],
+}
+
+/// skills/README.md says how one is added.
+pub(crate) const TOOLCHAINS: &[Known] = &[
+    Known {
+        id: "0.3.58",
+        source: "https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56",
+        says: [
+            ("{{calls that return, in short}}", ""),
+            ("{{calls that return}}", ""),
+            ("{{targets}}", "That is the only target so far. Without the line a crate still builds for it, but its goals have to hold for a 32-bit `usize` too."),
+        ],
+    },
+    Known {
+        id: "0.26.372",
+        source: "https://github.com/rattlerack/rattle/blob/20cce0d9f729082dbd15954f90fe0d75d563b800",
+        says: [
+            ("{{calls that return, in short}}", " but the calls that Linux answers at once: reading a clock, as `SystemTime::checked_now` does, random bytes by `std::random::fill_ready`, a wait with a finite timeout, and reads and writes that don't wait (`std::io::read_ready`, `std::io::write_ready`)"),
+            ("{{calls that return}}", "for the calls that Linux answers at once, which return: a read of the real or the monotonic clock (`std::os::linux::read_clock`, `Instant::checked_now`, `SystemTime::checked_now`), random bytes (`std::os::linux::read_random`, `std::random::fill_ready`), a wait with a finite timeout (`std::os::linux::wait_ready`) and a read or write that doesn't wait (`std::io::read_ready`, `std::io::write_ready`); or "),
+            ("{{targets}}", "The targets are `x86_64-linux` and `aarch64-macos`. Without the line a crate builds for each target that all of its dependencies support, but its goals have to hold for a 32-bit `usize` too. It is proved only for a target where its proofs have passed, and a compiler proves only for the system that it runs on.\n\nA program for `aarch64-macos` has weaker guarantees. Its contracts are proved, and so is the generator that writes each function's code. No theorem covers the whole executable: how it starts, its memory and threads, its link, and macOS's library. Its verdict says so, and also if the program can start a thread, since the order in which threads see each other's memory isn't proved there. `.rack/toolchain/rattle/docs/THREAT_MODEL.md` has the details, under macOS. Only the baseline generator writes that code, so it is slow. A program that calls foreign code gets no verdict there."),
+        ],
+    },
+];
 
 const LICENSE: &str = include_str!("../../../skills/LICENSE");
 const NOTICE: &str = include_str!("../../../skills/NOTICE");
 
-/// The skills' files. A text may name the project's toolchain as {{toolchain}}, and its sources on the web as {{source}}.
+/// The skills' files. A text may name the project's toolchain as {{toolchain}}, its sources on the web as {{source}}, and hold the
+/// placeholders of [`Known::says`].
 const TEXTS: &[(&str, &str)] = &[
     ("antt/LICENSE", LICENSE),
     ("antt/NOTICE", NOTICE),
@@ -164,11 +192,14 @@ pub(crate) fn is_skills_own(path: &str) -> bool {
 impl Skills {
     /// The skills for the toolchain `id`. A toolchain that they are not written for is refused: they would say what is not so.
     pub fn of(id: &str) -> Result<Skills> {
-        let Some((_, source)) = TOOLCHAINS.iter().find(|(known, _)| *known == id) else {
-            let known = TOOLCHAINS.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", ");
+        let Some(of) = TOOLCHAINS.iter().find(|known| known.id == id) else {
+            let known = TOOLCHAINS.iter().map(|known| known.id).collect::<Vec<_>>().join(", ");
             return Err(Error::new(Code::InvalidArgument, format!("this rack has no skills for toolchain {id}: it has them for {known}")).with("toolchain", id).hint("a newer rack may have them: run `rack self update`"));
         };
-        let filled = |text: &str| text.replace("{{toolchain}}", id).replace("{{source}}", source).into_bytes();
+        let filled = |text: &str| {
+            let text = of.says.iter().fold(text.to_string(), |text, (place, said)| text.replace(place, said));
+            text.replace("{{toolchain}}", id).replace("{{source}}", of.source).into_bytes()
+        };
         Ok(Skills { toolchain: id.to_string(), files: TEXTS.iter().map(|(path, text)| (format!("{}/{path}", SHARED.join("/")), filled(text))).collect() })
     }
 

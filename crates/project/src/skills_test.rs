@@ -11,6 +11,7 @@ use rack_failure::Code;
 use super::*;
 use crate::generate_test::test_toolchain;
 use crate::race_test::temp_dir;
+use crate::skills::{Known, TOOLCHAINS};
 
 const ID: &str = "0.3.58";
 
@@ -260,6 +261,18 @@ fn a_toolchain_that_the_skills_are_not_written_for_is_refused() {
     assert!(e.code == Code::InvalidArgument && e.to_string().contains("9.9.9") && e.to_string().contains(ID), "{e}");
 }
 
+// What differs between two toolchains is told of each as it is there.
+#[test]
+fn each_toolchain_has_its_own_platforms_and_calls() {
+    let text = |id: &str, file: &str| String::from_utf8(Skills::of(id).unwrap().files[&format!(".agents/skills/rattle/references/{file}")].clone()).unwrap();
+    for file in ["guide.md", "reference.md"] {
+        assert!(!text("0.3.58", file).contains("read_ready") && text("0.26.372", file).contains("`std::io::read_ready`"), "{file}");
+    }
+    let (before, now) = (text("0.3.58", "reference.md"), text("0.26.372", "reference.md"));
+    assert!(before.contains("That is the only target so far.") && !before.contains("macos"));
+    assert!(!now.contains("only target so far") && now.contains("The targets are `x86_64-linux` and `aarch64-macos`.") && now.contains("\n\nA program for `aarch64-macos` has weaker guarantees."));
+}
+
 /// The files of skills/, but the one that is for us, with the paths that a project has them at.
 #[test]
 fn the_skills_are_the_repositorys() {
@@ -281,7 +294,14 @@ fn what_an_agent_reads_names_only_what_a_project_of_rack_has() {
         "| `rack.toml` | The crate's name, kind, toolchain and dependencies. rack generates `BUILD.bazel` and `MODULE.bazel` from it, so don't edit those. |",
         "| `rack.lock`, `MODULE.bazel`, `BUILD.bazel` | Written by `rack lock`. Never edit them. Commit them with `rack.toml`. |",
     ];
-    let skills = Skills::of(ID).unwrap();
+    for known in TOOLCHAINS {
+        names_only_what_is_there(known, &RIGHT);
+    }
+}
+
+fn names_only_what_is_there(known: &Known, right: &[&str]) {
+    let (repository, commit) = known.source.split_once("/blob/").unwrap();
+    let skills = Skills::of(known.id).unwrap();
     for (path, data) in &skills.files {
         let text = std::str::from_utf8(data).unwrap();
         assert!(!text.contains("{{"), "{path} keeps a placeholder");
@@ -290,13 +310,13 @@ fn what_an_agent_reads_names_only_what_a_project_of_rack_has() {
         }
         for (n, line) in text.lines().enumerate() {
             let at = || format!("{path}:{}: {line}", n + 1);
-            if RIGHT.iter().any(|right| line.contains(right)) {
+            if right.iter().any(|right| line.contains(right)) {
                 continue;
             }
             // Addresses on the web are at the toolchain's commit, and say where they lead.
             let mut own = String::new();
-            for (i, part) in line.split("https://github.com/anthropics/rattle").enumerate() {
-                let rest = if i == 0 { part } else { part.strip_prefix("/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56").unwrap_or_else(|| panic!("an address without the toolchain's commit: {}", at())) };
+            for (i, part) in line.split(repository).enumerate() {
+                let rest = if i == 0 { part } else { part.strip_prefix(&format!("/blob/{commit}")).unwrap_or_else(|| panic!("an address without the toolchain's commit: {}", at())) };
                 own.push_str(if i == 0 { rest } else { rest.find([')', ' ']).map_or("", |end| &rest[end..]) });
             }
             let lower = own.to_lowercase();

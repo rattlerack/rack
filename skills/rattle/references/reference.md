@@ -30,7 +30,7 @@ To learn what a crate promises, read its contracts and `specs/`, and whatever th
 
 A build proves a crate afresh after any edit. While you work on a large one, `rack check` rechecks only what changed. It gives no verdict. `rack check PREFIX` checks just some functions. It checks the tests' proofs too, and `rack test` runs them.
 
-A crate's root may list the targets that it supports, as in `#![targets("x86_64-linux")]`, and each of its dependencies has to support those too. That is the only target so far. Without the line a crate still builds for it, but its goals have to hold for a 32-bit `usize` too.
+A crate's root may list the targets that it supports, as in `#![targets("x86_64-linux")]`, and each of its dependencies has to support those too. {{targets}}
 
 A constant or a static that calls the library, such as `AtomicUsize::new(0)` or `size_of`, needs `const-eval = true` in its crate's `rack.toml`. So does a `thread_local!`. Run `rack lock` after you add it.
 
@@ -97,7 +97,7 @@ larger x y = cond (ltb x y) y x
 | `requires { P }` | Each function that calls it proves `P`. |
 | `ensures { Q }` | `Q` holds if the function returns. |
 | `#[never_panics]` | It doesn't panic. |
-| `#[total]` | It doesn't panic, and it ends. A system call may block, so total code does no IO, except through a foreign function whose axiom says that it returns. |
+| `#[total]` | It doesn't panic, and it ends. A system call may block, so total code does no IO, except {{calls that return}}through a foreign function whose axiom says that it returns. |
 | `#[unconfined]` | It may exit and do any IO, such as `println!`. Such a `main` can promise nothing, but may have a `limited_to`. |
 
 Such a function may still do IO through what it is passed or finds in a static, such as a function pointer or a value that it drops. The code that makes that pointer or value needs the permission instead.

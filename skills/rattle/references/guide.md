@@ -85,7 +85,7 @@ A function's contract is made up of the following clauses and attributes.
 | `requires { P }` | Each verified caller must prove `P`. Nothing checks it at run time. |
 | `ensures { Q }` | `Q` holds if the function returns. |
 | `#[never_panics]` | The function doesn't panic. |
-| `#[total]` | The function doesn't panic, and it terminates if no thread is starved. A system call may block, so total code does no IO. |
+| `#[total]` | The function doesn't panic, and it terminates if no thread is starved. A system call may block, so total code does no IO{{calls that return, in short}}. |
 | `#[unconfined]` | The function may exit and do any IO, such as `println!`. |
 
 You can set a default for the whole crate with `#![total]` or `#![never_panics]`, and `#[partial]` opts a function out of `#![total]`. Crates in the Rust dialect generally default to `#[unconfined]`, so they can do IO anywhere. A `main` that uses `println!` has to be unconfined, so it can't be total or have an `ensures`.
