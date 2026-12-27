@@ -22,7 +22,7 @@ fn installed() -> BTreeSet<String> {
     [toolchain()].into()
 }
 
-fn key(n: u32) -> String {
+pub(crate) fn key(n: u32) -> String {
     sha256_hex(format!("step {n}").as_bytes())
 }
 
@@ -31,7 +31,7 @@ fn plenty() -> rack_failure::Result<Room> {
 }
 
 /// A record as Rattle's rules write one, with the key it should hold.
-fn record(inside: &str, theorem: &[u8]) -> Vec<u8> {
+pub(crate) fn record(inside: &str, theorem: &[u8]) -> Vec<u8> {
     let mut tar = tar::Builder::new(Vec::new());
     for (name, data) in [("lib.theorem", theorem), ("key", format!("{inside}\n").as_bytes())] {
         let mut h = tar::Header::new_gnu();
@@ -296,7 +296,7 @@ fn exported_results_are_imported_on_another_machine() {
 type Members = Vec<(String, Vec<u8>)>;
 
 /// Writes a file as an export does, from its members.
-fn bundle(path: &Path, members: &[(String, Vec<u8>)]) {
+pub(crate) fn bundle(path: &Path, members: &[(String, Vec<u8>)]) {
     let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(File::create(path).unwrap(), flate2::Compression::fast()));
     for (name, data) in members {
         let mut h = tar::Header::new_gnu();
@@ -307,7 +307,7 @@ fn bundle(path: &Path, members: &[(String, Vec<u8>)]) {
     tar.into_inner().unwrap().finish().unwrap();
 }
 
-fn index(toolchain: &str, records: &[(String, &[u8])]) -> (String, Vec<u8>) {
+pub(crate) fn index(toolchain: &str, records: &[(String, &[u8])]) -> (String, Vec<u8>) {
     let records: Vec<_> = records.iter().map(|(key, data)| serde_json::json!({"key": key, "sha256": sha256_hex(data), "size": data.len()})).collect();
     ("index.json".into(), serde_json::json!({"schema": 1, "toolchainArchiveSha256": toolchain, "records": records}).to_string().into_bytes())
 }

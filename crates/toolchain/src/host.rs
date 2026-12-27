@@ -381,6 +381,11 @@ impl Dirs {
         self.cache.join("proofs")
     }
 
+    /// The record of the last build of each program (section 7.6).
+    pub fn builds(&self) -> PathBuf {
+        self.cache.join("builds")
+    }
+
     pub fn cas(&self) -> PathBuf {
         self.cache.join("cas")
     }

@@ -33,11 +33,18 @@ impl Reach {
     /// Reads the file of the program `name`. One that is missing, or does not say what it has to, is an error: a
     /// build that kept quiet of it would claim more than was proved.
     pub(crate) fn read(name: &str, file: &Path) -> Result<Reach> {
-        let bad = |why: String| {
-            Error::new(Code::BuildFailed, format!("{name} was proved, and rack cannot tell what its verdict does not cover on macOS: {} {why}", Reach::file_name(name))).with("program", name)
-        };
-        let data = std::fs::read(file).map_err(|e| bad(format!("cannot be read: {e}")))?;
-        let reach: Reach = serde_json::from_slice(&data).map_err(|e| bad(format!("does not parse: {e}")))?;
+        let data = std::fs::read(file).map_err(|e| Reach::bad(name, format!("cannot be read: {e}")))?;
+        Reach::parse(name, &data)
+    }
+
+    fn bad(name: &str, why: String) -> Error {
+        Error::new(Code::BuildFailed, format!("{name} was proved, and rack cannot tell what its verdict does not cover on macOS: {} {why}", Reach::file_name(name))).with("program", name)
+    }
+
+    /// [`Reach::read`], of what the file holds.
+    pub(crate) fn parse(name: &str, data: &[u8]) -> Result<Reach> {
+        let bad = |why: String| Reach::bad(name, why);
+        let reach: Reach = serde_json::from_slice(data).map_err(|e| bad(format!("does not parse: {e}")))?;
         if reach.format != FORMAT {
             return Err(bad(format!("has the form {}, and this rack reads {FORMAT}: the project's toolchain is newer than rack", reach.format)));
         }

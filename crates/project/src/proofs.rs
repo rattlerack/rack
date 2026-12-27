@@ -6,7 +6,7 @@
 /// What a sandboxed run is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
-    /// rack build, and the build that rack run does first.
+    /// rack build, and the build that rack run does first where it needs one.
     Build,
     /// Making what rack check reads.
     Check,

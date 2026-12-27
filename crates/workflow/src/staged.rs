@@ -17,6 +17,26 @@ use rack_transport::Cancel;
 use crate::archive::temp_dir;
 use crate::reach::Reach;
 
+/// The digest of each file under `dir`, by path from the stage, but not of the registry.
+fn digests(dir: &Path, rel: &str, out: &mut Vec<(String, String)>) -> Result<()> {
+    let failed = |e| Error::wrap(Code::Io, e, format!("cannot read the staged {}", if rel.is_empty() { "project" } else { rel }));
+    for e in fs::read_dir(dir).map_err(failed)? {
+        let e = e.map_err(failed)?;
+        let name = e.file_name().into_string().map_err(|name| Error::new(Code::Io, format!("{rel}/{} has a name that is not UTF-8", name.to_string_lossy())))?;
+        let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        if at == REGISTRY_REL {
+            continue;
+        }
+        if e.file_type().map_err(failed)?.is_dir() {
+            digests(&e.path(), &at, out)?;
+        } else {
+            let sha256 = crate::kept::hash(&e.path()).map_err(failed)?;
+            out.push((at, sha256));
+        }
+    }
+    Ok(())
+}
+
 /// A project, or members of a workspace, to resolve, build or test in the sandbox: the workspace
 /// with its folder, which of its members are asked for, the installed toolchain, the registry of can releases Bazel may read, and the folder that holds their
 /// archives.
@@ -265,9 +285,60 @@ impl Staged {
             Ok(i) => i,
             Err(e) => return (None, Err(e)),
         };
-        let result = self.run_staged(cancel, s, &input, export_dir, kind);
+        // Of the stage, which is what Bazel reads: the project's own files may change meanwhile.
+        let read = if matches!(kind, RunKind::Build) { self.program_files(&input) } else { Ok(BTreeMap::new()) };
+        let result = match read {
+            Ok(read) => {
+                let (mut run, err) = self.run_staged(cancel, s, &input, export_dir, kind);
+                if let Some(run) = &mut run {
+                    run.read = read;
+                }
+                (run, err)
+            }
+            Err(e) => (None, Err(e)),
+        };
         let _ = rack_project::remove_tree(&input);
         result
+    }
+
+    /// The files that a build of the programs asked for would read now, as [`Staged::program_files`] gives them.
+    pub(crate) fn program_files_now(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        // Where the archives lie in the sandbox stands in the registry alone, which is not among them.
+        let input = self.stage("")?;
+        let files = self.program_files(&input);
+        let _ = rack_project::remove_tree(&input);
+        files
+    }
+
+    /// Of each program asked for, the digest of every staged file that its build reads, by path from the top: all that is
+    /// staged but the registry, which rack.lock decides, and the sources of members that the program does not use.
+    fn program_files(&self, input: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        let programs: Vec<&String> = self.targets.iter().filter(|n| self.member(n).manifest.kind == "bin").collect();
+        if programs.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut all = Vec::new();
+        digests(input, "", &mut all)?;
+        let of = |name: &String| {
+            let used: Vec<&str> = self.workspace.closure(std::slice::from_ref(name)).iter().map(|m| m.manifest.name.as_str()).collect();
+            let files = all.iter().filter_map(|(at, sha256)| {
+                let Some((member, rest)) = at.strip_prefix(MEMBERS).and_then(|p| p.strip_prefix('/')).and_then(|p| p.split_once('/')) else {
+                    // A workspace's root module is rack's own, and is at .rack/bazel where rack fetch writes one.
+                    let shown = if self.workspace.listed { format!("{STATE_DIR}/bazel/{at}") } else { at.clone() };
+                    return Some((shown, sha256.clone()));
+                };
+                let source = rest.split_once('/').is_some_and(|(folder, _)| rack_project::SOURCE_FOLDERS.contains(&folder));
+                (used.contains(&member) || !source).then(|| (member_path(&self.member(member).folder, rest), sha256.clone()))
+            });
+            files.collect()
+        };
+        Ok(programs.into_iter().map(|n| (n.clone(), of(n))).collect())
+    }
+
+    /// What a build of the member `name` is told besides its files, in words to compare. The jobs come from the processors
+    /// that rack may run on, and the rest is the same for every build of this rack.
+    pub(crate) fn options(&self, name: &str) -> String {
+        format!("{} jobs={} memory={} {:?}", self.label(name, name), self.jobs, self.memory_mb, self.limits)
     }
 
     fn run_staged(&self, cancel: &Cancel, s: &dyn Confine, input: &Path, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {
@@ -282,9 +353,9 @@ impl Staged {
                 Code::StaleLock,
                 format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&res.graph), graph_text(expect)),
             );
-            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new() }), Err(err));
+            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new() }), Err(err));
         }
-        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new() };
+        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new() };
         let w = self.bazel_workspace(input);
         let crates: Vec<String> = self.targets.iter().map(|n| self.label(n, n)).collect();
         // From the stage, which is what Bazel reads.
@@ -485,6 +556,8 @@ pub struct StagedRun {
     pub left_out: BTreeMap<String, usize>,
     /// How far the verdict of each program reaches, by its member's name, where the toolchain's verdicts say so.
     pub reach: BTreeMap<String, Reach>,
+    /// Of a build, what each program was made from of the project's files, by its member's name: [`Staged::program_files`].
+    pub read: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// The files of a compiled library crate that rack build exports: its interface, codegen

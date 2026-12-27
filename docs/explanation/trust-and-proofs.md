@@ -79,7 +79,7 @@ results by theirs, so nobody between the registry and you can change them, and r
 **Imported results** are checked for damage, not for truth. rack refuses a file or a record whose digest or key does not match,
 and names it. `--sha256` ties the file to the digest that the export printed, so that it is the file you were promised. None of
 that helps if its maker lied. Import from your own machines, or from someone you would let build for you;
-`rack proofs remove --imported` takes them all back.
+`rack proofs remove --imported` takes them all back, and `rack run` then builds again a program whose build took one.
 
 With a toolchain whose rules cannot take results, every build proves everything but the standard library.
 

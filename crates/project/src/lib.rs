@@ -28,6 +28,7 @@ mod init;
 mod manifest;
 mod members;
 mod proofs;
+mod run;
 mod skills;
 mod source;
 pub(crate) mod txn;
@@ -43,6 +44,7 @@ pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_wit
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, reuse};
+pub use run::{BuildWhy, RunAction, RunFacts, decide_run};
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use source::project_shows_tests;
 pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};

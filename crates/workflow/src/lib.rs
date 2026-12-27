@@ -5,6 +5,7 @@
 //! validates what it chose.
 
 mod archive;
+mod built;
 mod consumer;
 mod declared;
 mod doc;
@@ -30,6 +31,8 @@ pub use quick::{Quick, Trial};
 pub use reach::Reach;
 pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, check_staged, resolve, test_staged};
 
+#[cfg(test)]
+mod built_test;
 #[cfg(test)]
 mod doc_test;
 #[cfg(test)]

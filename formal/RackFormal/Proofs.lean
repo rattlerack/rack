@@ -16,7 +16,7 @@ namespace Rack.Proofs
 
 /-- What a sandboxed run is for. -/
 inductive Purpose where
-  /-- rack build, and the build that rack run does first. -/
+  /-- rack build, and the build that rack run does first where it needs one. -/
   | build
   /-- Making what rack check reads. -/
   | check

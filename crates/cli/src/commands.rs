@@ -205,9 +205,13 @@ never locks again on its own: a stale lock fails with status 5.",
         json: false,
         rest: true,
         steps: &["inputs", "proof results", "build", "result"],
-        what: "build the program and run it confined",
-        more: "Its output is the program's, and so are Ctrl-C and the exit status once it has started:
-rack exits with its status, or 128 plus the signal that ended it.",
+        what: "run the program confined, built first if anything changed",
+        more: "Starts the program that the last build made when its files, its lock, the toolchain, the
+build's options and rack are the same as then, and builds it first otherwise. It says
+which, and what has changed. A program that rack did not build here, or that was changed
+since, is never started. The output is the program's, and so are Ctrl-C and the exit
+status once it has started: rack exits with its status, or 128 plus the signal that
+ended it.",
         ..PLAIN
     },
     Command {
@@ -449,8 +453,8 @@ rack says the command that removes it.",
         what: "remove cached archives nothing needs",
         more: "Removes the cached can and toolchain archives that no running operation holds and no
 installed toolchain came from; what quick checks prepared of each toolchain that none is
-using, which the next check prepares again; and the kept proof results of toolchains that
-are not installed. The catalog and trust state stay. A later offline build may need rack
+using, which the next check prepares again; the kept proof results of toolchains that
+are not installed; and the records of builds whose project or program is gone. The catalog and trust state stay. A later offline build may need rack
 fetch again.",
         result: "{removedBytes, retainedBytes}",
         ..PLAIN
