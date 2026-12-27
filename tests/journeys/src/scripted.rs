@@ -262,12 +262,27 @@ impl Scripted {
     }
 }
 
-/// The script that Rattle's rules write for a trial of a quick check, by the target that makes it: of
-/// a project of its own with a template's proof files.
-fn trial(target: &str) -> Option<String> {
-    let name = target.strip_suffix(".dev")?;
+/// The folder of the module that Bazel made this path for: a member of a workspace is one of its own, and a project alone is
+/// the root.
+fn own_of(path: &str) -> &str {
+    path.split_once("/external/").and_then(|(_, rest)| rest.split('/').next()).unwrap_or("_main")
+}
+
+/// The script that Rattle's rules write for a trial of a quick check, by the path of the target that makes it: it names the
+/// proof files of the module, which are staged in `input`.
+fn trial(input: &Path, path: &str) -> Option<String> {
+    let name = path.rsplit('/').next()?.trim_end_matches(".runfiles").strip_suffix(".dev")?;
     let name = name.strip_suffix(".tests").unwrap_or(name);
-    Some(format!("#!/bin/bash\n./../rattle+/rattle theorem '--trial' '--crate-name' '{name}' '--logic-hashes' 'h' '--spec' 'Lib.antt=specs/Lib.antt' '--antt' 'Lib.antt=proofs/Lib.antt' 'src/{name}.rt'\n"))
+    let (staged, own) = match own_of(path) {
+        "_main" => (input.to_path_buf(), String::new()),
+        own => (input.join(".rack/members").join(own.trim_start_matches("can.").trim_end_matches('+')), format!("../{own}/")),
+    };
+    let named = |option: &str, tree: &str| {
+        let mut files: Vec<String> = fs::read_dir(staged.join(tree)).into_iter().flatten().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        files.sort();
+        files.iter().map(|f| format!(" '{option}' '{f}={own}{tree}/{f}'")).collect::<String>()
+    };
+    Some(format!("#!/bin/bash\n./../rattle+/rattle theorem '--trial' '--crate-name' '{name}' '--logic-hashes' 'h'{}{} '{own}src/{name}.rt'\n", named("--spec", "specs"), named("--antt", "proofs")))
 }
 
 /// What the trial that `spec` runs says when it passes, as every one does: the crate's name is its script's.
@@ -342,12 +357,12 @@ impl Confine for Scripted {
         if !refuted {
             // The compiler leaves an empty theorem for the tests of a crate that has none.
             for r in &spec.results {
-                write(format!("results/{r}"), if r.ends_with(".tests.theorem") { String::new() } else { trial(r.rsplit('/').next().unwrap()).unwrap_or_else(|| PROGRAM.into()) });
+                write(format!("results/{r}"), if r.ends_with(".tests.theorem") { String::new() } else { trial(spec.input.as_ref().unwrap(), r).unwrap_or_else(|| PROGRAM.into()) });
             }
             // What a quick check reads: a trial's script, and no link into the toolchain.
             for t in &spec.trees {
                 let script = t.path.rsplit('/').next().unwrap().strip_suffix(".runfiles").unwrap();
-                write(format!("trees/{}/_main/{script}", t.path), trial(script).expect("a trial's target"));
+                write(format!("trees/{}/{}/{script}", t.path, own_of(&t.path)), trial(spec.input.as_ref().unwrap(), &t.path).expect("a trial's target"));
                 write(format!("links/{}.json", t.path), "{}".into());
             }
         }

@@ -107,8 +107,8 @@ lock; a lock made while it was active still builds, with a warning.
 
 `rack.toml` (but for the project's own `version`), the generated Bazel files or the toolchain no longer match `rack.lock`. Run `rack lock`, and
 review and commit the new lock. If you edited `MODULE.bazel` or `BUILD.bazel` by hand, `rack lock`
-refuses: undo the edit, or run `rack lock --regenerate`, which replaces only those two files and keeps
-your versions in `.rack/reports/`.
+refuses: undo the edit, or run `rack lock --regenerate`, which replaces only those two files, keeps
+your versions and prints where they are. They are never cleared.
 
 ## RESOLUTION (exit 5)
 
@@ -123,7 +123,7 @@ yours, so it [cannot be built](../explanation/trust-and-proofs.md#a-can-without-
 ## BUILD_FAILED, PROOF_FAILED, TEST_FAILED (exit 6)
 
 Your code does not compile, a contract or proof does not check, or a test fails. rack prints what failed
-and where, and `log`, the file in the project's `.rack/reports/` that holds the whole message.
+and where, and `log`, the file that holds the whole message. `rack path log` prints its path again later.
 [Failure reports](../reference/cli.md#failure-reports) lists the fields and files.
 
 **A proof or the compiler**: each error comes first with its file and line, then each goal that is not
@@ -137,7 +137,7 @@ error: a proof does not check: //:wire.tests (RattleTheorem)
       goal returns-clause-fits
       -- The hypotheses hold, and the goal fails, where it asks for `n ≤ 16777216`, at `n` = `16777217`
   exitCode: 1
-  log: /home/you/wire/.rack/reports/build.log
+  log: /home/you/.cache/rattlerack/projects/wire-3f9a1c0b7d2e4a58/reports/build.log
 ```
 
 [Rattle error messages and open goals](../reference/rattle-errors.md) has the messages by their words. If the goal is false, fix the code or its contract. If it is true, answer it by its name in `proofs/`: the log has the
@@ -161,7 +161,7 @@ error: tests failed: //:wire_test failed
     the test is at src/tests.rt:119
     it gave no message: Rattle's assertions print one only in an unconfined crate
   exitCode: 3
-  log: /home/you/wire/.rack/reports/test.log
+  log: /home/you/.cache/rattlerack/projects/wire-3f9a1c0b7d2e4a58/reports/test.log
 ```
 
 Outside an unconfined crate, Rattle's `assert!`, `assert_eq!` and `panic!` print neither a message nor their

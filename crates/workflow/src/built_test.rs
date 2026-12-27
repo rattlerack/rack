@@ -25,18 +25,18 @@ struct Machine {
     started: Arc<Mutex<Vec<Vec<u8>>>>,
     /// The file that the user writes to while Bazel builds.
     edits: Option<PathBuf>,
-    /// The project whose program never starts, as when the sandbox has no room for it.
+    /// The home of the project whose program never starts, as when the sandbox has no room for it.
     never_starts: Option<PathBuf>,
 }
 
 /// The folders that programs of the project are staged from.
-fn staged_from(dir: &Path) -> usize {
-    fs::read_dir(dir.join(".rack")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".rack-tmp-run-")).count()
+fn staged_from(home: &Path) -> usize {
+    fs::read_dir(home).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".rack-tmp-run-")).count()
 }
 
 /// Whether another command could have the project now.
-fn is_free(dir: &Path) -> bool {
-    match rack_project::acquire(&dir.join(".rack/project.lock"), Some(std::time::Duration::ZERO)) {
+fn is_free(home: &Path) -> bool {
+    match rack_project::acquire(&home.with_extension("lock"), Some(std::time::Duration::ZERO)) {
         Ok(_) => true,
         Err(e) if e.code == Code::Locked => false,
         Err(e) => panic!("{e}"),
@@ -46,8 +46,8 @@ fn is_free(dir: &Path) -> bool {
 impl Confine for Machine {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
         if let Some(announce) = &spec.announce {
-            if let Some(dir) = &self.never_starts {
-                assert!(staged_from(dir) == 1 && !is_free(dir), "the project is let go before its program has started");
+            if let Some(home) = &self.never_starts {
+                assert!(staged_from(home) == 1 && !is_free(home), "the project is let go before its program has started");
                 return Ok(RunResult { exit_code: 125, ..RunResult::default() });
             }
             let name = spec.command[0].rsplit('/').next().unwrap();
@@ -141,9 +141,15 @@ fn generate(dir: &Path) {
     fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(dir).unwrap()).unwrap()).unwrap();
 }
 
-/// The one record in the user's store.
+/// Every record of every project.
+fn record_files(f: &Fixture) -> Vec<PathBuf> {
+    let homes = fs::read_dir(f.manager.dirs.homes().projects).unwrap().map(|e| e.unwrap().path().join("builds"));
+    homes.flat_map(|d| fs::read_dir(d).into_iter().flatten().map(|e| e.unwrap().path())).collect()
+}
+
+/// The one record that there is.
 fn record_file(f: &Fixture) -> PathBuf {
-    let files: Vec<PathBuf> = fs::read_dir(f.manager.dirs.builds()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    let files = record_files(f);
     let [file] = &files[..] else { panic!("{files:?}") };
     file.clone()
 }
@@ -153,7 +159,7 @@ fn change_record(f: &Fixture, change: impl FnOnce(&mut Record)) {
     let file = record_file(f);
     let mut record = read(&file).unwrap();
     change(&mut record);
-    record.write(&f.manager.dirs.builds(), f.manager.lock_wait).unwrap();
+    record.write(file.parent().unwrap()).unwrap();
     assert_eq!(record_file(f), file);
 }
 
@@ -177,7 +183,7 @@ fn a_build_of_the_same_is_used_by_rack_build_too() {
     let e = f.env();
     let of_library = Machine { bazel: Played::default(), ..Machine::default() };
     for (m, dir, source, first_file, another) in [(machine(), app(&f), "src/main.rt", "app", "app"), (of_library, library(&f, PLAIN), "src/lib.rt", "wire.rti", "wire.rts")] {
-        let out = dir.join(".rack/out");
+        let out = f.at(&dir, "out");
         let start = rack_schema::Time::now().unix();
         let (first, did) = build_again(&f, &e, &m, &dir);
         did.built_first();
@@ -192,7 +198,7 @@ fn a_build_of_the_same_is_used_by_rack_build_too() {
         build_again(&f, &e, &m, &dir).1.built_since(&format!("{source} has changed"));
         // Every file of a library counts, not the first alone.
         fs::write(out.join(another), "other").unwrap();
-        build_again(&f, &e, &m, &dir).1.built_since(".rack/out/");
+        build_again(&f, &e, &m, &dir).1.built_since(&format!("{first_file} is not as it was built"));
         assert_eq!(fs::read(out.join(another)).unwrap(), b"built");
     }
 }
@@ -246,9 +252,9 @@ fn a_failure_on_the_same_files_takes_the_build_back() {
     fs::write(&source, was).unwrap();
     build_again(&f, &e, &m, &dir).1.nothing_built();
     // A build that fails on the same, made because what the last one left was harmed, takes it back too.
-    fs::write(dir.join(".rack/out/app"), "other").unwrap();
+    fs::write(f.at(&dir, "out/app"), "other").unwrap();
     on(&f, &e, &failing(proof("//:app")), &|e| assert!(builds(e, &dir).is_err()));
-    fs::write(dir.join(".rack/out/app"), "built").unwrap();
+    fs::write(f.at(&dir, "out/app"), "built").unwrap();
     build_again(&f, &e, &m, &dir).1.built_first();
 }
 
@@ -432,17 +438,17 @@ fn another_lock_toolchain_option_or_rack_builds_again() {
 fn a_program_that_was_changed_is_never_started() {
     let f = Fixture::new();
     let (e, m, dir) = (f.env(), machine(), app(&f));
-    let program = dir.join(".rack/out/app");
+    let program = f.at(&dir, "out/app");
     build_on(&f, &e, &m, &dir);
     // run_on sees that what is started is what the build made.
     fs::write(&program, "built!").unwrap();
-    run_on(&f, &e, &m, &dir).built_since(".rack/out/app is not as it was built");
+    run_on(&f, &e, &m, &dir).built_since("app is not as it was built");
     fs::remove_file(&program).unwrap();
-    run_on(&f, &e, &m, &dir).built_since(".rack/out/app is not as it was built");
+    run_on(&f, &e, &m, &dir).built_since("app is not as it was built");
     // A link to a file that would do is no file that a build left.
     fs::rename(&program, dir.join("elsewhere")).unwrap();
     std::os::unix::fs::symlink(dir.join("elsewhere"), &program).unwrap();
-    run_on(&f, &e, &m, &dir).built_since(".rack/out/app is not as it was built");
+    run_on(&f, &e, &m, &dir).built_since("app is not as it was built");
 }
 
 #[test]
@@ -462,19 +468,22 @@ fn a_project_from_elsewhere_is_built_here_first() {
     build_on(&f, &e, &m, &dir);
     let theirs = f.temp("theirs");
     fs::rename(&dir, &theirs).unwrap();
-    fs::copy(record_file(&f), theirs.join(".rack/app.json")).unwrap();
-    fs::create_dir(theirs.join(".rack/builds")).unwrap();
-    fs::copy(record_file(&f), theirs.join(".rack/builds").join(record_file(&f).file_name().unwrap())).unwrap();
+    let made = record_file(&f).parent().unwrap().parent().unwrap().to_path_buf();
+    for file in ["out/app", "builds/app.build.json"] {
+        let to = theirs.join(".rack").join(file);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(made.join(file), to).unwrap();
+    }
     // Another place, with this user's own record of the old one.
     run_on(&f, &e, &m, &theirs).built_first();
     // The same place, on the machine of a user who built nothing.
-    rack_project::remove_tree(&f.manager.dirs.builds()).unwrap();
+    rack_project::remove_tree(&f.manager.dirs.homes().projects).unwrap();
     run_on(&f, &e, &m, &theirs).built_first();
     // A record under this project's name that is of another.
     let here = record_file(&f);
     let of_another = app(&f);
     build_on(&f, &e, &m, &of_another);
-    let other = fs::read_dir(f.manager.dirs.builds()).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == "json") && *p != here).unwrap();
+    let other = record_files(&f).into_iter().find(|p| *p != here).unwrap();
     fs::copy(&other, &here).unwrap();
     run_on(&f, &e, &m, &theirs).built_first();
 }
@@ -486,7 +495,7 @@ fn a_damaged_record_is_none_and_the_store_is_the_users_alone() {
     let (e, m, dir) = (f.env(), machine(), app(&f));
     build_on(&f, &e, &m, &dir);
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
-    assert_eq!((mode(&f.manager.dirs.builds()), mode(&record_file(&f))), (0o700, 0o600));
+    assert_eq!((mode(record_file(&f).parent().unwrap()), mode(&record_file(&f))), (0o700, 0o600));
     let whole = fs::read_to_string(record_file(&f)).unwrap();
     // Still a record in form, of another program than was built.
     let digest = rack_project::sha256(b"built");
@@ -553,7 +562,7 @@ fn an_export_that_lacks_a_result_has_the_next_build_made() {
     bundle(&file, &[index(&toolchain, &[(key(1), &one), (key(2), &two)]), (format!("{}.tar", key(1)), one.clone()), (format!("{}.tar", key(2)), two.clone())]);
     proofs_import(&e, &file, None).unwrap();
     let report = |n| Report { schema: 1, toolchain_archive_sha256: toolchain.clone(), steps: vec![Step { step: format!("//:{n}.theorem"), key: key(n), taken: None }], not_proved: vec![] };
-    let last = |n| fs::write(dir.join(".rack/reports").join(REPORT), serde_json::to_vec(&report(n)).unwrap()).unwrap();
+    let last = |n| fs::write(f.at(&dir, "reports").join(REPORT), serde_json::to_vec(&report(n)).unwrap()).unwrap();
     // The last build was of one part, and an earlier one, still in use, of the other.
     last(1);
     change_record(&f, |r| {
@@ -574,12 +583,13 @@ fn a_program_that_never_starts_holds_the_project_to_its_end() {
     let f = Fixture::new();
     let (e, m, dir) = (f.env(), machine(), app(&f));
     build_on(&f, &e, &m, &dir);
-    let m = Machine { never_starts: Some(dir.clone()), ..m };
+    let home = f.at(&dir, "");
+    let m = Machine { never_starts: Some(home.clone()), ..m };
     on(&f, &e, &m, &|e| {
         let sink: Arc<Mutex<Vec<u8>>> = Default::default();
         want_code("a program that never starts", run(e, &dir, &Pick::Here, false, &[], sink.clone(), sink), Code::Internal, "the sandbox could not start app (status 125)");
     });
-    assert!(staged_from(&dir) == 0 && is_free(&dir));
+    assert!(staged_from(&home) == 0 && is_free(&home));
 }
 
 /// Bazel as it answers for the workspace of floor, mid and app, and aside, which none of them uses.
@@ -625,7 +635,7 @@ fn a_workspaces_program_is_built_again_for_the_members_that_it_uses() {
     let f = Fixture::new();
     let top = workspace(&f.temp("ws"));
     let wait = rack_project::Wait { limit: f.manager.lock_wait, progress: &Default::default(), stop: &|| false };
-    rack_project::init_member(&top, &top, "aside", "lib", &generation_toolchain("0.1.0"), None, wait).unwrap();
+    rack_project::init_member(&top, &top, "aside", "lib", &generation_toolchain("0.1.0"), None, &f.manager.dirs.homes(), wait).unwrap();
     lock_members(&f, &top);
     let m = OfMembers(machine());
     let sandbox = || Ok(Box::new(m.clone()) as Box<dyn Confine>);
@@ -698,21 +708,4 @@ fn a_workspaces_program_is_built_again_for_the_members_that_it_uses() {
     add("aside/src/lib.rt");
     assert_eq!(test_all(), ["aside"]);
     assert!(test_all().is_empty());
-}
-
-#[test]
-fn a_prune_forgets_the_builds_that_are_gone() {
-    let f = Fixture::new();
-    let (e, m, dir) = (f.env(), machine(), app(&f));
-    let (no_program, no_project) = (app(&f), app(&f));
-    for dir in [&dir, &no_program, &no_project] {
-        build_on(&f, &e, &m, dir);
-    }
-    fs::remove_file(no_program.join(".rack/out/app")).unwrap();
-    fs::remove_dir_all(&no_project).unwrap();
-    let records = || fs::read_dir(f.manager.dirs.builds()).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|e| e == "json")).count();
-    assert_eq!(records(), 3);
-    assert!(cache_prune(&e).unwrap().removed_bytes > 0);
-    assert_eq!(records(), 1);
-    run_on(&f, &e, &m, &dir).used_what_is_there();
 }

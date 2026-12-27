@@ -15,6 +15,22 @@ pub(crate) fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// How the tests wait for another operation.
+pub(crate) fn wait(limit: Duration) -> Wait<'static> {
+    static NOBODY: std::sync::OnceLock<Progress> = std::sync::OnceLock::new();
+    Wait { limit, progress: NOBODY.get_or_init(Progress::default), stop: &|| false }
+}
+
+/// Opens a project that has its state in its own folder, so that a copy of the folder is a copy of both.
+pub(crate) fn open(dir: &Path) -> Result<Project> {
+    Project::open_within(dir, wait(Duration::from_secs(1)))
+}
+
+/// Homes in the folder of a test.
+pub(crate) fn homes(dir: &Path) -> Homes {
+    Homes { projects: dir.join("cache/projects"), replaced: dir.join("data/replaced") }
+}
+
 fn journal(dir: &Path, line: &str) {
     let mut f = OpenOptions::new().append(true).create(true).mode(0o600).open(dir.join("journal")).unwrap_or_else(|_| std::process::exit(6));
     writeln!(f, "{line}").unwrap_or_else(|_| std::process::exit(6));

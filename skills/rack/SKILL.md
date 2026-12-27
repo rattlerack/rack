@@ -17,8 +17,9 @@ rack is the package manager and build tool of this project, which uses Rattle to
 | `rack.toml` | The project's name, kind (`bin` or `lib`), version, toolchain and dependencies |
 | `src/`, `specs/`, `proofs/`, `lemmas/` | The code with its contracts, what the contracts say, their proofs, and lemmas for other crates |
 | `rack.lock`, `MODULE.bazel`, `BUILD.bazel` | Written by `rack lock`. Never edit them. Commit them with `rack.toml`. |
-| `.rack/` | rack's own, and not committed: `out/` has what was built, `reports/` the logs, and `toolchain` leads to the toolchain, with the library's sources |
-| `rack-workspace.toml` | In a folder above, if several projects share one lock. `rack.lock` and `.rack/` are then beside it. |
+| `rack-workspace.toml` | In a folder above, if several projects share one lock. `rack.lock` is then beside it. |
+
+All of these are committed. What rack makes, such as programs and logs, is in its cache and never in the project: `rack path` prints where.
 
 rack is the only way to build here. It runs the compiler and the proof checker in a sandbox of its own, so don't call them yourself.
 
@@ -63,11 +64,12 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 | To | Run |
 |---|---|
 | Run the program, confined | `rack run -- ARGUMENTS` |
-| Get the program's file | `rack build`, then `.rack/out/NAME` |
+| Get the program's file | `rack build` prints its path, and `rack path` prints it again |
+| Find the last failure's log | `rack path log` |
 | Read the library's sources, with their contracts | search below `TOOLCHAIN/rattle/library/`, where `rack path toolchain` prints `TOOLCHAIN` |
 | Find a verified library, a can | `rack search WORDS`, `rack info NAME` |
 | Use one | `rack add NAME@VERSION`, then `rack lock` |
-| See what the cans of the project offer | `rack doc`, which writes pages to `.rack/doc/` |
+| See what the cans of the project offer | `rack doc`, which prints the path of the first page |
 | Compute a constant with another crate's code | `const-eval = true` in `rack.toml`, above `[dependencies]`, then `rack lock` |
 | Make a project | `rack init NAME --kind bin` or `--kind lib` |
 | Learn a command's arguments, flags and result | `rack --json COMMAND --help` |

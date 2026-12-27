@@ -172,5 +172,5 @@ skills --help
 skills now
 --offline skills
 path --help
-path
-path log
+path out
+--json path out

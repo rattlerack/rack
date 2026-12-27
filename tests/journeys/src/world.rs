@@ -191,15 +191,19 @@ impl World {
         Cmd::new(self, dir, args)
     }
 
-    /// Every file of a folder but rack's state, with its bytes.
+    /// A path in what rack keeps of the project in the world's folder `dir`.
+    pub fn kept(&self, dir: &str, rel: &str) -> PathBuf {
+        let homes = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(self.at("home")))).unwrap().homes();
+        homes.of(&self.at(dir)).unwrap().at(rel)
+    }
+
+    /// Every file of a folder, with its bytes.
     pub fn files(&self, dir: &str) -> Vec<(PathBuf, Vec<u8>)> {
         fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
             let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
             entries.sort();
             for p in entries {
-                if p.file_name().unwrap() == ".rack" {
-                    continue;
-                } else if p.is_dir() {
+                if p.is_dir() {
                     walk(&p, out);
                 } else {
                     out.push((p.clone(), fs::read(&p).unwrap()));

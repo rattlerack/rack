@@ -201,10 +201,10 @@ A can whose proofs the registry has not published for this platform is built wit
 unless `rack verify` proved it here: rack warns of it by name, and proves your own code
 against what it promises. A program that uses one is not proved as a whole.
 
-A program is written to .rack/out/NAME, and a library crate to .rack/out/NAME.EXT. Where
-the files, the lock, the toolchain, the build's options and rack are the same as for the
-last build, that one is used, and rack says so. rack never locks again on its own: a
-stale lock fails with status 5.",
+rack prints the path of the program, or of a library crate's compiled interface, which is
+in rack's cache; `rack path` prints it again. Where the files, the lock, the toolchain, the
+build's options and rack are the same as for the last build, that one is used, and rack
+says so. rack never locks again on its own: a stale lock fails with status 5.",
         result: "{target, artifactPath, unchangedSince, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}]}, unchangedSince null for a new build, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, unchangedSince, verdict, reach}]",
         ..PLAIN
     },
@@ -227,14 +227,25 @@ ended it.",
     },
     Command {
         name: "path",
-        params: &[needed("what", "WHAT", "toolchain: the folder of the toolchain that the project selects")],
+        params: &[Param { field: "what", shown: "WHAT", many: Many::Optional, what: "log, report, docs or toolchain; without it, what was built" }],
+        flags: &[MEMBER],
         offline: true,
-        what: "print where something of the project's is",
-        more: "Prints one path and nothing else, for a script: \"$(rack path toolchain)\" is the folder
-that has the standard library's sources, below rattle/library/, and the toolchain's
-commands, in bin/. It waits for no other command and installs nothing: where the
-toolchain is not installed it fails with status 3.",
-        result: "{path}",
+        what: "print where what was built is, or a log",
+        more: "Prints one path on stdout and nothing else there, so a script can use it, as in
+cp \"$(rack path)\" ~/programs/demo. rack keeps all that it makes for a project in its
+cache, and nothing in the project.
+
+  rack path            the program, or a library crate's interface, of the last build
+                       that passed; stderr says when that was
+  rack path log        the log of the last command that failed, or of the last one
+  rack path report     the trust report of the last rack verify
+  rack path docs       the first of the pages that rack doc wrote
+  rack path toolchain  the folder of the toolchain that the project selects, with the
+                       library's sources in rattle/library/ and its commands in bin/
+
+It waits for no other command, and makes and installs nothing: what is not there fails
+with status 3.",
+        result: "{path, builtAt}, builtAt null but for what was built",
         ..PLAIN
     },
     Command {
@@ -270,7 +281,8 @@ When a file is not as rack wrote it, rack writes nothing and names it.",
         steps: &["inputs", "proofs", "trust report"],
         what: "check every proof again from scratch",
         more: "Checks every proof of the graph, taking no result that was kept, imported or published,
-and writes .rack/reports/trust-report.md: what was checked, and what that trusts.",
+and writes a trust report: what was checked, and what that trusts. It prints the report's
+path, and so does `rack path report`.",
         result: "{toolchain, lockSha256, proofsChecked, trustReportPath}; in a workspace, members: [{name}]",
         ..PLAIN
     },
@@ -280,11 +292,12 @@ and writes .rack/reports/trust-report.md: what was checked, and what that trusts
         offline: true,
         steps: &["inputs", "pages"],
         what: "write the reference pages of the project and its cans",
-        more: "Writes .rack/doc/index.html and a page for each crate: its items with their contracts, as
-the source has them, their documentation, and its files. They are read from the sources
-that rack build proves, with links between the crates, and open with no server and no
-network. It needs a fresh lock and no toolchain, and proves nothing. What a macro writes
-is not shown: the page says where one is called.",
+        more: "Writes a first page and one for each crate, in rack's cache, and prints the first one's
+path: a crate's items with their contracts, as the source has them, their documentation,
+and its files. They are read from the sources that rack build proves, with links between
+the crates, and open with no server and no network. It needs a fresh lock and no
+toolchain, and proves nothing. What a macro writes is not shown: the page says where one
+is called.",
         result: "{path, crates: [{name, version, own, path}]}",
         ..PLAIN
     },
@@ -342,7 +355,7 @@ lock is then stale.",
     Command {
         name: "lock",
         confines: true,
-        flags: &[switch("regenerate", "replace generated files edited by hand, keeping a copy of each in .rack/reports/")],
+        flags: &[switch("regenerate", "replace generated files edited by hand, keeping a copy of each")],
         steps: &["catalog", "resolve", "cans", "check the graph", "write"],
         what: "resolve the graph and write rack.lock",
         more: "Has Bazel choose each can's version from the signed catalog, and writes rack.lock and the
@@ -476,9 +489,9 @@ rack says the command that removes it.",
         what: "remove cached archives nothing needs",
         more: "Removes the cached can and toolchain archives that no running operation holds and no
 installed toolchain came from; what quick checks prepared of each toolchain that none is
-using, which the next check prepares again; the kept proof results of toolchains that
-are not installed; and the records of builds whose project or program is gone. The
-catalog and trust state stay. A later offline build may need rack fetch again.",
+using, which the next check prepares again; and the kept proof results of toolchains
+that are not installed. The catalog and trust state stay. A later offline build may need
+rack fetch again.",
         result: "{removedBytes, retainedBytes}",
         ..PLAIN
     },

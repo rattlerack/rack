@@ -31,6 +31,10 @@ pub fn able() -> Value {
     })
 }
 
+fn homes(dir: &Path) -> rack_project::Homes {
+    rack_project::Homes { projects: dir.join("kept/projects"), replaced: dir.join("kept/replaced") }
+}
+
 /// A project and an editor of it.
 pub struct Editor {
     pub dir: PathBuf,
@@ -67,7 +71,7 @@ impl Editor {
         let program = dir.join("rack");
         let ((input, to), (output, out)) = (std::io::pipe().unwrap(), std::io::pipe().unwrap());
         let installs = dir.join("installs");
-        let stores = rack_lsp::Stores { cache: rack_transport::Cas::new(dir.join("cache")), toolchains: dir.join("toolchains") };
+        let stores = rack_lsp::Stores { cache: rack_transport::Cas::new(dir.join("cache")), toolchains: dir.join("toolchains"), homes: homes(&dir) };
         let server = std::thread::spawn(move || {
             let setup = rack_lsp::Setup { program, version: "1", installs, stores, stop: Box::new(|| false) };
             rack_lsp::serve(setup, BufReader::new(input), out).unwrap();
@@ -109,6 +113,11 @@ impl Editor {
         let at = self.dir.join(file);
         fs::create_dir_all(at.parent().unwrap()).unwrap();
         fs::write(at, text).unwrap();
+    }
+
+    /// Where the files of the cans of a project are laid out.
+    pub fn cans(&self, project: &str) -> PathBuf {
+        homes(&self.dir).of(&self.dir.join(project)).unwrap().at("editor/cans")
     }
 
     pub fn text(&self, file: &str) -> String {

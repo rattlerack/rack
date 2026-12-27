@@ -24,7 +24,7 @@ Every command takes these flags, before its name or after it:
 | `--color WHEN` | `auto`, the default, colours a terminal; `always`; `never`. |
 | `--json` | Print [records](#records) on stdout, one a line, the last of them the result. `run` and `lsp` take no `--json`: the program, and the protocol, own stdout. |
 | `--input FILE` | Read the command's arguments and flags [as JSON](#input-as-json) from FILE, or from stdin for `-`. |
-| `--offline` | Use no network. Allowed for `doctor`, `toolchain list`, `search`, `info`, `deps`, `check`, `build`, `test`, `verify` and `run`; every other command refuses it. Needs a cached catalog and every input on disk; rack says that later yanks and revocations are unknown. |
+| `--offline` | Use no network. Allowed for `doctor`, `toolchain list`, `search`, `info`, `deps`, `check`, `build`, `test`, `verify`, `run`, `doc` and `path`; every other command refuses it. Needs a cached catalog and every input on disk; rack says that later yanks and revocations are unknown. |
 | `-v` | Say more: digests, addresses and each action of a build. |
 | `-q` | Say only errors. |
 | `--help`, `-h` | Print the command's help, or rack's, and exit. With `--json` the help is a record: a command's arguments, flags, steps and result. |
@@ -139,7 +139,7 @@ after Ctrl-C too:
 
 ```text
 {"type":"step","step":"build","index":3,"of":4,"state":"running","done":128,"total":209,"unit":"actions","what":"Checking the theorem of //:app"}
-{"type":"result","ok":true,"result":{"target":"//:app","artifactPath":"/home/you/app/.rack/out/app","verdict":true,"toolchain":"0.1.0","proofsChecked":true,"proofResults":null,"notProved":[]}}
+{"type":"result","ok":true,"result":{"target":"//:app","artifactPath":"/home/you/.cache/rattlerack/projects/app-9d3e71c04ab8f652/out/app","verdict":true,"toolchain":"0.1.0","proofsChecked":true,"proofResults":null,"notProved":[]}}
 ```
 
 The answer is the only line of a command that is over at once, unless there is something to note, and of any command with
@@ -193,19 +193,19 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `add NAME@MINIMUM...` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none. The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
 | `remove NAME...` | Removes direct dependencies. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
 | `update NAME@MINIMUM...` | Changes direct dependencies' minimums and locks again, all together or not at all. | as `lock` |
-| `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and toolchain, fetches and checks the selected archives, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files and keeps the old ones in `.rack/reports/`. The same manifest and catalog give the same lock bytes. | `{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}` |
+| `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and toolchain, fetches and checks the selected archives, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files, keeps the old ones among [the copies that nothing clears](#files), and prints where. The same manifest and catalog give the same lock bytes. | `{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}` |
 | `deps` | The locked graph, from the project alone. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies}]` |
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
-| `build` | Builds the project from its lock, and copies the result to `.rack/out/`, or uses the last build [if nothing has changed since](#when-rack-builds). A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out, with a warning. It fails with `RESOLUTION` (exit 5), before it builds anything, when that leaves a can to be built without proofs whose own `#![targets(…)]` does not name this platform. | `{target, artifactPath, unchangedSince, verdict, toolchain, proofsChecked, proofResults, notProved}`. `verdict` is whether a program was proved as a whole, or null for a library. `proofsChecked` is `false` when the proofs of a can were left out, and `notProved` lists each such can, `{name, version, provedOn}`, with the platforms that have its proofs. `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results and where nothing was built. `unchangedSince` is the time of the build that was used, such as `2026-12-27T14:02:11Z`, or null for a new one; in a workspace each of the `members` has its own |
+| `build` | Builds the project from its lock, or uses the last build [if nothing has changed since](#when-rack-builds), and prints the path of the result: a program's executable, or a library's compiled interface. It is in [the project's folder in rack's cache](#where-things-are), and `rack path` prints it again. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out, with a warning. It fails with `RESOLUTION` (exit 5), before it builds anything, when that leaves a can to be built without proofs whose own `#![targets(…)]` does not name this platform. | `{target, artifactPath, unchangedSince, verdict, toolchain, proofsChecked, proofResults, notProved}`. `verdict` is whether a program was proved as a whole, or null for a library. `proofsChecked` is `false` when the proofs of a can were left out, and `notProved` lists each such can, `{name, version, provedOn}`, with the platforms that have its proofs. `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results and where nothing was built. `unchangedSince` is the time of the build that was used, such as `2026-12-27T14:02:11Z`, or null for a new one; in a workspace each of the `members` has its own |
 | `test [NAME] [--again]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. Where [nothing has changed](#when-rack-builds) since they passed, it runs nothing and says when that was; `--again` runs them all the same. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It leaves out the proofs that `build` does, and keeps no result. | `{target, tests, notRun, unchangedSince, passed, only, notProved}`: `tests` names each that ran, `notRun` counts those that NAME left out, `unchangedSince` is when they passed if they did not run again, or null, `only` is NAME or null, and `notProved` is as for `build`; for a project without tests, `target` is null and `tests` empty |
-| `verify` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, and writes the trust report `.rack/reports/trust-report.md`. It keeps what it proved for later builds. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
+| `verify` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, writes the trust report, and prints its path. It keeps what it proved for later builds. | `{toolchain, lockSha256, proofsChecked, trustReportPath}` |
 | `run [-- ARGS...]` | Runs the program in the sandbox with ARGS. It starts the one that the last build made if nothing has changed since, and [builds it first](#when-rack-builds) otherwise. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
-| `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to `.rack/doc/`, in place of those there. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
-| `path toolchain` | Prints the folder of the installed toolchain that the project selects, and nothing else, so that a script can use it: `$(rack path toolchain)/rattle/library/` has the sources of the standard library, and `bin/` the compiler and AnTT. It reads `rack.toml` alone, waits for no other command, and installs nothing: a toolchain that is not installed is `TOOLCHAIN_MISSING` (exit 3). | `{path}` |
+| `doc [--private] [--open]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to its folder in rack's cache, in place of those there, and prints the path of the first. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. | `{path, crates: [{name, version, own, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can |
+| `path [WHAT] [--member NAME]` | Prints [where something is](#where-things-are): what was built, or `log`, `report`, `docs` or `toolchain`. | `{path, builtAt}`: `builtAt` is when it was built, such as `2026-12-27T14:02:11Z`, and null for all but what was built |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `skills` | Writes [the skills of an AI agent](#an-agents-skills) into the project, or at the top of its workspace, for its toolchain. Uses no network. | `{toolchain, written, unchanged, removed}`: the paths of the files and links written, of those that were right already, and of those that an earlier rack wrote and this one does not have |
-| `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, the kept proof results of toolchains that are not installed, and the records of builds and tests whose project or build is gone. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
+| `cache prune` | Removes cached archives that no installed toolchain record or running operation needs, what quick checks prepared of each toolchain that none is using, and the kept proof results of toolchains that are not installed. Catalogs and trust state stay. A later offline build may need `rack fetch` again. | `{removedBytes, retainedBytes}` |
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made, of each member in a workspace, to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. In the second case the next `rack build` builds again, so that you can export after it. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. Imported results save proof steps, but do not end the warning of [a can without published proofs](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack verify` does. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
@@ -233,7 +233,7 @@ downloaded. A second command that needs it meanwhile waits for the first. With `
 what the last one proved, so it does again only what an edit changed. A pass says that no goal is open in either; a
 crate that has no tests is checked all the same. When rack cannot tell from a trial's answer that it checked the
 crate, it fails with `INTERNAL`, and nothing counts as proved. A pass is not a build's pass: the proofs are not linked, the
-contracts of the project's cans are taken as they are, no test runs, and nothing is written to `.rack/out`.
+contracts of the project's cans are taken as they are, no test runs, and the last build stays as it is.
 `rack build`, `rack test` and `rack verify` check everything afresh and read nothing that it keeps.
 
 The first check with a toolchain has Bazel prepare what every project's check reads, and the first with a lock what
@@ -256,7 +256,7 @@ build, when all of these are the same as then:
 - rack's version;
 - each [imported proof result](../explanation/trust-and-proofs.md#whose-checks-you-take) that the build took, which must still
   be kept;
-- the program, or every file of the library, in `.rack/out/`, byte for byte, and on a Mac the file beside a program that says what
+- the program, or every file of the library, byte for byte, and on a Mac the file beside a program that says what
   its verdict does not cover.
 
 Otherwise they build. In a workspace this is decided for each member, and `rack build` makes only the members that changed and
@@ -285,8 +285,8 @@ failed is the build or a proof: in `build`, `run`, `test`, `verify` or `can prep
 program is built without its tests; in `verify` and `can prepare` it does. That the tests passed is taken back by any of these failures. A command that was cancelled, or that ran out of memory or
 time, says nothing of the project, and changes nothing.
 
-rack compares with records that it keeps in `$XDG_CACHE_HOME/rattlerack/builds/`, and never with anything in the project. So
-it builds a project that you got with a `.rack/` in it, and one that you moved or copied.
+rack compares with records that it keeps in [the project's folder in its cache](#where-things-are), and never with anything in the
+project. So it builds a project that you moved or copied, and each worktree of a repository for itself.
 
 ### Which commands wait for each other
 
@@ -365,7 +365,7 @@ sets one up. It serves every project whose files are opened, each by the nearest
 | | Marks each entry of the check's [`failures`](#failure-reports) at its line and column, and each of its goals on the goal's line. What has no place in a source file is marked in `rack.toml`, or `rack-workspace.toml`. A file that was edited since the check began keeps the marks it had. In a workspace, the files of the members that the check did not get to keep theirs too, and say that they are not checked. |
 | | When the check fails for no fault of the code, such as `STALE_LOCK` or `TOOLCHAIN_MISSING`, marks the first line of the manifest and of every open file with that code and what to do, and shows it as a message once. |
 | opens a `.antt` file | Starts the AnTT of the project's toolchain, confined with at most 8 GiB of memory and 4 cores, and passes hover, definition, formatting and semantic tokens on to it. It holds the toolchain, which cannot be removed meanwhile, and neither the project nor a check. |
-| asks for the hover or the definition of a name in a `.rt` file | Answers from the source, with no check: the text of open files as they are, the cans of `rack.lock` from the cache, and the library of the project's toolchain. Hover gives the declaration with its contract, its conditions, whether it is total, its documentation and where it is from, in Markdown if the editor takes that. A can's files are laid out in `.rack/editor/cans/` for a definition to open. A new `rack.lock` or toolchain counts from the next request on. The log says once what is missing. Where `.rack`, `.rack/editor` or `.rack/editor/cans` is a link or a file, nothing is made or removed there, and nothing of the cans is shown. |
+| asks for the hover or the definition of a name in a `.rt` file | Answers from the source, with no check: the text of open files as they are, the cans of `rack.lock` from the cache, and the library of the project's toolchain. Hover gives the declaration with its contract, its conditions, whether it is total, its documentation and where it is from, in Markdown if the editor takes that. A can's files are laid out, read-only, in [the project's folder in rack's cache](#where-things-are) for a definition to open. A new `rack.lock` or toolchain counts from the next request on. The log says once what is missing. |
 | asks for the hover or the definition of anything in the body of a function in a `.rt` file | Also asks `bin/rattle-names` of the project's toolchain, where it has one, for the type and for the item. It is given the crate's source files, as the editor has them, with the interfaces that the last check prepared for this `rack.lock` and toolchain; before there are any, the source alone answers. Where the source settles an item, that one is shown, and the log says if the program names another. The program is confined: it sees nothing of the project's folder and has no network, 1 GiB of memory and 1 core. One runs for each crate that is asked about, at most 4 at once, and ends after 5 minutes without a question. An answer that takes over 2 seconds, or 10 for the first, costs that answer and a new start; three ends within a minute leave the program alone until a file is saved. |
 | asks which names can stand at a place in a `.rt` or `.rs` file (`textDocument/completion`) | Gives at most 200, the best first, and says with `isIncomplete` that there are more or that the next letter may bring others. In the body of a function `bin/rattle-names` lists them: it tries each with the compiler's own checker, and has 60 ms. Macros, and all names outside a body or where the program gives no list, are those that the source alone settles. Each entry has its signature or type, and the edit that puts the name in the place of the word there. A newer request for the same document has the older one answered at once with an empty list. |
 | asks for more of such an entry (`completionItem/resolve`) | Adds its documentation, as hover shows it. |
@@ -396,6 +396,7 @@ The protocol has no request for goals, so `rack lsp` has one of its own, for a p
 | `goals` | the open goals, each with the parts that [`check --json`](#a-goal-under---json) gives, but with all that is known there in `known`; `answer`, the name of its proof; `location`, null once the function is edited; `canStart`, whether its proof can be started, or `whyNot`; `answered`, the location of an answer that `proofs/` declares and the check did not take, or null; and `lastSeen`, true for a goal that has an answer which does not check: it is as the last check before that listed it |
 | `nearest` | the index of the goal nearest the position, or null |
 | `moreGoals` | how many more the log has |
+| `log` | the path of the check's log, or null when it left none |
 | `errors` | the errors in the function without goals, and those in its proofs, each with `message`, `place`, `location` and `proof`, the proof's name |
 | `advice` | what the compiler says about how to go on |
 | `proofs` | what `proofs/` declares for the function, each with `name` and `location` |
@@ -451,7 +452,7 @@ one in the folder or above it. A project below a workspace that does not list it
 
 | Flag | Meaning |
 |---|---|
-| `--member NAME` | With `check`, `build`, `test`, `verify`, `doc` and `run`: only for the member NAME. |
+| `--member NAME` | With `check`, `build`, `test`, `verify`, `doc`, `run` and `path`: only for the member NAME. |
 | `--all` | With `check`, `build`, `test`, `verify` and `doc`: for every member. |
 
 Outside a workspace both are refused. `check NAME`, which checks some functions, takes one member.
@@ -588,7 +589,8 @@ the log`, and so do those after it. `cut` is true for each of these goals.
 
 ### Where the reports are
 
-Each command replaces its own files in `.rack/reports/`, whether it succeeds or fails. `can prepare --recipe` writes them to `reports/` in its `--out` folder:
+They are in `reports/`, in [the project's folder in rack's cache](#where-things-are). `rack path log` prints the path of the one to read.
+Each command replaces its own files there, whether it succeeds or fails. `can prepare --recipe` writes them to `reports/` in its `--out` folder:
 
 | File | Written by | What it holds |
 |---|---|---|
@@ -601,23 +603,66 @@ Each command replaces its own files in `.rack/reports/`, whether it succeeds or 
 | `build-events.json`, `test-events.json`, `verify-events.json` | the same commands | Bazel's build events |
 
 The logs hold what was written as it was, so they name files by their paths inside rack's sandbox: there,
-`/scratch/workspace` is the project, or holds each member NAME of a workspace in `.rack/members/NAME`, which Bazel calls
+`/scratch/workspace` is the project, or holds each member NAME of a workspace in `.rack/members/NAME` there, which Bazel calls
 `external/can.NAME+`. `check.log` names them from the project's folder.
 
 ## Files
 
 | Path | What it holds |
 |---|---|
-| `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record |
-| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `builds/`, records of the last build of each project and member and of the last pass of its tests, by which rack tells [whether to build or test](#when-rack-builds); `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
+| `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record; `replaced/NAME-ID/`, for each project copies of the files that you edited by hand and rack replaced. Nothing clears them, since nobody can make them again |
+| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `projects/NAME-ID/`, [what rack makes for each project](#where-things-are); `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
 | `$XDG_CONFIG_HOME/rattlerack/config.json` (default `~/.config/rattlerack/`) | the default toolchain |
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |
 | `PROJECT/MODULE.bazel`, `PROJECT/BUILD.bazel` | generated from the manifest and lock; commit them or regenerate them |
 | `PROJECT/.agents/`, `PROJECT/.claude/` | after `rack skills`: [the skills of an AI agent](#an-agents-skills); commit them |
-| `PROJECT/.rack/` | ignored by version control: `check/` (what the quick check keeps), `doc/` (the [reference pages](#reference-pages) that `rack doc` writes), `editor/` (for `rack lsp`: `cans/`, the files of the locked cans, read-only, and how AnTT finds the project's files, while it runs), `out/` (built artifacts) and `reports/` ([the logs of the last build, tests and verification](#failure-reports), the trust report) |
 
-In a workspace, `rack.lock` and `.rack/` are at its top, beside `rack-workspace.toml`, and members have neither.
+In a workspace, `rack.lock` is at its top, beside `rack-workspace.toml`, and members have none.
+
+A cache on another disk than your home folder's works as well: set `XDG_CACHE_HOME` to a folder there. What quick checks keep takes
+the most room, from tens to hundreds of megabytes for each project.
+
+### Where things are
+
+A project holds only what you commit. All that rack makes for it goes to a folder of its own in rack's cache,
+`$XDG_CACHE_HOME/rattlerack/projects/NAME-ID/`, where NAME is the name of the project's folder and ID is made from its whole path. Do
+not build that path yourself: rack prints it.
+
+| Command | Prints the path of |
+|---|---|
+| `rack path` | what the last build that passed made: the program, or a library's compiled interface. stderr says when that was. At the top of a workspace, name the member with `--member NAME` |
+| `rack path log` | the log of the last command that failed, until that command passes; if none failed, the last log |
+| `rack path report` | the trust report of the last `rack verify` |
+| `rack path docs` | the first of the [reference pages](#reference-pages) |
+| `rack path toolchain` | the folder of the installed toolchain that the project selects: `rattle/library/` there has the sources of the standard library, and `bin/` the compiler and AnTT |
+
+It prints one path on stdout and nothing else there, so that a script can use it:
+
+```sh
+cp "$(rack path)" ~/programs/demo
+```
+
+It waits for no other command, so it answers while a build runs, and it makes and installs nothing. What is not there fails with
+`CACHE_MISS` (exit 3), and the message says which command makes it. A toolchain that is not installed is `TOOLCHAIN_MISSING` (exit 3).
+
+| In the project's folder | What it holds |
+|---|---|
+| `out/` | what was built: `NAME`, or `NAME.EXT` for each file of a library |
+| `reports/` | [the logs](#where-the-reports-are) and the trust report |
+| `check/` | what the quick check keeps for the next one |
+| `doc/` | the reference pages |
+| `builds/` | records of the last build of each member and of the last pass of its tests, by which rack tells [whether to build or test](#when-rack-builds) |
+| `editor/` | for `rack lsp`: `cans/`, the files of the locked cans, read-only, and how AnTT finds the project's files, while it runs |
+| `project.json` | the project's path, and when rack last worked on it |
+
+Only you can read the folder. To let somebody else run a program, copy it out.
+
+Each folder on disk is a project of its own. Two worktrees of a repository, or a project and its copy, never take each other's builds,
+logs or records. A project that you move is new to rack, which builds it again.
+
+Where a project has a `.rack/` of an earlier rack, the first command that works on the project removes it and says so. rack reads nothing
+in it. It moves copies of files that you edited by hand to `replaced/`, and leaves files there that rack did not make.
 
 ## The workspace's file
 

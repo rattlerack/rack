@@ -9,7 +9,7 @@ use rack_schema::{Lock, LockedCan, LockedMember, Manifest, ToolchainManifest};
 
 use super::*;
 use crate::generate_test::{demo, test_toolchain};
-use crate::race_test::temp_dir;
+use crate::race_test::{open, temp_dir, wait};
 
 fn read(path: &std::path::Path) -> String {
     match fs::read(path) {
@@ -22,19 +22,17 @@ fn files(pairs: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.as_bytes().to_vec())).collect()
 }
 
-const SECOND: Duration = Duration::from_secs(1);
-
 #[test]
 fn commit_replaces_every_file() {
     let dir = temp_dir("commit");
     fs::write(dir.join(MANIFEST_FILE), "old manifest").unwrap();
-    let p = Project::open(&dir, SECOND).unwrap();
+    let p = open(&dir).unwrap();
     p.commit(&files(&[(MANIFEST_FILE, "m"), (LOCK_FILE, "l"), (MODULE_FILE, "mod")])).unwrap();
     for (name, want) in [(MANIFEST_FILE, "m"), (LOCK_FILE, "l"), (MODULE_FILE, "mod")] {
         assert_eq!(read(&dir.join(name)), want, "{name}");
     }
     let entries: Vec<String> = fs::read_dir(p.state("")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(entries, vec!["project.lock".to_string()], ".rack holds {entries:?}");
+    assert_eq!(entries, ["project.lock"]);
     assert!(p.commit(&files(&[("src/main.rt", "x")])).is_err(), "a transaction wrote a source file");
     p.close().unwrap();
     remove_tree(&dir).unwrap();
@@ -44,7 +42,7 @@ fn commit_replaces_every_file() {
 /// and its new ones.
 fn cut_off(dir: &std::path::Path, changes: &[(&str, Option<&str>, &str)]) -> std::path::PathBuf {
     let txn = dir.join(STATE_DIR).join("txn");
-    fs::create_dir_all(&txn).unwrap();
+    ensure_private_dir(&txn).unwrap();
     let digest = |text: &str| format!("\"{}\"", sha256(text.as_bytes()));
     let entry = |(name, before, after): &(&str, Option<&str>, &str)| format!("{{\"after\":{},\"before\":{},\"name\":\"{name}\"}}", digest(after), before.map_or("null".into(), digest));
     fs::write(txn.join("journal.json"), format!("[{}]", changes.iter().map(entry).collect::<Vec<_>>().join(","))).unwrap();
@@ -63,7 +61,7 @@ fn open_finishes_a_committed_transaction() {
     let half = dir.join(format!("{TEMP_PREFIX}txn-{MODULE_FILE}"));
     fs::write(&half, "new mo").unwrap();
     let txn = cut_off(&dir, &[(MANIFEST_FILE, Some("old manifest"), "new manifest"), (LOCK_FILE, None, "new lock"), (MODULE_FILE, None, "new module")]);
-    Project::open(&dir, SECOND).unwrap().close().unwrap();
+    open(&dir).unwrap().close().unwrap();
     for (name, want) in [(MANIFEST_FILE, "new manifest"), (LOCK_FILE, "new lock"), (MODULE_FILE, "new module")] {
         assert_eq!(read(&dir.join(name)), want, "the transaction was not finished");
     }
@@ -81,20 +79,20 @@ fn a_file_that_was_edited_since_is_never_written_over() {
         now.iter().for_each(|text| fs::write(dir.join(MANIFEST_FILE), text).unwrap());
         let txn = cut_off(&dir, &[(LOCK_FILE, Some("old lock"), "new lock"), (MANIFEST_FILE, Some("old manifest"), "new manifest")]);
         for _ in 0..2 {
-            let err = Project::open(&dir, SECOND).unwrap_err();
+            let err = open(&dir).unwrap_err();
             assert!(err.code == Code::Io && err.to_string().contains("rack.toml, which was edited since") && err.details["file"] == MANIFEST_FILE, "{what}: {err}");
             assert!(read(&dir.join(LOCK_FILE)) == "old lock" && dir.join(MANIFEST_FILE).exists() == now.is_some() && read(&txn.join(MANIFEST_FILE)) == "new manifest", "{what}");
         }
         // As the error says.
         fs::copy(txn.join(MANIFEST_FILE), dir.join(MANIFEST_FILE)).unwrap();
         remove_tree(&txn).unwrap();
-        Project::open(&dir, SECOND).unwrap().close().unwrap();
+        open(&dir).unwrap().close().unwrap();
         remove_tree(&dir).unwrap();
     }
     let dir = temp_dir("made");
     fs::write(dir.join(LOCK_FILE), "mine").unwrap();
     cut_off(&dir, &[(LOCK_FILE, None, "new lock")]);
-    assert!(Project::open(&dir, SECOND).is_err() && read(&dir.join(LOCK_FILE)) == "mine", "one that was made since");
+    assert!(open(&dir).is_err() && read(&dir.join(LOCK_FILE)) == "mine", "one that was made since");
     remove_tree(&dir).unwrap();
 }
 
@@ -105,9 +103,9 @@ fn open_discards_an_uncommitted_transaction() {
     let dir = temp_dir("discard");
     fs::write(dir.join(LOCK_FILE), "committed lock").unwrap();
     let staging = dir.join(STATE_DIR).join(format!("{TEMP_PREFIX}txn-123"));
-    fs::create_dir_all(&staging).unwrap();
+    ensure_private_dir(&staging).unwrap();
     fs::write(staging.join(LOCK_FILE), "half-written lock").unwrap();
-    Project::open(&dir, SECOND).unwrap().close().unwrap();
+    open(&dir).unwrap().close().unwrap();
     assert_eq!(read(&dir.join(LOCK_FILE)), "committed lock", "an uncommitted transaction changed the lock");
     assert!(!staging.exists(), "the staging folder remains");
     remove_tree(&dir).unwrap();
@@ -118,9 +116,9 @@ fn open_discards_an_uncommitted_transaction() {
 fn open_refuses_a_damaged_transaction() {
     let dir = temp_dir("damaged");
     let txn = dir.join(STATE_DIR).join("txn");
-    fs::create_dir_all(&txn).unwrap();
+    ensure_private_dir(&txn).unwrap();
     let refused = |says: &str| {
-        let err = Project::open(&dir, SECOND).unwrap_err();
+        let err = open(&dir).unwrap_err();
         assert!(err.code == Code::Io && err.to_string().contains(says), "{says}: {err}");
         assert!(!dir.join(LOCK_FILE).exists());
     };
@@ -141,10 +139,10 @@ fn open_refuses_a_damaged_transaction() {
 #[test]
 fn concurrent_operations_are_serialized() {
     let dir = temp_dir("serialized");
-    let p = Project::open(&dir, SECOND).unwrap();
-    assert_eq!(Project::open(&dir, Duration::from_millis(100)).unwrap_err().code, Code::Locked, "a second operation");
+    let p = open(&dir).unwrap();
+    assert_eq!(Project::open_within(&dir, wait(Duration::from_millis(100))).unwrap_err().code, Code::Locked, "a second operation");
     p.close().unwrap();
-    Project::open(&dir, SECOND).expect("after release").close().unwrap();
+    open(&dir).expect("after release").close().unwrap();
     remove_tree(&dir).unwrap();
 }
 
@@ -152,7 +150,7 @@ fn concurrent_operations_are_serialized() {
 #[test]
 fn check_fresh_verdicts() {
     let dir = temp_dir("fresh");
-    let p = Project::open(&dir, SECOND).unwrap();
+    let p = open(&dir).unwrap();
     let m = demo();
     let module = generate_module(&m, &test_toolchain()).unwrap();
     let build = generate_build(&m, false).unwrap();
@@ -210,7 +208,7 @@ fn check_fresh_verdicts() {
 #[test]
 fn a_version_alone_leaves_the_lock_fresh() {
     let dir = temp_dir("version");
-    let p = Project::open(&dir, SECOND).unwrap();
+    let p = open(&dir).unwrap();
     let m = demo();
     let (module, build) = (generate_module(&m, &test_toolchain()).unwrap(), generate_build(&m, false).unwrap());
     fs::write(dir.join(MODULE_FILE), &module).unwrap();

@@ -25,9 +25,11 @@ mod check;
 pub mod folders;
 mod fresh;
 mod generate;
+mod home;
 mod init;
 mod manifest;
 mod members;
+mod old;
 mod proofs;
 mod skills;
 mod source;
@@ -41,6 +43,7 @@ pub use generate::{
     BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, UNPROVED_SUFFIX, generate_build, generate_build_without_verdict, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
+pub use home::{Home, Homes, OUT, REPORTS};
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_with_skills, rename_no_replace};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
@@ -48,7 +51,7 @@ pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, Reco
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use source::project_shows_tests;
 pub use workspace::{Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
-pub use txn::{DEFAULT_PROJECT_WAIT, OUT_DIR, Project, REPORTS_DIR, STATE_DIR, TRANSACTED};
+pub use txn::{DEFAULT_PROJECT_WAIT, Project, STATE_DIR, TRANSACTED};
 
 /// The start of the name of every temporary file or directory rack makes. Whatever carries it
 /// is never installed state: [`clean_temp`] removes it.

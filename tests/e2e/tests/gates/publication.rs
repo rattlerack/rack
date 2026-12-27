@@ -13,12 +13,10 @@ use rack_schema::{ProofReportStep, Review, ToolchainRecord, Status};
 const OWNER: &str = "test-author";
 const OWNER_ID: &str = "11";
 
-/// Commits a project in a repository of its own, which its owner has on GitHub, but for what rack
-/// keeps there.
+/// Commits a project in a repository of its own, which its owner has on GitHub.
 pub fn commit_project(project: &Path) {
     let name = project.file_name().unwrap().to_str().unwrap();
     git(project, &["init", "-q", "-b", "main"]);
-    fs::write(project.join(".git/info/exclude"), ".rack/\n").unwrap();
     git(project, &["remote", "add", "origin", &format!("https://github.com/{OWNER}/{name}")]);
     git(project, &["add", "-A"]);
     git(project, &["commit", "-q", "-m", name]);
@@ -190,7 +188,7 @@ pub fn t07_publication() -> Outcome {
     }
     assert_eq!(file_sha256(text(&first["versionPath"])), file_sha256(text(&second["versionPath"])), "two prepares wrote different tables for the index");
     for report in ["build-events.json", "test-events.json"] {
-        assert!(lib.join(".rack/reports").join(report).is_file(), "prepare kept no {report}");
+        assert!(a.kept(&lib, "reports").join(report).is_file(), "prepare kept no {report}");
     }
     let inside = a.cli(&rack, &lib, 2, &["can", "prepare", "--out", lib.join("out").to_str().unwrap()]);
     assert_eq!(inside["code"], "INVALID_ARGUMENT", "an output inside the project: {inside}");
@@ -232,7 +230,7 @@ pub fn t07_publication() -> Outcome {
     user.cli(&rack, &project, 0, &["add", "demo_can@0.1.0"]);
     user.cli(&rack, &project, 0, &["lock"]);
     let built = user.cli(&rack, &project, 0, &["build"]);
-    let report: serde_json::Value = serde_json::from_slice(&fs::read(project.join(".rack/reports/proof-results.json")).unwrap()).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(user.kept(&project, "reports/proof-results.json")).unwrap()).unwrap();
     let of_can: Vec<_> = report["steps"].as_array().unwrap().iter().filter(|s| text(&s["step"]).starts_with("@demo_can//")).collect();
     assert!(of_can.len() >= 3 && of_can.iter().all(|s| s["taken"] == "published"), "{report}");
     assert_eq!(built["proofResults"]["published"], of_can.len(), "{built}");

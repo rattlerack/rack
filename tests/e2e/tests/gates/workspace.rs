@@ -77,16 +77,16 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     let lock = fs::read(top.join("rack.lock")).unwrap();
     let folders: Vec<String> = Lock::parse(&lock).unwrap().members.into_iter().map(|m| m.folder).collect();
     assert_eq!(folders, ["app", "crates/floor", "crates/mid"]);
-    assert!(!mid.join("rack.lock").exists() && !mid.join(".rack").exists() && !top.join("MODULE.bazel").exists());
+    assert!(!mid.join("rack.lock").exists() && !top.join("MODULE.bazel").exists());
     assert_eq!(names(&cli(&top, 0, &["deps"])), ["ws_floor", "ws_mid", "ws_app"]);
 
     // All of them from the top, and one from its folder or by its name.
     let built = cli(&top, 0, &["build"]);
     assert!(names(&built) == ["ws_floor", "ws_mid", "ws_app"] && built["proofsChecked"] == true, "{built}");
-    assert_eq!(Command::new(top.join(".rack/out/ws_app")).status().unwrap().code(), Some(7), "the program's exit status, floor's level");
+    assert_eq!(Command::new(a.kept(&top, "out/ws_app")).status().unwrap().code(), Some(7), "the program's exit status, floor's level");
     let tested = cli(&top, 0, &["test"]);
     assert!(tested["passed"] == true && tested["members"][0]["tests"][0] == "ws_floor::is_seven" && tested["members"][2]["tests"][0] == "ws_app::is_mids", "{tested}");
-    assert!(top.join(".rack/reports/test.ws_mid.log").exists());
+    assert!(a.kept(&top, "reports/test.ws_mid.log").exists());
     assert_eq!(names(&cli(&mid, 0, &["test"])), ["ws_mid"]);
     let ran = a.raw(&rack, &top, &["run", "--member", "ws_app"]);
     assert_eq!(ran.code, 7, "{ran:?}");
@@ -117,7 +117,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     cli(&mid, 0, &["check"]);
     let e = cli(&mid, 6, &["test"]);
     let failure = &e["details"]["failures"][0];
-    assert!(e["code"] == "TEST_FAILED" && failure["declaredFile"] == "crates/mid/src/lib.rt" && text(&e["details"]["log"]).ends_with(".rack/reports/test.ws_mid.log"), "{e}");
+    assert!(e["code"] == "TEST_FAILED" && failure["declaredFile"] == "crates/mid/src/lib.rt" && text(&e["details"]["log"]).ends_with("/reports/test.ws_mid.log"), "{e}");
     fs::write(&source, &good).unwrap();
     cli(&mid, 0, &["test"]);
 

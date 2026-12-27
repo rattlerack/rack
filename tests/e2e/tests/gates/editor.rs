@@ -417,7 +417,7 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     assert!(marks.len() == 1 && text(&marks[0]["message"]).contains("in no rack project"), "{marks:?}");
 
     // A server that is killed leaves no AnTT running.
-    let layouts = project.join(".rack/editor");
+    let layouts = a.kept(&project, "editor");
     let running = |want: usize, what: &str| {
         let start = Instant::now();
         while fs::read_dir(&layouts).unwrap().count() != want {
@@ -458,7 +458,7 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     };
     let (hover, file, declared) = named(&mut e, "Some(", "level");
     assert!(hover.contains("pub fn level() -> u8\n    ensures { result ≡ 10 }") && hover.contains("This release's level."), "{hover}");
-    assert!(file.starts_with(levels.join(".rack/editor/cans")) && declared == "pub fn level() -> u8", "{}: {declared}", file.display());
+    assert!(file.starts_with(a.kept(&levels, "editor/cans")) && declared == "pub fn level() -> u8", "{}: {declared}", file.display());
     let (hover, file, declared) = named(&mut e, "-> ", "Option");
     assert!(hover.contains("enum Option<T>") && hover.contains(&format!("Rattle {}", manifest.id)), "{hover}");
     assert!(file.starts_with(a.home.join("data/rattlerack/toolchains")) && declared.contains("enum Option<T>"), "{}: {declared}", file.display());

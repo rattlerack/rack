@@ -8,7 +8,7 @@ use rack_project::{Member, Skills};
 use rack_publish::{Compared, Difference};
 use rack_toolchain::{Installed, Manager};
 use rack_terminal::Choice;
-use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick};
+use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick, What};
 
 use crate::Context;
 use crate::discover::{cans, versions};
@@ -123,7 +123,7 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
         None => match &top {
             Some(top) => {
                 let wait = rack_project::Wait { limit: m.lock_wait, progress: &s.progress, stop: &|| ctx.cancel.is_cancelled() };
-                rack_project::init_member(top, &cwd, &name, &kind, &installed.manifest, skills.as_ref(), wait)
+                rack_project::init_member(top, &cwd, &name, &kind, &installed.manifest, skills.as_ref(), &m.dirs.homes(), wait)
             }
             None => rack_project::init_with_skills(&cwd, &name, &kind, &installed.manifest, skills.as_ref()),
         },
@@ -150,7 +150,11 @@ pub(crate) fn skills(s: &Session) -> Result<Answer> {
     let place = rack_project::locate(&s.ctx.cwd()?)?;
     let skills = Skills::of(place.read()?.toolchain())?;
     let wait = rack_project::Wait { limit: rack_project::DEFAULT_PROJECT_WAIT, progress: &s.progress, stop: &|| s.ctx.cancel.is_cancelled() };
-    let p = rack_project::Project::open_telling(&place.top, wait)?;
+    let p = {
+        // The folders alone: nothing of the registry is read, so a rack that knows none writes them too.
+        let dirs = rack_toolchain::Dirs::from_env(s.ctx.getenv)?;
+        rack_project::Project::open(&place.top, &dirs.homes(), wait)?
+    };
     let did = p.write_skills(&skills);
     p.close()?;
     let did = did?;
@@ -252,6 +256,18 @@ pub(crate) fn run(s: &Session) -> Result<i32> {
     Ok(status)
 }
 
+/// What rack path is asked for.
+fn what(asked: Option<&str>) -> Result<What> {
+    Ok(match asked {
+        None => What::Built,
+        Some("log") => What::Log,
+        Some("report") => What::Report,
+        Some("docs") => What::Docs,
+        Some("toolchain") => What::Toolchain,
+        Some(other) => return Err(Error::new(Code::InvalidArgument, format!("rack has no path of {}: ask for log, report, docs or toolchain, or for nothing, which is what was built", rack_publish::go_quote(other)))),
+    })
+}
+
 pub(crate) fn project_command(s: &Session) -> Result<Answer> {
     let (ctx, line, offline) = (s.ctx, s.line, s.global.offline);
     let pick = match (line.one("member"), line.on("all")) {
@@ -266,10 +282,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         "add" => requirements(s, "a can to add", "there is no can to add", |n| Ok(n.libraries(&s.catalog()?.parsed)))?,
         "update" => requirements(s, "a dependency to update", "rack.toml has no dependency", |n| Ok(n.dependencies()))?,
         "remove" if line.all("cans").is_empty() => vec![s.chosen("cans", "a dependency to remove", false, "rack.toml has no dependency", Near::read(s).map(|n| n.dependencies()))?],
-        "path" => match line.one("what") {
-            Some("toolchain") => vec![],
-            what => return Err(Error::new(Code::InvalidArgument, format!("{}: `rack path toolchain` prints the toolchain's folder", what.map_or("what to print the path of is missing".into(), |w| format!("rack has no path of {w}"))))),
-        },
+        "path" => what(line.one("what")).map(|_| vec![])?,
         _ => line.all("cans").to_vec(),
     };
     let m = s.manager()?;
@@ -302,8 +315,10 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             Answer::did(result, format!("toolchain {} and {} can(s) are ready for offline use", r.toolchain, r.cans.len()))
         }),
         "path" => {
-            let path = rack_workflow::toolchain_path(&e, &dir)?.to_string_lossy().into_owned();
-            Ok(Answer::shows(J::obj([("path", J::str(&path))]), format!("{path}\n")))
+            let at = rack_workflow::path(&e, &dir, &pick, what(line.one("what"))?)?;
+            at.built_at.iter().for_each(|at| s.progress.note(format!("built at {}", rack_workflow::clock(*at))));
+            let path = at.path.to_string_lossy().into_owned();
+            Ok(Answer::shows(J::obj([("path", J::str(&path)), ("builtAt", at.built_at.map_or(J::Null, |at| J::str(rack_schema::format_time(at))))]), format!("{path}\n")))
         }
         "build" => rack_workflow::build(&e, &dir, &pick, offline).map(|r| built(&r)),
         "check" => check(s, &e, &dir, &pick),
@@ -430,7 +445,7 @@ fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
         Err(err) if !opts.regenerate && opts.update.is_empty() && err.code == Code::InvalidManifest && err.details.contains_key("files") => {
             let files = err.details["files"].replace(',', " and ");
             let keep = Choice { value: "keep".into(), what: "leave the edit as it is, and lock nothing".into() };
-            let replace = Choice { value: "replace".into(), what: format!("generate it again, with a copy of the edit in {}", rack_project::REPORTS_DIR) };
+            let replace = Choice { value: "replace".into(), what: "generate it again, and keep a copy of the edit".into() };
             match s.confirm(&format!("what to do about {files}, which was edited by hand"), keep, replace)? {
                 Some(true) => {
                     s.answered("regenerate", "");
@@ -704,16 +719,16 @@ mod tests {
     fn a_build_gives_a_reach_only_where_the_verdict_has_one() {
         let json = |reach: Option<&str>| {
             let reach = reach.map(|text| serde_json::from_str(text).unwrap());
-            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/p/.rack/out/app".into(), unchanged_since: None, reach, verdict: Some(true) };
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since: None, reach, verdict: Some(true) };
             let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref(), Some("built app, every proof checked"));
             String::from_utf8(a.result.encode()).unwrap()
         };
-        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"unchangedSince\":null,\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n");
+        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n");
         assert!(json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"#)).contains("\"startsThreads\":false,\"notes\":[\"whole\"]},"));
         assert_eq!(
             json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole"], "thread_notes": ["threads"]}"#)),
-            "{\"target\":\"//:app\",\"artifactPath\":\"/p/.rack/out/app\",\"unchangedSince\":null,\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n"
+            "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n"
         );
     }
 

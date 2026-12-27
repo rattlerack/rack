@@ -155,7 +155,7 @@ fn accepts_as_fresh_a_recorded_project() {
         let lock = recorded_lock(&from, &m);
         let data = encode_lock(&lock).unwrap();
         fs::write(dir.join(LOCK_FILE), &data).unwrap();
-        let p = Project::open(&dir, Duration::from_secs(5)).unwrap();
+        let p = Project::open_within(&dir, rack_project::Wait { limit: Duration::from_secs(5), progress: &Default::default(), stop: &|| false }).unwrap();
         let (l, raw) = read_lock(&dir).unwrap().expect("the lock just written");
         assert_eq!(raw, data);
         p.check_fresh(&alone, Some(&l), &toolchain).unwrap_or_else(|e| panic!("{rel}: {e}"));

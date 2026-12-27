@@ -35,6 +35,8 @@ export interface Answer {
 	goals: Goal[];
 	nearest: number | null;
 	moreGoals: number;
+	/** The log that has all that the check said, when it left one. */
+	log: string | null;
 	errors: { message: string; place: string | null; location: Location | null }[];
 	advice: string;
 	proofs: { name: string; location: Location }[];
@@ -77,7 +79,7 @@ function where(at: Location): string {
 	return `${file}:${at.range.start.line + 1}`;
 }
 
-function goal(g: Goal, i: number, open: boolean): Part {
+function goal(g: Goal, i: number, open: boolean, whole: string): Part {
 	const parts: Part[] = [code(g.statement)];
 	if (g.names !== '') {
 		parts.push(p(`where ${g.names}`));
@@ -90,7 +92,7 @@ function goal(g: Goal, i: number, open: boolean): Part {
 		parts.push({ tag: 'details', key: `known ${g.answer}`, parts: [{ tag: 'summary', text: `What is known (${lines})` }, code(g.known)] });
 	}
 	if (g.cut) {
-		parts.push(p('Some of this is cut: .rack/reports/check.log has it whole.', 'note'));
+		parts.push(p(`Some of this is cut. It is whole in ${whole}.`, 'note'));
 	}
 	const row: Part[] = [];
 	if (g.canStart) {
@@ -125,9 +127,10 @@ export function draw(a: Answer): Part[] {
 	if (a.function !== null) {
 		out.push({ tag: 'h2', parts: [link(a.function.name, 'function', 0)] });
 	}
-	const goals = a.goals.map((g, i) => goal(g, i, a.goals.length === 1 || i === a.nearest));
+	const whole = a.log ?? 'the check\'s log, which `rack path log` finds';
+	const goals = a.goals.map((g, i) => goal(g, i, a.goals.length === 1 || i === a.nearest, whole));
 	if (a.moreGoals > 0) {
-		goals.push(p(`${count(a.moreGoals, 'more open goal')}: see .rack/reports/check.log.`, 'note'));
+		goals.push(p(`${count(a.moreGoals, 'more open goal')}: see ${whole}.`, 'note'));
 	}
 	if (goals.length > 0) {
 		out.push({ tag: 'section', look: a.edited ? 'old' : undefined, parts: goals });

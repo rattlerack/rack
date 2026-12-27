@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_doc::{INDEX, Local, Page, Place, Shelf, Subject, Unshown, local_pages};
+pub(crate) use rack_doc::INDEX;
+use rack_doc::{Local, Page, Place, Shelf, Subject, Unshown, local_pages};
 use rack_failure::{Code, Error, Failure, Result};
 use rack_project::{MANIFEST_FILE, SOURCE_FOLDERS, member_path};
 use rack_schema::{CanRecord, Payload};
@@ -16,7 +17,7 @@ use crate::frozen::{Prepared, prepare_sources};
 use crate::pick::Pick;
 
 /// Where a project's pages are, from its top.
-const DOC: &str = "doc";
+pub(crate) const DOC: &str = "doc";
 
 /// The stylesheet beside a registry's pages.
 const REFERENCE_STYLE: &str = "reference.css";
@@ -120,7 +121,7 @@ pub struct DocResult {
     pub crates: Vec<Documented>,
 }
 
-/// Writes the reference of the members picked, those they use and their locked cans to .rack/doc, in place of what was
+/// Writes the reference of the members picked, those they use and their locked cans to the folder doc in the project's home, in place of what was
 /// there. It reads the sources that a build reads, checked as for one, and proves nothing.
 pub fn doc(e: &Env, dir: &Path, pick: &Pick, offline: bool, private: bool) -> Result<DocResult> {
     let pr = prepare_sources(e, dir, pick, offline)?;

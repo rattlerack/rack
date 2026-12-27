@@ -1,12 +1,23 @@
-Usage: rack path WHAT
+Usage: rack path [WHAT] [--member MEMBER]
 
-Print where something of the project's is.
+Print where what was built is, or a log.
 
-Prints one path and nothing else, for a script: "$(rack path toolchain)" is the folder
-that has the standard library's sources, below rattle/library/, and the toolchain's
-commands, in bin/. It waits for no other command and installs nothing: where the
-toolchain is not installed it fails with status 3.
+Prints one path on stdout and nothing else there, so a script can use it, as in
+cp "$(rack path)" ~/programs/demo. rack keeps all that it makes for a project in its
+cache, and nothing in the project.
 
-  WHAT  toolchain: the folder of the toolchain that the project selects
+  rack path            the program, or a library crate's interface, of the last build
+                       that passed; stderr says when that was
+  rack path log        the log of the last command that failed, or of the last one
+  rack path report     the trust report of the last rack verify
+  rack path docs       the first of the pages that rack doc wrote
+  rack path toolchain  the folder of the toolchain that the project selects, with the
+                       library's sources in rattle/library/ and its commands in bin/
+
+It waits for no other command, and makes and installs nothing: what is not there fails
+with status 3.
+
+  WHAT             log, report, docs or toolchain; without it, what was built
+  --member MEMBER  only the workspace's member of this name
 
 Every command also takes the flags that `rack --help` lists.

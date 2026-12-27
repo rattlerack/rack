@@ -40,7 +40,7 @@ pub struct Env<'a> {
 impl Env<'_> {
     /// Opens the project or workspace of `dir`, telling when that waits for another operation.
     pub(crate) fn open(&self, dir: &Path) -> Result<Open> {
-        Open::at(dir, rack_project::Wait { limit: self.lock_wait, progress: &self.progress, stop: &|| self.cancel.is_cancelled() })
+        Open::at(dir, &self.manager.dirs.homes(), rack_project::Wait { limit: self.lock_wait, progress: &self.progress, stop: &|| self.cancel.is_cancelled() })
     }
 
     pub(crate) fn staged(&self, p: &Project, w: &Workspace, targets: Vec<String>, inst: &Installed, releases: Vec<Release>, overrides: BTreeMap<String, Vec<u8>>) -> Staged {
@@ -392,7 +392,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
             let modified: Vec<String> = modified.into_iter().map(|(name, _)| name).collect();
             return Err(Error::new(
                 Code::InvalidManifest,
-                format!("{} was edited by hand: review the change, then run `rack lock --regenerate`, which keeps a copy in {}", modified.join(" and "), rack_project::REPORTS_DIR),
+                format!("{} was edited by hand: review the change, then run `rack lock --regenerate`, which keeps a copy and says where", modified.join(" and ")),
             )
             .with("files", modified.join(",")));
         }

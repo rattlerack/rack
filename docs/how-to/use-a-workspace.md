@@ -24,8 +24,8 @@ rack init frames --kind lib
 rack init sender --kind bin
 ```
 
-A project that is already there needs only a line in the list, such as `"crates/frames"`. Remove its `rack.lock` and
-`.rack/`: the workspace has its own, at the top. Add `/.rack/` to the repository's `.gitignore`.
+A project that is already there needs only a line in the list, such as `"crates/frames"`. Remove its `rack.lock`:
+the workspace has its own, at the top.
 
 ## Let one member use another
 
@@ -59,7 +59,7 @@ that ask for an earlier version of the same major go on as they are.
 `rack check` takes the contracts of the members below as they are. After an edit of a contract, check the members that
 use it too: `rack check --all`.
 
-Programs and compiled libraries are in `.rack/out/` at the top.
+`rack build` prints where each program and compiled library is, and `rack path --member sender` prints one of them again.
 
 A build proves only what changed. It takes the [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) of every other
 proof step, whether an earlier build was of one member or of all. After an edit to a member's body, only that member is
@@ -90,7 +90,7 @@ raise the minimum.
 ## Move an existing Bazel repository, one crate at a time
 
 A repository with a `MODULE.bazel` of its own can keep it while its crates become members, those that use no other crate
-first. rack writes nothing at the repository's top but `rack.lock` and `.rack/`. For a crate that has not moved and uses a
+first. rack writes nothing at the repository's top but `rack.lock`. For a crate that has not moved and uses a
 member, name the member's folder in the repository's `MODULE.bazel`:
 
 ```python

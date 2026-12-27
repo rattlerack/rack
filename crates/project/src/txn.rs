@@ -12,20 +12,14 @@ use rack_failure::{Code, Error, Result};
 use rack_schema::{Member, Mode, Value};
 
 use crate::generate::{BUILD_FILE, MODULE_FILE};
+use crate::home::{Home, Homes, REPORTS};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, read_bounded, sha256};
 use crate::workspace::WORKSPACE_FILE;
-use rack_progress::Progress;
+use crate::{Lock, TEMP_PREFIX, folders, skills, Wait, acquire_telling, clean_temp, ensure_private_dir, random_suffix, sync_dir, write_file_atomic};
 
-use crate::{Lock, TEMP_PREFIX, folders, skills, Wait, acquire_telling, clean_temp, random_suffix, sync_dir, write_file_atomic};
-
-/// The project's own state folder. It is ignored by version control; nothing in it is
-/// authoritative.
+/// The folder in the copy of a project that Bazel is given, where rack puts the toolchain's link and the registry that
+/// MODULE.bazel names. A project itself has none, but one that an earlier rack left ([`Project::end_old_state`]).
 pub const STATE_DIR: &str = ".rack";
-/// Where rack keeps reports and backups of replaced files.
-pub const REPORTS_DIR: &str = ".rack/reports";
-/// Where rack puts what it builds.
-pub const OUT_DIR: &str = ".rack/out";
-const LOCK_NAME: &str = "project.lock";
 const TXN_NAME: &str = "txn";
 const JOURNAL_NAME: &str = "journal.json";
 
@@ -55,6 +49,7 @@ const PROJECT_FILE_LIMIT: u64 = 4 << 20;
 #[derive(Debug)]
 pub struct Project {
     pub dir: PathBuf,
+    home: Home,
     lock: Lock,
 }
 
@@ -142,24 +137,29 @@ fn changed() {
 impl Project {
     /// Takes the project's transaction lock, waiting up to `wait` for another operation that
     /// holds it (then failing with LOCKED), and finishes or discards what an interrupted
-    /// transaction left. A zero wait means [`DEFAULT_PROJECT_WAIT`].
-    pub fn open(dir: &Path, wait: Duration) -> Result<Project> {
-        Project::open_telling(dir, Wait { limit: wait, progress: &Progress::default(), stop: &|| false })
+    /// transaction left. A zero wait means [`DEFAULT_PROJECT_WAIT`]. What rack makes for the project goes to its home, one of
+    /// `homes`, and what an earlier rack kept in the project itself is ended.
+    pub fn open(dir: &Path, homes: &Homes, wait: Wait) -> Result<Project> {
+        let wait = wait.or(DEFAULT_PROJECT_WAIT);
+        let p = Project::hold(dir, homes.of(dir)?, wait)?;
+        p.end_old_state(&p.dir, wait)?;
+        Ok(p)
     }
 
-    /// [`Project::open`], telling that it waits, and giving up when asked to.
-    pub fn open_telling(dir: &Path, wait: Wait) -> Result<Project> {
+    /// Opens a project that rack made for itself for a while, in a folder that it removes: what it makes for the project is
+    /// kept in that folder too.
+    pub fn open_within(dir: &Path, wait: Wait) -> Result<Project> {
+        Project::hold(dir, Home::within(dir), wait.or(DEFAULT_PROJECT_WAIT))
+    }
+
+    fn hold(dir: &Path, home: Home, wait: Wait) -> Result<Project> {
         let dir = std::path::absolute(dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the project folder"))?;
-        let state = dir.join(STATE_DIR);
-        if let Ok(info) = fs::symlink_metadata(&state)
-            && !info.is_dir() {
-                return Err(Error::new(Code::Io, format!("{} is not a folder", state.display())));
-            }
-        fs::DirBuilder::new().recursive(true).mode(0o755).create(&state).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", state.display())))?;
-        let lock = acquire_telling(&state.join(LOCK_NAME), wait.or(DEFAULT_PROJECT_WAIT))?;
-        let p = Project { dir, lock };
+        ensure_private_dir(home.lock.parent().expect("a lock lies in a folder"))?;
+        let lock = acquire_telling(&home.lock, wait)?;
+        home.make()?;
+        let p = Project { dir, home, lock };
         p.recover()?;
-        clean_temp(&state)?;
+        clean_temp(&p.home.dir)?;
         Ok(p)
     }
 
@@ -168,15 +168,25 @@ impl Project {
         self.lock.release()
     }
 
-    /// A path under the project's state folder.
+    /// Where rack keeps what it makes for the project.
+    pub fn home(&self) -> &Home {
+        &self.home
+    }
+
+    /// A path in the project's home.
     pub fn state(&self, rel: &str) -> PathBuf {
-        let state = self.dir.join(STATE_DIR);
-        if rel.is_empty() { state } else { state.join(rel) }
+        self.home.at(rel)
+    }
+
+    /// A path in the folder of the project's logs and reports.
+    pub fn reports(&self, rel: &str) -> PathBuf {
+        let reports = self.home.at(REPORTS);
+        if rel.is_empty() { reports } else { reports.join(rel) }
     }
 
     /// Replaces the given files of the project, all or none: each new file is written and
     /// synced in a temporary folder with a journal of the set; the folder is renamed to
-    /// .rack/txn, which commits the transaction; then each file is copied beside the one it replaces and renamed over it,
+    /// txn, which commits the transaction; then each file is copied beside the one it replaces and renamed over it,
     /// and the folder removed. A crash before the commit leaves the project as it was; one after it is
     /// finished when the project is next opened. The project may be on another disk than rack's folder.
     pub fn commit(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
@@ -309,16 +319,15 @@ impl Project {
         read_bounded(&self.dir.join(name), PROJECT_FILE_LIMIT)
     }
 
-    /// Keeps a copy of a file rack is about to replace, `name` its path from the folder, under .rack/reports/, and returns its
-    /// path.
+    /// Keeps a copy of a file rack is about to replace, `name` its path from the folder, outside the cache, since nobody can
+    /// make it again, and returns its path.
     pub fn backup(&self, name: &str, data: &[u8]) -> Result<PathBuf> {
-        let dir = self.state("reports");
-        fs::DirBuilder::new().recursive(true).mode(0o755).create(&dir).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", dir.display())))?;
-        let path = dir.join(format!("{}.hand-edited-{}", name.replace('/', "-"), &sha256(data)[..16]));
+        ensure_private_dir(&self.home.replaced)?;
+        let path = self.home.replaced.join(format!("{}.hand-edited-{}", name.replace('/', "-"), &sha256(data)[..16]));
         if fs::read(&path).is_ok_and(|existing| existing == data) {
             return Ok(path);
         }
-        write_file_atomic(&path, data, 0o644)?;
+        write_file_atomic(&path, data, 0o600)?;
         Ok(path)
     }
 }

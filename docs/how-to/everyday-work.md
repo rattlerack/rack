@@ -46,7 +46,7 @@ error: a proof does not check
       goal returns, where value = args.value, low = args.low, result = if-value-low.value
       -- …
       -- at … `known.args.value` = `1`, `known.args.low` = `0`, `known.if-value-low.value` = `0`, …
-  log: /home/you/ranges/.rack/reports/check.log
+  log: /home/you/.cache/rattlerack/projects/ranges-5c1f0a9be2d47386/reports/check.log
 ```
 
 Read it in this order:
@@ -106,11 +106,11 @@ rack build
 
 If nothing has changed since your last build, rack uses that one and says so.
 
-A program's executable is `.rack/out/NAME`, built with every optimization. It is an ordinary program, so measure that
-file with the tools you know:
+rack prints the path of the program's executable, which is in its cache and built with every optimization. It is an ordinary
+program, so measure that file with the tools you know. `rack path` prints its path at any time:
 
 ```sh
-time .rack/out/NAME
+time "$(rack path)"
 ```
 
 `rack run` checks the project and the toolchain before it starts the program, and may build first, so its time is not the
@@ -147,7 +147,8 @@ rack doc --open
 ```
 
 This opens the reference of your project and of every can that it uses, in the version it is locked to: each public item with
-its contract and documentation, and links to the source. The pages are files in `.rack/doc/`, and need no network.
+its contract and documentation, and links to the source. The pages are files in rack's cache, and need no
+network. `rack path docs` prints where the first one is.
 
 Run it again after you change the code or the lock. To see your own crate's private items too, add `--private`.
 [Reference pages](../reference/cli.md#reference-pages) says what they show, and what they do not.
@@ -204,9 +205,9 @@ The setting is for the crate that has the constant. A project that depends on it
    rack test
    ```
 
-   `rack verify` writes `.rack/reports/trust-report.md`: what was checked, and what that trusts.
+   `rack verify` writes a report of what was checked, and what that trusts, and prints where it is.
 3. Commit, and tag the commit.
-4. Give a program's users the file in `.rack/out/` that `rack build` made. To publish a library, see
+4. Copy the program that `rack build` made to where its users get it: `cp "$(rack path)" DIR/NAME`. To publish a library, see
    [Publish a Rattle crate](publish-a-can.md).
 
 ## Use rack from a script or an agent

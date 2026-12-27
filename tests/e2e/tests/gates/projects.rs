@@ -134,7 +134,7 @@ fn t03(g: &Gate) {
     assert_eq!(e["details"]["files"], "MODULE.bazel", "lock with a hand edit: {e}");
     let second = g.cli(&demo, 0, &["lock", "--regenerate"]);
     assert_eq!(read(&module), generated, "--regenerate did not restore the generated MODULE.bazel");
-    let kept = files(&demo.join(".rack/reports")).keys().filter(|p| p.to_string_lossy().starts_with("MODULE.bazel.hand-edited-")).count();
+    let kept = files(&g.a.home.join("data/rattlerack/replaced")).keys().filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("MODULE.bazel.hand-edited-")).count();
     assert_eq!(kept, 1, "copies of the hand-edited MODULE.bazel");
     // The same manifest and snapshot give the same lock bytes.
     assert!(read(&lock_file) == lock && second["lockSha256"] == first["lockSha256"], "a second lock of the same manifest and snapshot differs");
@@ -258,9 +258,8 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     assert!(fetched["prepared"] == true && cans(&fetched).len() == 3, "fetch: {fetched}");
     let toolchain = g.a.raw(&g.rack, &app, &["path", "toolchain"]).stdout;
     assert!(Path::new(toolchain.trim_end()).join("rattle/library").is_dir() && toolchain.starts_with(g.a.home.to_str().unwrap()), "rack path toolchain: {toolchain:?}");
-    assert!(["toolchain", "registry", "bazel"].iter().all(|name| !app.join(".rack").join(name).exists()), "a fetch writes into the project");
     let built = g.cli(&app, 0, &["build"]);
-    let program = app.join(".rack/out/app");
+    let program = g.a.kept(&app, "out/app");
     assert!(built["artifactPath"] == program.to_str().unwrap() && built["proofsChecked"] == true && built["target"] == "//:app", "build: {built}");
     assert_eq!(fs::metadata(&program).unwrap().permissions().mode() & 0o7777, 0o755, "the program's mode");
     assert_eq!(Command::new(&program).status().unwrap().code(), Some(11), "the program's exit status, base 1.1.0's level");
@@ -287,8 +286,7 @@ fn t05(g: &mut Gate, lock: &[u8]) {
     let of_results: u64 = results.keys().map(|p| fs::metadata(store(&g.a).join(p)).unwrap().len()).sum();
     let pruned = g.cli(&app, 0, &["cache", "prune"]);
     assert!(pruned["removedBytes"].as_i64().unwrap() > 0, "prune: {pruned}");
-    let of_builds: u64 = fs::read_dir(g.a.home.join("cache/rattlerack/builds")).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().ends_with(".json")).map(|e| e.metadata().unwrap().len()).sum();
-    assert_eq!(pruned["retainedBytes"], toolchain.size_bytes as u64 + of_results + of_builds, "the toolchain's archive, {} proof results of {of_results} bytes, and the records of what was built and tested, of {of_builds}", results.len());
+    assert_eq!(pruned["retainedBytes"], toolchain.size_bytes as u64 + of_results, "the toolchain's archive and {} proof results of {of_results} bytes", results.len());
     assert_eq!(archives(), [toolchain.sha256.as_str()], "the archives that prune left");
     assert_eq!(records(&g.a), results, "prune changed the proof results of an installed toolchain");
     g.refused(&app, 3, "CACHE_MISS", &["--offline", "build"]);
@@ -351,6 +349,12 @@ fn t06(g: &Gate, lock: &[u8]) {
     let tested = g.cli(&lib, 0, &["test"]);
     assert!(tested["passed"] == true && tested["target"] == "//:example_test" && tested["tests"] == serde_json::json!(["example::clamps_into_the_range"]), "library test: {tested}");
     g.refused(&lib, 2, "INVALID_ARGUMENT", &["run"]);
+    // Through all of this, nothing of rack's was put into any of them.
+    for project in [&app, &echo, &lib] {
+        let not_committed: Vec<_> = files(project).into_keys().filter(|p| !["src", "specs", "proofs", "tests", "lemmas"].iter().any(|d| p.starts_with(d))).map(|p| p.to_string_lossy().into_owned()).collect();
+        let known = ["rack.toml", "rack.lock", "MODULE.bazel", "BUILD.bazel", ".gitignore", "README.md", "LICENSE"];
+        assert!(not_committed.iter().all(|p| known.contains(&p.as_str())), "{}: {not_committed:?}", project.display());
+    }
 }
 
 /// Checks rack.lock against section 7.5: exactly its fields, in canonical form, pinned to the

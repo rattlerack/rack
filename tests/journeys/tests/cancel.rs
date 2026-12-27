@@ -24,7 +24,7 @@ fn names(dir: &Path) -> Vec<String> {
 fn nothing_is_left(w: &World) {
     let prepared = names(&w.at("home/.cache/rattlerack/prepared"));
     assert!(prepared.iter().all(|n| n.ends_with(".lock")), "{prepared:?}");
-    let own = names(&w.at("app/.rack/check"));
+    let own = names(&w.kept("app", "check"));
     assert!(own.iter().all(|n| n.ends_with(".lock")), "{own:?}");
 }
 

@@ -43,8 +43,8 @@ pub fn records(a: &Place) -> BTreeMap<PathBuf, String> {
 }
 
 /// The last build's proof steps, each with where its result was taken from.
-fn steps(dir: &Path) -> BTreeMap<String, Value> {
-    let report: Value = serde_json::from_slice(&fs::read(dir.join(".rack/reports/proof-results.json")).unwrap()).unwrap();
+fn steps(a: &Place, dir: &Path) -> BTreeMap<String, Value> {
+    let report: Value = serde_json::from_slice(&fs::read(a.kept(dir, "reports/proof-results.json")).unwrap()).unwrap();
     report["steps"].as_array().unwrap().iter().map(|s| (text(&s["step"]).to_string(), s.clone())).collect()
 }
 
@@ -115,7 +115,7 @@ pub fn proof_results_are_reused() -> Outcome {
     println!("the first build left {} records of {} bytes", sizes.len(), sizes.iter().sum::<u64>());
     let two = project(&a, &rack, "two");
     let built = a.cli(&rack, &two, 0, &["build"]);
-    let did = steps(&two);
+    let did = steps(&a, &two);
     let of_base: Vec<&String> = did.keys().filter(|s| s.starts_with("@base//")).collect();
     assert!(["contracts", "theorem", "typing"].iter().all(|k| of_base.iter().any(|s| **s == format!("@base//:base.{k}"))), "{did:?}");
     for (step, s) in &did {
@@ -125,7 +125,7 @@ pub fn proof_results_are_reused() -> Outcome {
     assert_eq!(built["proofResults"]["taken"], of_base.len());
     // With what it built gone, the build is made again, and takes every result; with it there, none is made.
     let built_again = |want: i32| {
-        fs::remove_file(two.join(".rack/out/two.rti")).unwrap();
+        fs::remove_file(a.kept(&two, "out/two.rti")).unwrap();
         a.cli(&rack, &two, want, &["build"])
     };
     assert_eq!(built_again(0)["proofResults"]["proved"], 0);
@@ -148,7 +148,7 @@ pub fn proof_results_are_reused() -> Outcome {
     fs::write(upper.join("src/lib.rt"), "//! Upper.\n\n/// Two's level.\n#[total]\npub fn level() -> u8 {\n    two::level()\n}\n\n#[test]\nfn is_twos() {\n    assert!(level() == two::level());\n}\n").unwrap();
     a.cli(&rack, &upper, 0, &["add", "two@0.1.0"]);
     a.cli(&rack, &ws, 0, &["lock"]);
-    let proved = |dir: &Path| -> Vec<String> { steps(dir).into_iter().filter(|(_, s)| s["taken"].is_null()).map(|(step, _)| step).collect() };
+    let proved = |dir: &Path| -> Vec<String> { steps(&a, dir).into_iter().filter(|(_, s)| s["taken"].is_null()).map(|(step, _)| step).collect() };
     a.cli(&rack, &ws, 0, &["build"]);
     assert!(!proved(&ws).is_empty() && proved(&ws).iter().all(|s| s.starts_with("@upper//")), "{:?}", proved(&ws));
     edit(&ws.join("lower/src/lib.rt"), "    base::level()", "    let level = base::level();\n    level");
@@ -204,7 +204,7 @@ pub fn proof_results_are_reused() -> Outcome {
     let record = if record.is_absolute() { record } else { store(&a).join(record) };
     forge(&record);
     built_again(6);
-    assert_eq!(steps(&two)["@base//:base.theorem"]["taken"], "own", "the build took the forged theorem");
+    assert_eq!(steps(&a, &two)["@base//:base.theorem"]["taken"], "own", "the build took the forged theorem");
     assert_eq!(a.cli(&rack, &two, 0, &["verify"])["proofsChecked"], true);
     // Once they are forgotten, everything is proved again.
     a.cli(&rack, &two, 0, &["proofs", "remove", "--all"]);

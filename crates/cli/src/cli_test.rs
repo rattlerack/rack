@@ -268,6 +268,11 @@ impl Fixture {
         cat
     }
 
+    /// Where rack keeps what it makes for the project in `dir`.
+    fn home_of(&self, dir: &std::path::Path) -> rack_project::Home {
+        self.manager(&Progress::default()).unwrap().dirs.homes().of(dir).unwrap()
+    }
+
     fn manager(&self, progress: &Progress) -> rack_failure::Result<Manager> {
         let h = self.home.path().join("home");
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h)))?;
@@ -288,11 +293,16 @@ impl Fixture {
     }
 
     /// Runs rack with --json in `cwd`, checks its exit status, and returns its answer.
+    /// A rack started from this user's shell.
+    fn rack(&self) -> Rack {
+        Rack { env: [("HOME", self.home.path().join("home").into())].into(), ..Rack::default() }
+    }
+
     fn cli_in(&self, cwd: &Path, want: i32, args: &[&str]) -> String {
         let env = |_: Getenv, progress: &Progress| self.manager(progress);
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
-        let ran = invoke_in(&env, cwd, &all);
+        let ran = invoke_as(&self.rack(), &env, cwd, &all);
         assert_eq!(ran.code, want, "{args:?}: {} {}", ran.stdout, ran.stderr);
         ran.answer().to_string()
     }
@@ -362,9 +372,10 @@ fn test_doc_command() {
     let dir = f.home.path().join("mine");
     assert!(f.cli_in(&dir, 5, &["doc"]).contains("\"code\":\"STALE_LOCK\""), "no lock");
     lock_by_hand(&f, &dir);
-    let index = dir.join(".rack/doc/index.html");
+    let pages = f.home_of(&dir).at("doc");
+    let index = pages.join("index.html");
     let version = rack_project::read_manifest(&dir).unwrap().version;
-    let want = format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"crates\":[{{\"name\":\"mine\",\"version\":\"{version}\",\"own\":true,\"path\":\"{}\"}}]}}}}", index.display(), dir.join(".rack/doc/crates/mine/docs.html").display());
+    let want = format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"crates\":[{{\"name\":\"mine\",\"version\":\"{version}\",\"own\":true,\"path\":\"{}\"}}]}}}}", index.display(), pages.join("crates/mine/docs.html").display());
     assert_eq!(f.cli_in(&dir, 0, &["doc"]), want);
 
     let env = |_: Getenv, progress: &Progress| f.manager(progress);
@@ -401,7 +412,7 @@ fn test_skills_command() {
     f.cli(0, &["init", "old", "--kind", "bin", "--toolchain", "0.3.58"]);
     assert!(!old.join(".agents").exists());
     // It needs no registry, so a rack that knows none writes them too.
-    let bare = invoke_in(&no_env, &old, &["--json", "skills"]);
+    let bare = invoke_as(&f.rack(), &no_env, &old, &["--json", "skills"]);
     assert_eq!(bare.code, 0, "{}", bare.stdout);
     for made in [".agents", ".claude"] {
         std::fs::remove_dir_all(old.join(made)).unwrap();
@@ -430,7 +441,7 @@ fn test_skills_command() {
     let new = home.join("new");
     std::fs::write(new.join(".agents/skills/rack/SKILL.md"), "mine").unwrap();
     let env = |_: Getenv, progress: &Progress| f.manager(progress);
-    let ran = invoke_in(&env, &new, &["skills"]);
+    let ran = invoke_as(&f.rack(), &env, &new, &["skills"]);
     assert!(ran.code == 2 && ran.stderr.contains(".agents/skills/rack/SKILL.md is not as rack wrote it") && ran.stderr.contains("to keep your text") && ran.stderr.contains("to have rack's"), "{}", ran.stderr);
     assert_eq!(std::fs::read_to_string(new.join(".agents/skills/rack/SKILL.md")).unwrap(), "mine");
 

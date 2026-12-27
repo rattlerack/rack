@@ -1,4 +1,4 @@
-//! The folders in which rack keeps files of its own in a project, such as `.rack/editor` and `.agents/skills`.
+//! The folders in which rack keeps files of its own in a project, such as `.agents/skills`.
 //!
 //! A project may be a stranger's, and a repository can hold a link in the place of any of them, to a person's own files. So each is
 //! looked at on the way, and nothing is made, read or removed behind one that is no folder.
@@ -62,7 +62,7 @@ pub fn refused(at: &Path) -> String {
 mod tests {
     use super::*;
 
-    const CANS: [&str; 3] = [".rack", "editor", "cans"];
+    const CANS: [&str; 3] = [".agents", "skills", "rack"];
 
     #[test]
     fn a_folder_is_found_and_made_only_through_folders() {
@@ -81,7 +81,7 @@ mod tests {
             fs::remove_file(&link).unwrap();
         }
         assert_eq!(fs::read_dir(top.join("home")).unwrap().count(), 0);
-        let made = top.join(".rack/editor/cans");
+        let made = top.join(".agents/skills/rack");
         assert_eq!((make(&top, &CANS), find(&top, &CANS)), (Ok(made.clone()), Found::Folder(made)));
         fs::remove_dir_all(&top).unwrap();
     }

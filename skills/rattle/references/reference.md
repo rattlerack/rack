@@ -37,7 +37,7 @@ A constant or a static that calls the library, such as `AtomicUsize::new(0)` or 
 
 A program starts at `main`, which may also return its exit status as a `u8`. The build fails unless the proofs check.
 
-`rack build` writes the verified executable to `.rack/out/NAME`. It is the last successful build's, and can stay there after a build that fails. So go by rack's exit status, and not by whether the file exists. `rack verify` checks every proof again from scratch, and writes what that trusts to `.rack/reports/trust-report.md`.
+`rack build` prints the path of the verified executable, and `rack path` prints it again. It is the last successful build's, and can stay there after a build that fails. So go by rack's exit status, and not by whether the file exists. `rack verify` checks every proof again from scratch, and writes a report of what that trusts: `rack path report` prints where it is.
 
 [`#[test]` functions]({{source}}/rattle/tests/runner/README.md) are proved like any other, by `rack test`, which then runs them. To call a function with `io` clauses, [a test writes `always io { ⊤ }`]({{source}}/rattle/tests/runner/README.md#tests-that-do-io).
 

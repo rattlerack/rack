@@ -98,6 +98,17 @@ impl Fixture {
         Fixture { origin, home, catalog: cat, manager, cancel, progress }
     }
 
+    /// Opens a project as a command does.
+    pub fn open(&self, dir: &Path) -> rack_project::Project {
+        let wait = rack_project::Wait { limit: Duration::from_secs(2), progress: &Default::default(), stop: &|| false };
+        rack_project::Project::open(dir, &self.manager.dirs.homes(), wait).unwrap()
+    }
+
+    /// A path in the home of the project in `dir`.
+    pub fn at(&self, dir: &Path, rel: &str) -> PathBuf {
+        self.manager.dirs.homes().of(dir).unwrap().at(rel)
+    }
+
     pub fn env(&self) -> Env<'_> {
         Env {
             manager: &self.manager,
@@ -299,8 +310,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     // With --regenerate the lock goes on, keeps a copy, and here fails at the sandbox: nothing
     // is written.
     want_code("no sandbox", lock(&e, &dir, &LockOptions { regenerate: true, update: vec![] }), Code::UnsupportedHost, "");
-    let reports = dir.join(rack_project::REPORTS_DIR);
-    let backups: Vec<PathBuf> = std::fs::read_dir(&reports)
+    let backups: Vec<PathBuf> = std::fs::read_dir(f.manager.dirs.homes().of(&dir).unwrap().replaced)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("MODULE.bazel.hand-edited-"))
@@ -332,7 +342,7 @@ fn test_fetch_says_fetching_only_what_it_downloads() {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
     let r = crate::consumer::record_of(&cat, "base", "1.0.0").cloned().expect("the fixture catalog lists base 1.0.0");
     let graph = vec![LockedCan { name: "base".into(), version: "1.0.0".into(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() }];
-    let p = rack_project::Project::open(&dir, e.lock_wait).unwrap();
+    let p = f.open(&dir);
     for (i, want) in [true, false].into_iter().enumerate() {
         f.progress.lock().unwrap().clear();
         crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().release();
@@ -352,7 +362,7 @@ fn test_fetch_takes_a_can_from_the_registrys_own_host() {
     let served = r.archive.url.clone();
     r.archive.url = served.replace(rack_registrytest::REGISTRY_HOST, "before.rattlerack.test");
     let graph = vec![LockedCan { name: "base".into(), version: "1.0.0".into(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() }];
-    let p = rack_project::Project::open(&f.project("app", "bin"), e.lock_wait).unwrap();
+    let p = f.open(&f.project("app", "bin"));
     crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().release();
     assert_eq!(f.origin.hits(&served), 1);
     p.close().unwrap();
@@ -375,7 +385,7 @@ pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
         cans.insert(name.clone(), LockedCan { name, version, archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
     }
     let inst = f.manager.use_toolchain(&Cancel::new(), &m.toolchain).unwrap();
-    let p = rack_project::Project::open(dir, Duration::from_secs(2)).unwrap();
+    let p = f.open(dir);
     let w = rack_project::Workspace::alone(m.clone(), vec![]).unwrap();
     let g = p.read_generated(&w, &generation_toolchain(&m.toolchain)).unwrap().remove(0);
     let l = rack_schema::Lock {

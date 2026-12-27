@@ -213,6 +213,8 @@ pub struct Checked {
     notice: String,
     failures: Vec<Failure>,
     more: bool,
+    /// The log that has all that the check said.
+    log: Option<String>,
     unreached: Vec<PathBuf>,
     members: Vec<Member>,
     texts: Texts,
@@ -226,7 +228,12 @@ impl Checked {
         let (error, details) = (&record["error"], &record["error"]["details"]);
         let functions = members.iter().map(|m| (m.dir.clone(), functions(m, &texts).unwrap_or_default())).collect();
         let failures = if answer == Answer::Failed { details["failures"].as_array().into_iter().flatten().map(|f| Failure::read(f, top)).collect() } else { vec![] };
-        Checked { answer, compiled: error["code"] != "BUILD_FAILED", notice, failures, more: !details["moreFailures"].is_null(), unreached, members, texts, functions }
+        Checked { answer, compiled: error["code"] != "BUILD_FAILED", notice, failures, more: !details["moreFailures"].is_null(), log: details["log"].as_str().map(str::to_string), unreached, members, texts, functions }
+    }
+
+    /// Where a person finds all that the check said.
+    fn whole(&self) -> &str {
+        self.log.as_deref().unwrap_or("the check's log, which `rack path log` finds")
     }
 
     fn function(&self, m: &Member, id: &str) -> Option<&Function> {
@@ -556,7 +563,7 @@ impl Goals {
             self.show_goal(&mut shown, now, m, &f, g, here(g.line), false);
         }
         if more > 0 {
-            shown.text.push(format!("{more} more open goals are in .rack/reports/check.log."));
+            shown.text.push(format!("{more} more open goals are in {}.", checked.map_or("the check's log", Checked::whole)));
         }
         let mut errors = Vec::new();
         for (x, name) in faulty.iter().map(|(name, x)| (*x, Some(name))).chain(listed.iter().filter(|x| x.goals.is_empty()).map(|x| (*x, None))) {
@@ -598,6 +605,7 @@ impl Goals {
             "goals": shown.goals,
             "nearest": nearest,
             "moreGoals": more,
+            "log": checked.and_then(|c| c.log.as_ref()),
             "errors": errors,
             "advice": advice.join("\n\n"),
             "proofs": proofs,
@@ -660,7 +668,7 @@ impl Goals {
             if checked.answer == Answer::NotChecked {
                 text.push(format!("Not checked: {}", checked.notice));
             } else if checked.more {
-                text.push("The check found more failures than it lists: .rack/reports/check.log has them all.".into());
+                text.push(format!("The check found more failures than it lists. All are in {}.", checked.whole()));
             }
         }
         let mut v = nothing("noFunction", text.clone(), checking);
@@ -677,7 +685,7 @@ fn indented(text: &str) -> String {
 
 /// The answer for a place that has no function to tell of.
 pub fn nothing(state: &str, text: Vec<String>, checking: bool) -> Value {
-    json!({"state": state, "message": text.join("\n"), "checking": checking, "edited": false, "editedElsewhere": false, "function": null, "goals": [], "nearest": null, "moreGoals": 0, "errors": [], "advice": "", "proofs": [], "functions": [], "rendered": text.join("\n\n")})
+    json!({"state": state, "message": text.join("\n"), "checking": checking, "edited": false, "editedElsewhere": false, "function": null, "goals": [], "nearest": null, "moreGoals": 0, "log": null, "errors": [], "advice": "", "proofs": [], "functions": [], "rendered": text.join("\n\n")})
 }
 
 fn state(s: Says) -> &'static str {

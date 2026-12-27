@@ -37,7 +37,7 @@ ls
 rack made `rack.toml`, the manifest, which names the program, its kind, its version and the toolchain it
 uses; `src/main.rt`, the program, with its model in `specs/` and its proofs in `proofs/`;
 `MODULE.bazel` and `BUILD.bazel`, which rack generates and you never edit; and a `README.md` and a
-`.gitignore` that leaves rack's working folder `.rack/` out of version control.
+`.gitignore`. All of these are yours to commit: what rack builds goes to a cache of its own, not here.
 
 Read the program:
 
@@ -73,7 +73,8 @@ rack checked every proof of the program, then ran the tests: it prints
 rack build
 ```
 
-It prints where the executable is: `.rack/out/demo`. Run it in rack's sandbox. Nothing has changed since
+It prints where the executable is, a path in rack's cache. `rack path` prints it again whenever you need it. Run the
+program in rack's sandbox. Nothing has changed since
 the build, so `run` starts the program that is there and says when it was built. After a change it builds and checks
 the program again first:
 
@@ -86,19 +87,19 @@ from scratch, and read the report of what was checked and what that trusts:
 
 ```sh
 rack verify
-less .rack/reports/trust-report.md
+less "$(rack path report)"
 ```
 
 Press `q` to leave `less`.
 
 ## Take the executable out
 
-The executable is a native program, yours to run where you like. Copy it out of the project, to a
+The executable is a native program, yours to run where you like. Copy it out of rack's cache, to a
 folder of programs of your own:
 
 ```sh
 mkdir -p ~/programs
-cp .rack/out/demo ~/programs/demo
+cp "$(rack path)" ~/programs/demo
 ~/programs/demo; echo $?
 ```
 
@@ -134,7 +135,7 @@ and test once more:
 ```sh
 rack --offline build
 rack --offline test
-.rack/out/demo; echo $?
+"$(rack path)"; echo $?
 ```
 
 Both pass, with every proof checked, and the last line is `0`. rack used only what `rack fetch`

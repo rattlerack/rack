@@ -112,7 +112,7 @@ fn a_library_with_no_proofs_here_is_a_warning() {
     let own = ran.own.as_ref().unwrap();
     assert!(own.contains("\"//:app\",\n        \"//:app.tests\",\n    ]") && !own.contains("wire"), "{own}");
     assert!(ran.build.contains("name = \"app.unproved\"") && ran.build.matches("proved = False").count() == 2, "the program beside it, and the tests' harness: {}", ran.build);
-    let report: serde_json::Value = serde_json::from_slice(&fs::read(p.dir.join(".rack/reports").join(REPORT)).unwrap()).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(p.mac.dirs.homes().of(&p.dir).unwrap().at("reports").join(REPORT)).unwrap()).unwrap();
     assert_eq!(report["notProved"], serde_json::json!(["wire@1.0.0"]));
 
     let (tested, ran, said) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).unwrap());

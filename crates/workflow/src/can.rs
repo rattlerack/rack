@@ -350,7 +350,7 @@ fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Mani
         fs::create_dir_all(parent).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", parent.display())))?;
         fs::write(&target, &f.data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {}", target.display())))?;
     }
-    let p = Project::open(dir, e.lock_wait)?;
+    let p = Project::open_within(dir, rack_project::Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
     let checked = (|| {
         let generated = p.read_generated(&Workspace::alone(m.clone(), text.to_vec())?, &inst.manifest)?;
         let c = alone(e, &p, dir, (m, text), cat, record, inst, &generated)?;
@@ -364,9 +364,14 @@ fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Mani
     checked
 }
 
+/// Where the logs of the project in `dir` are, which [`check_apart`] made.
+fn logs_of(dir: &Path) -> PathBuf {
+    dir.join(rack_project::STATE_DIR).join(rack_project::REPORTS)
+}
+
 /// Moves the logs of the project in `dir` to `to`, if its build left any.
 fn keep_logs(dir: &Path, to: &Path) -> Result<()> {
-    match fs::rename(dir.join(rack_project::REPORTS_DIR), to) {
+    match fs::rename(logs_of(dir), to) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::wrap(Code::Io, err, format!("cannot keep the logs in {}", to.display()))),
         _ => Ok(()),
     }
@@ -375,7 +380,7 @@ fn keep_logs(dir: &Path, to: &Path) -> Result<()> {
 /// A failure that names a log of the project in `dir`, naming it where [`keep_logs`] put it.
 fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
     if let Some(log) = err.details.get_mut("log")
-        && let Ok(rest) = Path::new(log.as_str()).strip_prefix(dir.join(rack_project::REPORTS_DIR))
+        && let Ok(rest) = Path::new(log.as_str()).strip_prefix(logs_of(dir))
     {
         *log = to.join(rest).to_string_lossy().into_owned();
     }
@@ -390,7 +395,7 @@ fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed
     let (c, err) = check_library(e, &*s, st, &parent.join("out"));
     if let (Err(err), Some(build)) = (&err, &c.build) {
         let ended = c.test.as_ref().unwrap_or(build).ended_with(err, st);
-        take_back(e, &p.dir, st, (&inst.record.archive_sha256, lock), &build.read, &Work::FromScratch, ended);
+        take_back(e, p, st, (&inst.record.archive_sha256, lock), &build.read, &Work::FromScratch, ended);
     }
     let result = match &c.test {
         Some(test) => {

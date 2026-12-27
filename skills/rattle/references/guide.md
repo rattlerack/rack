@@ -22,7 +22,7 @@ A crate keeps its code, specifications and proofs in separate folders. To learn 
 
 The crate's name is defined in `rack.toml`, and its root is `src/main.rt` or `src/lib.rt`. If the crate uses `thread_local!` or has a constant or static that calls into the library, like `AtomicUsize::new(0)`, write `const-eval = true` in `rack.toml`, above `[dependencies]`, and run `rack lock`.
 
-`rack build` also verifies the crate, and fails unless every proof checks. [`#[test]` functions]({{source}}/rattle/tests/runner/README.md) are proved too, by `rack test`, which then runs them. A program's executable is `.rack/out/NAME`, with every optimization. A build verifies the whole crate again after each edit, so use `rack check` while you work. It only rechecks what changed, and `rack check PREFIX` narrows it to specific functions. You still need `rack build` to verify the whole program.
+`rack build` also verifies the crate, and fails unless every proof checks. [`#[test]` functions]({{source}}/rattle/tests/runner/README.md) are proved too, by `rack test`, which then runs them. It prints the path of a program's executable, which has every optimization. A build verifies the whole crate again after each edit, so use `rack check` while you work. It only rechecks what changed, and `rack check PREFIX` narrows it to specific functions. You still need `rack build` to verify the whole program.
 
 *Left out here: the rules that a build without rack writes by hand, and builds that skip proofs. rack has none.*
 

@@ -8,7 +8,7 @@ import { build, draw, placeOf } from '../src/panel/view.ts';
 
 const at = (line, file = 'lib.rt') => ({ uri: `file:///p/src/${file}`, range: { start: { line, character: 0 }, end: { line, character: 1 } } });
 const goal = more => ({ name: 'returns', answer: 'two-returns', statement: 'result ≡ value', names: 'value = args.value', why: 'at `known.args.low` = `1`', known: 'a : ℕ\nb : ℕ', cut: false, lastSeen: false, location: at(8), start: 'pub two-returns', canStart: true, whyNot: null, answered: null, ...more });
-const answer = more => ({ state: 'openGoals', message: '1 open goal', checking: false, edited: false, function: { name: 'two', location: at(4) }, goals: [goal()], nearest: 0, moreGoals: 0, errors: [], advice: '', proofs: [], functions: [], ...more });
+const answer = more => ({ state: 'openGoals', message: '1 open goal', checking: false, edited: false, function: { name: 'two', location: at(4) }, goals: [goal()], nearest: 0, moreGoals: 0, log: '/h/reports/check.log', errors: [], advice: '', proofs: [], functions: [], ...more });
 
 /** All parts of what is drawn, whole. */
 const all = parts => parts.flatMap(x => [x, ...all(x.parts ?? [])]);
@@ -21,7 +21,7 @@ test('a goal is drawn with why it is open, what is known, and what can be done',
 	// Of several, the one nearest the cursor is open.
 	const several = draw(answer({ goals: [goal(), goal({ answer: 'two-other' })], nearest: 1, edited: true, moreGoals: 1 }));
 	assert.deepEqual(all(several).filter(x => x.look === 'goal').map(x => x.open), [false, true]);
-	assert.ok(all(several).some(x => x.look === 'old') && texts(several).some(t => t.startsWith('1 more open goal:')));
+	assert.ok(all(several).some(x => x.look === 'old') && texts(several).some(t => t === '1 more open goal: see /h/reports/check.log.'));
 	// One that cannot be started says why, and leads to the answer that is there.
 	const there = draw(answer({ goals: [goal({ canStart: false, start: null, lastSeen: true, location: null, whyNot: 'it is not `pub`', answered: at(3, 'Lib.antt') })] }));
 	assert.ok(['returns, as it was last open', 'it is not `pub`', 'Go to its answer, Lib.antt:4'].every(t => texts(there).includes(t)), texts(there).join('\n'));
@@ -45,7 +45,7 @@ test('nothing that a goal says becomes markup or a command', () => {
 	const h = HOSTILE;
 	const place = { ...at(1), uri: h };
 	const a = answer({
-		message: h, function: { name: h, location: place }, advice: h, moreGoals: 1,
+		message: h, function: { name: h, location: place }, advice: h, moreGoals: 1, log: h,
 		goals: [goal({ name: h, answer: h, statement: h, names: h, why: h, known: h, start: h, whyNot: h, cut: true, answered: place, location: place })],
 		errors: [{ message: h, place: h, location: place }], proofs: [{ name: h, location: place }], functions: [{ name: h, goals: 1, location: place }],
 	});

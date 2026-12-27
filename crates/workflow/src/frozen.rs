@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Ended, Library, Project, Purpose, Work, Workspace, library};
+use rack_project::{Ended, Library, OUT, Project, Purpose, Work, Workspace, library};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
 use rack_toolchain::{Installed, Manager};
@@ -294,16 +294,6 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
     })
 }
 
-/// The folder of the installed toolchain that the project or workspace here selects (rack path toolchain). It reads the
-/// manifests alone, waits for no other command in the project, and installs nothing.
-pub fn toolchain_path(e: &Env, dir: &Path) -> Result<PathBuf> {
-    let id = rack_project::locate(dir)?.read()?.toolchain().to_string();
-    let inst = e.manager.hold_toolchain(&id)?;
-    let path = inst.dir.clone();
-    inst.release()?;
-    Ok(path)
-}
-
 /// A fresh path under the project's state folder for a run's exports, and the folder that holds
 /// it, to remove afterwards.
 fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
@@ -311,17 +301,21 @@ fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
     Ok((parent.join("out"), parent))
 }
 
-/// The files that a run leaves in .rack/reports: Bazel's build events; all that Bazel and the
+/// The files that a run leaves in the project's folder of reports: Bazel's build events; all that Bazel and the
 /// compiler wrote; and, of a run of the tests, all that the tests wrote.
 pub(crate) struct Reports {
+    /// The command that runs.
+    command: &'static str,
     events: &'static str,
     build: &'static str,
     tests: Option<&'static str>,
 }
 
-pub(crate) const BUILD_REPORTS: Reports = Reports { events: "build-events.json", build: "build.log", tests: None };
-pub(crate) const TEST_REPORTS: Reports = Reports { events: "test-events.json", build: "test-build.log", tests: Some("test.log") };
-const VERIFY_REPORTS: Reports = Reports { events: "verify-events.json", build: "verify.log", tests: None };
+pub(crate) const BUILD_REPORTS: Reports = Reports { command: "build", events: "build-events.json", build: "build.log", tests: None };
+pub(crate) const TEST_REPORTS: Reports = Reports { command: "test", events: "test-events.json", build: "test-build.log", tests: Some("test.log") };
+/// What rack verify says it checked, beside its log.
+pub(crate) const TRUST_REPORT: &str = "trust-report.md";
+const VERIFY_REPORTS: Reports = Reports { command: "verify", events: "verify-events.json", build: "verify.log", tests: None };
 
 impl Reports {
     /// Keeps a run's reports, in place of those of the run before, and returns the run's result:
@@ -329,6 +323,9 @@ impl Reports {
     /// exports must still be there.
     pub(crate) fn keep(&self, p: &Project, r: Option<&StagedRun>, result: Result<()>) -> Result<()> {
         let kept = self.write(p, r);
+        if let Ok(log @ Some(_)) = &kept {
+            p.home().logged(self.command, log.as_deref(), result.is_err())?;
+        }
         match (result, kept) {
             (Ok(()), kept) => kept.map(|_| ()),
             (Err(e), Ok(Some(log))) if matches!(e.code, Code::BuildFailed | Code::ProofFailed | Code::TestFailed) => Err(e.with("log", log.to_string_lossy())),
@@ -339,7 +336,7 @@ impl Reports {
 
     /// Writes the reports, and returns the log to read first: the tests', when they ran.
     fn write(&self, p: &Project, r: Option<&StagedRun>) -> Result<Option<PathBuf>> {
-        let reports = p.dir.join(rack_project::REPORTS_DIR);
+        let reports = p.reports("");
         let mut old: Vec<PathBuf> = [Some(self.events), Some(self.build), self.tests].into_iter().flatten().map(|name| reports.join(name)).collect();
         if let (Some(name), Ok(entries)) = (self.tests, fs::read_dir(&reports)) {
             // Each member's, of a run before: test.NAME.log.
@@ -475,7 +472,7 @@ fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option
 /// then all the cans whose proofs it had are proved. It returns the report, and the imported results that the build took.
 fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &Path, whole: bool, not_proved: &[NotProved]) -> Result<Option<(Report, BTreeMap<String, String>)>> {
     let p = &pr.p;
-    let reports = p.dir.join(rack_project::REPORTS_DIR);
+    let reports = p.reports("");
     let at = reports.join(crate::proofs::REPORT);
     match fs::remove_file(&at) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", at.display()))),
@@ -493,8 +490,8 @@ fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &P
 }
 
 /// Builds the project, or the members picked, frozen from the lock (rack build), every proof
-/// checked, and exports each program to .rack/out/NAME, mode 0755, and each library's compiled
-/// crate to .rack/out/NAME.EXT. Of each member of which the last build left what a build now would make, that
+/// checked, and exports each program to out/NAME in the project's home, mode 0755, and each library's compiled
+/// crate to out/NAME.EXT. Of each member of which the last build left what a build now would make, that
 /// build is used, and only the others are built.
 pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildResult> {
     with_prepared(e, dir, pick, offline, |pr| {
@@ -517,7 +514,7 @@ pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildRes
         let none = || BuildResult { workspace: pr.w.listed, built: vec![], toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, not_proved: vec![], results: None };
         let mut r = if changed.is_empty() { none() } else { build_prepared(e, pr, changed)? };
         for (name, (at, reach)) in there {
-            r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state("out").join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name), name });
+            r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name), name });
         }
         (r.proofs_checked, r.not_proved) = (not_proved.is_empty(), not_proved);
         r.built.sort_by_key(|b| pr.picked.iter().position(|n| *n == b.name));
@@ -525,9 +522,9 @@ pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildRes
     })
 }
 
-/// The records of one member of what `st` stages, whose folder is `top`.
-fn records(e: &Env, top: &Path, st: &Staged, name: &str) -> Result<Records> {
-    Records::of(e.manager.dirs.builds(), e.lock_wait, top, name, st.first_artifact(name))
+/// The records of one member of what `st` stages, whose project is `p`.
+fn records(p: &Project, st: &Staged, name: &str) -> Records {
+    Records::of(p, name, st.first_artifact(name))
 }
 
 /// All that a build of the member `name` is made from, with these files of the project's.
@@ -541,17 +538,17 @@ fn built_already(e: &Env, pr: &Prepared, st: &Staged) -> Result<Vec<(String, Fou
     let toolchain = &pr.inst().record.archive_sha256;
     let look = |name: &String| {
         let now = inputs(pr, st, name, files.remove(name).unwrap_or_default());
-        Ok((name.clone(), records(e, &pr.p.dir, st, name)?.look(&now, |key| crate::proofs::imported_now(e, toolchain, key))?))
+        Ok((name.clone(), records(&pr.p, st, name).look(&now, |key| crate::proofs::imported_now(e, toolchain, key))?))
     };
     pr.picked.iter().map(look).collect()
 }
 
 /// Takes back the records that a run of `st` puts in doubt: one that failed on the very inputs of such a build or pass.
 /// `read` are the files that the run read, by member, and `toolchain` the digest of its archive.
-pub(crate) fn take_back(e: &Env, top: &Path, st: &Staged, (toolchain, lock): (&str, &[u8]), read: &BTreeMap<String, BTreeMap<String, String>>, work: &Work, ended: Ended) {
+pub(crate) fn take_back(e: &Env, p: &Project, st: &Staged, (toolchain, lock): (&str, &[u8]), read: &BTreeMap<String, BTreeMap<String, String>>, work: &Work, ended: Ended) {
     for (name, files) in read {
         let inputs = Inputs::new(toolchain, st.options(name), lock, files.clone(), st.without_below(name));
-        if let Err(why) = records(e, top, st, name).and_then(|b| b.did_not_pass(&inputs, work, ended)) {
+        if let Err(why) = records(p, st, name).did_not_pass(&inputs, work, ended) {
             e.progress.warning(format!("what is on record of {name} was made from the same files, and cannot be removed, so rack may go on using it: {why}"));
         }
     }
@@ -578,7 +575,7 @@ fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>) -> Result<BuildRes
         let results = keep_results(e, pr, reusing, &out, err.is_ok(), &not_proved);
         let ended = run.as_ref().zip(err.as_ref().err()).map(|(run, err)| (run, run.ended_with(err, &st)));
         if let Some((run, ended)) = ended {
-            take_back(e, &pr.p.dir, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Build, ended);
+            take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Build, ended);
         }
         let built = BUILD_REPORTS.keep(&pr.p, run.as_ref(), err);
         if let (Err(_), Err(why)) = (&built, &results) {
@@ -590,7 +587,7 @@ fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>) -> Result<BuildRes
         step.done(proved(results.as_ref(), &not_proved));
         let step = e.progress.begin("result");
         let run = run.expect("a finished build has its run");
-        let dest = pr.p.state("out");
+        let dest = pr.p.state(OUT);
         fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
         let mut built: Vec<Built> = Vec::new();
         // Of each program, the digest of each file written.
@@ -621,11 +618,11 @@ fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>) -> Result<BuildRes
         }
         for (name, files) in run.read {
             let made = Artifacts { files: made.remove(&name).unwrap_or_default(), proofs: report.clone() };
-            if let Err(why) = records(e, &pr.p.dir, &st, &name).and_then(|r| r.built(inputs(pr, &st, &name, files), imported.clone(), made)) {
+            if let Err(why) = records(&pr.p, &st, &name).built(inputs(pr, &st, &name, files), imported.clone(), made) {
                 e.progress.warning(format!("this build of {name} is not on record, so the next one builds again: {why}"));
             }
         }
-        step.done(rack_project::STATE_DIR.to_string() + "/out");
+        step.done(built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", "));
         run.reach.iter().for_each(|(name, reach)| say_reach(e, name, Some(reach)));
         Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: not_proved.is_empty(), not_proved, results })
     })();
@@ -650,7 +647,7 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>,
         let (mut there, mut complete, mut changed) = (vec![], vec![], vec![]);
         for name in &pr.picked {
             let now = inputs(pr, &st, name, files.remove(name).unwrap_or_default());
-            match records(e, &pr.p.dir, &st, name)?.look_tests(only, again, &now, |key| crate::proofs::imported_now(e, toolchain, key))? {
+            match records(&pr.p, &st, name).look_tests(only, again, &now, |key| crate::proofs::imported_now(e, toolchain, key))? {
                 FoundTests::Passed { at, target, tests, left_out, all } => {
                     complete.push(all);
                     there.push(Tested { name: name.clone(), target, tests, left_out, unchanged_since: Some(at) });
@@ -697,7 +694,7 @@ fn test_prepared(e: &Env, pr: &Prepared, names: Vec<String>, only: Option<&str>)
     e.progress.working_on(shown(&st, str::to_string));
     let (run, err) = test_staged(e.cancel, &*s, &st, &out);
     if let (Some(run), Err(err)) = (&run, &err) {
-        take_back(e, &pr.p.dir, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Tests(tests_of(only)), run.ended_with(err, &st));
+        take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Tests(tests_of(only)), run.ended_with(err, &st));
     }
     // Before the logs become the project's.
     let outcome = run.as_ref().and_then(|r| r.outcome.as_ref());
@@ -720,7 +717,7 @@ fn test_prepared(e: &Env, pr: &Prepared, names: Vec<String>, only: Option<&str>)
         let (tests, left_out) = (of(&mut passed), run.left_out.get(&name).copied().unwrap_or(0));
         let ignored = if only.is_some() { vec![] } else { of(&mut ignored) };
         let pass = Passed { only: only.map(str::to_string), target: target.clone(), tests: tests.clone(), ignored, left_out };
-        if let Err(why) = records(e, &pr.p.dir, &st, &name).and_then(|r| r.passed(inputs(pr, &st, &name, files), imported.clone(), pass)) {
+        if let Err(why) = records(&pr.p, &st, &name).passed(inputs(pr, &st, &name, files), imported.clone(), pass) {
             e.progress.warning(format!("that the tests of {name} passed is not on record, so the next `rack test` runs them again: {why}"));
         }
         tested.push(Tested { name, target, tests, left_out, unchanged_since: None });
@@ -829,7 +826,7 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
         Some(only) => format!("the functions of {name} whose names start with {only}"),
         None => format!("{name} and its tests"),
     });
-    let reports = pr.p.dir.join(rack_project::REPORTS_DIR);
+    let reports = pr.p.reports("");
     let log = reports.join("check.log");
     match fs::remove_file(&log) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, err, format!("cannot replace {}", log.display()))),
@@ -837,14 +834,14 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
     }
     let failed = |code: Code, what: &str, report: String| {
         let err = st.with_folders(rack_bazel::compiler_error(Error::new(code, what), &report));
-        let kept = fs::create_dir_all(&reports).and_then(|()| fs::write(&log, &report));
-        Err(match kept {
+        let kept = fs::create_dir_all(&reports).and_then(|()| fs::write(&log, &report)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", log.display())));
+        Err(match kept.and_then(|()| pr.p.home().logged("check", Some(&log), true)) {
             Ok(()) => err.with("log", log.to_string_lossy()),
             Err(why) => err.with("logNotKept", why.to_string()),
         })
     };
     match q.trial(e.cancel, s, only)? {
-        Trial::Passed => Ok(()),
+        Trial::Passed => pr.p.home().logged("check", None, false),
         Trial::DoesNotCompile(report) => failed(Code::BuildFailed, &format!("{name} does not compile"), report),
         Trial::DoesNotProve(report) => failed(Code::ProofFailed, "a proof does not check", report),
     }
@@ -865,7 +862,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         let (run, err) = check_staged(e.cancel, &*s, &st, &out);
         let (untested, reach) = run.as_ref().map(|r| (r.untested.clone(), r.reach.clone())).unwrap_or_default();
         if let (Some(run), Err(err)) = (&run, &err) {
-            take_back(e, &pr.p.dir, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
+            take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
         }
         let kept = if st.results.is_some() && err.is_ok() {
             let archive = &pr.inst().record.archive_sha256;
@@ -881,11 +878,11 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
         }
         step.done("each checked from scratch");
         let step = e.progress.begin("trust report");
-        let report = pr.p.state("reports/trust-report.md");
+        let report = pr.p.reports(TRUST_REPORT);
         let reports = report.parent().expect("the reports folder");
         fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
         rack_project::write_file_atomic(&report, trust_report(pr, &untested, &reach).as_bytes(), 0o644)?;
-        step.done(".rack/reports/trust-report.md");
+        step.done("");
         e.progress.note(format!(
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
             report.display()
@@ -1140,9 +1137,6 @@ pub fn cache_prune(e: &Env) -> Result<PruneResult> {
     let (removed, retained) = crate::quick::prune(&e.manager.dirs.prepared())?;
     result.removed_bytes += removed;
     result.retained_bytes += retained;
-    let builds = crate::built::prune(&e.manager.dirs.builds(), e.lock_wait)?;
-    result.removed_bytes += builds.removed_bytes;
-    result.retained_bytes += builds.retained_bytes;
     let proofs = crate::proofs::prune(e, &kept)?;
     result.removed_bytes += proofs.removed_bytes;
     result.retained_bytes += proofs.retained_bytes;

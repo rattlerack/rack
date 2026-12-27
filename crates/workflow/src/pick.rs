@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Member, Place, Project, WORKSPACE_FILE, Workspace, locate};
+use rack_project::{Homes, Member, Place, Project, WORKSPACE_FILE, Workspace, locate};
 
 /// The members a command is asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -26,10 +26,15 @@ pub(crate) struct Open {
 
 impl Open {
     /// Opens the project or workspace of `dir`.
-    pub fn at(dir: &Path, wait: rack_project::Wait) -> Result<Open> {
+    pub fn at(dir: &Path, homes: &Homes, wait: rack_project::Wait) -> Result<Open> {
         let place = locate(dir)?;
-        let p = Project::open_telling(&place.top, wait)?;
-        match place.read() {
+        let p = Project::open(&place.top, homes, wait)?;
+        // A member may have been a project alone, with an earlier rack's state of its own.
+        let read = place.read().and_then(|w| {
+            w.members.iter().filter(|m| m.folder != ".").try_for_each(|m| p.end_old_state(&place.top.join(&m.folder), wait))?;
+            Ok(w)
+        });
+        match read {
             Ok(w) => Ok(Open { place, p, w }),
             Err(e) => {
                 p.close()?;
@@ -40,34 +45,49 @@ impl Open {
 
     /// The member whose folder the command was run in, which is the one whose manifest it edits.
     pub fn here(&self) -> Result<&Member> {
-        let Some(folder) = &self.place.here else {
-            return Err(Error::new(Code::InvalidArgument, format!("this folder holds {WORKSPACE_FILE} and no project: run the command in a member's folder")));
-        };
-        self.w.by_folder(folder).ok_or_else(|| Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} no longer lists {folder}")))
+        here(&self.place, &self.w)
     }
 
     /// The members picked, by name, dependencies first.
     pub fn picked(&self, pick: &Pick) -> Result<Vec<String>> {
-        if *pick != Pick::Here && !self.w.listed {
-            return Err(Error::new(Code::InvalidArgument, format!("--member and --all choose among the members of a workspace, and no {WORKSPACE_FILE} is here or above")));
-        }
-        match pick {
-            Pick::Here if self.place.here.is_some() => Ok(vec![self.here()?.manifest.name.clone()]),
-            Pick::Here | Pick::All => Ok(self.w.order.clone()),
-            Pick::Member(name) if self.w.by_name(name).is_some() => Ok(vec![name.clone()]),
-            Pick::Member(name) => {
-                let mut names = self.w.order.clone();
-                names.sort();
-                Err(Error::new(Code::InvalidArgument, format!("the workspace has no member {name}: its members are {}", names.join(", "))).with("member", name))
-            }
-        }
+        picked(&self.place, &self.w, pick)
     }
 
     /// The one member picked, for a command that takes one.
     pub fn picked_one(&self, pick: &Pick, what: &str) -> Result<String> {
-        match &self.picked(pick)?[..] {
-            [name] => Ok(name.clone()),
-            _ => Err(Error::new(Code::InvalidArgument, format!("{what} takes one member: run it in the member's folder, or name it with --member NAME"))),
+        picked_one(&self.place, &self.w, pick, what)
+    }
+}
+
+/// The member whose folder `place` was found from.
+fn here<'a>(place: &Place, w: &'a Workspace) -> Result<&'a Member> {
+    let Some(folder) = &place.here else {
+        return Err(Error::new(Code::InvalidArgument, format!("this folder holds {WORKSPACE_FILE} and no project: run the command in a member's folder")));
+    };
+    w.by_folder(folder).ok_or_else(|| Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} no longer lists {folder}")))
+}
+
+/// The members picked, by name, dependencies first, for a command that holds no project.
+pub(crate) fn picked(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<String>> {
+    if *pick != Pick::Here && !w.listed {
+        return Err(Error::new(Code::InvalidArgument, format!("--member and --all choose among the members of a workspace, and no {WORKSPACE_FILE} is here or above")));
+    }
+    match pick {
+        Pick::Here if place.here.is_some() => Ok(vec![here(place, w)?.manifest.name.clone()]),
+        Pick::Here | Pick::All => Ok(w.order.clone()),
+        Pick::Member(name) if w.by_name(name).is_some() => Ok(vec![name.clone()]),
+        Pick::Member(name) => {
+            let mut names = w.order.clone();
+            names.sort();
+            Err(Error::new(Code::InvalidArgument, format!("the workspace has no member {name}: its members are {}", names.join(", "))).with("member", name))
         }
+    }
+}
+
+/// The one member picked, for a command that takes one.
+pub(crate) fn picked_one(place: &Place, w: &Workspace, pick: &Pick, what: &str) -> Result<String> {
+    match &picked(place, w, pick)?[..] {
+        [name] => Ok(name.clone()),
+        _ => Err(Error::new(Code::InvalidArgument, format!("{what} takes one member: run it in the member's folder, or name it with --member NAME"))),
     }
 }

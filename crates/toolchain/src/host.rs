@@ -381,9 +381,9 @@ impl Dirs {
         self.cache.join("proofs")
     }
 
-    /// The record of the last build of each program (section 7.6).
-    pub fn builds(&self) -> PathBuf {
-        self.cache.join("builds")
+    /// Where each project's home is, and the copies of its files that nothing clears (section 8.3).
+    pub fn homes(&self) -> rack_project::Homes {
+        rack_project::Homes { projects: self.cache.join("projects"), replaced: self.data.join("replaced") }
     }
 
     pub fn cas(&self) -> PathBuf {

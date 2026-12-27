@@ -755,8 +755,8 @@ impl<W: Write> Server<W> {
         let byte = place::byte_of(&doc.text, at["line"].as_u64()? as usize, at["character"].as_u64()? as usize)?;
         let of = match (&doc.project, doc.laid_out) {
             (Some(top), _) => top.clone(),
-            (None, true) => match sources::laid_out_in(&doc.path) {
-                Some(top) => top.to_path_buf(),
+            (None, true) => match sources::laid_out_for(&doc.path, &self.setup.stores, self.projects.keys()) {
+                Some(top) => top,
                 None => self.setup.stores.toolchains.join(sources::toolchain_of(&doc.path, &self.setup.stores)?),
             },
             (None, false) => return None,

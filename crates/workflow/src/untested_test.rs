@@ -100,14 +100,14 @@ impl Confine for Played {
 pub(crate) fn library(f: &Fixture, source: &str) -> PathBuf {
     let dir = f.project("wire", "lib");
     std::fs::write(dir.join("src/lib.rt"), source).unwrap();
-    write_generated(&dir);
+    write_generated(f, &dir);
     lock_by_hand(f, &dir);
     dir
 }
 
 /// What rack lock writes in BUILD.bazel for the sources as they are.
-fn write_generated(dir: &Path) {
-    let p = rack_project::Project::open(dir, std::time::Duration::from_secs(1)).unwrap();
+fn write_generated(f: &Fixture, dir: &Path) {
+    let p = f.open(dir);
     let w = rack_project::Workspace::alone(rack_project::read_manifest(dir).unwrap(), vec![]).unwrap();
     let g = p.read_generated(&w, &generation_toolchain("0.1.0")).unwrap().remove(0);
     p.close().unwrap();
@@ -213,7 +213,7 @@ fn a_first_test_brings_the_test_target() {
     let dir = library(&f, PLAIN);
     std::fs::write(dir.join("src/lib.rt"), format!("{PLAIN}{TESTED}")).unwrap();
     want_code("a test since the lock", with(&f, "", |e| test(e, &dir, &Pick::Here, false, None, false)).0, Code::StaleLock, "BUILD.bazel are not what rack.toml and src/ generate: run `rack lock`");
-    write_generated(&dir);
+    write_generated(&f, &dir);
     lock_by_hand(&f, &dir);
     let (r, ran) = with(&f, "a theorem", |e| test(e, &dir, &Pick::Here, false, None, false).unwrap());
     assert_eq!(r.tested, [Tested { name: "wire".into(), target: Some("//:wire_test".into()), tests: vec!["wire::is_seven".into()], left_out: 0, unchanged_since: None }]);

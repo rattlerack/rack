@@ -7,11 +7,15 @@ use rack_failure::Code;
 use rack_schema::Manifest;
 
 use super::*;
-use crate::{crash, BUILD_FILE, LOCK_FILE, MODULE_FILE, Project, generate_root_module, race_test::temp_dir as make_test_dir, remove_tree};
+use crate::{crash, BUILD_FILE, LOCK_FILE, MODULE_FILE, generate_root_module, race_test::{homes, open, temp_dir as make_test_dir, wait}, remove_tree};
 
 /// rack init of a library below the workspace at `top`, in `parent`.
 fn init_below(top: &Path, parent: &str, name: &str) -> Result<()> {
-    init_member(top, &top.join(parent), name, "lib", &crate::generate_test::test_toolchain(), None, crate::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false }).map(drop)
+    // What rack makes for the workspace goes to another folder than the test's.
+    let kept = make_test_dir("homes");
+    let made = init_member(top, &top.join(parent), name, "lib", &crate::generate_test::test_toolchain(), None, &homes(&kept), wait(Duration::from_secs(1)));
+    remove_tree(&kept).unwrap();
+    made.map(drop)
 }
 
 /// Every file and folder below `dir`, with each file's content.
@@ -195,7 +199,7 @@ fn what_is_no_workspace_is_refused_by_name() {
 #[test]
 fn a_transaction_writes_the_files_of_every_member() {
     let top = workspace("txn", &[("crates/a", "a", "lib", "1.0.0", &[]), ("b", "b", "lib", "1.0.0", &[])]);
-    let p = Project::open(&top, Duration::from_secs(1)).unwrap();
+    let p = open(&top).unwrap();
     let names = [LOCK_FILE.to_string(), member_path("crates/a", MODULE_FILE), member_path("b", BUILD_FILE)];
     let files: BTreeMap<String, Vec<u8>> = names.iter().map(|n| (n.clone(), n.clone().into_bytes())).collect();
     p.commit(&files).unwrap();
@@ -226,7 +230,7 @@ fn commit_over(top: &Path, listener: impl FnMut(crash::Event) + 'static) -> Vec<
     for n in &names {
         fs::write(top.join(n), "old").unwrap();
     }
-    let p = Project::open(top, Duration::from_secs(1)).unwrap();
+    let p = open(top).unwrap();
     crash::listen(Some(Box::new(listener)));
     let done = p.commit(&names.iter().map(|n| (n.clone(), b"new".to_vec())).collect());
     crash::listen(None);
@@ -237,6 +241,7 @@ fn commit_over(top: &Path, listener: impl FnMut(crash::Event) + 'static) -> Vec<
 
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
+    fs::set_permissions(to, fs::metadata(from).unwrap().permissions()).unwrap();
     for e in fs::read_dir(from).unwrap().flatten() {
         let to = to.join(e.file_name());
         if e.path().is_dir() { copy(&e.path(), &to) } else { fs::copy(e.path(), to).map(drop).unwrap() }
@@ -262,7 +267,7 @@ fn a_crash_at_any_step_leaves_all_old_or_all_new() {
     let mut seen = std::collections::BTreeSet::new();
     for step in 0..steps.get() {
         let cut = copies.join(step.to_string());
-        Project::open(&cut, Duration::from_secs(1)).unwrap_or_else(|e| panic!("cut off after step {step}: {e}")).close().unwrap();
+        open(&cut).unwrap_or_else(|e| panic!("cut off after step {step}: {e}")).close().unwrap();
         let found: std::collections::BTreeSet<String> = names.iter().map(|n| fs::read_to_string(cut.join(n)).unwrap()).collect();
         assert_eq!(found.len(), 1, "cut off after step {step}: some files are old and some new");
         seen.extend(found);

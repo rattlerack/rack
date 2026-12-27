@@ -37,7 +37,7 @@ fn ctrl_c_cancels_and_leaves_all_as_it_was() {
     assert_eq!(told, TOLD_ONCE);
     assert_eq!(after, &["^C".to_string(), "error: rack build was cancelled before it was done".into()][usize::from(!after[0].contains("^C"))..]);
     assert!(e.code == 130 && e.given_back && e.stdout.is_empty(), "{e:?}");
-    assert!(w.files("app") == before && !w.at("app/.rack/out/app").exists());
+    assert!(w.files("app") == before && !w.kept("app", "out/app").exists());
     builds(&w);
 }
 
@@ -71,7 +71,7 @@ fn a_second_ctrl_c_ends_rack_at_once_and_the_next_command_goes_on() {
     assert!(pressed.elapsed() < Duration::from_secs(1), "it took {:?}", pressed.elapsed());
     assert!(e.code == 130 && e.given_back, "{e:?}");
     // It held the project's lock and had staged the project: neither is in the way.
-    let left = |w: &World| std::fs::read_dir(w.at("app/.rack")).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with(".rack-tmp-")).count();
+    let left = |w: &World| std::fs::read_dir(w.kept("app", "")).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with(".rack-tmp-")).count();
     assert!(left(&w) > 0, "this journey no longer shows what is left behind");
     builds(&w);
     assert_eq!(left(&w), 0, "what the ended rack staged is still there");
@@ -129,7 +129,7 @@ fn a_running_program_has_ctrl_c_and_its_own_status() {
 
 /// What rack left in the project's folder of its own that is no result.
 fn staged(w: &World) -> Vec<String> {
-    let names = std::fs::read_dir(w.at("app/.rack")).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned());
+    let names = std::fs::read_dir(w.kept("app", "")).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned());
     names.filter(|n| n.starts_with(".rack-tmp-")).collect()
 }
 

@@ -14,8 +14,8 @@ use crate::pick::Open;
 use crate::workflow_test::{Fixture, want_code};
 use crate::*;
 
-fn open(dir: &Path) -> rack_failure::Result<Open> {
-    Open::at(dir, rack_project::Wait { limit: Duration::from_secs(2), progress: &Default::default(), stop: &|| false })
+fn open(dir: &Path, homes: &rack_project::Homes) -> rack_failure::Result<Open> {
+    Open::at(dir, homes, rack_project::Wait { limit: Duration::from_secs(2), progress: &Default::default(), stop: &|| false })
 }
 
 /// A workspace of three members in folders of other names: floor, which stands alone, mid, which
@@ -46,7 +46,7 @@ fn write(dir: &Path, m: &Manifest) {
 pub(crate) fn lock_by_hand(f: &Fixture, top: &Path) {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
     let inst = f.manager.use_toolchain(&rack_transport::Cancel::new(), "0.1.0").unwrap();
-    let o = open(top).unwrap();
+    let o = open(top, &f.manager.dirs.homes()).unwrap();
     let members = o.w.members.iter().zip(o.p.read_generated(&o.w, &inst.manifest).unwrap()).map(|(m, g)| LockedMember {
         folder: m.folder.clone(),
         name: m.manifest.name.clone(),
@@ -74,7 +74,8 @@ pub(crate) fn lock_by_hand(f: &Fixture, top: &Path) {
 fn a_command_is_for_the_member_here_or_the_ones_asked_for() {
     let home = Home::new("pick");
     let top = workspace(home.path());
-    let open = |dir: &Path| open(dir).unwrap();
+    let homes = rack_project::Homes { projects: home.path().join("kept"), replaced: home.path().join("replaced") };
+    let open = |dir: &Path| open(dir, &homes).unwrap();
     let picked = |dir: &Path, pick: Pick| {
         let o = open(dir);
         let picked = o.picked(&pick);
@@ -236,7 +237,7 @@ fn an_error_names_files_from_the_top() {
 #[test]
 fn each_member_has_its_own_test_log() {
     let home = Home::new("logs");
-    let p = rack_project::Project::open(home.path(), Duration::from_secs(1)).unwrap();
+    let p = rack_project::Project::open_within(home.path(), rack_project::Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false }).unwrap();
     let out = home.path().join("exports");
     std::fs::create_dir_all(&out).unwrap();
     let run = |members: &[(&str, &str)]| {

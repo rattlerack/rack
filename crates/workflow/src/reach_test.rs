@@ -50,7 +50,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     let dir = f.project("app", "bin");
     lock_by_hand(&f, &dir);
     let (mac, listed) = f.mac();
-    let beside = dir.join(".rack/out/app.verdict.reach.json");
+    let beside = mac.dirs.homes().of(&dir).unwrap().at("out/app.verdict.reach.json");
     let notes = |reach: &Reach| reach.notes.clone();
 
     let on = |manager: &rack_toolchain::Manager, reach: Option<&'static str>, run: &dyn Fn(&Env)| {
@@ -98,11 +98,10 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
         let r = test(e, &dir, &Pick::Here, false, None, false).unwrap();
         assert!(r.passed && r.tested[0].target.as_deref() == Some("//:app_test"), "{r:?}");
     });
-    std::fs::remove_file(&beside).unwrap();
     on(&f.manager, None, &|e| {
         assert_eq!(build(e, &dir, &Pick::Here, false).unwrap().built[0].reach, None);
         let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
         assert!(!report.contains("not proved on macOS") && report.contains("the x86-64 and Linux models"), "{report}");
     });
-    assert!(!beside.exists(), "Linux has no such file");
+    assert!(f.at(&dir, "out/app").exists() && !f.at(&dir, "out/app.verdict.reach.json").exists(), "Linux has no such file");
 }

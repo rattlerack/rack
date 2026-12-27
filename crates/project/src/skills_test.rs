@@ -10,17 +10,13 @@ use rack_failure::Code;
 
 use super::*;
 use crate::generate_test::test_toolchain;
-use crate::race_test::temp_dir;
+use crate::race_test::{homes, open, temp_dir, wait};
 use crate::skills::{Known, TOOLCHAINS};
 
 const ID: &str = "0.3.58";
 
-fn open(dir: &Path) -> Project {
-    Project::open(dir, Duration::from_secs(1)).unwrap()
-}
-
 fn write(dir: &Path, skills: &Skills) -> rack_failure::Result<SkillsWritten> {
-    let p = open(dir);
+    let p = open(dir).unwrap();
     let did = p.write_skills(skills);
     p.close().unwrap();
     did
@@ -184,6 +180,7 @@ fn a_link_from_one_folder_to_the_other_needs_no_more_links() {
 
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
+    fs::set_permissions(to, fs::metadata(from).unwrap().permissions()).unwrap();
     for e in fs::read_dir(from).unwrap().flatten() {
         let to = to.join(e.file_name());
         match e.file_type().unwrap() {
@@ -205,7 +202,7 @@ fn an_update_that_is_cut_off_is_ended_by_the_next() {
             write(&dir, &older).unwrap();
         }
         let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::<PathBuf>::new()));
-        let p = open(&dir);
+        let p = open(&dir).unwrap();
         crash::listen(Some(Box::new({
             let (dir, copies, steps) = (dir.clone(), copies.join(from), steps.clone());
             move |event| {
@@ -243,7 +240,7 @@ fn a_new_project_is_made_with_them_and_a_workspace_has_them_at_its_top() {
     let top = parent.join("workspace");
     fs::create_dir_all(top.join("crates")).unwrap();
     fs::write(top.join(WORKSPACE_FILE), "schema = 1\nmembers = []\n").unwrap();
-    let member = |name: &str| init_member(&top, &top.join("crates"), name, "lib", &test_toolchain(), Some(&skills), Wait { limit: Duration::from_secs(1), progress: &Default::default(), stop: &|| false });
+    let member = |name: &str| init_member(&top, &top.join("crates"), name, "lib", &test_toolchain(), Some(&skills), &homes(&parent), wait(Duration::from_secs(1)));
     let made = member("one").unwrap();
     assert!(made.skills.contains(&top.join(".agents/skills/rattle/SKILL.md")) && !top.join("crates/one/.agents").exists(), "{:?}", made.skills);
     assert!(member("two").unwrap().skills.is_empty(), "the second member wrote them again");
@@ -324,7 +321,7 @@ fn names_only_what_is_there(known: &Known, right: &[&str]) {
                 assert!(!lower.contains(word), "{word}: {}", at());
             }
             // Each path of Rattle's repository is one below the toolchain's folder.
-            assert!(!own.contains(".rack/toolchain"), "a link that no project has: {}", at());
+            assert!(!own.contains(".rack/"), "a folder that no project has: {}", at());
             let bare = own.replace("$(rack path toolchain)/rattle/", "").replace("TOOLCHAIN/rattle/", "").replace("https://github.com/rattlerack/rattle", "");
             for start in ["rattle/library", "rattle/logic", "rattle/docs", "rattle/tests", "rattle/examples", "rattle/compiler", "rattle/bazel", "antt/docs", "antt/crates", "ANTT/", "](../", "mathlib/"] {
                 let said = start == "rattle/library" || start == "rattle/logic";

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use rack_bazel::{Limits, Spec, TOOLCHAIN_PATH};
 use rack_failure::{Code, Error, Result};
-use rack_project::folders;
+use rack_project::Home;
 use rack_toolchain::{Installed, Inventory};
 use rack_transport::Cancel;
 use rack_workflow::Env;
@@ -44,9 +44,11 @@ struct Folder {
 }
 
 impl Folder {
-    /// A new one at `top`, after those of servers that were killed are removed.
-    fn new(top: &Path) -> Result<Folder> {
-        let all = folders::make(top, &EDITOR_FOLDER).map_err(|at| Error::new(Code::Io, folders::refused(&at)))?;
+    /// A new one in the project's `home`, after those of servers that were killed are removed.
+    fn new(home: &Home) -> Result<Folder> {
+        home.make()?;
+        let all = home.at(EDITOR_FOLDER);
+        rack_project::ensure_private_dir(&all)?;
         for e in fs::read_dir(&all).map_err(io_err(format!("cannot read {}", all.display())))?.flatten() {
             // One that is being made has no lock yet, and is left alone.
             if e.path().join(HELD).exists() && let Ok(held) = rack_project::acquire(&e.path().join(HELD), Some(Duration::ZERO)) {
@@ -282,7 +284,7 @@ fn run(e: &Env, dir: &Path, messages: Receiver<Value>, side: &Side, output: impl
     let inventory = inst.inventory()?;
     check(e.cancel, &inst, &inventory)?;
     let sandbox = (e.sandbox)()?;
-    let folder = Folder::new(&at.top)?;
+    let folder = Folder::new(&e.manager.dirs.homes().of(&at.top)?)?;
     let crates = crates(e, &at.top, &w, &l, &inst, &inventory, &folder.dir)?;
     let layout = Layout::new(&crates, inventory.keys().map(String::as_str), &inst.dir)?;
     layout.write(&folder.dir, sandbox.root())?;
@@ -323,27 +325,4 @@ fn run(e: &Env, dir: &Path, messages: Receiver<Value>, side: &Side, output: impl
         return Err(Error::new(Code::Internal, format!("AnTT's server ended with status {}", ran.exit_code)));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_servers_folder_is_not_made_behind_a_link() {
-        let top = std::env::temp_dir().join(format!("rack-session-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&top);
-        fs::create_dir_all(top.join("home/editor/1")).unwrap();
-        fs::write(top.join("home/editor/1").join(HELD), "").unwrap();
-        for link in [".rack", ".rack/editor"] {
-            fs::create_dir_all(top.join(link).parent().unwrap()).unwrap();
-            std::os::unix::fs::symlink(top.join("home").join(link.strip_prefix(".rack/").unwrap_or("")), top.join(link)).unwrap();
-            assert!(Folder::new(&top).err().is_some_and(|e| e.to_string().contains(&format!("{link} is not a folder"))), "{link}");
-            assert_eq!(fs::read_dir(top.join("home/editor")).unwrap().count(), 1, "{link}");
-            assert!(top.join("home/editor/1").join(HELD).exists(), "{link}");
-            fs::remove_file(top.join(link)).unwrap();
-        }
-        drop(Folder::new(&top).unwrap());
-        fs::remove_dir_all(&top).unwrap();
-    }
 }

@@ -48,7 +48,6 @@ fn maintained(name: &str) -> World {
     answer(&w, "frames", 0, &["lock"]);
     let frames = w.at("frames");
     git(&frames, &["init", "-q", "-b", "main"]);
-    fs::write(frames.join(".git/info/exclude"), ".rack/\n").unwrap();
     git(&frames, &["remote", "add", "origin", "https://github.com/alice/frames"]);
     git(&frames, &["add", "-A"]);
     git(&frames, &["commit", "-q", "-m", "frames"]);

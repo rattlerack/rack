@@ -39,7 +39,7 @@ fn the_pages_hold_the_project_and_all_its_locked_cans() {
     let f = Fixture::new();
     let dir = locked(&f);
     let r = doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
-    assert_eq!(r.index, dir.join(".rack/doc/index.html"));
+    assert_eq!(r.index, f.at(&dir, "doc/index.html"));
     assert!(r.crates[0].own && r.crates[0].name == "mine", "{:?}", r.crates);
     let cans: Vec<&str> = r.crates[1..].iter().map(|c| c.name.as_str()).collect();
     assert!(cans.contains(&"left") && cans.len() > 1 && r.crates[1..].iter().all(|c| !c.own), "{cans:?}");
@@ -50,11 +50,11 @@ fn the_pages_hold_the_project_and_all_its_locked_cans() {
     assert!(r.crates.iter().all(|c| c.path.is_file()));
 
     // What was there goes, and private items come when they are asked for. Offline, all is here.
-    std::fs::write(dir.join(".rack/doc/old.html"), "").unwrap();
+    std::fs::write(f.at(&dir, "doc/old.html"), "").unwrap();
     let r = doc(&f.env(), &dir, &Pick::Here, true, true).unwrap();
-    assert!(!dir.join(".rack/doc/old.html").exists());
+    assert!(!f.at(&dir, "doc/old.html").exists());
     assert!(std::fs::read_to_string(&r.crates[0].path).unwrap().contains("within"));
-    let left: Vec<_> = std::fs::read_dir(dir.join(".rack")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains("doc-")).collect();
+    let left: Vec<_> = std::fs::read_dir(f.at(&dir, "")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains("doc-")).collect();
     assert!(left.is_empty(), "{left:?}");
 }
 
@@ -76,7 +76,7 @@ fn source_that_cannot_be_read_is_named_and_the_old_pages_stay() {
     let f = Fixture::new();
     let dir = locked(&f);
     doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
-    let before = tree(&dir.join(".rack/doc"));
+    let before = tree(&f.at(&dir, "doc"));
     std::fs::write(dir.join("src/lib.rt"), "\npub fn broken(\n").unwrap();
     let e = doc(&f.env(), &dir, &Pick::Here, false, false).unwrap_err();
     assert_eq!(e.code, Code::BuildFailed);
@@ -87,7 +87,7 @@ fn source_that_cannot_be_read_is_named_and_the_old_pages_stay() {
     std::fs::remove_file(dir.join("src/lib.rt")).unwrap();
     std::os::unix::fs::symlink("/etc/hostname", dir.join("src/lib.rt")).unwrap();
     want_code("a link", doc(&f.env(), &dir, &Pick::Here, false, false), Code::Io, "src/lib.rt is not a regular file");
-    assert_eq!(tree(&dir.join(".rack/doc")), before);
+    assert_eq!(tree(&f.at(&dir, "doc")), before);
 }
 
 /// A folder with each archive of the fixture's catalog under its digest.
@@ -165,11 +165,11 @@ fn an_agents_skills_are_in_no_page_can_or_stage() {
     };
     let pages = || {
         doc(&f.env(), &dir, &Pick::Here, false, false).unwrap();
-        tree(&dir.join(".rack/doc"))
+        tree(&f.at(&dir, "doc"))
     };
     let (stage, page, can) = (staged(), pages(), can_list(&dir).unwrap());
     assert!(stage.contains_key("src/lib.rt") && !can.left_out.iter().any(|p| p == ".agents/"));
-    let p = rack_project::Project::open(&dir, std::time::Duration::from_secs(2)).unwrap();
+    let p = f.open(&dir);
     p.write_skills(&rack_project::Skills::of("0.3.58").unwrap()).unwrap();
     p.close().unwrap();
     assert!(std::fs::symlink_metadata(dir.join(".claude/skills/rattle")).unwrap().is_symlink());

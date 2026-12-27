@@ -126,6 +126,11 @@ pub(crate) fn roots(workspace: &Workspace) -> Roots {
     Roots::Members(workspace.members.iter().map(member).collect())
 }
 
+/// The name of the first file that a build of this leaves: the program, or the library's interface.
+pub(crate) fn first_artifact(m: &rack_schema::Manifest) -> String {
+    if m.kind == "bin" { m.name.clone() } else { format!("{}{}", m.name, LIBRARY_OUTPUTS[0]) }
+}
+
 impl Staged {
     pub(crate) fn roots(&self) -> Roots {
         roots(&self.workspace)
@@ -523,7 +528,7 @@ impl Staged {
 
     /// The name of the first file that a build of a member leaves: the program, or the library's interface.
     pub(crate) fn first_artifact(&self, name: &str) -> String {
-        if self.member(name).manifest.kind == "bin" { name.into() } else { format!("{name}{}", LIBRARY_OUTPUTS[0]) }
+        first_artifact(&self.member(name).manifest)
     }
 
     /// The files, under /scratch, that a build of a member exports: the program, or the library's

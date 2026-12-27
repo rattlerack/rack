@@ -5,7 +5,6 @@ Resolve the graph and write rack.lock.
 Has Bazel choose each can's version from the signed catalog, and writes rack.lock and the
 generated MODULE.bazel and BUILD.bazel, together or not at all.
 
-  --regenerate  replace generated files edited by hand, keeping a copy of each in
-                .rack/reports/
+  --regenerate  replace generated files edited by hand, keeping a copy of each
 
 Every command also takes the flags that `rack --help` lists; this one not --offline.

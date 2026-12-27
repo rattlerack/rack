@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_failed_proof_shows_its_error_place_and_goal() {
-        let mut err = Error::new(Code::ProofFailed, "a proof does not check").with("log", "/p/.rack/reports/build.log").with("exitCode", "1");
+        let mut err = Error::new(Code::ProofFailed, "a proof does not check").with("log", "/h/reports/build.log").with("exitCode", "1");
         err.failures = vec![Failure::Compiler {
             message: "`f` has goals".into(),
             place: at("src/frame.rt", 19, Some(1)),
@@ -146,7 +146,7 @@ mod tests {
             more_goals: 2,
         }];
         assert_eq!(text(&err.failures, Style::default()), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    not proved when `f` returns at line 28: n ≤ 3\n      goal returns\n      -- it does not follow\n");
-        let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\",\"statement\":\"n ≤ 3\",\"why\":\"it does not follow\",\"known\":\"args : { n : ℕ; }\",\"cut\":true,\"start\":\"pub f-returns\"}],\"moreGoals\":2,\"advice\":\"mark it `#[partial]`\"}],\"log\":\"/p/.rack/reports/build.log\"}\n";
+        let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\",\"statement\":\"n ≤ 3\",\"why\":\"it does not follow\",\"known\":\"args : { n : ℕ; }\",\"cut\":true,\"start\":\"pub f-returns\"}],\"moreGoals\":2,\"advice\":\"mark it `#[partial]`\"}],\"log\":\"/h/reports/build.log\"}\n";
         assert_eq!(String::from_utf8(details(&err).encode()).unwrap(), want);
     }
 

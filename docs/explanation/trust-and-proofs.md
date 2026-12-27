@@ -46,7 +46,7 @@ It does not mean:
 - that a can is free of malicious behaviour: proof checking a malicious can is not a security
   review. The registry builds each can itself before it publishes it, and never accepts a proof result from an author;
 - anything about the native executable outside rack's sandbox. `rack run` runs a program confined;
-  the executable `rack build` leaves in `.rack/out/` is yours to run as you would any other program.
+  the executable that `rack build` makes is yours to run as you would any other program.
 
 ## Whose checks you take
 
@@ -73,7 +73,7 @@ is that the false result could then reach your other projects. `rack verify` wou
 **Published results** mean that your first build of a can does not prove it: you take the registry's word that it did.
 Without these results your own machine would catch a can whose proofs do not hold; with them, `rack build` does not, and
 `rack verify` still does. `rack build` says how many results it took from the registry, and
-`.rack/reports/proof-results.json` names each. The catalog names the can's proof report by its digest, and the report names the
+`proof-results.json`, beside [the logs](../reference/cli.md#where-the-reports-are), names each. The catalog names the can's proof report by its digest, and the report names the
 results by theirs, so nobody between the registry and you can change them, and rack refuses, by the can's name, any that do not match.
 
 **Imported results** are checked for damage, not for truth. rack refuses a file or a record whose digest or key does not match,

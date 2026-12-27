@@ -1217,7 +1217,7 @@ fn room(e: &Env) -> Result<Room> {
 pub fn proofs_export(e: &Env, dir: &Path, out: &Path) -> Result<Moved> {
     let o = e.open(dir)?;
     let exported = (|| {
-        let path = o.p.dir.join(rack_project::REPORTS_DIR).join(REPORT);
+        let path = o.p.reports(REPORT);
         let data = match fs::read(&path) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 return Err(Error::new(Code::CacheMiss, format!("there is no {}: run `rack build` first, with a toolchain whose rules reuse proof results", path.display())));
@@ -1225,12 +1225,12 @@ pub fn proofs_export(e: &Env, dir: &Path, out: &Path) -> Result<Moved> {
             data => data.map_err(io_err("cannot read", &path))?,
         };
         let report: Report = serde_json::from_slice(&data).map_err(|err| Error::wrap(Code::Integrity, err, format!("{} does not parse", path.display())))?;
-        let (records, toolchain) = (e.manager.dirs.builds(), &report.toolchain_archive_sha256);
-        let others = crate::built::proofs_of(&records, &o.p.dir)?.into_iter().filter(|p| p.toolchain_archive_sha256 == *toolchain);
+        let (records, toolchain) = (crate::built::folder(&o.p), &report.toolchain_archive_sha256);
+        let others = crate::built::proofs_of(&records)?.into_iter().filter(|p| p.toolchain_archive_sha256 == *toolchain);
         let keys = others.flat_map(|p| p.steps).chain(report.steps.iter().cloned()).map(|s| s.key).collect();
         store(e).export(toolchain, &keys, out, &e.progress).inspect_err(|err| {
             if let (Code::CacheMiss, Some(key)) = (err.code, err.details.get("key"))
-                && let Err(why) = crate::built::forget_resting_on(&records, e.lock_wait, &o.p.dir, key)
+                && let Err(why) = crate::built::forget_resting_on(&records, key)
             {
                 e.progress.warning(format!("the next `rack build` may use what is built, which leaves no result: {why}"));
             }

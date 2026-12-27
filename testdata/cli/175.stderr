@@ -1,1 +1,1 @@
-error: what to print the path of is missing: `rack path toolchain` prints the toolchain's folder
+error: rack has no path of "out": ask for log, report, docs or toolchain, or for nothing, which is what was built

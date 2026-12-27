@@ -1,7 +1,7 @@
 //! The sources that the names of a project lead to: its own as the editor has them, its locked cans' and the library's of its
 //! toolchain. They are read as they lie on this machine: no check runs for it, and the network is never asked.
 //!
-//! A can's files are laid out in the project, read-only, for the editor to open: rack has them in archives otherwise. Those of the
+//! A can's files are laid out in the project's home, read-only, for the editor to open: rack has them in archives otherwise. Those of the
 //! library are the toolchain's own, each checked against its digest.
 
 use std::collections::{BTreeMap, HashMap};
@@ -11,7 +11,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use rack_project::folders::{self, Found, is_folder};
+use rack_project::Homes;
+use rack_project::folders::is_folder;
 use rack_schema::{Lock, LockedCan};
 use rack_source::{Known, Led, Library, Stand, World};
 use rack_transport::Cas;
@@ -19,9 +20,10 @@ use rack_transport::Cas;
 use crate::goals::{Member, Texts};
 
 /// Where AnTT's servers find a project's files, each in a folder of its own.
-pub const EDITOR_FOLDER: [&str; 2] = [rack_project::STATE_DIR, "editor"];
-/// Where the locked cans' files are for the editor to open.
-pub const CANS: [&str; 3] = [EDITOR_FOLDER[0], EDITOR_FOLDER[1], "cans"];
+/// It is in the project's home.
+pub const EDITOR_FOLDER: &str = "editor";
+/// Where the locked cans' files are for the editor to open, in the project's home.
+pub const CANS: &str = "editor/cans";
 /// What the folder starts with in which a can is laid out before it gets its name.
 const NEW: &str = ".new-";
 /// How many cans this process has begun to lay out.
@@ -36,16 +38,20 @@ pub struct Stores {
     pub cache: Cas,
     /// The installed toolchains, each a folder of its name.
     pub toolchains: PathBuf,
+    /// What it makes for each project.
+    pub homes: Homes,
 }
 
 /// Whether a file is a can's or the toolchain's, or another that rack laid out: it is no project's own.
 pub fn is_laid_out(file: &Path, stores: &Stores) -> bool {
-    file.starts_with(&stores.toolchains) || file.components().any(|c| c.as_os_str() == rack_project::STATE_DIR)
+    file.starts_with(&stores.toolchains) || file.starts_with(&stores.homes.projects)
 }
 
-/// The project that a can's file was laid out in, by its top.
-pub fn laid_out_in(file: &Path) -> Option<&Path> {
-    file.ancestors().find(|d| d.ends_with(CANS.iter().collect::<PathBuf>())).and_then(|d| d.ancestors().nth(CANS.len()))
+/// The project that a can's file was laid out for, by its top. Where it is one of the `known`, it is called as it is there: an
+/// editor may have opened it through a link.
+pub fn laid_out_for<'a>(file: &Path, stores: &Stores, mut known: impl Iterator<Item = &'a PathBuf>) -> Option<PathBuf> {
+    let (project, rest) = stores.homes.whose(file)?;
+    rest.starts_with(CANS).then(|| known.find(|top| top.canonicalize().is_ok_and(|real| real == project)).cloned().unwrap_or(project))
 }
 
 /// The toolchain that a file is of, by its name.
@@ -182,8 +188,6 @@ pub struct Names {
     cans: HashMap<String, Rc<Known>>,
     /// The files that decide what is read, as they were then.
     looked: Vec<(PathBuf, Stamp)>,
-    /// What is in the place of the folder for the cans, or of one around it, and is none.
-    refused: Option<PathBuf>,
     /// What could not be read, and why.
     pub missing: Vec<String>,
 }
@@ -204,7 +208,7 @@ fn sources(m: &Member, texts: &Texts) -> Texts {
 impl Names {
     /// Whether the lock, its cans and the toolchain are as they were read.
     pub fn are_current(&self) -> bool {
-        self.looked.iter().all(|(p, was)| stamp(p) == *was) && self.refused.as_ref().is_none_or(|at| fs::symlink_metadata(at).is_ok_and(|m| !m.is_dir()))
+        self.looked.iter().all(|(p, was)| stamp(p) == *was)
     }
 
     /// Whether these are still what the project at hand has.
@@ -225,18 +229,19 @@ impl Names {
         let cans = lock.map(|l| l.cans).unwrap_or_default();
         let (kept_own, kept_cans) = before.map_or_else(Default::default, |b| (b.own, b.cans));
         let mut known_cans = HashMap::new();
-        let mut refused = None;
         // Nothing is made for a project that has no cans, but what it had is cleared.
-        let all = match folders::find(top, &CANS) {
-            Found::None if !cans.is_empty() => folders::make(top, &CANS).map_err(|at| refused = Some(at)).ok(),
-            Found::None => None,
-            Found::Folder(all) => Some(all),
-            Found::Refused(at) => {
-                refused = Some(at);
-                None
+        let made = stores.homes.of(top).and_then(|home| {
+            let all = home.at(CANS);
+            if cans.is_empty() && !all.exists() {
+                return Ok(None);
             }
-        };
-        missing.extend(refused.as_ref().map(|at| folders::refused(at)));
+            home.make()?;
+            rack_project::ensure_private_dir(&all).map(|()| Some(all))
+        });
+        let all = made.unwrap_or_else(|e| {
+            missing.push(e.to_string());
+            None
+        });
         for can in &cans {
             let archive = stores.cache.path(&can.archive_sha256);
             looked.push((archive.clone(), stamp(&archive)));
@@ -262,9 +267,7 @@ impl Names {
             Own { member, texts, known }
         });
         let own = own.collect();
-        let mut names = Names::joined(top, toolchain, stores, libraries, own, &cans, known_cans, looked, missing);
-        names.refused = refused;
-        names
+        Names::joined(&all.unwrap_or_default(), toolchain, stores, libraries, own, &cans, known_cans, looked, missing)
     }
 
     /// Those of a toolchain's library alone.
@@ -273,7 +276,7 @@ impl Names {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn joined(top: &Path, toolchain: Option<String>, stores: &Stores, libraries: &mut Libraries, own: Vec<Own>, cans: &[LockedCan], known_cans: HashMap<String, Rc<Known>>, mut looked: Vec<(PathBuf, Stamp)>, mut missing: Vec<String>) -> Names {
+    fn joined(laid_out: &Path, toolchain: Option<String>, stores: &Stores, libraries: &mut Libraries, own: Vec<Own>, cans: &[LockedCan], known_cans: HashMap<String, Rc<Known>>, mut looked: Vec<(PathBuf, Stamp)>, mut missing: Vec<String>) -> Names {
         let dir = toolchain.as_ref().map(|id| stores.toolchains.join(id)).unwrap_or_default();
         let inventory = dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME);
         looked.push((inventory.clone(), stamp(&inventory)));
@@ -299,7 +302,7 @@ impl Names {
         for can in cans {
             if let Some(known) = known_cans.get(&can.archive_sha256) {
                 others.push((can.name.clone(), known.clone(), can.dependencies.keys().cloned().collect()));
-                places.push((top.join(CANS.iter().collect::<PathBuf>()).join(folder(can)), format!("{} {}", can.name, can.version), Whose::Can));
+                places.push((laid_out.join(folder(can)), format!("{} {}", can.name, can.version), Whose::Can));
             }
         }
         for o in &own {
@@ -316,7 +319,7 @@ impl Names {
             let uses = library.chain(dependencies.iter().map(|d| (d.clone(), by_name.get(d.as_str()).copied()))).collect();
             all.push((known.clone(), uses, as_seen(of("std"))));
         }
-        Names { world: World::new(all), places, own, cans: known_cans, looked, refused: None, missing }
+        Names { world: World::new(all), places, own, cans: known_cans, looked, missing }
     }
 
     /// What the name at a byte of a file leads to, when the source settles it. `text` is the file as the editor has it: another than was read has no answer.

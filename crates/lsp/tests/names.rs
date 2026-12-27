@@ -122,7 +122,7 @@ The bite of `value`, see [here](https://example.test/a) and [a picture](https://
     assert!(tooth.contains("pub length: u8,") && !tooth.contains("root"), "{tooth}");
     // Its file is there for the editor to open, and nobody writes it by accident.
     let (file, at, name) = definition(&mut e, "p/src/lib.rt", OWN, "    ^bite(&[v])").unwrap();
-    assert!(file.starts_with(e.dir.join("p/.rack/editor/cans")) && file.ends_with("src/lib.rt"), "{}", file.display());
+    assert!(file.starts_with(e.cans("p")) && file.ends_with("src/lib.rt"), "{}", file.display());
     assert_eq!((at, name.as_str(), fs::read_to_string(&file).unwrap().as_str()), (6, "bite", BITE));
     assert!(fs::metadata(&file).unwrap().permissions().readonly());
 }
@@ -190,7 +190,7 @@ fn a_file_of_a_can_or_of_the_library_is_read_and_not_checked() {
     assert_eq!(e.text("runs").lines().collect::<Vec<_>>(), [e.dir.join("p").to_str().unwrap()]);
     // An editor that has only the can's file open.
     let mut other = e.beside(able());
-    let file = fs::read_dir(e.dir.join("p/.rack/editor/cans")).unwrap().next().unwrap().unwrap().path().join("src/lib.rt");
+    let file = fs::read_dir(e.cans("p")).unwrap().next().unwrap().unwrap().path().join("src/lib.rt");
     let file = file.strip_prefix(&e.dir).unwrap().to_str().unwrap().to_string();
     other.open(&file);
     assert!(hover(&mut other, &file, BITE, "    ^helper()").is_some());
@@ -201,7 +201,7 @@ fn a_new_lock_and_a_new_toolchain_are_seen_by_a_server_that_runs() {
     let mut e = open("renewed", able());
     let from = |e: &mut Editor| hover(e, "p/src/lib.rt", OWN, "    ^bite(&[v])").map(|h| h.lines().last().unwrap().to_string());
     assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.0.0 · `src/lib.rt:6`"));
-    let of = |e: &Editor| fs::read_dir(e.dir.join("p/.rack/editor/cans")).unwrap().map(|f| f.unwrap().file_name().to_str().unwrap()[..13].to_string()).collect::<Vec<_>>();
+    let of = |e: &Editor| fs::read_dir(e.cans("p")).unwrap().map(|f| f.unwrap().file_name().to_str().unwrap()[..13].to_string()).collect::<Vec<_>>();
     lock(&e, "0.3.58", &[can("1.1.0", &format!("\n{BITE}"))]);
     assert_eq!(from(&mut e).as_deref(), Some("`hexbite::bite` · hexbite 1.1.0 · `src/lib.rt:7`"));
     // The files of the one before are gone.
@@ -256,7 +256,7 @@ fn editors_of_one_project_do_not_meet() {
             });
         }
     });
-    let left: Vec<_> = fs::read_dir(e.dir.join("p/.rack/editor/cans")).unwrap().map(|f| f.unwrap().path()).collect();
+    let left: Vec<_> = fs::read_dir(e.cans("p")).unwrap().map(|f| f.unwrap().path()).collect();
     assert!(left.len() == 1 && fs::read_to_string(left[0].join("src/lib.rt")).unwrap() == source, "{left:?}");
 }
 
@@ -267,72 +267,25 @@ fn an_editor_that_draws_no_markdown_gets_plain_text() {
     assert_eq!(e.ask("textDocument/hover", at)["contents"], json!({"kind": "plaintext", "value": "pub fn twice(x: u8) -> u8\n    ensures { result ≡ 2 }\n\nTwice.\n\nown::twice · own 0.1.0 · src/lib.rt:7"}));
 }
 
-/// What the log says while a name is hovered over, and what is shown.
-fn said(e: &mut Editor, around: &str) -> (Vec<String>, Value) {
-    let at = place(e.uri("p/src/lib.rt"), OWN, around);
-    let id = e.send("textDocument/hover", at);
-    let mut said = Vec::new();
-    loop {
-        let m = e.hear("answer", |m| m["id"] == id || m["method"] == "window/logMessage");
-        if m["id"] == id {
-            return (said, m["result"].clone());
-        }
-        said.extend(of_names(&m));
-    }
-}
-
 /// A line of the log that is about what names lead to: that no types are shown before a check is another matter.
 fn of_names(m: &Value) -> Option<String> {
     Some(text(&m["params"]["message"]).to_string()).filter(|l| !l.starts_with("no types are shown"))
 }
 
-/// A stranger's project may hold a link where rack keeps its own files. Nothing is made or removed through it.
-#[track_caller]
-fn a_link_is_not_followed(name: &str, link: &str) {
-    let mut e = open(name, able());
-    // What a person has elsewhere, in folders of the names that rack uses.
-    let kept = ["thesis.txt", "cans/thesis.txt", "editor/cans/thesis.txt", "hexbite-0.9.0-000000000000/src/lib.rt"];
-    for file in kept {
-        e.put(&format!("home/{file}"), "mine");
+/// A stranger's project may hold links of the names that rack once used in it. rack looks at none of them.
+#[test]
+fn nothing_of_the_project_is_followed_or_made() {
+    let mut e = open("links", able());
+    e.put("home/editor/cans/thesis.txt", "mine");
+    std::os::unix::fs::symlink(e.dir.join("home"), e.dir.join("p/.rack")).unwrap();
+    fn all(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut found: Vec<_> = fs::read_dir(dir).unwrap().flatten().flat_map(|f| if f.file_type().unwrap().is_dir() { all(&f.path()) } else { vec![f.path()] }).collect();
+        found.sort();
+        found
     }
-    let count = |e: &Editor| {
-        fn all(dir: &std::path::Path) -> usize {
-            fs::read_dir(dir).unwrap().flatten().map(|f| if f.path().is_dir() { 1 + all(&f.path()) } else { 1 }).sum()
-        }
-        all(&e.dir.join("home"))
-    };
-    let before = count(&e);
-    let at = e.dir.join("p").join(link);
-    fs::create_dir_all(at.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(e.dir.join("home"), &at).unwrap();
-    let (log, shown) = said(&mut e, "    ^bite(&[v])");
-    for file in kept {
-        assert_eq!(fs::read_to_string(e.dir.join("home").join(file)).ok().as_deref(), Some("mine"), "{file} behind {link}");
-    }
-    assert_eq!(count(&e), before, "something was made behind {link}");
-    assert!(shown.is_null(), "{shown}");
-    assert!(log.len() == 1 && log[0].contains(&format!("{link} is not a folder")), "{log:?}");
-    // It is said once, and the project's own names are shown all the same.
-    let (log, shown) = said(&mut e, "fn ^twice(");
-    assert!(log.is_empty() && !shown.is_null(), "{log:?} {shown}");
-    // Once there is no link, there are the cans.
-    fs::remove_file(&at).unwrap();
+    let before = (all(&e.dir.join("home")), all(&e.dir.join("p")));
     assert!(hover(&mut e, "p/src/lib.rt", OWN, "    ^bite(&[v])").is_some());
-}
-
-#[test]
-fn a_link_in_place_of_racks_folder_is_not_followed() {
-    a_link_is_not_followed("link-rack", ".rack");
-}
-
-#[test]
-fn a_link_in_place_of_the_editors_folder_is_not_followed() {
-    a_link_is_not_followed("link-editor", ".rack/editor");
-}
-
-#[test]
-fn a_link_in_place_of_the_cans_folder_is_not_followed() {
-    a_link_is_not_followed("link-cans", ".rack/editor/cans");
+    assert_eq!((all(&e.dir.join("home")), all(&e.dir.join("p"))), before);
 }
 
 #[test]

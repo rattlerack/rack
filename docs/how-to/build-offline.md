@@ -10,7 +10,7 @@ another machine or in another folder. It assumes [rack and its toolchain](instal
 ## Keep what a build needs under version control
 
 Commit `rack.toml`, `rack.lock`, `MODULE.bazel`, `BUILD.bazel` and the project's `src/`, `specs/`,
-`proofs/` and `lemmas/`. Leave `.rack/` out: the project's `.gitignore` already does. The lock pins the
+`proofs/` and `lemmas/`. rack puts nothing else into the project. The lock pins the
 catalog, the toolchain and every can of the graph by SHA-256, so the same files build the same
 graph anywhere.
 
@@ -56,7 +56,7 @@ cmp rack.lock ORIGINAL/rack.lock
 
 `rack fetch` also installs the toolchain that the lock names, if the host lacks it. `rack build` builds exactly the locked graph, and `cmp` shows the lock is the same bytes. Every build
 runs in the sandbox at the same internal paths, whatever folder the project is in; to compare the
-results, compare the executables' SHA-256 (`sha256sum .rack/out/NAME` on each host).
+results, compare the executables' SHA-256 (`sha256sum "$(rack path)"` on each host).
 
 The two are the same bytes though the hosts have different distributions, versions of GCC and C libraries:
 Rattle's own compiler links a program that has no foreign code, and rack builds no other, since the build it

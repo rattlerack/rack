@@ -12,7 +12,7 @@ A Rattle program, made with `rack init {{name}} --kind bin` for Rattle toolchain
 rack lock      # resolve and lock the dependencies
 rack check     # while you edit: find open goals and errors quickly
 rack test      # run the tests, with every proof checked
-rack build     # build .rack/out/{{name}}, with every proof checked
+rack build     # build it with every proof checked, and print where it is
 rack run       # run it, built first if anything changed
 rack verify    # check every proof again from scratch
 ```

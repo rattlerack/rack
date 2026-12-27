@@ -12,7 +12,7 @@ use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ToolchainManifest, WorkspaceFile
 use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
-use crate::Wait;
+use crate::{Homes, Wait};
 use crate::skills::Skills;
 use crate::members::{MemberInfo, Refusal, decide_workspace};
 
@@ -137,11 +137,12 @@ fn listing(top: &Path, parent: &Path, m: &Manifest) -> Result<Vec<u8>> {
 /// workspace at `top`. The members are decided on with it first, and the list written with it: what
 /// is refused leaves the workspace as it was, with nothing made. An agent's skills, when they are given, go to the top, where one set is for
 /// every member.
-pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest, skills: Option<&Skills>, wait: Wait) -> Result<InitResult> {
+#[allow(clippy::too_many_arguments)]
+pub fn init_member(top: &Path, parent: &Path, name: &str, kind: &str, toolchain: &ToolchainManifest, skills: Option<&Skills>, homes: &Homes, wait: Wait) -> Result<InitResult> {
     let parent = std::path::absolute(parent).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the current folder"))?;
     let m = new_manifest(name, kind, &toolchain.id)?;
     listing(top, &parent, &m)?;
-    let p = Project::open_telling(top, wait)?;
+    let p = Project::open(top, homes, wait)?;
     let result = (|| {
         // Again, now that no other operation changes the workspace.
         let listed = listing(top, &parent, &m)?;

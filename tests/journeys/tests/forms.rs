@@ -38,7 +38,7 @@ fn build(w: &World) -> Cmd {
 #[test]
 fn a_terminal_shows_a_live_view_and_the_path_once() {
     let w = world("terminal");
-    let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
+    let app = w.kept("app", "out/app").to_string_lossy().into_owned();
     let mut s = build(&w).terminals(true, true, true).size(100, 30).slow(20).start();
     s.sees("rack build · app · toolchain 0.1.0").sees("of 100   Taking the theorem of @rattle//library/core:core");
     let screen = s.screen();
@@ -57,7 +57,7 @@ fn a_terminal_shows_a_live_view_and_the_path_once() {
 #[test]
 fn a_build_of_the_same_says_since_when_nothing_has_changed() {
     let w = world("unchanged");
-    let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
+    let app = w.kept("app", "out/app").to_string_lossy().into_owned();
     build(&w).run();
     let e = build(&w).run();
     assert!(e.code == 0 && e.stdout == format!("{app}\n") && e.screen[0].starts_with("✓ app has not changed since the build at "), "{e:?}");
@@ -70,7 +70,7 @@ fn a_build_of_the_same_says_since_when_nothing_has_changed() {
 #[test]
 fn stdout_in_a_pipe_leaves_the_view_and_names_the_path_in_both() {
     let w = world("stdout-pipe");
-    let app = w.at("app/.rack/out/app").to_string_lossy().into_owned();
+    let app = w.kept("app", "out/app").to_string_lossy().into_owned();
     let e = build(&w).run();
     assert_eq!(e.stdout, format!("{app}\n"));
     draws_a_view(&e, &[TOLD_ONCE, "✓ built app, every proof checked", &format!("  → {app}")]);
@@ -110,6 +110,7 @@ fn a_job_in_the_background_tells_lines_and_is_not_stopped() {
 fn a_terminal_that_moves_no_cursor_tells_lines_without_colour() {
     let w = world("dumb");
     for term in [Some("dumb"), None] {
+        w.edit("app/src/main.rt");
         let e = build(&w).env("TERM", term).run();
         tells_lines(&e);
         assert!(!e.drawn.contains('\x1b'), "TERM {term:?}: {:?}", e.drawn);
@@ -139,7 +140,7 @@ fn colour_is_the_users_to_refuse_and_to_ask_for() {
 fn a_locale_without_unicode_gets_ascii_marks() {
     let w = world("ascii");
     let e = build(&w).env("LANG", Some("C")).run();
-    let app = w.at("app/.rack/out/app");
+    let app = w.kept("app", "out/app");
     draws_a_view(&e, &[TOLD_ONCE, "+ built app, every proof checked", &format!("  -> {}", app.display())]);
     assert!(e.drawn.is_ascii(), "{:?}", e.drawn);
 }
@@ -226,7 +227,7 @@ fn a_download_says_how_far_it_is() {
 fn a_failure_shows_what_and_where_and_what_next() {
     let w = world("failure");
     let e = build(&w).build("refuted").run();
-    let log = w.at("app/.rack/reports/build.log");
+    let log = w.kept("app", "reports/build.log");
     assert_eq!(
         e.screen,
         [
@@ -315,6 +316,8 @@ fn each_long_command_reports_the_steps_it_declares() {
         assert!(!declared.is_empty() && declared == done, "{args:?} declares {declared:?} and reports {done:?}");
         // As lines, those that do the same when they are run again.
         if !dir.is_empty() {
+            // A build and tests do nothing again where nothing has changed.
+            ["app/src/main.rt", "site/wire/src/lib.rt"].iter().filter(|f| f.starts_with(&format!("{dir}/"))).for_each(|f| w.edit(f));
             let e = w.rack(dir, args).terminals(false, false, false).run();
             let told: Vec<&str> = e.stderr.lines().filter(|l| l.starts_with('[')).collect();
             for (n, step) in declared.iter().enumerate() {
@@ -425,7 +428,7 @@ fn a_project_without_tests_passes_and_says_so() {
     let e = run("site", &["test"]);
     assert!(e.code == 0 && e.stderr.contains("; wire has no tests, every proof checked") && e.stderr.contains("policy: "), "{e:?}");
     assert_eq!(run("app", &["verify"]).code, 0);
-    let report = std::fs::read_to_string(w.at("app/.rack/reports/trust-report.md")).unwrap();
+    let report = std::fs::read_to_string(w.kept("app", "reports/trust-report.md")).unwrap();
     assert!(report.contains("`app` has no tests"), "{report}");
 }
 

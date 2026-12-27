@@ -20,7 +20,7 @@ export const showsGoals: StaticFeature = {
 };
 
 function said(message: string, state = 'noProject'): Answer {
-	return { state, message, checking: false, edited: false, function: null, goals: [], nearest: null, moreGoals: 0, errors: [], advice: '', proofs: [], functions: [] };
+	return { state, message, checking: false, edited: false, function: null, goals: [], nearest: null, moreGoals: 0, log: null, errors: [], advice: '', proofs: [], functions: [] };
 }
 
 const OPEN = 'Open a file of a Rattle project to see its goals.';
