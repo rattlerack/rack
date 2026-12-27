@@ -5,7 +5,7 @@ order: 3
 ---
 
 Rattle comes with no package manager or registry of its own: its authors build it with Bazel in one repository. rack is a
-community-made one. It starts a project, adds the crates it uses, locks their versions, and builds with every proof checked.
+community-made one. It starts a project, adds the crates it uses, locks their versions, and builds with its proofs checked.
 
 [Rattle's README](https://github.com/anthropics/rattle#open-questions) puts it so: "Rattle currently assumes a monorepo-like setup
 driven by Bazel and doesn't provide any package registry." RattleRack, which makes rack, is not affiliated with Anthropic.

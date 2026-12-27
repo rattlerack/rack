@@ -34,7 +34,7 @@ Offline, rack uses the catalog it has, and cannot know of a revocation issued si
 When rack says a build passed with every proof checked, it means that the pinned Rattle compiler and
 AnTT, the proof checker the toolchain carries, checked each contract and proof of your project and of
 every can it locks, under the trust assumptions the toolchain's `PROOF-REPORT.md` states, and that the
-tests passed. Some of those checks may have been made earlier, or by someone else: the next section says whose. `rack verify` checks them all again from scratch and writes a trust report naming the
+tests passed. Some of those checks may have been made earlier, or by someone else: the next section says whose. When a build [leaves out the proofs of a can](#a-can-without-published-proofs), it says so instead. `rack verify` checks them all again from scratch and writes a trust report naming the
 toolchain and the lock it checked.
 
 It does not mean:
@@ -58,7 +58,7 @@ trusted to have checked the proof.** Who that is depends on where the result cam
 | Results | Made by | Taken by | What you trust |
 |---|---|---|---|
 | The standard library's and logic's | the toolchain's builder | every command, `rack verify` too | that the toolchain was built as its proof report says |
-| Your own, from earlier builds | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the toolchain's compiler and rules, as in any build |
+| Your own, from earlier builds and `rack verify` | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the toolchain's compiler and rules, as in any build |
 | Published with a can | the registry, when it checked the can before it published it | the same commands, by default | that the registry really checked the can |
 | Imported | whoever wrote the file | the same commands, once you run `rack proofs import` | the maker of the file, and how it reached you |
 
@@ -66,7 +66,7 @@ trusted to have checked the proof.** Who that is depends on where the result cam
 build whose results came from elsewhere.
 
 **Your own results** are for your account alone, and one project of yours cannot make a false one for another. A
-result is added only by a run in which no code of a project runs. `rack test` runs such code, so it may take results and
+result is added only by a run in which no code of a project runs, such as `rack build` and `rack verify`. `rack test` runs such code, so it may take results and
 adds none. A defect in the compiler that let a source run code would break this, as it would break the build itself; the difference
 is that the false result could then reach your other projects. `rack verify` would still find it.
 
@@ -82,6 +82,29 @@ that helps if its maker lied. Import from your own machines, or from someone you
 `rack proofs remove --imported` takes them all back.
 
 With a toolchain whose rules cannot take results, every build proves everything but the standard library.
+
+## A can without published proofs
+
+The registry publishes the proof results of a can for each platform by itself, so a can may have none for yours yet. Then rack does not prove
+the can on your computer, which could take hours. It builds it, proves your own code against what the can's contracts promise, and warns of each
+such can by name, in every build and test:
+
+```text
+warning: tincan 0.4.35: nobody has published a proof of it, for any platform
+```
+
+When the can is proved on another platform, the warning names that one. A can whose results are published for your platform gives no warning.
+
+What you trust is then more: **nobody has checked on your platform that such a can keeps its promises**, and the proofs of your own code hold
+only if it does. A program that uses one, itself or through another can, is not proved as a whole. Rattle gives its verdict, which reaches the
+machine code, only to a program whose libraries are all proved. Without it nothing says that the program is safe to run, not even that it leaves
+its memory intact. rack says so at the end of the build, and `--json` has `"proofsChecked":false`, with the cans in `notProved`.
+
+`rack verify` proves everything, those cans too, and keeps the results for your account. From then on your builds take them, without a warning,
+and the program is proved as a whole again, until you use another version of the can or of one below it, or another toolchain. Imported results
+save `rack build` work, but do not end the warning: rack cannot tell from them that a can was proved whole.
+
+With a toolchain whose rules cannot take results, nothing is left out: every build proves the cans too.
 
 ## Why builds are confined
 

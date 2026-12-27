@@ -74,7 +74,7 @@ Write a test that shows it, next to the code or in a module of its own, and run 
 rack test
 ```
 
-It checks every proof first, then runs each test, and says how many ran. A test that fails is named, with where it is
+It checks every proof first, but [those of a can that has none published](#when-rack-warns-that-a-can-is-not-proved), then runs each test, and says how many ran. A test that fails is named, with where it is
 declared and what it printed. To have it print more, see
 [a test that fails](troubleshoot.md#build_failed-proof_failed-test_failed-exit-6).
 
@@ -84,7 +84,7 @@ While you work on that bug, run its test alone, by its name or a part of it:
 rack test adds
 ```
 
-Every proof is still checked, and rack says how many tests did not run. Run them all when the bug is fixed.
+The proofs are still checked, and rack says how many tests did not run. Run them all when the bug is fixed.
 
 For a program, run it as a user would, in rack's sandbox, with its arguments after `--`:
 
@@ -106,6 +106,22 @@ time .rack/out/NAME
 ```
 
 `rack run` builds before it runs, so its time is not the program's.
+
+## When rack warns that a can is not proved
+
+```text
+warning: tincan 0.4.35: nobody has published a proof of it, for any platform
+```
+
+Your project is built, and your own code is proved, but the program as a whole is not
+([what that means](../explanation/trust-and-proofs.md#a-can-without-published-proofs)). To have it proved, prove the cans on this machine once, then build again:
+
+```sh
+rack verify
+rack build
+```
+
+`rack verify` can take long, and later builds take what it proved.
 
 ## Take proof results to another machine
 
@@ -208,7 +224,8 @@ rack --json --progress none check
 
 In the answer, `error.details.failures` has the `file`, `line`, `column` and `message` of each error, and the `goals` it
 leaves open, each with its `line` and `text`. [Failure reports](../reference/cli.md#failure-reports) lists every field. A
-pass of `check` has `"proofsChecked":false`; only `build` and `verify` give `true`. A build's `proofResults` counts the proof
+pass of `check` has `"proofsChecked":false`; `verify` gives `true`, and so does `build`, unless it left out
+the proofs of a can: `notProved` names it. A build's `proofResults` counts the proof
 steps that ran and those whose [result was taken](../explanation/trust-and-proofs.md#whose-checks-you-take); `verify` takes none.
 
 `rack --json COMMAND --help` describes a command's arguments, flags and result. To give those as JSON too, instead of a

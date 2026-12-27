@@ -2,7 +2,7 @@
 
 rack is a community-made package manager and build tool for [Rattle](https://rattlerack.com/docs/explanation/what-is-rattle), Anthropic's
 research language for programs with checked proofs. With it come a prebuilt, pinned Rattle toolchain, a registry of Rattle crates, and Bazel
-builds that check every proof.
+builds that check your proofs.
 
 **[Install Rattle on Linux](https://rattlerack.com/install)** · [Tutorial](https://rattlerack.com/docs/tutorials/first-program) ·
 [Rattle crates](https://rattlerack.com/cans) · [Documentation](https://rattlerack.com/docs)
