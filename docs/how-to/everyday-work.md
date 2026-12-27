@@ -1,10 +1,10 @@
 ---
 title: Check, test and release Rattle code
-description: Check an edit in seconds, read a proof that fails, find a bug, and build, measure and release a Rattle program.
+description: Check an edit quickly, read a proof that fails, find a bug, and build, measure and release a Rattle program.
 order: 2
 ---
 
-This guide is for writing Rattle day to day: checking an edit in seconds, reading a proof that fails, finding a bug, and
+This guide is for writing Rattle day to day: checking an edit quickly, reading a proof that fails, finding a bug, and
 building, measuring and releasing a program. It assumes [rack and its toolchain](install-rack.md). Run every command in the project's folder.
 
 In short: edit and `rack check` until nothing is open, `rack test` when the code does something new, and
@@ -17,7 +17,7 @@ rack check
 ```
 
 `rack check` finds errors in the code, its contracts and its proofs, its tests' included, and does again only what
-your edit changed, so it answers in seconds. The first check with a toolchain prepares it, and so does the first with a
+your edit changed, so on Linux it answers in seconds; on a Mac it takes over a minute. The first check with a toolchain prepares it, and so does the first with a
 new `rack.lock`: those take a minute or so.
 
 Say that a library `ranges`, made by `rack init ranges --kind lib`, gets this function in `src/lib.rt`:
