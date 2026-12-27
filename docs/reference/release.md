@@ -36,7 +36,7 @@ What differs from Linux:
 | | On a Mac |
 |---|---|
 | What a proof covers | The contracts, and each function's machine code. Not the start, memory, threads, link and macOS's own library. [Trust and proofs](../explanation/trust-and-proofs.md#on-a-mac) says more |
-| Speed of a build | Several minutes each time, where Linux takes about one |
+| Speed of a build | Several minutes each time, where Linux takes about one. A small program with one can takes five to seven minutes on a Mac with an M1 Pro and 16 GB of memory. `rack check` answers in about one, once it has prepared the project |
 | Speed of what you build | Slower than on Linux: the code is not optimized |
 | The sandbox | The same rules, held in other ways, and three are [weaker](../explanation/trust-and-proofs.md#why-builds-are-confined) |
 | Cans | Each in the registry today is made for Linux and names it alone, so none is promised for a Mac. One whose code needs nothing of Linux may still build there, with every proof checked on your Mac. Versions made for the Mac follow. Your own code builds, and so does any can whose crate names `aarch64-macos` or no platform |
