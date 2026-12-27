@@ -272,9 +272,12 @@ it builds a project that you got with a `.rack/` in it, and one that you moved o
 ### What `rack debug` starts
 
 `rack debug` compiles the program and all that it uses, the standard library too, from the locked sources with the toolchain's
-`bin/rattle-debug`. That is the compiler without its optimizer, and it writes tables that tell a debugger which line each instruction is of. It
-checks syntax, types and borrows, and no proof. A toolchain without that program fails with `TOOLCHAIN_MISSING` (exit 3), and a machine
+`bin/rattle-debug`. That is the compiler without its optimizer, and it writes tables that tell a debugger which line each instruction is of, and where
+each variable is. It checks syntax, types and borrows, and no proof. A toolchain without that program fails with `TOOLCHAIN_MISSING` (exit 3), and a machine
 without gdb and lldb in `/usr/bin` or `/bin` with `UNSUPPORTED_HOST` (exit 3).
+
+A toolchain without the folder `debugger/` has an earlier `rattle-debug`, which tells lines and callers alone. `rack debug` then says that it shows no
+variables, and works in every other way.
 
 The build is kept nowhere. `rack run` neither starts it nor builds again because of it.
 
@@ -282,7 +285,7 @@ The debugger and the program run in the sandbox together:
 
 - **Its limits** are those of `rack run`, but for the time and for what it shows, which have none. The session ends when you quit the debugger,
   when your terminal closes, or when rack ends, and nothing of it goes on running.
-- **No start-up file is read:** no `.gdbinit` or `.lldbinit`, neither yours nor the project's, and no script beside the program. A project that you
+- **No start-up file is read:** no `.gdbinit` or `.lldbinit`, neither yours nor the project's, and no script beside the program. The debugger reads one script, the toolchain's own, to show the library's types. A project that you
   got from somebody else cannot run commands by being debugged.
 - **It has copies of the sources,** so that an edit you make meanwhile does not show. It has no network and none of your files.
 

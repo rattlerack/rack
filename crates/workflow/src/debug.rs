@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rack_bazel::{Confine, GIVEN_PATH, Keyboard, Limits, PROGRAMS_PATH, RunResult, SCRATCH_PATH, Sink, Size, Spec, TOOLCHAIN_PATH, WORKSPACE_PATH, on_terminal};
+use rack_bazel::{Confine, GIVEN_PATH, Keyboard, Limits, PROGRAMS_PATH, RunResult, SCRATCH_PATH, Sink, Size, Spec, TOOLCHAIN_PATH, on_terminal};
 use rack_failure::{Code, Error, Result};
 use rack_project::{Member, member_path};
 
@@ -27,6 +27,9 @@ use crate::staged::copy_regular;
 
 /// What compiles a program for a debugger, in a toolchain that has it.
 pub const COMPILER: &str = "bin/rattle-debug";
+
+/// The toolchain's folder of what each debugger reads to show the library's types. A toolchain that has it writes tables of variables too.
+const SHOWS: &str = "debugger";
 
 /// The crates of the toolchain's standard library, as the compiler is told of them, and the one that every crate uses.
 const LIBRARY: [&str; 7] = ["core", "os", "access", "heap", "global", "alloc", "std"];
@@ -56,6 +59,11 @@ impl Debugger {
             Debugger::Gdb => "gdb",
             Debugger::Lldb => "lldb",
         }
+    }
+
+    /// The file that it reads to show the library's types, in a toolchain that has one.
+    pub fn script(self) -> String {
+        format!("{SHOWS}/rattle_{}.py", self.name())
     }
 }
 
@@ -104,25 +112,33 @@ pub fn debug(e: &Env, dir: &Path, pick: &Pick, offline: bool, asked: &Asked, std
         if !pr.inst().inventory()?.contains_key(COMPILER) {
             return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} has no {COMPILER}, so rack cannot build a program for a debugger with it")).with("toolchain", id.clone()).hint("a later toolchain for Linux has one: `rack toolchain list` shows them, and `rack toolchain use` selects one"));
         }
+        let shows = pr.inst().inventory()?.contains_key(&debugger.script());
         let s = (e.sandbox)()?;
         let folder = temp_dir(&pr.p.state(""), "debug-")?;
-        match compile(e, &pr, &*s, &folder) {
-            Ok(()) => Ok((s, folder)),
+        let made = compile(e, &pr, &*s, &folder).and_then(|()| match shows {
+            true => copy_regular(&pr.inst().dir.join(debugger.script()), &folder.join(SOURCES).join(debugger.script()), true),
+            false => Ok(()),
+        });
+        match made {
+            Ok(()) => Ok((s, folder, shows)),
             Err(err) => {
                 let _ = rack_project::remove_tree(&folder);
                 Err(err)
             }
         }
     })();
-    let (s, folder) = match ready {
+    let (s, folder, shows) = match ready {
         Ok(ready) => ready,
         Err(err) => {
             pr.close()?;
             return Err(err);
         }
     };
+    if !shows {
+        e.progress.note(format!("toolchain {} tells a debugger lines and callers, and no variables: their values are not shown. A later one may have them.", pr.inst().manifest.id));
+    }
     e.progress.note(format!("{} runs a second build of {name}, made without the optimizer and with no proof checked. It is not the program that rack run starts.", debugger.name()));
-    start(e, pr, folder, &*s, debugger, &program, asked, stdout, &name)
+    start(e, pr, folder, &*s, debugger, &program, shows, asked, stdout, &name)
 }
 
 /// The debuggers that this machine may have, by each name to look for. Some systems name lldb by its version alone.
@@ -356,10 +372,10 @@ impl io::Write for AtOnce {
 
 /// Starts the debugger on a terminal inside, with the user's own passed on to it, and returns its status.
 #[allow(clippy::too_many_arguments)]
-fn start(e: &Env, pr: Prepared, folder: PathBuf, s: &dyn Confine, debugger: Debugger, program: &str, asked: &Asked, stdout: Sink, name: &str) -> Result<i32> {
+fn start(e: &Env, pr: Prepared, folder: PathBuf, s: &dyn Confine, debugger: Debugger, program: &str, shows: bool, asked: &Asked, stdout: Sink, name: &str) -> Result<i32> {
     let top = fs::canonicalize(&pr.p.dir).map_err(io_err("cannot find the project")).map(|top| top.to_string_lossy().into_owned());
     let ready = top.and_then(|top| {
-        let command = command_of(debugger, program, name, &top, asked.args);
+        let command = command_of(debugger, program, name, &top, shows, asked.args);
         let command = on_terminal(kind_of(asked.terminal), asked.screen.size(), command)?;
         let (typed, keyboard) = io::pipe().map_err(io_err("cannot make a pipe"))?;
         asked.screen.open().map_err(io_err("cannot use the terminal"))?;
@@ -375,9 +391,9 @@ fn start(e: &Env, pr: Prepared, folder: PathBuf, s: &dyn Confine, debugger: Debu
     };
     let stdout: Sink = Arc::new(Mutex::new(AtOnce(stdout)));
     let spec = Spec {
-        input: Some(folder.join(PROGRAM)),
-        given: BTreeMap::from([(SOURCES.to_string(), folder.join(SOURCES))]),
-        copies: BTreeMap::from([(DEBUG.to_string(), format!("{GIVEN_PATH}/{SOURCES}"))]),
+        given: [SOURCES, PROGRAM].map(|name| (name.to_string(), folder.join(name))).into(),
+        // They are copied in the order of their names. A program that is older than its sources would have gdb warn.
+        copies: [(DEBUG, SOURCES), (PROGRAM, PROGRAM)].map(|(to, from)| (to.to_string(), format!("{GIVEN_PATH}/{from}"))).into(),
         command,
         stdin: Some(Arc::new(typed.into())),
         stdout: Some(stdout.clone()),
@@ -424,10 +440,11 @@ fn kind_of(terminal: &str) -> &str {
 }
 
 /// The debugger's own words: to read no start-up file and no script that a file brings, to ask no server for anything, and where the
-/// program, its tables and its sources are. The tables name the project's files as the user has them, in `top`.
-fn command_of(debugger: Debugger, path: &str, name: &str, top: &str, args: &[String]) -> Vec<String> {
-    let (program, tables) = (format!("{WORKSPACE_PATH}/{name}"), format!("{WORKSPACE_PATH}/{}", tables(name)));
-    let sources = inside(PROJECT);
+/// program, its tables and its sources are. The tables name the project's files as the user has them, in `top`. If it `shows` the library's
+/// types, it reads the toolchain's own script for that.
+fn command_of(debugger: Debugger, path: &str, name: &str, top: &str, shows: bool, args: &[String]) -> Vec<String> {
+    let (program, tables) = (format!("{SCRATCH_PATH}/{PROGRAM}/{name}"), format!("{SCRATCH_PATH}/{PROGRAM}/{}", tables(name)));
+    let (sources, script) = (inside(PROJECT), inside(&debugger.script()));
     let words = |all: &[&str]| all.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     match debugger {
         Debugger::Gdb => {
@@ -435,6 +452,9 @@ fn command_of(debugger: Debugger, path: &str, name: &str, top: &str, args: &[Str
             all.push(format!("set substitute-path {} {}", in_quotes(top), in_quotes(&sources)));
             // With --args, gdb would take the program's own symbols in place of the tables.
             all.extend(words(&["-s", &tables, "-e", &program]));
+            if shows {
+                all.extend(["-ex".into(), format!("source {script}")]);
+            }
             if !args.is_empty() {
                 let args: Vec<String> = args.iter().map(|a| for_a_shell(a)).collect();
                 all.extend(["-ex".into(), format!("set args {}", args.join(" "))]);
@@ -444,6 +464,9 @@ fn command_of(debugger: Debugger, path: &str, name: &str, top: &str, args: &[Str
         Debugger::Lldb => {
             let mut all = words(&[path, "--no-lldbinit", "-O", "settings set target.load-script-from-symbol-file false", "-O"]);
             all.push(format!("settings set target.source-map {} {}", in_quotes(top), in_quotes(&sources)));
+            if shows {
+                all.extend(["-O".into(), format!("command script import {script}")]);
+            }
             all.extend(["-o".into(), format!("target create --symfile {tables} {program}")]);
             if !args.is_empty() {
                 let args: Vec<String> = args.iter().map(|a| in_quotes(a)).collect();
@@ -486,17 +509,19 @@ mod tests {
     #[test]
     fn a_debugger_reads_no_start_up_file_and_gets_the_arguments_whole() {
         let args = ["a b".to_string(), "it's \"so\"".into(), "$HOME".into()];
-        let gdb = command_of(Debugger::Gdb, "/usr/bin/gdb", "app", "/home/you/my \"app\"", &args);
+        let gdb = command_of(Debugger::Gdb, "/usr/bin/gdb", "app", "/home/you/my \"app\"", true, &args);
         assert_eq!(&gdb[..3], ["/usr/bin/gdb", "-q", "-nx"]);
         assert!(gdb.contains(&"set auto-load off".to_string()) && gdb.contains(&"set debuginfod enabled off".to_string()), "{gdb:?}");
+        assert!(gdb.contains(&"source /scratch/debug/debugger/rattle_gdb.py".to_string()), "{gdb:?}");
         assert_eq!(gdb.last().unwrap(), r#"set args 'a b' 'it'\''s "so"' '$HOME'"#);
         assert!(gdb.contains(&r#"set substitute-path "/home/you/my \"app\"" "/scratch/debug/project""#.to_string()), "{gdb:?}");
-        let lldb = command_of(Debugger::Lldb, "/usr/bin/lldb-19", "app", "/home/you/app", &args);
+        let lldb = command_of(Debugger::Lldb, "/usr/bin/lldb-19", "app", "/home/you/app", true, &args);
         assert_eq!(&lldb[..2], ["/usr/bin/lldb-19", "--no-lldbinit"]);
         assert!(lldb.contains(&"settings set target.load-script-from-symbol-file false".to_string()), "{lldb:?}");
+        assert!(lldb.contains(&"command script import /scratch/debug/debugger/rattle_lldb.py".to_string()), "{lldb:?}");
         assert_eq!(lldb.last().unwrap(), r#"settings set -- target.run-args "a b" "it's \"so\"" "$HOME""#);
         for (debugger, word) in [(Debugger::Gdb, "set args"), (Debugger::Lldb, "run-args")] {
-            assert!(!command_of(debugger, "x", "app", "/a", &[]).iter().any(|w| w.contains(word)), "a program with no arguments is given none");
+            assert!(!command_of(debugger, "x", "app", "/a", false, &[]).iter().any(|w| w.contains(word) || w.contains(".py")), "a program with no arguments is given none, and a toolchain without a script none");
         }
     }
 

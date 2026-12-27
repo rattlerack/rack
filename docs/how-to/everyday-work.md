@@ -109,20 +109,29 @@ Then stop at a line, start the program and step:
 | | gdb | lldb |
 |---|---|---|
 | Stop at a line | `break src/main.rt:12` | `breakpoint set -f main.rt -l 12` |
-| Stop at a function | `break app::add_up`, with its whole path | `breakpoint set -n app::add_up` |
+| Stop at a function | `break app::add_up` | `breakpoint set -n app::add_up` |
 | Start | `run` | `run` |
 | To the next line, over a call or into it | `next`, `step` | `next`, `step` |
 | Show the callers | `backtrace` | `bt` |
+| Show a variable, or all here | `print order`, `info locals` | `frame variable order`, `frame variable` |
+| Show what a reference refers to | `print *order` | `frame variable *order` |
 | Go on, leave | `continue`, `quit` | `continue`, `quit` |
+
+**Give a function its whole path,** with the program's or the crate's name first: `app::add_up`, not `add_up`. gdb finds nothing by the bare name,
+and says that the function is not defined.
 
 Ctrl-C stops the running program and gives you the prompt back.
 
 **What you see:** each line in its order, and every caller with its file and line, in each thread, in your crates, your cans and the
-standard library.
+standard library. The variables of a function, with a `String` as its text, a `Vec` as its elements, and structs and enums by the names of
+their fields and variants.
 
 **What you do not see:**
 
-- The values of variables.
+- Variables, with a toolchain that tells the debugger none. rack says so before the debugger starts.
+- A sensible value before the line that sets it has run: until then a variable shows whatever was in its place.
+- A value whose type is known only at run time: a `T` in generic code, which has one copy for all types, and a closure itself.
+- The variables of an `async` function.
 - A line inside a macro: it shows as the line that calls the macro.
 - Contracts and proofs: they have no code to stop in.
 - The finished program. This build comes from the same sources, without the optimizer and with no proof checked. It is slower, takes

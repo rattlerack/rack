@@ -40,11 +40,13 @@ fn no_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
     Err(Error::new(Code::UnsupportedHost, "no sandbox in this test"))
 }
 
-/// The synthetic toolchain `id`. 0.1.0 has the compiler for debuggers, and the library's sources that it reads.
+/// The synthetic toolchain `id`. 0.1.0 has the compiler for debuggers, and the library's sources that it reads. It shows variables in gdb
+/// alone.
 fn synthetic(id: &str) -> SyntheticToolchain {
     let mut syn = SyntheticToolchain::new(id);
     if id == "0.1.0" {
         syn.entries.insert("bin/rattle-debug".into(), Entry::exe("#!/bin/sh\n"));
+        syn.entries.insert("debugger/rattle_gdb.py".into(), Entry::file("# shows values\n"));
         for (name, uses) in [("core", ""), ("os", "core"), ("access", "os"), ("heap", "access"), ("global", "core"), ("alloc", "global"), ("std", "heap")] {
             let at = |file: &str| format!("rattle/library/{name}/{file}");
             syn.entries.insert(at("BUILD.bazel"), Entry::file(format!("rattle_library(\n    name = \"{name}\",\n    deps = [\"//library/{uses}\"],\n)\n")));

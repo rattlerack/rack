@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -45,8 +45,8 @@ impl Screen for Desk {
     }
 }
 
-/// A command that was run, and the files that were staged for it, by path.
-type Ran = (Spec, BTreeMap<String, String>);
+/// A command that was run, and the files that were staged for it, by path: its input or its program, and the sources that it is given.
+type Ran = (Spec, BTreeMap<String, String>, BTreeMap<String, String>);
 
 /// The sandbox, in which the compiler and the debugger are played.
 #[derive(Clone, Default)]
@@ -73,7 +73,8 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
 
 impl Confine for Machine {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
-        self.ran.lock().unwrap().push((spec.clone(), files(spec.input.as_ref().unwrap())));
+        let given = spec.given.get("sources").map(|dir| files(dir)).unwrap_or_default();
+        self.ran.lock().unwrap().push((spec.clone(), files(spec.input.as_ref().unwrap_or_else(|| &spec.given["program"])), given));
         if let Some(announce) = &spec.announce {
             announce();
             while self.stays && !cancel.is_cancelled() {
@@ -95,9 +96,13 @@ impl Confine for Machine {
 }
 
 fn debug_on(f: &Fixture, m: &Machine, desk: &Arc<Desk>, dir: &Path, pick: &Pick, args: &[String]) -> Result<i32> {
+    debug_with(f, m, desk, dir, pick, args, None)
+}
+
+fn debug_with(f: &Fixture, m: &Machine, desk: &Arc<Desk>, dir: &Path, pick: &Pick, args: &[String], debugger: Option<Debugger>) -> Result<i32> {
     let sandbox = || Ok(Box::new(m.clone()) as Box<dyn Confine>);
-    let look = |name: &str| (name == "gdb").then(|| PathBuf::from("/usr/bin/gdb"));
-    let asked = Asked { args, debugger: None, look: &look, terminal: "xterm", screen: desk.clone(), limits: rack_bazel::DEBUG_LIMITS };
+    let look = |name: &str| Some(Path::new("/usr/bin").join(name));
+    let asked = Asked { args, debugger, look: &look, terminal: "xterm", screen: desk.clone(), limits: rack_bazel::DEBUG_LIMITS };
     debug(&Env { sandbox: &sandbox, ..f.env() }, dir, pick, false, &asked, Arc::new(Mutex::new(Vec::<u8>::new())))
 }
 
@@ -136,7 +141,7 @@ fn the_finished_program_and_its_record_stay() {
     assert!(line.contains("without the optimizer") && line.contains("no proof checked") && line.contains("not the program that rack run starts"), "{line}");
 
     let ran = m.ran.lock().unwrap();
-    let [(compiler, sources), (debugger, given)] = &ran[..] else { panic!("{} runs", ran.len()) };
+    let [(compiler, sources, _), (debugger, given, _)] = &ran[..] else { panic!("{} runs", ran.len()) };
     assert_eq!(compiler.command[0], "/toolchain/bin/rattle-debug");
     let top = fs::canonicalize(&dir).unwrap().to_string_lossy().into_owned();
     assert!(compiler.command.contains(&format!("app={top}")), "the tables name the project's own folder: {:?}", compiler.command);
@@ -160,7 +165,30 @@ fn the_finished_program_and_its_record_stay() {
     assert_eq!(given.keys().collect::<Vec<_>>(), ["app", "app.debug"]);
     assert!(given.values().all(|text| text == "for a debugger"));
     assert_eq!(debugger.limits, rack_bazel::DEBUG_LIMITS);
+    assert!(debugger.copies.keys().eq(["debug", "program"]), "the program has to be the newer: {:?}", debugger.copies);
     assert!(debugger.stdin.is_some() && debugger.command.contains(&"/usr/bin/gdb".to_string()) && debugger.command.last().unwrap() == "set args '--fast' 'a b'", "{:?}", debugger.command);
+}
+
+#[test]
+fn a_toolchain_that_tells_no_variables_is_said_to() {
+    let f = Fixture::new();
+    let dir = f.project("app", "bin");
+    lock_by_hand(&f, &dir);
+    let desk = Arc::new(Desk::default());
+    let none = "toolchain 0.1.0 tells a debugger lines and callers, and no variables";
+    // The toolchain has a script for gdb: the debugger is given it, as the toolchain has it.
+    let m = Machine::default();
+    debug_with(&f, &m, &desk, &dir, &Pick::Here, &[], Some(Debugger::Gdb)).unwrap();
+    assert!(!f.said().contains(none), "{}", f.said());
+    let ran = m.ran.lock().unwrap();
+    assert!(ran[1].0.command.contains(&"source /scratch/debug/debugger/rattle_gdb.py".to_string()), "{:?}", ran[1].0.command);
+    assert_eq!(ran[1].2.get("debugger/rattle_gdb.py").map(String::as_str), Some("# shows values\n"));
+    // It has none for lldb, which starts all the same.
+    let m = Machine::default();
+    assert_eq!(debug_with(&f, &m, &desk, &dir, &Pick::Here, &[], Some(Debugger::Lldb)).unwrap(), 0);
+    assert!(f.said().contains(none), "{}", f.said());
+    let ran = m.ran.lock().unwrap();
+    assert!(!ran[1].0.command.iter().any(|w| w.contains(".py")) && !ran[1].2.keys().any(|path| path.contains(".py")), "{:?}", ran[1].0.command);
 }
 
 #[test]
@@ -186,7 +214,7 @@ fn members_and_cans_are_compiled_after_what_they_use() {
     let m = Machine::default();
     debug_on(&f, &m, &desk, &dir, &Pick::Here, &[]).unwrap();
     let ran = m.ran.lock().unwrap();
-    let (spec, sources) = &ran[0];
+    let (spec, sources, _) = &ran[0];
     assert_eq!(crates(spec)[7..], ["base=cans/base-1.0.0/src/lib.rt,std,core", "left=cans/left-1.0.0/src/lib.rt,std,core,base", "app=project/src/main.rt,std,core,left"]);
     assert!(sources.contains_key("cans/base-1.0.0/src/lib.rt") && spec.command.contains(&"left=/scratch/debug/cans/left-1.0.0".to_string()), "{:?}", spec.command);
 }
