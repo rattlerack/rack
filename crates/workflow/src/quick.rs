@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::Path;
 
 use rack_bazel::{Confine, GIVEN_PATH, Spec, Tree, build_tree, read_links};
@@ -469,7 +469,7 @@ impl<'a> Quick<'a> {
     /// The crate with its tests is tried first, since what it finds of the crate itself needs no
     /// other trial to report it.
     fn trials_in(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path) -> Result<Trial> {
-        let staged = self.stage(temp)?;
+        let staged = self.stage(s.root(), temp)?;
         let (tests, tests_said) = self.try_one(cancel, s, only, temp, &staged, Of::WithTests)?;
         let (shipped, shipped_said) = if goes_on(tests) { self.try_one(cancel, s, only, temp, &staged, Of::Shipped)? } else { (Answer::NotRun, String::new()) };
         let of = |of: Of| if of == Of::WithTests { tests_said.clone() } else { shipped_said.clone() };
@@ -486,8 +486,8 @@ impl<'a> Quick<'a> {
         }
     }
 
-    /// Stages what both trials read in `temp`.
-    fn stage(&self, temp: &Path) -> Result<TrialInputs> {
+    /// Stages what both trials read in `temp`, for a sandbox whose paths lie under `root`.
+    fn stage(&self, root: &str, temp: &Path) -> Result<TrialInputs> {
         let (input, toolchain) = (temp.join("input"), temp.join("toolchain"));
         for dir in [&input.join(MAIN), &toolchain] {
             fs::DirBuilder::new().recursive(true).mode(0o755).create(dir).map_err(io_err("cannot stage the check"))?;
@@ -500,12 +500,23 @@ impl<'a> Quick<'a> {
             let script = fs::read_to_string(self.project.files().join(name)).map_err(io_err(format!("cannot read {name}")))?;
             fs::write(input.join(name), script.replacen(PROOF_WORDS, &named, 1)).map_err(io_err("cannot stage the check"))?;
         }
-        let parts = BTreeMap::from([("shared".to_string(), self.shared.files()), ("project".to_string(), self.project.files().join(MODULES))]);
+        let mut parts = BTreeMap::new();
         let mut links = BTreeMap::new();
-        for (part, dir) in &parts {
-            for module in folders(dir)? {
-                links.insert(module.clone(), format!("{GIVEN_PATH}/{part}/{module}"));
+        for (part, kept, below) in [("shared", &self.shared, ""), ("project", &self.project, MODULES)] {
+            let dir = kept.files().join(below);
+            let mut seen = part.to_string();
+            if !root.is_empty() {
+                seen.push_str("-seen");
+                let prefix = if below.is_empty() { String::new() } else { format!("{below}/") };
+                let inside = kept.links()?.into_iter().filter_map(|(at, to)| Some((at.strip_prefix(&prefix)?.to_string(), to))).collect();
+                let view = temp.join(&seen);
+                lay_view(&dir, &inside, &format!("{GIVEN_PATH}/{part}"), root, "", &view).map_err(io_err(format!("cannot stage {}", dir.display())))?;
+                parts.insert(seen.clone(), view);
             }
+            for module in folders(&dir)? {
+                links.insert(module.clone(), format!("{GIVEN_PATH}/{seen}/{module}"));
+            }
+            parts.insert(part.to_string(), dir);
         }
         Ok(TrialInputs { input, toolchain, parts, links })
     }
@@ -562,6 +573,28 @@ impl<'a> Quick<'a> {
         }
         Ok((answer, said))
     }
+}
+
+/// Lays out in the new folder `to` what a part's folder `dir`, given to the sandbox at `inside`, holds below `rel`. A part's
+/// links name the sandbox's paths, which lie under `root` on a Mac, in another folder for each sandbox that runs. So each
+/// link leads there, and all else is a link to where it is given: a folder without links below it is one.
+fn lay_view(dir: &Path, links: &BTreeMap<String, String>, inside: &str, root: &str, rel: &str, to: &Path) -> std::io::Result<()> {
+    fs::DirBuilder::new().mode(0o755).create(to)?;
+    for e in fs::read_dir(dir.join(rel))? {
+        let name = e?.file_name().into_string().map_err(|_| std::io::Error::other("a name that is not UTF-8"))?;
+        let at = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let below = format!("{at}/");
+        let target = match links.get(&at) {
+            Some(target) => format!("{root}{target}"),
+            None if links.range(below.clone()..).next().is_some_and(|(link, _)| link.starts_with(&below)) => {
+                lay_view(dir, links, inside, root, &at, &to.join(name))?;
+                continue;
+            }
+            None => format!("{root}{inside}/{at}"),
+        };
+        symlink(target, to.join(name))?;
+    }
+    Ok(())
 }
 
 /// What both trials of a check read, staged on the host.
@@ -685,6 +718,32 @@ mod tests {
         assert_eq!(proof_words(&files(&[]), ""), "");
         assert_eq!(proof_words(&files(&["specs/Lib.antt"]), "../can.wire+/"), "'--spec' 'Lib.antt=../can.wire+/specs/Lib.antt'");
         assert_eq!(quoted("a'b"), r"'a'\''b'");
+    }
+
+    // On a Mac /toolchain and /given lie in the sandbox's own folder, and are links to the host's.
+    #[test]
+    fn a_part_is_read_whole_in_a_sandbox_that_lies_in_a_folder() {
+        let home = rack_registrytest::Home::new("quick-view");
+        let (host, root) = (home.path().join("host"), home.path().join("rack-sandbox/0"));
+        for (file, text) in [("toolchain/lib/Logic.antt", "logic"), ("part/std/src/made/a.rti", "made"), ("part/std/src/b.rti", "beside"), ("part/plain/c", "plain")] {
+            let file = host.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let links = BTreeMap::from([("std/src/Logic.antt".to_string(), "/toolchain/lib/Logic.antt".to_string())]);
+        symlink("/toolchain/lib/Logic.antt", host.join("part/std/src/Logic.antt")).unwrap();
+        lay_view(&host.join("part"), &links, "/given/shared", root.to_str().unwrap(), "", &host.join("view")).unwrap();
+
+        fs::create_dir_all(root.join("given")).unwrap();
+        for (at, given) in [("toolchain", "toolchain"), ("given/shared", "part"), ("given/shared-seen", "view")] {
+            symlink(host.join(given), root.join(at)).unwrap();
+        }
+        let seen = root.join("given/shared-seen");
+        for (file, text) in [("std/src/Logic.antt", "logic"), ("std/src/made/a.rti", "made"), ("std/src/b.rti", "beside"), ("plain/c", "plain")] {
+            assert_eq!(fs::read_to_string(seen.join(file)).unwrap_or_else(|e| format!("{e}")), text, "{file}");
+        }
+        assert_eq!(folders(&seen.join("std/src")).unwrap(), files(&["Logic.antt", "b.rti", "made"]));
+        assert!(fs::symlink_metadata(seen.join("plain")).unwrap().is_symlink() && fs::symlink_metadata(seen.join("std/src/made")).unwrap().is_symlink(), "a folder without links is laid out file by file");
     }
 
     #[test]
