@@ -145,7 +145,7 @@ fn install_verifies_and_installs_read_only() {
         }
     }
     walk(&f.m.dirs.toolchain("0.1.0"));
-    let inst = f.m.use_toolchain("0.1.0").unwrap();
+    let inst = f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap();
     assert!(inst.manifest.id == "0.1.0" && inst.record.archive_sha256 == res.sha256 && inst.record.catalog_sequence == 1, "use: {inst:?}");
     inst.release().unwrap();
 
@@ -269,7 +269,7 @@ fn interrupted_download_keeps_prior_toolchain() {
         let name = e.unwrap().file_name().to_string_lossy().into_owned();
         assert_eq!(name, prior, "the cache holds {name} after an interrupted download");
     }
-    f.m.use_toolchain("0.1.0").expect("the prior toolchain no longer works").release().unwrap();
+    f.m.use_toolchain(&no_cancel(), "0.1.0").expect("the prior toolchain no longer works").release().unwrap();
     assert_eq!(f.m.default_toolchain().unwrap().as_deref(), Some("0.1.0"), "the default changed");
 
     f.origin.put(&url, archive);
@@ -291,7 +291,7 @@ fn interrupted_install_leftovers_are_cleaned() {
     }
     f.m.install(&no_cancel(), "0.1.0").unwrap();
     assert_eq!(f.state().join(" "), "toolchains/0.1.0 installs/0.1.0.json");
-    f.m.use_toolchain("0.1.0").unwrap().release().unwrap();
+    f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap().release().unwrap();
 }
 
 #[test]
@@ -341,13 +341,13 @@ fn default_and_remove() {
     );
 
     want_code("remove the default", f.m.remove(&no_cancel(), "0.1.0"), Code::InvalidArgument);
-    let inst = f.m.use_toolchain("0.2.0").unwrap();
+    let inst = f.m.use_toolchain(&no_cancel(), "0.2.0").unwrap();
     want_code("remove a toolchain in use", f.m.remove(&no_cancel(), "0.2.0"), Code::Locked);
     inst.release().unwrap();
     assert_eq!(f.m.remove(&no_cancel(), "0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: true });
     assert_eq!(f.m.remove(&no_cancel(), "0.2.0").unwrap(), RemoveResult { id: "0.2.0".into(), removed: false });
     assert_eq!(f.state().join(" "), "toolchains/0.1.0 installs/0.1.0.json");
-    want_code("use a removed toolchain", f.m.use_toolchain("0.2.0"), Code::ToolchainMissing);
+    want_code("use a removed toolchain", f.m.use_toolchain(&no_cancel(), "0.2.0"), Code::ToolchainMissing);
 
     // A yanked toolchain cannot become the default.
     let mut yanked = f.catalog.toolchains[1].clone();
@@ -372,8 +372,23 @@ fn use_refuses_damaged_toolchain() {
     let license = f.m.dirs.toolchain("0.1.0").join("LICENSE");
     fs::set_permissions(&license, fs::Permissions::from_mode(0o644)).unwrap();
     fs::write(&license, "changed\n").unwrap();
-    let err = want_code("changed file", f.m.use_toolchain("0.1.0"), Code::Integrity);
+    let err = want_code("changed file", f.m.use_toolchain(&no_cancel(), "0.1.0"), Code::Integrity);
     assert!(err.to_string().contains("LICENSE"), "the failure does not name the file: {err}");
+}
+
+// Reading every file of a toolchain takes long on a cold disk: a cancel ends it, and calls no toolchain damaged.
+#[test]
+fn a_check_of_the_toolchains_files_is_cancelled() {
+    let mut f = Fixture::new("toolchain-cancelled");
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    let inst = f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap();
+    let cancel = no_cancel();
+    cancel.cancel();
+    want_code("a use", f.m.use_toolchain(&cancel, "0.1.0"), Code::Cancelled);
+    want_code("a check of one in use", inst.verify(&cancel), Code::Cancelled);
+    inst.verify(&no_cancel()).unwrap();
+    inst.release().unwrap();
 }
 
 #[test]
@@ -423,7 +438,7 @@ fn a_needed_toolchain_is_installed_once_and_never_offline() {
     assert!(f.state().is_empty() && f.origin.hits(&url) == 0 && f.origin.hits(&latest) == 0, "offline: {:?}", f.state());
 
     f.m.ensure_installed(&no_cancel(), "0.1.0", None, false).unwrap();
-    f.m.use_toolchain("0.1.0").unwrap().release().unwrap();
+    f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap().release().unwrap();
     let asked = f.origin.hits(&latest);
     f.m.ensure_installed(&no_cancel(), "0.1.0", None, false).unwrap();
     f.m.ensure_installed(&no_cancel(), "0.1.0", None, true).expect("installed, and offline");

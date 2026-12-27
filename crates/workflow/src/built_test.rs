@@ -338,7 +338,7 @@ fn a_failure_takes_back_that_the_tests_passed() {
 fn removing_an_imported_result_takes_back_the_tests_that_had_it_at_hand() {
     let f = Fixture::new();
     let (e, m, dir) = (f.env(), machine(), tested_library(&f));
-    let inst = f.manager.use_toolchain("0.1.0").unwrap();
+    let inst = f.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let (toolchain, mut able) = (inst.record.archive_sha256.clone(), inst.manifest.clone());
     inst.release().unwrap();
     able.bazel.build_flags = vec!["--define=reuse=off".into()];
@@ -503,7 +503,7 @@ fn removing_an_imported_result_takes_back_what_was_built_on_it() {
     let f = Fixture::new();
     let (e, m, dir) = (f.env(), machine(), app(&f));
     build_on(&f, &e, &m, &dir);
-    let inst = f.manager.use_toolchain("0.1.0").unwrap();
+    let inst = f.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let toolchain = inst.record.archive_sha256.clone();
     let mut able = inst.manifest.clone();
     inst.release().unwrap();
@@ -546,7 +546,7 @@ fn an_export_that_lacks_a_result_has_the_next_build_made() {
     let f = Fixture::new();
     let (e, m, dir) = (f.env(), machine(), app(&f));
     build_on(&f, &e, &m, &dir);
-    let inst = f.manager.use_toolchain("0.1.0").unwrap();
+    let inst = f.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let toolchain = inst.record.archive_sha256.clone();
     inst.release().unwrap();
     let (file, one, two) = (f.temp("results"), record(&key(1), b"one"), record(&key(2), b"two"));

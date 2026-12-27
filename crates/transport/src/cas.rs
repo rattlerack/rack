@@ -53,6 +53,23 @@ pub fn sha256_of(mut r: impl io::Read) -> io::Result<String> {
     Ok(hex(&h.finalize()))
 }
 
+/// [`sha256_of`], or none once `cancel` is cancelled, for what can take long to read: a toolchain has files of close to a
+/// gigabyte.
+pub fn sha256_unless(cancel: &Cancel, mut r: impl io::Read) -> io::Result<Option<String>> {
+    let (mut h, mut part) = (Sha256::new(), vec![0; 1 << 20]);
+    loop {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        match r.read(&mut part) {
+            Ok(0) => return Ok(Some(hex(&h.finalize()))),
+            Ok(n) => h.update(&part[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

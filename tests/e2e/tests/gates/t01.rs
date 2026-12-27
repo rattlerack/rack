@@ -71,7 +71,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             told_old: Default::default(),
             progress: Default::default(),
         };
-        let toolchain = manager.use_toolchain(&manifest.id).unwrap_or_else(|e| panic!("use: {e}"));
+        let toolchain = manager.use_toolchain(&rack_transport::Cancel::new(), &manifest.id).unwrap_or_else(|e| panic!("use: {e}"));
         assert!(toolchain.dir.starts_with(&p.home), "the toolchain is at {}, not under {}", toolchain.dir.display(), p.home.display());
         let mut w = Workspace {
             toolchain: toolchain.dir.clone(),

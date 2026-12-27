@@ -431,7 +431,7 @@ impl<'a> Quick<'a> {
 
     /// Copies the toolchain's files that the trial reads to `to`, each hashed as it is read, so that what
     /// was checked is what the sandbox is given.
-    fn copy_toolchain(&self, to: &Path) -> Result<()> {
+    fn copy_toolchain(&self, cancel: &Cancel, to: &Path) -> Result<()> {
         for target in self.shared.links()?.values().chain(self.project.links()?.values()) {
             let Some(rel) = target.strip_prefix(&format!("{}/", rack_bazel::TOOLCHAIN_PATH)) else {
                 return Err(Error::new(Code::Integrity, format!("a quick check's file leads to {target}, outside the toolchain")));
@@ -439,6 +439,9 @@ impl<'a> Quick<'a> {
             let file = to.join(rel);
             if file.exists() {
                 continue;
+            }
+            if cancel.is_cancelled() {
+                return Err(rack_toolchain::cancelled());
             }
             let from = self.st.toolchain_dir.join(rel);
             let data = fs::read(&from).map_err(|e| self.damaged(rel, &e.to_string()))?;
@@ -469,7 +472,7 @@ impl<'a> Quick<'a> {
     /// The crate with its tests is tried first, since what it finds of the crate itself needs no
     /// other trial to report it.
     fn trials_in(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path) -> Result<Trial> {
-        let staged = self.stage(s.root(), temp)?;
+        let staged = self.stage(cancel, s.root(), temp)?;
         let (tests, tests_said) = self.try_one(cancel, s, only, temp, &staged, Of::WithTests)?;
         let (shipped, shipped_said) = if goes_on(tests) { self.try_one(cancel, s, only, temp, &staged, Of::Shipped)? } else { (Answer::NotRun, String::new()) };
         let of = |of: Of| if of == Of::WithTests { tests_said.clone() } else { shipped_said.clone() };
@@ -487,14 +490,14 @@ impl<'a> Quick<'a> {
     }
 
     /// Stages what both trials read in `temp`, for a sandbox whose paths lie under `root`.
-    fn stage(&self, root: &str, temp: &Path) -> Result<TrialInputs> {
+    fn stage(&self, cancel: &Cancel, root: &str, temp: &Path) -> Result<TrialInputs> {
         let (input, toolchain) = (temp.join("input"), temp.join("toolchain"));
         for dir in [&input.join(MAIN), &toolchain] {
             fs::DirBuilder::new().recursive(true).mode(0o755).create(dir).map_err(io_err("cannot stage the check"))?;
         }
         let own = input.join(own_folder(self.st));
         self.st.copy_sources(self.st.member(&self.st.targets[0]), &own)?;
-        self.copy_toolchain(&toolchain)?;
+        self.copy_toolchain(cancel, &toolchain)?;
         let named = proof_words(&proof_files(&own)?, &to_own(self.st));
         for name in [Of::WithTests, Of::Shipped].into_iter().flat_map(script_names) {
             let script = fs::read_to_string(self.project.files().join(name)).map_err(io_err(format!("cannot read {name}")))?;

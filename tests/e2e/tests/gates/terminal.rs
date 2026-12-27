@@ -57,7 +57,7 @@ pub fn a_real_build_is_seen_told_and_cancelled() -> Outcome {
     let main = project.join("src/main.rt");
     fs::write(&main, fs::read_to_string(&main).unwrap() + "\n").unwrap();
     let mut s = shown(&project, &["build"]);
-    s.sees_within(LONG, " of ").types("\x03");
+    s.sees_within(LONG, "›◐ build").sees_within(LONG, " of ").types("\x03");
     let pressed = Instant::now();
     let e = s.end();
     assert!(e.code == 130 && e.given_back && pressed.elapsed() < Duration::from_secs(8), "after {:?}: {e:?}", pressed.elapsed());

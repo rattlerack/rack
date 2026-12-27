@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -120,7 +121,7 @@ impl World {
         let cancel = Cancel::new();
         m.install(&cancel, "0.1.0").unwrap();
         m.set_default(&cancel, "0.1.0").unwrap();
-        let toolchain = m.use_toolchain("0.1.0").unwrap();
+        let toolchain = m.use_toolchain(&rack_transport::Cancel::new(), "0.1.0").unwrap();
         let make = |parent: &Path, name: &str, kind: &str| rack_project::init(parent, name, kind, &toolchain.manifest).unwrap().path;
         make(at, "app", "bin");
         make(at, "frames", "lib");
@@ -159,6 +160,25 @@ impl World {
         let file = self.at(rel);
         let was = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, was + "\n").unwrap();
+    }
+
+    /// Makes a file of the installed toolchain that every check reads take minutes to read, as a whole toolchain does on
+    /// a slow disk: a terabyte of it is a hole. What this returns puts the file back.
+    pub fn slow_toolchain(&self) -> impl FnOnce() + use<> {
+        let file = self.at("home/.local/share/rattlerack/toolchains/0.1.0/bin/antt");
+        let (was, mode) = (fs::read(&file).unwrap(), fs::metadata(&file).unwrap().permissions());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(1 << 40).unwrap();
+        move || {
+            fs::write(&file, was).unwrap();
+            fs::set_permissions(&file, mode).unwrap();
+        }
+    }
+
+    /// The processes of rack that ran in this world so far: the id of each, and its arguments.
+    pub fn ran(&self) -> Vec<(libc::pid_t, String)> {
+        let ran = fs::read_to_string(self.at("ran")).unwrap_or_default();
+        ran.lines().map(|l| l.split_once(' ').unwrap()).map(|(pid, args)| (pid.parse().unwrap(), args.to_string())).collect()
     }
 
     /// A path in the world.

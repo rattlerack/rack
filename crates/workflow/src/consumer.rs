@@ -249,7 +249,7 @@ pub fn use_toolchain(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
     cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
     e.manager.ensure_installed(e.cancel, id, None, false)?;
     let step = e.progress.begin("check");
-    e.manager.use_toolchain(id)?.release()?;
+    e.manager.use_toolchain(e.cancel, id)?.release()?;
     step.done(format!("toolchain {id} is whole"));
     let stale = edit_manifests(e, dir, true, &mut |_, m| {
         if m.toolchain == id {
@@ -336,7 +336,7 @@ pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str) -> Result<(To
     cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
     let record = toolchain_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no toolchain {id}")))?;
     e.manager.ensure_installed(e.cancel, id, None, false)?;
-    let inst = e.manager.use_toolchain(id)?;
+    let inst = e.manager.use_toolchain(e.cancel, id)?;
     let checked = archive_here(e, cat, id, &record.archive.sha256).and_then(|listed| {
         if inst.record.archive_sha256 == listed {
             return Ok(());

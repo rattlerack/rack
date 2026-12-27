@@ -45,7 +45,7 @@ fn write(dir: &Path, m: &Manifest) {
 /// Writes the lock that rack lock would for a workspace that uses no can.
 pub(crate) fn lock_by_hand(f: &Fixture, top: &Path) {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
-    let inst = f.manager.use_toolchain("0.1.0").unwrap();
+    let inst = f.manager.use_toolchain(&rack_transport::Cancel::new(), "0.1.0").unwrap();
     let o = open(top).unwrap();
     let members = o.w.members.iter().zip(o.p.read_generated(&o.w, &inst.manifest).unwrap()).map(|(m, g)| LockedMember {
         folder: m.folder.clone(),

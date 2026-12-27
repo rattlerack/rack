@@ -9,7 +9,7 @@ use std::path::Path;
 use rack_progress::{Progress, Unit};
 use rack_failure::{Code, Error, Result};
 use rack_schema::{TOOLCHAIN_INVENTORY_NAME, ToolchainManifest};
-use sha2::{Digest, Sha256};
+use rack_transport::{Cancel, sha256_unless};
 
 /// A toolchain's files.sha256: the SHA-256 of every regular file of the toolchain but itself, by
 /// slash-separated path.
@@ -17,6 +17,11 @@ pub type Inventory = BTreeMap<String, String>;
 
 /// The bound on files.sha256: 200,000 files of long paths.
 const MAX_INVENTORY_BYTES: usize = 64 << 20;
+
+/// What ends a check of a toolchain's files that is cancelled: it says nothing of the toolchain.
+pub fn cancelled() -> Error {
+    Error::new(Code::Cancelled, "the check of the toolchain's files was cancelled")
+}
 
 pub(crate) fn integrity(msg: impl Into<String>) -> Error {
     Error::new(Code::Integrity, msg)
@@ -82,17 +87,11 @@ pub fn check_extracted(inv: &Inventory, files: &[rack_transport::File]) -> Resul
     Ok(())
 }
 
-pub(crate) fn hash_file(file: &Path) -> io::Result<String> {
-    let mut h = Sha256::new();
-    io::copy(&mut File::open(file)?, &mut h)?;
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
 /// Checks an installed toolchain folder against its inventory, reading every file again: only regular
 /// files and folders, exactly the files listed, each with its digest (S04: before each cold
-/// use).
-pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<()> {
-    fn walk(inv: &Inventory, root: &Path, dir: &Path, seen: &mut usize, progress: &Progress) -> Result<()> {
+/// use). It ends with CANCELLED, which says nothing of the toolchain, as soon as `cancel` is cancelled.
+pub fn verify_tree(cancel: &Cancel, inv: &Inventory, root: &Path, progress: &Progress) -> Result<()> {
+    fn walk(cancel: &Cancel, inv: &Inventory, root: &Path, dir: &Path, seen: &mut usize, progress: &Progress) -> Result<()> {
         let read_err = |e: io::Error| Error::wrap(Code::Io, e, format!("cannot read the toolchain at {}", root.display()));
         let mut entries: Vec<_> = fs::read_dir(dir).map_err(read_err)?.collect::<io::Result<_>>().map_err(read_err)?;
         entries.sort_by_key(|e| e.file_name());
@@ -101,7 +100,7 @@ pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<
             let rel = path.strip_prefix(root).expect("a walked path lies under the root").to_string_lossy().into_owned();
             let t = e.file_type().map_err(read_err)?;
             if t.is_dir() {
-                walk(inv, root, &path, seen, progress)?;
+                walk(cancel, inv, root, &path, seen, progress)?;
                 continue;
             }
             if !t.is_file() {
@@ -113,7 +112,10 @@ pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<
             let Some(want) = inv.get(&rel) else {
                 return Err(integrity(format!("the toolchain holds {rel}, which files.sha256 does not list")).with("file", &rel));
             };
-            let got = hash_file(&path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", path.display())))?;
+            let got = File::open(&path).and_then(|f| sha256_unless(cancel, f)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", path.display())))?;
+            let Some(got) = got else {
+                return Err(cancelled());
+            };
             if got != *want {
                 return Err(integrity(format!("the toolchain's {rel} no longer matches files.sha256")).with("file", &rel));
             }
@@ -123,7 +125,7 @@ pub fn verify_tree(inv: &Inventory, root: &Path, progress: &Progress) -> Result<
         Ok(())
     }
     let mut seen = 0;
-    walk(inv, root, root, &mut seen, progress)?;
+    walk(cancel, inv, root, root, &mut seen, progress)?;
     if seen != inv.len()
         && let Some(p) = inv.keys().find(|p| fs::symlink_metadata(root.join(p)).is_err()) {
             return Err(integrity(format!("the toolchain lacks {p}, which files.sha256 lists")).with("file", p));

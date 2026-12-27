@@ -12,6 +12,10 @@ use rack_transport::Cancel;
 fn main() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set: the journeys start this"));
     let (at, issued) = (PathBuf::from(var("RACK_WORLD")), rack_schema::parse_time(&var("RACK_WORLD_ISSUED")).expect("a time"));
+    let mut ran = std::fs::OpenOptions::new().create(true).append(true).open(at.join("ran")).expect("the world's folder");
+    let line = format!("{} {}\n", std::process::id(), std::env::args().skip(1).collect::<Vec<_>>().join(" "));
+    std::io::Write::write_all(&mut ran, line.as_bytes()).expect("the world's folder");
+    drop(ran);
     let pace = std::env::var("RACK_WORLD_PACE_MS").ok().map(|ms| Duration::from_millis(ms.parse().expect("milliseconds")));
     let (mut registry, script) = (Registry::new(issued, pace), Scripted::from_env());
     if std::env::var_os("RACK_WORLD_NO_NETWORK").is_some() {

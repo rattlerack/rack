@@ -9,6 +9,7 @@ use rack_publish::{Index, Listed, State, Step};
 use rack_schema::names::ToolchainNames;
 use rack_schema::{LedgerEvent, PlatformFile, Review, ReviewPolicy, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_toolchain::{Installed, Manager};
+use rack_transport::Cancel;
 
 use crate::json::J;
 use crate::project::workflow_env;
@@ -18,6 +19,7 @@ use crate::speak::{Answer, Session};
 /// Installed toolchains' toolchain.json and the names each takes, each verified and held against removal until released.
 struct ToolchainSource<'a> {
     m: &'a Manager,
+    cancel: &'a Cancel,
     held: Mutex<Vec<Installed>>,
 }
 
@@ -27,7 +29,7 @@ impl ToolchainSource<'_> {
         if let Some(h) = held.iter().find(|h| h.id == id) {
             return Ok((h.manifest.clone(), h.names()?));
         }
-        let installed = self.m.use_toolchain(id)?;
+        let installed = self.m.use_toolchain(self.cancel, id)?;
         let found = (installed.manifest.clone(), installed.names()?);
         held.push(installed);
         Ok(found)
@@ -203,7 +205,7 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
         }
         _ => {
             let m = session.manager()?;
-            let toolchains = ToolchainSource { m, held: Mutex::new(vec![]) };
+            let toolchains = ToolchainSource { m, cancel: session.ctx.cancel, held: Mutex::new(vec![]) };
             let result = maintainer(session.ctx, sub, &mut s, m, &toolchains, opts, now);
             toolchains.release();
             match result? {

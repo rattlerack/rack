@@ -72,10 +72,10 @@ pub(crate) fn prepare(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result
 
 /// How a command takes the toolchain that its lock names: with `take`, once it is installed, which it is now
 /// unless the command is offline.
-fn needed<'a>(e: &'a Env, offline: bool, take: fn(&Manager, &str) -> Result<Installed>) -> impl FnOnce(&str) -> Result<Installed> + 'a {
+fn needed<'a>(e: &'a Env, offline: bool, take: fn(&Manager, &rack_transport::Cancel, &str) -> Result<Installed>) -> impl FnOnce(&str) -> Result<Installed> + 'a {
     move |id| {
         e.manager.ensure_installed(e.cancel, id, None, offline)?;
-        take(e.manager, id)
+        take(e.manager, e.cancel, id)
     }
 }
 
@@ -747,7 +747,7 @@ pub struct CheckResult {
 /// Members are checked one after another, dependencies first, and the first that fails ends it.
 pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<CheckResult> {
     let picked = |o: &Open| if only.is_some() { o.picked_one(pick, "a check of some functions").map(|n| vec![n]) } else { o.picked(pick) };
-    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::hold_toolchain)))?;
+    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, |m, _, id| m.hold_toolchain(id))))?;
     let result = check_prepared(e, &pr, only);
     pr.close()?;
     result
@@ -764,7 +764,7 @@ fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckRes
     let whole = std::cell::OnceCell::new();
     let check_toolchain = || {
         if whole.get().is_none() {
-            inst.verify()?;
+            inst.verify(e.cancel)?;
             let _ = whole.set(());
         }
         Ok(())
@@ -795,7 +795,7 @@ pub struct Compiled {
 /// The crate of the folder `dir`, with the interfaces that the last `rack check` prepared for its lock; nothing if none has prepared them
 /// since the lock or the toolchain changed. It prepares nothing, and does not use the network.
 pub fn compiled(e: &Env, dir: &Path) -> Result<Option<Compiled>> {
-    let pr = prepare_with(e, dir, true, |o: &Open| o.picked_one(&Pick::Here, "what its names are").map(|n| vec![n]), Some(needed(e, true, Manager::hold_toolchain)))?;
+    let pr = prepare_with(e, dir, true, |o: &Open| o.picked_one(&Pick::Here, "what its names are").map(|n| vec![n]), Some(needed(e, true, |m, _, id| m.hold_toolchain(id))))?;
     let read = (|| {
         let st = frozen_staged(e, &pr);
         let st = Staged { targets: pr.picked.clone(), ..st };

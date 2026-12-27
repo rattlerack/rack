@@ -125,7 +125,7 @@ pub(crate) fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> 
 /// The registry's check of the library in `dir`.
 fn registry(e: &Env, dir: &Path, cas: &Path) -> Result<rack_publish::CheckResult> {
     std::fs::create_dir_all(cas).unwrap();
-    let inst = e.manager.use_toolchain("0.1.0").unwrap();
+    let inst = e.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let result = registry_check(e, &inst, &rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.into() });
     inst.release().unwrap();
     result

@@ -183,7 +183,7 @@ impl Manager {
             },
             Ok(Some(def)) => {
                 r.toolchain = Some(def.clone());
-                match self.use_toolchain(&def) {
+                match self.use_toolchain(cancel, &def) {
                     Err(e) => add(&mut r, "toolchain", FAIL, e.to_string()),
                     Ok(inst) => {
                         let checked = smoke(cancel, &inst.dir, &inst.manifest);

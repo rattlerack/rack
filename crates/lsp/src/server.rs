@@ -1084,7 +1084,7 @@ impl<W: Write> Server<W> {
         let number = self.started;
         let (to, messages) = channel::<Value>();
         let mut stdin = child.stdin.take().expect("its stdin is piped");
-        // It ends when the server drops its side, and closes the pipe, with which AnTT ends.
+        // It ends when the server drops its side, and closes the pipe, with which AnTT ends, or what still reads the toolchain for it.
         std::thread::spawn(move || {
             for m in messages {
                 if wire::write(&mut stdin, &m).is_err() {

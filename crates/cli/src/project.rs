@@ -91,7 +91,7 @@ fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str
     if chosen.is_none() {
         m.set_default(cancel, &id)?;
     }
-    Ok((m.use_toolchain(&id)?, skills))
+    Ok((m.use_toolchain(cancel, &id)?, skills))
 }
 
 pub(crate) fn init(s: &Session) -> Result<Answer> {

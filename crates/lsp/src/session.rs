@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use rack_bazel::{Limits, Spec, TOOLCHAIN_PATH};
 use rack_failure::{Code, Error, Result};
 use rack_project::folders;
 use rack_toolchain::{Installed, Inventory};
+use rack_transport::Cancel;
 use rack_workflow::Env;
 use serde_json::{Value, json};
 
@@ -67,7 +69,7 @@ impl Drop for Folder {
 }
 
 /// Checks the toolchain's files that AnTT reads here: only what was installed is run and read (S04).
-fn check(inst: &Installed, inventory: &Inventory) -> Result<()> {
+fn check(cancel: &Cancel, inst: &Installed, inventory: &Inventory) -> Result<()> {
     let files: Vec<(&String, &String)> = inventory.iter().filter(|(f, _)| Layout::reads(f)).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LIMITS.cpus as usize);
     std::thread::scope(|s| {
@@ -75,8 +77,9 @@ fn check(inst: &Installed, inventory: &Inventory) -> Result<()> {
             .chunks(files.len().div_ceil(threads).max(1))
             .map(|some| {
                 s.spawn(move || {
-                    some.iter().try_for_each(|(file, digest)| match fs::File::open(inst.dir.join(file)).and_then(rack_transport::sha256_of) {
-                        Ok(found) if found == **digest => Ok(()),
+                    some.iter().try_for_each(|(file, digest)| match fs::File::open(inst.dir.join(file)).and_then(|f| rack_transport::sha256_unless(cancel, f)) {
+                        Ok(Some(found)) if found == **digest => Ok(()),
+                        Ok(None) => Err(rack_toolchain::cancelled()),
                         _ => Err(Error::new(Code::Integrity, format!("toolchain {} is damaged: its {file} is not as it was installed; run `rack toolchain remove {0}` and `rack toolchain install {0}`", inst.id))),
                     })
                 })
@@ -233,6 +236,43 @@ impl<W: Write> Write for FromAntt<W> {
 
 /// Runs AnTT's server for the project or workspace of `dir` until `input` ends, or it does.
 pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, output: impl Write + Send + 'static) -> Result<()> {
+    // Read from the start: an editor may leave while the toolchain is still read, which can take minutes. AnTT, once it
+    // runs, ends as its stdin does.
+    let (heard, messages) = channel();
+    let state = Arc::new(Side { runs: AtomicBool::new(false), over: AtomicBool::new(false) });
+    let (side, cancel) = (state.clone(), e.cancel.clone());
+    std::thread::spawn(move || {
+        let ended = (|| {
+            while let Some(m) = wire::read(&mut input)? {
+                if heard.send(m).is_err() {
+                    return Ok(());
+                }
+            }
+            io::Result::Ok(())
+        })();
+        match ended {
+            Ok(()) => side.over.store(true, Ordering::SeqCst),
+            Err(e) => eprintln!("rack lsp: {e}"),
+        }
+        if !side.runs.load(Ordering::SeqCst) {
+            cancel.cancel();
+        }
+    });
+    match run(e, dir, messages, &state, output) {
+        Err(err) if err.code == Code::Cancelled && state.over.load(Ordering::SeqCst) => Ok(()),
+        ran => ran,
+    }
+}
+
+/// How far the two sides of AnTT's server are.
+struct Side {
+    /// AnTT is started.
+    runs: AtomicBool,
+    /// The editor's side ended as it should.
+    over: AtomicBool,
+}
+
+fn run(e: &Env, dir: &Path, messages: Receiver<Value>, side: &Side, output: impl Write + Send + 'static) -> Result<()> {
     let at = rack_project::locate(dir)?;
     let w = at.read()?;
     let Some((l, _)) = rack_project::read_lock(&at.top)? else {
@@ -240,7 +280,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, outp
     };
     let inst = e.manager.hold_toolchain(&l.toolchain_id)?;
     let inventory = inst.inventory()?;
-    check(&inst, &inventory)?;
+    check(e.cancel, &inst, &inventory)?;
     let sandbox = (e.sandbox)()?;
     let folder = Folder::new(&at.top)?;
     let crates = crates(e, &at.top, &w, &l, &inst, &inventory, &folder.dir)?;
@@ -253,17 +293,8 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, outp
     let (reads, writes) = io::pipe().map_err(io_err("cannot make a pipe"))?;
     let mut to = ToAntt { out: writes, paths: paths.clone(), whole: BTreeMap::new() };
     // It ends with the editor's side, and AnTT with it: the pipe closes behind it.
-    let over = Arc::new(AtomicBool::new(false));
-    let said_over = over.clone();
     std::thread::spawn(move || {
-        let ended = (|| {
-            while let Some(m) = wire::read(&mut input)? {
-                to.pass(m)?;
-            }
-            said_over.store(true, Ordering::SeqCst);
-            io::Result::Ok(())
-        })();
-        if let Err(e) = ended {
+        if let Err(e) = messages.into_iter().try_for_each(|m| to.pass(m)) {
             eprintln!("rack lsp: {e}");
         }
     });
@@ -277,6 +308,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, outp
         limits: LIMITS,
         ..Spec::default()
     };
+    side.runs.store(true, Ordering::SeqCst);
     let ran = sandbox.run(e.cancel, &spec)?;
     drop(folder);
     inst.release()?;
@@ -287,7 +319,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl BufRead + Send + 'static, outp
         return Err(Error::new(Code::Internal, format!("AnTT's server was ended: {why}")));
     }
     // Its status after its stdin ended says only that nobody told it `shutdown` first.
-    if ran.exit_code != 0 && !over.load(Ordering::SeqCst) {
+    if ran.exit_code != 0 && !side.over.load(Ordering::SeqCst) {
         return Err(Error::new(Code::Internal, format!("AnTT's server ended with status {}", ran.exit_code)));
     }
     Ok(())

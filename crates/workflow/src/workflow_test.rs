@@ -374,7 +374,7 @@ pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
         asked.extend(r.dependencies.clone());
         cans.insert(name.clone(), LockedCan { name, version, archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
     }
-    let inst = f.manager.use_toolchain(&m.toolchain).unwrap();
+    let inst = f.manager.use_toolchain(&Cancel::new(), &m.toolchain).unwrap();
     let p = rack_project::Project::open(dir, Duration::from_secs(2)).unwrap();
     let w = rack_project::Workspace::alone(m.clone(), vec![]).unwrap();
     let g = p.read_generated(&w, &generation_toolchain(&m.toolchain)).unwrap().remove(0);
@@ -415,7 +415,7 @@ fn test_a_lock_is_one_for_every_platform() {
     let of_mac = next.files[1].clone();
     let e = Env { manager: &mac, progress: Default::default(), ..f.env() };
     fetch(&e, &dir).expect("the lock on a Mac");
-    let inst = mac.use_toolchain("0.1.0").unwrap();
+    let inst = mac.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     assert_eq!(inst.record.archive_sha256, of_mac.archive.sha256);
     // A lock that is made there names what one made on Linux does.
     let cat = mac.catalog(&f.cancel, false).unwrap();

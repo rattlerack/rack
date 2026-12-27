@@ -123,8 +123,8 @@ impl Installed {
     }
 
     /// Checks every file of the toolchain, as [`Manager::use_toolchain`] does.
-    pub fn verify(&self) -> Result<()> {
-        verify_tree(&self.inventory()?, &self.dir, &self.progress).map_err(|e| broken(&self.id, e))
+    pub fn verify(&self, cancel: &Cancel) -> Result<()> {
+        verify_tree(cancel, &self.inventory()?, &self.dir, &self.progress).map_err(|e| broken(&self.id, e))
     }
 
     /// Lets the toolchain be removed again.
@@ -134,6 +134,9 @@ impl Installed {
 }
 
 fn broken(id: &str, err: Error) -> Error {
+    if err.code == Code::Cancelled {
+        return err;
+    }
     Error::wrap(Code::Integrity, err, format!("installed toolchain {id} is damaged: run `rack toolchain remove {id}` and install it again")).with("toolchain", id)
 }
 
@@ -435,7 +438,7 @@ impl Manager {
         match decide_install(&s, id, &record.archive.sha256) {
             InstallVerdict::Revalidate => {
                 let step = self.progress.begin("install");
-                self.verify_installed(id)?;
+                self.verify_installed(cancel, id)?;
                 step.done(format!("toolchain {id} was installed from this archive, and is whole"));
                 return Ok(InstallResult { id: id.into(), sha256: record.archive.sha256, installed: true });
             }
@@ -513,9 +516,9 @@ impl Manager {
 
     /// Checks an installed toolchain in full: its record, its toolchain.json against the record's id and
     /// target, and every file against files.sha256.
-    fn verify_installed(&self, id: &str) -> Result<ToolchainManifest> {
+    fn verify_installed(&self, cancel: &Cancel, id: &str) -> Result<ToolchainManifest> {
         let (manifest, inv) = self.read_installed(id)?;
-        verify_tree(&inv, &self.dirs.toolchain(id), &self.progress).map_err(|e| broken(id, e))?;
+        verify_tree(cancel, &inv, &self.dirs.toolchain(id), &self.progress).map_err(|e| broken(id, e))?;
         Ok(manifest)
     }
 
@@ -536,8 +539,8 @@ impl Manager {
 
     /// Verifies an installed toolchain in full and holds it for an operation: while held, it cannot
     /// be removed.
-    pub fn use_toolchain(&self, id: &str) -> Result<Installed> {
-        self.hold(id, |id| self.verify_installed(id))
+    pub fn use_toolchain(&self, cancel: &Cancel, id: &str) -> Result<Installed> {
+        self.hold(id, |id| self.verify_installed(cancel, id))
     }
 
     /// Holds an installed toolchain as [`Manager::use_toolchain`] does, without checking its files: only rack
@@ -571,7 +574,7 @@ impl Manager {
             DefaultVerdict::Proceed => {}
         }
         let step = self.progress.begin("check");
-        self.verify_installed(id)?;
+        self.verify_installed(cancel, id)?;
         step.done(format!("toolchain {id} is whole"));
         rack_project::ensure_private_dir(&self.dirs.config)?;
         let data = rack_schema::canonical(&Config { default_toolchain: Some(id.into()) }.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the configuration"))?;

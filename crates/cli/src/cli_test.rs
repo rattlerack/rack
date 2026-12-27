@@ -328,7 +328,7 @@ fn lock_by_hand(f: &Fixture, dir: &Path) {
     let cancel = Cancel::new();
     let manager = f.manager(&Progress::default()).unwrap();
     let cat = manager.catalog(&cancel, false).unwrap();
-    let inst = manager.use_toolchain("0.1.0").unwrap();
+    let inst = manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let m = rack_project::read_manifest(dir).unwrap();
     let generated = |file: &str| rack_project::sha256(&std::fs::read(dir.join(file)).unwrap());
     let l = rack_schema::Lock {
@@ -724,7 +724,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     // The checked build's output, as rack registry build writes it, uploaded.
     let m = f.manager(&Progress::default()).unwrap();
     let state = rack_publish::State::open(&repo).unwrap();
-    let inst = m.use_toolchain("0.1.0").unwrap();
+    let inst = m.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let manifest = inst.manifest.clone();
     let toolchains = move |id: &str| if id == manifest.id { Ok((manifest.clone(), Default::default())) } else { Err(Error::new(Code::ToolchainMissing, id.to_string())) };
     let c = rack_publish::review(&state, rack_publish::Listed { index: &rack_publish::Index::read(&index).unwrap(), name: "hexbite", version: "1.0.0", clone: &clone }, "", &toolchains, Time::now()).unwrap();

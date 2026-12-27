@@ -105,6 +105,13 @@ impl Cmd {
         self
     }
 
+    /// The command with no terminal, for a journey that speaks with it over pipes.
+    pub fn piped(self) -> Command {
+        let mut c = Command::new(self.rack);
+        c.args(&self.args).current_dir(&self.dir).env_clear().envs(self.env);
+        c
+    }
+
     /// Starts the command.
     pub fn start(self) -> Session {
         let mut c = match &self.shell {
