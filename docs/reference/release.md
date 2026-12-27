@@ -39,9 +39,10 @@ What differs from Linux:
 | Speed of a build | Several minutes each time, where Linux takes about one |
 | Speed of what you build | Slower than on Linux: the code is not optimized |
 | The sandbox | The same rules, held in other ways, and three are [weaker](../explanation/trust-and-proofs.md#why-builds-are-confined) |
-| `rack.lock` | The same file on both. A project locked on one builds on the other |
+| Cans | Those in the registry today are for Linux alone; versions for the Mac follow. Your own code builds, and so does any can whose crate names `aarch64-macos` or no platform |
+| `rack.lock` | The same file on both. A project locked on one builds on the other, if its cans are made for both |
 
-A can counts as proved on a platform once its proofs have passed there. The registry checks them on Linux; on a Mac your first build of a can proves it.
+A can counts as proved on a platform once its proofs have passed there. The registry checks them on Linux. On a Mac, your first build with a can that is made for it proves it.
 
 There is no Windows build, none for Linux on Arm or for Intel Macs, and no option to build without the sandbox. On any other
 host `rack doctor` says what is missing, and the commands that confine refuse to run.
