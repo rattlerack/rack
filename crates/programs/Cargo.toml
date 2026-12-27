@@ -1,0 +1,13 @@
+[package]
+name = "rack-programs"
+description = "rack's installed programs: which version and toolchain an install takes, what it may replace, and what is told of a revoked one"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rack-release.workspace = true
+rack-trust.workspace = true

@@ -1,0 +1,176 @@
+/-
+Copyright 2026 RattleRack contributors
+SPDX-License-Identifier: Apache-2.0
+
+What `rack install` decides about programs (specification sections 7.6 and 8.2):
+`pick`, which version it takes and with which toolchain; `act`, whether it builds,
+or what is there stays; `goes`, when a version's folder is removed; `revoked`,
+whether a program that is installed is to be used no more; and `tell`, when a
+command says so. rack's crates/programs follows these definitions; a defect is
+fixed here first.
+
+The cans that a program is built from are the versions it was published with.
+Each may be used as from a lock made while it was active, which
+`Rack.Catalog.usable` decides: one that was yanked since is used, with a warning,
+and one that was revoked is not. Building, and putting files in place, are
+outside the model. Times are seconds.
+-/
+import RackFormal.Catalog
+import RackFormal.SelfUpdate
+
+namespace Rack.Programs
+
+open Rack.Catalog (Status)
+open Rack.Project (Version)
+
+/-- A toolchain that the registry checked a release with. -/
+structure Toolchain where
+  id : Version
+  state : Status
+  /-- The registry has a file of it for this computer. -/
+  here : Bool
+  deriving DecidableEq, Repr
+
+/-- A release of the program, as the catalog has it. -/
+structure Release where
+  version : Version
+  state : Status
+  toolchains : List Toolchain
+  deriving DecidableEq, Repr
+
+/-- Why nothing is installed. -/
+inductive Why where
+  /-- The catalog has no such version, or none at all. -/
+  | unlisted
+  /-- The version asked for was yanked. -/
+  | yanked
+  /-- The version asked for was revoked. -/
+  | revoked
+  /-- None was asked for, and every one was yanked or revoked. -/
+  | noneActive
+  /-- No active toolchain that it was checked with is there for this computer. -/
+  | noToolchain
+  deriving DecidableEq, Repr
+
+inductive Choice where
+  | take (version toolchain : Version)
+  | refuse (why : Why)
+  deriving DecidableEq, Repr
+
+/-- The newest of some versions. -/
+def newest : List Version → Option Version
+  | [] => none
+  | v :: rest =>
+    match newest rest with
+    | none => some v
+    | some w => some (v.max w)
+
+/-- The versions of the releases that are active. -/
+def activeVersions : List Release → List Version
+  | [] => []
+  | r :: rest => if r.state = .active then r.version :: activeVersions rest else activeVersions rest
+
+/-- The toolchains that may build here. -/
+def usableToolchains : List Toolchain → List Version
+  | [] => []
+  | t :: rest => if t.state = .active ∧ t.here = true then t.id :: usableToolchains rest else usableToolchains rest
+
+/-- The release of a version. A catalog has one at the most. -/
+def releaseOf : List Release → Version → Option Release
+  | [], _ => none
+  | r :: rest, v => if r.version = v then some r else releaseOf rest v
+
+/-- The version asked for if it is active, or the newest active one where none
+is asked for, with the newest toolchain that may build it here. -/
+def pick (asked : Option Version) (releases : List Release) : Choice :=
+  match (match asked with | some v => some v | none => newest (activeVersions releases)) with
+  | none => .refuse (if releases.isEmpty then .unlisted else .noneActive)
+  | some v =>
+    match releaseOf releases v with
+    | none => .refuse .unlisted
+    | some r =>
+      match r.state with
+      | .yanked => .refuse .yanked
+      | .revoked => .refuse .revoked
+      | .active =>
+        match newest (usableToolchains r.toolchains) with
+        | none => .refuse .noToolchain
+        | some t => .take v t
+
+/-- What is where a program's command goes. -/
+inductive At where
+  | nothing
+  /-- rack's link to this program. -/
+  | ours
+  /-- Anything else. -/
+  | other
+  deriving DecidableEq, Repr
+
+/-- A program that is installed. -/
+structure Standing where
+  version : Version
+  /-- It came from the registry, and not from a project's folder. -/
+  published : Bool
+  /-- Its files are all there, as they were built. -/
+  whole : Bool
+  /-- Every proof was checked on this computer. -/
+  proved : Bool
+  /-- It, a can in it or the toolchain it was built with was revoked since. -/
+  revoked : Bool
+  deriving DecidableEq, Repr
+
+/-- What is asked for. -/
+structure Asked where
+  version : Version
+  /-- It is a project's, by --path. -/
+  project : Bool
+  /-- By --verify: every proof is to be checked here. -/
+  prove : Bool
+  /-- By --force: it is to be built whatever is there. -/
+  anew : Bool
+  deriving DecidableEq, Repr
+
+inductive Act where
+  /-- A file that rack did not put there is where the command goes. -/
+  | refuse
+  /-- What is asked for is there already. -/
+  | keep
+  | build
+  deriving DecidableEq, Repr
+
+/-- What is there is what is asked for. -/
+def Standing.meets (s : Standing) (a : Asked) : Bool :=
+  s.version = a.version && s.published && s.whole && !s.revoked && (s.proved || !a.prove)
+
+def act (standing : Option Standing) (place : At) (a : Asked) : Act :=
+  if place = .other then .refuse
+  else if a.anew || a.project then .build
+  else match standing with
+    | none => .build
+    | some s => if place = .ours && s.meets a then .keep else .build
+
+/-- The folder of one version of a program. -/
+structure Folder where
+  /-- The program's command leads to it. -/
+  current : Bool
+  /-- A program runs from it, or a rack is making it. -/
+  held : Bool
+  deriving DecidableEq, Repr
+
+/-- Whether an install or an uninstall removes it. -/
+def goes (f : Folder) : Bool := !f.current && !f.held
+
+/-- Whether something of an installed program was revoked. The parts are the
+program itself, its cans and its toolchain, with the states that the catalog
+gives them: none for what it does not list, as a project of one's own. -/
+def revoked : List (Option Status) → Bool
+  | [] => false
+  | p :: rest => p = some .revoked || revoked rest
+
+/-- A command at `now`: whether it says that an installed program was revoked,
+and when that was said last. `reads` is that a person reads what it says, and
+not CI. -/
+def tell (reads found : Bool) (toldAt now : Nat) : Bool × Nat :=
+  if reads && found && SelfUpdate.elapsed toldAt now then (true, now) else (false, toldAt)
+
+end Rack.Programs

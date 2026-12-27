@@ -34,3 +34,5 @@ import RackFormal.Built
 import RackFormal.BuiltLaws
 import RackFormal.Clearing
 import RackFormal.ClearingLaws
+import RackFormal.Programs
+import RackFormal.ProgramsLaws

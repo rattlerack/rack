@@ -19,6 +19,7 @@ members = [
     "crates/publish",
     "crates/workflow",
     "crates/release",
+    "crates/programs",
     "crates/lsp",
     "crates/cli",
     "tests/e2e",
@@ -27,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.278.8838"
+version = "0.279.8847"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -52,6 +53,7 @@ rack-licenses = { path = "crates/licenses" }
 rack-publish = { path = "crates/publish" }
 rack-workflow = { path = "crates/workflow" }
 rack-release = { path = "crates/release" }
+rack-programs = { path = "crates/programs" }
 rack-lsp = { path = "crates/lsp" }
 rack-journeys = { path = "tests/journeys" }
 rack-cli = { path = "crates/cli" }
