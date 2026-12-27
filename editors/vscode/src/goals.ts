@@ -1,7 +1,7 @@
 // The goal panel: a view that shows what `rack lsp` says of the function at the cursor. The server decides all of it.
 
 import { randomBytes } from 'node:crypto';
-import { Disposable, Range, Uri, ViewColumn, WebviewView, WebviewViewProvider, commands, env, window } from 'vscode';
+import { Disposable, LanguageStatusItem, LanguageStatusSeverity, Memento, Range, Uri, ViewColumn, WebviewView, WebviewViewProvider, commands, env, languages, window } from 'vscode';
 import { LanguageClient, StaticFeature } from 'vscode-languageclient/node';
 import { rest } from './panel/rest';
 import { type Act, type Answer, type Location, NO_RACK, placeOf } from './panel/view';
@@ -24,6 +24,8 @@ function said(message: string, state = 'noProject'): Answer {
 }
 
 const OPEN = 'Open a file of a Rattle project to see its goals.';
+/** Whether the panel has opened by itself since a rack last served an editor here. */
+const OPENED = 'opened';
 
 export class Goals implements WebviewViewProvider, Disposable {
 	static readonly view = 'rack.goals';
@@ -34,6 +36,7 @@ export class Goals implements WebviewViewProvider, Disposable {
 	private readonly subscriptions: Disposable[] = [];
 	private readonly rested = rest(() => void this.ask(), REST);
 	private view: WebviewView | undefined;
+	private warning: LanguageStatusItem | undefined;
 	private answer = said(OPEN);
 	/** Counts the answers, so that a late one is dropped and a button is about the one that is drawn. */
 	private asked = 0;
@@ -41,7 +44,7 @@ export class Goals implements WebviewViewProvider, Disposable {
 	private drawn: ((text: { drawn: string; elements: string[] }) => void) | undefined;
 
 	/** Without a rack, `install` leads to one, and `again` looks for it once more. */
-	constructor(extension: Uri, languages: string[], client: () => LanguageClient | undefined, private readonly without: { install(): Promise<unknown>; again(): Promise<unknown> }) {
+	constructor(extension: Uri, languages: string[], client: () => LanguageClient | undefined, private readonly memory: Memento, private readonly without: { install(): Promise<unknown>; again(): Promise<unknown> }) {
 		[this.folder, this.languages, this.client] = [Uri.joinPath(extension, 'dist'), languages, client];
 		this.subscriptions.push(
 			window.registerWebviewViewProvider(Goals.view, this),
@@ -51,12 +54,20 @@ export class Goals implements WebviewViewProvider, Disposable {
 	}
 
 	/**
-	 * Says why no rack serves this editor, with a way to one, and opens the panel for it, leaving the cursor where it is. It is said here
-	 * alone: a message of VS Code's cannot be taken back once a rack is found.
+	 * Says why no rack serves this editor, with a way to one: in the panel, which opens by itself the first time and leaves the cursor
+	 * where it is, and in the status of the languages. A message of VS Code's could not be taken back once a rack is found.
 	 */
 	async withoutRack(why: string): Promise<void> {
 		this.show(said(why, NO_RACK));
-		await commands.executeCommand(`${Goals.view}.focus`, { preserveFocus: true });
+		this.warning ??= languages.createLanguageStatusItem('rack', this.languages);
+		this.warning.name = 'RattleRack';
+		this.warning.severity = LanguageStatusSeverity.Warning;
+		this.warning.text = why;
+		this.warning.command = { title: 'Show', command: `${Goals.view}.focus` };
+		if (!this.memory.get(OPENED, false)) {
+			await this.memory.update(OPENED, true);
+			await commands.executeCommand(`${Goals.view}.focus`, { preserveFocus: true });
+		}
 	}
 
 	untrusted(): void {
@@ -64,10 +75,13 @@ export class Goals implements WebviewViewProvider, Disposable {
 	}
 
 	/** Follows the checks of a server that has just started. */
-	follow(client: LanguageClient): void {
+	async follow(client: LanguageClient): Promise<void> {
+		this.warning?.dispose();
+		this.warning = undefined;
 		this.show(said(OPEN));
 		this.subscriptions.push(client.onNotification('rack/goalsChanged', () => this.rested()));
 		this.rested();
+		await this.memory.update(OPENED, undefined);
 	}
 
 	resolveWebviewView(view: WebviewView): void {
@@ -168,11 +182,14 @@ export class Goals implements WebviewViewProvider, Disposable {
 		}),
 		answer: () => this.answer,
 		show: (answer: Answer) => this.show(answer),
+		warning: () => this.warning?.text,
+		opened: () => this.memory.get(OPENED, false),
 		act: (act: Act) => this.act(act),
 	};
 
 	dispose(): void {
 		this.rested.stop();
+		this.warning?.dispose();
 		this.subscriptions.forEach(s => s.dispose());
 	}
 }

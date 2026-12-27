@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
-const { extensions, workspace, window } = require('vscode');
+const { commands, extensions, workspace, window } = require('vscode');
 
 exports.run = async () => {
 	const source = await workspace.openTextDocument(join(workspace.workspaceFolders[0].uri.fsPath, 'src/lib.rt'));
@@ -19,6 +19,7 @@ exports.run = async () => {
 	// It opens by itself, and the cursor stays in the file.
 	await shows('rack is not installed, so nothing here is checked.', 'How to Install', 'Try Again');
 	assert.equal(window.activeTextEditor?.document, source);
+	assert.match(panel.warning(), /^rack is not installed/);
 	await panel.act({ do: 'again' });
 	await shows('rack is still not found on PATH, nor where `rack setup` puts it, so nothing here is checked.', 'Try Again');
 	// One that is there now is found, though this one knows no `lsp`.
@@ -26,5 +27,20 @@ exports.run = async () => {
 	mkdirSync(dirname(rack), { recursive: true });
 	writeFileSync(rack, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
 	await panel.act({ do: 'again' });
-	await shows(`${rack} is too old to serve an editor: run \`rack self update\`.`, 'Try Again');
+	const old = `${rack} is too old to serve an editor: run \`rack self update\`.`;
+	await shows(old, 'Try Again');
+	// It opened by itself once: whoever closes it is told in the language status alone, until a rack serves.
+	await commands.executeCommand('workbench.action.closeAuxiliaryBar');
+	await panel.act({ do: 'again' });
+	for (let i = 0; i < 6; i++) {
+		assert.equal(await answers(), undefined, 'the panel opened again');
+	}
+	assert.equal(panel.warning(), old);
+	assert.equal(panel.opened(), true);
+	const hello = '{"jsonrpc":"2.0","id":0,"result":{"capabilities":{}}}';
+	writeFileSync(rack, `#!/bin/sh\ncase "$*" in *--help*) exit 0 ;; esac\nprintf 'Content-Length: ${hello.length}\\r\\n\\r\\n${hello}'\nexec /bin/cat > /dev/null\n`, { mode: 0o755 });
+	await panel.act({ do: 'again' });
+	assert.equal(panel.warning(), undefined);
+	assert.equal(panel.opened(), false);
+	assert.equal(panel.answer().state, 'noProject');
 };

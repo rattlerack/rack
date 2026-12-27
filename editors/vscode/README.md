@@ -36,7 +36,7 @@ If the extension does not find your rack, give its path in the setting `rack.pat
 - **Colors** for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
 - **Not checked is not right**: when rack cannot check a project, for a stale `rack.lock` say, every open file says so, and what to do.
 
-Types of expressions, and the fields and methods after a `.`, need a toolchain that has `bin/rattle-names`. Toolchain 0.3.58 has none.
+Types of expressions, and the fields and methods after a `.`, come from the project's toolchain: on Linux, from toolchain 0.27.376 on.
 
 [The guide](https://rattlerack.com/docs/how-to/use-an-editor) says more, and how to set up Neovim and other editors.
 

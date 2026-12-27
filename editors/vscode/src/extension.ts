@@ -72,11 +72,11 @@ async function serve(context: ExtensionContext, goals: Goals, again: boolean): P
 	client.registerFeature(showsGoals);
 	context.subscriptions.push(client);
 	await client.start();
-	goals.follow(client);
+	await goals.follow(client);
 }
 
 export async function activate(context: ExtensionContext): Promise<unknown> {
-	const goals = new Goals(context.extensionUri, ['rattle', 'antt'], () => client, { install, again: () => start(context, goals, true) });
+	const goals = new Goals(context.extensionUri, ['rattle', 'antt'], () => client, context.globalState, { install, again: () => start(context, goals, true) });
 	context.subscriptions.push(goals);
 	// A check compiles the project, so only a trusted folder's is started.
 	if (workspace.isTrusted) {
