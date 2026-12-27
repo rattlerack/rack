@@ -74,6 +74,55 @@ fn const_eval_is_off_unless_declared() {
     assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
 }
 
+const NEEDS: &str = "[host] # tested on\nsystem = \"linux\"\nprocessor = \"x86_64\"\nfeatures = [\"avx2\", \"sse4.2\"]\nkernel = \"6.8\"\nallows = [\"user-namespaces\"]\n\n";
+
+// A program names what it needs of the computer it runs on; the lock's digest changes with it, and an edit leaves it.
+#[test]
+fn a_program_names_what_it_needs_of_its_host() {
+    let text = demo("[dep", &format!("{NEEDS}[dep"));
+    let m = parse(&text).unwrap();
+    let host = m.host.clone().unwrap();
+    assert_eq!((host.system.as_deref(), host.processor.as_deref(), host.kernel), (Some("linux"), Some("x86_64"), Some((6, 8))));
+    assert_eq!((&host.features[..], &host.allows[..]), (&["avx2".to_string(), "sse4.2".to_string()][..], &["user-namespaces".to_string()][..]));
+    assert_eq!(parse(&m.text()).unwrap(), m, "{}", m.text());
+    assert!(canon(&m).contains(r#""host":{"allows":["user-namespaces"],"features":["avx2","sse4.2"],"kernel":"6.8","processor":"x86_64","system":"linux"},"#), "{}", canon(&m));
+    assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
+    // The table may be the last, and the dependencies' without an entry, or not there.
+    let last = format!("{}\n{NEEDS}", demo("tincan = \"1.0.0\"\n", ""));
+    assert_eq!(edited(&last, add("tincan", "1.0.0")), last.replace("[dependencies]\n", "[dependencies]\ntincan = \"1.0.0\"\n"));
+    let alone = format!("{}\n{NEEDS}", demo("\n[dependencies]\ntincan = \"1.0.0\"\n", ""));
+    assert_eq!(edited(&alone, add("tincan", "1.0.0")), format!("{alone}\n[dependencies]\ntincan = \"1.0.0\"\n"));
+    // One that names nothing needs nothing.
+    assert_eq!(parse(&demo("\n[dep", "[host]\n[dep")).unwrap().host, Some(HostNeeds::default()));
+}
+
+#[test]
+fn what_a_host_cannot_be_asked_is_refused_by_name() {
+    for (old, new, want) in [
+        ("kind = \"bin\"", "kind = \"lib\"", "line 7: host: is for a program alone"),
+        ("kernel", "memory", "line 11: host.memory: is not a known field"),
+        ("\"linux\"", "\"windows\"", "line 8: host.system: \"windows\" is not one of linux, macos"),
+        ("\"x86_64\"", "\"amd64\"", "line 9: host.processor: \"amd64\" is not one of x86_64, arm64"),
+        ("\"avx2\"", "\"AVX2\"", "line 10: host.features: \"AVX2\" is not one of aes, avx, avx2"),
+        ("\"sse4.2\"", "\"avx2\"", "line 10: host.features: names \"avx2\" twice"),
+        ("[\"avx2\", \"sse4.2\"]", "\"avx2\"", "line 10: host.features: must be a list of strings, not string"),
+        ("\"sse4.2\"", "2", "line 10: host.features: must be a list of strings, and has integer in it"),
+        ("processor = \"x86_64\"\n", "", "line 9: host.features: are those of an x86_64 processor"),
+        ("\"6.8\"", "6.8", "line 11: host.kernel: must be a string, not float"),
+        ("\"6.8\"", "\"6\"", "line 11: host.kernel: \"6\" is not MAJOR.MINOR"),
+        ("\"6.8\"", "\"6.08\"", "line 11: host.kernel: \"6.08\" is not MAJOR.MINOR"),
+        ("\"6.8\"", "\"6.8.0\"", "line 11: host.kernel: \"6.8.0\" is not MAJOR.MINOR"),
+        ("\"linux\"", "\"macos\"", "line 11: host.kernel: is of Linux"),
+        ("\"user-namespaces\"", "\"root\"", "line 12: host.allows: \"root\" is not one of user-namespaces"),
+    ] {
+        let text = demo("[dep", &format!("{NEEDS}[dep"));
+        assert!(text.contains(old), "{old}");
+        let got = parse(&text.replacen(old, new, 1)).expect_err(new).to_string();
+        assert!(got.starts_with(want), "{old} to {new}: {got:?}, want {want:?}");
+    }
+    assert!(parse(&demo("\n[dep", "host = 1\n[dep")).unwrap_err().to_string().starts_with("line 6: host: must be a table, not integer"));
+}
+
 // Every refusal names the field, and its line when the file has it.
 #[test]
 fn refusals_name_the_field_and_its_line() {

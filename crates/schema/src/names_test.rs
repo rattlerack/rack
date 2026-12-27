@@ -38,6 +38,19 @@ fn taken_names_are_refused_with_whose_they_are() {
     }
 }
 
+// A program's command would hide these, or they it; each could be a name otherwise, or the list says nothing.
+#[test]
+fn standard_commands_are_no_programs_names() {
+    for name in ["ls", "test", "sudo", "sha256sum", "cd", "python3"] {
+        assert!(standard_command(name), "{name}");
+    }
+    for name in ["flint", "framed", "lsx", ""] {
+        assert!(!standard_command(name), "{name}");
+    }
+    let listed: Vec<&str> = COMMANDS.split_whitespace().collect();
+    assert!(listed.iter().all(|c| is_name(c)) && listed.is_sorted_by(|a, b| a < b), "{listed:?}");
+}
+
 #[test]
 fn a_toolchain_takes_its_crates_and_modules() {
     let bazel = ToolchainBazel { module: "rattle".into(), registry: "bootstrap-registry".into(), distdir: "distfiles".into(), build_flags: vec![] };

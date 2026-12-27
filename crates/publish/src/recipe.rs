@@ -1,5 +1,5 @@
 //! Cans that the registry packages by a recipe (specification section 8.4): a rack.toml kept
-//! beside the index's entries, for a library whose author's repository has none. [`take`] follows
+//! beside the index's entries, for a crate whose author's repository has none. [`take`] follows
 //! formal/RackFormal/Recipe.lean, definition by definition; a defect is fixed there first.
 
 use rack_failure::{Code, Error, Result};
@@ -31,7 +31,7 @@ pub enum Origin {
     Recipe,
     /// Made by rack from the recipe.
     Generated,
-    /// The library's folder at the author's commit.
+    /// The crate's folder at the author's commit.
     Folder,
     /// The root of the author's repository at that commit.
     Top,
@@ -44,7 +44,7 @@ pub enum RecipeRefusal {
     NoLicense,
 }
 
-/// Whether a file is the library's own, taken from its folder and nowhere else.
+/// Whether a file is the crate's own, taken from its folder and nowhere else.
 fn own(n: &Name) -> bool {
     matches!(n, Name::Readme | Name::Source(_))
 }
@@ -60,7 +60,7 @@ fn pick(folder: &[Name], top: &[Name], n: &Name) -> Option<Origin> {
     }
 }
 
-/// What a can is made of by a recipe, from the names that the library's folder and the root of its
+/// What a can is made of by a recipe, from the names that the crate's folder and the root of its
 /// repository have.
 pub fn take(folder: &[Name], top: &[Name]) -> std::result::Result<Vec<(Name, Origin)>, RecipeRefusal> {
     if folder.contains(&Name::Manifest) {
@@ -76,7 +76,7 @@ pub fn take(folder: &[Name], top: &[Name]) -> std::result::Result<Vec<(Name, Ori
 // --- The author's files -------------------------------------------------------------------
 
 impl Name {
-    /// The can's file at a path from the library's folder, if a can may have one there.
+    /// The can's file at a path from the crate's folder, if a can may have one there.
     fn of(path: &str) -> Option<Name> {
         Some(match path {
             MANIFEST_FILE => Name::Manifest,
@@ -101,15 +101,15 @@ fn like_a_license(name: &str) -> bool {
     ["LICENSE", "LICENCE", "COPYING", "UNLICENSE"].iter().any(|l| name.starts_with(l))
 }
 
-/// A library's files at its author's commit with the recipe that packages it: its can, but for the
+/// A crate's files at its author's commit with the recipe that packages it: its can, but for the
 /// Bazel files, which [`Packaged::tree`] makes for the toolchain that the recipe selects.
 #[derive(Debug, Clone)]
 pub struct Packaged {
     pub manifest: Manifest,
     files: Tree,
-    /// The can's files that are from the root of the repository and not from the library's folder.
+    /// The can's files that are from the root of the repository and not from the crate's folder.
     pub from_root: Vec<String>,
-    /// What the library's folder has that is not in the can, sorted, a folder with a slash at its end.
+    /// What the crate's folder has that is not in the can, sorted, a folder with a slash at its end.
     pub left_out: Vec<String>,
 }
 
@@ -122,19 +122,15 @@ impl Packaged {
     }
 }
 
-/// Reads a recipe, which is the rack.toml of a library. `file` names it in what is wrong with it.
+/// Reads a recipe, which is the rack.toml of a crate. `file` names it in what is wrong with it.
 pub fn read_recipe(data: &[u8], file: &str) -> Result<Manifest> {
-    let m = Manifest::parse(data).map_err(|e| Error::wrap(Code::Policy, e, format!("the recipe {file} is invalid")).with("rule", RULE_MANIFEST).with("file", file))?;
-    if m.kind != "lib" {
-        return Err(policy_error(RULE_MANIFEST, file, format!("the recipe {file} is of a program: only a library crate is published")));
-    }
-    Ok(m)
+    Manifest::parse(data).map_err(|e| Error::wrap(Code::Policy, e, format!("the recipe {file} is invalid")).with("rule", RULE_MANIFEST).with("file", file))
 }
 
 impl Git {
-    /// Puts a can together from the library in `folder` at `commit` and the recipe `recipe`, whose
+    /// Puts a can together from the crate in `folder` at `commit` and the recipe `recipe`, whose
     /// file is `file`. It reads git's objects alone, and nothing of the author's that packages the
-    /// library: his Bazel files are left out, and a rack.toml of his refuses the recipe.
+    /// crate: his Bazel files are left out, and a rack.toml of his refuses the recipe.
     pub(crate) fn package(&self, commit: &str, folder: &str, recipe: &[u8], file: &str) -> Result<Packaged> {
         let manifest = read_recipe(recipe, file)?;
         let prefix = if folder == ROOT_FOLDER { String::new() } else { format!("{folder}/") };
@@ -154,7 +150,7 @@ impl Git {
             RecipeRefusal::PackagedByAuthor => policy_error(
                 RULE_RECIPE,
                 MANIFEST_FILE,
-                format!("the library's folder {folder} has a {MANIFEST_FILE} at commit {commit}: its author packages it, and its version is listed without a recipe"),
+                format!("the crate's folder {folder} has a {MANIFEST_FILE} at commit {commit}: its author packages it, and its version is listed without a recipe"),
             ),
             RecipeRefusal::NoLicense => {
                 let like = |entries: &[crate::tree::Entry]| entries.iter().map(|e| e.path.clone()).filter(|n| like_a_license(n)).collect::<Vec<_>>().join(", ");
@@ -162,7 +158,7 @@ impl Git {
                 let mut why = if folder == ROOT_FOLDER {
                     format!("the repository's root has no {LICENSE_FILE}")
                 } else {
-                    format!("the library's folder and the root of its repository have no {LICENSE_FILE}")
+                    format!("the crate's folder and the root of its repository have no {LICENSE_FILE}")
                 };
                 if folder != ROOT_FOLDER && !in_folder.is_empty() {
                     why.push_str(&format!("; the folder has {in_folder}"));
@@ -177,7 +173,7 @@ impl Git {
         let (of_folder, of_top) = (from.clone()(Origin::Folder), from(Origin::Top));
         let here: Vec<_> = here.into_iter().filter(|e| of_folder(&e.path)).collect();
         if !here.iter().any(|e| e.path.contains('/')) {
-            return Err(policy_error(RULE_SOURCE, "", format!("commit {commit} has no library in the folder {folder}")));
+            return Err(policy_error(RULE_SOURCE, "", format!("commit {commit} has no crate in the folder {folder}")));
         }
         let root: Vec<_> = root.into_iter().filter(|e| of_top(&e.path)).collect();
         let from_root: Vec<String> = root.iter().map(|e| e.path.clone()).collect();
@@ -193,13 +189,13 @@ impl Git {
     }
 }
 
-/// A library packaged by the recipe `recipe`, whose file is `file`, from what HEAD has of the folder
+/// A crate packaged by the recipe `recipe`, whose file is `file`, from what HEAD has of the folder
 /// `dir` in a clone of its author's repository; HEAD; and where that is for the index, when the
 /// repository is on GitHub.
 pub fn package_head(dir: &std::path::Path, recipe: &[u8], file: &str) -> Result<(Packaged, String, Option<Source>)> {
     let git = Git::new(dir);
     let Some(commit) = git.head()? else {
-        return Err(Error::new(Code::InvalidArgument, format!("{} is in no git repository with a commit: a recipe is for a library in a clone of its author's repository", dir.display())));
+        return Err(Error::new(Code::InvalidArgument, format!("{} is in no git repository with a commit: a recipe is for a crate in a clone of its author's repository", dir.display())));
     };
     let folder = git.folder()?;
     let packaged = git.package(&commit, &folder, recipe, file)?;

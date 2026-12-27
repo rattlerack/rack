@@ -20,7 +20,7 @@ fn a_new_project_is_asked_for_what_it_needs() {
     let mut s = ask(&w, "", &["init"]);
     s.sees("The project's name: _").types("wirf\x7fe").sees("The project's name: wire_").types("\r");
     s.sees("Choose what wire is:").sees("› bin  a program").sees("the same as --kind bin");
-    s.types(DOWN).sees("› lib  a library crate, which can be published as a can").types("\r");
+    s.types(DOWN).sees("› lib  a library crate, for other crates to use").types("\r");
     let e = s.end();
     let path = w.at("wire").to_string_lossy().into_owned();
     assert_eq!(e.screen, ["the same, asking nothing: rack init wire --kind lib", "✓ made the library crate wire for toolchain 0.1.0", &format!("  → {path}")]);

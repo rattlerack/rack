@@ -15,7 +15,9 @@ pub struct Library {
     pub deps: BTreeMap<String, String>,
     /// Whether its rack.toml says const-eval.
     pub const_eval: bool,
-    /// src/lib.rt.
+    /// It is a program, and no library.
+    pub program: bool,
+    /// src/lib.rt, or src/main.rt.
     pub source: String,
     /// The toolchains its record says it was checked with; the first is the one its rack.toml
     /// selects.
@@ -67,7 +69,14 @@ impl Library {
             toolchains: toolchains.iter().map(|s| s.to_string()).collect(),
             state: Status::Active,
             reason: String::new(),
+            program: false,
         }
+    }
+
+    /// The program whose src/main.rt is this source.
+    pub fn as_program(mut self) -> Library {
+        self.program = true;
+        self
     }
 
     fn with_state(mut self, state: Status, reason: &str) -> Library {
@@ -79,7 +88,7 @@ impl Library {
     /// The library's can files, as rack can prepare lays them out: its manifest, the
     /// generated MODULE.bazel and BUILD.bazel, its source, proofs and licence.
     pub fn files(&self) -> rack_failure::Result<BTreeMap<String, Entry>> {
-        let mut m = Manifest::new(&self.name, "lib", &self.version, &self.toolchains[0]);
+        let mut m = Manifest::new(&self.name, if self.program { "bin" } else { "lib" }, &self.version, &self.toolchains[0]);
         m.description = Some("A fixture library".into());
         m.homepage = Some(format!("https://example.test/{}", self.name));
         m.license = Some("Apache-2.0".into());
@@ -92,7 +101,7 @@ impl Library {
             (rack_project::MODULE_FILE, Entry::file(module)),
             (rack_project::BUILD_FILE, Entry::file(build)),
             ("LICENSE", Entry::file(APACHE_2)),
-            ("src/lib.rt", Entry::file(self.source.clone())),
+            (if self.program { "src/main.rt" } else { "src/lib.rt" }, Entry::file(self.source.clone())),
             ("proofs/Lib.antt", Entry::file(PROOF)),
         ]
         .into_iter()

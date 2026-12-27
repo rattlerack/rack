@@ -24,6 +24,7 @@ fn fake_host(root: &Path) -> Host {
     };
     write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n");
     write("proc/meminfo", "MemTotal:       32809472 kB\n");
+    write("proc/sys/kernel/osrelease", "6.8.0-45-generic\n");
     write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
     let mut h = Host::system();
     h.root = root.into();
@@ -673,8 +674,32 @@ fn test_can_prepare_checks_before_the_build() {
 
     let bin = f.project("app", "bin");
     lock_by_hand(&f, &bin);
-    want_code("a program", can_prepare(&e, &bin, &out), Code::InvalidArgument, "only a library");
-    want_code("a program's can", can_list(&bin), Code::InvalidArgument, "only a library");
+    want_code("a program without a licence", can_prepare(&e, &bin, &out), Code::Policy, "no LICENSE");
+    want_code("its can", can_list(&bin), Code::Policy, "no LICENSE");
+}
+
+// A program is prepared as a library is, once it has what publishing needs, and only where it can run.
+#[test]
+fn test_can_prepare_takes_a_program_that_can_run_here() {
+    let f = Fixture::new();
+    let e = f.env();
+    let (dir, out) = (f.project("framed", "bin"), f.temp("prepared"));
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE"), dir.join("LICENSE")).unwrap();
+    let write = |kernel: &str| {
+        let mut m = rack_project::read_manifest(&dir).unwrap();
+        (m.description, m.homepage, m.license) = (Some("Frames".into()), Some("https://example.test/framed".into()), Some("Apache-2.0".into()));
+        let (major, minor) = kernel.split_once('.').unwrap();
+        m.host = Some(rack_schema::HostNeeds { system: Some("linux".into()), kernel: Some((major.parse().unwrap(), minor.parse().unwrap())), ..Default::default() });
+        std::fs::write(dir.join("rack.toml"), m.text()).unwrap();
+        lock_by_hand(&f, &dir);
+    };
+    write("6.8");
+    let list = can_list(&dir).unwrap();
+    assert!(list.tree.get("src/main.rt").is_some() && list.left_out == [".gitignore", "rack.lock"], "{list:?}");
+    want_code("a program that every check passes, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "no sandbox");
+    assert!(!f.said().contains("Allows.antt"), "{}", f.said());
+    write("6.9");
+    want_code("a program that needs a newer Linux", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "framed needs Linux 6.9 or newer, and this is 6.8.0-45-generic");
 }
 
 // The library rack init makes is a can at its folder's root, and stays that can with programs and

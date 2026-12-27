@@ -43,9 +43,20 @@ pub(crate) fn lib_tree(toolchain: &ToolchainManifest, name: &str, version: &str,
         toolchains: vec![toolchain.id.clone()],
         state: Status::Active,
         reason: String::new(),
+        program: false,
     };
-    let files = lib.files().expect("the fixture library's files");
+    tree_of(&lib)
+}
+
+fn tree_of(can: &Library) -> Tree {
+    let files = can.files().expect("the fixture can's files");
     Tree::new(files.into_iter().map(|(path, e)| File { path, data: e.body }).collect())
+}
+
+/// A valid can tree of a program, as rack can prepare reads one.
+pub(crate) fn program_tree(toolchain: &ToolchainManifest, name: &str) -> Tree {
+    let source = "//! Says yes.\n\nfn main() {}\n\n#[test]\nfn holds() {}\n".to_string();
+    tree_of(&Library::new(name, "1.0.0", &[("buzztail", "1.0.0")], source, &[&toolchain.id]).as_program())
 }
 
 /// Runs git in `dir` with a fixed identity, and fails the test on error.

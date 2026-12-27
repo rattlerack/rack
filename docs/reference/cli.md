@@ -752,12 +752,39 @@ packets = "1.0.0"
 | `toolchain` | the toolchain's id |
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib. Only publishing needs them. |
 | `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false`. It needs rack 0.118 or newer: `rack --version` says which you have. |
+| `host` | for a program alone: [what it needs of the computer](#what-a-program-needs-of-the-computer); may be left out |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
 
 rack refuses any other key, a key given twice and a value of the wrong type, naming the field and its line.
 `rack add`, `remove`, `update` and `toolchain use` change only the entry they are about: the layout and the
 comments stay as you wrote them. The lock names the manifest by its content, so spacing, key order and
 comments never make it stale, and neither does the project's own `version`; any other changed value does.
+
+### What a program needs of the computer
+
+A program that does not run on every computer says so in the table `host` of its `rack.toml`:
+
+```toml
+[host]
+system = "linux"
+processor = "x86_64"
+features = ["avx2"]
+kernel = "6.8"
+allows = ["user-namespaces"]
+```
+
+| Field | Value |
+|---|---|
+| `system` | `"linux"` or `"macos"` |
+| `processor` | `"x86_64"` or `"arm64"` |
+| `features` | what the processor must have, of `aes`, `avx`, `avx2`, `avx512bw`, `avx512f`, `avx512vl`, `bmi1`, `bmi2`, `fma`, `pclmulqdq`, `popcnt`, `sha` and `sse4.2`; needs `processor = "x86_64"` |
+| `kernel` | the oldest Linux that will do, `MAJOR.MINOR`; needs `system = "linux"` |
+| `allows` | what the system must let the program do though it may forbid it to others: `user-namespaces`; needs `system = "linux"` |
+
+Each may be left out, and so may the table: what it does not name, the program does not need. `rack can prepare` refuses a program
+that this computer cannot run, and names all that is missing; it does not look at `allows`. `rack build`, `test` and `run` do not read
+the table. It is refused in a library, since a rack that is older than the table refuses
+a project that uses a can with it.
 
 ### Names already taken
 

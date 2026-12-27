@@ -76,6 +76,33 @@ pub fn reserved(name: &str) -> Option<&'static str> {
     None
 }
 
+/// The commands that systems have and scripts call by name, those of them that are names here: POSIX's utilities, the
+/// shells and what they have built in, what coreutils, util-linux and a Mac add, and what nearly every machine has besides.
+pub(crate) const COMMANDS: &str = "
+    admin alias apt ar arch asa at awk base32 base64 basename bash batch bazel bc bg brew bzip2 c17 c89 c99 cal cargo
+    cat cc cd cflow chattr chcon chgrp chmod chown chroot chsh cksum clang clear cmp column comm command compress cp
+    cpio cron crontab csh csplit ctags curl cut cxref dash date dc dd declare defaults delta df diff dig dir dircolors
+    dirname dmesg docker dpkg du echo ed egrep emacs enable env eval ex exec exit expand export expr factor fc fdisk
+    fg fgrep file find fish flock fmt fold fort77 free fsck fuser g77 gawk gcc gencat get getconf getopt getopts git
+    go gpg grep groups gunzip gzip halt hash head help hexdump history host hostid hostname iconv id ifconfig info
+    init install ionice ip ipcrm ipcs java jobs join jq kill killall ksh launchctl ld ldd less let lex link ln local
+    locale localedef logger login logname logout look lp ls lsblk lsof m4 mail make man md5 md5sum mesg mkdir mkfifo
+    mknod mktemp more mount mountpoint mv nano nc newgrp nice nl nm node nohup npm nproc numfmt objdump od open
+    openssl passwd paste patch pathchk pax perl pgrep ping pinky pip pkill popd pr printenv printf prs ps ptx pushd
+    pwd python python2 python3 qalter qdel qhold qmove qmsg qrerun qrls qselect qsig qstat qsub ranlib read readelf
+    readlink readonly realpath reboot renice reset rev rm rmdel rmdir route rsync ruby runcon rustc sact sccs scp
+    screen script sed seq service set setsid sftp sh sha1sum sha224sum sha256sum sha384sum sha512sum shasum shift
+    shopt shred shuf shutdown sleep sort source split ss ssh stat stdbuf strace strings strip stty su sudo sum swift
+    sync sysctl systemctl tabs tac tail talk tar taskset tee telnet test time timeout times tmux top touch tput tr
+    trap tree tsort tty type typeset ulimit umask umount unalias uname uncompress unexpand unget uniq unlink unset
+    unshare unxz unzip uptime users uucp uudecode uuencode uustat uux val vdir vi view vim w wait watch wc wget what
+    whereis which who whoami write xargs xcode xxd xz yacc yes yum zcat zip zsh zstd";
+
+/// Whether a program of this name would hide a command that systems have, or be hidden by it.
+pub fn standard_command(name: &str) -> bool {
+    COMMANDS.split_whitespace().any(|c| c == name)
+}
+
 /// The names a toolchain takes: the crates of its Rattle library and the Bazel modules it bundles.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ToolchainNames {

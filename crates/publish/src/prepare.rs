@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{EntryVersion, ToolchainManifest, Status};
+use rack_schema::{EntryVersion, Manifest, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
 use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, check_can, in_can, miscased, policy_error};
@@ -112,15 +112,16 @@ pub enum Reader {
 
 /// What rack says of a can that does not declare its allowances. It is no reason to refuse the can: Rattle leaves the
 /// table to the author, who may also leave a function open in it. So only the file is looked for, and the compiler
-/// reads what it says.
-pub fn allowances_remark(name: &str, t: &Tree, reader: Reader) -> Option<String> {
-    if t.get(ALLOWANCES_FILE).is_some() {
+/// reads what it says. Nothing calls the functions of a program, so none is asked of it.
+pub fn allowances_remark(m: &Manifest, t: &Tree, reader: Reader) -> Option<String> {
+    if m.kind == "bin" || t.get(ALLOWANCES_FILE).is_some() {
         return None;
     }
     let remedy = match reader {
         Reader::Author => "Add it; if they may do anything, say so in it with (\"\", unrestricted)",
         Reader::Packager => "The library is usable as it is, and its author can add it",
     };
+    let name = &m.name;
     Some(format!("{name} has no {ALLOWANCES_FILE}, the file that declares what its functions may do beside giving their results. Rattle takes them as able to do anything, so a crate that proves such limits of its own cannot call them. {remedy}"))
 }
 

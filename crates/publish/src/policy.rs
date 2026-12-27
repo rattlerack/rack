@@ -230,8 +230,23 @@ pub fn check_files(t: &Tree) -> Result<()> {
             return Err(policy_error(RULE_FILES, name, format!("the can has no {name}")));
         }
     }
-    if t.get("src/lib.rt").is_some() == t.get("src/lib.rs").is_some() {
-        return Err(policy_error(RULE_FILES, "src/lib.rt", "a library crate has exactly one root, src/lib.rt or src/lib.rs"));
+    Ok(())
+}
+
+/// Checks that a can tree has the one root of a crate of its manifest's kind.
+pub fn check_root(t: &Tree, m: &Manifest) -> Result<()> {
+    let (what, root) = if m.kind == "bin" { ("program", "src/main") } else { ("library crate", "src/lib") };
+    let [rt, rs] = [".rt", ".rs"].map(|ending| format!("{root}{ending}"));
+    if t.get(&rt).is_some() == t.get(&rs).is_some() {
+        return Err(policy_error(RULE_FILES, &rt, format!("a {what} has exactly one root, {rt} or {rs}")));
+    }
+    Ok(())
+}
+
+/// Refuses a program whose command would hide one that every system has, or that scripts count on.
+fn check_command(m: &Manifest) -> Result<()> {
+    if m.kind == "bin" && rack_schema::names::standard_command(&m.name) {
+        return Err(policy_error(RULE_NAME, MANIFEST_FILE, format!("{0} is the name of a standard command, which the program would hide: give it another name", m.name)));
     }
     Ok(())
 }
@@ -239,22 +254,22 @@ pub fn check_files(t: &Tree) -> Result<()> {
 /// A can tree's manifest, once its files are ones a can may hold.
 pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
     check_files(t)?;
-    Manifest::parse(t.get(MANIFEST_FILE).unwrap_or_default()).map_err(|e| {
+    let m = Manifest::parse(t.get(MANIFEST_FILE).unwrap_or_default()).map_err(|e| {
         let rule = if matches!(&e, rack_schema::Error::Field(f) if f.path == "name") { RULE_NAME } else { RULE_MANIFEST };
         Error::wrap(Code::Policy, e, "rack.toml is invalid").with("rule", rule).with("file", MANIFEST_FILE)
-    })
+    })?;
+    check_root(t, &m)?;
+    Ok(m)
 }
 
 /// Checks a can tree against the publication policy of section 8.4, for the toolchain it is built
-/// with: its paths, sizes and contents, its manifest and metadata, its licence, its generated
+/// with: its paths, sizes and contents, its manifest and metadata, a program's name, its licence, its generated
 /// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
 /// dependency, unproved module or axiom), and its source, which may not say `extern` and whose items rack has to be able to
 /// read: its page on the registry's site is made of them, and a site with a can that has none is not made at all.
 pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
-    if m.kind != "lib" {
-        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("{} is a {}: only a library crate is published", m.name, m.kind)));
-    }
+    check_command(&m)?;
     if toolchain.id != m.toolchain {
         return Err(policy_error(RULE_TOOLCHAIN, MANIFEST_FILE, format!("rack.toml selects toolchain {}, but the can is checked with toolchain {}", m.toolchain, toolchain.id)));
     }
@@ -293,7 +308,7 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
 fn check_readable(t: &Tree, m: &Manifest) -> Result<()> {
     let text = |f: &File| String::from_utf8(f.data.clone()).map_err(|_| policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text", f.path)));
     let files: BTreeMap<String, String> = t.files.iter().filter(|f| f.path.starts_with("src/")).map(|f| Ok((f.path.clone(), text(f)?))).collect::<Result<_>>()?;
-    match rack_source::read_crate(rack_source::Source { name: &m.name, files: &files, program: false, tests: false }) {
+    match rack_source::read_crate(rack_source::Source { name: &m.name, files: &files, program: m.kind == "bin", tests: false }) {
         Ok(_) => Ok(()),
         Err(u) => {
             let (file, line) = (&u.place.file, u.place.line);

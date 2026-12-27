@@ -10,6 +10,7 @@ use toml_edit::{Document, Item, Key, TableLike, Value as Toml};
 use crate::documents::{LICENSES, MAX_MANIFEST_BYTES};
 use crate::encode::{m, string_map};
 use crate::fields::*;
+use crate::host::{HOST, HostNeeds};
 use crate::json::Value;
 use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
 use crate::Error;
@@ -18,7 +19,7 @@ const DEPENDENCIES: &str = "dependencies";
 const CONST_EVAL: &str = "const-eval";
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 10] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, DEPENDENCIES];
+const FIELDS: [&str; 11] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, HOST, DEPENDENCIES];
 
 /// A project's rack.toml. The description, homepage and licence are what publishing needs: a
 /// project that is not published may leave them out.
@@ -34,6 +35,9 @@ pub struct Manifest {
     /// Whether computing the crate's constants takes another crate's code or the layout of its
     /// types, Rattle's own library among them.
     pub const_eval: bool,
+    /// What a program needs of the computer it runs on. A library has none: a rack that is older than the table refuses
+    /// a rack.toml with it, a dependency's too, and no project depends on a program.
+    pub host: Option<HostNeeds>,
     pub dependencies: BTreeMap<String, String>,
 }
 
@@ -49,6 +53,7 @@ impl Manifest {
             homepage: None,
             license: None,
             const_eval: false,
+            host: None,
             dependencies: BTreeMap::new(),
         }
     }
@@ -75,6 +80,12 @@ impl Manifest {
         }
         if let Some(s) = &self.license {
             one_of(LICENSES)(s, "license")?;
+        }
+        if let Some(host) = &self.host {
+            if self.kind != "bin" {
+                return Err(field_error(HOST, "is for a program alone: a library is used by programs, and they say what they need"));
+            }
+            host.check()?;
         }
         for (name, version) in &self.dependencies {
             let path = join(DEPENDENCIES, name);
@@ -106,6 +117,9 @@ impl Manifest {
         }
         if self.const_eval {
             members.push(m(CONST_EVAL, Value::Bool(true)));
+        }
+        if let Some(host) = &self.host {
+            members.push(m(HOST, host.value()));
         }
         Value::obj(members)
     }
@@ -139,6 +153,9 @@ impl Manifest {
         }
         if self.const_eval {
             out.push_str(&format!("{CONST_EVAL} = true\n"));
+        }
+        if let Some(host) = &self.host {
+            out.push_str(&format!("\n{}", host.text()));
         }
         out.push_str("\n[dependencies]\n");
         for (name, version) in &self.dependencies {
@@ -214,7 +231,7 @@ impl<'a> File<'a> {
     fn line(&self, path: &str) -> Option<usize> {
         let key = match path.split_once('.') {
             None => self.doc.as_table().key(path),
-            Some((_, name)) => self.dependencies().and_then(|t| t.key(name)),
+            Some((table, name)) => self.item(table).and_then(Item::as_table_like).and_then(|t| t.key(name)),
         }?;
         Some(self.line_of(key_span(key).start))
     }
@@ -270,6 +287,7 @@ impl<'a> File<'a> {
                 dependencies.insert(name.to_string(), string(&join(DEPENDENCIES, name), version)?);
             }
         }
+        let host = self.item(HOST).map(|item| HostNeeds::read(self, item)).transpose()?;
         Ok(Manifest {
             name: required("name")?,
             kind: required("kind")?,
@@ -279,6 +297,7 @@ impl<'a> File<'a> {
             homepage: optional("homepage")?,
             license: optional("license")?,
             const_eval,
+            host,
             dependencies,
         })
     }

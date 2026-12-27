@@ -95,6 +95,17 @@ fn test_a_recipe_makes_the_can_that_its_author_would() {
     assert!(!String::from_utf8(taken.payload).unwrap().contains(&digest), "the catalog names the recipe");
 }
 
+// A recipe packages a program as it does a library.
+#[test]
+fn test_a_recipe_packages_a_program() {
+    let f = Fixture::new();
+    let tree = program_tree(&f.toolchain.manifest, "hexbite");
+    let s = submit(&f, &tree, None);
+    let (p, ..) = package_head(&s.clone.join("checker"), tree.get(MANIFEST_FILE).unwrap(), "recipe").unwrap();
+    assert_eq!(p.manifest.kind, "bin");
+    assert_eq!(p.tree(&f.toolchain.manifest).unwrap(), tree);
+}
+
 // LICENSE and NOTICE are each the folder's own where it has one, and the root's where it has none.
 #[test]
 fn test_the_root_gives_only_what_the_folder_lacks() {
@@ -125,7 +136,7 @@ fn test_what_refuses_a_recipe() {
         assert!(rule_of(&err) == rule && err.to_string().contains(mention), "{err} (rule {}): want {rule}, {mention:?}", rule_of(&err));
     };
     refused(&|o| write_file(&o.join("checker/rack.toml"), b"schema = 1\n"), RULE_RECIPE, "its author packages it");
-    refused(&|o| std::fs::remove_file(o.join("LICENSE")).unwrap(), RULE_FILES, "the library's folder and the root of its repository have no LICENSE");
+    refused(&|o| std::fs::remove_file(o.join("LICENSE")).unwrap(), RULE_FILES, "the crate's folder and the root of its repository have no LICENSE");
     refused(
         &|o| {
             std::fs::rename(o.join("LICENSE"), o.join("LICENSE.md")).unwrap();

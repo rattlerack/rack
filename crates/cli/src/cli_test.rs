@@ -709,6 +709,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         toolchains: vec!["0.1.0".into()],
         state: Status::Active,
         reason: String::new(),
+        program: false,
     };
     let tree = rack_publish::Tree::new(lib.files().unwrap().into_iter().map(|(path, e)| rack_publish::File { path, data: e.body }).collect());
     let clone = f.home.path().join("hexbite");

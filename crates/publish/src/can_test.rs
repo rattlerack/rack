@@ -129,6 +129,34 @@ fn test_check_can_accepts_a_library() {
     assert!(can.manifest.name == "hexbite" && can.metadata.license == "Apache-2.0", "{can:?}");
 }
 
+// A program is held to the same rules, with a program's root, and to one more: its command hides no other.
+#[test]
+fn test_check_can_takes_a_program() {
+    let toolchain = new_toolchain("0.1.0");
+    let good = program_tree(&toolchain.manifest, "framed");
+    assert_eq!(check_can(&good, &toolchain.manifest).unwrap().manifest.kind, "bin");
+    let needs = [good.get(rack_project::MANIFEST_FILE).unwrap(), b"\n[host]\nsystem = \"linux\"\nkernel = \"6.8\"\n"].concat();
+    let can = check_can(&good.set(rack_project::MANIFEST_FILE, &needs), &toolchain.manifest).unwrap();
+    assert_eq!(can.manifest.host.unwrap().kernel, Some((6, 8)));
+    for (what, tree, rule, says) in [
+        ("the name of a command", program_tree(&toolchain.manifest, "ls"), RULE_NAME, "ls is the name of a standard command"),
+        ("no root", good.without("src/main.rt"), RULE_FILES, "a program has exactly one root"),
+        ("two roots", good.set("src/main.rs", b"fn main() {}\n"), RULE_FILES, "a program has exactly one root"),
+        ("foreign code", good.set("src/ffi.rt", b"extern \"C\" {}\n"), RULE_FOREIGN, "the word extern"),
+        ("no licence", good.without(LICENSE_FILE), RULE_FILES, "no LICENSE"),
+        ("source that cannot be read", good.set("src/main.rt", b"mod gone;\nfn main() {}\n#[test]\nfn t() {}\n"), RULE_UNREADABLE, "the module gone has no file"),
+    ] {
+        let e = check_can(&tree, &toolchain.manifest).expect_err(what);
+        assert!(rule_of(&e) == rule && e.to_string().contains(says), "{what}: {e}");
+    }
+    // A library hides no command, and a module of its may be called main.
+    check_can(&lib_tree(&toolchain.manifest, "ls", "1.0.0", &[]).set("src/main.rt", b"// a module\n"), &toolchain.manifest).unwrap();
+    // Nothing calls a program's functions, so it is not asked what they may do.
+    let manifest = |t: &Tree| Manifest::parse(t.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+    let library = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    assert_eq!([&good, &library].map(|t| allowances_remark(&manifest(t), t, Reader::Author).is_some()), [false, true]);
+}
+
 // Two versions of a can with the same source have the same module file, and the archive still tells
 // them apart: by its folder's name, by its rack.toml, and so by its digest.
 #[test]
@@ -188,7 +216,8 @@ fn test_check_can_refuses() {
         ("no LICENSE", good.without(LICENSE_FILE), RULE_FILES),
         ("two library roots", good.set("src/lib.rs", b"x\n"), RULE_FILES),
         ("rack.toml with an unknown field", good.set(rack_project::MANIFEST_FILE, b"schema = 1\nproved = true\n"), RULE_MANIFEST),
-        ("a program", manifest(&|m| m.kind = "bin".into()), RULE_MANIFEST),
+        ("a program without a program's root", manifest(&|m| m.kind = "bin".into()), RULE_FILES),
+        ("a library that names what it needs of a host", good.set(rack_project::MANIFEST_FILE, &[good.get(rack_project::MANIFEST_FILE).unwrap(), b"\n[host]\nsystem = \"linux\"\n"].concat()), RULE_MANIFEST),
         ("a file no can has", good.set("notes.txt", b"mine\n"), RULE_FILES),
     ];
     for (name, tree, rule) in cases {

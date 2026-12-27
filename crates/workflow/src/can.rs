@@ -1,4 +1,4 @@
-//! A library's checked build and tests, for rack can prepare and rack registry build.
+//! A crate's checked build and tests, for rack can prepare and rack registry build.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,16 +19,21 @@ use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_ba
 use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, build_staged, graph_text, same_graph, test_staged};
 
-fn only_libraries(name: &str) -> Error {
-    Error::new(Code::InvalidArgument, format!("{name} is a program: only a library crate is published as a can"))
+/// Refuses a program that this computer cannot run, before it is built: nothing here could test it.
+fn check_host(e: &Env, m: &Manifest) -> Result<()> {
+    let lacks = m.host.as_ref().map(|needs| e.manager.host.lacks(needs)).transpose()?.unwrap_or_default();
+    if lacks.is_empty() {
+        return Ok(());
+    }
+    Err(Error::new(Code::UnsupportedHost, format!("{} needs {}: a program's can is checked where the program can run", m.name, lacks.join("; "))).with("check", "host"))
 }
 
-/// What the step of the tests comes to for a library without any.
-const NO_TESTS: &str = "the library has none";
+/// What the step of the tests comes to for a crate without any.
+const NO_TESTS: &str = "it has none";
 
-/// A library's checked build and test, as rack build and rack test run them. A library without
+/// A crate's checked build and test, as rack build and rack test run them. A crate without
 /// tests has no test run: its build has the compiler confirm that there is none.
-struct CheckedLibrary {
+struct CheckedCrate {
     build: Option<StagedRun>,
     test: Option<StagedRun>,
 }
@@ -36,11 +41,8 @@ struct CheckedLibrary {
 /// The crate built with every proof checked, then its tests run, each exporting its logs under
 /// `export_dir`/build and `export_dir`/test; `export_dir` must not exist, and its folder must.
 /// Both resolve to the same graph.
-fn check_library(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (CheckedLibrary, Result<()>) {
-    let mut c = CheckedLibrary { build: None, test: None };
-    if st.member(&st.targets[0]).manifest.kind != "lib" {
-        return (c, Err(only_libraries(&st.targets[0])));
-    }
+fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (CheckedCrate, Result<()>) {
+    let mut c = CheckedCrate { build: None, test: None };
     if let Err(err) = fs::create_dir(export_dir) {
         return (c, Err(Error::wrap(Code::Io, err, format!("cannot make the export folder {}", export_dir.display()))));
     }
@@ -56,7 +58,7 @@ fn check_library(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (C
         step.done(NO_TESTS);
         return (c, Ok(()));
     }
-    // Nothing is taken out of a run of the library's own tests.
+    // Nothing is taken out of a run of the crate's own tests.
     let tests = Staged { results: None, ..st.clone() };
     let (test, err) = test_staged(e.cancel, s, &tests, &export_dir.join("test"));
     c.test = test;
@@ -84,7 +86,7 @@ fn step(target: &str, r: &StagedRun) -> Result<ProofReportStep> {
 }
 
 /// The check rack registry build runs ([`rack_publish::Checker`], section 8.5 and S06): each
-/// dependency's archive is checked against its signed record, then the staged library is built
+/// dependency's archive is checked against its signed record, then the staged crate is built
 /// with every proof checked and its tests run in the sandbox, with the toolchain `inst`. The proof
 /// report's steps, tests and graph are what Bazel reported, and its evidence the build events of
 /// both runs.
@@ -93,6 +95,7 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         return Err(Error::new(Code::Internal, format!("the check is for toolchain {}, but toolchain {} is held", req.toolchain.id, inst.id)));
     }
     let m = rack_project::read_manifest(&req.dir)?;
+    check_host(e, &m)?;
     let state = req.dir.join(rack_project::STATE_DIR);
     fs::create_dir_all(&state).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", state.display())))?;
     let cas = Cas::new(&req.cas);
@@ -121,7 +124,7 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         only: None,
         without: Default::default(),
     };
-    let (c, err) = check_library(e, &*s, &st, &exports.join("out"));
+    let (c, err) = check_crate(e, &*s, &st, &exports.join("out"));
     err?;
     let (b, t) = (c.build.expect("a finished build"), c.test);
     let packed = state.join("proof-results.tar.gz");
@@ -137,7 +140,7 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
     })
 }
 
-/// What a library's can holds, and what of its project it leaves out (rack can list).
+/// What a crate's can holds, and what of its project it leaves out (rack can list).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanList {
     pub name: String,
@@ -156,11 +159,9 @@ pub struct CanList {
 /// it needs; those that are not the commit's are said to be so, and not refused.
 pub fn can_list(dir: &Path) -> Result<CanList> {
     let m = rack_project::read_manifest(dir)?;
-    if m.kind != "lib" {
-        return Err(only_libraries(&m.name));
-    }
     let tree = rack_publish::read_project(dir)?;
     rack_publish::check_files(&tree)?;
+    rack_publish::check_root(&tree, &m)?;
     let compared = rack_publish::compare_with_commit(dir, &tree)?;
     let notice_outside = rack_publish::notice_outside(dir, &tree)?;
     Ok(CanList { name: m.name, version: m.version, tree, left_out: rack_publish::left_out(dir)?, compared, notice_outside, from_root: vec![] })
@@ -173,7 +174,7 @@ fn read_recipe(path: &Path) -> Result<(Vec<u8>, String)> {
     Ok((data, shown))
 }
 
-/// Lists the files of the can that a recipe makes of the library in `dir`, a folder of a clone of its
+/// Lists the files of the can that a recipe makes of the crate in `dir`, a folder of a clone of its
 /// author's repository, as HEAD has it.
 pub fn can_list_by_recipe(dir: &Path, recipe: &Path) -> Result<CanList> {
     let (data, file) = read_recipe(recipe)?;
@@ -181,11 +182,12 @@ pub fn can_list_by_recipe(dir: &Path, recipe: &Path) -> Result<CanList> {
     let m = &packaged.manifest;
     let tree = packaged.tree(&crate::archive::generation_toolchain(&m.toolchain))?;
     rack_publish::check_files(&tree)?;
+    rack_publish::check_root(&tree, m)?;
     let compared = rack_publish::Compared::Commit { commit, differences: vec![] };
     Ok(CanList { name: m.name.clone(), version: m.version.clone(), tree, left_out: packaged.left_out, compared, notice_outside: None, from_root: packaged.from_root })
 }
 
-/// What a candidate is checked with: the staged library, resolved as whoever uses its can will
+/// What a candidate is checked with: the staged crate, resolved as whoever uses its can will
 /// resolve it, and the lock and catalog of that.
 struct Candidate {
     st: Staged,
@@ -193,10 +195,10 @@ struct Candidate {
     held: Option<Held>,
 }
 
-/// Makes what a library's author submits (rack can prepare; sections 8.2 and 8.4, F13) in
+/// Makes what a crate's author submits (rack can prepare; sections 8.2 and 8.4, F13) in
 /// `out`, which must not exist or be empty and must lie outside the project. The project's
 /// frozen inputs are checked as for rack build; its can tree must pass the publication
-/// policy; the library is then built with every proof checked and its tests run, from the lock,
+/// policy; the crate is then built with every proof checked and its tests run, from the lock,
 /// before the tree, unchanged by then, is packed. Nothing is uploaded.
 ///
 /// A member of a workspace is prepared as if it were alone, since its can will be: what it takes
@@ -239,7 +241,7 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
     result
 }
 
-/// Resolves the library in `top` from the latest catalog alone, as whoever uses its can will.
+/// Resolves the crate in `top` from the latest catalog alone, as whoever uses its can will.
 #[allow(clippy::too_many_arguments)]
 fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generated: &[Generated]) -> Result<Candidate> {
     let alone = Workspace::alone(manifest.clone(), text.to_vec())?;
@@ -289,10 +291,10 @@ fn check_name(name: &str, inst: &Installed, cat: &Catalog) -> Result<()> {
     }
 }
 
-/// The name of the folder of a build's logs, in the output of a library prepared by a recipe.
+/// The name of the folder of a build's logs, in the output of a crate prepared by a recipe.
 const LOGS: &str = "reports";
 
-/// Makes what is submitted of a library that a recipe packages (rack can prepare --recipe): the can is
+/// Makes what is submitted of a crate that a recipe packages (rack can prepare --recipe): the can is
 /// put together from what HEAD has of `dir`, a folder of a clone of its author's repository, and checked, built
 /// and tested as any other, resolved from the latest catalog. Nothing is written in that repository: the
 /// project is made in `out`, which also keeps the logs, and is taken away again.
@@ -302,6 +304,7 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
     let abs = outside(&resolved(out)?, &rack_publish::repository_root(dir)?, "the author's repository")?;
     let (packaged, _, source) = rack_publish::package_head(dir, &data, &file)?;
     let m = &packaged.manifest;
+    check_host(e, m)?;
     let cat = e.manager.catalog(e.cancel, false)?;
     let (record, inst) = lockable_toolchain(e, &cat, &m.toolchain)?;
     step.done(format!("toolchain {} checked", inst.id));
@@ -320,7 +323,7 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
         let tree = packaged.tree(&inst.manifest)?;
         rack_publish::check_can(&tree, &inst.manifest)?;
         check_name(&m.name, &inst, &cat)?;
-        if let Some(remark) = rack_publish::allowances_remark(&m.name, &tree, rack_publish::Reader::Packager) {
+        if let Some(remark) = rack_publish::allowances_remark(m, &tree, rack_publish::Reader::Packager) {
             e.progress.warning(remark);
         }
         step.done(count_of(tree.files.len(), "file"));
@@ -392,7 +395,7 @@ fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed
     let s = (e.sandbox)()?;
     let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
     let (st, lock) = (&candidate.st, &candidate.lock_bytes);
-    let (c, err) = check_library(e, &*s, st, &parent.join("out"));
+    let (c, err) = check_crate(e, &*s, st, &parent.join("out"));
     if let (Err(err), Some(build)) = (&err, &c.build) {
         let ended = c.test.as_ref().unwrap_or(build).ended_with(err, st);
         take_back(e, p, st, (&inst.record.archive_sha256, lock), &build.read, &Work::FromScratch, ended);
@@ -417,9 +420,7 @@ fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed
 #[allow(clippy::too_many_arguments)]
 fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, out: &Path, keep_lock: bool, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Prepared> {
     let (name, dir) = (&m.manifest.name, if m.folder == "." { p.dir.clone() } else { p.dir.join(&m.folder) });
-    if m.manifest.kind != "lib" {
-        return Err(only_libraries(name));
-    }
+    check_host(e, &m.manifest)?;
     let abs = outside(out, &dir, "the project")?;
     let step = e.progress.begin("files");
     let tree = rack_publish::read_project(&dir)?;
@@ -441,7 +442,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
         e.progress.note(rack_publish::notice_remark(&notice));
     }
     check_name(name, inst, cat)?;
-    if let Some(remark) = rack_publish::allowances_remark(name, &tree, rack_publish::Reader::Author) {
+    if let Some(remark) = rack_publish::allowances_remark(&m.manifest, &tree, rack_publish::Reader::Author) {
         e.progress.warning(remark);
     }
     step.done(count_of(tree.files.len(), "file"));

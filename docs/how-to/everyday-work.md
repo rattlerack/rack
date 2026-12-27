@@ -208,7 +208,7 @@ The setting is for the crate that has the constant. A project that depends on it
 
    `rack verify` writes a report of what was checked, and what that trusts, and prints where it is.
 3. Commit, and tag the commit.
-4. Copy the program that `rack build` made to where its users get it: `cp "$(rack path)" DIR/NAME`. To publish a library, see
+4. Copy the program that `rack build` made to where its users get it: `cp "$(rack path)" DIR/NAME`. To publish it as a can, see
    [Publish a Rattle crate](publish-a-can.md).
 
 ## Use rack from a script or an agent

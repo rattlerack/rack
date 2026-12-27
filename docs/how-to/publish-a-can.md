@@ -1,21 +1,22 @@
 ---
 title: Publish a Rattle crate
-description: Name a Rattle library, prepare it, and open a pull request to have it in the registry of crates.
+description: Name a Rattle library or program, prepare it, and open a pull request to have it in the registry of crates.
 order: 5
 ---
 
-This guide is for the author of a Rattle library: naming it, preparing it, having it added to the registry by a pull request, and withdrawing a version.
+This guide is for the author of a Rattle library or program: naming it, preparing it, having it added to the registry by a pull request, and withdrawing a version.
 Published there, the crate is a **can**: its source, specifications and proofs, in one
-archive that never changes, which anyone adds to a project with `rack add NAME`.
+archive that never changes. Anyone adds a library to a project with `rack add NAME`. The can of a program is its source too, never
+a program already built.
 
 You need rack with its toolchain, on [a host that has what a build needs](../reference/release.md#supported-platform):
 [Install Rattle and rack](install-rack.md). `rack search` and `rack can list` work elsewhere too;
 `rack lock` and `rack can prepare` do not.
 
-A library can be published when:
+A library or a program can be published when:
 
 - its name is free: not [already taken](../reference/cli.md#names-already-taken) by Rattle, the toolchain or rack, and
-  nobody else owns it;
+  nobody else owns it; and a program is not named like a standard command, such as `ls` or `test`;
 - it uses one of the licences Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause,
   ISC or Zlib, and its `LICENSE` file is that licence's text;
 - its Bazel files are the ones rack generates: no hand-written rule, hook,
@@ -25,7 +26,7 @@ A library can be published when:
 - its can holds only [the files a can may have](#know-what-the-can-holds), every
   one regular, not executable, not hidden and text;
 - every dependency's minimum version is published and checked with the toolchain
-  the library selects.
+  the crate selects.
 
 ## Name it
 
@@ -44,7 +45,7 @@ refuses one that Rattle, the toolchain or rack has, and says whose it is.
 ## Describe it
 
 In `rack.toml`, fill in a description of one to 256 characters, the
-library's HTTPS homepage and its licence's SPDX identifier:
+crate's HTTPS homepage and its licence's SPDX identifier:
 
 ```toml
 description = "Hexadecimal encoding and decoding of bytes"
@@ -61,6 +62,9 @@ manifest the lock names, so run `rack lock` after you change one.
 If computing the crate's constants takes another crate's code or layout, its `rack.toml` also has `const-eval = true`:
 [Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant). The crate carries the setting,
 and a project that depends on it declares nothing.
+
+A program that does not run on every computer says what it needs, such as a kernel or a processor, in the table `host`:
+[What a program needs of the computer](../reference/cli.md#what-a-program-needs-of-the-computer).
 
 Make sure `LICENSE` is the full text of that licence, and add `NOTICE` if the
 licence requires one, or if the can holds something made from another's work, such as tables made from Unicode's
@@ -82,7 +86,7 @@ version.
 
 ## Know what the can holds
 
-The library's folder can be the root of its repository, with other files beside it. rack decides by name what
+The crate's folder can be the root of its repository, with other files beside it. rack decides by name what
 is the can's:
 
 | In the can | |
@@ -94,7 +98,7 @@ is the can's:
 
 Nothing else beside `rack.toml` is in it: not `rack.lock`, and not folders such as `conformance/`, `examples/`
 or `tools/`. There is no setting that adds or removes a file. `rack build` and `rack test` read no other file
-either, so a library that builds has all its source in its can.
+either, so a crate that builds has all its source in its can.
 
 See what goes in and what does not:
 
@@ -195,8 +199,8 @@ newer than 0.130.5387: older ones refuse a can [without tests](../reference/cli.
 
 ## Prepare it
 
-The library must be in a public repository on GitHub, at its root or in a folder. Commit its files and push the commit to a
-branch or tag of that repository. Then, from the library's folder:
+The crate must be in a public repository on GitHub, at its root or in a folder. Commit its files and push the commit to a
+branch or tag of that repository. Then, from the crate's folder:
 
 ```sh
 rack lock
@@ -213,14 +217,14 @@ checked and runs its tests, if it has any, from the lock, and only then writes:
 - `~/prepared/version.toml`: the version's table for your pull request;
 - `~/prepared/can-NAME-VERSION-SHA256.tar.gz`: the can's archive, to look into. It is not submitted.
 
-The output folder must be new or empty, and outside the library's folder. Choose one outside the repository too, or its files
+The output folder must be new or empty, and outside the crate's folder. Choose one outside the repository too, or its files
 turn up there as untracked.
 
 The same source always gives the same archive, byte for byte.
 
 ## Check it on each push
 
-GitHub can check the library on each push and in each pull request, as `rack can prepare` does:
+GitHub can check the crate on each push and in each pull request, as `rack can prepare` does:
 [Check Rattle proofs in GitHub Actions](check-in-github-actions.md) has the file to add.
 
 ## Submit it
@@ -248,9 +252,9 @@ one file, `cans/NAME.toml`. Your source stays in your own repository.
 
 Once it is merged by the community, the crate is available in the registry: anyone adds it with `rack add NAME`.
 
-## Publish a library whose repository has no packaging files
+## Publish a crate whose repository has no packaging files
 
-An author may want the repository to stay plain Bazel, with no `rack.toml` and no generated files in it. The library is then published by a
+An author may want the repository to stay plain Bazel, with no `rack.toml` and no generated files in it. The crate is then published by a
 [recipe](../reference/registry.md#recipes): its `rack.toml`, which lies in the index of cans beside the entry. Its author can write
 one, and so can anyone else to whom the author has agreed.
 
@@ -277,14 +281,14 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    Give the version that the author gave the release, or `0.1.0` if the author numbers none. The toolchain is the one to build the crate with:
    `rack toolchain list` shows those there are. The description and the homepage say what the author says of the library, and the licence is
    the one whose text is in the author's `LICENSE`.
-4. In the library's folder of the author's clone, see what the can holds, then prepare it:
+4. In the crate's folder of the author's clone, see what the can holds, then prepare it:
 
    ```sh
    rack can list --recipe ~/cans/recipes/snakebyte/1.0.0.toml
    rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared
    ```
 
-   `LICENSE` and `NOTICE` are taken from the root of the repository when the library's folder has none, and `rack can list` says so of each.
+   `LICENSE` and `NOTICE` are taken from the root of the repository when the crate's folder has none, and `rack can list` says so of each.
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
 5. Make `cans/NAME.toml` as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
    author, whoever opens the pull request.
@@ -303,7 +307,7 @@ Each version has a recipe of its own, and the ones before it stay as they are. F
 
    In the copy, change `version` to `1.1.0`. Keep the rest, unless the crate now needs a newer toolchain or its description, homepage or licence
    has changed.
-3. In a clone of the author's repository, check out the new release: its tag, or a commit that is on a branch on GitHub. Go to the library's
+3. In a clone of the author's repository, check out the new release: its tag, or a commit that is on a branch on GitHub. Go to the crate's
    folder, which is `folder` in `~/cans/cans/snakebyte.toml`, and prepare the can into a new folder:
 
    ```sh
@@ -314,7 +318,7 @@ Each version has a recipe of its own, and the ones before it stay as they are. F
    else there.
 5. Commit the two files, `cans/snakebyte.toml` and `recipes/snakebyte/1.1.0.toml`, and open a pull request with them, using its template.
 
-Once the author keeps a `rack.toml` in the library's folder, the next version is submitted without a recipe.
+Once the author keeps a `rack.toml` in the crate's folder, the next version is submitted without a recipe.
 
 ## Withdraw a version, or hand the can over
 

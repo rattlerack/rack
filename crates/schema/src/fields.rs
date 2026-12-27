@@ -315,7 +315,7 @@ pub(crate) fn bounded_bytes(max: usize) -> impl Fn(&str, &str) -> Result<(), Err
     }
 }
 
-pub(crate) fn one_of(values: &'static [&'static str]) -> impl Fn(&str, &str) -> Result<(), Error> {
+pub(crate) fn one_of(values: &[&'static str]) -> impl Fn(&str, &str) -> Result<(), Error> {
     move |s, path| {
         if values.contains(&s) {
             return Ok(());

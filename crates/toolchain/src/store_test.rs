@@ -29,6 +29,7 @@ pub(crate) fn fake_host(root: &Path, flags: &str) -> Host {
     };
     write("proc/cpuinfo", &format!("processor\t: 0\nflags\t\t: fpu sse2 {flags}\n"));
     write("proc/meminfo", "MemTotal:       32809472 kB\n");
+    write("proc/sys/kernel/osrelease", "6.8.0-45-generic\n");
     write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
     let mut h = Host::system();
     h.root = root.into();
@@ -585,4 +586,27 @@ fn a_platform_installs_its_own_file() {
     assert!(e.to_string().contains("macos-arm64"), "{e}");
     assert_eq!(last.files[0].platform, MACOS_ARM64);
     assert!(last.platforms().file("0.1.0", LINUX_X86_64).is_some());
+}
+
+// What a program needs of a computer is compared with this one, and each thing that is missing is told with what is here.
+#[test]
+fn test_what_a_host_lacks_of_a_programs_needs() {
+    use rack_schema::HostNeeds;
+    let home = Home::new("needs");
+    let mut h = fake_host(home.path(), "avx avx2 sse4_2 sha_ni");
+    let some = |s: &str| Some(s.to_string());
+    let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let all = HostNeeds { system: some("linux"), processor: some("x86_64"), features: list(&["avx2", "sse4.2", "sha"]), kernel: Some((6, 8)), allows: list(&["user-namespaces"]) };
+    assert_eq!(h.lacks(&all).unwrap(), list(&[]));
+    assert_eq!(h.lacks(&HostNeeds::default()).unwrap(), list(&[]));
+    for kernel in [(5, 15), (6, 7), (6, 8)] {
+        assert_eq!(h.lacks(&HostNeeds { kernel: Some(kernel), ..all.clone() }).unwrap(), list(&[]), "{kernel:?}");
+    }
+    let more = HostNeeds { features: list(&["fma", "avx2", "avx512f"]), kernel: Some((6, 10)), ..all.clone() };
+    assert_eq!(h.lacks(&more).unwrap(), list(&["a processor with avx512f, fma, which this one is without", "Linux 6.10 or newer, and this is 6.8.0-45-generic"]));
+    fs::write(home.path().join("proc/sys/kernel/osrelease"), "mine\n").unwrap();
+    assert!(h.lacks(&all).unwrap_err().to_string().contains("cannot tell which Linux runs here"));
+    (h.os, h.arch) = ("macos".into(), "arm64".into());
+    assert_eq!(h.lacks(&all).unwrap(), list(&["Linux, and this is macOS", "an x86_64 processor, and this one is arm64"]));
+    assert_eq!(h.lacks(&HostNeeds { system: some("macos"), processor: some("arm64"), ..Default::default() }).unwrap(), list(&[]));
 }

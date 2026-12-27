@@ -208,6 +208,27 @@ fn test_candidate_to_active() {
     assert_eq!(rack_project::sha256(&downloaded), listed.archive.sha256, "the downloaded archive is not the catalogued one");
 }
 
+// A program is reviewed, built, published and signed as a library is, and the catalog that lists it has no field that a
+// library's does not.
+#[test]
+fn test_a_program_is_published_as_a_library_is() {
+    let mut f = Fixture::new();
+    let s = f.submit_tree("buzztail", "1.0.0", &[], "alice");
+    f.publish(&s);
+    let tree = program_tree(&f.toolchain.manifest, "framed");
+    let s = f.submit(&tree, "alice", None);
+    let c = f.review(&s, "").unwrap();
+    assert_eq!((c.can.manifest.kind.as_str(), &c.can.tree), ("bin", &tree));
+    let rec = f.publish(&s);
+    let envelope = f.snapshot();
+    let cat = f.taken(&f.client(), &envelope).unwrap();
+    cat.use_can("framed", "1.0.0", Use::Fresh).unwrap();
+    let listed = cat.parsed.cans.iter().find(|r| r.name == "framed").unwrap();
+    assert_eq!((&listed.archive, &listed.dependencies), (&rec.archive, &std::collections::BTreeMap::from([("buzztail".to_string(), "1.0.0".to_string())])));
+    // A released rack refuses a catalog with a field that it does not know.
+    assert!(!String::from_utf8(cat.payload).unwrap().contains("\"kind\""), "the catalog says what kind of crate a can is");
+}
+
 // A can in a folder of its repository publishes as one at the root does, and what the release
 // records of its source leads to it.
 #[test]

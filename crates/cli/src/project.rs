@@ -99,7 +99,7 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
     let ctx = s.ctx;
     let name = s.typed("name", "The project's name", "a-z, then up to 47 of a-z, 0-9 and _")?;
     let kind = s.choose("kind", &format!("what {name} is"), false, "", || {
-        Ok(vec![Choice { value: "bin".into(), what: "a program".into() }, Choice { value: "lib".into(), what: "a library crate, which can be published as a can".into() }])
+        Ok(vec![Choice { value: "bin".into(), what: "a program".into() }, Choice { value: "lib".into(), what: "a library crate, for other crates to use".into() }])
     })?;
     let (m, cwd) = (s.manager()?, ctx.cwd()?);
     // Below a workspace, the project becomes its member, and has its toolchain.
