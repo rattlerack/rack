@@ -85,6 +85,25 @@ fn a_library_is_prepared_by_a_recipe() {
     assert!(out.join("reports/build.log").is_file());
 }
 
+// Whoever packages another's library cannot add a file to it: they are told what the lack of the allowances costs and who
+// can declare them.
+#[test]
+fn a_recipe_for_a_library_whose_allowances_are_not_declared_says_so() {
+    let f = Fixture::new();
+    let (clone, recipe) = authors(&f);
+    let dir = clone.join("lib");
+    with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &f.temp("declared")).unwrap());
+    assert!(!f.said().contains("Allows.antt"), "{}", f.said());
+
+    git(&clone, &["rm", "-q", "lib/specs/Allows.antt"]);
+    git(&clone, &["commit", "-q", "-m", "no allowances"]);
+    with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &f.temp("undeclared")).unwrap());
+    let said = f.said();
+    let warned: Vec<&str> = said.lines().filter(|l| l.contains("specs/Allows.antt")).collect();
+    let [warned] = warned[..] else { panic!("{said}") };
+    assert!(warned.contains("warning") && warned.contains("cannot call them") && warned.contains("its author can add it") && !warned.contains("unrestricted"), "{warned}");
+}
+
 // A build that fails leaves its log in --out, where the failure says, and no table to submit; what is
 // refused before a build leaves nothing.
 #[test]

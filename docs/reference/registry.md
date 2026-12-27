@@ -22,7 +22,7 @@ active release when `--version` is absent, fails with `RESOLUTION` (exit 5).
 | Command | `result` with `--json` |
 |---|---|
 | `rack can list` | `{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, fromRoot, repository, commit, notAsCommitted: [{path, state}]}`: run in the project of a library crate. The [files of its can](#files-of-a-can), and in `leftOut` the files and folders beside `rack.toml` that are not in it, a folder with `/` at its end; `.git` and `.rack` are not named. `noticeOutside` is the `NOTICE` at the repository's root when the can, in a folder below, has none; otherwise null. `repository` says whether the project is in a git repository, and `commit` is its HEAD, null when it has none. `notAsCommitted` names each can file that is not what that commit has, with state `not-committed`, `changed`, `mode` (committed as an executable, a link or a submodule) or `missing` (committed, but not in the folder). It needs no lock, toolchain or network, builds nothing and writes nothing. A file that a can may not hold, or a missing one that it needs, fails with `POLICY`. With `--recipe FILE` it lists the can that [a recipe](#recipes) makes of the library, and `fromRoot` names the files that are from the repository's root; without, `fromRoot` is empty. |
-| `rack can prepare --out DIR` | `{archivePath, versionPath, sha256}`: run in the project of a library crate. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#failure-reports) are kept in `.rack/reports/`. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace). With `--recipe FILE` it prepares a library that [a recipe](#recipes) packages. |
+| `rack can prepare --out DIR` | `{archivePath, versionPath, sha256}`: run in the project of a library crate. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, warns when the can does not declare [what its functions may do](#what-a-cans-functions-may-do), builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#failure-reports) are kept in `.rack/reports/`. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace). With `--recipe FILE` it prepares a library that [a recipe](#recipes) packages. |
 
 ### A member of a workspace
 
@@ -75,6 +75,42 @@ file that is not executable. It reads git's objects, so neither git's index nor 
 file that differs, is not committed, or is committed but missing is refused (`uncommitted`), and so is a
 repository with no commit. A repository when git is not installed fails with `UNSUPPORTED_HOST` (exit 3). A
 project in no repository is packed as it is, and rack says so.
+
+### What a can's functions may do
+
+`specs/Allows.antt` declares what the crate's functions may do beside giving their results. `specs/Lib.antt` names it, with
+`pub mod Allows`. Its `allowances` is a list of paths in the crate, each with an allowance. The longest path that a function is
+in decides, and `""` is the whole crate:
+
+```antt
+from Prim.Native.String use String
+from RattleDescriptions.Mode use Allowance, allocations, no_more
+from std.List use List, [], ◌∷◌
+
+abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
+allowances = [
+  ("", no_more),
+  ("text", allocations),
+]
+```
+
+| Allowance | What the functions may do |
+|---|---|
+| `no_more` | nothing more than the methods of their bounds do |
+| `heap_aborts` | end the program for lack of memory |
+| `fallible_allocations` | take memory from the system and give it back, wait and wake, but not end the program for lack of memory |
+| `allocations` | both of those |
+| `calls_named [ "openat", "close" ]` | what `allocations` lets them, and make the system calls of these names. The word is from `RattleGenerated.Prelude.Allowed` |
+| `unrestricted`, or no line | anything |
+
+A function that does more than its allowance has an open goal whose name ends in `-effects`. When a panic may happen is not
+declared here: a function's contract says that. The tests are functions of the crate too. In a module `tests`, a line
+`("tests", unrestricted)` frees them.
+
+Without the file, Rattle takes every function as able to do anything, and a crate that limits its own functions cannot call
+them. `can prepare` then warns, naming the can, the file and that cost, and goes on: Rattle requires no such file, and some
+functions may rightly do anything. `("", unrestricted)` declares that, with no warning. With `--recipe` the warning says
+that the library's author can add the file.
 
 A program, or a `--out` inside the project, fails with `INVALID_ARGUMENT`
 (exit 2); a can the policy refuses with `POLICY` (exit 8); a proof or test

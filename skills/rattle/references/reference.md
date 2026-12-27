@@ -16,6 +16,7 @@ Most examples here are from Rattle's tests.
 |---|---|
 | `src/` | The code and its contracts, in `.rt` files. Code with no contracts may be in `.rs` files. |
 | `specs/` | The definitions that contracts use, in AnTT |
+| `specs/Allows.antt` | What a library's functions may do beside giving their results. Without it, they may do anything. `specs/Lib.antt` needs `pub mod Allows`. |
 | `proofs/` | The proofs, in AnTT |
 | `lemmas/` | Proofs that other crates may import. They are the modules below `specs/Lemmas.antt`, which lists them. With `pub mod Lemmas` in `specs/Lib.antt`, they are `Rattle.CRATE.specs.Lemmas.NAME`. |
 | `rack.toml` | The crate's name, kind, toolchain and dependencies. rack generates `BUILD.bazel` and `MODULE.bazel` from it, so don't edit those. |

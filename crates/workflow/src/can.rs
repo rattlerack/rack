@@ -320,6 +320,9 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
         let tree = packaged.tree(&inst.manifest)?;
         rack_publish::check_can(&tree, &inst.manifest)?;
         check_name(&m.name, &inst, &cat)?;
+        if let Some(remark) = rack_publish::allowances_remark(&m.name, &tree, rack_publish::Reader::Packager) {
+            e.progress.warning(remark);
+        }
         step.done(count_of(tree.files.len(), "file"));
         rack_publish::prepare_out(&abs)?;
         let work = temp_dir(&abs, "project-").map_err(|err| Error::wrap(Code::Io, err, format!("cannot make a project folder in --out {}", out.display())))?;
@@ -428,6 +431,9 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
         e.progress.note(rack_publish::notice_remark(&notice));
     }
     check_name(name, inst, cat)?;
+    if let Some(remark) = rack_publish::allowances_remark(name, &tree, rack_publish::Reader::Author) {
+        e.progress.warning(remark);
+    }
     step.done(count_of(tree.files.len(), "file"));
     let c = candidate()?;
     let checked = check_candidate(e, p, &c);

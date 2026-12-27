@@ -632,6 +632,7 @@ fn test_can_prepare_checks_before_the_build() {
     want_code("a can that passes every check, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "no sandbox");
     let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
     assert!(said.contains("in no git repository") && said.contains("not in the can: .gitignore, rack.lock"), "{said}");
+    assert!(!said.contains("Allows.antt"), "a new library declares its allowances: {said}");
 
     // In a repository, the can's files must be the commit's.
     let git = |args: &[&str]| {

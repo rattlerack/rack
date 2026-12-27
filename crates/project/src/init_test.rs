@@ -40,7 +40,7 @@ pub(crate) fn tree(root: &Path) -> BTreeMap<String, String> {
 fn init_makes_bin_and_lib_projects() {
     let cases: [(&str, &str, &[&str]); 2] = [
         ("demo", "bin", &[".gitignore", "BUILD.bazel", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Lib.antt", "src/main.rt"]),
-        ("example", "lib", &[".gitignore", "BUILD.bazel", "LICENSE", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Lib.antt", "src/lib.rt"]),
+        ("example", "lib", &[".gitignore", "BUILD.bazel", "LICENSE", "MODULE.bazel", "README.md", "proofs/Lib.antt", "rack.toml", "specs/Allows.antt", "specs/Lib.antt", "src/lib.rt"]),
     ];
     for (name, kind, want_files) in cases {
         let parent = temp_dir("init");

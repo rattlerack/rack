@@ -97,6 +97,33 @@ pub fn notice_remark(notice: &Path) -> String {
     format!("the can has no NOTICE, and its repository has {}: if that covers files of the can, put a NOTICE beside its rack.toml", notice.display())
 }
 
+/// The file in which a crate declares what its functions may do beside giving their results: Rattle's table of
+/// allowances.
+const ALLOWANCES_FILE: &str = "specs/Allows.antt";
+
+/// Who reads what rack says of a can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// The library's author.
+    Author,
+    /// Whoever packages another's library by a recipe, and cannot change its files.
+    Packager,
+}
+
+/// What rack says of a can that does not declare its allowances. It is no reason to refuse the can: Rattle leaves the
+/// table to the author, who may also leave a function open in it. So only the file is looked for, and the compiler
+/// reads what it says.
+pub fn allowances_remark(name: &str, t: &Tree, reader: Reader) -> Option<String> {
+    if t.get(ALLOWANCES_FILE).is_some() {
+        return None;
+    }
+    let remedy = match reader {
+        Reader::Author => "Add it; if they may do anything, say so in it with (\"\", unrestricted)",
+        Reader::Packager => "The library is usable as it is, and its author can add it",
+    };
+    Some(format!("{name} has no {ALLOWANCES_FILE}, the file that declares what its functions may do beside giving their results. Rattle takes them as able to do anything, so a crate that proves such limits of its own cannot call them. {remedy}"))
+}
+
 /// Refuses a can whose files are not those of its repository's commit (section 8.4), so that
 /// the commit packs to the same can on every machine. A project in no repository passes.
 pub fn require_committed(c: &Compared) -> Result<()> {

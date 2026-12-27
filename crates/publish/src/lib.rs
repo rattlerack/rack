@@ -28,7 +28,7 @@ pub use index::{CANS_DIR, Index, IndexSource, Indexed, Listing, RECIPES_DIR, Rec
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};
 pub use platforms::{PlatformEvent, PlatformFacts, PlatformRefusal, platform_event_of, step_platforms};
 pub use policy::*;
-pub use prepare::{Prepared, Source, VERSION_FILE, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, repository_root, require_committed, source_of, write_prepared};
+pub use prepare::{Prepared, Reader, Source, VERSION_FILE, allowances_remark, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, repository_root, require_committed, source_of, write_prepared};
 pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_platform_file, add_toolchain, publish, read_built, set_owner, set_platform_file, set_release, set_toolchain, write_built};
 pub use proof::{PROOF_FILE, add_proof, prove};
 pub use recipe::{Name as CanFile, Origin, Packaged, RecipeRefusal, package_head, take};
