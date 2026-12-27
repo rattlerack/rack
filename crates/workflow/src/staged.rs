@@ -11,7 +11,7 @@ use rack_progress::Progress;
 use rack_failure::{Code, Error, Failure, Place, Result};
 use rack_project::{BUILD_FILE, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
-use rack_schema::{LockedCan, ToolchainManifest};
+use rack_schema::{LockedCan, ReadFrom, ToolchainManifest};
 use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
@@ -114,10 +114,10 @@ pub(crate) fn copy_regular(from: &Path, to: &Path, required: bool) -> Result<()>
 /// What Bazel resolves from: the project's own dependencies, or every member of the workspace.
 pub(crate) fn roots(workspace: &Workspace) -> Roots {
     if !workspace.listed {
-        return Roots::Project(workspace.members[0].manifest.dependencies.clone());
+        return Roots::Project(workspace.members[0].manifest.asks(ReadFrom::Folder));
     }
     let member = |m: &Member| {
-        let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.dependencies.clone());
+        let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.asks(ReadFrom::Folder));
         (m.manifest.name.clone(), RootMember { file, version, dependencies })
     };
     Roots::Members(workspace.members.iter().map(member).collect())

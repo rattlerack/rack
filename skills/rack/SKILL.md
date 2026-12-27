@@ -67,6 +67,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 | Read the library's sources, with their contracts | `rack fetch` once, then search below `.rack/toolchain/rattle/library/` |
 | Find a verified library, a can | `rack search WORDS`, `rack info NAME` |
 | Use one | `rack add NAME@VERSION`, then `rack lock` |
+| Use one in the tests alone | `rack add --test NAME@VERSION`, then `rack lock`; the crate itself cannot name it |
 | See what the cans of the project offer | `rack doc`, which writes pages to `.rack/doc/` |
 | Compute a constant with another crate's code | `const-eval = true` in `rack.toml`, above `[dependencies]`, then `rack lock` |
 | Make a project | `rack init NAME --kind bin` or `--kind lib` |

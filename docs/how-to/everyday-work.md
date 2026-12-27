@@ -147,6 +147,20 @@ Commit `rack.toml`, `rack.lock` and the generated `MODULE.bazel` and `BUILD.baze
 anything but `version` in `rack.toml` by hand, run `rack lock` too: until then every command that uses the lock fails
 with `STALE_LOCK`.
 
+## Use a can in the tests alone
+
+A can that only your tests need goes into a table of its own:
+
+```sh
+rack add --test NAME@MINIMUM
+rack lock
+```
+
+The tests use it as any other. The crate itself cannot name it, and whoever uses your crate neither fetches nor proves it.
+`rack deps` shows it as `test`. To move a can from one table to the other, `rack remove` it and add it again.
+
+This needs rack 0.226 or newer, and for a library a [toolchain that can leave its tests out](../reference/cli.md#cans-for-the-tests-alone): `rack lock` says so when yours cannot.
+
 ## Use another crate in a constant
 
 When computing a constant or a static takes another crate's code or the layout of its types, the build fails:

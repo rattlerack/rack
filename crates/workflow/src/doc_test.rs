@@ -24,7 +24,7 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// A library that calls the can `left`, locked.
 fn locked(f: &Fixture) -> PathBuf {
     let dir = f.project("mine", "lib");
-    add(&f.env(), &dir, &["left@1.0.0".to_string()]).unwrap();
+    add(&f.env(), &dir, &["left@1.0.0".to_string()], false).unwrap();
     std::fs::write(dir.join("src/lib.rt"), "//! Mine.\nuse left::left;\n\n/// Says it.\npub fn mine(x: u8) -> u8\n    ensures { result ≡ x -- the same }\n    }\n{ x }\n\nfn within() {}\n\npub use left::left as again;\n").unwrap();
     // As rack lock generates them for it.
     let m = rack_project::read_manifest(&dir).unwrap();

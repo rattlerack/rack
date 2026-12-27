@@ -15,10 +15,28 @@ use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
 use crate::Error;
 
 const DEPENDENCIES: &str = "dependencies";
+const TEST_DEPENDENCIES: &str = "test-dependencies";
 const CONST_EVAL: &str = "const-eval";
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 10] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, DEPENDENCIES];
+const FIELDS: [&str; 11] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, DEPENDENCIES, TEST_DEPENDENCIES];
+
+/// Where a build reads a crate from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFrom {
+    /// Its own folder: a project, or a member of a workspace.
+    Folder,
+    /// The registry, for a project that uses it.
+    Registry,
+}
+
+/// Whether a crate is built, and proved, with its tests.
+pub fn with_tests(place: ReadFrom) -> bool {
+    match place {
+        ReadFrom::Folder => true,
+        ReadFrom::Registry => false,
+    }
+}
 
 /// A project's rack.toml. The description, homepage and licence are what publishing needs: a
 /// project that is not published may leave them out.
@@ -34,7 +52,10 @@ pub struct Manifest {
     /// Whether computing the crate's constants takes another crate's code or the layout of its
     /// types, Rattle's own library among them.
     pub const_eval: bool,
+    /// The cans that the crate itself uses, each with its minimum version.
     pub dependencies: BTreeMap<String, String>,
+    /// Those that only its tests use. No can is in both.
+    pub test_dependencies: BTreeMap<String, String>,
 }
 
 impl Manifest {
@@ -50,7 +71,18 @@ impl Manifest {
             license: None,
             const_eval: false,
             dependencies: BTreeMap::new(),
+            test_dependencies: BTreeMap::new(),
         }
+    }
+
+    /// What the crate asks for where it is read, by name: its test-only cans are asked for exactly where it is built
+    /// with its tests. It follows formal/RackFormal/Dependencies.lean.
+    pub fn asks(&self, place: ReadFrom) -> BTreeMap<String, String> {
+        let mut asked = self.dependencies.clone();
+        if with_tests(place) {
+            asked.extend(self.test_dependencies.clone());
+        }
+        asked
     }
 
     /// Reads and validates rack.toml. An error names the field and its line.
@@ -76,12 +108,17 @@ impl Manifest {
         if let Some(s) = &self.license {
             one_of(LICENSES)(s, "license")?;
         }
-        for (name, version) in &self.dependencies {
-            let path = join(DEPENDENCIES, name);
-            check_can_name(name, &path)?;
-            check_version(version, &path)?;
+        for (table, cans) in [(DEPENDENCIES, &self.dependencies), (TEST_DEPENDENCIES, &self.test_dependencies)] {
+            for (name, version) in cans {
+                let path = join(table, name);
+                check_can_name(name, &path)?;
+                check_version(version, &path)?;
+            }
         }
-        if self.dependencies.contains_key(&self.name) {
+        if let Some(name) = self.test_dependencies.keys().find(|name| self.dependencies.contains_key(*name)) {
+            return Err(field_error(&join(TEST_DEPENDENCIES, name), format!("is in [{DEPENDENCIES}] too, which the tests can use as well: name it in one of the two")));
+        }
+        if self.asks(ReadFrom::Folder).contains_key(&self.name) {
             return Err(field_error("name", format!("{:?} is also the name of a dependency", self.name)));
         }
         Ok(())
@@ -89,7 +126,7 @@ impl Manifest {
 
     /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
     /// manifestSha256 hashes: every field the manifest has but its version, const-eval only when it
-    /// is on, and always its dependencies, which are an empty object when it names none. Nothing a
+    /// is on, its test-dependencies only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
     /// lock pins depends on the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
@@ -106,6 +143,9 @@ impl Manifest {
         }
         if self.const_eval {
             members.push(m(CONST_EVAL, Value::Bool(true)));
+        }
+        if !self.test_dependencies.is_empty() {
+            members.push(m(TEST_DEPENDENCIES, string_map(&self.test_dependencies)));
         }
         Value::obj(members)
     }
@@ -140,9 +180,14 @@ impl Manifest {
         if self.const_eval {
             out.push_str(&format!("{CONST_EVAL} = true\n"));
         }
-        out.push_str("\n[dependencies]\n");
-        for (name, version) in &self.dependencies {
-            out.push_str(&format!("{name} = {}\n", quoted(version)));
+        for (table, cans) in [(DEPENDENCIES, &self.dependencies), (TEST_DEPENDENCIES, &self.test_dependencies)] {
+            if table == TEST_DEPENDENCIES && cans.is_empty() {
+                continue;
+            }
+            out.push_str(&format!("\n[{table}]\n"));
+            for (name, version) in cans {
+                out.push_str(&format!("{name} = {}\n", quoted(version)));
+            }
         }
         out
     }
@@ -159,11 +204,13 @@ impl Manifest {
                 text.replace_range(at, &quoted(now));
             }
         }
-        for name in old.dependencies.keys().filter(|name| !self.dependencies.contains_key(*name)) {
-            text = File::read(text.as_bytes())?.without_dependency(name);
-        }
-        for (name, version) in self.dependencies.iter().filter(|(name, version)| old.dependencies.get(*name) != Some(version)) {
-            text = File::read(text.as_bytes())?.with_dependency(name, version);
+        for (table, was, now) in [(DEPENDENCIES, &old.dependencies, &self.dependencies), (TEST_DEPENDENCIES, &old.test_dependencies, &self.test_dependencies)] {
+            for name in was.keys().filter(|name| !now.contains_key(*name)) {
+                text = File::read(text.as_bytes())?.without_dependency(table, name);
+            }
+            for (name, version) in now.iter().filter(|(name, version)| was.get(*name) != Some(version)) {
+                text = File::read(text.as_bytes())?.with_dependency(table, name, version);
+            }
         }
         if Manifest::parse(text.as_bytes())? != *self {
             return Err(field_error("", "the edit would change more than the version, the toolchain and the dependencies"));
@@ -207,15 +254,16 @@ impl<'a> File<'a> {
         self.doc.as_table().get(name)
     }
 
-    fn dependencies(&self) -> Option<&dyn TableLike> {
-        self.item(DEPENDENCIES).and_then(Item::as_table_like)
+    /// The table of cans of that name.
+    fn cans(&self, table: &str) -> Option<&dyn TableLike> {
+        self.item(table).and_then(Item::as_table_like)
     }
 
     /// The line of the field at `path`, when the file has it.
     fn line(&self, path: &str) -> Option<usize> {
         let key = match path.split_once('.') {
             None => self.doc.as_table().key(path),
-            Some((_, name)) => self.dependencies().and_then(|t| t.key(name)),
+            Some((table, name)) => self.cans(table).and_then(|t| t.key(name)),
         }?;
         Some(self.line_of(key_span(key).start))
     }
@@ -264,13 +312,16 @@ impl<'a> File<'a> {
             None => false,
             Some(item) => item.as_bool().ok_or_else(|| self.error(CONST_EVAL, format!("must be a boolean, not {}", item.type_name())))?,
         };
-        let mut dependencies = BTreeMap::new();
-        if let Some(item) = self.item(DEPENDENCIES) {
-            let table = item.as_table_like().ok_or_else(|| self.error(DEPENDENCIES, format!("must be a table, not {}", item.type_name())))?;
-            for (name, version) in table.iter() {
-                dependencies.insert(name.to_string(), string(&join(DEPENDENCIES, name), version)?);
+        let cans = |table: &str| {
+            let mut cans = BTreeMap::new();
+            if let Some(item) = self.item(table) {
+                let entries = item.as_table_like().ok_or_else(|| self.error(table, format!("must be a table, not {}", item.type_name())))?;
+                for (name, version) in entries.iter() {
+                    cans.insert(name.to_string(), string(&join(table, name), version)?);
+                }
             }
-        }
+            Ok::<_, Error>(cans)
+        };
         Ok(Manifest {
             name: required("name")?,
             kind: required("kind")?,
@@ -280,15 +331,16 @@ impl<'a> File<'a> {
             homepage: optional("homepage")?,
             license: optional("license")?,
             const_eval,
-            dependencies,
+            dependencies: cans(DEPENDENCIES)?,
+            test_dependencies: cans(TEST_DEPENDENCIES)?,
         })
     }
 
     // --- Edits --------------------------------------------------------------------------
 
-    /// The dependencies' keys and values by place, in the file's order.
-    fn entries(&self) -> Vec<(String, Range<usize>, Range<usize>)> {
-        let Some(table) = self.dependencies() else { return vec![] };
+    /// The keys and values of a table of cans by place, in the file's order.
+    fn entries(&self, table: &str) -> Vec<(String, Range<usize>, Range<usize>)> {
+        let Some(table) = self.cans(table) else { return vec![] };
         let mut out: Vec<_> = table
             .iter()
             .map(|(name, item)| {
@@ -339,26 +391,26 @@ impl<'a> File<'a> {
         None
     }
 
-    /// Whether the dependencies are an inline table, `dependencies = { ... }`.
-    fn inline(&self) -> bool {
-        self.item(DEPENDENCIES).is_some_and(Item::is_inline_table)
+    /// Whether a table of cans is an inline one, `dependencies = { ... }`.
+    fn inline(&self, table: &str) -> bool {
+        self.item(table).is_some_and(Item::is_inline_table)
     }
 
-    /// The text with the dependency `name` at `version`: its value replaced, or an entry added
+    /// The text with the can `name` of a table at `version`: its value replaced, or an entry added
     /// after the one whose name comes before it.
-    fn with_dependency(&self, name: &str, version: &str) -> String {
-        let entries = self.entries();
+    fn with_dependency(&self, table: &str, name: &str, version: &str) -> String {
+        let entries = self.entries(table);
         if let Some((_, _, value)) = entries.iter().find(|(n, ..)| n == name) {
             return self.spliced(value.clone(), &quoted(version));
         }
         let entry = format!("{name} = {}", quoted(version));
         let newline = self.newline();
         let before = entries.iter().filter(|(n, ..)| n.as_str() < name).max_by(|a, b| a.0.cmp(&b.0));
-        let Some(item) = self.item(DEPENDENCIES) else {
+        let Some(item) = self.item(table) else {
             let end = if self.text.is_empty() || self.text.ends_with('\n') { "" } else { newline };
-            return format!("{}{end}{newline}[{DEPENDENCIES}]{newline}{entry}{newline}", self.text);
+            return format!("{}{end}{newline}[{table}]{newline}{entry}{newline}", self.text);
         };
-        if self.inline() {
+        if self.inline(table) {
             if let Some((_, _, value)) = before {
                 return self.spliced(value.end..value.end, &format!(", {entry}"));
             }
@@ -375,7 +427,7 @@ impl<'a> File<'a> {
         let (after, lead) = match before.or(if dotted { entries.first() } else { None }) {
             Some((_, key, value)) => (value.end, &self.text[self.line_start(key.start)..key.start]),
             None => {
-                let header = key_span(self.doc.as_table().key(DEPENDENCIES).expect("the table has its key"));
+                let header = key_span(self.doc.as_table().key(table).expect("the table has its key"));
                 let lead = entries.first().map_or("", |(_, key, _)| &self.text[self.line_start(key.start)..key.start]);
                 (header.end, lead)
             }
@@ -385,13 +437,13 @@ impl<'a> File<'a> {
         self.spliced(at..at, &format!("{start}{lead}{entry}{newline}"))
     }
 
-    /// The text without the dependency `name`, which it has: its line, or its entry of an inline
+    /// The text without the can `name` of a table, which has it: its line, or its entry of an inline
     /// table with one comma. Comments on other lines stay.
-    fn without_dependency(&self, name: &str) -> String {
-        let entries = self.entries();
+    fn without_dependency(&self, table: &str, name: &str) -> String {
+        let entries = self.entries(table);
         let i = entries.iter().position(|(n, ..)| n == name).expect("the dependency to remove is there");
         let (_, key, value) = &entries[i];
-        if !self.inline() {
+        if !self.inline(table) {
             return self.spliced(self.line_start(key.start)..self.line_end(value.end), "");
         }
         let blanks = |from: usize| from + self.text[from..].bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();

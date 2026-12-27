@@ -325,6 +325,7 @@ impl SyntheticToolchain {
             ("bin/antt", Entry::exe("#!/bin/sh\necho 'antt 0.0.0 (fixture)'\n")),
             ("rattle/MODULE.bazel", Entry::file("module(name = \"rattle\")\n")),
             ("rattle/library/json/BUILD.bazel", Entry::file("")),
+            ("rattle/bazel/rules.bzl", Entry::file("\ndef rattle_library(name, deps = [], test_deps = [], has_tests = True, **kwargs):\n    pass\n")),
             ("bootstrap-registry/modules/zlib/1.3.1/MODULE.bazel", Entry::file("module(name = \"zlib\")\n")),
             ("bootstrap-registry/bazel_registry.json", Entry::file("{\"module_base_path\": \"..\"}\n")),
             ("distfiles/rules.tar.gz", Entry::file("not really an archive")),
@@ -367,7 +368,8 @@ impl SyntheticToolchain {
 
     /// The names the toolchain takes, as its files.sha256 gives them.
     pub fn names(&self) -> ToolchainNames {
-        ToolchainNames::read(&self.files()[rack_schema::TOOLCHAIN_INVENTORY_NAME].body, &self.manifest.bazel)
+        let rules = self.entries.get("rattle/bazel/rules.bzl").is_some_and(|e| rack_schema::names::can_leave_tests_out(&String::from_utf8_lossy(&e.body)));
+        ToolchainNames { can_leave_tests_out: rules, ..ToolchainNames::read(&self.files()[rack_schema::TOOLCHAIN_INVENTORY_NAME].body, &self.manifest.bazel) }
     }
 
     /// The toolchain packed under rattle-toolchain-ID.

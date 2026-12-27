@@ -197,8 +197,9 @@ fn parse_requirements(all: &[String]) -> Result<Vec<(String, String)>> {
 /// Makes each name@minimum a direct dependency (rack add), all of them or none: the release must
 /// exist, be active and have been checked with the project's toolchain, or `name` be another member of
 /// the workspace, whose version gives it. The same minimum again changes nothing; another
-/// replaces it.
-pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
+/// replaces it. With `tests`, it is one that only the project's tests need. A can that the other table names is refused: which
+/// of the two it belongs in is for the author to say.
+pub fn add(e: &Env, dir: &Path, requirements: &[String], tests: bool) -> Result<AddResult> {
     let cans = parse_requirements(requirements)?;
     let stale = edit_manifests(e, dir, false, &mut |o, m| {
         let mut catalog = None;
@@ -207,7 +208,11 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
             if *name == m.name {
                 return Err(Error::new(Code::InvalidArgument, format!("{name} is the project itself")));
             }
-            if m.dependencies.get(name) == Some(minimum) {
+            let (cans, other, table) = if tests { (&m.test_dependencies, &m.dependencies, "dependencies") } else { (&m.dependencies, &m.test_dependencies, "test-dependencies") };
+            if other.contains_key(name) {
+                return Err(Error::new(Code::InvalidArgument, format!("{name} is in rack.toml's [{table}] already, and a can is in one table: run `rack remove {name}` first to move it")).with("name", name));
+            }
+            if cans.get(name) == Some(minimum) {
                 continue;
             }
             if o.w.by_name(name).is_none() {
@@ -216,7 +221,7 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
                 }
                 check_release(catalog.as_ref().expect("the catalog just read"), name, minimum, &m.toolchain)?;
             }
-            m.dependencies.insert(name.clone(), minimum.clone());
+            if tests { &mut m.test_dependencies } else { &mut m.dependencies }.insert(name.clone(), minimum.clone());
             changed = true;
         }
         Ok(changed)
@@ -224,7 +229,7 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String]) -> Result<AddResult> {
     Ok(AddResult { cans, lock_stale: stale })
 }
 
-/// Removes direct dependencies (rack remove), together; a missing one changes nothing. Transitive
+/// Removes direct dependencies (rack remove), the tests' too, together; a missing one changes nothing. Transitive
 /// cans leave the graph at the next lock.
 pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
     for name in names {
@@ -234,7 +239,7 @@ pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
     }
     let mut cans = Vec::new();
     let stale = edit_manifests(e, dir, false, &mut |_, m| {
-        cans = names.iter().map(|n| (n.clone(), m.dependencies.remove(n).is_some())).collect();
+        cans = names.iter().map(|n| (n.clone(), m.dependencies.remove(n).or_else(|| m.test_dependencies.remove(n)).is_some())).collect();
         Ok(cans.iter().any(|(_, removed)| *removed))
     })?;
     Ok(RemoveResult { cans, lock_stale: stale })
@@ -311,13 +316,13 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
             &mut |m| {
                 let mut changed = false;
                 for (name, minimum) in &updates {
-                    if !m.dependencies.contains_key(name) {
+                    let Some(cans) = [&mut m.dependencies, &mut m.test_dependencies].into_iter().find(|cans| cans.contains_key(name)) else {
                         return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {name}@{minimum}`")));
-                    }
+                    };
                     if o.w.by_name(name).is_none() {
                         check_release(&cat, name, minimum, &m.toolchain)?;
                     }
-                    changed |= m.dependencies.insert(name.clone(), minimum.clone()).as_ref() != Some(minimum);
+                    changed |= cans.insert(name.clone(), minimum.clone()).as_ref() != Some(minimum);
                 }
                 Ok(changed)
             },
@@ -381,6 +386,11 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
         if let Some(why) = names.clash(&m.manifest.name, false) {
             let file = member_path(&m.folder, MANIFEST_FILE);
             return Err(Error::new(Code::InvalidManifest, format!("{file}: name: {:?} {why} {}: give the project another name", m.manifest.name, inst.id)));
+        }
+        // A program is used by no other crate, so its tests are never to be left out.
+        if m.manifest.kind == "lib" && !m.manifest.test_dependencies.is_empty() && !names.can_leave_tests_out {
+            let why = rack_publish::no_test_dependencies(&inst.id);
+            return Err(Error::new(Code::InvalidManifest, format!("{}: {why}. Select another with `rack toolchain use`", member_path(&m.folder, MANIFEST_FILE))).with("toolchain", &inst.id));
         }
     }
     let generated = p.read_generated(w, &inst.manifest)?;

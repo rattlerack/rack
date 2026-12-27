@@ -10,8 +10,8 @@
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::names::{TEST_SUFFIX, module_name};
-use rack_schema::{Manifest, ToolchainManifest};
+use rack_schema::names::{HAS_TESTS, TEST_SUFFIX, module_name};
+use rack_schema::{Manifest, ReadFrom, ToolchainManifest};
 
 use crate::manifest::sha256;
 
@@ -129,7 +129,7 @@ fn check_generation_inputs(m: &Manifest) -> Result<()> {
 }
 
 /// The project's MODULE.bazel (section 8.3): the module, the toolchain's rattle module from
-/// .rack/toolchain/rattle, and each direct dependency at its minimum version, sorted by name. The project's
+/// .rack/toolchain/rattle, and each direct dependency at its minimum version, the tests' among them, sorted by name. The project's
 /// own version is not in it, so a new version leaves the file as it is: Bazel reads the project from
 /// its folder, by no version, and a published can's module file in the registry is made from its
 /// signed record, which has the version.
@@ -146,9 +146,10 @@ pub fn generate_module(m: &Manifest, toolchain: &ToolchainManifest) -> Result<Ve
         starlark(&toolchain.bazel.module),
         starlark(&format!("{TOOLCHAIN_LINK}/{}", toolchain.bazel.module))
     ));
-    if !m.dependencies.is_empty() {
+    let cans = m.asks(ReadFrom::Folder);
+    if !cans.is_empty() {
         b.push('\n');
-        for (name, version) in &m.dependencies {
+        for (name, version) in &cans {
             b.push_str(&format!("bazel_dep(name = {}, version = {}, repo_name = {})\n", starlark(&module_name(name)), starlark(version), starlark(name)));
         }
     }
@@ -179,6 +180,10 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// those crates' code and layouts when rack.toml says const-eval, a program built with every pass
 /// (o3); and, when the crate `has_tests`, its tests, NAME_test, run by upstream's harness, which
 /// refuses a crate without one. [`crate::project_shows_tests`] says whether a project has any.
+///
+/// Cans that only the tests need are given to the tests alone. A library that names some is built without its tests where it is
+/// read from the registry: one file is read there and in the crate's own folder, and tells the two by the version
+/// of its module, which the registry's module file has and the generated one has not.
 pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
@@ -191,6 +196,16 @@ pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
         b.push_str(&format!("        {},\n", starlark(d)));
     }
     b.push_str("    ],\n");
+    if !m.test_dependencies.is_empty() {
+        b.push_str("    test_deps = [\n");
+        for name in m.test_dependencies.keys() {
+            b.push_str(&format!("        {},\n", starlark(&can_label(name))));
+        }
+        b.push_str("    ],\n");
+        if m.kind == "lib" {
+            b.push_str(&format!("    {HAS_TESTS} = module_version() == \"\",\n"));
+        }
+    }
     if m.const_eval {
         b.push_str("    const_eval = True,\n");
     }

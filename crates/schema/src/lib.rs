@@ -30,7 +30,7 @@ pub use entry::*;
 pub use fields::{FieldError, MAX_URL_LENGTH, is_uuid, parse_https_url, parse_release_url};
 pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Value, parse};
 pub use ledger::*;
-pub use manifest::Manifest;
+pub use manifest::{Manifest, ReadFrom, with_tests};
 pub use platforms::*;
 pub use seen::*;
 pub use publish::*;

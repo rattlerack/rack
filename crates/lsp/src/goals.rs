@@ -36,7 +36,7 @@ pub struct Member {
 pub fn members(top: &Path) -> Vec<Member> {
     let Ok(w) = rack_project::locate(top).and_then(|at| at.read()) else { return Vec::new() };
     let dir = |folder: &str| if folder == "." { top.to_path_buf() } else { top.join(folder) };
-    w.members.iter().map(|m| Member { name: m.manifest.name.clone(), dir: dir(&m.folder), program: m.manifest.kind == "bin", version: m.manifest.version.clone(), toolchain: m.manifest.toolchain.clone(), dependencies: m.manifest.dependencies.keys().cloned().collect() }).collect()
+    w.members.iter().map(|m| Member { name: m.manifest.name.clone(), dir: dir(&m.folder), program: m.manifest.kind == "bin", version: m.manifest.version.clone(), toolchain: m.manifest.toolchain.clone(), dependencies: m.manifest.asks(rack_schema::ReadFrom::Folder).into_keys().collect() }).collect()
 }
 
 /// The texts of source files, by path.

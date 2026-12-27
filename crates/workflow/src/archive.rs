@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
-use rack_schema::{Manifest, CanRecord, ToolchainBazel, ToolchainManifest, ToolchainTools};
+use rack_schema::{Manifest, CanRecord, ReadFrom, ToolchainBazel, ToolchainManifest, ToolchainTools};
 
 /// The files a can may hold at its root (section 8.4).
 const CAN_TOP_FILES: [&str; 6] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
@@ -86,8 +86,9 @@ pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> R
         if m.kind != "lib" {
             return Err(bad("is not a library crate".into()));
         }
-        if m.dependencies != r.dependencies {
-            return Err(bad(format!("declares dependencies {}, but its signed record says {}", go_map(&m.dependencies), go_map(&r.dependencies))));
+        let asked = m.asks(ReadFrom::Registry);
+        if asked != r.dependencies {
+            return Err(bad(format!("declares dependencies {}, but its signed record says {}", go_map(&asked), go_map(&r.dependencies))));
         }
         if !r.supported_toolchains.contains(&m.toolchain) {
             return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));

@@ -25,7 +25,7 @@ A library can be published when:
 - its can holds only [the files a can may have](#know-what-the-can-holds), every
   one regular, not executable, not hidden and text;
 - every dependency's minimum version is published and checked with the toolchain
-  the library selects.
+  the library selects, those of its tests among them.
 
 ## Name it
 
@@ -192,6 +192,9 @@ other allowances.
 A can needs no tests: the registry checks every proof, and the can's page says openly when there are no tests. A test still shows a
 reader how the library is used, and that its contracts say what you meant. If yours has none, tell its users that they need a rack
 newer than 0.130.5387: older ones refuse a can [without tests](../reference/cli.md#a-project-without-tests).
+
+Give a can that only the tests need its place in [`test-dependencies`](everyday-work.md#use-a-can-in-the-tests-alone): whoever uses your crate is then spared it.
+Your crate takes a user with rack 0.226 or newer in that case, and older ones refuse it.
 
 ## Prepare it
 

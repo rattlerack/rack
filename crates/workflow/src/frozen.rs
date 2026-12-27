@@ -914,15 +914,16 @@ pub struct DepsMember {
     pub version: String,
     pub folder: String,
     pub dependencies: BTreeMap<String, String>,
+    pub test_dependencies: BTreeMap<String, String>,
 }
 
-/// One locked can: direct when a rack.toml names it, transitive otherwise.
+/// One locked can, and why it is in the graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsEntry {
     pub name: String,
     pub version: String,
     pub sha256: String,
-    pub label: String,
+    pub label: rack_project::Label,
     pub dependencies: BTreeMap<String, String>,
 }
 
@@ -934,7 +935,7 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
         let lock = rack_project::read_lock(&o.p.dir)?;
         o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
         let (l, _) = lock.expect("a fresh project has a lock");
-        let direct = |name: &String| o.w.members.iter().any(|m| m.manifest.dependencies.contains_key(name));
+        let own: Vec<_> = o.w.members.iter().map(|m| &m.manifest).collect();
         let cans = l
             .cans
             .iter()
@@ -942,11 +943,11 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
                 name: can.name.clone(),
                 version: can.version.clone(),
                 sha256: can.archive_sha256.clone(),
-                label: if direct(&can.name) { "direct" } else { "transitive" }.into(),
+                label: rack_project::label(&l.cans, &own, &can.name),
                 dependencies: can.dependencies.clone(),
             })
             .collect();
-        let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone() };
+        let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone(), test_dependencies: m.manifest.test_dependencies.clone() };
         let members = if o.w.listed { o.w.ordered().map(member).collect() } else { vec![] };
         Ok(DepsResult { toolchain: l.toolchain_id, members, cans })
     })();

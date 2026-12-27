@@ -280,9 +280,13 @@ fn resolved(path: &Path) -> Result<PathBuf> {
     Ok(abs)
 }
 
-/// Refuses a can whose name the toolchain has for something of its own.
-fn check_name(name: &str, inst: &Installed, cat: &Catalog) -> Result<()> {
-    match inst.names()?.clash(name, !cat.parsed.owners.contains_key(name)) {
+/// Refuses a can whose name the toolchain has for something of its own, and one with test-only cans that a user of it could not be spared.
+fn check_against(m: &Manifest, inst: &Installed, cat: &Catalog) -> Result<()> {
+    let (name, names) = (&m.name, inst.names()?);
+    if !m.test_dependencies.is_empty() && !names.can_leave_tests_out {
+        return Err(rack_publish::policy_error(rack_publish::RULE_TOOLCHAIN, rack_project::MANIFEST_FILE, rack_publish::no_test_dependencies(&inst.id)));
+    }
+    match names.clash(name, !cat.parsed.owners.contains_key(name)) {
         Some(why) => Err(rack_publish::policy_error(rack_publish::RULE_NAME, rack_project::MANIFEST_FILE, format!("{name} {why} {}: a can needs a name of its own", inst.id))),
         None => Ok(()),
     }
@@ -318,7 +322,7 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
     let made = (|| {
         let tree = packaged.tree(&inst.manifest)?;
         rack_publish::check_can(&tree, &inst.manifest)?;
-        check_name(&m.name, &inst, &cat)?;
+        check_against(m, &inst, &cat)?;
         if let Some(remark) = rack_publish::allowances_remark(&m.name, &tree, rack_publish::Reader::Packager) {
             e.progress.warning(remark);
         }
@@ -429,7 +433,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     if let Some(notice) = rack_publish::notice_outside(&dir, &tree)? {
         e.progress.note(rack_publish::notice_remark(&notice));
     }
-    check_name(name, inst, cat)?;
+    check_against(&m.manifest, inst, cat)?;
     if let Some(remark) = rack_publish::allowances_remark(name, &tree, rack_publish::Reader::Author) {
         e.progress.warning(remark);
     }

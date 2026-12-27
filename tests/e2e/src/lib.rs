@@ -404,6 +404,7 @@ pub fn scale_libraries(toolchain: &str) -> Vec<Library> {
                 name: format!("scale_{n:03}"),
                 version: format!("1.0.{patch}"),
                 deps,
+                test_deps: Default::default(),
                 const_eval: false,
                 source: format!("//! A library of section 11's synthetic catalog.\n\n/// Its level.\n#[total]\npub fn level() -> u8 {{\n    {body}\n}}\n"),
                 toolchains: vec![toolchain.into()],

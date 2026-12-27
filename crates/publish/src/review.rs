@@ -5,12 +5,14 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::MANIFEST_FILE;
+use rack_registry::{Catalogs, Mode, Release, Roots};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Archive, CanRecord, Change, Review, ToolchainManifest, Status, Time};
+use rack_schema::{Archive, CanRecord, Change, Manifest, ReadFrom, Review, ToolchainManifest, Status, Time};
+use rack_trust::Catalog;
 
 use crate::archive::{archive_name, pack};
 use crate::index::Index;
-use crate::policy::{Can, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS, check_can, policy_error, read_manifest};
+use crate::policy::{Can, RULE_DEPENDENCY, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS, check_can, policy_error, read_manifest};
 use crate::state::State;
 use crate::recipe::Packaged;
 use crate::tree::{Git, Tree};
@@ -119,6 +121,33 @@ impl State {
             None => Ok(()),
         }
     }
+
+    /// Refuses a can whose tests need cans of their own, unless a user of it can be spared them: the toolchain's rules have to be
+    /// able to leave its tests out, and each of those cans has to be a release that the check of this one can use. The
+    /// record names none of them, so the ledger's own rules do not see them.
+    fn check_test_dependencies(&self, m: &Manifest, toolchain: &ToolchainManifest, names: &ToolchainNames, now: Time) -> Result<()> {
+        if m.test_dependencies.is_empty() {
+            return Ok(());
+        }
+        if !names.can_leave_tests_out {
+            return Err(policy_error(RULE_TOOLCHAIN, MANIFEST_FILE, no_test_dependencies(&toolchain.id)));
+        }
+        self.discover(m, &toolchain.id, now).map(drop)
+    }
+
+    /// The releases that the check of a can reads, for its tests too, from the ledger as it is.
+    pub(crate) fn discover(&self, m: &Manifest, toolchain: &str, now: Time) -> Result<Vec<Release>> {
+        let payload = self.ledger.payload(&self.config.registry_id, 1, now, None);
+        let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None };
+        let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, toolchain, &Roots::Project(m.asks(ReadFrom::Folder)), Mode::ForNewLock)
+            .map_err(|e| Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", m.name, m.version)).with("rule", RULE_DEPENDENCY))?;
+        Ok(found.exposed(&cat))
+    }
+}
+
+/// Why a toolchain takes no crate with test-only cans.
+pub fn no_test_dependencies(toolchain: &str) -> String {
+    format!("[test-dependencies] needs a toolchain that can leave a crate's tests out, and {toolchain} cannot: whoever used the crate would build its tests, and need their cans")
 }
 
 /// Reviews a version that the index lists against the publication policy and the ledger (sections
@@ -160,6 +189,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     }
     s.check_name(&m.name, &own, &own_names)?;
     s.check_name(&m.name, &target_toolchain, &target_names)?;
+    s.check_test_dependencies(m, &target_toolchain, &target_names, now)?;
     let archive = pack(&m.name, &m.version, &tree)?;
     let digest = rack_project::sha256(&archive);
     if digest != v.sha256 {
@@ -176,7 +206,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
         description: can.metadata.description.clone(),
         homepage: can.metadata.homepage.clone(),
         license: can.metadata.license.clone(),
-        dependencies: m.dependencies.clone(),
+        dependencies: m.asks(ReadFrom::Registry),
         archive: Archive {
             url: asset_url(&s.config.release_registry, &m.name, &m.version, &archive_name(&m.name, &m.version, &digest)),
             sha256: digest.clone(),

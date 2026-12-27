@@ -76,15 +76,33 @@ pub fn reserved(name: &str) -> Option<&'static str> {
     None
 }
 
-/// The names a toolchain takes: the crates of its Rattle library and the Bazel modules it bundles.
+/// The option of a toolchain's rule for a library crate that says whether the crate has its tests. Turned off, they are not
+/// built or proved with it, and the cans that only they need are asked for by nothing.
+pub const HAS_TESTS: &str = "has_tests";
+
+/// Whether the rules of a toolchain, its rules.bzl, have [`HAS_TESTS`].
+pub fn can_leave_tests_out(rules: &str) -> bool {
+    let signature = rules.split_once("\ndef rattle_library(").and_then(|(_, rest)| rest.split_once("):\n")).map(|(signature, _)| signature);
+    signature.is_some_and(|s| s.split(',').any(|p| p.split('=').next().is_some_and(|name| name.trim() == HAS_TESTS)))
+}
+
+/// What of a toolchain a crate is held against: the names it takes, which are those of the crates of its Rattle library and of the Bazel
+/// modules it bundles, and whether its rules can leave a crate's tests out.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ToolchainNames {
     pub crates: BTreeSet<String>,
     pub modules: BTreeSet<String>,
+    pub can_leave_tests_out: bool,
+}
+
+/// A toolchain's Bazel rules for Rattle, by path from its folder.
+pub fn rules_file(bazel: &ToolchainBazel) -> String {
+    format!("{}/bazel/rules.bzl", bazel.module)
 }
 
 impl ToolchainNames {
-    /// Reads them from the toolchain's inventory, files.sha256, which lists every file it has.
+    /// Reads the names from the toolchain's inventory, files.sha256, which lists every file it has. What its rules can do is
+    /// not read, and is taken as not.
     pub fn read(inventory: &[u8], bazel: &ToolchainBazel) -> ToolchainNames {
         let library = format!("{}/library/", bazel.module);
         let modules = format!("{}/modules/", bazel.registry);

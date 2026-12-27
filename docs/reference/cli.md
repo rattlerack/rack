@@ -190,11 +190,11 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `toolchain remove ID` | Removes installed toolchain ID. Refused for the default toolchain and for a toolchain in use. | `{id, removed}` |
 | `toolchain use ID` | Selects toolchain ID for the project in the current folder, and [installs it](#a-missing-toolchain) if it is not: changes `toolchain` in `rack.toml` and nothing else there. In a workspace, it changes every member's, since they share one. | `{id, lockStale, skillsStale}`; `skillsStale` is true when the project has [an agent's skills](#an-agents-skills) for another toolchain |
 | `init NAME --kind bin\|lib [--toolchain ID] [--skills]` | Makes the project NAME in a new folder NAME: `rack.toml`, the kind's template source, specs and proofs, and the generated Bazel files. A library's specs declare [what its functions may do](registry.md#what-a-cans-functions-may-do): nothing beside giving their results. `--toolchain` defaults to the default toolchain; when no toolchain is installed, the one this rack ships with is installed and becomes the default. Below a [workspace](#workspaces), it adds the project to the members, and the toolchain is theirs; where the members would be no workspace with it, or the list cannot take its folder, it is refused and nothing is made. A name that is [already taken](#names-already-taken) is refused. `--skills` writes [the skills of an AI agent](#an-agents-skills) too, at the top of a workspace. | `{path, name, toolchain}`, and with `--skills` `skills`, the paths of their files |
-| `add NAME@MINIMUM...` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none. The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
-| `remove NAME...` | Removes direct dependencies. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
-| `update NAME@MINIMUM...` | Changes direct dependencies' minimums and locks again, all together or not at all. | as `lock` |
+| `add NAME@MINIMUM... [--test]` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none; with `--test`, to [`test-dependencies`](#cans-for-the-tests-alone). The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
+| `remove NAME...` | Removes direct dependencies, from whichever table has them. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
+| `update NAME@MINIMUM...` | Changes direct dependencies' minimums, in whichever table has them, and locks again, all together or not at all. | as `lock` |
 | `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and toolchain, fetches and checks the selected archives, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files and keeps the old ones in `.rack/reports/`. The same manifest and catalog give the same lock bytes. | `{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}` |
-| `deps` | The locked graph, from the project alone. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies}]` |
+| `deps` | The locked graph, from the project alone. `label` is `direct` for a can that a `[dependencies]` names, `transitive` for one that those need, and `test` for one that only the tests need, named or not. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies, testDependencies}]` |
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
 | `build` | Builds the project from its lock, and copies the result to `.rack/out/`. A program's executable is `.rack/out/NAME`. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. On a Mac `.rack/out/NAME.verdict.reach.json` stands beside a program: the compiler's own words on [what its verdict does not cover](../explanation/trust-and-proofs.md). `build` says what holds for the program's threads, when it can start any, and `verify` writes all of it into the trust report. | `{target, artifactPath, toolchain, proofsChecked, proofResults}`, and for a Mac's program `reach`, that file as `{target, startsThreads, notes, threadNotes}`, with `threadNotes` only of a program that can start threads. `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results |
@@ -620,7 +620,7 @@ its `src/`, `specs/`, `proofs/` or `lemmas/`. rack refuses the workspace, naming
 two members have one name, they select different toolchains, one depends on a member that is a program or that is older than
 it asks for or of another major version, or they depend on each other in a cycle.
 
-In a member's `dependencies`, a member's name is that member, never a can of the registry, and so it is for a can that asks
+In a member's `dependencies` and `test-dependencies`, a member's name is that member, never a can of the registry, and so it is for a can that asks
 for the name.
 
 ## The manifest
@@ -651,11 +651,29 @@ packets = "1.0.0"
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib. Only publishing needs them. |
 | `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false`. It needs rack 0.118 or newer: `rack --version` says which you have. |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
+| `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is in one of the two tables. It needs rack 0.226 or newer |
 
 rack refuses any other key, a key given twice and a value of the wrong type, naming the field and its line.
 `rack add`, `remove`, `update` and `toolchain use` change only the entry they are about: the layout and the
 comments stay as you wrote them. The lock names the manifest by its content, so spacing, key order and
 comments never make it stale, and neither does the project's own `version`; any other changed value does.
+
+### Cans for the tests alone
+
+```toml
+[test-dependencies]
+snakebyte = "1.0.0"
+```
+
+The crate's tests, those in `#[test]` functions and `#[cfg(test)]` modules, can use such a can as they use any other. The crate itself cannot: naming the
+can outside the tests is an error of the build.
+
+They are resolved, locked and fetched together with the other dependencies, in the project itself and in its
+[workspace](#workspaces), where each crate is built with its tests: a member's tests may use another member, and a cycle through them is refused as any other is. Whoever uses the
+published crate gets it without its tests, and neither locks, fetches nor proves the cans that only they need.
+
+A library needs a toolchain that can leave its tests out. Rattle toolchain 0.3.58 cannot, and `rack lock` refuses the table with it, naming the
+toolchain. A program's tests are never left out, so it takes any toolchain.
 
 ### Names already taken
 

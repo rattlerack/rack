@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ToolchainManifest, WorkspaceFile};
+use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ReadFrom, ToolchainManifest, WorkspaceFile};
 
 use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
@@ -250,7 +250,7 @@ impl Workspace {
         for name in self.order.iter().rev().filter(|n| self.by_name(n).is_some()) {
             if wanted.contains(name.as_str()) {
                 let m = self.by_name(name).expect("a name of the order");
-                wanted.extend(m.manifest.dependencies.keys().map(String::as_str).filter(|n| self.by_name(n).is_some()));
+                wanted.extend(m.manifest.asks(ReadFrom::Folder).keys().filter_map(|n| self.by_name(n)).map(|m| m.manifest.name.as_str()));
             }
         }
         self.ordered().filter(|m| wanted.contains(m.manifest.name.as_str())).collect()
@@ -268,7 +268,7 @@ fn infos(members: &[Member]) -> Vec<MemberInfo> {
             version: m.manifest.version.clone(),
             toolchain: m.manifest.toolchain.clone(),
             inside: inside(&folders, &m.folder),
-            dependencies: m.manifest.dependencies.clone(),
+            dependencies: m.manifest.asks(ReadFrom::Folder),
         })
         .collect()
 }
@@ -289,7 +289,7 @@ fn refusal(members: &[Member], why: Refusal) -> Error {
         }
         Refusal::OnProgram { member, dependency } => (format!("{member} depends on {dependency}, which is a program: only a library crate can be used"), vec![member, dependency]),
         Refusal::NotGiven { member, dependency } => {
-            let (asked, own) = (&named(&member).manifest.dependencies[&dependency], named(&dependency));
+            let (asked, own) = (&named(&member).manifest.asks(ReadFrom::Folder)[&dependency], named(&dependency));
             (format!("{member} asks for {dependency} {asked}, and {} is {}", own.folder, own.manifest.version), vec![member, dependency])
         }
         Refusal::Cycle(path) => (format!("members depend on each other in a cycle: {} → {}", path.join(" → "), path[0]), path),

@@ -183,11 +183,15 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | `recipe` | a recipe for a library whose folder has a `rack.toml` |
 | `unpublished` | a member of a workspace that depends on another member the registry has not published in that version |
 | `uncommitted` | in a git repository, a can file that is not what the commit has, or no commit |
-| `toolchain`, `dependency` | a toolchain that is not active; a dependency whose minimum version is not an active release checked with the toolchain |
+| `toolchain`, `dependency` | a toolchain that is not active, or that cannot leave the tests out of a crate with [`test-dependencies`](cli.md#cans-for-the-tests-alone); a dependency, the tests' own among them, whose minimum version is not an active release checked with the toolchain |
 
 A crate [without tests](cli.md#a-project-without-tests) is accepted. Its proof report then has no `test`, and its `tests` is empty; its
 page says that it has none. rack 0.130.5387 and older refuse to lock or build a project that uses it, with `INTEGRITY`
 (exit 4); they use every other can as before.
+
+A crate may have [cans that only its tests need](cli.md#cans-for-the-tests-alone). The registry builds and tests the crate with them, so the graph in its
+proof report lists them. `rack info` and the catalog do not: they are nothing to a project that uses the crate. That project needs rack 0.226 or newer. An older
+one refuses the crate with `INTEGRITY` (exit 4), since its `rack.toml` has a key that it does not know; it uses every other can as before.
 
 A crate may declare [`const-eval`](cli.md#the-manifest) in its `rack.toml`. Its own `BUILD.bazel` carries the setting, so
 a project that depends on the crate declares nothing.
