@@ -135,7 +135,7 @@ pub fn published_cans_take_another_toolchain() -> Outcome {
     let built = user.cli(&rack, &project, 0, &["build"]);
     if able {
         let mut taken = 0;
-        let report: Value = serde_json::from_slice(&fs::read(project.join(".rack/reports/proof-results.json")).unwrap()).unwrap();
+        let report: Value = serde_json::from_slice(&fs::read(user.kept(&project, "reports/proof-results.json")).unwrap()).unwrap();
         for name in SEEDS {
             let steps: Vec<_> = report["steps"].as_array().unwrap().iter().filter(|s| text(&s["step"]).starts_with(&format!("@{name}//"))).collect();
             assert!(!steps.is_empty() && steps.iter().all(|s| s["taken"] == "published"), "{name}: {report}");
