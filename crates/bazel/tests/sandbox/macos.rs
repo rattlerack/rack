@@ -19,7 +19,7 @@ use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 use crate::try_one::{refused_inside, trying};
 
-pub const TESTS: [Test; 18] = [
+pub const TESTS: [Test; 19] = [
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("the_probe_holds", the_probe_holds),
     ("the_users_files_cannot_be_read", the_users_files_cannot_be_read),
@@ -38,6 +38,7 @@ pub const TESTS: [Test; 18] = [
     ("a_sandbox_ends_with_a_rack_that_is_killed", a_sandbox_ends_with_a_rack_that_is_killed),
     ("limits_hold", limits_hold),
     ("a_c_program_is_compiled", a_c_program_is_compiled),
+    ("the_systems_programs_are_found_by_name", the_systems_programs_are_found_by_name),
 ];
 
 pub fn sandbox() -> Result<Sandbox, String> {
@@ -372,6 +373,13 @@ fn limits_hold() -> Outcome {
         }
         nothing_left(&s);
     }
+    Ok(())
+}
+
+// A toolchain's rules check files with sha256sum, which macOS has in /sbin.
+fn the_systems_programs_are_found_by_name() -> Outcome {
+    let (res, out, err) = run(&sandbox()?, Spec { command: cmd("printf rack | sha256sum"), limits: test_limits(), ..Spec::default() });
+    assert!(res.exit_code == 0 && out == "8e9d1a8d5b1863f1e99ed1bd8a1b7bd1ea8e19f704f5859adbcf5cdce5ca7cd9  -\n", "{res:?} {out} {err}");
     Ok(())
 }
 

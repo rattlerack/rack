@@ -26,8 +26,8 @@ const DEVELOPER_TOOLS: &str = "/Library/Developer/CommandLineTools";
 
 /// What the environment has of a Mac's own. The tools are found themselves, and not by the programs of
 /// the same names in /usr/bin, which look for the Xcode that the user selected and write a cache of
-/// their own.
-pub(crate) const PATH: &str = "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin";
+/// their own. macOS has some that a build needs in its folders for administration, such as /sbin/sha256sum.
+pub(crate) const PATH: &str = "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 pub(crate) const SDK: &str = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -77,6 +77,7 @@ const PROFILE: &str = r#"(version 1)
   (allow file-read* file-map-executable process-exec (subpath path))
   (allow file-read-metadata (path-ancestors path)))
 (given "/bin")
+(given "/sbin")
 (given "/usr/bin")
 (given "/usr/lib")
 (given "/usr/libexec")
