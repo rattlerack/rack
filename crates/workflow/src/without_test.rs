@@ -6,11 +6,11 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 
 use rack_bazel::{Confine, KeptResults, RunResult, Spec};
-use rack_failure::Result;
+use rack_failure::{Code, Result};
 use rack_transport::Cancel;
 
 use crate::proofs_test::{record_of, results_with};
-use crate::workflow_test::{MacProject, told};
+use crate::workflow_test::{MacProject, told, want_code};
 use crate::*;
 
 /// The proof steps of a crate that Rattle's rules make, by what they write.
@@ -164,4 +164,54 @@ fn linux_is_as_it_was() {
     let built = build(&e, &p.dir, &Pick::Here, false).unwrap();
     let ran = played.0.lock().unwrap().clone();
     assert_whole(&built, &ran, &p.f.said());
+}
+
+const LINUX_ALONE: &str = "//! A can.\n#![targets(\"x86_64-linux\")]\npub fn f() {}\n";
+
+// Rattle builds no can without its proofs on a platform that the can's source leaves out. Each such can is named at once, with
+// those above it, whatever they say themselves, and Bazel does not start.
+#[test]
+fn a_can_that_names_other_platforms_alone_is_refused_before_the_build() {
+    let library = |name: &str, below: &[(&str, &str)], source: &str| rack_registrytest::Library::new(name, "1.0.0", below, source.into(), &["0.1.0"]);
+    let p = MacProject::of(LINUX_ALONE, &[library("cog", &[], &format!("\n{LINUX_ALONE}")), library("frame", &[("wire", "1.0.0")], "pub fn f() {}\n"), library("plain", &[], "pub fn f() {}\n")]);
+    let refused = |what: &str, (result, ran, said): (Result<()>, Vec<Ran>, String)| {
+        let e = result.expect_err(what);
+        assert!(ran.is_empty() && !said.contains("warning:"), "{what}: {ran:?} {said}");
+        assert_eq!((e.code, e.details["cans"].as_str(), e.details["target"].as_str()), (Code::Resolution, "cog@1.0.0,wire@1.0.0", "aarch64-macos"), "{what}: {e}");
+        assert_eq!(
+            e.message,
+            "your project uses cans that do not support aarch64-macos. cog 1.0.0: line 3 of its src/lib.rt names x86_64-linux alone, in #![targets(…)]; wire 1.0.0, which frame 1.0.0 needs: line 2 of its src/lib.rt names x86_64-linux alone, in #![targets(…)]. The author of each has to add \"aarch64-macos\" to that line, in a new version",
+            "{what}"
+        );
+    };
+    refused("a build", on(&p, |e| build(e, &p.dir, &Pick::Here, false).map(|_| ())));
+    refused("a test", on(&p, |e| test(e, &p.dir, &Pick::Here, false, None).map(|_| ())));
+    let sink = || Arc::new(Mutex::new(Vec::<u8>::new()));
+    refused("a run", on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], sink(), sink()).map(|_| ())));
+}
+
+// Beside a can with no proofs, one that is proved is compiled unproved all the same.
+#[test]
+fn a_proved_can_that_names_other_platforms_alone_is_refused_beside_one_without_proofs() {
+    let p = MacProject::of(LINUX_ALONE, &[rack_registrytest::Library::new("plain", "1.0.0", &[], "pub fn f() {}\n".into(), &["0.1.0"])]);
+    p.prove(&p.report(&results_with(&p.catalog.files[1].archive.sha256).0));
+    let (result, ran, _) = on(&p, |e| build(e, &p.dir, &Pick::Here, false));
+    want_code("wire is proved here, and plain is not", result, Code::Resolution, "wire 1.0.0: line 2");
+    assert!(ran.is_empty(), "{ran:?}");
+}
+
+#[test]
+fn a_can_that_names_other_platforms_alone_is_built_where_all_is_proved() {
+    let p = MacProject::of(LINUX_ALONE, &[]);
+    want_code("before it is proved", on(&p, |e| build(e, &p.dir, &Pick::Here, false)).0, Code::Resolution, "a can that does not support aarch64-macos. wire 1.0.0: line 2");
+    on(&p, |e| verify(e, &p.dir, &Pick::Here, false).expect("verify leaves nothing out"));
+    let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert_whole(&built, &ran, &said);
+}
+
+#[test]
+fn a_can_that_names_this_platform_too_is_built_and_warned_of() {
+    let p = MacProject::of("#![targets(\"x86_64-linux\", \"aarch64-macos\")]\npub fn f() {}\n", &[]);
+    let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert!(built.not_proved.len() == 1 && ran.len() == 1 && said.matches(WARNING).count() == 1, "{built:?} {said}");
 }

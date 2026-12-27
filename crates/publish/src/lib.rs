@@ -18,6 +18,7 @@ mod publication;
 mod review;
 mod snapshot;
 mod state;
+mod targets;
 mod tree;
 
 pub use archive::{archive_name, archive_root, file_hashes, pack};
@@ -34,6 +35,7 @@ pub use recipe::{Name as CanFile, Origin, Packaged, RecipeRefusal, package_head,
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, report_name, results_name, review};
 pub use snapshot::{PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_platforms, snapshot_file, unwritable, write_new};
 pub use state::{CONFIG_FILE, LEDGER_DIR, PLATFORMS_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
+pub use targets::{OtherTargets, other_targets, target_of};
 pub use tree::{Compared, Difference, File, FileState, Git, Tree, clean_path, github_repository, read_dir, read_regular};
 
 #[cfg(test)]

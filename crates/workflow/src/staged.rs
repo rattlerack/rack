@@ -245,6 +245,12 @@ impl Staged {
         !self.without.is_empty() && self.cans_below(name).iter().any(|can| self.without.contains(*can))
     }
 
+    /// The cans that must build with no proof: those below a member that gets no verdict, proved or not, since Rattle compiles
+    /// the whole of such a member unproved.
+    pub(crate) fn cans_built_unproved(&self) -> BTreeSet<String> {
+        self.targets.iter().filter(|n| self.lacks_proofs(n)).flat_map(|n| self.cans_below(n)).map(String::from).collect()
+    }
+
     /// Whether this run leaves out the proofs of any library.
     fn leaves_out(&self) -> bool {
         self.targets.iter().any(|n| self.lacks_proofs(n))

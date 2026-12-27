@@ -90,6 +90,9 @@ the can on your computer, which could take hours. It builds it, proves your own 
 such can by name, in every build and test. The warning names the platforms that the can is proved on, if there are
 any. A can whose results are published for your platform gives no warning.
 
+A can may say in its source which platforms it supports, in `#![targets(…)]`. One that leaves yours out cannot be built without its proofs. A
+build that needs that stops before it starts, and names each such can: its author has to add your platform, in a new version.
+
 What you trust is then more: **nobody has checked on your platform that such a can keeps its promises**, and the proofs of your own code hold
 only if it does. A program that uses one, itself or through another can, is not proved as a whole. Rattle gives its verdict, which reaches the
 machine code, only to a program whose libraries are all proved. Of a build without it, Rattle's own documentation says that it "guarantees

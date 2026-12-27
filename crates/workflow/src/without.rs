@@ -6,7 +6,11 @@
 use std::collections::BTreeSet;
 
 use rack_bazel::can_repo;
+use rack_failure::{Code, Error, Result};
+use rack_publish::{archive_root, other_targets, target_of};
 use rack_schema::LockedCan;
+
+use crate::staged::Staged;
 
 /// A library whose proofs a run left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +67,39 @@ pub(crate) fn proofs_of(name: &str, graph: &[LockedCan]) -> String {
 /// The cans that these direct dependencies reach.
 pub(crate) fn reached_from<'a>(direct: impl Iterator<Item = &'a String>, graph: &'a [LockedCan]) -> BTreeSet<&'a str> {
     direct.flat_map(|name| reached(name, graph)).collect()
+}
+
+/// Refuses a run that builds a can without proofs on a platform that the can's own source leaves out, naming every such can and
+/// those that need it.
+pub(crate) fn check_targets(st: &Staged, platform: &str) -> Result<()> {
+    let used = st.cans_built_unproved();
+    if used.is_empty() {
+        return Ok(());
+    }
+    let target = target_of(platform)?;
+    let (graph, archives) = match (&st.expect, &st.cas_dir) {
+        (Some(graph), Some(cas)) => (graph, cas.join("sha256")),
+        _ => return Err(Error::new(Code::Internal, "a build that leaves out proofs needs the locked graph and its archives")),
+    };
+    let (mut refused, mut keys) = (Vec::new(), Vec::new());
+    for can in graph.iter().filter(|c| used.contains(&c.name)) {
+        let key = rack_registry::key(&can.name, &can.version);
+        let read = |path: &str| {
+            let archive = std::fs::File::open(archives.join(&can.archive_sha256)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot open the archive of {key}")))?;
+            rack_transport::read_member(archive, &format!("{}/{path}", archive_root(&can.name, &can.version)), rack_transport::CAN_LIMITS.file_bytes)
+        };
+        if let Some(other) = other_targets(target, read)? {
+            let above: Vec<String> = graph.iter().filter(|c| c.name != can.name && used.contains(&c.name) && reached(&c.name, graph).contains(can.name.as_str())).map(|c| format!("{} {}", c.name, c.version)).collect();
+            let needed = if above.is_empty() { String::new() } else { format!(", which {} needs", above.join(" and ")) };
+            refused.push(format!("{} {}{needed}: {other}", can.name, can.version));
+            keys.push(key);
+        }
+    }
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let (what, who) = if refused.len() == 1 { ("a can that does", "Its author has") } else { ("cans that do", "The author of each has") };
+    Err(Error::new(Code::Resolution, format!("your project uses {what} not support {target}. {}. {who} to add \"{target}\" to that line, in a new version", refused.join("; "))).with("cans", keys.join(",")).with("target", target))
 }
 
 /// The package of the stage that asks for the proofs of the project's own crates, and of cans whose proofs are part of the

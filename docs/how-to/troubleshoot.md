@@ -117,6 +117,9 @@ not checked with your toolchain, two cans need different major versions of a thi
 cycle or passes 256 cans. The message names the can. Change the minimum (`rack update`), or
 choose a version `rack info NAME` lists as active for your toolchain.
 
+"your project uses a can that does not support" your platform: the can's source names other platforms alone, and its proofs are not published for
+yours, so it [cannot be built](../explanation/trust-and-proofs.md#a-can-without-published-proofs). Use a version that names yours, or ask its author for one.
+
 ## BUILD_FAILED, PROOF_FAILED, TEST_FAILED (exit 6)
 
 Your code does not compile, a contract or proof does not check, or a test fails. rack prints what failed

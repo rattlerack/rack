@@ -453,9 +453,14 @@ pub(crate) struct MacProject {
 
 impl MacProject {
     pub fn new() -> MacProject {
+        MacProject::of("pub fn f() {}\n", &[])
+    }
+
+    /// The same, whose can wire has this source, and which uses these cans too.
+    pub fn of(source: &str, others: &[rack_registrytest::Library]) -> MacProject {
         let f = Fixture::new();
         let (mac, before) = f.mac();
-        let library = rack_registrytest::Library::new("wire", "1.0.0", &[], "pub fn f() {}\n".into(), &["0.1.0"]);
+        let library = rack_registrytest::Library::new("wire", "1.0.0", &[], source.into(), &["0.1.0"]);
         let archive = library.archive().unwrap();
         let mut can = library.record(&archive, before.issued);
         let toolchain = &before.toolchains[0];
@@ -486,12 +491,19 @@ impl MacProject {
         f.origin.put(&can.proof_report_url_by_toolchain["0.1.0"], report);
         f.origin.put(&can.archive.url, archive);
         let mut catalog = before.next();
+        for other in others {
+            let archive = other.archive().unwrap();
+            let can = other.record(&archive, before.issued);
+            f.origin.put(&can.archive.url, archive);
+            catalog.cans.push(can);
+        }
         catalog.cans.push(can);
         catalog.serve(&f.origin);
 
         let dir = f.project("app", "bin");
         let mut m = rack_project::read_manifest(&dir).unwrap();
         m.dependencies.insert("wire".into(), "1.0.0".into());
+        m.dependencies.extend(others.iter().map(|o| (o.name.clone(), o.version.clone())));
         std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
         std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
         std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap()).unwrap();

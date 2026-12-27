@@ -433,8 +433,9 @@ fn names_of(cans: &[NotProved]) -> String {
 }
 
 /// Has a run leave out the proofs that it need not have: of each can that its members use and that neither the registry
-/// proved for this platform nor this computer. The user is told of each by its name.
-fn leave_out(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Vec<NotProved> {
+/// proved for this platform nor this computer. The user is told of each by its name. It fails when a can's own source leaves
+/// this platform out: Rattle builds no such can without its proofs, and would say so late, and of one can alone.
+fn leave_out(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Result<Vec<NotProved>> {
     let (toolchain, archive, platform) = (&pr.inst().manifest, &pr.inst().record.archive_sha256, e.manager.host.platform());
     let able = crate::proofs::takes_results(toolchain);
     let used = st.cans_used();
@@ -444,9 +445,10 @@ fn leave_out(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Vec<N
         .filter(|(can, proved)| library(able, purpose, proved.here.is_some(), crate::proofs::proved_here(e, archive, &can.name, &pr.l.cans)) == Library::Without)
         .map(|(can, proved)| NotProved { name: can.name.clone(), version: can.version.clone(), platforms: proved.platforms.iter().map(|p| p.to_string()).collect() })
         .collect();
-    left_out.iter().for_each(|can| e.progress.warning(can.warning(&platform)));
     st.without = left_out.iter().map(|can| can.name.clone()).collect();
-    left_out
+    crate::without::check_targets(st, &platform)?;
+    left_out.iter().for_each(|can| e.progress.warning(can.warning(&platform)));
+    Ok(left_out)
 }
 
 /// What the step of the proof results comes to with a toolchain that cannot take any.
@@ -509,7 +511,7 @@ fn build_prepared(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let result = (|| {
         let reusing = reusing(e, pr, Purpose::Build)?;
         st.results = reusing.as_ref().map(Reusing::given);
-        let not_proved = leave_out(e, pr, &mut st, Purpose::Build);
+        let not_proved = leave_out(e, pr, &mut st, Purpose::Build)?;
         let step = e.progress.begin("build");
         e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = build_staged(e.cancel, &*s, &st, &out);
@@ -572,7 +574,7 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>)
         st.only = only.map(str::to_string);
         let reusing = reusing(e, pr, Purpose::Test)?;
         st.results = reusing.as_ref().map(Reusing::given);
-        let not_proved = leave_out(e, pr, &mut st, Purpose::Test);
+        let not_proved = leave_out(e, pr, &mut st, Purpose::Test)?;
         let step = e.progress.begin("build and tests");
         e.progress.working_on(shown(&st, str::to_string));
         let (run, err) = test_staged(e.cancel, &*s, &st, &out);

@@ -14,6 +14,7 @@ use crate::publication::{Uploads, check_report, make_temp_dir, read_asset};
 use crate::review::{asset_url, report_name, results_name};
 use crate::snapshot::{prepare_out, write_new};
 use crate::state::State;
+use crate::targets::{other_targets, target_of};
 use crate::tree::{Tree, read_dir};
 
 /// The file of a platform's checked build that says what it proved: the record for the platform list.
@@ -67,21 +68,11 @@ impl Release {
 
 /// Refuses a release whose crate says that it does not support the platform, which the compiler would only after most of a build.
 fn check_targets(r: &Release) -> Result<()> {
-    let target = rack_schema::rattle_target(&r.file.platform).ok_or_else(|| Error::new(Code::Internal, format!("no target of Rattle's is known for {}", r.file.platform)))?;
-    let root = ["src/lib.rt", "src/lib.rs"].into_iter().find_map(|p| Some((p, std::str::from_utf8(r.tree.get(p)?).ok()?)));
-    if let Some((path, text)) = root
-        && let Some((line, targets)) = rack_source::written_targets(text)
-        && !targets.iter().any(|t| t == target)
-    {
-        let (name, version) = (&r.record.name, &r.record.version);
-        return Err(policy_error(
-            RULE_SOURCE,
-            path,
-            format!("{name}@{version} does not support {target}: line {line} of its {path} names {} alone, in #![targets(…)]. Its author adds \"{target}\" to that line, or takes the line out, in a new version", targets.join(" and ")),
-        )
-        .with("line", line.to_string()));
-    }
-    Ok(())
+    let target = target_of(&r.file.platform)?;
+    let Some(other) = other_targets(target, |path| Ok(r.tree.get(path).map(<[u8]>::to_vec)))? else { return Ok(()) };
+    let (name, version) = (&r.record.name, &r.record.version);
+    Err(policy_error(RULE_SOURCE, other.path, format!("{name}@{version} does not support {target}: {other}. Its author adds \"{target}\" to that line, or takes the line out, in a new version"))
+        .with("line", other.line.to_string()))
 }
 
 /// The address that a file of a release is published at.
