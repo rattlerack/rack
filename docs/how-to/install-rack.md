@@ -17,8 +17,9 @@ brew install rattlerack/tap/rack
 It needs Apple's Command Line Tools, which Homebrew installs too (`xcode-select --install`), 12 GiB of memory and 10 GiB of free disk. Nothing else has to be
 installed, and [`rack doctor`](troubleshoot.md) names what is missing.
 
-The cans in the registry today are for Linux alone, so a project on a Mac cannot use them yet; versions for the Mac follow. Your own code builds, and so does
-any can whose crate names `aarch64-macos` or no platform.
+Each can in the registry today is made for Linux and names it alone, so none is promised for a Mac. One whose code needs nothing of Linux may still build there;
+rack then checks every proof on your Mac, as for your own code. Versions made for the Mac follow. Your own code builds, and so does any can whose crate names
+`aarch64-macos` or no platform.
 
 rack is signed and not notarized by Apple. macOS runs what Homebrew or `curl` brings, and refuses a copy that a browser downloaded, until you allow it in
 System Settings, under Privacy & Security.
