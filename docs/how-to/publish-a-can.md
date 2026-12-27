@@ -1,15 +1,15 @@
 ---
-title: Submit a crate
-description: Name a Rattle crate, prepare it, and open a pull request to have it in the registry.
+title: Publish a Rattle crate
+description: Name a Rattle library, prepare it, and open a pull request to have it in the registry of crates.
 order: 5
 ---
 
-This guide is for the author of a library crate: naming it, getting it ready for the registry, submitting it, and withdrawing a version.
+This guide is for the author of a Rattle library: naming it, preparing it, having it added to the registry by a pull request, and withdrawing a version.
 Published there, the crate is a **can**: its source, specifications and proofs, in one
 archive that never changes, which anyone adds to a project with `rack add NAME`.
 
 You need rack with its toolchain, on [a host that has what a build needs](../reference/release.md#supported-platform):
-[Install rack and the Rattle toolchain](install-rack.md). `rack search` and `rack can list` work elsewhere too;
+[Install Rattle and rack](install-rack.md). `rack search` and `rack can list` work elsewhere too;
 `rack lock` and `rack can prepare` do not.
 
 A library can be published when:
@@ -159,59 +159,8 @@ The same source always gives the same archive, byte for byte.
 
 ## Check it on each push
 
-GitHub can check the library on each push to its default branch and in each pull request, as `rack can prepare` does. Commit
-`rack.lock`, then add `.github/workflows/check.yml` to the repository:
-
-```yaml
-on:
-  push:
-    branches: [main]
-  pull_request:
-  schedule:
-    - cron: '23 5 * * 1'
-permissions:
-  contents: read
-jobs:
-  check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: rattlerack/check-can@588a50f46d7b9763bbce7593f9881e78380247be # v0.3.59
-```
-
-For `main`, put the name of the repository's default branch; any other branch is checked once it has a pull request.
-The line names release v0.3.59 of the action by its commit, so it always runs the same action. For a newer one, take the commit and the
-version of [its newest release](https://github.com/rattlerack/check-can/releases/latest).
-
-It installs rack and the toolchain that `rack.lock` names, checks every proof, runs the tests, and holds the library to
-[the publication policy](../reference/registry.md#the-publication-policy). A goal that is not proved, a contract that the compiler
-refuses and a test that fails are shown at their lines in the pull request, up to ten of them. The summary of the run has all that
-rack reported, and names the rack and the toolchain that checked.
-
-- **The library is in a folder of the repository**: name the folder.
-- **The library is not meant for the registry**: set `for-registry` to `false`. The proofs are checked and the tests run, and nothing
-  asks for a licence, a description or a homepage. A program is checked so without the setting.
-
-```yaml
-      - uses: rattlerack/check-can@588a50f46d7b9763bbce7593f9881e78380247be # v0.3.59
-        with:
-          folder: libs/snakebyte
-          for-registry: false
-```
-
-What can change between two runs, and what cannot:
-
-- **The toolchain is the one in `rack.lock`.** A pull request that changes the lock is checked with the toolchain it selects, and the
-  summary says when that is not the default branch's. Look at such a change before you merge it.
-- **rack is always the newest.** A new rack can refuse what an older one took, so a library that passed yesterday can fail today
-  without a change of yours. The weekly run, `schedule`, finds that when you do not push. The summary says why it failed, and links to what
-  to do.
-- **Only the toolchain's archive is kept between runs**, from a push to the default branch, and rack checks it each time. No proof
-  result is kept, so no run rests on what another one, or somebody else's pull request, says it proved.
-
-Keep the event `pull_request`, and do not put `pull_request_target` in its place: that one runs a stranger's code with your
-repository's rights. The repository has to be public, since GitHub's machines for private ones have less memory than a build needs.
+GitHub can check the library on each push and in each pull request, as `rack can prepare` does:
+[Check Rattle proofs in GitHub Actions](check-in-github-actions.md) has the file to add.
 
 ## Submit it
 
@@ -244,7 +193,7 @@ An author may want the repository to stay plain Bazel, with no `rack.toml` and n
 [recipe](../reference/registry.md#recipes): its `rack.toml`, which lies in the index of cans beside the entry. Its author can write
 one, and so can anyone else to whom the author has agreed.
 
-You need rack on a host that has what a build needs: [Install rack and the Rattle toolchain](install-rack.md).
+You need rack on a host that has what a build needs: [Install Rattle and rack](install-rack.md).
 
 If the crate is listed already, go to [Submit its next version](#submit-its-next-version). For a new one:
 

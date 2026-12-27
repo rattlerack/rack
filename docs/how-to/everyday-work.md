@@ -1,11 +1,11 @@
 ---
-title: Developing Rattle projects with rack
+title: Check, test and release Rattle code
 description: Check an edit in seconds, read a proof that fails, find a bug, and build, measure and release a Rattle program.
 order: 2
 ---
 
-This guide is for writing Rattle with rack once you have made a project: checking an edit, reading what failed,
-finding a bug, building, measuring and releasing. It assumes [rack and its toolchain](install-rack.md). Run every command in the project's folder.
+This guide is for writing Rattle day to day: checking an edit in seconds, reading a proof that fails, finding a bug, and
+building, measuring and releasing a program. It assumes [rack and its toolchain](install-rack.md). Run every command in the project's folder.
 
 In short: edit and `rack check` until nothing is open, `rack test` when the code does something new, and
 `rack build` or `rack verify` before you rely on it.
@@ -186,7 +186,7 @@ The setting is for the crate that has the constant. A project that depends on it
    `rack verify` writes `.rack/reports/trust-report.md`: what was checked, and what that trusts.
 3. Commit, and tag the commit.
 4. Give a program's users the file in `.rack/out/` that `rack build` made. To publish a library, see
-   [Submit a crate](publish-a-can.md).
+   [Publish a Rattle crate](publish-a-can.md).
 
 ## Use rack from a script or an agent
 

@@ -1,10 +1,10 @@
 ---
-title: The registry of cans
+title: The registry of Rattle crates
 description: How to search the registry of Rattle crates, and what a crate must be to be in it.
 order: 3
 ---
 
-How to search the registry of Rattle crates, how an author prepares one for it, and what the registry takes.
+How to search [the registry of Rattle crates](https://rattlerack.com/cans), how an author prepares one for it, and what a crate must be to be in it.
 
 ## Discovery commands
 

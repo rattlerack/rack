@@ -1,8 +1,11 @@
 # rack
 
-RattleRack is a developer distribution for the Rattle language: `rack`, a toolchain,
-project CLI written in Rust; a prebuilt, pinned Rattle toolchain; a curated registry
-of signed Rattle crates; and a reproducible, proof-enabled Bazel build workflow.
+rack is a community-made package manager and build tool for [Rattle](https://rattlerack.com/docs/explanation/what-is-rattle), Anthropic's
+research language for programs with checked proofs. With it come a prebuilt, pinned Rattle toolchain, a registry of Rattle crates, and Bazel
+builds that check every proof.
+
+**[Install Rattle on Linux and macOS](https://rattlerack.com/install)** · [Tutorial](https://rattlerack.com/docs/tutorials/first-program) ·
+[Rattle crates](https://rattlerack.com/cans) · [Documentation](https://rattlerack.com/docs)
 
 A **can**, short for rattle can, is a Rattle crate published in rack's registry: its source,
 specifications and proofs, in one archive that never changes. The registry checks every proof
@@ -24,16 +27,21 @@ before it publishes one, and `rack verify` checks them all again on your machine
 
 [docs/](docs/README.md) is the documentation for those who use rack, which [rattlerack.com](https://rattlerack.com/docs) shows.
 
-- Tutorial: [Your first Rattle program with rack](docs/tutorials/first-program.md)
-- How-to guides: [install rack and the Rattle toolchain](docs/how-to/install-rack.md),
-  [developing Rattle projects with rack](docs/how-to/everyday-work.md),
+- Tutorial: [a Rattle tutorial for your first program](docs/tutorials/first-program.md)
+- How-to guides: [install Rattle on Linux and macOS](docs/how-to/install-rack.md),
+  [check, test and release Rattle code](docs/how-to/everyday-work.md),
+  [work on several projects in one repository](docs/how-to/use-a-workspace.md),
   [build offline and on another host](docs/how-to/build-offline.md),
-  [submit a crate](docs/how-to/publish-a-can.md),
-  [set up a project for an AI agent](docs/how-to/work-with-an-ai-agent.md),
-  [troubleshoot](docs/how-to/troubleshoot.md)
-- Reference: [rack commands](docs/reference/cli.md), [platform, contents and limits](docs/reference/release.md),
-  [the registry](docs/reference/registry.md)
-- Explanation: [trust and proofs](docs/explanation/trust-and-proofs.md)
+  [publish a Rattle crate](docs/how-to/publish-a-can.md),
+  [check proofs in GitHub Actions](docs/how-to/check-in-github-actions.md),
+  [set up VS Code or Neovim](docs/how-to/use-an-editor.md),
+  [write Rattle with an AI agent](docs/how-to/work-with-an-ai-agent.md),
+  [fix build, proof and install errors](docs/how-to/troubleshoot.md)
+- Reference: [rack commands](docs/reference/cli.md), [platforms and limits](docs/reference/release.md),
+  [the registry of Rattle crates](docs/reference/registry.md)
+- Explanation: [what Rattle is](docs/explanation/what-is-rattle.md), [Rattle for Rust programmers](docs/explanation/rattle-for-rust-programmers.md),
+  [a package manager for Rattle](docs/explanation/package-manager.md), [Rattle, Verus and Lean](docs/explanation/rattle-verus-lean.md),
+  [what a Rattle proof means](docs/explanation/trust-and-proofs.md)
 
 ## Layout
 

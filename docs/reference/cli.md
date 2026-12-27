@@ -1,5 +1,5 @@
 ---
-title: rack command reference
+title: rack commands, for building and packaging Rattle
 description: Every command and flag of rack, its exit statuses and error codes, the files it keeps, and rack.toml.
 order: 1
 ---

@@ -1,12 +1,17 @@
 ---
-title: Install rack and the Rattle toolchain
-description: What rack, the package manager for the Rattle language, needs of your computer, and what it installs.
+title: Install Rattle on Linux and macOS
+description: Install the Rattle programming language prebuilt, with apt on Ubuntu and Debian or Homebrew on a Mac with Apple silicon. There is no compiler to build from source.
 order: 1
 ---
 
-rack is the package manager and build tool for the Rattle language. It installs the Rattle toolchain for you.
+To install Rattle, install rack with apt or Homebrew and run `rack setup`: it brings the Rattle compiler, the AnTT proof checker and
+the standard library, prebuilt. This is RattleRack's community-made build of Rattle, from [our own fork](https://github.com/rattlerack/rattle), and not
+Anthropic's own release.
 
-## On a Mac
+rack is a [package manager for Rattle](../explanation/package-manager.md) and its build tool. New to the language? Read
+[what Rattle is](../explanation/what-is-rattle.md).
+
+## Install on a Mac
 
 A Mac with Apple silicon and macOS 27 or later. [Homebrew](https://brew.sh) installs rack:
 
@@ -24,7 +29,7 @@ rack then checks every proof on your Mac, as for your own code. Versions made fo
 rack is signed and not notarized by Apple. macOS runs what Homebrew or `curl` brings, and refuses a copy that a browser downloaded, until you allow it in
 System Settings, under Privacy & Security.
 
-## On Linux
+## What Linux needs
 
 - Linux on x86-64 with AVX2. rack is tested on Ubuntu 24.04, Debian 12 and Debian 13;
 - 12 GiB of memory, and 10 GiB of free disk;
@@ -77,4 +82,4 @@ The [command reference](../reference/cli.md#commands) has the other commands, un
 
 ## Next
 
-[Your first Rattle program with rack](../tutorials/first-program.md) shows how a project is made, proved, tested and run.
+[The Rattle tutorial](../tutorials/first-program.md) shows how a project is made, proved, tested and run.

@@ -1,7 +1,7 @@
 ---
-title: Trust and proofs
+title: What a Rattle proof means, and what you trust
 description: What a checked Rattle proof means, what it does not mean, and what you trust when you use rack.
-order: 1
+order: 5
 ---
 
 What you trust when you use rack, what a proof it reports means, and what it does not mean.

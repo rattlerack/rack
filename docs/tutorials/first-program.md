@@ -1,11 +1,11 @@
 ---
-title: Your first Rattle program with rack
-description: Make a Rattle program with a proved contract, then test it, build it, run it and build it again offline.
+title: A Rattle tutorial for your first program
+description: A Rattle tutorial for beginners. Make a small program with a contract, have its proofs checked, test it, run it, and build it again offline.
 order: 1
 ---
 
-In this tutorial you make a Rattle program whose contract is its claim: that it exits with status 0.
-You build it with every proof checked, test it, run it, take its executable out, and then build it
+In this Rattle tutorial you make a small program with a contract, have its proofs checked, test it and run it.
+The contract is its claim: that it exits with status 0. Then you take its executable out, and build it
 again from a copy of the project, the second time with no network at all. You do not write Rattle
 code: `rack init` writes the program.
 
@@ -16,7 +16,7 @@ minutes, so allow an hour there.
 
 ## Before you start
 
-You need rack and the toolchain: see [Install rack and the Rattle toolchain](../how-to/install-rack.md). Check that all is ready:
+You need rack and the toolchain: see [Install Rattle on Linux and macOS](../how-to/install-rack.md). Check that all is ready:
 
 ```sh
 rack doctor
@@ -148,8 +148,8 @@ You installed a checked toolchain without building a compiler, built and tested 
 proof checked, ran it confined and unconfined, and reproduced the build from the project's files
 alone, offline. Next:
 
-- [Developing Rattle projects with rack](../how-to/everyday-work.md): the quick check, and reading what failed
+- [Check, test and release Rattle code](../how-to/everyday-work.md): the quick check, and reading what failed
 - [Build offline and on another host](../how-to/build-offline.md)
-- [Submit a crate](../how-to/publish-a-can.md)
-- [Trust and proofs](../explanation/trust-and-proofs.md): what those proofs mean, and what
+- [Publish a Rattle crate](../how-to/publish-a-can.md)
+- [What a Rattle proof means](../explanation/trust-and-proofs.md): what those proofs mean, and what
   they do not

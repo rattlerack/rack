@@ -1,11 +1,11 @@
 ---
-title: Troubleshoot rack
-description: What each error code of rack means, and what to do about it.
-order: 6
+title: Fix Rattle build, proof and install errors
+description: What each error of rack, the Rattle compiler and the proof checker means when you install, build or prove, and what to do about it.
+order: 9
 ---
 
-Every failure names its error code, says what is wrong and, where it can, what to do. With `--json`
-the code is `error.code` and the details are in `error.details`. Find the code below. The full list of
+Find the error code or the message that rack printed below, with its cause and what to do. With `--json`
+the code is `error.code` and the details are in `error.details`. The full list of
 codes and exit statuses is in [the command reference](../reference/cli.md#exit-statuses-and-error-codes).
 
 Start with `rack doctor`: it checks the host, rack itself, its catalog and the default toolchain, and names
@@ -210,7 +210,7 @@ command ends, even if it was killed.
 by Rattle, the toolchain, rack or another author, and the message says by which: give the library another.
 `uncommitted` means that a file of the can is not what the git commit has, or that the repository has no
 commit: commit the files it names, or restore them. See
-[Submit a crate](publish-a-can.md).
+[Publish a Rattle crate](publish-a-can.md).
 
 ## INTERNAL (exit 9)
 

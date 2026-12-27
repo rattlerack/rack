@@ -1,5 +1,5 @@
 ---
-title: Platforms, contents and limits
+title: Platforms and limits of the Rattle toolchain
 description: The platforms rack supports, what is installed with the Rattle toolchain, and the limits rack holds to.
 order: 2
 ---

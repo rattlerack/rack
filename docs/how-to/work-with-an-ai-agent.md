@@ -1,10 +1,10 @@
 ---
-title: Set up a project for an AI agent
+title: Write Rattle with Claude Code, Codex or Cursor
 description: Give Claude Code, Codex, Cursor or another agent the skills it needs to write and prove Rattle in your project with rack.
 order: 8
 ---
 
-This guide sets up a Rattle project so that an AI agent that works in it knows the language, its proofs and rack's commands.
+This guide gives an AI agent what it needs to write and prove Rattle in your project: the language, its proofs and rack's commands.
 It assumes [rack and its toolchain](install-rack.md).
 
 ## Write the skills

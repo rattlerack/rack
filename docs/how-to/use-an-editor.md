@@ -1,13 +1,13 @@
 ---
-title: See errors and unproved goals in your editor
-description: Set up VS Code, Neovim or another editor to show what rack check finds, and to work on the goals of a function beside its code.
+title: Set up VS Code or Neovim for Rattle
+description: Rattle in VS Code, Neovim and other editors, with errors and unproved goals on their lines, completion, types and formatting from the language server of rack.
 order: 7
 ---
 
-This guide sets up an editor so that each time you save a file of a Rattle project, every error and every unproved goal is
+rack has a Rattle language server and a VS Code extension: each time you save a file, every error and unproved goal is
 marked on its line. It assumes [rack and its toolchain](install-rack.md).
 
-The editor starts `rack lsp`, a language server, which runs [`rack check`](everyday-work.md#check-an-edit) for you. So the
+The editor starts `rack lsp`, the language server, which runs [`rack check`](everyday-work.md#check-an-edit) for you. So the
 marks are what `rack check` prints, no more and no less, and they are the same in every editor.
 
 ## Visual Studio Code
