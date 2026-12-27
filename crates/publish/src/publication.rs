@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{CanRecord, Change, LedgerEvent, PlatformFile, ProofReport, Review, ToolchainManifest, ToolchainRecord, Status, Time};
+use rack_schema::{CanRecord, Change, LedgerEvent, PlatformFile, ProofReport, ProofReportToolchain, Review, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_transport::{Cancel, Cas, Policy};
 
 use crate::archive::archive_name;
@@ -15,7 +15,7 @@ use crate::policy::{go_quote, policy_error, MAX_ARCHIVE_BYTES, RULE_MUTATION, RU
 use crate::index::Index;
 use crate::review::{Candidate, Listed, ToolchainSource, asset_url, check_review, report_name, results_name, review};
 use crate::state::{State, create_file};
-use crate::tree::read_regular;
+use crate::tree::{Tree, read_regular};
 
 /// The most bytes of a toolchain archive's toolchain.json or files.sha256.
 const MAX_TOOLCHAIN_MEMBER: u64 = 64 << 20;
@@ -75,7 +75,7 @@ pub fn read_built(dir: &Path) -> Result<Built> {
     Ok(Built { record: r, entry, archive, report, parsed, results })
 }
 
-fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
     let p = dir.join(name);
     let meta = fs::symlink_metadata(&p).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("the build output has no {name}")))?;
     if !meta.file_type().is_file() || meta.len() > limit {
@@ -84,10 +84,15 @@ fn read_asset(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
     read_regular(&p, meta.len())
 }
 
-/// Checks that a proof report is the evidence of exactly this release, `c`, built from its reviewed
-/// source with the ledger's toolchain, and that it records a run of tests exactly when the can has a
+/// A toolchain of the catalog's, as a proof report made with it names it.
+fn catalogued(record: &ToolchainRecord, m: &ToolchainManifest) -> ProofReportToolchain {
+    ProofReportToolchain { id: record.id.clone(), archive_sha256: record.archive.sha256.clone(), compiler_sha256: m.compiler_sha256.clone(), proof_report_sha256: m.proof_report_sha256.clone() }
+}
+
+/// Checks that a proof report is the evidence of exactly this release, built from its reviewed
+/// source with this toolchain, and that it records a run of tests exactly when the can has a
 /// test target.
-fn check_report(r: &ProofReport, c: &Candidate, rec: &CanRecord, toolchain: &ToolchainRecord, toolchain_manifest: &ToolchainManifest) -> Result<()> {
+pub(crate) fn check_report(r: &ProofReport, rec: &CanRecord, tree: &Tree, toolchain: &ProofReportToolchain) -> Result<()> {
     for (field, have, want) in [
         ("name", &r.name, &rec.name),
         ("version", &r.version, &rec.version),
@@ -96,15 +101,15 @@ fn check_report(r: &ProofReport, c: &Candidate, rec: &CanRecord, toolchain: &Too
         ("sourceCommit", &r.source_commit, &rec.source_commit),
         ("sourcePath", &r.source_path, &rec.source_path),
         ("toolchain.id", &r.toolchain.id, &toolchain.id),
-        ("toolchain.archiveSha256", &r.toolchain.archive_sha256, &toolchain.archive.sha256),
-        ("toolchain.compilerSha256", &r.toolchain.compiler_sha256, &toolchain_manifest.compiler_sha256),
-        ("toolchain.proofReportSha256", &r.toolchain.proof_report_sha256, &toolchain_manifest.proof_report_sha256),
+        ("toolchain.archiveSha256", &r.toolchain.archive_sha256, &toolchain.archive_sha256),
+        ("toolchain.compilerSha256", &r.toolchain.compiler_sha256, &toolchain.compiler_sha256),
+        ("toolchain.proofReportSha256", &r.toolchain.proof_report_sha256, &toolchain.proof_report_sha256),
     ] {
         if have != want {
             return Err(policy_error(RULE_REPORT, "", format!("the proof report's {field} is {}, but the release's is {}", go_quote(have), go_quote(want))).with("field", field));
         }
     }
-    let has_tests = c.can.tree.shows_tests();
+    let has_tests = tree.shows_tests();
     if r.test.is_some() != has_tests {
         let (says, has) = if has_tests { ("no", "has some") } else { ("a", "has none") };
         return Err(policy_error(RULE_REPORT, "", format!("the proof report records {says} run of tests, but the can {has}")).with("field", "test"));
@@ -124,7 +129,7 @@ pub struct Uploads<'a> {
 
 impl Uploads<'_> {
     /// Fetches a public asset and compares it with the bytes reviewed.
-    fn fetch(&self, url: &str, want: &[u8]) -> Result<()> {
+    pub(crate) fn fetch(&self, url: &str, want: &[u8]) -> Result<()> {
         let got = rack_transport::fetch_bytes(self.cancel, &self.policy, url, want.len() as u64)
             .map_err(|e| Error::wrap(Code::Policy, e, format!("cannot fetch the uploaded asset {url}")).with("rule", RULE_UPLOAD).with("url", url))?;
         if got != want {
@@ -176,7 +181,7 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
         return Err(policy_error(RULE_REPORT, RELEASE_FILE, format!("the proof report's URL is {have_url}, not {report_url}")));
     }
     let ledger_toolchain = s.ledger.toolchain(&toolchain.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", toolchain.id)))?;
-    check_report(&b.parsed, &c, rec, &ledger_toolchain, toolchain)?;
+    check_report(&b.parsed, rec, &c.can.tree, &catalogued(&ledger_toolchain, toolchain))?;
     if let Some(a) = &b.parsed.results {
         let want = asset_url(&s.config.release_registry, &rec.name, &rec.version, &results_name(&rec.name, &rec.version, &toolchain.id, &a.sha256));
         if a.url != want {
@@ -333,7 +338,7 @@ pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Resul
     let parsed = ProofReport::parse(report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?;
     let rec = &c.record;
     let ledger_toolchain = s.ledger.toolchain(&c.toolchain.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", c.toolchain.id)))?;
-    check_report(&parsed, c, rec, &ledger_toolchain, &c.toolchain)?;
+    check_report(&parsed, rec, &c.can.tree, &catalogued(&ledger_toolchain, &c.toolchain))?;
     let digest = rack_project::sha256(report);
     let name = report_name(&rec.name, &rec.version, &c.toolchain.id, &digest);
     let mut release = rec.clone();

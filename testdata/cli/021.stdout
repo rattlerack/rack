@@ -12,6 +12,9 @@ The registry maintainer's commands.
                              asks for
   registry add-toolchain     add a toolchain release
   registry add-platform      add a toolchain's file for a platform
+  registry prove             check a published version on this platform, with every
+                             proof checked, and test it
+  registry add-proof         record that a version's proofs passed on a platform
   registry snapshot          write the next catalog payload and its platform list
   registry reference         draw the reference and source pages of every release, for
                              the registry's site

@@ -567,6 +567,27 @@ byte for byte. The index's entry must be the one the build was made from.",
         ..PLAIN
     },
     Command {
+        name: "registry prove",
+        confines: true,
+        flags: &[REPO, NAME, VERSION, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes")],
+        steps: &["build", "tests"],
+        what: "check a published version on this platform, with every proof checked, and test it",
+        more: "For a platform other than Linux, whose proofs registry build checks. It builds the
+published archive, and writes the proof report, the proof results where the toolchain's
+rules can record them, the record for the platform list and the build evidence to DIR.",
+        result: "{name, version, toolchain, platform, proofReportSha256, out}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry add-proof",
+        flags: &[REPO, flag("build", "DIR", true, "the output of rack registry prove")],
+        what: "record that a version's proofs passed on a platform",
+        more: "Fetches its uploaded proof report and proof results first, and compares them byte for
+byte. The report must be of the published version and the platform's toolchain.",
+        result: AN_EVENT,
+        ..PLAIN
+    },
+    Command {
         name: "registry snapshot",
         flags: &[REPO, flag("sequence", "N", true, "one more than the last signed snapshot's"), flag("out", "DIR", true, "where the payload goes")],
         what: "write the next catalog payload and its platform list",

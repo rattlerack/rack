@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rack_failure::{Code, Error, Result};
 use rack_project::{MANIFEST_FILE, MODULE_FILE};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{Archive, LockedCan, CanRecord, ProofReport, ProofReportToolchain, ProofReportStep, ToolchainManifest, Time};
+use rack_schema::{Archive, LockedCan, CanRecord, Manifest, ProofReport, ProofReportToolchain, ProofReportStep, ToolchainManifest, Time};
 use rack_transport::{Cancel, Cas, Policy};
 use rack_trust::Catalog;
 
@@ -16,6 +16,7 @@ use crate::publication::{EVIDENCE_DIR, make_temp_dir, write_built};
 use crate::review::{Candidate, asset_url, results_name};
 use crate::snapshot::{prepare_out, write_new};
 use crate::state::State;
+use crate::tree::Tree;
 
 /// A checked build to run: a library project staged in `dir`, built with `toolchain`, whose
 /// dependencies Bazel resolves from `releases`. `cas` is a view of the cache that holds their
@@ -49,23 +50,48 @@ pub struct CheckResult {
 /// build and rack test run them. It fails unless every proof checks and every test passes.
 pub type Checker<'a> = &'a dyn Fn(&CheckRequest) -> Result<CheckResult>;
 
-/// Writes a candidate's can as a project in `dir`, selecting the toolchain it is checked against:
+/// What a checked build is of: a can's release and its files, and the toolchain it is checked with.
+pub(crate) struct Subject<'a> {
+    pub record: &'a CanRecord,
+    pub tree: &'a Tree,
+    pub manifest: &'a Manifest,
+    pub toolchain: &'a ToolchainManifest,
+    /// The digest of the toolchain's archive, which is the platform's own.
+    pub toolchain_archive: &'a str,
+    /// The platform it is checked on, unless that is Linux, whose proofs the catalog itself lists.
+    pub platform: Option<&'a str>,
+}
+
+impl Subject<'_> {
+    /// The toolchain as the names of the published files have it.
+    fn checked_with(&self) -> String {
+        self.platform.map_or(self.toolchain.id.clone(), |p| toolchain_on(&self.toolchain.id, p))
+    }
+}
+
+/// A toolchain as the published names of what was checked with it on a platform have it, beside Linux's, whose names have its
+/// version alone.
+pub(crate) fn toolchain_on(id: &str, platform: &str) -> String {
+    format!("{id}-{platform}")
+}
+
+/// Writes a can as a project in `dir`, selecting the toolchain it is checked against:
 /// for another toolchain than its own, rack.toml and MODULE.bazel are written for that toolchain, as a
 /// consumer's registry module is.
-fn stage(c: &Candidate, dir: &Path) -> Result<()> {
-    for f in &c.can.tree.files {
+fn stage(c: &Subject, dir: &Path) -> Result<()> {
+    for f in &c.tree.files {
         let target = dir.join(&f.path);
         let parent = target.parent().unwrap_or(dir);
         fs::create_dir_all(parent).map_err(|e| Error::wrap(Code::Io, e, format!("cannot create {}", parent.display())))?;
         fs::write(&target, &f.data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", target.display())))?;
     }
-    if c.toolchain.id == c.can.manifest.toolchain {
+    if c.toolchain.id == c.manifest.toolchain {
         return Ok(());
     }
-    let mut m = c.can.manifest.clone();
+    let mut m = c.manifest.clone();
     m.toolchain = c.toolchain.id.clone();
-    let manifest = rack_project::edit_manifest(c.can.tree.get(MANIFEST_FILE).unwrap_or_default(), &m)?;
-    let module = rack_project::generate_module(&m, &c.toolchain)?;
+    let manifest = rack_project::edit_manifest(c.tree.get(MANIFEST_FILE).unwrap_or_default(), &m)?;
+    let module = rack_project::generate_module(&m, c.toolchain)?;
     for (name, data) in [(MANIFEST_FILE, manifest), (MODULE_FILE, module)] {
         fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {name}")))?;
     }
@@ -82,9 +108,18 @@ fn stage(c: &Candidate, dir: &Path) -> Result<()> {
 #[allow(clippy::too_many_arguments)]
 pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<CanRecord> {
     prepare_out(out)?;
+    let toolchain_record = s.ledger.toolchain(&c.toolchain.id).ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", c.toolchain.id)))?;
+    let of = Subject { record: &c.record, tree: &c.can.tree, manifest: &c.can.manifest, toolchain: &c.toolchain, toolchain_archive: &toolchain_record.archive.sha256, platform: None };
+    let report = checked(s, &of, check, cas, cancel, policy, out, now)?;
+    write_built(s, c, &report, out)
+}
+
+/// Runs a checked build in the folder `out`, where it leaves its proof results and its evidence, and returns the proof report.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn checked(s: &State, c: &Subject, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<Vec<u8>> {
     let payload = s.ledger.payload(&s.config.registry_id, 1, now, None);
     let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None };
-    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.toolchain.id, &rack_registry::Roots::Project(c.can.manifest.dependencies.clone()), Mode::ForNewLock).map_err(|e| {
+    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.toolchain.id, &rack_registry::Roots::Project(c.manifest.dependencies.clone()), Mode::ForNewLock).map_err(|e| {
         Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", c.record.name, c.record.version)).with("rule", RULE_DEPENDENCY)
     })?;
     let releases = found.exposed(&cat);
@@ -102,29 +137,28 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
 
 /// Copies a release's proof results to the build's output, under their published name, and returns what
 /// the proof report says of them.
-fn keep_results(s: &State, c: &Candidate, path: &Path, out: &Path) -> Result<Archive> {
+fn keep_results(s: &State, c: &Subject, path: &Path, out: &Path) -> Result<Archive> {
     let data = fs::read(path).map_err(|e| Error::wrap(Code::Io, e, "cannot read the build's proof results"))?;
     let sha256 = rack_project::sha256(&data);
-    let name = results_name(&c.record.name, &c.record.version, &c.toolchain.id, &sha256);
+    let name = results_name(&c.record.name, &c.record.version, &c.checked_with(), &sha256);
     write_new(&out.join(&name), &data)?;
     Ok(Archive { url: asset_url(&s.config.release_registry, &c.record.name, &c.record.version, &name), sha256, size_bytes: data.len() as i64 })
 }
 
-fn check_in(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<CanRecord> {
+fn check_in(s: &State, c: &Subject, check: Checker, releases: &[Release], view: &Path, out: &Path, now: Time) -> Result<Vec<u8>> {
     let work = make_temp_dir(out, "project-").map_err(|e| Error::wrap(Code::Io, e, format!("cannot make a project folder in --out {}", out.display())))?;
     let result = check_staged(s, c, check, releases, view, &work, out, now);
     let removed = rack_project::remove_tree(&work).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", work.display())));
-    let rec = result?;
+    let report = result?;
     removed?;
-    write_built(s, c, &rec, out)
+    Ok(report)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], view: &Path, work: &Path, out: &Path, now: Time) -> Result<Vec<u8>> {
+fn check_staged(s: &State, c: &Subject, check: Checker, releases: &[Release], view: &Path, work: &Path, out: &Path, now: Time) -> Result<Vec<u8>> {
     let dir = work.join(&c.record.name);
     stage(c, &dir)?;
     let res = check(&CheckRequest { dir, toolchain: c.toolchain.clone(), releases: releases.to_vec(), cas: view.to_path_buf() })?;
-    let toolchain_record = s.ledger.toolchain(&c.toolchain.id).ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", c.toolchain.id)))?;
     let results = res.results.as_deref().map(|path| keep_results(s, c, path, out)).transpose()?;
     let report = ProofReport {
         name: c.record.name.clone(),
@@ -135,7 +169,7 @@ fn check_staged(s: &State, c: &Candidate, check: Checker, releases: &[Release], 
         source_path: c.record.source_path.clone(),
         toolchain: ProofReportToolchain {
             id: c.toolchain.id.clone(),
-            archive_sha256: toolchain_record.archive.sha256.clone(),
+            archive_sha256: c.toolchain_archive.to_string(),
             compiler_sha256: c.toolchain.compiler_sha256.clone(),
             proof_report_sha256: c.toolchain.proof_report_sha256.clone(),
         },

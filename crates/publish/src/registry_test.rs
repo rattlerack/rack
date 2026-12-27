@@ -936,7 +936,7 @@ fn test_create_file_takes_a_bare_name() {
     assert_eq!(data.unwrap(), b"x");
 }
 
-fn platform_file(platform: &str) -> rack_schema::PlatformFile {
+pub(crate) fn platform_file(platform: &str) -> rack_schema::PlatformFile {
     rack_schema::PlatformFile {
         toolchain: "0.1.0".into(),
         platform: platform.into(),

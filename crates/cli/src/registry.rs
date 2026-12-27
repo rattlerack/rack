@@ -272,6 +272,27 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let index = Index::read(opts.path("index"))?;
             Ok(Done::Event(Box::new(rack_publish::publish(s, &index, opts.path("source"), opts.path("build"), &reviewed, &get, &uploads(&m.archive_policy), now)?)))
         }
+        "prove" => {
+            let id = opt("toolchain");
+            get(&id)?;
+            let held = toolchains.held.lock().expect("the held toolchains");
+            let inst = held.iter().find(|h| h.id == id).expect("the toolchain just held");
+            let env = workflow_env(ctx, m);
+            let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, req);
+            let (out, platform) = (opts.path("out"), m.host.platform());
+            let proof = rack_publish::prove(s, (&name, &version), &platform, &inst.manifest, &inst.record.archive_sha256, &check, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
+            let res = J::sorted(vec![
+                ("name".into(), J::str(&name)),
+                ("version".into(), J::str(&version)),
+                ("toolchain".into(), J::str(&id)),
+                ("platform".into(), J::str(&platform)),
+                ("proofReportSha256".into(), J::str(&proof.report_sha256)),
+                ("out".into(), J::str(shown(out))),
+            ]);
+            let next = format!("publish its proof report and, where there are any, its proof results as {name} {version}, then run `rack registry add-proof --build {}`", out.display());
+            Ok(Done::Answer(Box::new(Answer::did(res, format!("checked {name}@{version} with toolchain {id} on {platform}, every proof and test passing")).made(vec![shown(out)]).more(next))))
+        }
+        "add-proof" => Ok(Done::Event(Box::new(rack_publish::add_proof(s, opts.path("build"), &uploads(&m.archive_policy), now)?))),
         "add-platform" => {
             let data = opts.read("record")?;
             let record = PlatformFile::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a valid record of a toolchain's file", opts.shown("record"))))?;

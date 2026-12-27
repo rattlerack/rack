@@ -137,6 +137,11 @@ impl PlatformProof {
         Ok(PlatformProof { name, version, toolchain, platform, report_sha256, report_url })
     }
 
+    /// Reads and validates one record, as a checked build on the platform writes it for the ledger.
+    pub fn parse(data: &[u8]) -> Result<PlatformProof, Error> {
+        PlatformProof::read(&parse(data, Mode::Strict, crate::ledger::MAX_LEDGER_EVENT_BYTES)?, "")
+    }
+
     /// The proof as a JSON value.
     pub fn value(&self) -> Value {
         Value::obj(vec![
