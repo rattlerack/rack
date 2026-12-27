@@ -56,7 +56,7 @@ fn toolchain(id: &str) -> ToolchainRecord {
     }
 }
 
-fn release(name: &str, version: &str) -> CanRecord {
+pub(crate) fn release(name: &str, version: &str) -> CanRecord {
     CanRecord {
         name: name.into(),
         version: version.into(),

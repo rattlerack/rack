@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use rack_failure::{Code, Error, Result};
 use rack_project::{Project, Purpose, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
-use rack_schema::{Lock, format_time};
+use rack_schema::{CanRecord, Lock, LockedCan, format_time};
 use rack_toolchain::{Installed, Manager};
 use rack_transport::{Held, PruneResult};
-use rack_trust::{Catalog, Use, locked_state};
+use rack_trust::{Catalog, Proved, Use, locked_state};
 
 use crate::archive::{generation_toolchain, temp_dir};
 use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, frozen_releases, locked_inputs, record_of, refs, toolchain_record_of};
@@ -32,6 +32,8 @@ pub(crate) struct Prepared {
     pub lock_bytes: Vec<u8>,
     pub inst: Option<Installed>,
     pub snapshot: Option<Catalog>,
+    /// The latest catalog, with its platform list.
+    pub latest: Option<Catalog>,
     pub releases: Vec<Release>,
     pub held: Option<Held>,
     pub offline: bool,
@@ -99,7 +101,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
             return Err(err);
         }
     };
-    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, releases: vec![], held: None, offline, asked: Default::default() };
+    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default() };
     match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
             let toolchain = if pr.inst.is_some() { format!(", toolchain {}", pr.l.toolchain_id) } else { String::new() };
@@ -160,6 +162,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
     pr.releases = frozen_releases(&d);
     pr.held = Some(fetch_and_check(e, &pr.p, &snapshot, &l.cans, offline)?);
     pr.snapshot = Some(snapshot);
+    pr.latest = Some(latest);
     Ok(())
 }
 
@@ -294,10 +297,11 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
         step.done("what Bazel run by hand reads");
         let step = e.progress.begin("proof results");
         fetch_results(e, pr)?;
-        step.done(match (crate::proofs::takes_results(&pr.inst().manifest), published_here(pr)) {
+        let none_here = !pr.l.cans.is_empty() && proved_by_registry(e, pr).iter().all(|(_, proved)| proved.here.is_none());
+        step.done(match (crate::proofs::takes_results(&pr.inst().manifest), none_here) {
             (false, _) => takes_none(pr),
-            (true, false) => "none: those for this platform are not published yet".into(),
-            (true, true) => "what the registry publishes with the cans".into(),
+            (true, true) => "none: those for this platform are not published yet".into(),
+            (true, false) => "what the registry publishes with the cans".into(),
         });
         Ok(FetchResult { toolchain: pr.l.toolchain_id.clone(), cans: refs(&pr.l.cans), prepared: true })
     })
@@ -393,24 +397,25 @@ fn proved(results: Option<&Counts>) -> String {
     }
 }
 
-/// Whether the registry's proof results are of the toolchain that is installed: the reports that the catalog
-/// names are of the archive that it lists, which is Linux's.
-fn published_here(pr: &Prepared) -> bool {
-    pr.inst().record.archive_sha256 == pr.l.toolchain_archive_sha256
+/// Each can of the project, and where the registry says that its proofs passed with the locked toolchain: on this
+/// platform or not, and on which. The latest catalog says it, since a report may come after the lock was made.
+pub(crate) fn proved_by_registry<'a>(e: &Env, pr: &'a Prepared) -> Vec<(&'a CanRecord, Proved<'a>)> {
+    let (latest, platform) = (pr.latest.as_ref().expect("a prepared project holds the latest catalog"), e.manager.host.platform());
+    let of = |can: &LockedCan| Some((record_of(latest, &can.name, &can.version)?, latest.proved(&can.name, &can.version, &pr.l.toolchain_id, &platform)));
+    pr.l.cans.iter().filter_map(of).collect()
 }
 
-/// Fetches the proof results that the registry publishes with the project's cans. Those of another platform's
-/// toolchain serve nothing here: they are not asked for, and the cans are proved on this computer.
+/// Fetches the proof results that the registry publishes for this platform with the project's cans. Those for
+/// another platform serve nothing here and are not asked for: such a can is proved on this computer.
 fn fetch_results(e: &Env, pr: &Prepared) -> Result<()> {
     if pr.asked.replace(true) {
         return Ok(());
     }
-    if !published_here(pr) {
-        return if pr.l.cans.is_empty() { Ok(()) } else { crate::proofs::tell_proved_here(e, &pr.inst().manifest, &pr.inst().record.archive_sha256) };
+    let (toolchain, archive, cans) = (&pr.inst().manifest, &pr.inst().record.archive_sha256, proved_by_registry(e, pr));
+    if !cans.is_empty() && cans.iter().all(|(_, proved)| proved.here.is_none()) {
+        return crate::proofs::tell_proved_here(e, toolchain, archive);
     }
-    let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
-    let cans = pr.l.cans.iter().filter_map(|can| record_of(snapshot, &can.name, &can.version));
-    crate::proofs::fetch_published(e, &pr.inst().manifest, &pr.inst().record.archive_sha256, cans)
+    crate::proofs::fetch_published(e, toolchain, archive, cans.into_iter().filter_map(|(can, proved)| Some((can, proved.here?))))
 }
 
 /// What the step of the proof results comes to with a toolchain that cannot take any.

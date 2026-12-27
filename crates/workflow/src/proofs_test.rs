@@ -491,6 +491,11 @@ fn a_toolchain_without_the_option_is_told_of_once() {
 /// Packs what a checked build of `wire` left: its own steps' records, and those of a can below it,
 /// which has its own. Each record is as `make` gives it for its key.
 fn packed(home: &Home, make: &dyn Fn(&str, &[&str]) -> Vec<u8>) -> rack_failure::Result<Vec<u8>> {
+    packed_with(&toolchain(), home, make)
+}
+
+/// [`packed`], with the toolchain whose archive has this digest.
+fn packed_with(toolchain: &str, home: &Home, make: &dyn Fn(&str, &[&str]) -> Vec<u8>) -> rack_failure::Result<Vec<u8>> {
     let run = home.path().join("run");
     rack_project::remove_tree(&run).unwrap();
     for (folder, n, output) in [("", 1, "wire.contracts"), ("", 2, "wire.theorem"), ("external/can.base+/", 3, "base.theorem")] {
@@ -500,7 +505,7 @@ fn packed(home: &Home, make: &dyn Fn(&str, &[&str]) -> Vec<u8>) -> rack_failure:
     }
     let out = home.path().join("packed.tar.gz");
     let _ = fs::remove_file(&out);
-    assert!(pack_release(&toolchain(), &run, &out, &Default::default())?);
+    assert!(pack_release(toolchain, &run, &out, &Default::default())?);
     Ok(fs::read(out).unwrap())
 }
 
@@ -532,6 +537,17 @@ struct Published {
     toolchain: rack_schema::ToolchainManifest,
     can: rack_schema::CanRecord,
     report: rack_schema::ProofReport,
+}
+
+/// These cans with the reports that their records name for toolchain 0.1.0.
+fn reported<'a>(cans: &[&'a rack_schema::CanRecord]) -> impl Iterator<Item = (&'a rack_schema::CanRecord, rack_trust::PublishedReport<'a>)> {
+    let reports: Vec<_> = cans.iter().map(|can| (*can, rack_trust::PublishedReport { sha256: &can.proof_report_sha256_by_toolchain["0.1.0"], url: &can.proof_report_url_by_toolchain["0.1.0"] })).collect();
+    reports.into_iter()
+}
+
+/// Proof results of a release with the toolchain whose archive has this digest, and the names that rack keeps them by.
+pub(crate) fn results_with(toolchain: &str) -> (Vec<u8>, BTreeSet<String>) {
+    (packed_with(toolchain, &Home::new("proofs-results"), &record_of).unwrap(), [1, 2].map(|n| format!("{}.tar", key(n))).into())
 }
 
 impl Published {
@@ -575,7 +591,7 @@ impl Published {
     }
 
     fn fetch(&self) -> rack_failure::Result<()> {
-        fetch_published(&self.f.env(), &self.toolchain, &toolchain(), [&self.can].into_iter())
+        fetch_published(&self.f.env(), &self.toolchain, &toolchain(), reported(&[&self.can]))
     }
 
     /// The published records that are kept.
@@ -595,7 +611,7 @@ fn published_results_are_fetched_once_and_given_to_a_build() {
     let mut p = Published::new();
     // A toolchain that cannot take them asks for none.
     p.serve(Some(&packed(&home, &record_of).unwrap()));
-    fetch_published(&p.f.env(), &crate::generation_toolchain("0.1.0"), &toolchain(), [&p.can].into_iter()).unwrap();
+    fetch_published(&p.f.env(), &crate::generation_toolchain("0.1.0"), &toolchain(), reported(&[&p.can])).unwrap();
     assert_eq!(p.report_hits(), 0);
     p.fetch().unwrap();
     let want: BTreeSet<String> = [1, 2].map(|n| format!("{}.tar", key(n))).into();
@@ -657,7 +673,7 @@ fn published_results_that_do_not_match_are_refused_by_the_can() {
     p.f.origin.put(&url, good.clone());
     let report = p.can.proof_report_url_by_toolchain["0.1.0"].clone();
     p.f.origin.put(&report, rack_schema::canonical(&rack_schema::ProofReport { source_commit: "0".repeat(40), ..p.report.clone() }.value()).unwrap());
-    refused("another report", &p, "that the signed catalog gives");
+    refused("another report", &p, "that the registry signed");
     // What the catalog names, but of another release, or for another toolchain.
     let mut p = Published::new();
     p.report.version = "2.0.0".into();
@@ -715,7 +731,7 @@ fn a_prune_during_a_fetch_leaves_the_download() {
     let pruned = Arc::new(Mutex::new(None));
     let env = crate::Env { progress: Progress::to(Pruning { store: store.clone(), pruned: pruned.clone() }), ..p.f.env() };
     let step = env.progress.begin("proof results");
-    fetch_published(&env, &p.toolchain, &toolchain(), [&p.can].into_iter()).unwrap();
+    fetch_published(&env, &p.toolchain, &toolchain(), reported(&[&p.can])).unwrap();
     step.done(String::new());
     pruned.lock().unwrap().take().expect("nothing was pruned during the download").unwrap();
     assert_eq!(p.kept().len(), 2, "the results that were downloaded are not kept");
@@ -737,7 +753,7 @@ fn notes_in_the_store_wait_for_a_prune() {
     let pruning = rack_project::acquire(&dir.join("change.lock"), None).unwrap();
     assert_eq!(Store::new(dir, WAIT).first_told(&toolchain()).unwrap_err().code, Code::Locked);
     let env = crate::Env { lock_wait: WAIT, ..p.f.env() };
-    assert_eq!(fetch_published(&env, &p.toolchain, &toolchain(), [&p.can].into_iter()).unwrap_err().code, Code::Locked);
+    assert_eq!(fetch_published(&env, &p.toolchain, &toolchain(), reported(&[&p.can])).unwrap_err().code, Code::Locked);
     pruning.release().unwrap();
     p.fetch().unwrap();
 }
@@ -828,7 +844,7 @@ fn a_host_that_does_not_answer_is_asked_once() {
         }
     });
     let cans = [missing, p.can.clone()];
-    fetch_published(&p.f.env(), &p.toolchain, &toolchain(), cans.iter()).unwrap();
+    fetch_published(&p.f.env(), &p.toolchain, &toolchain(), reported(&cans.iter().collect::<Vec<_>>())).unwrap();
     assert_eq!(p.kept().len(), 2, "a file that is not there kept the next can's results away: {}", p.f.said());
 
     let mut p = Published::new();
@@ -836,7 +852,7 @@ fn a_host_that_does_not_answer_is_asked_once() {
     transport.dial = Some(at);
     p.f.manager.archive_policy.transport = Some(transport);
     let cans = ["one", "two", "three"].map(|n| at_host(&p, n, rack_registrytest::REGISTRY_HOST));
-    fetch_published(&p.f.env(), &p.toolchain, &toolchain(), cans.iter()).unwrap();
+    fetch_published(&p.f.env(), &p.toolchain, &toolchain(), reported(&cans.iter().collect::<Vec<_>>())).unwrap();
     let tries = 1 + p.f.manager.archive_policy.delays.len();
     assert!(asked.load(std::sync::atomic::Ordering::SeqCst) <= tries, "{} connections for three cans, where one can takes {tries}", asked.load(std::sync::atomic::Ordering::SeqCst));
     let said = p.f.said();

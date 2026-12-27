@@ -439,63 +439,161 @@ fn test_a_lock_is_one_for_every_platform() {
     want_code("a changed file", fetch(&e, &dir), Code::Integrity, "refused");
 }
 
-// The proof report that a catalog names of a can is of Linux's toolchain, and so are the results it names. On a Mac,
-// whose toolchain has another archive, they are not asked for: the can is proved there, and rack says so once.
-#[test]
-fn a_mac_proves_the_cans_whose_published_results_are_linuxs() {
-    let f = Fixture::new();
-    let (mac, before) = f.mac();
-    let library = rack_registrytest::Library::new("wire", "1.0.0", &[], "pub fn f() {}\n".into(), &["0.1.0"]);
-    let archive = library.archive().unwrap();
-    let mut can = library.record(&archive, before.issued);
-    let linux = &before.toolchains[0];
-    let step = |name: &str| rack_schema::ProofReportStep { targets: vec![name.into()], exit_code: 0, events_sha256: rack_registrytest::digest(b"events") };
-    let report = rack_schema::ProofReport {
-        name: can.name.clone(),
-        version: can.version.clone(),
-        archive_sha256: can.archive.sha256.clone(),
-        source_repo: can.source_repo.clone(),
-        source_commit: can.source_commit.clone(),
-        source_path: can.source_path.clone(),
-        toolchain: rack_schema::ProofReportToolchain {
-            id: linux.id.clone(),
-            archive_sha256: linux.archive.sha256.clone(),
-            compiler_sha256: linux.compiler_sha256.clone(),
-            proof_report_sha256: linux.proof_report_sha256.clone(),
-        },
-        graph: vec![],
-        build: step("//:wire"),
-        test: None,
-        tests: BTreeMap::new(),
-        assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
-        checked_at: before.issued,
-        results: None,
-    };
-    let report = rack_schema::canonical(&report.value()).unwrap();
-    let url = can.proof_report_url_by_toolchain["0.1.0"].clone();
-    can.proof_report_sha256_by_toolchain.insert("0.1.0".into(), rack_registrytest::digest(&report));
-    f.origin.put(&url, report);
-    f.origin.put(&can.archive.url, archive);
-    let mut catalog = before.next();
-    catalog.cans.push(can);
-    catalog.serve(&f.origin);
+/// A Mac, and a project there that is locked with the can wire, whose proofs the registry has for Linux.
+struct MacProject {
+    f: Fixture,
+    mac: Manager,
+    /// What is served, whose platform list has no proofs yet.
+    catalog: Catalog,
+    /// The report of wire's proofs on Linux.
+    linux: rack_schema::ProofReport,
+    dir: PathBuf,
+    said: Arc<Mutex<Vec<u8>>>,
+}
 
-    let dir = f.project("app", "bin");
-    let mut m = rack_project::read_manifest(&dir).unwrap();
-    m.dependencies.insert("wire".into(), "1.0.0".into());
-    std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
-    std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
-    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap()).unwrap();
-    lock_by_hand(&f, &dir);
+impl MacProject {
+    fn new() -> MacProject {
+        let f = Fixture::new();
+        let (mac, before) = f.mac();
+        let library = rack_registrytest::Library::new("wire", "1.0.0", &[], "pub fn f() {}\n".into(), &["0.1.0"]);
+        let archive = library.archive().unwrap();
+        let mut can = library.record(&archive, before.issued);
+        let toolchain = &before.toolchains[0];
+        let step = |name: &str| rack_schema::ProofReportStep { targets: vec![name.into()], exit_code: 0, events_sha256: rack_registrytest::digest(b"events") };
+        let linux = rack_schema::ProofReport {
+            name: can.name.clone(),
+            version: can.version.clone(),
+            archive_sha256: can.archive.sha256.clone(),
+            source_repo: can.source_repo.clone(),
+            source_commit: can.source_commit.clone(),
+            source_path: can.source_path.clone(),
+            toolchain: rack_schema::ProofReportToolchain {
+                id: toolchain.id.clone(),
+                archive_sha256: toolchain.archive.sha256.clone(),
+                compiler_sha256: toolchain.compiler_sha256.clone(),
+                proof_report_sha256: toolchain.proof_report_sha256.clone(),
+            },
+            graph: vec![],
+            build: step("//:wire"),
+            test: None,
+            tests: BTreeMap::new(),
+            assumptions: rack_schema::PROOF_TRUST_STATEMENT.into(),
+            checked_at: before.issued,
+            results: None,
+        };
+        let report = rack_schema::canonical(&linux.value()).unwrap();
+        can.proof_report_sha256_by_toolchain.insert("0.1.0".into(), rack_registrytest::digest(&report));
+        f.origin.put(&can.proof_report_url_by_toolchain["0.1.0"], report);
+        f.origin.put(&can.archive.url, archive);
+        let mut catalog = before.next();
+        catalog.cans.push(can);
+        catalog.serve(&f.origin);
 
-    let said = Arc::new(Mutex::new(Vec::new()));
-    let e = Env { manager: &mac, progress: told(&said), ..f.env() };
-    for _ in 0..2 {
-        fetch(&e, &dir).expect("a can with Linux's proof results, on a Mac");
+        let dir = f.project("app", "bin");
+        let mut m = rack_project::read_manifest(&dir).unwrap();
+        m.dependencies.insert("wire".into(), "1.0.0".into());
+        std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+        std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
+        std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap()).unwrap();
+        lock_by_hand(&f, &dir);
+        MacProject { f, mac, catalog, linux, dir, said: Default::default() }
     }
-    assert_eq!(f.origin.hits(&url), 0, "a Mac asked for Linux's proof report");
-    let said = String::from_utf8(said.lock().unwrap().clone()).unwrap();
+
+    fn fetch(&self) -> rack_failure::Result<FetchResult> {
+        fetch(&Env { manager: &self.mac, progress: told(&self.said), ..self.f.env() }, &self.dir)
+    }
+
+    /// The Mac's report, with these results.
+    fn report(&self, results: &[u8]) -> rack_schema::ProofReport {
+        let of_mac = &self.catalog.files[1];
+        let url = format!("{}/wire/release/1.0.0/results-macos-arm64.tar.gz", rack_registrytest::RELEASES);
+        self.f.origin.put(&url, results.to_vec());
+        rack_schema::ProofReport {
+            toolchain: rack_schema::ProofReportToolchain { archive_sha256: of_mac.archive.sha256.clone(), compiler_sha256: of_mac.compiler_sha256.clone(), ..self.linux.toolchain.clone() },
+            results: Some(rack_schema::Archive { url, sha256: rack_registrytest::digest(results), size_bytes: results.len() as i64 }),
+            ..self.linux.clone()
+        }
+    }
+
+    /// Serves the next catalog, whose platform list names this report as that of wire's proofs on a Mac.
+    fn prove(&self, report: &rack_schema::ProofReport) -> String {
+        let (next, url) = (self.catalog.next(), format!("{}/wire/release/1.0.0/report-macos-arm64.json", rack_registrytest::RELEASES));
+        let report = rack_schema::canonical(&report.value()).unwrap();
+        let mut list = next.platforms();
+        list.proofs.push(rack_schema::PlatformProof {
+            name: "wire".into(),
+            version: "1.0.0".into(),
+            toolchain: "0.1.0".into(),
+            platform: rack_schema::MACOS_ARM64.into(),
+            report_sha256: rack_registrytest::digest(&report),
+            report_url: url.clone(),
+        });
+        self.f.origin.put(&url, report);
+        let list = rack_registrytest::sign(rack_schema::canonical(&list.value()).unwrap());
+        rack_registrytest::serve_envelopes(&self.f.origin, next.sequence, next.envelope(), list);
+        url
+    }
+
+    fn of_linux(&self) -> &str {
+        &self.catalog.cans.last().unwrap().proof_report_url_by_toolchain["0.1.0"]
+    }
+
+    /// The published results that the Mac keeps.
+    fn kept(&self) -> std::collections::BTreeSet<String> {
+        let dir = self.mac.dirs.proofs().join(&self.catalog.files[1].archive.sha256).join("published");
+        std::fs::read_dir(dir).map_or(Default::default(), |d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tar")).collect())
+    }
+}
+
+// The catalog's own record of a can has its report on Linux, whose toolchain has another archive than a Mac's: a Mac does
+// not ask for it, proves the can, and says so once. When the platform list has the Mac's own, that one is taken, for a
+// lock made before it too.
+#[test]
+fn a_mac_takes_the_published_results_of_its_own_platform_alone() {
+    let p = MacProject::new();
+    let told = |p: &MacProject| String::from_utf8(p.said.lock().unwrap().clone()).unwrap();
+    for _ in 0..2 {
+        p.fetch().expect("a can with Linux's proof results, on a Mac");
+    }
+    let said = told(&p);
     assert_eq!(said.matches("their proofs are checked on this computer").count(), 1, "{said}");
+    assert!(p.kept().is_empty() && said.contains("those for this platform are not published yet"), "{said}");
+
+    let (results, names) = crate::proofs_test::results_with(&p.catalog.files[1].archive.sha256);
+    let url = p.prove(&p.report(&results));
+    p.said.lock().unwrap().clear();
+    for _ in 0..2 {
+        p.fetch().expect("a can with a Mac's proof results, on a Mac");
+    }
+    let said = told(&p);
+    assert_eq!((p.kept(), p.f.origin.hits(&url)), (names, 1), "{said}");
+    assert!(!said.contains("not published yet"), "{said}");
+    assert_eq!(p.f.origin.hits(p.of_linux()), 0, "a Mac asked for Linux's proof report");
+    // Linux goes on with its own.
+    fetch(&p.f.env(), &p.dir).unwrap();
+    assert_eq!(p.f.origin.hits(&url), 1, "Linux asked for a Mac's proof report");
+}
+
+// What the platform list names is held to be this release's, made with this platform's toolchain.
+#[test]
+fn a_mac_refuses_a_proof_report_that_is_not_its_cans() {
+    let refused = |what: &str, change: &dyn Fn(&MacProject, &mut rack_schema::ProofReport), after: &dyn Fn(&MacProject, &str), why: &str| {
+        let p = MacProject::new();
+        let (results, _) = crate::proofs_test::results_with(&p.catalog.files[1].archive.sha256);
+        let mut report = p.report(&results);
+        change(&p, &mut report);
+        let url = p.prove(&report);
+        after(&p, &url);
+        let e = p.fetch().expect_err(what);
+        assert!(e.code == Code::Integrity && e.to_string().contains("wire@1.0.0") && e.to_string().contains(why), "{what}: {e}");
+        assert!(p.kept().is_empty(), "{what}: something was taken");
+    };
+    let nothing = |_: &MacProject, _: &str| ();
+    refused("Linux's report as a Mac's", &|p, r| *r = p.linux.clone(), &nothing, "with another toolchain");
+    refused("another release's report", &|_, r| r.version = "2.0.0".into(), &nothing, "wire@2.0.0");
+    refused("a changed report", &|_, _| (), &|p, url| p.f.origin.put(url, b"{}".to_vec()), "that the registry signed");
+    refused("changed results", &|_, _| (), &|p, _| drop(p.report(b"others")), "");
+    refused("Linux's results in a Mac's report", &|p, r| *r = p.report(&crate::proofs_test::results_with(&p.linux.toolchain.archive_sha256).0), &nothing, "");
 }
 
 // F13: rack can prepare checks the lock, the project's kind, where its output goes and

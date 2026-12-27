@@ -186,3 +186,40 @@ fn a_file_is_used_only_where_its_toolchain_may_be() {
     }
     assert_eq!(file_use(Some(Active), None, locked), UseVerdict::RejectUnknown, "a toolchain with no file for the platform");
 }
+
+// Linux's report is the catalog's own, and every other platform's is the list's: each release and toolchain has its own.
+#[test]
+fn a_release_is_proved_on_the_platforms_that_have_its_report() {
+    let library = |version: &str, toolchains: &[&str]| {
+        let of = |what: &str| toolchains.iter().map(|id| (id.to_string(), what.to_string())).collect();
+        rack_schema::CanRecord { proof_report_sha256_by_toolchain: of(&digest('1')), proof_report_url_by_toolchain: of("https://registry.example/linux.json"), ..crate::store_test::release("left", version) }
+    };
+    let on = |version: &str, toolchain: &str, platform: &str| PlatformProof { version: version.into(), toolchain: toolchain.into(), ..proof(platform) };
+    let mut l = list(6, None);
+    l.proofs = vec![on("1.0.0", "0.1.0", "macos-arm64"), on("1.0.0", "0.2.0", "windows-x86_64"), on("1.0.0", "0.1.0", "linux-x86_64"), on("3.0.0", "0.1.0", "macos-arm64")];
+    let parsed = rack_schema::Payload {
+        registry_id: REGISTRY_ID.into(),
+        sequence: 6,
+        issued_at: Time::from_unix(1797638400),
+        toolchains: vec![],
+        cans: vec![library("1.0.0", &["0.1.0"]), library("2.0.0", &["0.1.0", "0.2.0"])],
+        owners: Default::default(),
+        previous_payload_sha256: None,
+    };
+    let c = Catalog { envelope: vec![], payload: vec![], parsed, platforms: Some(l) };
+    let (linux, mac) = (PublishedReport { sha256: &digest('1'), url: "https://registry.example/linux.json" }, PublishedReport { sha256: &digest('e'), url: "https://registry.example/left/release/1.0.0/report.json" });
+    for (version, toolchain, platform, here, platforms) in [
+        ("1.0.0", "0.1.0", "linux-x86_64", Some(linux), vec!["linux-x86_64", "macos-arm64"]),
+        ("1.0.0", "0.1.0", "macos-arm64", Some(mac), vec!["linux-x86_64", "macos-arm64"]),
+        ("1.0.0", "0.1.0", "windows-x86_64", None, vec!["linux-x86_64", "macos-arm64"]),
+        ("1.0.0", "0.2.0", "linux-x86_64", None, vec!["windows-x86_64"]),
+        ("2.0.0", "0.2.0", "macos-arm64", None, vec!["linux-x86_64"]),
+        ("3.0.0", "0.1.0", "macos-arm64", None, vec![]),
+    ] {
+        assert_eq!(c.proved("left", version, toolchain, platform), Proved { here, platforms }, "{version} with {toolchain} on {platform}");
+    }
+    assert_eq!(c.proved("right", "1.0.0", "0.1.0", "macos-arm64"), Proved::default());
+    // A catalog that was taken without a list has Linux's alone.
+    let c = Catalog { platforms: None, ..c };
+    assert_eq!(c.proved("left", "1.0.0", "0.1.0", "macos-arm64"), Proved { here: None, platforms: vec!["linux-x86_64"] });
+}

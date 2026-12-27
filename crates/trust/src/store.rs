@@ -143,6 +143,22 @@ pub struct Catalog {
     pub platforms: Option<Platforms>,
 }
 
+/// A proof report that the registry signed for: its digest, and its address as it was recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublishedReport<'a> {
+    pub sha256: &'a str,
+    pub url: &'a str,
+}
+
+/// Where the registry says that a release's proofs passed with one toolchain.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proved<'a> {
+    /// The report for the platform that was asked for; none when its proofs are not published there.
+    pub here: Option<PublishedReport<'a>>,
+    /// Every platform that it has a report for, Linux first and the others as the list has them.
+    pub platforms: Vec<&'a str>,
+}
+
 /// Checks an envelope's form, key and signature, and parses its payload when the signature
 /// holds. It returns the candidate's facts and, when its signature verified, the parsed
 /// catalog.
@@ -253,6 +269,29 @@ impl Catalog {
             return Err(Error::new(Code::Integrity, format!("the platform list gives toolchain {id} the archive {} for {platform}, and the catalog {own}", file.archive.sha256)).with("toolchain", id));
         }
         Ok(file)
+    }
+
+    /// Where a release's proofs passed with a toolchain, and the report for `platform`. The catalog's own
+    /// record has Linux's, and the platform list beside it every other's. A release that the catalog does
+    /// not list is proved nowhere.
+    pub fn proved(&self, name: &str, version: &str, toolchain: &str, platform: &str) -> Proved<'_> {
+        let record = self.parsed.cans.iter().find(|r| r.name == name && r.version == version);
+        let linux = record.and_then(|r| {
+            let (sha256, url) = (r.proof_report_sha256_by_toolchain.get(toolchain)?, r.proof_report_url_by_toolchain.get(toolchain)?);
+            Some((schema::LINUX_X86_64, PublishedReport { sha256, url }))
+        });
+        let listed = self.platforms.iter().flat_map(|l| &l.proofs);
+        let others = listed
+            .filter(|p| record.is_some() && p.platform != schema::LINUX_X86_64 && (p.name.as_str(), p.version.as_str(), p.toolchain.as_str()) == (name, version, toolchain))
+            .map(|p| (p.platform.as_str(), PublishedReport { sha256: &p.report_sha256, url: &p.report_url }));
+        let mut proved = Proved::default();
+        for (at, report) in linux.into_iter().chain(others) {
+            proved.platforms.push(at);
+            if at == platform {
+                proved.here = Some(report);
+            }
+        }
+        proved
     }
 
     /// Applies the use policy to a release of the catalog, as [`Catalog::use_toolchain`] does; an

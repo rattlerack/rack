@@ -22,6 +22,7 @@ use rack_bazel::KeptResults;
 use rack_schema::{CanRecord, ProofReport, ToolchainManifest};
 use rack_progress::{Progress, Unit};
 use rack_transport::{Cancel, PruneResult};
+use rack_trust::PublishedReport;
 use serde::{Deserialize, Serialize};
 
 use crate::consumer::Env;
@@ -988,29 +989,27 @@ pub(crate) fn tell_proved_here(e: &Env, toolchain: &ToolchainManifest, archive_s
 }
 
 /// Fetches the proof results that the registry publishes with these cans for a toolchain, those not here
-/// yet: the signed record names a release's proof report by its digest, and the report its results.
+/// yet: each can comes with the proof report that the registry signed for this platform, which names its results.
 /// What does not match is an error that names the can. Where results cannot be reached, or there is
 /// no room for them, `rack` says so, and the can is proved here. A host that does not answer is
 /// asked no more: each question can take as long as a fetch may.
-pub(crate) fn fetch_published<'c>(e: &Env, toolchain: &ToolchainManifest, toolchain_archive_sha256: &str, cans: impl Iterator<Item = &'c CanRecord>) -> Result<()> {
+pub(crate) fn fetch_published<'c>(e: &Env, toolchain: &ToolchainManifest, toolchain_archive_sha256: &str, cans: impl Iterator<Item = (&'c CanRecord, PublishedReport<'c>)>) -> Result<()> {
     if !takes_results(toolchain) {
         return Ok(());
     }
     let store = store(e);
     let mut wanted = Vec::new();
-    for can in cans {
-        if let (Some(digest), Some(url)) = (can.proof_report_sha256_by_toolchain.get(&toolchain.id), can.proof_report_url_by_toolchain.get(&toolchain.id))
-            && !store.has_release(toolchain_archive_sha256, digest)
-        {
-            wanted.push((rack_registry::key(&can.name, &can.version), can, digest, url));
+    for (can, report) in cans {
+        if !store.has_release(toolchain_archive_sha256, report.sha256) {
+            wanted.push((rack_registry::key(&can.name, &can.version), can, report));
         }
     }
-    for (i, (key, can, digest, url)) in wanted.iter().enumerate() {
-        let left_out = |cans: &[(String, &CanRecord, &String, &String)], why: &str, err: &Error| {
+    for (i, (key, can, report)) in wanted.iter().enumerate() {
+        let left_out = |cans: &[(String, &CanRecord, PublishedReport)], why: &str, err: &Error| {
             let cans: Vec<&str> = cans.iter().map(|(key, ..)| key.as_str()).collect();
             e.progress.note(format!("the published proof results of {} {why}, and the proofs are checked here: {err}", cans.join(", ")));
         };
-        match fetch_release(e, &store, toolchain_archive_sha256, can, digest, &e.manager.root.can_url(url)) {
+        match fetch_release(e, &store, toolchain_archive_sha256, can, report.sha256, &e.manager.root.can_url(report.url)) {
             Ok(None) => {}
             Ok(Some(why)) => left_out(&wanted[i..=i], "are not kept", &why),
             // The disk filled on the way.
@@ -1041,7 +1040,7 @@ fn fetch_release(e: &Env, store: &Store, toolchain: &str, can: &CanRecord, diges
     let report = rack_transport::fetch_bytes(e.cancel, policy, url, rack_schema::MAX_PROOF_REPORT_BYTES as u64)?;
     let got = rack_project::sha256(&report);
     if got != digest {
-        return Err(Error::new(Code::Integrity, format!("the proof report at {url} has the SHA-256 {got}, not the {digest} that the signed catalog gives")));
+        return Err(Error::new(Code::Integrity, format!("the proof report at {url} has the SHA-256 {got}, not the {digest} that the registry signed")));
     }
     let report = ProofReport::parse(&report).map_err(|err| Error::wrap(Code::Integrity, err, format!("the proof report at {url} is invalid")))?;
     if (&report.name, &report.version, report.toolchain.archive_sha256.as_str()) != (&can.name, &can.version, toolchain) {
