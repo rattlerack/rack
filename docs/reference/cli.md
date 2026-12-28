@@ -327,8 +327,10 @@ To check a program again, give Rattle's recheck the folders in the order of the 
 sed "s|^|$PWD/DIR/|" DIR/NAME.order | xargs path/to/rattle/bootstrap/recheck/recheck.sh NAME OUTPUT
 ```
 
+It fails when what a file proves has changed. A file also has a section that only serves a reader, which it does not check.
+
 Proving the logic and the library costs the same for every project. With toolchain 0.27.376, on a computer with 8 processors, a small
-program took 7 minutes and up to 17 GB of memory, 7 GB of them for what the run writes until it ends. The largest step, the theorem of
+program took 7 to 8 minutes and up to 17 GB of memory, 7 GB of them for what the run writes until it ends. The largest step, the theorem of
 `core`, takes more than 7 GB by itself. A larger project adds to that what it needs for itself, so have 20 GB of memory at the least.
 Without the option, a small program takes about half a minute.
 
