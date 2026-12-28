@@ -12,18 +12,39 @@ independent and community-operated. New to the language? Read [what Rattle is](.
 
 ## Install on a Mac
 
-A Mac with Apple silicon and macOS 27 or later. [Homebrew](https://brew.sh) installs rack, and rack then
-installs the Rattle toolchain:
+On a Mac with Apple silicon and macOS 27 or later, install rack with [Homebrew](https://brew.sh):
 
 ```sh
 brew install rattlerack/tap/rack
+```
+
+Then have rack install the Rattle toolchain, and open a new shell:
+
+```sh
 rack setup
 ```
 
-Open a new shell after it.
+## Check that it works
 
-It needs Apple's Command Line Tools, which Homebrew installs too (`xcode-select --install`), 12 GiB of memory and 10 GiB of free disk. Nothing else has to be
-installed, and [`rack doctor`](troubleshoot.md) names what is missing.
+```sh
+rack doctor
+```
+
+It checks your computer, rack and the toolchain, one to a line. When all is well each line says `pass`, or `not-applicable`. Some of them, on Debian 13:
+
+```text
+os             pass        Debian 13
+cpu            pass        x86-64 with AVX2
+memory         pass        15.3 GiB
+toolchain      pass        toolchain 0.27.376 verified; Bazel 9.3.1, the compiler and AnTT run
+```
+
+A line that says `fail` names what is missing, and [the list of errors](troubleshoot.md) says what to do. Now make [your first program](../tutorials/first-program.md).
+
+## What a Mac needs
+
+A Mac with Apple silicon, macOS 27 or later, 12 GiB of memory, 10 GiB of free disk, and Apple's Command Line Tools, which Homebrew installs too
+(`xcode-select --install`). Nothing else has to be installed.
 
 On a Mac, rack builds with a crate whose proofs are not published for a Mac, and
 [warns you of it by name](everyday-work.md#when-rack-warns-that-a-can-is-not-proved). A crate whose author names Linux alone does not build on a Mac, and rack says
