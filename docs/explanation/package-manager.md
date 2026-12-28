@@ -1,5 +1,5 @@
 ---
-title: Rattle package manager, to add, lock and publish crates
+title: Rattle package manager and crate registry
 description: Add a crate to a Rattle project, lock its version, build offline and publish your own. rack's commands beside Cargo's.
 order: 3
 ---

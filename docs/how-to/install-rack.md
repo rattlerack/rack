@@ -1,6 +1,6 @@
 ---
 title: Install Rattle on Linux and macOS
-description: Install the Rattle programming language on Ubuntu, Debian or a Mac with Apple silicon. Two commands on a Mac, and no compiler to build from source.
+description: Install the Rattle programming language on Ubuntu or Debian on x86-64, or on a Mac with Apple silicon. Two commands on a Mac, and no compiler to build from source.
 order: 1
 ---
 
