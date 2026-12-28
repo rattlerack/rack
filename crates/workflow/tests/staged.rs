@@ -18,7 +18,7 @@ use rack_registry::Roots;
 use rack_registrytest::{Home, Library, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, ToolchainManifest, Time};
 use rack_transport::Cancel;
-use rack_workflow::{LIBRARY_OUTPUTS, Quick, Staged, Trial, StagedRun, build_staged, test_staged};
+use rack_workflow::{Quick, Staged, Trial, StagedRun, build_staged, library_outputs, test_staged};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -265,7 +265,7 @@ fn library_proofs_and_tests() -> Outcome {
         panic!("build: {e}\n{}", diagnostics(&run));
     }
     let artifacts = run.unwrap().artifacts;
-    assert_eq!(artifacts.len(), LIBRARY_OUTPUTS.len(), "artifacts {artifacts:?}");
+    assert_eq!(artifacts.len(), library_outputs(&toolchain.target).len(), "artifacts {artifacts:?}");
     for (_, a) in &artifacts {
         assert!(fs::metadata(a).is_ok_and(|m| m.is_file()), "{}", a.display());
     }

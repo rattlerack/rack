@@ -203,6 +203,22 @@ fn a_build_of_the_same_is_used_by_rack_build_too() {
     }
 }
 
+// A Mac's toolchain has no optimizer, so a library built there has no dev objects of its own, and rack asks for none.
+#[test]
+fn a_library_is_built_into_the_files_that_its_platforms_toolchain_makes() {
+    let f = Fixture::new();
+    let dir = library(&f, PLAIN);
+    let (mac, _) = f.mac();
+    for (manager, dev_objects) in [(&f.manager, true), (&mac, false)] {
+        let m = Machine::default();
+        let sandbox = || Ok(Box::new(m.clone()) as Box<dyn Confine>);
+        let built = build(&Env { manager, sandbox: &sandbox, ..f.env() }, &dir, &Pick::Here, false).unwrap();
+        let first = &built.built[0].artifact_path;
+        assert!(first.ends_with("wire.rti") && ["rti", "rtg", "rtb", "rto", "rtc"].iter().all(|ext| first.with_extension(ext).exists()), "{built:?}");
+        assert_eq!(first.with_extension("rts").exists(), dev_objects, "{built:?}");
+    }
+}
+
 // What fails on the very files of the last build takes it back, unless only the tests fail that rack test ran. What says
 // nothing of the project does not, and neither does a failure on other files.
 #[test]

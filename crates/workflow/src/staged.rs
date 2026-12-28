@@ -549,7 +549,7 @@ impl Staged {
             return vec![format!("{}/{}", self.built(name), self.program_target(name))];
         }
         let bin = format!("{}/{name}", self.built(name));
-        LIBRARY_OUTPUTS.iter().map(|ext| format!("{bin}{ext}")).collect()
+        library_outputs(&self.toolchain.target).iter().map(|ext| format!("{bin}{ext}")).collect()
     }
 }
 
@@ -687,9 +687,15 @@ impl StagedRun {
     }
 }
 
-/// The files of a compiled library crate that rack build exports: its interface, codegen
-/// interface, bodies, objects, dev objects and exports, as upstream's rattle_library makes them.
-pub const LIBRARY_OUTPUTS: [&str; 6] = [".rti", ".rtg", ".rtb", ".rto", ".rtc", ".rts"];
+/// The files of a compiled library crate that rack build exports: its interface, exports,
+/// bodies, objects, codegen interface and dev objects, as upstream's rattle_library makes them.
+const LIBRARY_OUTPUTS: [&str; 6] = [".rti", ".rtg", ".rtb", ".rto", ".rtc", ".rts"];
+
+/// Those that a toolchain for `target` makes. Without an optimizer, as on macOS, a dev build links the
+/// same objects as any other, and has none of its own.
+pub fn library_outputs(target: &str) -> &'static [&'static str] {
+    if target == rack_schema::MACOS_ARM64 { &LIBRARY_OUTPUTS[..5] } else { &LIBRARY_OUTPUTS }
+}
 
 #[derive(Debug, Clone, Copy)]
 enum RunKind {

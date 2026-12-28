@@ -38,7 +38,7 @@ pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step
 pub use quick::{Quick, Trial};
 pub use reach::Reach;
 pub use without::{NotProved, PROVE_WHOLE, not_whole};
-pub use staged::{LIBRARY_OUTPUTS, Resolution, Staged, StagedRun, build_staged, check_staged, resolve, test_staged};
+pub use staged::{Resolution, Staged, StagedRun, build_staged, check_staged, library_outputs, resolve, test_staged};
 
 #[cfg(test)]
 mod built_test;
