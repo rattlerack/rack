@@ -129,8 +129,8 @@ TOML 1.1, at most 256 KiB:
 | Field | |
 |---|---|
 | `schema` | 1 |
-| `owner` | the owner's GitHub login |
-| `owner-id` | the owner's numeric GitHub id, which stays theirs when a login is given up and taken by someone else |
+| `owner` | the owner's GitHub username |
+| `owner-id` | the owner's numeric GitHub id, which stays theirs when a username is given up and taken by someone else |
 | `[[version]]` | a table for each version, at least one |
 
 | Field of a version | |
@@ -156,7 +156,7 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 
 | Rule (`details.rule`) | Refused |
 |---|---|
-| `name` | a name that is not one, or [already taken](cli.md#names-already-taken); a name owned by another login; a toolchain whose Rattle library has a crate named like a published can; a program with the name of a standard command, such as `ls`, `test` or `sudo`, which it would hide |
+| `name` | a name that is not one, or [already taken](cli.md#names-already-taken); a name owned by another GitHub user; a toolchain whose Rattle library has a crate named like a published can; a program with the name of a standard command, such as `ls`, `test` or `sudo`, which it would hide |
 | `license` | a `LICENSE` that is not the text of the licence `rack.toml` declares, apart from case, white space and copyright lines |
 | `generated-file` | a `MODULE.bazel` or `BUILD.bazel` that is not exactly what rack generates from `rack.toml`, the toolchain and whether `src/` shows a [test](cli.md#a-project-without-tests) |
 | `foreign-code` | the word `extern`, with no letter, digit or underscore on either side, anywhere in a file under `src/`: in comments, strings and proof texts too |

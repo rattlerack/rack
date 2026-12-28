@@ -235,7 +235,7 @@ GitHub can check the crate on each push and in each pull request, as `rack can p
 Open a pull request on [github.com/rattlerack/cans](https://github.com/rattlerack/cans), using its template. It adds or changes
 one file, `cans/NAME.toml`. Your source stays in your own repository.
 
-- **A new can**: add the file, with your GitHub login and its numeric id
+- **A new can**: add the file, with your GitHub username and its numeric id
   (`gh api user --jq .id` prints yours), then the table from `version.toml`:
 
   ```toml
