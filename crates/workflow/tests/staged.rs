@@ -32,13 +32,14 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 13] = [
+    let tests: [Test; 14] = [
         ("a_name_runs_its_tests_with_every_proof_checked", a_name_runs_its_tests_with_every_proof_checked),
         ("a_name_changes_nothing_that_is_built", a_name_changes_nothing_that_is_built),
         ("a_limit_that_stops_a_build_or_check_is_named", a_limit_that_stops_a_build_or_check_is_named),
         ("a_library_without_tests_is_built_as_one", a_library_without_tests_is_built_as_one),
         ("tests_pass_only_with_the_shipped_crate_proved", tests_pass_only_with_the_shipped_crate_proved),
         ("quick_check_of_a_crate_without_tests", quick_check_of_a_crate_without_tests),
+        ("a_can_of_the_tests_left_out_costs_no_verdict", a_can_of_the_tests_left_out_costs_no_verdict),
         ("const_eval_takes_another_cans_layout", const_eval_takes_another_cans_layout),
         ("quick_check_of_a_program_with_cans", quick_check_of_a_program_with_cans),
         ("quick_check_survives_a_kill", quick_check_survives_a_kill),
@@ -222,6 +223,57 @@ fn const_eval_takes_another_cans_layout() -> Outcome {
     }
     let status = std::process::Command::new(&run.unwrap().artifacts[0].1).status().unwrap();
     assert_eq!(status.code(), Some(7), "the program exited with {status}");
+    Ok(())
+}
+
+const GAUGED_APP: &str = "//! Ends with 7.\n\n#[total]\nfn main() -> u8 {\n    7\n}\n\n#[test]\nfn is_what_base_says() {\n    assert!(base::level() == 10);\n}\n";
+
+// Where the proofs of a can that the tests alone use are left out, Rattle still proves the program as a whole, and builds the
+// harness of its tests, which gets no verdict; and where the tests are left out too, the can need not be there at all.
+fn a_can_of_the_tests_left_out_costs_no_verdict() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("tests-left-out");
+    let (cas, records) = fixture_cans(&home, &toolchain.id);
+    let (dir, mut m) = new_project(&home, &toolchain, "app", "bin", &BTreeMap::new(), GAUGED_APP);
+    let write = |m: &Manifest| {
+        fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+        fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(m, &toolchain).unwrap()).unwrap();
+        write_build(&dir, m);
+    };
+    m.test_dependencies.insert("base".into(), "1.0.0".into());
+    write(&m);
+    let base = records.iter().find(|r| r.name == "base" && r.version == "1.0.0").unwrap().clone();
+    let locked = rack_schema::LockedCan { name: base.name.clone(), version: base.version.clone(), archive_sha256: base.archive.sha256.clone(), dependencies: BTreeMap::new() };
+    let st = Staged {
+        expect: Some(vec![locked]),
+        without: ["base".to_string()].into(),
+        ..staged(&dir, &m, &toolchain_dir, &toolchain, vec![rack_registry::Release { record: base, yanked: false }], Some(cas.clone()))
+    };
+    let ends_with_7 = |run: StagedRun| {
+        let program = &run.artifacts[0].1;
+        assert!(program.ends_with("app") && std::process::Command::new(program).status().unwrap().code() == Some(7), "{program:?}");
+    };
+    let cancel = Cancel::new();
+    let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-test"));
+    if let Err(e) = err {
+        panic!("test: {e}\n{}", diagnostics(&run));
+    }
+    let tests = run.unwrap().outcome.unwrap().tests;
+    assert_eq!(tests.get("//:app_test").map(String::as_str), Some("PASSED"), "tests {tests:?}");
+    let (run, err) = build_staged(&cancel, &s, &st, &home.path().join("out-build"));
+    if let Err(e) = err {
+        panic!("build: {e}\n{}", diagnostics(&run));
+    }
+    ends_with_7(run.unwrap());
+
+    m.test_dependencies.clear();
+    write(&m);
+    let st = Staged { without_tests: true, expect: Some(vec![]), ..staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None) };
+    let (run, err) = build_staged(&cancel, &s, &st, &home.path().join("out-spared"));
+    if let Err(e) = err {
+        panic!("without the tests: {e}\n{}", diagnostics(&run));
+    }
+    ends_with_7(run.unwrap());
     Ok(())
 }
 

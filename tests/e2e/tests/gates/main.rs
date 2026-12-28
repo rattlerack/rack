@@ -22,6 +22,7 @@ mod seeds;
 mod skills;
 mod t01;
 mod terminal;
+mod test_dependencies;
 mod updates;
 mod workspace;
 
@@ -35,13 +36,14 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 17] = [
+    let tests: [Test; 18] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
         ("t01_toolchain_at_two_places", t01::t01_toolchain_at_two_places),
         ("t03_to_t06_projects", projects::t03_to_t06_projects),
         ("a_workspace_builds_from_one_lock", workspace::a_workspace_builds_from_one_lock),
+        ("cans_of_the_tests_are_spared_to_a_user", test_dependencies::cans_of_the_tests_are_spared_to_a_user),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
         ("a_failure_says_what_failed_and_where", failures::a_failure_says_what_failed_and_where),
         ("what_the_skills_say_holds_on_the_toolchain", skills::what_the_skills_say_holds_on_the_toolchain),

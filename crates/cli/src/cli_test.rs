@@ -381,7 +381,7 @@ fn test_doc_command() {
     let pages = f.home_of(&dir).at("doc");
     let index = pages.join("index.html");
     let version = rack_project::read_manifest(&dir).unwrap().version;
-    let want = format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"crates\":[{{\"name\":\"mine\",\"version\":\"{version}\",\"own\":true,\"path\":\"{}\"}}]}}}}", index.display(), pages.join("crates/mine/docs.html").display());
+    let want = format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"path\":\"{}\",\"crates\":[{{\"name\":\"mine\",\"version\":\"{version}\",\"own\":true,\"tests\":false,\"path\":\"{}\"}}]}}}}", index.display(), pages.join("crates/mine/docs.html").display());
     assert_eq!(f.cli_in(&dir, 0, &["doc"]), want);
 
     let env = |_: Getenv, progress: &Progress| f.manager(progress);
