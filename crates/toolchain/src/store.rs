@@ -111,7 +111,6 @@ pub struct Installed {
 }
 
 impl Installed {
-    /// The names the toolchain takes, which no can or project may have.
     /// What a crate is held against: the names it takes, and whether its rules can leave a crate's tests out.
     pub fn names(&self) -> Result<ToolchainNames> {
         let inventory = fs::read(self.dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain has no readable files.sha256"))?;
