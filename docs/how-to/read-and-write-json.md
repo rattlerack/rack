@@ -1,7 +1,7 @@
 ---
 title: Read and write JSON in Rattle
 description: Parse a JSON text in a Rattle program, take values from it, refuse what does not fit, and write JSON, with the crate jaws.
-order: 5
+order: 6
 ---
 
 This guide takes values out of a JSON text and writes one, with the crate [jaws](https://rattlerack.com/cans/jaws). It assumes

@@ -1,7 +1,7 @@
 ---
 title: Write Rattle with Claude Code, Codex or Cursor
 description: Give Claude Code, Codex, Cursor or another agent the skills it needs to write and prove Rattle in your project with rack.
-order: 12
+order: 14
 ---
 
 This guide gives an AI agent what it needs to write and prove Rattle in your project: the language, its proofs and rack's commands.

@@ -23,8 +23,10 @@ Rattle is a research preview: read [what a proof means](explanation/trust-and-pr
 - [Check, test and release Rattle code](how-to/everyday-work.md): check an edit, read what failed, find a bug, build, measure and
   release
 - [Read a proof that fails](how-to/read-a-failing-proof.md): what is missing, and how to mend it
+- [Prove a loop](how-to/prove-a-loop.md): find its invariant, and its measure
 - [Read and write JSON](how-to/read-and-write-json.md)
 - [Read files and arguments](how-to/read-files-and-arguments.md) in a command-line program
+- [Hash and encode data](how-to/hash-and-encode-data.md): SHA-256, CRC-32, hexadecimal and Base64
 - [Work on several projects in one repository](how-to/use-a-workspace.md): a workspace, whose members use each other from
   source
 - [Build offline and on another host](how-to/build-offline.md)
@@ -39,6 +41,7 @@ Rattle is a research preview: read [what a proof means](explanation/trust-and-pr
 - [rack commands](reference/cli.md): every command and flag, exit statuses, error codes and files
 - [Platforms and limits](reference/release.md): what rack runs on, what is installed and how large it may get
 - [Rattle error messages and open goals](reference/rattle-errors.md): by the words of the message
+- [Rattle cheatsheet](reference/cheatsheet.md): contracts, symbols, operators and loops on one page
 - [The registry of Rattle crates](reference/registry.md): searching it, and what a can must be to be in it
 
 ## Understand

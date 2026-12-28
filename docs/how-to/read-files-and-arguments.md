@@ -1,7 +1,7 @@
 ---
 title: Read files and arguments in a Rattle program
 description: Write a small command-line program in Rattle that takes a file's name, reads the file, says what went wrong, and has its core proved.
-order: 6
+order: 7
 ---
 
 This guide writes a command-line program: it takes the name of a file, reads it, and prints how many lines it has. It assumes

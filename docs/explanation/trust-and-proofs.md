@@ -130,6 +130,14 @@ that the translation of each function to machine code is right on a model of App
 whole: how the program starts, its memory and threads, how it is linked, and macOS's own library are trusted, not proved. A program that
 calls foreign code, or has an `asm fn`, gets no verdict on macOS.
 
+Three things follow from that, or come with it:
+
+- **The order in which threads see each other's memory is not proved.** On Linux it is, on a model of x86. On a Mac it rests on the instructions that Arm has for this
+  order, and is tested.
+- **A check trusts the model of Apple's processors** that comes with the toolchain, as it trusts that of x86 on Linux. Where the model is wrong, so may be a verdict.
+- **Whether macOS's `poll` always returns is not known.** That a total program ends is proved on the assumption that such a call returns. On a Mac no total program makes
+  it: the library's functions that call `poll` are partial there.
+
 The registry checks the proofs of a can on Linux first, and publishes those for a Mac later. rack builds with a can whose proofs are not published for a Mac,
 proves your own code, and [warns you of the can by name](#a-can-without-published-proofs). A can whose author names Linux alone does not build on a Mac, and
 rack says so before it builds. To have a program proved as a whole, as far as a verdict reaches on a Mac, run `rack verify` once, then `rack build`.

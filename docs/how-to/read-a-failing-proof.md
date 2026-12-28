@@ -9,11 +9,13 @@ order: 4
 
 ## Ask first whether the goal is true
 
-Look for numbers below the goal: when it is false, rack gives values that break it.
+Look for numbers below the goal: when the prover can tell that it is false, rack gives values that break it.
 
 - **The values can happen**: the code or the contract is wrong. Go to the first two cases.
-- **The values cannot happen**, or there are none, in a function with a loop: the loop's invariant does not say enough. Go to the third.
+- **The values cannot happen**, in a function with a loop: the loop's invariant does not say enough. Go to the third.
 - **The goal is true for a reason that takes an argument**, such as one about lists of every length: it needs a lemma. Go to the fourth.
+- **There are no values**: the goal may be true or false, since the prover does not decide every goal. Work a few inputs through the code by hand, the smallest and the
+  largest among them. If one breaks the goal, go to the first two cases; if none does, to the third for a loop, and else to the fourth.
 
 To see one function's goals alone, name it: `rack check step_up`.
 
@@ -103,7 +105,8 @@ around, one part for each goal:
    ```
 
 Work the same way with a loop of yours: read which value of the loop each goal needs, and say of it what is true at the start, stays true each time around, and gives
-the goal at the end. [The example with a loop](../tutorials/examples.md#a-loop-with-an-invariant) has the whole file.
+the goal at the end. [The example with a loop](../tutorials/examples.md#a-loop-with-an-invariant) has the whole file, and
+[Prove a loop](prove-a-loop.md) has the invariants of a search and of a loop that builds a list.
 
 ## The goal needs a lemma
 

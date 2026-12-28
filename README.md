@@ -31,8 +31,10 @@ before it publishes one, and `rack verify` checks them all again on your machine
 - How-to guides: [install Rattle on Linux and macOS](docs/how-to/install-rack.md),
   [check, test and release Rattle code](docs/how-to/everyday-work.md),
   [read a proof that fails](docs/how-to/read-a-failing-proof.md),
+  [prove a loop](docs/how-to/prove-a-loop.md),
   [read and write JSON](docs/how-to/read-and-write-json.md),
   [read files and arguments](docs/how-to/read-files-and-arguments.md),
+  [hash and encode data](docs/how-to/hash-and-encode-data.md),
   [work on several projects in one repository](docs/how-to/use-a-workspace.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [publish a Rattle crate](docs/how-to/publish-a-can.md),
@@ -41,7 +43,8 @@ before it publishes one, and `rack verify` checks them all again on your machine
   [write Rattle with an AI agent](docs/how-to/work-with-an-ai-agent.md),
   [fix build, proof and install errors](docs/how-to/troubleshoot.md)
 - Reference: [rack commands](docs/reference/cli.md), [platforms and limits](docs/reference/release.md),
-  [the registry of Rattle crates](docs/reference/registry.md), [Rattle error messages](docs/reference/rattle-errors.md)
+  [the registry of Rattle crates](docs/reference/registry.md), [Rattle error messages](docs/reference/rattle-errors.md),
+  [a Rattle cheatsheet](docs/reference/cheatsheet.md)
 - Explanation: [what Rattle is](docs/explanation/what-is-rattle.md), [Rattle for Rust programmers](docs/explanation/rattle-for-rust-programmers.md),
   [a package manager for Rattle](docs/explanation/package-manager.md), [Rattle, Verus and Lean](docs/explanation/rattle-verus-lean.md),
   [what a Rattle proof means](docs/explanation/trust-and-proofs.md)
