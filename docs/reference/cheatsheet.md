@@ -1,6 +1,6 @@
 ---
 title: Rattle cheatsheet
-description: Rattle's contracts, clauses, operators, invariants and proof files on one page, with what each is written like and what it means, and the rack commands to check them.
+description: Rattle's contracts, clauses, symbols, invariants and proof files on one page, with what each is written like and what it means, and the rack commands to check them.
 order: 5
 ---
 
@@ -48,7 +48,7 @@ pub fn half(n: u32) -> u32
 | In code | In a clause |
 |---|---|
 | `u8` to `u64`, `usize` | `ℕ`, a number of any size, where `-` stops at 0 |
-| `i8` to `i64`, `isize` | `ℤ`, with operators of its own: `x <ℤ pos 100`, `x +ℤ pos 1` |
+| `i8` to `i64`, `isize` | `ℤ`, with symbols of its own: `x <ℤ pos 100`, `x +ℤ pos 1` |
 | `bool` | `Bool`: write `result ≡ true` |
 | `Vec<T>`, `[T; N]`, a slice | `List T`, with `length xs` |
 | `&str`, `String` | The list of its bytes |
@@ -79,9 +79,9 @@ pub fn bump(n: &mut u32)
 | `λ x. …` | the function that takes `x` |
 | `[]`, `x ∷ rest`, `a ++ b` | the empty list, `x` before a list, two lists joined |
 
-Put spaces around every operator.
+Put a space on each side of a symbol that stands between two values: `a + b`, not `a+b`.
 
-## What each operator asks you to prove
+## What arithmetic and indexing ask you to prove
 
 None of these is checked while the program runs.
 
