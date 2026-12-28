@@ -7,8 +7,8 @@ order: 1
 Rattle is a research programming language from Anthropic. It looks like Rust, and a function can state what it needs and what
 it guarantees; the build checks a proof of that for every input. If a proof is missing or wrong, there is no program.
 
-Its source and documentation are at [github.com/anthropics/rattle](https://github.com/anthropics/rattle). This site is not
-Anthropic's: RattleRack is a community-operated project that makes tools for the language.
+Anthropic publishes its [source and documentation](https://github.com/anthropics/rattle). This site is RattleRack's, which is
+independent of Anthropic and makes `rack`, with which the program below is built and proved.
 
 ## What a Rattle program looks like
 
@@ -58,19 +58,29 @@ rack test
 ```
 
 `rack test` checks every proof, then runs the program's tests. Now change `high < value` to `value < high` in `src/main.rt`, and run
-`rack check`: it names the goal that is not proved any more. [The tutorial](../tutorials/first-program.md) goes through the
-project step by step.
+`rack check`. It names the goal that is not proved any more:
+
+```text
+error: a proof does not check
+  error: `clamp` has goals that its tactic doesn't prove
+    --> src/main.rt:6:1
+    not proved when `clamp` returns at line 16: result ≡ specs.clamped value low high
+```
+
+The first check prepares the toolchain, which takes a minute or so on Linux and about eleven minutes on a Mac. Later ones take seconds, and
+about a minute on a Mac. [The tutorial](../tutorials/first-program.md) goes through the project step by step.
 
 ## What is proved
 
 By Rattle's README, the language "enables end-to-end verification of general-purpose programs, all the way down to their
-executable's bytes running on the target processor". A verified program has no undefined behaviour, `unsafe` code included, and
+executable's bytes running on the target processor". On a Mac, RattleRack's build of Rattle
+[proves less](trust-and-proofs.md#on-a-mac): the code of each function, and not the executable as a whole. A verified program has no undefined behaviour, `unsafe` code included, and
 meets the contracts that its functions state. A contract that says little proves little: the proof shows that the code meets it, and
 not that it is what you meant.
 
 You still trust some things, such as the proof checker, the compiler's front end, and the model of the processor. Rattle's
 [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) lists them, and the holes that are
-known. On a Mac, RattleRack's build of Rattle [proves less](trust-and-proofs.md#on-a-mac) than on Linux.
+known.
 [What a Rattle proof means](trust-and-proofs.md#what-a-proof-means) says what rack adds to that.
 
 ## Its state

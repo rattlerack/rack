@@ -136,7 +136,7 @@ rack says so before it builds. To have a program proved as a whole, as far as a 
 
 ## The research status
 
-RattleRack maintains a fork of Rattle, so that it serves more platforms than upstream's: its compiler, logic and standard library differ from
+RattleRack is independent and community-operated, not affiliated with or endorsed by Rattle's authors. It maintains a fork of Rattle, so that it serves more platforms than upstream's: its compiler, logic and standard library differ from
 upstream's in places, and upstream has neither checked nor endorsed them. Rattle's maintainers caution against production use and against
 running untrusted code. RattleRack inherits that caution and adds no guarantee to it: use it for
 research and controlled development.

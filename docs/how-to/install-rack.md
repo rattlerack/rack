@@ -1,15 +1,14 @@
 ---
 title: Install Rattle on Linux and macOS
-description: Install the Rattle programming language prebuilt, with apt on Ubuntu and Debian or Homebrew on a Mac with Apple silicon. There is no compiler to build from source.
+description: Install the Rattle programming language on Ubuntu, Debian or a Mac with Apple silicon. Two commands on a Mac, and no compiler to build from source.
 order: 1
 ---
 
 To install Rattle, install rack with apt or Homebrew and run `rack setup`: it brings the Rattle compiler, the AnTT proof checker and
-the standard library, prebuilt. This is RattleRack's community-made build of Rattle, from [our own fork](https://github.com/rattlerack/rattle), and not
-Anthropic's own release.
+the standard library, prebuilt. Nothing of it is compiled on your computer.
 
-rack is a [package manager for Rattle](../explanation/package-manager.md) and its build tool. New to the language? Read
-[what Rattle is](../explanation/what-is-rattle.md).
+The build is RattleRack's own, from [its fork](https://github.com/rattlerack/rattle) of Anthropic's source, and not a release of Anthropic's. RattleRack is
+independent and community-operated. New to the language? Read [what Rattle is](../explanation/what-is-rattle.md).
 
 ## Install on a Mac
 
@@ -29,7 +28,7 @@ installed, and [`rack doctor`](troubleshoot.md) names what is missing.
 On a Mac, rack builds with a crate whose proofs are not published for a Mac, and
 [warns you of it by name](everyday-work.md#when-rack-warns-that-a-can-is-not-proved). A crate whose author names Linux alone does not build on a Mac, and rack says
 so before it builds.
-[What differs from Linux](../reference/release.md#macos) has the rest, such as how long a build takes.
+The first build of a program takes five to eight minutes. [What differs from Linux](../reference/release.md#macos) has the rest.
 
 rack is signed and not notarized by Apple. macOS runs what Homebrew or `curl` brings, and refuses a copy that a browser downloaded, until you allow it in
 System Settings, under Privacy & Security.

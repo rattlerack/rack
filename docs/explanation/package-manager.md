@@ -1,14 +1,15 @@
 ---
-title: A package manager for Rattle
-description: Rattle comes with no package manager or registry. rack is a community-made one, with a lock file and a registry of crates. How it works, beside Cargo, and what others there are.
+title: Rattle package manager, to add, lock and publish crates
+description: Add a crate to a Rattle project, lock its version, build offline and publish your own. rack's commands beside Cargo's.
 order: 3
 ---
 
-Rattle comes with no package manager or registry of its own: its authors build it with Bazel in one repository. rack is a
-community-made one. It starts a project, adds the crates it uses, locks their versions, and builds with its proofs checked.
+A Rattle project names the crates it uses in `rack.toml`, and `rack.lock` fixes the version of each. `rack add` adds one from
+[the registry](https://rattlerack.com/cans), which has checked its proofs before publishing it.
 
+Rattle's own release has no package manager; rack is made by RattleRack, independently of Anthropic.
 [Rattle's README](https://github.com/anthropics/rattle#open-questions) puts it so: "Rattle currently assumes a monorepo-like setup
-driven by Bazel and doesn't provide any package registry." RattleRack, which makes rack, is not affiliated with Anthropic.
+driven by Bazel and doesn't provide any package registry."
 
 ## Add a crate to a project
 
@@ -19,7 +20,7 @@ rack lock
 rack build
 ```
 
-`rack search` looks through the names and descriptions in [the registry](https://rattlerack.com/cans). `rack add` writes the crate and the lowest version
+`rack search` looks through the names and descriptions in the registry. `rack add` writes the crate and the lowest version
 you accept into `rack.toml`. `rack lock` settles on a version of each crate and writes `rack.lock`, which you commit. The same lock
 gives the same build on another computer, and [offline](../how-to/build-offline.md).
 
