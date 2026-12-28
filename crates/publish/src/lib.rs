@@ -12,6 +12,7 @@ mod ledger;
 mod platforms;
 mod policy;
 mod prepare;
+mod news;
 mod proof;
 mod recipe;
 mod publication;
@@ -30,6 +31,7 @@ pub use platforms::{PlatformEvent, PlatformFacts, PlatformRefusal, platform_even
 pub use policy::*;
 pub use prepare::{Prepared, Reader, Source, VERSION_FILE, allowances_remark, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, repository_root, require_committed, source_of, write_prepared};
 pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_platform_file, add_toolchain, publish, read_built, set_owner, set_platform_file, set_release, set_toolchain, write_built};
+pub use news::{Brought, Can as KnownCan, Followed, Listed as ListedVersion, News, Next, Tag, followed, match_seen, next};
 pub use proof::{PROOF_FILE, add_proof, prove};
 pub use recipe::{Name as CanFile, Origin, Packaged, RecipeRefusal, package_head, take};
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, report_name, results_name, review};
@@ -46,6 +48,8 @@ mod build_test;
 mod can_test;
 #[cfg(test)]
 mod index_test;
+#[cfg(test)]
+mod news_test;
 #[cfg(test)]
 mod proof_test;
 #[cfg(test)]

@@ -165,15 +165,16 @@ impl Manifest {
     }
 
     /// Edits the rack.toml `data` so that it declares this manifest, which may differ from it in
-    /// its toolchain and its dependencies. Only the text of what differs changes.
+    /// its version, its toolchain and its dependencies. Only the text of what differs changes.
     pub fn edit(&self, data: &[u8]) -> Result<Vec<u8>, Error> {
         self.check()?;
         let old = Manifest::parse(data)?;
         let mut text = File::read(data)?.text.to_string();
-        if old.toolchain != self.toolchain {
-            let file = File::read(text.as_bytes())?;
-            let at = file.item("toolchain").and_then(Item::span).expect("a parsed value has its place");
-            text.replace_range(at, &quoted(&self.toolchain));
+        for (name, was, now) in [("version", &old.version, &self.version), ("toolchain", &old.toolchain, &self.toolchain)] {
+            if was != now {
+                let at = File::read(text.as_bytes())?.item(name).and_then(Item::span).expect("a parsed value has its place");
+                text.replace_range(at, &quoted(now));
+            }
         }
         for name in old.dependencies.keys().filter(|name| !self.dependencies.contains_key(*name)) {
             text = File::read(text.as_bytes())?.without_dependency(name);
@@ -182,7 +183,7 @@ impl Manifest {
             text = File::read(text.as_bytes())?.with_dependency(name, version);
         }
         if Manifest::parse(text.as_bytes())? != *self {
-            return Err(field_error("", "the edit would change more than the toolchain and the dependencies"));
+            return Err(field_error("", "the edit would change more than the version, the toolchain and the dependencies"));
         }
         Ok(text.into_bytes())
     }

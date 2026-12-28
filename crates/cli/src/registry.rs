@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rack_failure::{Code, Error, Result};
-use rack_publish::{Index, Listed, State, Step};
+use rack_publish::{Followed, Index, Listed, Next, State, Step};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{LedgerEvent, PlatformFile, Review, ReviewPolicy, ToolchainManifest, ToolchainRecord, Status, Time};
+use rack_schema::{LedgerEvent, PlatformFile, Review, ReviewPolicy, Seen, SeenCan, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_toolchain::{Installed, Manager};
 use rack_transport::Cancel;
 
@@ -125,6 +125,54 @@ fn plan(s: &State, index: &Index) -> Result<Answer> {
     Ok(Answer::shows(J::sorted(vec![("steps".into(), J::Arr(steps))]), lines.join("\n") + "\n"))
 }
 
+/// The cans whose newest version a recipe packages, and which new version of each is to be brought.
+fn news(index: &Index, seen: Option<Seen>) -> Result<Answer> {
+    let cans = rack_publish::followed(index)?;
+    let of = |c: &Followed| {
+        let v = c.newest;
+        vec![("name".to_string(), J::str(c.name)), ("version".into(), J::str(&v.version)), ("repository".into(), J::str(&v.repository)), ("folder".into(), J::str(&v.folder))]
+    };
+    let (mut out, mut lines) = (Vec::new(), Vec::new());
+    match seen {
+        None => {
+            for c in cans.iter().filter(|c| !c.stopped()) {
+                lines.push(format!("look at {} for a version newer than {}@{}", c.newest.repository, c.name, c.newest.version));
+                out.push(J::sorted(of(c)));
+            }
+            if lines.is_empty() {
+                lines.push("no can to look at: none has a recipe for its newest version, but those that say bot = false".into());
+            }
+        }
+        Some(seen) => {
+            for (c, seen) in cans.iter().zip(rack_publish::match_seen(&cans, &seen)?) {
+                let n = c.news(seen.unwrap_or(&SeenCan::default()))?;
+                let answer = match n.next {
+                    Next::Bring { .. } => "bring",
+                    Next::Current => "current",
+                    Next::Asked { .. } => "asked",
+                    Next::Unclear { .. } => "unclear",
+                    Next::Stopped => "stopped",
+                    Next::Untagged { .. } => "untagged",
+                    Next::Moved { .. } => "moved",
+                    Next::Unlisted | Next::ByAuthor => unreachable!("a followed can has a recipe"),
+                };
+                let mut members = of(c);
+                members.extend([("answer".into(), J::str(answer)), ("why".into(), J::str(&n.why))]);
+                if let Some(b) = n.brought {
+                    let recipe = String::from_utf8(b.recipe).expect("a rack.toml is UTF-8");
+                    members.push(("next".into(), J::obj([("version", J::str(&b.version)), ("commit", J::str(&b.commit)), ("tag", J::str(&b.tag)), ("recipe", J::str(recipe))])));
+                }
+                lines.push(n.why);
+                out.push(J::sorted(members));
+            }
+            if lines.is_empty() {
+                lines.push("no can has a recipe for its newest version".into());
+            }
+        }
+    }
+    Ok(Answer::shows(J::sorted(vec![("cans".into(), J::Arr(out))]), lines.join("\n") + "\n"))
+}
+
 /// The result of a command that adds a ledger event.
 fn event_of(e: &LedgerEvent) -> Answer {
     let path = format!("{}/{}/{:06}.json", rack_publish::STATE_DIR, rack_publish::LEDGER_DIR, e.index);
@@ -161,6 +209,12 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
             rack_publish::init_state(repo, &c)?;
             let path = shown(&repo.join(rack_publish::STATE_DIR).join(rack_publish::CONFIG_FILE));
             return Ok(Answer::did(J::sorted(vec![("path".into(), J::str(&path))]), "started the registry's catalog state").made(vec![path]).more("review and commit it"));
+        }
+        "news" => {
+            let index = Index::read(opts.path("index"))?;
+            let read = |data: Vec<u8>| Seen::parse(&data).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not what was seen of the cans", opts.shown("seen"))));
+            let seen = if opts.paths.contains_key("seen") { Some(read(opts.read("seen")?)?) } else { None };
+            return news(&index, seen);
         }
         "sign" => return sign(session, opts, now),
         "reference" => return reference(session.ctx, opts),

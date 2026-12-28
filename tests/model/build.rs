@@ -37,6 +37,7 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Terminal.outcome",
         "Rack.Index.plan",
         "Rack.Recipe.take",
+        "Rack.Recipe.next",
         "Rack.Proofs.reuse",
         "Rack.Proofs.library",
         "Rack.Proofs.decideRecord",

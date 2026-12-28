@@ -111,9 +111,10 @@ fn a_path_that_cannot_be_used_is_refused_by_its_options_name() {
     let prepare = ["can", "prepare", "--out", "../out"];
     let export = ["proofs", "export", "--out", "../out"];
     // Each command, the folder it runs in, and the options of it that take a path.
-    let commands: [(&[&str], &str, &[&str]); 11] = [
+    let commands: [(&[&str], &str, &[&str]); 12] = [
         (&init, "", &["--repo"]),
         (&["registry", "plan", "--repo", "registry", "--index", "index"], "", &["--repo", "--index"]),
+        (&["registry", "news", "--index", "index", "--seen", "review.json"], "", &["--index", "--seen"]),
         (&validate, "", &["--repo", "--index", "--source"]),
         (&build, "", &["--repo", "--index", "--source", "--out"]),
         (&publish, "", &["--repo", "--index", "--build", "--review"]),

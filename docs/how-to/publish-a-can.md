@@ -327,6 +327,10 @@ Each version has a recipe of its own, and the ones before it stay as they are. F
 
 Once the author keeps a `rack.toml` in the crate's folder, the next version is submitted without a recipe.
 
+The author's next release needs nothing from you: a bot finds its tag, builds it and opens
+[a pull request](../reference/registry.md#new-versions-by-a-recipe) with it. To have none of these, write `bot = false` above the first `[[version]]` of the
+entry, by a pull request of your own.
+
 ## Withdraw a version, or hand the can over
 
 Each of these is a pull request on the same repository, which the can's owner opens or agrees to:
