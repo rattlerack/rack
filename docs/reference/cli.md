@@ -644,8 +644,8 @@ them; [`goals`](#a-goal-under---json), up to 10; `moreGoals`, how many more the 
 goals about how to go on, such as an invariant to give; and, without goals, the rest of the message in
 `text`. A failure of a test has `test`, its name; `reason`, the test runner's, such as `panicked` or `timed out`;
 `message`, `file`, `line` and `column`, the panic's, when the test prints them; `output`, the end of what the test
-printed otherwise; and `declaredFile` and `declaredLine`, where the project declares it. A field with nothing to hold
-is left out. Long lines and long texts are cut, and say so: the log has them whole.
+printed otherwise; `note`, for one that panicked without a message, what that can be; and `declaredFile` and
+`declaredLine`, where the project declares it. A field with nothing to hold is left out. Long lines and long texts are cut, and say so: the log has them whole.
 
 ### A goal under --json
 

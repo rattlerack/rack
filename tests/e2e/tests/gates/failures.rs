@@ -56,18 +56,19 @@ pub fn a_failure_says_what_failed_and_where() -> Outcome {
             names_its_log(&a, &project, &e, log);
         }
 
-        // The bug: one assertion no longer holds.
-        let wrong = replaced(&good, "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
+        // The bug: one of the test's two assertions does not hold.
+        let wrong = replaced(&good, "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 42);\n    assert!(clamp(42, 10, 100) == 43);");
         fs::write(&source, &wrong).unwrap();
         let test = format!("{name}::clamps_into_the_range");
         let declared = line_of(&wrong, "fn clamps_into_the_range");
         let ran = a.raw(&rack, &project, &["test"]);
         assert_eq!(ran.code, 6, "rack test: {ran:?}");
-        in_order(&ran.stderr, &["tests failed", &format!("FAILED {test}: panicked"), &format!("the test is at {root}:{declared}"), "/reports/test.log"]);
+        in_order(&ran.stderr, &["tests failed", &format!("FAILED {test}: panicked"), &format!("the test is at {root}:{declared}\n    it gave no message or line: "), "/reports/test.log"]);
         names_nothing_inside(&a.home, &ran.stderr);
         let e = a.cli(&rack, &project, 6, &["test"]);
         let failure = &e["details"]["failures"][0];
         assert!(e["code"] == "TEST_FAILED" && failure["test"] == test && failure["reason"] == "panicked" && failure["declaredFile"] == root && failure["declaredLine"] == declared, "{e}");
+        assert!(text(&failure["note"]).starts_with("it gave no message or line: ") && failure["output"].is_null(), "{e}");
         names_its_log(&a, &project, &e, "test.log");
         let whole = report(&a, &project, "test.log");
         assert!(whole.contains(&format!("FAILED  {test}: panicked")) && whole.contains("0 passed, 1 failed"), "test.log:\n{whole}");

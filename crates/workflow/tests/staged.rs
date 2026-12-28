@@ -337,13 +337,13 @@ fn library_proofs_and_tests() -> Outcome {
     let [Failure::Compiler { message, place: Some(place), goals, .. }] = &failures[..] else { panic!("a false proof's failures: {failures:?}\n{}", diagnostics(&run)) };
     assert!(message.contains("`clamp` has goals") && place.file == "src/lib.rt" && place.line == line_of("pub fn clamp"), "{failures:?}");
     assert!(goals.len() == 1 && goals[0].line == Some(returned) && goals[0].text.starts_with("not proved when `clamp` returns"), "{failures:?}");
-    let failing = source.replacen("assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);", 1);
+    let failing = source.replacen("assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 42);\n    assert!(clamp(42, 10, 100) == 43);", 1);
     fs::write(dir.join("src/lib.rt"), failing).unwrap();
     let (run, err) = test_staged(&cancel, &s, &st, &home.path().join("out-failing"));
     assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::TestFailed), "a failing test: {err:?}\n{}", diagnostics(&run));
-    // The test is named, with where it is declared: Rattle prints no message for its assertion.
+    // The test is named, with where it is declared: Rattle prints no message for its assertion, and the test wrote nothing.
     let failures = err.unwrap_err().failures;
-    let [Failure::Test { name, reason, declared: Some(declared), .. }] = &failures[..] else { panic!("a failing test's failures: {failures:?}") };
+    let [Failure::Test { name, reason, message: None, place: None, output: None, declared: Some(declared) }] = &failures[..] else { panic!("a failing test's failures: {failures:?}") };
     assert!(name == "example::clamps_into_the_range" && reason == "panicked", "{failures:?}");
     assert!(declared.file == "src/lib.rt" && declared.line == line_of("fn clamps_into_the_range"), "{failures:?}");
     let log = fs::read_to_string(&run.unwrap().outcome.unwrap().test_logs["//:example_test"]).unwrap();

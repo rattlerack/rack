@@ -401,6 +401,7 @@ pub(crate) fn test_failures(mut log: impl BufRead) -> io::Result<Found> {
             found.ignored.push(plain(name));
             wrote.clear();
         } else if let Some((name, reason)) = line.strip_prefix("FAILED  ").and_then(|l| l.split_once(": ")) {
+            wrote.retain(|l| !is_shells_report(l, reason));
             found.push(test_failure(&plain(name), &plain(reason), wrote.make_contiguous()));
             wrote.clear();
         } else if line != "timeout: the monitored command dumped core" {
@@ -412,6 +413,27 @@ pub(crate) fn test_failures(mut log: impl BufRead) -> io::Result<Found> {
     }
     found.rest = last(wrote.make_contiguous());
     Ok(found)
+}
+
+/// Whether this line is the runner's shell telling of the signal that ended the test it failed for `reason`, as in
+/// `../rattle+/bazel/run_tests.sh: line 31:  3339 Illegal instruction     timeout "$@"`. The runner means to hide it, and
+/// says the same in its reason. Of the published toolchains, 0.3.58 hides it and 0.27.376 does not.
+fn is_shells_report(line: &str, reason: &str) -> bool {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    // Linux's name of the signal, and macOS's, which its number follows.
+    let signals = match reason {
+        "panicked" => ["Illegal instruction ", "Illegal instruction: 4 "],
+        "ran out of room" => ["Trace/breakpoint trap ", "Trace/BPT trap: 5 "],
+        _ => return false,
+    };
+    let told = || {
+        let (at, report) = line.split_once("rattle+/bazel/run_tests.sh: line ")?.1.split_once(": ")?;
+        let (process, ended) = report.trim_start().split_once(' ')?;
+        let rest = signals.iter().find_map(|s| ended.strip_prefix(s))?.trim_start();
+        let command = rest.strip_prefix("(core dumped)").unwrap_or(rest).trim_start();
+        Some(number(at) && number(process) && (command == "timeout \"$@\"" || command.starts_with("perl -e 'alarm shift;") && command.ends_with(" \"$@\"")))
+    };
+    told() == Some(true)
 }
 
 /// The last lines of what a test wrote.
@@ -609,6 +631,36 @@ mod tests {
         assert_eq!(found.passed, ["wire::tests::json_accepts_values"]);
         let found = test_failures("ignored wire::slow\nok      wire::quick\n".as_bytes()).unwrap();
         assert_eq!((found.ignored, found.passed), (vec!["wire::slow".to_string()], vec!["wire::quick".to_string()]));
+    }
+
+    // What the runner of toolchain 0.27.376 wrote of these tests, on Linux, and one line as macOS's shell words it.
+    #[test]
+    fn a_shells_report_of_a_signal_is_not_what_a_test_wrote() {
+        // A test's own words stay, however near they come.
+        const OWN: &str = "Illegal instruction\nmy/run_tests.sh: line 3: no such file\nrattle+/bazel/run_tests.sh: line 31: 7 Illegal instruction in \"$@\"\n";
+        let shell = |process: u32, signal: &str| format!("../rattle+/bazel/run_tests.sh: line 31:  {process} {signal}timeout \"$@\"\n");
+        let log = [
+            shell(3339, "Illegal instruction     "), "FAILED  a::asserts: panicked\n".into(),
+            "got 4\n".into(), shell(3344, "Illegal instruction     (core dumped) "), "FAILED  a::writes: panicked\n".into(),
+            "panicked: there is no n\n".into(), shell(3360, "Illegal instruction     "), "FAILED  a::expects: panicked\n".into(),
+            shell(3364, "Trace/breakpoint trap   "), "FAILED  a::recurses: ran out of room\n".into(),
+            "/x/rattle+/bazel/run_tests.sh: line 36:   812 Illegal instruction: 4  perl -e 'alarm shift; exec @ARGV or die \"$ARGV[0]: $!\\n\"' \"$@\"\n".into(), "FAILED  a::on_a_mac: panicked\n".into(),
+            OWN.into(), "FAILED  a::says_so_itself: panicked\n".into(),
+            shell(3368, "Illegal instruction     "), "FAILED  a::returns: returned an error\n".into(),
+        ].concat();
+        let test = |name: &str, reason: &str, message: Option<&str>, output: Option<&str>| Failure::Test {
+            name: format!("a::{name}"), reason: reason.into(), message: message.map(str::to_string), place: None, output: output.map(str::to_string), declared: None,
+        };
+        let want = [
+            test("asserts", "panicked", None, None),
+            test("writes", "panicked", None, Some("got 4")),
+            test("expects", "panicked", Some("there is no n"), None),
+            test("recurses", "ran out of room", None, None),
+            test("on_a_mac", "panicked", None, None),
+            test("says_so_itself", "panicked", None, Some(OWN.trim_end())),
+            test("returns", "returned an error", None, Some(shell(3368, "Illegal instruction     ").trim_end())),
+        ];
+        assert_eq!(test_failures(log.as_bytes()).unwrap().failures, want);
     }
 
     #[test]

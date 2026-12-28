@@ -170,18 +170,20 @@ project declares it:
 error: tests failed: //:wire_test failed
   FAILED wire::tests::counters_are_canonical: panicked
     the test is at src/tests.rt:119
-    it gave no message: Rattle's assertions print one only in an unconfined crate
+    it gave no message or line: outside an unconfined crate a failed assertion, a `panic!` and an `abort()` all end a test so, and rack cannot tell which it was. A failed `expect("…")` prints its text
   exitCode: 3
   log: /home/you/.cache/rattlerack/projects/wire-3f9a1c0b7d2e4a58/reports/test.log
 ```
 
 Outside an unconfined crate, Rattle's `assert!`, `assert_eq!` and `panic!` print neither a message nor their
-line, so rack can name only the test. To have a test say more:
+line, and end the test as `abort()` does. So rack can name only the test, not which of its assertions failed. A test that
+another fault ended has another reason, such as `ran out of room` for a stack that is full, or `timed out`. To have a test say more:
 
 - mark it `#[unconfined]` and print the values before the assertion, with `eprintln!`: rack shows what a failed
   test wrote;
 - or, in such a test, fail with `std::panic!` and a message, which rack shows;
-- in any test, give `expect` a message in place of an assertion that a value is there.
+- in any test, give `expect` a message in place of an assertion that a value is there. It serves for a condition too, and
+  tells several apart: `(got == 42).then_some(()).expect("got is not 42")`.
 
 ```rattle
 #[test]

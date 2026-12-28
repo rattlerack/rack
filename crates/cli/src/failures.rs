@@ -37,6 +37,14 @@ fn text_member(s: &Option<String>) -> Option<J> {
     s.as_ref().map(J::str)
 }
 
+/// What to say of a test that panicked without a message. Rattle ends it in the same way for each of these, and gives no line,
+/// so nothing tells rack which it was.
+fn silent(reason: &str, message: &Option<String>) -> Option<&'static str> {
+    (reason == "panicked" && message.is_none()).then_some(
+        "it gave no message or line: outside an unconfined crate a failed assertion, a `panic!` and an `abort()` all end a test so, and rack cannot tell which it was. A failed `expect(\"…\")` prints its text",
+    )
+}
+
 fn json(f: &Failure) -> J {
     let file = |p: &Option<Place>| p.as_ref().map(|p| J::str(&p.file));
     let line = |p: &Option<Place>| p.as_ref().map(|p| J::Int(p.line.into()));
@@ -50,6 +58,7 @@ fn json(f: &Failure) -> J {
             ("line", line(place)),
             ("column", column(place)),
             ("output", text_member(output)),
+            ("note", silent(reason, message).map(J::str)),
             ("declaredFile", file(declared)),
             ("declaredLine", line(declared)),
         ]),
@@ -107,8 +116,8 @@ pub(crate) fn text(failures: &[Failure], style: Style) -> String {
                 if let Some(o) = output {
                     add(4, &format!("it wrote:\n{o}"));
                 }
-                if message.is_none() && output.is_none() && reason == "panicked" {
-                    add(4, "it gave no message: Rattle's assertions print one only in an unconfined crate");
+                if let Some(note) = silent(reason, message) {
+                    add(4, note);
                 }
             }
             Failure::Compiler { message, place, goals, text, .. } => {
@@ -180,14 +189,23 @@ mod tests {
 
     #[test]
     fn a_failed_test_shows_its_name_message_and_places() {
+        const NOTE: &str = "it gave no message or line: outside an unconfined crate a failed assertion, a `panic!` and an `abort()` all end a test so, and rack cannot tell which it was. A failed `expect(\"…\")` prints its text";
         let test = |message: Option<&str>, place| Failure::Test { name: "wire::adds".into(), reason: "panicked".into(), message: message.map(str::to_string), place, output: None, declared: at("src/lib.rt", 7, None) };
         let told = test(Some("too large"), at("src/lib.rt", 9, Some(5)));
         assert_eq!(text(std::slice::from_ref(&told), Style::default()), "  FAILED wire::adds: panicked\n    --> src/lib.rt:9:5\n    the test is at src/lib.rt:7\n    too large\n");
         let silent = test(None, None);
         assert_eq!(
             text(std::slice::from_ref(&silent), Style::default()),
-            "  FAILED wire::adds: panicked\n    the test is at src/lib.rt:7\n    it gave no message: Rattle's assertions print one only in an unconfined crate\n"
+            format!("  FAILED wire::adds: panicked\n    the test is at src/lib.rt:7\n    {NOTE}\n")
         );
+        assert_eq!(
+            String::from_utf8(json(&silent).encode()).unwrap(),
+            format!("{{\"test\":\"wire::adds\",\"reason\":\"panicked\",\"note\":{},\"declaredFile\":\"src/lib.rt\",\"declaredLine\":7}}\n", serde_json::json!(NOTE))
+        );
+        // What the test wrote itself is beside the note, and a test that another fault ended has no such note.
+        let ended = |reason: &str| Failure::Test { name: "wire::adds".into(), reason: reason.into(), message: None, place: None, output: Some("got 4".into()), declared: None };
+        assert_eq!(text(&[ended("panicked")], Style::default()), format!("  FAILED wire::adds: panicked\n    it wrote:\n    got 4\n    {NOTE}\n"));
+        assert_eq!(text(&[ended("ran out of room")], Style::default()), "  FAILED wire::adds: ran out of room\n    it wrote:\n    got 4\n");
         assert_eq!(
             String::from_utf8(json(&told).encode()).unwrap(),
             "{\"test\":\"wire::adds\",\"reason\":\"panicked\",\"message\":\"too large\",\"file\":\"src/lib.rt\",\"line\":9,\"column\":5,\"declaredFile\":\"src/lib.rt\",\"declaredLine\":7}\n"
