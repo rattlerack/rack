@@ -112,8 +112,10 @@ pub fn a_program_is_published_and_installed() -> Outcome {
     let own = maker.a.cli(&rack, &work, 0, &["install", "--path", framed.to_str().unwrap()]);
     assert!(own["version"] == "0.1.0" && own["installed"] == true && own["notProved"] == Value::Array(vec![]), "the project's program: {own}");
     assert_eq!(status(&maker.a, "framed"), Some(0));
+    let own = || maker.a.rack(&rack, 0, &["install", "--list"])["programs"].clone();
+    assert!(own().as_array().unwrap().len() == 1 && own()[0]["name"] == "framed" && own()[0]["state"] == "installed" && own()[0]["project"] == framed.to_str().unwrap(), "{}", own());
     maker.a.rack(&rack, 0, &["uninstall", "framed"]);
-    assert!(fs::symlink_metadata(command(&maker.a, "framed")).is_err());
+    assert!(own() == Value::Array(vec![]) && fs::symlink_metadata(command(&maker.a, "framed")).is_err());
     let (tables, first) = maker.publish(&framed, "0.1.0", "");
     let r = &first.parsed;
     assert!(r.graph.len() == 1 && r.graph[0].name == "ranges" && r.build.targets[0] == "//:framed" && r.test.as_ref().unwrap().targets[0] == "//:framed_test", "the program's proof report: {r:?}");
