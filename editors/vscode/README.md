@@ -13,6 +13,10 @@ The extension starts [rack](https://rattlerack.com), the package manager and bui
 **Linux on x86-64**, and on a **Mac with Apple silicon** and macOS 27 or later. On either it needs 12 GiB of memory and 10 GiB of free disk.
 Without rack, files have colors only, and the panel says so.
 
+On a Mac, rack builds with a crate whose proofs are not published for a Mac, and
+[warns you of it by name](https://rattlerack.com/docs/how-to/everyday-work#when-rack-warns-that-a-can-is-not-proved). A crate whose author names
+Linux alone does not build on a Mac, and rack says so before it builds.
+
 1. [Install rack](https://rattlerack.com/install) and run `rack setup`, which downloads the Rattle toolchain, about 0.9 GB.
 2. Open the folder of a project, one with a `rack.toml`, and trust it when VS Code asks: a check compiles the project. To make a new one,
    run `rack init demo --kind lib`, then `rack lock` in the folder `demo`.
