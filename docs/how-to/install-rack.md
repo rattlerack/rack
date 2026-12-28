@@ -1,15 +1,37 @@
 ---
-title: Install Rattle on Linux
-description: Install the Rattle programming language prebuilt, with apt on Ubuntu and Debian or as a download. There is no compiler to build from source.
+title: Install Rattle on Linux and macOS
+description: Install the Rattle programming language prebuilt, with apt on Ubuntu and Debian or Homebrew on a Mac with Apple silicon. There is no compiler to build from source.
 order: 1
 ---
 
-To install Rattle, install rack with apt or as a download, and run `rack setup`: it brings the Rattle compiler, the AnTT proof checker and
+To install Rattle, install rack with apt or Homebrew and run `rack setup`: it brings the Rattle compiler, the AnTT proof checker and
 the standard library, prebuilt. This is RattleRack's community-made build of Rattle, from [our own fork](https://github.com/rattlerack/rattle), and not
 Anthropic's own release.
 
 rack is a [package manager for Rattle](../explanation/package-manager.md) and its build tool. New to the language? Read
 [what Rattle is](../explanation/what-is-rattle.md).
+
+## Install on a Mac
+
+A Mac with Apple silicon and macOS 27 or later. [Homebrew](https://brew.sh) installs rack, and rack then
+installs the Rattle toolchain:
+
+```sh
+brew install rattlerack/tap/rack
+rack setup
+```
+
+Open a new shell after it.
+
+It needs Apple's Command Line Tools, which Homebrew installs too (`xcode-select --install`), 12 GiB of memory and 10 GiB of free disk. Nothing else has to be
+installed, and [`rack doctor`](troubleshoot.md) names what is missing.
+
+The proofs of the registry's crates are not published for a Mac yet, but they are coming. Until then rack builds with such a crate, proves your own code, and
+[warns you of the crate by name](everyday-work.md#when-rack-warns-that-a-can-is-not-proved). A crate whose code is for Linux alone does not build on a Mac.
+[What differs from Linux](../reference/release.md#macos) has the rest, such as how long a build takes.
+
+rack is signed and not notarized by Apple. macOS runs what Homebrew or `curl` brings, and refuses a copy that a browser downloaded, until you allow it in
+System Settings, under Privacy & Security.
 
 ## What Linux needs
 
@@ -50,11 +72,11 @@ Both go in your home folder, for you alone. [Files](../reference/cli.md#files) s
 ## Update and remove
 
 rack looks for a newer release about once a day and tells you of it. It installs one only when you say so: with
-`sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. Your toolchains and projects
-stay as they are.
+`sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. With Homebrew it is
+`brew update && brew upgrade rack`. Your toolchains and projects stay as they are.
 
 To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run
-`sudo apt remove rack` after it. Your projects stay, and so do copies of files in them that you
+`sudo apt remove rack` after it, and with Homebrew `brew uninstall rack`. Your projects stay, and so do copies of files in them that you
 edited by hand and rack replaced: rack says where those are.
 
 apt keeps rack's repository and the packages that it installed for rack, such as GCC. To remove the repository, run

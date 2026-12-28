@@ -104,7 +104,8 @@ serves every project that the editor opens. For a panel of goals, [the reference
   check ends at the first member with errors, so the files of the members after it say so until those are mended.
 
 A file is checked as it is on disk, so marks change when you save. While you edit, the marks of the last check stay. The
-first check with a toolchain, or with a new `rack.lock`, takes a minute or so; the editor shows how far it is.
+first check with a toolchain, or with a new `rack.lock`, takes a minute or so on Linux. On a Mac the first with a toolchain takes about eleven minutes, and the
+first with a new `rack.lock` four to five. The editor shows how far it is.
 
 The server never uses the network. If the toolchain is not installed, it says so and downloads nothing: run
 `rack fetch` in the project's folder.
@@ -164,7 +165,7 @@ text as you type it, with an error elsewhere in the file too.
 
 It needs two things:
 
-- **A toolchain with `bin/rattle-names`.** Toolchain 0.3.58 and those before it have none, and the source alone answers.
+- **A toolchain with `bin/rattle-names`.** Toolchain 0.3.58 and those before it have none, and neither has a Mac's: there the source alone answers.
 - **A check of the project**, since you last changed `rack.lock` or the toolchain. The editor starts one when you open a file; the types come once
   it has prepared what your code uses.
 

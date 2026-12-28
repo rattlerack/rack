@@ -23,6 +23,9 @@ rack build
 you accept into `rack.toml`. `rack lock` settles on a version of each crate and writes `rack.lock`, which you commit. The same lock
 gives the same build on another computer, and [offline](../how-to/build-offline.md).
 
+[On a Mac](../reference/release.md#macos) the proofs of crates are not published yet, but they are coming. Until then rack builds with such a crate, proves your own
+code against what it promises, and [warns you of it by name](trust-and-proofs.md#a-can-without-published-proofs).
+
 A crate in the registry is called a **can**. It holds source, specifications and proofs, and never changes. The registry checks every
 proof before it publishes one, and `rack verify` checks them all again on your machine.
 

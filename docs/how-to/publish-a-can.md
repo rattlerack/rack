@@ -66,6 +66,9 @@ and a project that depends on it declares nothing.
 A program that does not run on every computer says what it needs, such as a kernel or a processor, in the table `host`:
 [What a program needs of the computer](../reference/cli.md#what-a-program-needs-of-the-computer).
 
+A crate whose root has the line `#![targets("x86_64-linux")]` is for Linux alone, and does not build on a Mac. If its code needs nothing of
+Linux, add `"aarch64-macos"` to that line. The registry checks its proofs on Linux before it publishes it.
+
 Make sure `LICENSE` is the full text of that licence, and add `NOTICE` if the
 licence requires one, or if the can holds something made from another's work, such as tables made from Unicode's
 files. It goes beside `rack.toml`: one at the root of a repository that holds the can in a subfolder is not in

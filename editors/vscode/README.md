@@ -10,13 +10,14 @@ something that has to be proved. This extension shows which goals are still open
 ## What you need
 
 The extension starts [rack](https://rattlerack.com), the package manager and build tool for Rattle, which checks your project. rack runs on
-**Linux on x86-64**, with 12 GiB of memory and 10 GiB of free disk.
+**Linux on x86-64**, and on a **Mac with Apple silicon** and macOS 27 or later. On either it needs 12 GiB of memory and 10 GiB of free disk.
 Without rack, files have colors only, and the panel says so.
 
 1. [Install rack](https://rattlerack.com/install) and run `rack setup`, which downloads the Rattle toolchain, about 0.9 GB.
 2. Open the folder of a project, one with a `rack.toml`, and trust it when VS Code asks: a check compiles the project. To make a new one,
    run `rack init demo --kind lib`, then `rack lock` in the folder `demo`.
-3. Open a `.rt` file. The first check takes a minute or so, and later ones a few seconds.
+3. Open a `.rt` file. On Linux the first check takes a minute or so, and later ones a few seconds. On a Mac the first one with a
+   toolchain takes about eleven minutes, the first after a new `rack.lock` four to five, and later ones about one.
 
 If the extension does not find your rack, give its path in the setting `rack.path`.
 
@@ -35,7 +36,7 @@ If the extension does not find your rack, give its path in the setting `rack.pat
 - **Colors** for Rattle (`.rt`), AnTT (`.antt`) and `rack.toml`.
 - **Not checked is not right**: when rack cannot check a project, for a stale `rack.lock` say, every open file says so, and what to do.
 
-Types of expressions, and the fields and methods after a `.`, come from the project's toolchain, from toolchain 0.27.376 on.
+Types of expressions, and the fields and methods after a `.`, come from the project's toolchain: on Linux, from toolchain 0.27.376 on.
 
 [The guide](https://rattlerack.com/docs/how-to/use-an-editor) says more, and how to set up Neovim and other editors.
 

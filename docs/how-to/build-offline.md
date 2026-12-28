@@ -55,10 +55,11 @@ cmp rack.lock ORIGINAL/rack.lock
 ```
 
 `rack fetch` also installs the toolchain that the lock names, if the host lacks it. `rack build` builds exactly the locked graph, and `cmp` shows the lock is the same bytes. Every build
-runs in the sandbox at the same internal paths, whatever folder the project is in; to compare the
+runs in the sandbox at the same internal paths, whatever folder the project is in (on a Mac they are the same for one user); to compare the
 results, compare the executables' SHA-256 (`sha256sum "$(rack path)"` on each host).
+Only hosts of one platform can give the same executable: a Mac's is another program than Linux's, from the same lock.
 
-The two are the same bytes though the hosts have different distributions, versions of GCC and C libraries:
+On Linux the two are the same bytes though the hosts have different distributions, versions of GCC and C libraries:
 Rattle's own compiler links a program that has no foreign code, and rack builds no other, since the build it
 generates declares no C or Rust library. Were a program to call foreign code, the host's GCC would link it, with the
 host's C library, and its bytes would differ from host to host.

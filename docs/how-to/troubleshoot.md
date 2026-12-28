@@ -35,10 +35,12 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
   bubblewrap needs them allowed. Allowing them is your host's security decision, not rack's.
 - **os**: a warning, not a failure: rack is not tested on this distribution. The other checks say whether it has
   what a build needs.
-- **cpu, memory, disk**: rack needs Linux on x86-64 with AVX2, with 12 GiB of memory
+- **cpu, memory, disk**: on Linux, rack needs x86-64 with AVX2, with 12 GiB of memory
   for complete checked builds and 10 GiB of disk for rack: free, or already holding its toolchains and cache.
   `doctor` reports what this host has. Its memory check fails below 11 GiB, since a machine with 12 GiB
   reports somewhat less.
+- **On a Mac**, `doctor` checks macOS 27 or later, Apple silicon, memory, disk, Apple's Command Line Tools (`xcode-select --install`) and the
+  system's sandbox. "processes of a sandbox outlived it" names a folder that rack uses again only once they are gone: restart the Mac if they stay.
 - **setup**: another `rack` comes before the installed one on `PATH`, or the installed one is gone. Remove
   the other, or run `rack setup` again.
 

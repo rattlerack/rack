@@ -17,8 +17,9 @@ rack check
 ```
 
 `rack check` finds errors in the code, its contracts and its proofs, its tests' included, and does again only what
-your edit changed, so it answers in seconds. The first check with a toolchain prepares it, and so does the first with a
-new `rack.lock`: those take a minute or so.
+your edit changed, so on Linux it answers in seconds; on a Mac it takes about a minute. The first check with a toolchain prepares it, and so does the first with a
+new `rack.lock`: on Linux those take a minute or so. On a Mac expect about eleven minutes for the first with a toolchain, and four to five after a new
+`rack.lock`.
 
 Say that a library `ranges`, made by `rack init ranges --kind lib`, gets this function in `src/lib.rt`:
 
@@ -106,8 +107,9 @@ rack build
 
 If nothing has changed since your last build, rack uses that one and says so.
 
-rack prints the path of the program's executable, which is in its cache and built with every optimization. It is an ordinary
-program, so measure that file with the tools you know. `rack path` prints its path at any time:
+rack prints the path of the program's executable, which is in its cache. On Linux it is built with every
+optimization; on a Mac it is not optimized, and slower. It is an ordinary program, so measure that file with the tools you know.
+`rack path` prints its path at any time:
 
 ```sh
 time "$(rack path)"
@@ -118,7 +120,8 @@ program's.
 
 ## When rack warns that a can is not proved
 
-The warning names a can whose proofs are not published for your platform. Your project is built, and your own code is proved, but the program as a whole is not
+The warning names a can whose proofs are not published for your platform. On a Mac that is every can today, and its proofs are
+coming. Your project is built, and your own code is proved, but the program as a whole is not
 ([what that means](../explanation/trust-and-proofs.md#a-can-without-published-proofs)). To have it proved, prove the cans on this machine once, then build again:
 
 ```sh

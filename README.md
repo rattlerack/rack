@@ -4,7 +4,7 @@ rack is a community-made package manager and build tool for [Rattle](https://rat
 research language for programs with checked proofs. With it come a prebuilt, pinned Rattle toolchain, a registry of Rattle crates, and Bazel
 builds that check your proofs.
 
-**[Install Rattle on Linux](https://rattlerack.com/install)** · [Tutorial](https://rattlerack.com/docs/tutorials/first-program) ·
+**[Install Rattle on Linux and macOS](https://rattlerack.com/install)** · [Tutorial](https://rattlerack.com/docs/tutorials/first-program) ·
 [Rattle crates](https://rattlerack.com/cans) · [Documentation](https://rattlerack.com/docs)
 
 A **can**, short for rattle can, is a Rattle crate published in rack's registry: its source,
@@ -28,7 +28,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 [docs/](docs/README.md) is the documentation for those who use rack, which [rattlerack.com](https://rattlerack.com/docs) shows.
 
 - Tutorials: [a Rattle tutorial for your first program](docs/tutorials/first-program.md), [examples](docs/tutorials/examples.md)
-- How-to guides: [install Rattle on Linux](docs/how-to/install-rack.md),
+- How-to guides: [install Rattle on Linux and macOS](docs/how-to/install-rack.md),
   [check, test and release Rattle code](docs/how-to/everyday-work.md),
   [work on several projects in one repository](docs/how-to/use-a-workspace.md),
   [build offline and on another host](docs/how-to/build-offline.md),
@@ -57,7 +57,7 @@ before it publishes one, and `rack verify` checks them all again on your machine
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
-| `crates/bazel` | What confines a command: the bubblewrap sandbox in a delegated cgroup, with its init and probe. Bazel's build, test and module graph, run in it |
+| `crates/bazel` | What confines a command: on Linux the bubblewrap sandbox in a delegated cgroup, with its init and probe; on macOS the system's own sandbox, a disk image of a fixed size, and a watch over the sandbox's processes. Bazel's build, test and module graph, run in it |
 | `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
 | `crates/publish` | A can's archive, the index of cans, the publication policy and the registry's catalog |

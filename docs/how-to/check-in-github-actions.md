@@ -33,7 +33,7 @@ For `main`, put the name of the repository's default branch; any other branch is
 The line names release v0.3.59 of the action by its commit, so it always runs the same action. For a newer one, take the commit and the
 version of [its newest release](https://github.com/rattlerack/check-can/releases/latest).
 
-It installs rack and the toolchain that `rack.lock` names, checks every proof and runs the tests. A library it also holds to
+It installs rack and the toolchain that `rack.lock` names, checks every proof and runs the tests, on Linux: a pass there says nothing of a Mac. A library it also holds to
 [the publication policy](../reference/registry.md#the-publication-policy). A goal that is not proved, a contract that the compiler
 refuses and a test that fails are shown at their lines in the pull request, up to ten of them. The summary of the run has all that
 rack reported, and names the rack and the toolchain that checked.
