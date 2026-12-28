@@ -262,7 +262,7 @@ fn edits_reach_every_way_of_writing_dependencies() {
 #[test]
 fn an_edit_refuses_what_it_cannot_write() {
     let mut m = parse(DEMO).unwrap();
-    m.version = "0.2.0".into();
+    m.kind = if m.kind == "bin" { "lib" } else { "bin" }.into();
     assert!(m.edit(DEMO.as_bytes()).is_err(), "an edit of another field");
     let mut m = parse(DEMO).unwrap();
     add("hex_", "1.0.0")(&mut m);
