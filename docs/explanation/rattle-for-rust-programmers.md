@@ -57,6 +57,7 @@ Rattle has no procedural macros, build scripts, `static mut` or `union`. Its gui
 A module that starts with `#![dialect(Rust)]`, or a file whose name ends in `.rs`, is in Rattle's Rust dialect. There an overflow
 or a bad index panics as in Rust, and you need no contracts. What is proved is that the code has no undefined behaviour: it may still panic, or give a
 wrong answer. Many crates from crates.io do not build as they are, since they use parts of Rust that Rattle lacks.
+[Move a Rust crate to Rattle](../how-to/move-a-rust-crate.md) takes one that does, and then proves its core.
 
 ## Cargo, and rack
 

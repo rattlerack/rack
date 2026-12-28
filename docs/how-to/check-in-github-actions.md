@@ -1,7 +1,7 @@
 ---
 title: Check Rattle proofs in GitHub Actions
 description: Have GitHub check every proof and run every test of a Rattle crate or program, on each push and in each pull request, with the action check-can.
-order: 12
+order: 14
 ---
 
 This guide has GitHub Actions check a Rattle project on each push to its default branch and in each pull request: every proof, and every

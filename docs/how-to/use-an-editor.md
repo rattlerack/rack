@@ -1,7 +1,7 @@
 ---
 title: Set up VS Code or Neovim for Rattle
 description: Rattle in VS Code, with an extension from the Marketplace, and in Neovim and other editors. Errors and unproved goals on their lines, completion and types.
-order: 13
+order: 15
 ---
 
 rack has a Rattle language server, and a VS Code extension that is on the Marketplace: each time you save a file, every error and

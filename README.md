@@ -35,6 +35,8 @@ before it publishes one, and `rack verify` checks them all again on your machine
   [read and write JSON](docs/how-to/read-and-write-json.md),
   [read files and arguments](docs/how-to/read-files-and-arguments.md),
   [hash and encode data](docs/how-to/hash-and-encode-data.md),
+  [write an HTTP server](docs/how-to/write-an-http-server.md),
+  [move a Rust crate to Rattle](docs/how-to/move-a-rust-crate.md),
   [work on several projects in one repository](docs/how-to/use-a-workspace.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [publish a Rattle crate](docs/how-to/publish-a-can.md),

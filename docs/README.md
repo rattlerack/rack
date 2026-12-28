@@ -27,6 +27,8 @@ Rattle is a research preview: read [what a proof means](explanation/trust-and-pr
 - [Read and write JSON](how-to/read-and-write-json.md)
 - [Read files and arguments](how-to/read-files-and-arguments.md) in a command-line program
 - [Hash and encode data](how-to/hash-and-encode-data.md): SHA-256, CRC-32, hexadecimal and Base64
+- [Write an HTTP server](how-to/write-an-http-server.md) with the standard library
+- [Move a Rust crate to Rattle](how-to/move-a-rust-crate.md): its file as it is, then its core with a contract
 - [Work on several projects in one repository](how-to/use-a-workspace.md): a workspace, whose members use each other from
   source
 - [Build offline and on another host](how-to/build-offline.md)

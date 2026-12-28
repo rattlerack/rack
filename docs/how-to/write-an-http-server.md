@@ -1,10 +1,10 @@
 ---
 title: Write an HTTP server in Rattle
-description: A small HTTP server in Rattle with the standard library alone. It reads a request with a limit and a timeout, picks an answer by its path, and is proved never to panic.
+description: A small HTTP server in Rattle with the standard library alone. It reads a request with a limit and a timeout, picks an answer by its path, and handles each request without a panic, which is proved.
 order: 9
 ---
 
-This guide makes a small HTTP server with the standard library, and has it proved that no request can make it panic. It assumes [rack](install-rack.md).
+This guide makes a small HTTP server with the standard library, and has it proved that the code which handles a request cannot panic. It assumes [rack](install-rack.md).
 
 ## Make the program
 
@@ -18,8 +18,6 @@ Put this in `src/main.rt`:
 ```rattle
 //! A small HTTP server.
 
-#![never_panics]
-
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
@@ -28,6 +26,7 @@ use std::time::Duration;
 const LIMIT: usize = 8192;
 
 /// The method and the path of a request, from its first line.
+#[never_panics]
 fn request(head: &[u8]) -> Option<(&str, &str)> {
     let (line, _) = std::str::from_utf8(head).ok()?.split_once("\r\n")?;
     let (method, rest) = line.split_once(" ")?;
@@ -36,6 +35,7 @@ fn request(head: &[u8]) -> Option<(&str, &str)> {
 }
 
 /// The status and the text to answer with.
+#[never_panics]
 fn answer(request: Option<(&str, &str)>) -> (&'static str, String) {
     match request {
         None => ("400 Bad Request", String::from("not a request\n")),
@@ -49,11 +49,13 @@ fn answer(request: Option<(&str, &str)>) -> (&'static str, String) {
 }
 
 /// Whether the empty line that ends the head of a request is there.
+#[never_panics]
 fn has_end(head: &[u8]) -> bool {
     head.windows(4).any(|part| part == b"\r\n\r\n")
 }
 
 /// Reads until the head of a request is there, or the limit is reached.
+#[never_panics]
 #[unconfined]
 fn read_head(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut head = Vec::new();
@@ -68,6 +70,7 @@ fn read_head(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     Ok(head)
 }
 
+#[never_panics]
 #[unconfined]
 fn serve(mut stream: TcpStream) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -105,7 +108,6 @@ fn main() -> u8 {
 }
 
 #[test]
-#[partial]
 fn answers_by_the_path() {
     let head = b"GET /hello/Ada HTTP/1.1\r\nHost: localhost\r\n\r\n";
     assert!(request(head) == Some(("GET", "/hello/Ada")));
@@ -131,21 +133,27 @@ curl -i http://127.0.0.1:8080/hello/Ada
 ```
 
 ```text
-OUTPUT
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Content-Length: 11
+Allow: GET
+Connection: close
+
+Hello, Ada
 ```
 
 Ctrl+C stops the server.
 
 ## What is proved, and what is not
 
-`#![never_panics]` is a promise for the whole crate: whatever bytes a client sends, no function here panics, and the build fails if one could. The test, which has to be
-able to fail, is taken out of that by `#[partial]`.
+Each function that handles a request is marked `#[never_panics]`: whatever bytes a client sends, it does not panic, and the build fails if it could. `main` has no such
+mark, since `eprintln!` panics when nothing can be written to the error output.
 
-The rest is ordinary code, and its test is what says that a path gets the right answer. To have that proved too, give `answer` [a contract](../reference/cheatsheet.md#contracts).
+That a path gets the right answer is what the test says. To have that proved too, give `answer` [a contract](../reference/cheatsheet.md#contracts).
 
 ## What keeps a client from holding it up
 
-- **A limit**: the head of a request may have about `LIMIT` bytes. What is longer is answered as it stands, so memory stays small.
+- **A limit**: the head of a request may have about `LIMIT` bytes. The server reads no more than that, and closes the connection, so memory stays small.
 - **A timeout**: a client that sends nothing for five seconds is dropped.
 - **One at a time**: the server answers its clients in turn, so a slow one makes the others wait. To answer several at once, give each to a thread, with
   `std::thread::spawn(move || serve(stream))`, and limit how many there are.

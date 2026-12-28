@@ -1,7 +1,7 @@
 ---
 title: Fix Rattle build, proof and install errors
 description: What each error of rack, the Rattle compiler and the proof checker means when you install, build or prove, and what to do about it.
-order: 15
+order: 17
 ---
 
 Find the error code or the message that rack printed below, with its cause and what to do. With `--json`
