@@ -115,8 +115,8 @@ structure Tag where
 structure Can where
   listed : List Listed
   tags : List Tag
-  /-- The versions of it that a pull request on the index brings or brought,
-  open or closed. -/
+  /-- The versions of it that an open pull request on the index brings, whoever
+  opened it, or that one of the bot's own brought and was closed unmerged. -/
   pulls : List Version
   /-- Its entry says that new versions are not to be brought. -/
   stopped : Bool
@@ -128,7 +128,7 @@ inductive Next where
   | bring (version : Version) (commit : String)
   /-- No tag is newer than what is listed. -/
   | current
-  /-- The newest tag's version has a pull request. -/
+  /-- The newest tag's version has such a pull request. -/
   | asked (version : Version)
   /-- The newest tag's version has two tags, at different commits. -/
   | unclear (version : Version)

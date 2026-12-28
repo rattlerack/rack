@@ -35,7 +35,8 @@ pub struct Tag {
 pub struct Can {
     pub listed: Vec<Listed>,
     pub tags: Vec<Tag>,
-    /// The versions of it that a pull request on the index brings or brought, open or closed.
+    /// The versions of it that an open pull request on the index brings, whoever opened it, or that one
+    /// of the bot's own brought and was closed unmerged.
     pub pulls: Vec<String>,
     /// Its entry says that new versions are not to be brought.
     pub stopped: bool,
