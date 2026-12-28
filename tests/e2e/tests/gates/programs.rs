@@ -1,7 +1,8 @@
 //! A program published as a can, on the real toolchain, through the CLI: a program that uses a can and has a test of
-//! its own is prepared by its author and reviewed, built, published and signed by the maintainer as a library is; a fresh
-//! user installs it by name, runs it, updates it and uninstalls it. The registry's proof results of the program and of its
-//! can are taken, and with --verify none is; whatever is changed on the way is refused, and what was installed stays.
+//! its own is installed from its project and prepared by its author, and reviewed, built, published and signed by the
+//! maintainer as a library is; a fresh user installs it by name, runs it, updates it and uninstalls it. The registry's proof
+//! results of the program and of its can are taken, and with --verify none is; whatever is changed on the way is refused, and
+//! what was installed stays.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -107,6 +108,12 @@ pub fn a_program_is_published_and_installed() -> Outcome {
     maker.a.cli(&rack, &framed, 0, &["add", "ranges@0.1.0"]);
     maker.a.cli(&rack, &framed, 0, &["lock"]);
     commit_project(&framed);
+    // Its author has it as a command before it is published.
+    let own = maker.a.cli(&rack, &work, 0, &["install", "--path", framed.to_str().unwrap()]);
+    assert!(own["version"] == "0.1.0" && own["installed"] == true && own["notProved"] == Value::Array(vec![]), "the project's program: {own}");
+    assert_eq!(status(&maker.a, "framed"), Some(0));
+    maker.a.rack(&rack, 0, &["uninstall", "framed"]);
+    assert!(fs::symlink_metadata(command(&maker.a, "framed")).is_err());
     let (tables, first) = maker.publish(&framed, "0.1.0", "");
     let r = &first.parsed;
     assert!(r.graph.len() == 1 && r.graph[0].name == "ranges" && r.build.targets[0] == "//:framed" && r.test.as_ref().unwrap().targets[0] == "//:framed_test", "the program's proof report: {r:?}");
