@@ -323,7 +323,7 @@ fn gathered_folders_come_out_of_a_failure_too() -> Outcome {
     let spec = |script: &str, out: &str| Spec {
         command: cmd(script),
         given: BTreeMap::from([("own".to_string(), kept.clone())]),
-        gather: Some(Gather { under: "link".into(), suffixes: vec![".record".into(), "y/whole".into()], most: 5 }),
+        gather: Some(Gather { under: "link".into(), suffixes: vec![".record".into(), "y/whole".into()], most: 100 }),
         export_dir: Some(dir.path().join(out)),
         limits: test_limits(),
         ..Spec::default()
@@ -340,7 +340,7 @@ fn gathered_folders_come_out_of_a_failure_too() -> Outcome {
     // With nothing to look in, nothing is there.
     let (res, _, stderr) = run(&s, spec("true", "none"));
     assert!(res.exit_code == 0 && !dir.path().join("none").join(GATHERED).exists(), "{stderr}");
-    // More than the export may hold is refused: it holds four, two files with a suffix and a folder with a file.
+    // More than the export may hold is refused: it would hold three files, and a folder in one of those gathered.
     let mut few = spec(make, "few");
     few.gather.as_mut().unwrap().most = 3;
     let (res, _, stderr) = run(&s, few);

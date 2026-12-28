@@ -50,11 +50,11 @@ def _crate_list_impl(ctx):
 crate_list = rule(implementation = _crate_list_impl, attrs = {"of": attr.label(mandatory = True, aspects = [_crates])})
 "#;
 
-/// The room that the files take at the least while they are written: twice the 4.2 GB of the logic's and the library's with
+/// The room that the files take at the least while they are written: nearly twice the 4.4 GB of the logic's and the library's with
 /// toolchain 0.27.376, since the sandbox sends them as one file, which goes once they are unpacked.
 const LEAST_ROOM: u64 = 8 << 30;
 
-/// What a run that keeps them has in its scratch beside a build's: the logic's and the library's proof files are 4.2 GB with
+/// What a run that keeps them has in its scratch beside a build's: the logic's and the library's proof files are 4.4 GB with
 /// toolchain 0.27.376. So a project has the room there that it has in any other run.
 pub(crate) const SCRATCH: i64 = 6 << 30;
 

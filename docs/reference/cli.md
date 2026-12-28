@@ -327,11 +327,13 @@ To check a program again, give Rattle's recheck the folders in the order of the 
 sed "s|^|$PWD/DIR/|" DIR/NAME.order | xargs path/to/rattle/bootstrap/recheck/recheck.sh NAME OUTPUT
 ```
 
-Proving the logic and the library costs the same for every project. With toolchain 0.27.376, on 8 threads with 8 GB of memory, the
-program that `rack init` makes took 8 minutes, where proving it alone took half a minute. The largest step of the library, the theorem
-of `core`, takes more than 7 GB of memory by itself, and what the run writes until it ends, 7 GB for that program, is in memory too.
-Its folder then has 4.2 GB in about 8,000 files, nearly all of them the library's. rack asks for 8 GiB of free space where DIR is
-to be, since it holds the files twice for a moment, and refuses to start with less.
+Proving the logic and the library costs the same for every project. With toolchain 0.27.376, on a computer with 8 processors, a small
+program took 7 minutes and up to 17 GB of memory, 7 GB of them for what the run writes until it ends. The largest step, the theorem of
+`core`, takes more than 7 GB by itself. A larger project adds to that what it needs for itself, so have 20 GB of memory at the least.
+Without the option, a small program takes about half a minute.
+
+DIR then has 4.4 GB in about 8,000 files, nearly all of them the library's. rack asks for 8 GiB of free space where DIR is to be,
+since it holds the files twice for a moment, and refuses to start with less.
 
 On a Mac the option is refused with `INVALID_ARGUMENT` (exit 2): Rattle's recheck reads proofs for x86-64 Linux alone.
 

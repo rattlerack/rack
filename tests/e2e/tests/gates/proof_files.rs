@@ -81,13 +81,15 @@ pub fn rattle_checks_the_kept_proof_files_again() -> Outcome {
     let whole = recheck(&rattle, &core, &antt, &kept, made.to_str().unwrap(), &rechecks.join("whole"));
     assert!(whole.code == 0 && made.is_file(), "the recheck of what rack kept: {}\n{}", last_lines(&whole.stdout, 20), last_lines(&whole.stderr, 40));
 
-    // The largest file of the program's own proof, with one byte of it changed.
+    // The largest file of the program's own proof, with one byte changed of what it proves: its items, which come right after
+    // the line of its header that begins with `--@ body `. What a file only shows a reader comes later, and no recheck reads that.
     let theorem = kept.join("cat/cat.theorem.cache");
     let file = files(&theorem).into_keys().filter(|f| f.extension().is_some_and(|e| e == "oantt")).max_by_key(|f| fs::metadata(theorem.join(f)).unwrap().len()).unwrap();
     let file = theorem.join(file);
     let mut data = fs::read(&file).unwrap();
-    let middle = data.len() / 2;
-    data[middle] ^= 1;
+    let header = data.windows(9).position(|w| w == b"--@ body ").expect("a checked file has a body");
+    let items = header + data[header..].iter().position(|b| *b == b'\n').expect("the header's line ends") + 1;
+    data[items + 8] ^= 1;
     fs::write(&file, data).unwrap();
     let altered = recheck(&rattle, &core, &antt, &kept, "-", &rechecks.join("altered"));
     assert!(altered.code != 0, "the recheck passed on a proof file that was changed: {}", file.display());
