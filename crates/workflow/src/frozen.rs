@@ -433,7 +433,7 @@ pub(crate) fn leaves_out(e: &Env, inst: &Installed, proved: Vec<(&CanRecord, Pro
         .into_iter()
         .filter(|(can, _)| used.contains(&can.name))
         .filter(|(can, proved)| library(able, purpose, proved.here.is_some(), crate::proofs::proved_here(e, &inst.record.archive_sha256, &can.name, graph)) == Library::Without)
-        .map(|(can, proved)| NotProved { name: can.name.clone(), version: can.version.clone(), platforms: proved.platforms.iter().map(|p| p.to_string()).collect() })
+        .map(|(can, proved)| NotProved { name: can.name.clone(), version: can.version.clone(), platforms: proved.platforms.iter().map(|p| p.to_string()).collect(), tests_alone: !st.within_targets(&can.name) })
         .collect();
     st.without = left_out.iter().map(|can| can.name.clone()).collect();
     left_out
@@ -532,7 +532,8 @@ fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
             Found::Built { at, reach, without, .. } => {
                 say_reach(e, &name, reach.as_ref());
                 left_out.extend(without.iter().cloned());
-                there.insert(name, (at, reach, without.is_empty()));
+                let whole = !st.lacks_any(&name, &without);
+                there.insert(name, (at, reach, whole));
             }
             Found::Build { why } => {
                 let of = if pr.picked.len() == 1 { String::new() } else { format!("{name} ") };
@@ -1029,7 +1030,7 @@ fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Vec<u8>> {
     let mut st = frozen_staged(e, pr);
     let not_proved = without_here(e, pr, &mut st, Purpose::Build);
     let say_not_whole = |cans: Vec<NotProved>| {
-        if !cans.is_empty() {
+        if cans.iter().any(|can| !can.tests_alone) {
             e.progress.note(crate::without::not_whole(name, &cans, crate::without::PROVE_WHOLE));
         }
     };
@@ -1145,15 +1146,16 @@ pub struct DepsMember {
     pub version: String,
     pub folder: String,
     pub dependencies: BTreeMap<String, String>,
+    pub test_dependencies: BTreeMap<String, String>,
 }
 
-/// One locked can: direct when a rack.toml names it, transitive otherwise.
+/// One locked can, and why it is in the graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepsEntry {
     pub name: String,
     pub version: String,
     pub sha256: String,
-    pub label: String,
+    pub label: rack_project::Label,
     pub dependencies: BTreeMap<String, String>,
 }
 
@@ -1165,7 +1167,7 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
         let lock = rack_project::read_lock(&o.p.dir)?;
         o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
         let (l, _) = lock.expect("a fresh project has a lock");
-        let direct = |name: &String| o.w.members.iter().any(|m| m.manifest.dependencies.contains_key(name));
+        let own: Vec<_> = o.w.members.iter().map(|m| &m.manifest).collect();
         let cans = l
             .cans
             .iter()
@@ -1173,11 +1175,11 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
                 name: can.name.clone(),
                 version: can.version.clone(),
                 sha256: can.archive_sha256.clone(),
-                label: if direct(&can.name) { "direct" } else { "transitive" }.into(),
+                label: rack_project::label(&l.cans, &own, &can.name),
                 dependencies: can.dependencies.clone(),
             })
             .collect();
-        let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone() };
+        let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone(), test_dependencies: m.manifest.test_dependencies.clone() };
         let members = if o.w.listed { o.w.ordered().map(member).collect() } else { vec![] };
         Ok(DepsResult { toolchain: l.toolchain_id, members, cans })
     })();

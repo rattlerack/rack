@@ -10,8 +10,8 @@
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::names::{TEST_SUFFIX, module_name};
-use rack_schema::{Manifest, ToolchainManifest};
+use rack_schema::names::{HAS_TESTS, TEST_SUFFIX, module_name};
+use rack_schema::{Manifest, ReadFrom, ToolchainManifest};
 
 use crate::manifest::sha256;
 
@@ -129,7 +129,7 @@ fn check_generation_inputs(m: &Manifest) -> Result<()> {
 }
 
 /// The project's MODULE.bazel (section 8.3): the module, the toolchain's rattle module from
-/// .rack/toolchain/rattle, and each direct dependency at its minimum version, sorted by name. The project's
+/// .rack/toolchain/rattle, and each direct dependency at its minimum version, the tests' among them, sorted by name. The project's
 /// own version is not in it, so a new version leaves the file as it is: Bazel reads the project from
 /// its folder, by no version, and a published can's module file in the registry is made from its
 /// signed record, which has the version.
@@ -146,9 +146,10 @@ pub fn generate_module(m: &Manifest, toolchain: &ToolchainManifest) -> Result<Ve
         starlark(&toolchain.bazel.module),
         starlark(&format!("{TOOLCHAIN_LINK}/{}", toolchain.bazel.module))
     ));
-    if !m.dependencies.is_empty() {
+    let cans = m.asks(ReadFrom::Folder);
+    if !cans.is_empty() {
         b.push('\n');
-        for (name, version) in &m.dependencies {
+        for (name, version) in &cans {
             b.push_str(&format!("bazel_dep(name = {}, version = {}, repo_name = {})\n", starlark(&module_name(name)), starlark(version), starlark(name)));
         }
     }
@@ -179,35 +180,60 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// those crates' code and layouts when rack.toml says const-eval, a program built with every pass
 /// (o3); and, when the crate `has_tests`, its tests, NAME_test, run by upstream's harness, which
 /// refuses a crate without one. [`crate::project_shows_tests`] says whether a project has any.
+///
+/// Cans that only the tests need are given to the tests alone. A library that names some is built without its tests where it is
+/// read from the registry: one file is read there and in the crate's own folder, and tells the two by the version
+/// of its module, which the registry's module file has and the generated one has not. A program is used by no other crate:
+/// rack leaves its tests out itself where it installs one from the registry.
 pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
-    build_file(m, has_tests, false)
+    build_file(m, has_tests, None)
 }
 
 /// What ends the name of the target of a program that is built with no proof.
 pub const UNPROVED_SUFFIX: &str = ".unproved";
 
-/// The BUILD.bazel that rack stages in place of the project's for a build in which the proofs of a library below it are
-/// missing. The crate itself is as in [`generate_build`], and so are its proofs. Rattle gives no verdict to a program whose
-/// libraries are not all proved, nor to the harness of such a crate's tests: so the program is NAME.unproved beside it, and
-/// the harness is built with no verdict.
-pub fn generate_build_without_verdict(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
-    build_file(m, has_tests, true)
+/// What gets no verdict in a build in which the proofs of a library are missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoVerdict {
+    /// The harness of the crate's tests, where the tests alone use that library.
+    Tests,
+    /// The program too, where the crate itself uses it.
+    Crate,
 }
 
-fn build_file(m: &Manifest, has_tests: bool, no_verdict: bool) -> Result<Vec<u8>> {
+/// The BUILD.bazel that rack stages in place of the project's for a build in which the proofs of a library below it are
+/// missing. The crate itself is as in [`generate_build`], and so are its proofs. Rattle gives no verdict to a program whose
+/// libraries are not all proved, nor to the harness of such a crate's tests: so the harness is built with no verdict, and
+/// where the crate itself uses the library, the program is NAME.unproved beside it.
+pub fn generate_build_without_verdict(m: &Manifest, has_tests: bool, without: NoVerdict) -> Result<Vec<u8>> {
+    build_file(m, has_tests, Some(without))
+}
+
+fn build_file(m: &Manifest, has_tests: bool, no_verdict: Option<NoVerdict>) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
     deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
     b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {}{})\n", starlark(rule), if has_tests { ", \"rattle_test\"" } else { "" }));
-    let unproved = (no_verdict && m.kind == "bin").then(|| format!("{}{UNPROVED_SUFFIX}", m.name));
+    let unproved = (no_verdict == Some(NoVerdict::Crate) && m.kind == "bin").then(|| format!("{}{UNPROVED_SUFFIX}", m.name));
     for (name, proved) in [(&m.name, true)].into_iter().chain(unproved.as_ref().map(|name| (name, false))) {
         b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(name)));
         for d in &deps {
             b.push_str(&format!("        {},\n", starlark(d)));
         }
         b.push_str("    ],\n");
+        // What is built beside the program has no tests of its own.
+        if proved && !m.test_dependencies.is_empty() {
+            b.push_str("    test_deps = [\n");
+            for name in m.test_dependencies.keys() {
+                b.push_str(&format!("        {},\n", starlark(&can_label(name))));
+            }
+            b.push_str("    ],\n");
+            if m.kind == "lib" {
+                b.push_str(&format!("    {HAS_TESTS} = module_version() == \"\",\n"));
+            }
+        }
         if m.const_eval {
             b.push_str("    const_eval = True,\n");
         }
@@ -220,7 +246,7 @@ fn build_file(m: &Manifest, has_tests: bool, no_verdict: bool) -> Result<Vec<u8>
         b.push_str(")\n");
     }
     if has_tests {
-        let proved = if no_verdict { "    proved = False,\n" } else { "" };
+        let proved = if no_verdict.is_some() { "    proved = False,\n" } else { "" };
         b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n{proved})\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
     }
     Ok(seal(b))

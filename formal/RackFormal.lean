@@ -18,6 +18,8 @@ import RackFormal.Terminal
 import RackFormal.TerminalLaws
 import RackFormal.Index
 import RackFormal.IndexLaws
+import RackFormal.Dependencies
+import RackFormal.DependenciesLaws
 import RackFormal.Recipe
 import RackFormal.RecipeLaws
 import RackFormal.Proofs

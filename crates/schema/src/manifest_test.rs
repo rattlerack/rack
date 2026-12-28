@@ -268,3 +268,37 @@ fn an_edit_refuses_what_it_cannot_write() {
     add("hex_", "1.0.0")(&mut m);
     assert_eq!(m.edit(DEMO.as_bytes()).unwrap_err().field().unwrap().path, "dependencies.hex_");
 }
+
+// Cans that only the tests need have a table of their own, which is edited as the other is, and is part of what a lock
+// rests on only where it names one.
+#[test]
+fn test_dependencies_have_a_table_of_their_own() {
+    let plain = format!("{HEAD}\n[dependencies]\na = \"1.0.0\"\n");
+    let to_tests = |name: &'static str| move |m: &mut Manifest| drop(m.test_dependencies.insert(name.into(), "1.0.0".into()));
+    let with = edited(&plain, to_tests("b"));
+    assert_eq!(with, format!("{plain}\n[test-dependencies]\nb = \"1.0.0\"\n"));
+    assert_eq!(edited(&with, to_tests("c")), format!("{with}c = \"1.0.0\"\n"));
+    assert_eq!(edited(&with, add("c", "1.0.0")), with.replace("a = \"1.0.0\"\n", "a = \"1.0.0\"\nc = \"1.0.0\"\n"));
+    assert_eq!(edited(&with, |m| m.test_dependencies.clear()), format!("{plain}\n[test-dependencies]\n"));
+    assert_eq!(edited(&format!("{HEAD}test-dependencies = {{ b = '1.0.0' }}\n"), to_tests("a")), format!("{HEAD}test-dependencies = {{ a = \"1.0.0\", b = '1.0.0' }}\n"));
+
+    let m = parse(&with).unwrap();
+    assert_eq!(parse(&m.text()).unwrap(), m);
+    assert_eq!(m.asks(ReadFrom::Folder).into_keys().collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(m.asks(ReadFrom::Registry).into_keys().collect::<Vec<_>>(), ["a"]);
+    let canonical = |m: &Manifest| String::from_utf8(crate::canonical(&m.value()).unwrap()).unwrap();
+    assert!(canonical(&m).contains(r#""test-dependencies":{"b":"1.0.0"}"#), "{}", canonical(&m));
+    assert_eq!(canonical(&parse(&plain).unwrap()), canonical(&parse(&format!("{plain}[test-dependencies]\n")).unwrap()));
+    assert!(!canonical(&parse(&plain).unwrap()).contains("test-dependencies"));
+
+    for (text, want) in [
+        (format!("{plain}[test-dependencies]\na = \"1.0.0\"\n"), "line 10: test-dependencies.a: is in [dependencies] too"),
+        (format!("{plain}[test-dependencies]\nb = \"1.0\"\n"), "line 10: test-dependencies.b: "),
+        (format!("{plain}[test-dependencies]\nb = 1\n"), "line 10: test-dependencies.b: must be a string"),
+        (format!("{plain}[test-dependencies]\ndemo = \"1.0.0\"\n"), "also the name of a dependency"),
+        (format!("test-dependencies = 1\n{plain}"), "line 1: test-dependencies: must be a table"),
+    ] {
+        let e = parse(&text).unwrap_err().to_string();
+        assert!(e.contains(want), "{e}, want {want}");
+    }
+}

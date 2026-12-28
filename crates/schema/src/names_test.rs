@@ -66,3 +66,19 @@ fn a_toolchain_takes_its_crates_and_modules() {
     }
     assert_eq!((module_name("zlib").as_str(), can_of_module("can.zlib"), can_of_module("zlib")), ("can.zlib", Some("zlib"), None));
 }
+
+// Whether a toolchain can leave a crate's tests out is read from the parameters of its rule, and from nothing else of the file.
+#[test]
+fn the_rules_say_whether_tests_can_be_left_out() {
+    let rules = |parameters: &str, rest: &str| format!("load(\"x\")\n\ndef rattle_library({parameters}):\n    pass\n{rest}");
+    for (text, want) in [
+        (rules("name, deps = [], test_deps = [], has_tests = True, **kwargs", ""), true),
+        (rules("\n        name,\n        has_tests=True,\n        **kwargs", ""), true),
+        (rules("name, deps = [], test_deps = [], **kwargs", "    has_tests = 1\n\ndef rattle_test(name, has_tests = True):\n    pass\n"), false),
+        (rules("name, had_has_tests = True, value = has_tests", ""), false),
+        ("def other(has_tests):\n    pass\n".to_string(), false),
+        (String::new(), false),
+    ] {
+        assert_eq!(can_leave_tests_out(&text), want, "{text}");
+    }
+}

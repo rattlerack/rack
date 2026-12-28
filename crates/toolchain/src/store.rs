@@ -112,9 +112,12 @@ pub struct Installed {
 
 impl Installed {
     /// The names the toolchain takes, which no can or project may have.
+    /// What a crate is held against: the names it takes, and whether its rules can leave a crate's tests out.
     pub fn names(&self) -> Result<ToolchainNames> {
         let inventory = fs::read(self.dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain has no readable files.sha256"))?;
-        Ok(ToolchainNames::read(&inventory, &self.manifest.bazel))
+        let rules = rack_schema::names::rules_file(&self.manifest.bazel);
+        let rules = fs::read_to_string(self.dir.join(&rules)).map_err(|e| Error::wrap(Code::Integrity, e, format!("the toolchain has no readable {rules}")))?;
+        Ok(ToolchainNames { can_leave_tests_out: rack_schema::names::can_leave_tests_out(&rules), ..ToolchainNames::read(&inventory, &self.manifest.bazel) })
     }
 
     /// Its files.sha256.

@@ -6,12 +6,10 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{MANIFEST_FILE, MODULE_FILE};
-use rack_registry::{Catalogs, Mode, Release};
+use rack_registry::Release;
 use rack_schema::{Archive, LockedCan, CanRecord, Manifest, ProofReport, ProofReportToolchain, ProofReportStep, ToolchainManifest, Time};
 use rack_transport::{Cancel, Cas, Policy};
-use rack_trust::Catalog;
 
-use crate::policy::RULE_DEPENDENCY;
 use crate::publication::{EVIDENCE_DIR, make_temp_dir, write_built};
 use crate::review::{Candidate, asset_url, results_name};
 use crate::snapshot::{prepare_out, write_new};
@@ -111,7 +109,7 @@ pub fn select_toolchain(dir: &Path, toolchain: &ToolchainManifest) -> Result<Man
 /// Runs the checked build of a reviewed candidate (sections 8.5, F14 and S06) and writes its
 /// output to `out`, which must not exist or be empty: the archive, the proof report and the
 /// release record that names them, and the build's evidence. The dependencies are the ledger's
-/// releases that the candidate's minimum versions reach, each active and checked with the toolchain;
+/// releases that the candidate's minimum versions reach, those of its tests among them, each active and checked with the toolchain;
 /// their archives are fetched from their release URLs into `cas`, checked by digest and held, and
 /// the check sees only them. Nothing an author wrote is taken as evidence: the report records
 /// what the build found.
@@ -127,12 +125,7 @@ pub fn build(s: &State, c: &Candidate, check: Checker, cas: &Cas, cancel: &Cance
 /// Runs a checked build in the folder `out`, where it leaves its proof results and its evidence, and returns the proof report.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn checked(s: &State, c: &Subject, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<Vec<u8>> {
-    let payload = s.ledger.payload(&s.config.registry_id, 1, now, None);
-    let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None };
-    let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &c.toolchain.id, &rack_registry::Roots::Project(c.manifest.dependencies.clone()), Mode::ForNewLock).map_err(|e| {
-        Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", c.record.name, c.record.version)).with("rule", RULE_DEPENDENCY)
-    })?;
-    let releases = found.exposed(&cat);
+    let releases = s.discover(c.manifest, &c.toolchain.id, now)?;
     let mut sizes = BTreeMap::new();
     for r in &releases {
         let a = &r.record.archive;

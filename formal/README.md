@@ -28,6 +28,8 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 
 | `RackFormal/Index.lean` | The index of cans of sections 8.4 and 8.5: `plan`, what a run does so that the registry has what the index says, its recipes among it. |
 | `RackFormal/IndexLaws.lean` | Their laws, proved and registered as lungo claims: doing a plan makes the registry agree with the index, one that agrees has nothing done to it, a published version keeps its source, its recipe or its having none among it, and stays revoked once it is, each recipe is the one that its version names, and only what is new is published and as its owner's. |
+| `RackFormal/Dependencies.lean` | Which cans are locked, fetched and proved for whom, of sections 7.1 and 8.3: `asks`, what a crate asks for by where it is read from; `reads`, every request that a resolution meets; and `label`, what a can of the locked graph is to the crates at hand. |
+| `RackFormal/DependenciesLaws.lean` | Their laws, proved and registered as lungo claims: a resolution meets all that the crates at hand, their tests and the cans so reached ask for, and nothing else; releases that differ in what their tests need alone give the same requests, so nobody locks, fetches or proves a can for another crate's tests; and a can is said to be for the tests alone exactly where nothing else needs it. |
 | `RackFormal/Recipe.lean` | What a can is made of when the registry packages it, of section 8.4: `take`, which files a recipe's can has and from where, or why the recipe is refused; and of section 8.5: `next`, which new version of such a can is to be brought to the index, or why none is. |
 | `RackFormal/RecipeLaws.lean` | Their laws, proved and registered as lungo claims: the packaging is the recipe's and rack's, never the author's; the root of the repository gives only a LICENSE or a NOTICE that the library's folder lacks; nothing of the library's own is lost; each file is from one place; and a recipe is refused exactly where the author has a rack.toml or there is no LICENSE; the version that is brought is the greatest stable tag, newer than all that are listed, at the one commit of its tag; it is brought only where the newest listed version is at the tag of its number, and never after a stop or for one that has a pull request; and where none is brought, the reason given is so. |
 | `RackFormal/Editor.lean` | `rack lsp`'s decisions about the checks of a project: `step`, when one starts and whether another follows it; `shown`, what a file shows once one ends; `panel`, what the goal panel says of a function; and `start`, whether the start of a proof is written into proofs/, and how. |
@@ -45,8 +47,8 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
-`step` the ledger's `apply`, its `step_platforms` the platform list's, its `plan` the index's and its `take` and `next` the recipe's, `crates/toolchain` the store's steps, `crates/project`
-`decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results, the workspace's `decide` and `unpublished` and those about an agent's skills, `crates/registry` `wanted`, and `crates/release` `start`, `tell` and
+`step` the ledger's `apply`, its `step_platforms` the platform list's, its `plan` the index's and its `take` and `next` the recipe's, `crates/toolchain` the store's steps, `crates/schema` the dependencies' `asks`, `crates/project` their `label`,
+`decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results, the workspace's `decide` and `unpublished` and those about an agent's skills, `crates/registry` `wanted` and `reads`, and `crates/release` `start`, `tell` and
 `decideUpdate`, `crates/terminal` the decisions about showing a command, `crates/programs` those about installed programs, `crates/lsp` the language server's, and `crates/source` those about names. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
@@ -57,6 +59,7 @@ proved claim covers. The tests run `crates/trust` and the model on every T02 cas
 and on 20,000 generated cases, `crates/publish` and the model on every refusal, at
 the 500-release capacity and on 2,000 random sequences of 40 ledger events,
 `crates/trust` and the model on 20,000 generated platform lists, `crates/publish` and the model on 2,000 random sequences of 30 events of that list,
+`crates/schema`, `crates/registry` and `crates/project` and the model on 5,000 random sets of releases with crates and their tests' cans,
 `crates/publish` and the model on 20,000 random pairs of an index and a registry, with the index's recipes, and on every combination of the files that a library's folder and its repository's root may have, and on 50,000 random cans with their tags,
 `crates/toolchain` and the model on 2,000 random sequences of installs, removals and
 default changes from random stores, `crates/project` and the model on every

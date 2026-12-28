@@ -6,10 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) use rack_doc::INDEX;
+pub use rack_doc::Part;
 use rack_doc::{Local, Page, Place, Shelf, Subject, Unshown, local_pages};
 use rack_failure::{Code, Error, Failure, Result};
-use rack_project::{MANIFEST_FILE, SOURCE_FOLDERS, member_path};
-use rack_schema::{CanRecord, Payload};
+use rack_project::{Label, MANIFEST_FILE, SOURCE_FOLDERS, label, member_path};
+use rack_schema::{CanRecord, Payload, ReadFrom};
 
 use crate::archive::{temp_dir, temp_path};
 use crate::consumer::{Env, count_of, record_of};
@@ -108,8 +109,7 @@ fn unread(u: &Unshown, own: Option<&str>) -> Error {
 pub struct Documented {
     pub name: String,
     pub version: String,
-    /// The project's own or a member, and not a can.
-    pub own: bool,
+    pub part: Part,
     /// Its reference page.
     pub path: PathBuf,
 }
@@ -119,7 +119,7 @@ pub struct Documented {
 pub struct DocResult {
     /// The page to start from.
     pub index: PathBuf,
-    /// The project's own crates, then its cans, each by name.
+    /// The project's own crates, then its cans, those of its tests among them, each by name.
     pub crates: Vec<Documented>,
 }
 
@@ -140,23 +140,25 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
     let snapshot = pr.snapshot.as_ref().expect("prepared inputs have their catalog");
     let held = pr.held.as_ref().expect("prepared inputs hold their cans");
 
+    let at_hand: Vec<_> = pr.w.closure_without_tests(&pr.picked).into_iter().map(|m| &m.manifest).collect();
     let mut wanted: Vec<String> = pr.picked.clone();
     let mut seen: BTreeSet<String> = wanted.iter().cloned().collect();
     let (mut own, mut cans) = (Vec::new(), Vec::new());
     while let Some(name) = wanted.pop() {
         let uses = if let Some(member) = pr.w.by_name(&name) {
             let m = &member.manifest;
+            let uses = m.asks(ReadFrom::Folder);
             own.push(Local {
-                subject: Subject { name: name.clone(), version: m.version.clone(), files: texts(&pr.p.dir.join(&member.folder), &member.folder)?, program: m.kind == "bin", private, dependencies: locked(&m.dependencies), published: None },
+                subject: Subject { name: name.clone(), version: m.version.clone(), files: texts(&pr.p.dir.join(&member.folder), &member.folder)?, program: m.kind == "bin", private, dependencies: locked(&uses), published: None },
                 description: m.description.clone().unwrap_or_default(),
-                own: true,
+                part: Part::Own,
             });
-            m.dependencies.keys().cloned().collect::<Vec<_>>()
+            uses.into_keys().collect::<Vec<_>>()
         } else {
             let r = versions.get(name.as_str()).and_then(|v| record_of(snapshot, &name, v)).ok_or_else(|| Error::new(Code::Internal, format!("rack.lock has no can {name}, which the project uses")))?;
             e.progress.working_on(format!("{} {}", r.name, r.version));
             let archive = fs::File::open(held.dir.join("sha256").join(&r.archive.sha256)).map_err(io_err(format!("cannot open the archive of {}", r.name)))?;
-            cans.push(Local { subject: can_subject(r, can_texts(archive, r, &pr.p.state(""))?, locked(&r.dependencies)), description: r.description.clone(), own: false });
+            cans.push(Local { subject: can_subject(r, can_texts(archive, r, &pr.p.state(""))?, locked(&r.dependencies)), description: r.description.clone(), part: if label(&pr.l.cans, &at_hand, &name) == Label::Test { Part::TestCan } else { Part::Can } });
             r.dependencies.keys().cloned().collect()
         };
         wanted.extend(uses.into_iter().filter(|d| seen.insert(d.clone())));
@@ -165,7 +167,7 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
     cans.sort_by(|a, b| a.subject.name.cmp(&b.subject.name));
     own.extend(cans);
     let to = out.map_or_else(|| pr.p.state(DOC), Path::to_path_buf);
-    let crates: Vec<Documented> = own.iter().map(|l| Documented { name: l.subject.name.clone(), version: l.subject.version.clone(), own: l.own, path: to.join(Page::Reference.file(&l.subject.name, &l.subject.version, Place::Files)) }).collect();
+    let crates: Vec<Documented> = own.iter().map(|l| Documented { name: l.subject.name.clone(), version: l.subject.version.clone(), part: l.part, path: to.join(Page::Reference.file(&l.subject.name, &l.subject.version, Place::Files)) }).collect();
     let pages = local_pages(own).map_err(|u| unread(&u, pr.w.by_name(&u.name).map(|m| m.folder.as_str())))?;
 
     if out.is_some() {

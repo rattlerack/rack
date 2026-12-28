@@ -1108,3 +1108,33 @@ fn test_a_platforms_file_is_the_one_its_record_describes() {
     f.reopen();
     assert_eq!(f.state.ledger.files, [linux]);
 }
+
+// A can whose tests need cans of their own waits for them as for any other, is checked with them, and its record names none of them.
+#[test]
+fn test_a_can_with_cans_of_its_tests() {
+    let mut f = Fixture::new();
+    let id = f.toolchain.manifest.id.clone();
+    let mut m = rack_schema::Manifest::parse(lib_tree(&f.toolchain.manifest, "tincan", "1.0.0", &[]).get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+    m.test_dependencies = deps(&[("hexbite", "1.0.0")]);
+    let tree = lib_tree(&f.toolchain.manifest, "tincan", "1.0.0", &[])
+        .set(rack_project::MANIFEST_FILE, m.text().as_bytes())
+        .set(rack_project::MODULE_FILE, &rack_project::generate_module(&m, &f.toolchain.manifest).unwrap())
+        .set(rack_project::BUILD_FILE, &rack_project::generate_build(&m, true).unwrap());
+    let rel = f.submit(&tree, "bob", None);
+    want_rule(f.review(&rel, &id), RULE_DEPENDENCY);
+    let first = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    f.publish(&first);
+    f.reopen();
+    // A toolchain that cannot leave the tests out would have every user of the can fetch and prove them.
+    f.toolchain.names.can_leave_tests_out = false;
+    want_rule(f.review(&rel, &id), RULE_TOOLCHAIN);
+    f.toolchain.names.can_leave_tests_out = true;
+    let c = f.review(&rel, &id).unwrap();
+    let read = f.state.discover(&c.can.manifest, &id, f.now).unwrap();
+    assert_eq!(read.iter().map(|r| r.record.name.as_str()).collect::<Vec<_>>(), ["hexbite"], "what its check reads");
+    assert!(f.publish(&rel).dependencies.is_empty());
+    let envelope = f.snapshot();
+    let client = f.client();
+    let taken = f.taken(&client, &envelope).unwrap();
+    assert!(taken.parsed.cans.iter().find(|r| r.name == "tincan").unwrap().dependencies.is_empty());
+}

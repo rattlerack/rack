@@ -248,7 +248,7 @@ impl<'a> Held<'a> {
     fn there(&self, cat: &Catalog) -> InstallResult {
         let r = self.record().expect("what is there and stays has its record");
         let platforms = |c: &RecordedCan| cat.proved(&c.name, &c.version, &r.toolchain, &self.e.manager.host.platform()).platforms.iter().map(|p| p.to_string()).collect();
-        let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c) }).collect();
+        let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c), tests_alone: false }).collect();
         InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, not_proved, results: None }
     }
 
@@ -321,13 +321,31 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
     let (_, inst) = lockable_toolchain(e, cat, toolchain, opts.offline)?;
     let made = (|| {
         let m = rack_publish::select_toolchain(dir, &inst.manifest)?;
+        let (m, without_tests) = spare_tests(dir, m, &inst.manifest)?;
         let p = Project::open_within(dir, Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
-        let made = build_here(e, cat, record, &m, &p, &inst, opts);
+        let made = build_here(e, cat, record, &m, &p, &inst, (opts, without_tests));
         p.close()?;
         made.map(|made| (m, made))
     })();
     inst.release()?;
     made
+}
+
+/// Has the program in `dir` do without the cans that only its tests need, and says whether it had any: whoever installs it
+/// neither fetches nor proves them, and its tests, which cannot be built then, are no part of its build.
+fn spare_tests(dir: &Path, mut m: Manifest, toolchain: &rack_schema::ToolchainManifest) -> Result<(Manifest, bool)> {
+    if m.test_dependencies.is_empty() {
+        return Ok((m, false));
+    }
+    m.test_dependencies.clear();
+    let at = dir.join(rack_project::MANIFEST_FILE);
+    let text = fs::read(&at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))?;
+    let build = rack_project::generate_build(&m, rack_project::project_shows_tests(dir)?)?;
+    let files = [(rack_project::MANIFEST_FILE, rack_project::edit_manifest(&text, &m)?), (rack_project::MODULE_FILE, rack_project::generate_module(&m, toolchain)?), (rack_project::BUILD_FILE, build)];
+    for (name, data) in files {
+        fs::write(dir.join(name), data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {name}")))?;
+    }
+    Ok((m, true))
 }
 
 /// The kind of a release's can, `lib` or `bin`: the catalog does not say it, so its source is fetched for it.
@@ -349,9 +367,10 @@ fn fetch(e: &Env, r: &CanRecord, offline: bool) -> Result<fs::File> {
     }
 }
 
-fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Project, inst: &rack_toolchain::Installed, opts: InstallOptions) -> Result<Made> {
+fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Project, inst: &rack_toolchain::Installed, (opts, without_tests): (InstallOptions, bool)) -> Result<Made> {
     let text = fs::read(p.dir.join(rack_project::MANIFEST_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the program's rack.toml"))?;
     let mut st = e.staged(p, &Workspace::alone(m.clone(), text)?, vec![m.name.clone()], inst, vec![], BTreeMap::new());
+    st.without_tests = without_tests;
     let d = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &m.toolchain, &st.roots(), Mode::ForProgram)?;
     let cans: Vec<&CanRecord> = d.wanted().iter().map(|(name, version)| &d.releases[&key(name, version)]).collect();
     for c in &cans {
@@ -425,7 +444,9 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
     check_host(e, &m)?;
     let held = Held::new(e, &name)?;
     held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
-    let (r, program, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;
+    let (mut r, program, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;
+    // The program does not have the cans of its tests, whatever is known of them.
+    r.not_proved.retain(|c| !c.tests_alone);
     // Where nothing was built, how the last build came to its proofs is not known here.
     let proved = opts.verify || (r.not_proved.is_empty() && r.built[0].unchanged_since.is_none() && r.results.is_none_or(|c| c.taken == 0));
     held.put(&m, Made { program, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))

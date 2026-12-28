@@ -29,7 +29,7 @@ pub use named::{did_not_run, listed};
 pub use clear::{ClearedProject, Listed, Listing, Pruned, Which, cache_list, cache_prune, clear_projects, told_of};
 pub use path::{What, Where, path};
 pub use pick::Pick;
-pub use doc::{Documented, DocResult, doc, registry_reference};
+pub use doc::{Documented, DocResult, Part, doc, registry_reference};
 pub use built::clock;
 pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, Compiled, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, check, compiled, deps, fetch, run, test, verify};
 pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_check, registry_shared};

@@ -12,7 +12,7 @@ mod pages;
 
 pub use html::Html;
 pub use links::{Page, Place};
-pub use local::{INDEX, Local, Pages, local_pages};
+pub use local::{INDEX, Local, Pages, Part, local_pages};
 pub use markdown::tame;
 pub use pages::{Shelf, Subject, Unshown};
 

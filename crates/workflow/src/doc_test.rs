@@ -24,7 +24,7 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// A library that calls the can `left`, locked.
 fn locked(f: &Fixture) -> PathBuf {
     let dir = f.project("mine", "lib");
-    add(&f.env(), &dir, &["left@1.0.0".to_string()]).unwrap();
+    add(&f.env(), &dir, &["left@1.0.0".to_string()], false).unwrap();
     std::fs::write(dir.join("src/lib.rt"), "//! Mine.\nuse left::left;\n\n/// Says it.\npub fn mine(x: u8) -> u8\n    ensures { result ≡ x -- the same }\n    }\n{ x }\n\nfn within() {}\n\npub use left::left as again;\n").unwrap();
     // As rack lock generates them for it.
     let m = rack_project::read_manifest(&dir).unwrap();
@@ -40,9 +40,9 @@ fn the_pages_hold_the_project_and_all_its_locked_cans() {
     let dir = locked(&f);
     let r = doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
     assert_eq!(r.index, f.at(&dir, "doc/index.html"));
-    assert!(r.crates[0].own && r.crates[0].name == "mine", "{:?}", r.crates);
+    assert!(r.crates[0].part == Part::Own && r.crates[0].name == "mine", "{:?}", r.crates);
     let cans: Vec<&str> = r.crates[1..].iter().map(|c| c.name.as_str()).collect();
-    assert!(cans.contains(&"left") && cans.len() > 1 && r.crates[1..].iter().all(|c| !c.own), "{cans:?}");
+    assert!(cans.contains(&"left") && cans.len() > 1 && r.crates[1..].iter().all(|c| c.part == Part::Can), "{cans:?}");
     let page = std::fs::read_to_string(&r.crates[0].path).unwrap();
     assert!(page.contains("result ≡ x <span class=\"c\">-- the same }</span>") && page.contains("href=\"../left/docs.html#fn.left\""), "{page}");
     assert!(!page.contains("within"));
@@ -56,6 +56,30 @@ fn the_pages_hold_the_project_and_all_its_locked_cans() {
     assert!(std::fs::read_to_string(&r.crates[0].path).unwrap().contains("within"));
     let left: Vec<_> = std::fs::read_dir(f.at(&dir, "")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains("doc-")).collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+// The cans of the tests are among the pages, and are told from the others, also where another can brings one.
+#[test]
+fn the_cans_of_the_tests_are_told_apart() {
+    let f = Fixture::new();
+    let dir = f.project("mine", "lib");
+    let parts = |own: &[&str], tests: &[&str]| {
+        let mut m = rack_project::read_manifest(&dir).unwrap();
+        let map = |names: &[&str]| names.iter().map(|n| (n.to_string(), "1.0.0".to_string())).collect();
+        (m.dependencies, m.test_dependencies) = (map(own), map(tests));
+        let files = [(rack_project::MANIFEST_FILE, m.text().into_bytes()), (rack_project::MODULE_FILE, rack_project::generate_module(&m, &generation_toolchain("0.1.0")).unwrap()), (rack_project::BUILD_FILE, rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap())];
+        files.iter().for_each(|(name, data)| std::fs::write(dir.join(name), data).unwrap());
+        lock_by_hand(&f, &dir);
+        let r = doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
+        (r.crates.iter().map(|c| (c.name.clone(), c.part)).collect::<Vec<_>>(), std::fs::read_to_string(&r.index).unwrap(), std::fs::read_to_string(&r.crates[1].path).unwrap())
+    };
+    let named = |all: &[(&str, Part)]| all.iter().map(|(n, p)| (n.to_string(), *p)).collect::<Vec<_>>();
+    let (crates, index, base) = parts(&[], &["left"]);
+    assert_eq!(crates, named(&[("mine", Part::Own), ("base", Part::TestCan), ("left", Part::TestCan)]));
+    assert!(index.contains("<h2>The cans of its tests</h2>") && !index.contains("<h2>Its cans</h2>") && base.contains("Only the tests of this project can use it."), "{index}");
+    let (crates, index, base) = parts(&["base"], &["left"]);
+    assert_eq!(crates, named(&[("mine", Part::Own), ("base", Part::Can), ("left", Part::TestCan)]));
+    assert!(index.contains("<h2>Its cans</h2>") && index.contains("<h2>The cans of its tests</h2>") && !base.contains("Only the tests of this project"), "{index}");
 }
 
 #[test]

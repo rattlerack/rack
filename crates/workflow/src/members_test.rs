@@ -127,13 +127,13 @@ fn one_lock_is_for_all_members() {
     std::fs::write(&floor, text).unwrap();
 
     // The edit is of the member here, and the other member it names is its version's authority.
-    let e_ = |r: &str| add(&e, &mid, &[r.into()]);
+    let e_ = |r: &str| add(&e, &mid, &[r.into()], false);
     want_code("a version floor has not", e_("floor@0.2.0"), Code::InvalidManifest, "mid asks for floor 0.2.0, and crates/a is 0.1.0");
-    want_code("a cycle", add(&e, &top.join("crates/a"), &["mid@0.1.0".into()]), Code::InvalidManifest, "in a cycle: mid → floor → mid");
+    want_code("a cycle", add(&e, &top.join("crates/a"), &["mid@0.1.0".into()], false), Code::InvalidManifest, "in a cycle: mid → floor → mid");
     want_code("a program", e_("app@0.1.0"), Code::InvalidManifest, "app, which is a program");
-    want_code("no member here", add(&e, &top, &["floor@0.1.0".into()]), Code::InvalidArgument, "in a member's folder");
+    want_code("no member here", add(&e, &top, &["floor@0.1.0".into()], false), Code::InvalidArgument, "in a member's folder");
     assert!(!e_("floor@0.1.0").unwrap().lock_stale, "the same request again");
-    assert!(add(&e, &top.join("app"), &["floor@0.1.0".into()]).unwrap().lock_stale);
+    assert!(add(&e, &top.join("app"), &["floor@0.1.0".into()], false).unwrap().lock_stale);
     want_code("another member's manifest changed", build(&e, &mid, &Pick::Here, false), Code::StaleLock, "app/rack.toml changed");
     remove(&e, &top.join("app"), &["floor".into()]).unwrap();
     want_code("changed back", build(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
@@ -197,6 +197,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         shared: None,
         only: None,
         without: Default::default(),
+        without_tests: false,
     }
 }
 
@@ -282,4 +283,27 @@ fn a_path_is_named_from_the_top_once() {
     let in_stage = |name: &str| st.staged_folder(name);
     assert!(stage.join(in_stage("mid")).join("src/lib.rt").exists());
     assert_eq!(named(&format!("({}/src/lib.rt)", in_stage("mid"))), "(crates/b/src/lib.rt)");
+}
+
+// In a workspace each member is built with its tests: a member that only they use is staged with it, is asked for by the same rules and
+// makes a cycle as any other.
+#[test]
+fn a_members_tests_may_use_another_member() {
+    let f = Fixture::new();
+    let e = f.env();
+    let top = workspace(&f.temp("ws"));
+    let floor = top.join("crates/a");
+    let extra = top.join("crates/c");
+    let made = f.temp("made");
+    std::fs::create_dir_all(&made).unwrap();
+    std::fs::rename(rack_project::init(&made, "extra", "lib", &generation_toolchain("0.1.0")).unwrap().path, &extra).unwrap();
+    std::fs::write(top.join(rack_project::WORKSPACE_FILE), "schema = 1\nmembers = [\"app\", \"crates/a\", \"crates/b\", \"crates/c\"]\n").unwrap();
+    add(&e, &floor, &["extra@0.1.0".into()], true).unwrap();
+    let closure = |name: &str| rack_project::locate(&top).unwrap().read().unwrap().closure(&[name.to_string()]).iter().map(|m| m.manifest.name.clone()).collect::<Vec<_>>();
+    assert_eq!(closure("mid"), ["extra", "floor", "mid"]);
+    assert_eq!(closure("extra"), ["extra"]);
+    want_code("a version it has not", add(&e, &top.join("crates/b"), &["extra@0.2.0".into()], true), Code::InvalidManifest, "mid asks for extra 0.2.0, and crates/c is 0.1.0");
+    want_code("a cycle through the tests", add(&e, &extra, &["mid@0.1.0".into()], false), Code::InvalidManifest, "in a cycle: ");
+    let refused = can_prepare(&e, &floor, &f.temp("prepared")).unwrap_err();
+    assert_eq!((refused.text("rule").unwrap(), refused.text("members").unwrap()), (rack_publish::RULE_UNPUBLISHED, "extra"), "{refused}");
 }

@@ -25,6 +25,7 @@ mod check;
 mod clear;
 mod clearing;
 pub mod folders;
+mod dependencies;
 mod fresh;
 mod generate;
 mod home;
@@ -42,9 +43,10 @@ pub use built::{BuiltAction, BuiltFacts, Ended, Need, RecordKind, RecordPlace, R
 pub use clear::{Cleared, Kept, Unfinished, bytes_under};
 pub use clearing::{Asker, Change, Checks, Clear, ClearAction, GRACE, HomeFacts, StaysWhy, checks_kept, decide_clear};
 pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason, Said, decide_check, decide_part, goes_on, say};
+pub use dependencies::{Label, label};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, UNPROVED_SUFFIX, generate_build, generate_build_without_verdict, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, STD_LABEL, classify_generated, NoVerdict, UNPROVED_SUFFIX, generate_build, generate_build_without_verdict, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
 pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};

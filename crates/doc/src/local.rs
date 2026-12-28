@@ -11,8 +11,17 @@ use crate::{Html, Page, Place, STYLE};
 pub struct Local {
     pub subject: Subject,
     pub description: String,
-    /// It is the project's own, or a member of its workspace: what its contracts say is proved once `rack build` passes.
-    pub own: bool,
+    pub part: Part,
+}
+
+/// What a crate is to the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The project's own, or a member of its workspace: what its contracts say is proved once `rack build` passes.
+    Own,
+    Can,
+    /// A can that only its tests use.
+    TestCan,
 }
 
 /// Files, by path from the folder they are for.
@@ -68,10 +77,10 @@ pub fn local_pages(crates: Vec<Local>) -> Result<Pages, Unshown> {
     out.extend(LICENSES.map(|(name, text)| (name.to_string(), text.to_string())));
 
     let mut index = Html::new();
-    let own: Vec<&str> = about.iter().filter(|(c, _)| c.own).map(|(c, _)| c.subject.name.as_str()).collect();
+    let own: Vec<&str> = about.iter().filter(|(c, _)| c.part == Part::Own).map(|(c, _)| c.subject.name.as_str()).collect();
     index.markup("<h1>Reference</h1>\n");
-    for (is_own, title) in [(true, "This project"), (false, "Its cans")] {
-        let mut of = about.iter().filter(|(c, _)| c.own == is_own).peekable();
+    for (part, title) in [(Part::Own, "This project"), (Part::Can, "Its cans"), (Part::TestCan, "The cans of its tests")] {
+        let mut of = about.iter().filter(|(c, _)| c.part == part).peekable();
         if of.peek().is_none() {
             continue;
         }
@@ -95,9 +104,11 @@ pub fn local_pages(crates: Vec<Local>) -> Result<Pages, Unshown> {
         if !c.description.is_empty() {
             body.markup("<p class=\"lead\">").text(&c.description).markup("</p>\n");
         }
-        if c.own {
-            body.markup("<p>The contracts here are as the source has them. They are proved once <code>rack build</code> passes.</p>\n");
-        }
+        body.markup(match c.part {
+            Part::Own => "<p>The contracts here are as the source has them. They are proved once <code>rack build</code> passes.</p>\n",
+            Part::Can => "",
+            Part::TestCan => "<p>Only the tests of this project can use it.</p>\n",
+        });
         body.markup("<nav class=\"tabs\" aria-label=\"").text(&subject.name).markup("\">");
         for (label, to) in [("Reference", Page::Reference), ("Source", Page::Files)] {
             let current = (to == Page::Reference) == (p == Page::Reference);

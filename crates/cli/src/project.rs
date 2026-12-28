@@ -9,7 +9,7 @@ use rack_publish::{Compared, Difference};
 use rack_toolchain::{Installed, Manager};
 use rack_terminal::Choice;
 use rack_project::{Cleared, StaysWhy};
-use rack_workflow::{CanList, CanRef, Env, LockOptions, Pick, What, Which};
+use rack_workflow::{CanList, CanRef, Env, LockOptions, Part, Pick, What, Which};
 
 use crate::{Context, Unshown};
 use crate::discover::{cans, versions};
@@ -189,7 +189,9 @@ impl Near {
     /// The direct dependencies of the project, to choose from.
     fn dependencies(&self) -> Vec<Choice> {
         let member = |n: &str| if self.others.contains_key(n) { ", a member of the workspace" } else { "" };
-        self.here.manifest.dependencies.iter().map(|(n, v)| Choice { value: n.clone(), what: format!("{v} or later{}", member(n)) }).collect()
+        let m = &self.here.manifest;
+        let of = |(n, v): (&String, &String), tests: &str| Choice { value: n.clone(), what: format!("{v} or later{}{tests}", member(n)) };
+        m.dependencies.iter().map(|d| of(d, "")).chain(m.test_dependencies.iter().map(|d| of(d, ", for the tests"))).collect()
     }
 
     /// What the project can come to depend on: the workspace's other libraries, and the cans of the
@@ -290,7 +292,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
     let e = workflow_env(ctx, m);
     match line.command.name {
         "add" => {
-            let r = rack_workflow::add(&e, &dir, &asked)?;
+            let r = rack_workflow::add(&e, &dir, &asked, line.on("test"))?;
             let of = |(n, v): &(String, String)| vec![("name", J::str(n)), ("minimum", J::str(v))];
             let did = r.cans.iter().map(|(n, v)| format!("{n} {v} or later")).collect::<Vec<_>>().join(", ");
             Ok(stale_note(Answer::did(one_or_all(&r.cans, of, r.lock_stale), format!("rack.toml requires {did}")), r.lock_stale))
@@ -327,14 +329,13 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             let out = line.one("out").map(|out| s.path("out", out)).transpose()?.map(|out| PathBuf::from(rack_publish::clean_path(&out.to_string_lossy())));
             let r = rack_workflow::doc(&e, &dir, &pick, offline, line.on("private"), out.as_deref())?;
             let path = |p: &Path| p.to_string_lossy().into_owned();
-            let of = |c: &rack_workflow::Documented| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("own", J::Bool(c.own)), ("path", J::str(path(&c.path)))]);
+            let of = |c: &rack_workflow::Documented| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("own", J::Bool(c.part == Part::Own)), ("tests", J::Bool(c.part == Part::TestCan)), ("path", J::str(path(&c.path)))]);
             let result = J::obj([("path", J::str(path(&r.index))), ("crates", J::Arr(r.crates.iter().map(of).collect()))]);
-            let named = |own: bool| r.crates.iter().filter(|c| c.own == own).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
-            let cans = match named(false) {
-                none if none.is_empty() => String::new(),
-                cans => format!(", with its cans {cans}"),
-            };
-            let a = Answer::did(result, format!("wrote the reference of {}{cans}", named(true))).made(vec![path(&r.index)]);
+            let named = |part: Part| r.crates.iter().filter(|c| c.part == part).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+            let cans = |part: Part, what: &str| Some(named(part)).filter(|names| !names.is_empty()).map(|names| format!("{what} {names}"));
+            let with: Vec<String> = [cans(Part::Can, "its cans"), cans(Part::TestCan, "the cans of its tests")].into_iter().flatten().collect();
+            let with = if with.is_empty() { String::new() } else { format!(", with {}", with.join(" and ")) };
+            let a = Answer::did(result, format!("wrote the reference of {}{with}", named(Part::Own))).made(vec![path(&r.index)]);
             if line.on("open") {
                 (ctx.browse)(&r.index).map_err(|e| match e {
                     Unshown::Failed(e) => Error::wrap(Code::Io, e, format!("the pages are written, and no browser could be started: open {} in one", r.index.display())),
@@ -482,23 +483,24 @@ fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
 
 fn deps(s: &Session, r: &rack_workflow::DepsResult) -> Answer {
     let requires = |deps: &BTreeMap<String, String>| deps.iter().map(|(d, v)| format!("             requires {d}@{v}\n")).collect::<String>();
+    let for_tests = |deps: &BTreeMap<String, String>| deps.iter().map(|(d, v)| format!("             requires {d}@{v} for its tests\n")).collect::<String>();
     let mut text = format!("toolchain {}\n", r.toolchain);
     for m in &r.members {
-        text.push_str(&format!("member     {}@{}  {}\n{}", m.name, m.version, m.folder, requires(&m.dependencies)));
+        text.push_str(&format!("member     {}@{}  {}\n{}{}", m.name, m.version, m.folder, requires(&m.dependencies), for_tests(&m.test_dependencies)));
     }
     if r.cans.is_empty() {
         text.push_str("no can\n");
     }
     for p in &r.cans {
         let digest = if s.verbose() { format!("  {}", p.sha256) } else { String::new() };
-        text.push_str(&format!("{:<10} {}@{}{digest}\n{}", p.label, p.name, p.version, requires(&p.dependencies)));
+        text.push_str(&format!("{:<10} {}@{}{digest}\n{}", p.label.to_string(), p.name, p.version, requires(&p.dependencies)));
     }
     let can = |p: &rack_workflow::DepsEntry| {
-        J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256)), ("label", J::str(&p.label)), ("dependencies", J::map(&p.dependencies))])
+        J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256)), ("label", J::str(p.label.to_string())), ("dependencies", J::map(&p.dependencies))])
     };
     let mut j = vec![("toolchain", J::str(&r.toolchain)), ("cans", J::Arr(r.cans.iter().map(can).collect()))];
     if !r.members.is_empty() {
-        let member = |m: &rack_workflow::DepsMember| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies))]);
+        let member = |m: &rack_workflow::DepsMember| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies)), ("testDependencies", J::map(&m.test_dependencies))]);
         j.push(("members", J::Arr(r.members.iter().map(member).collect())));
     }
     Answer::shows(J::obj(j), text)
@@ -821,7 +823,7 @@ mod tests {
     fn a_build_without_a_librarys_proofs_says_so_and_what_to_do() {
         let of = |verdict, unchanged_since: Option<rack_schema::Time>| {
             let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since, reach: None, verdict };
-            let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()] };
+            let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false };
             let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: false, not_proved: vec![wire], results: None });
             assert_eq!(a.did.as_deref() == Some("built app: your own proofs are checked, not those of wire"), unchanged_since.is_none());
             (a.more, String::from_utf8(a.result.encode()).unwrap())

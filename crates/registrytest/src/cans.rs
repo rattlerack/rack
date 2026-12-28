@@ -14,6 +14,8 @@ pub struct Library {
     pub name: String,
     pub version: String,
     pub deps: BTreeMap<String, String>,
+    /// The cans that only its tests need.
+    pub test_deps: BTreeMap<String, String>,
     /// Whether its rack.toml says const-eval.
     pub const_eval: bool,
     /// It is a program, and no library, with what it needs of the computer.
@@ -65,6 +67,7 @@ impl Library {
             name: name.into(),
             version: version.into(),
             deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+            test_deps: BTreeMap::new(),
             const_eval: false,
             source,
             toolchains: toolchains.iter().map(|s| s.to_string()).collect(),
@@ -94,6 +97,7 @@ impl Library {
         m.homepage = Some(format!("https://cans.test/{}", self.name));
         m.license = Some("Apache-2.0".into());
         m.dependencies = self.deps.clone();
+        m.test_dependencies = self.test_deps.clone();
         m.const_eval = self.const_eval;
         m.host = self.program.clone().filter(|needs| *needs != HostNeeds::default());
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;

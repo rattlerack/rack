@@ -20,6 +20,8 @@ pub struct NotProved {
     pub version: String,
     /// The other platforms that its proofs are published for, as the platform list names them.
     pub platforms: Vec<String>,
+    /// Only the project's tests use it: what is built does not have it, and is proved without its proofs.
+    pub tests_alone: bool,
 }
 
 /// A platform as people call it.
@@ -35,20 +37,22 @@ impl NotProved {
     /// What a person is told of it, on `platform`.
     pub fn warning(&self, platform: &str) -> String {
         let can = format!("{} {}", self.name, self.version);
+        let tests = if self.tests_alone { ". Only your tests use it" } else { "" };
         if self.platforms.is_empty() {
-            return format!("{can}: nobody has published a proof of it, for any platform");
+            return format!("{can}: nobody has published a proof of it, for any platform{tests}");
         }
         let elsewhere: Vec<&str> = self.platforms.iter().map(|p| people_say(p)).collect();
-        format!("{can}: proved on {}, not yet on {}", elsewhere.join(" and "), people_say(platform))
+        format!("{can}: proved on {}, not yet on {}{tests}", elsewhere.join(" and "), people_say(platform))
     }
 }
 
 /// How a project's program comes to be proved as a whole.
 pub const PROVE_WHOLE: &str = "`rack verify` proves everything here, and then `rack build` proves the whole";
 
-/// What a person is told of a program that uses these and was built with no verdict, `how` saying what proves it whole.
+/// What a person is told of a program that uses these and was built with no verdict, `how` saying what proves it whole. The
+/// cans of the tests alone are no reason for that.
 pub fn not_whole(program: &str, cans: &[NotProved], how: &str) -> String {
-    let names: Vec<&str> = cans.iter().map(|c| c.name.as_str()).collect();
+    let names: Vec<&str> = cans.iter().filter(|c| !c.tests_alone).map(|c| c.name.as_str()).collect();
     format!("{program} as a whole is not proved, since {} {} not: {how}", names.join(", "), if names.len() == 1 { "is" } else { "are" })
 }
 
@@ -86,8 +90,8 @@ pub(crate) fn proofs_of(name: &str, graph: &[LockedCan]) -> String {
 }
 
 /// The cans that these direct dependencies reach.
-pub(crate) fn reached_from<'a>(direct: impl Iterator<Item = &'a String>, graph: &'a [LockedCan]) -> BTreeSet<&'a str> {
-    direct.flat_map(|name| reached(name, graph)).collect()
+pub(crate) fn reached_from<'n, 'a>(direct: impl Iterator<Item = &'n String>, graph: &'a [LockedCan]) -> BTreeSet<&'a str> {
+    direct.filter_map(|name| graph.iter().find(|c| c.name == *name)).flat_map(|can| reached(&can.name, graph)).collect()
 }
 
 /// Refuses a run that builds a can without proofs on a platform that the can's own source leaves out, naming every such can and
@@ -173,11 +177,14 @@ mod tests {
 
     #[test]
     fn a_warning_says_where_a_library_is_proved() {
-        let on = |platforms: &[&str]| NotProved { name: "tincan".into(), version: "0.4.35".into(), platforms: platforms.iter().map(|p| p.to_string()).collect() };
+        let on = |platforms: &[&str]| NotProved { name: "tincan".into(), version: "0.4.35".into(), platforms: platforms.iter().map(|p| p.to_string()).collect(), tests_alone: false };
         assert_eq!(on(&["linux-x86_64"]).warning("macos-arm64"), "tincan 0.4.35: proved on Linux, not yet on macOS");
         assert_eq!(on(&["macos-arm64"]).warning("linux-x86_64"), "tincan 0.4.35: proved on macOS, not yet on Linux");
         assert_eq!(on(&["linux-x86_64", "macos-arm64"]).warning("linux-arm64"), "tincan 0.4.35: proved on Linux and macOS, not yet on linux-arm64");
         assert_eq!(on(&[]).warning("linux-x86_64"), "tincan 0.4.35: nobody has published a proof of it, for any platform");
+        let of_tests = |platforms: &[&str]| NotProved { tests_alone: true, ..on(platforms) }.warning("macos-arm64");
+        assert_eq!(of_tests(&["linux-x86_64"]), "tincan 0.4.35: proved on Linux, not yet on macOS. Only your tests use it");
+        assert_eq!(of_tests(&[]), "tincan 0.4.35: nobody has published a proof of it, for any platform. Only your tests use it");
     }
 
     // What this computer proved of a can counts only for the very graph below it.

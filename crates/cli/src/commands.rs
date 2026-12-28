@@ -303,7 +303,7 @@ is called.
 
 A browser that is a snap, as Firefox is on Ubuntu, may not read rack's cache: give it
 the pages with --out, in a folder of your home whose name does not start with a dot.",
-        result: "{path, crates: [{name, version, own, path}]}",
+        result: "{path, crates: [{name, version, own, tests, path}]}",
         ..PLAIN
     },
     Command {
@@ -333,17 +333,21 @@ status, with every version of the can. -v adds the digests and addresses.",
     Command {
         name: "add",
         params: &[CANS],
+        flags: &[switch("test", "that only the project's tests need")],
         what: "add cans to rack.toml as direct dependencies",
         more: "Each release must be active and checked with the project's toolchain. Another member of
 the workspace is added by its name alone, in the version it has. Nothing is resolved: the
-lock is then stale.",
+lock is then stale.
+
+With --test they go to [test-dependencies]. The tests can use them and the crate itself
+cannot, and whoever uses the crate neither fetches nor proves them.",
         result: "{name, minimum, lockStale} for one can, {cans: [{name, minimum}], lockStale} for several",
         ..PLAIN
     },
     Command {
         name: "remove",
         params: &[Param { field: "cans", shown: "NAME", many: Many::Several, what: "a direct dependency; several are removed together" }],
-        what: "remove direct dependencies from rack.toml",
+        what: "remove direct dependencies from rack.toml, the tests' too",
         result: "{name, removed, lockStale} for one can, {cans: [{name, removed}], lockStale} for several",
         ..PLAIN
     },
@@ -371,8 +375,8 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
     Command {
         name: "deps",
         offline: true,
-        what: "show the locked graph, each can direct or transitive",
-        result: "{toolchain, cans: [{name, version, sha256, label, dependencies}]}; in a workspace, members: [{name, version, folder, dependencies}]",
+        what: "show the locked graph, each can direct, transitive or for the tests alone",
+        result: "{toolchain, cans: [{name, version, sha256, label, dependencies}]}; in a workspace, members: [{name, version, folder, dependencies, testDependencies}]",
         ..PLAIN
     },
     Command {

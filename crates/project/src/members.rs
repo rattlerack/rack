@@ -15,7 +15,8 @@ pub struct MemberInfo {
     pub version: String,
     pub toolchain: String,
     pub inside: Option<String>,
-    /// Its direct dependencies' minimum versions, members and cans alike.
+    /// Its direct dependencies' minimum versions, members and cans alike, and its tests' too: each member is built
+    /// with its tests.
     pub dependencies: BTreeMap<String, String>,
 }
 

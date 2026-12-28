@@ -225,3 +225,27 @@ fn read_manifest_rejects() {
     assert_eq!(read_manifest(&dir).unwrap_err().code, Code::InvalidArgument, "no rack.toml");
     remove_tree(&dir).unwrap();
 }
+
+// Cans of the tests alone are given to the tests alone, and a library leaves its tests out where it is read from the registry. What a
+// crate without any generates is as it was.
+#[test]
+fn test_dependencies_are_given_to_the_tests() {
+    for kind in ["lib", "bin"] {
+        let mut m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
+        let before = without_seal(&generate_build(&m, true).unwrap());
+        assert!(!before.contains("test_deps") && !before.contains("has_tests"), "{before}");
+        m.test_dependencies.insert("hexbite".into(), "1.1.0".into());
+        let left_out = if kind == "lib" { "    has_tests = module_version() == \"\",\n" } else { "" };
+        let want = before.replacen("        \"@tincan//:tincan\",\n    ],\n", &format!("        \"@tincan//:tincan\",\n    ],\n    test_deps = [\n        \"@hexbite//:hexbite\",\n    ],\n{left_out}"), 1);
+        assert_eq!(without_seal(&generate_build(&m, true).unwrap()), want);
+        // Where the proofs of a can of the tests alone are missing, the harness alone gets no verdict; where those of another are,
+        // the program does not either, and what is built beside it has no tests.
+        let unproved_harness = want.replacen("    crate = \":example\",\n", "    crate = \":example\",\n    proved = False,\n", 1);
+        assert_eq!(without_seal(&generate_build_without_verdict(&m, true, NoVerdict::Tests).unwrap()), unproved_harness);
+        let neither = without_seal(&generate_build_without_verdict(&m, true, NoVerdict::Crate).unwrap());
+        assert_eq!((neither.matches("test_deps").count(), neither.matches("proved = False").count()), (1, if kind == "bin" { 2 } else { 1 }), "{neither}");
+        // Its own project resolves them with the others; its module still has no version, by which the two readers are told apart.
+        let module = without_seal(&generate_module(&m, &test_toolchain()).unwrap());
+        assert!(module.contains("module(name = \"can.example\")\n") && module.ends_with("\nbazel_dep(name = \"can.hexbite\", version = \"1.1.0\", repo_name = \"hexbite\")\nbazel_dep(name = \"can.tincan\", version = \"1.0.0\", repo_name = \"tincan\")\n"), "{module}");
+    }
+}

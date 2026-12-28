@@ -33,7 +33,10 @@ impl Confine for Played {
         let has = |word: &str| spec.command.iter().any(|w| w == word);
         if has("mod") {
             let rattle = r#"{"key":"rattle@_","name":"rattle","dependencies":[]}"#;
-            let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{rattle},{{"key":"can.wire@1.0.0","name":"can.wire","dependencies":[{{"key":"rattle@_","name":"rattle","unexpanded":true}}]}}]}}"#);
+            let wire = r#",{"key":"can.wire@1.0.0","name":"can.wire","dependencies":[{"key":"rattle@_","name":"rattle","unexpanded":true}]}"#;
+            // As Bazel does, from the module that is staged.
+            let module = fs::read_to_string(spec.input.as_ref().unwrap().join("MODULE.bazel")).unwrap();
+            let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{rattle}{}]}}"#, if module.contains("can.wire") { wire } else { "" });
             spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
             return Ok(RunResult::default());
         }
@@ -108,7 +111,7 @@ fn a_library_with_no_proofs_here_is_a_warning() {
     let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert_eq!(said.matches(WARNING).count(), 1, "{said}");
     assert!(said.contains("your own proofs checked, not those of wire"), "{said}");
-    assert_eq!(built.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()] }]);
+    assert_eq!(built.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false }]);
     assert!(!built.proofs_checked && built.built[0].verdict == Some(false) && built.built[0].reach.is_none(), "{built:?}");
     assert!(built.built[0].artifact_path.ends_with("out/app") && built.built[0].artifact_path.is_file(), "{built:?}");
     let [ran] = &ran[..] else { panic!("{ran:?}") };
@@ -245,7 +248,7 @@ fn a_program_whose_library_has_no_proofs_here_is_installed_with_a_warning() {
     let (r, ran, said) = with(InstallOptions::default());
     assert_eq!(said.matches(WARNING).count(), 1, "{said}");
     assert!(said.contains("your own proofs checked, not those of wire") && r.installed && !r.proved, "{r:?} {said}");
-    assert_eq!(r.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()] }]);
+    assert_eq!(r.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false }]);
     assert_eq!(ran.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["build --norun_validations //.rack/own:framed //:framed.unproved"]);
     assert!(r.command.ends_with("bin/framed") && r.command.is_file(), "{r:?}");
 
@@ -294,4 +297,49 @@ fn a_projects_program_is_installed_by_the_same_rule() {
     assert!(r.installed && !r.proved && r.not_proved.len() == 1, "{r:?}");
     let r = with(InstallOptions { verify: true, ..Default::default() });
     assert!(r.proved && r.not_proved.is_empty(), "{r:?}");
+}
+
+// A library with no proofs here that the tests alone use costs the program nothing: it is proved as a whole, and only the harness
+// of the tests is not. The warning says so, and what is there is told in the same way.
+#[test]
+fn a_can_of_the_tests_with_no_proofs_here_costs_the_program_no_verdict() {
+    let p = MacProject::of_tests("pub fn f() {}\n", &[]);
+    let of_tests = NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: true };
+    let warning = format!("{WARNING}. Only your tests use it");
+    let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert_eq!(said.matches(&warning).count(), 1, "{said}");
+    assert!(built.built[0].verdict == Some(true) && built.built[0].reach.is_some() && built.not_proved == [of_tests], "{built:?}");
+    let [ran] = &ran[..] else { panic!("{ran:?}") };
+    assert_eq!(ran.line, "build --norun_validations //.rack/own:app //:app");
+    let own = ran.own.as_ref().unwrap();
+    assert!(own.contains("\"//:app\",\n        \"//:app.tests\",\n    ]") && !own.contains("wire"), "{own}");
+    assert!(!ran.build.contains("app.unproved") && ran.build.matches("proved = False").count() == 1 && ran.build.contains("test_deps = [\n        \"@wire//:wire\""), "{}", ran.build);
+
+    let (tested, ran, _) = on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).unwrap());
+    assert!(tested.passed && ran[0].line == "test --norun_validations //.rack/own:app //:app //:app_test", "{ran:?}");
+    let (again, ran, _) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
+    assert!(ran.is_empty() && again.built[0].verdict == Some(true) && again.not_proved == built.not_proved, "{again:?}");
+    let sink = || Arc::new(Mutex::new(Vec::<u8>::new()));
+    let (_, _, said) = on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], sink(), sink()));
+    assert!(said.contains("uses the program built at") && !said.contains("is not proved"), "{said}");
+    let (installed, _, _) = on(&p, |e| install_project(e, &p.dir, InstallOptions::default()).unwrap());
+    assert!(installed.not_proved.is_empty(), "{installed:?}");
+}
+
+// Whoever installs a program neither fetches nor proves the cans that only its tests need, and its tests, which need them, are no
+// part of its build, whatever the source of those cans says and though they are gone from the registry.
+#[test]
+fn an_installed_program_is_spared_the_cans_of_its_tests() {
+    let source = format!("{MAIN}\n#[test]\nfn is_wired() {{\n    wire::f();\n}}\n");
+    let mut program = rack_registrytest::Library::new("framed", "1.0.0", &[], source, &["0.1.0"]);
+    program.test_deps.insert("wire".into(), "1.0.0".into());
+    let p = MacProject::of(LINUX_ALONE, &[program.as_program(Default::default())]);
+    p.f.origin.remove(&p.catalog.cans.iter().find(|c| c.name == "wire").unwrap().archive.url);
+    for verify in [false, true] {
+        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions { verify, force: true, ..Default::default() }).unwrap());
+        assert!(r.installed && r.not_proved.is_empty() && !said.contains("wire"), "{r:?} {said}");
+        assert_eq!(ran.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["build --norun_validations //.rack/own:framed //:framed"]);
+        let own = ran[0].own.as_ref().unwrap();
+        assert!(own.contains("\"//:framed\",\n    ]") && !own.contains(".tests") && !ran[0].build.contains("wire"), "{own} {}", ran[0].build);
+    }
 }

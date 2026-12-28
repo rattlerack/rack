@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use rack_bazel::{Confine, Limits, Outcome, can_repo};
 use rack_progress::Progress;
 use rack_failure::{Code, Detail, Error, Failure, Place, Result};
-use rack_project::{BUILD_FILE, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
+use rack_project::{BUILD_FILE, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, NoVerdict, STATE_DIR, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
-use rack_schema::{LockedCan, ToolchainManifest};
+use rack_schema::{LockedCan, ReadFrom, ToolchainManifest};
 use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
@@ -81,6 +81,9 @@ pub struct Staged {
     pub only: Option<String>,
     /// The cans whose proofs are left out, by name: only a run that is told the graph may have any ([`Staged::expect`]).
     pub without: BTreeSet<String>,
+    /// The tests of the project's own crate are no part of the run, neither built nor proved: of a program that is installed
+    /// from its can.
+    pub without_tests: bool,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -119,10 +122,10 @@ pub(crate) fn copy_regular(from: &Path, to: &Path, required: bool) -> Result<()>
 /// What Bazel resolves from: the project's own dependencies, or every member of the workspace.
 pub(crate) fn roots(workspace: &Workspace) -> Roots {
     if !workspace.listed {
-        return Roots::Project(workspace.members[0].manifest.dependencies.clone());
+        return Roots::Project(workspace.members[0].manifest.asks(ReadFrom::Folder));
     }
     let member = |m: &Member| {
-        let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.dependencies.clone());
+        let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.asks(ReadFrom::Folder));
         (m.manifest.name.clone(), RootMember { file, version, dependencies })
     };
     Roots::Members(workspace.members.iter().map(member).collect())
@@ -193,9 +196,10 @@ impl Staged {
                     continue;
                 }
                 let from = member_path(&m.folder, name);
-                if name == BUILD_FILE && self.lacks_proofs(&m.manifest.name) {
+                if name == BUILD_FILE && self.tests_lack_proofs(&m.manifest.name) {
                     let has_tests = rack_project::project_shows_tests(&self.top.join(&m.folder))?;
-                    let build = rack_project::generate_build_without_verdict(&m.manifest, has_tests)?;
+                    let without = if self.lacks_proofs(&m.manifest.name) { NoVerdict::Crate } else { NoVerdict::Tests };
+                    let build = rack_project::generate_build_without_verdict(&m.manifest, has_tests, without)?;
                     fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
                     continue;
                 }
@@ -255,24 +259,47 @@ impl Staged {
         Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown))
     }
 
-    /// The cans that a member uses, those that members below it use and those below them.
+    /// The cans that a member or its tests use, those that members below it use so and those below them.
     fn cans_below(&self, name: &str) -> BTreeSet<&str> {
         let graph = self.expect.as_deref().unwrap_or_default();
         let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
+        members.iter().flat_map(|m| without::reached_from(m.manifest.asks(ReadFrom::Folder).keys(), graph)).collect()
+    }
+
+    /// Those of them that the member is made of itself: a can that the tests alone use is not among them.
+    fn cans_within(&self, name: &str) -> BTreeSet<&str> {
+        let graph = self.expect.as_deref().unwrap_or_default();
+        let members = self.workspace.closure_without_tests(std::slice::from_ref(&name.to_string()));
         without::reached_from(members.iter().flat_map(|m| m.manifest.dependencies.keys()), graph)
     }
 
-    /// The cans that the members asked for use, and those below them.
+    /// The cans that the members asked for or their tests use, and those below them.
     pub(crate) fn cans_used(&self) -> BTreeSet<String> {
         self.targets.iter().flat_map(|n| self.cans_below(n)).map(String::from).collect()
     }
 
-    /// Whether the proofs of a library below this member are left out, so that nothing gets a verdict here.
+    /// Whether the members asked for are made of this can themselves, and not their tests alone.
+    pub(crate) fn within_targets(&self, can: &str) -> bool {
+        self.targets.iter().any(|n| self.cans_within(n).contains(can))
+    }
+
+    /// Whether the proofs of a library that this member is made of are left out, so that it gets no verdict.
     pub(crate) fn lacks_proofs(&self, name: &str) -> bool {
+        self.lacks_any(name, &self.without)
+    }
+
+    /// Whether this member is made of any of these cans, whose proofs a build left out.
+    pub(crate) fn lacks_any(&self, name: &str, without: &BTreeSet<String>) -> bool {
+        !without.is_empty() && self.cans_within(name).into_iter().any(|can| without.contains(can))
+    }
+
+    /// Whether the proofs of a library that this member or its tests use are left out, so that the harness of its tests gets no
+    /// verdict. It holds wherever [`Staged::lacks_proofs`] does.
+    fn tests_lack_proofs(&self, name: &str) -> bool {
         !self.without_below(name).is_empty()
     }
 
-    /// The cans that this member reaches and whose proofs are left out.
+    /// The cans that this member or its tests reach and whose proofs are left out.
     pub(crate) fn without_below(&self, name: &str) -> BTreeSet<String> {
         if self.without.is_empty() { BTreeSet::new() } else { self.cans_below(name).into_iter().filter(|can| self.without.contains(*can)).map(String::from).collect() }
     }
@@ -282,22 +309,25 @@ impl Staged {
         (self.member(name).manifest.kind == "bin").then(|| !self.lacks_proofs(name))
     }
 
-    /// The cans that must build with no proof: those below a member that gets no verdict, proved or not, since Rattle compiles
-    /// the whole of such a member unproved.
+    /// The cans that must build with no proof: those below a member or a harness that gets no verdict, proved or not, since
+    /// Rattle compiles the whole of such a program unproved.
     pub(crate) fn cans_built_unproved(&self) -> BTreeSet<String> {
-        self.targets.iter().filter(|n| self.lacks_proofs(n)).flat_map(|n| self.cans_below(n)).map(String::from).collect()
+        self.targets.iter().filter(|n| self.tests_lack_proofs(n)).flat_map(|n| self.cans_below(n)).map(String::from).collect()
     }
 
-    /// Whether this run leaves out the proofs of any library.
+    /// Whether this run leaves out the proofs of any library, or the project's own tests.
     fn leaves_out(&self) -> bool {
-        self.targets.iter().any(|n| self.lacks_proofs(n))
+        self.without_tests || self.targets.iter().any(|n| self.tests_lack_proofs(n))
     }
 
     /// The crates whose proofs are part of the run for this member: its own and those of the members below it, each with its
-    /// tests', and those of the cans that are not left out.
+    /// tests' unless those are left out, and those of the cans that are not left out.
     fn crates_to_prove(&self, name: &str) -> Vec<String> {
         let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
-        let of = |m: &&Member| [self.label(&m.manifest.name, &m.manifest.name), self.label(&m.manifest.name, &format!("{}.tests", m.manifest.name))];
+        let of = |m: &&Member| {
+            let tests = (!self.without_tests).then(|| self.label(&m.manifest.name, &format!("{}.tests", m.manifest.name)));
+            [self.label(&m.manifest.name, &m.manifest.name)].into_iter().chain(tests)
+        };
         let cans = self.cans_below(name).into_iter().filter(|can| !self.without.contains(*can)).map(without::can_crate);
         members.iter().flat_map(of).chain(cans).collect()
     }
@@ -408,7 +438,7 @@ impl Staged {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
         all.retain(|(at, _)| Path::new(at).parent() != Some(Path::new(without::PACKAGE)));
-        for m in self.workspace.members.iter().filter(|m| self.lacks_proofs(&m.manifest.name)) {
+        for m in self.workspace.members.iter().filter(|m| self.tests_lack_proofs(&m.manifest.name)) {
             let staged = if self.workspace.listed { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
             let own = member_path(&m.folder, BUILD_FILE);
             let data = match self.overrides.get(&own) {
@@ -458,7 +488,7 @@ impl Staged {
         let crates: Vec<String> = self.targets.iter().flat_map(|n| self.whole_targets(n)).collect();
         // From the stage, which is what Bazel reads.
         let mut tested = Vec::new();
-        for n in &self.targets {
+        for n in self.targets.iter().filter(|_| !self.without_tests) {
             match rack_project::project_shows_tests(&input.join(self.staged_folder(n))) {
                 Ok(true) => tested.push(n),
                 Ok(false) => r.untested.push(n.clone()),

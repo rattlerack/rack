@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rack_doc::{INDEX, Local, Page, Pages, Place, Shelf, Subject, local_pages};
+use rack_doc::{INDEX, Local, Page, Pages, Part, Place, Shelf, Subject, local_pages};
 
 fn subject(name: &str, files: &[(&str, &str)]) -> Subject {
     Subject { name: name.into(), version: "1.0.0".into(), files: files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect(), ..Subject::default() }
@@ -22,7 +22,7 @@ fn seed(name: &str) -> Subject {
 }
 
 fn local(subjects: Vec<Subject>) -> Pages {
-    local_pages(subjects.into_iter().map(|subject| Local { subject, description: "<b>about</b>".into(), own: true }).collect()).unwrap()
+    local_pages(subjects.into_iter().map(|subject| Local { subject, description: "<b>about</b>".into(), part: Part::Own }).collect()).unwrap()
 }
 
 /// What a browser shows of a page.

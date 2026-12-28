@@ -123,6 +123,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         shared: None,
         only: None,
         without: Default::default(),
+        without_tests: false,
     }
 }
 
