@@ -1,4 +1,4 @@
-Usage: rack add NAME@MINIMUM...
+Usage: rack add NAME@MINIMUM... [--test]
 
 Add cans to rack.toml as direct dependencies.
 
@@ -6,7 +6,11 @@ Each release must be active and checked with the project's toolchain. Another me
 the workspace is added by its name alone, in the version it has. Nothing is resolved: the
 lock is then stale.
 
+With --test they go to [test-dependencies]. The tests can use them and the crate itself
+cannot, and whoever uses the crate neither fetches nor proves them.
+
   NAME@MINIMUM  a can and its least version, such as example@1.0.0; several are changed
                 together or not at all
+  --test        for the project's tests alone
 
 Every command also takes the flags that `rack --help` lists; this one not --offline.

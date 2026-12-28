@@ -190,3 +190,4 @@ install Framed
 install framed left
 install --bogus
 --offline uninstall framed
+registry news --help

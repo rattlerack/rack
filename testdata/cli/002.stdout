@@ -21,10 +21,10 @@ Its cans:
   search  search the catalog's cans by name and description
   info    show a can's release
   add     add cans to rack.toml as direct dependencies
-  remove  remove direct dependencies from rack.toml
+  remove  remove direct dependencies from rack.toml, the tests' too
   update  change direct dependencies' least versions, and lock
   lock    resolve the graph and write rack.lock
-  deps    show the locked graph, each can direct or transitive
+  deps    show the locked graph, each can direct, transitive or for the tests alone
   fetch   cache and check every locked input for offline use
 
 Programs:

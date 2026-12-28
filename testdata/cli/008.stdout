@@ -1,6 +1,6 @@
 Usage: rack remove NAME...
 
-Remove direct dependencies from rack.toml.
+Remove direct dependencies from rack.toml, the tests' too.
 
   NAME  a direct dependency; several are removed together
 

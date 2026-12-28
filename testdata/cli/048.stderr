@@ -1,2 +1,2 @@
 error: --offline is not allowed with add
-hint: usage: rack add NAME@MINIMUM...
+hint: usage: rack add NAME@MINIMUM... [--test]
