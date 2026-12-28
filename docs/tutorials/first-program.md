@@ -6,13 +6,13 @@ order: 1
 
 In this Rattle tutorial you make a small program with a contract, have its proofs checked, test it and run it.
 The contract is its claim: that it exits with status 0. Then you take its executable out, and build it
-again from a copy of the project, the second time with no network at all. You do not write Rattle
+again from a copy of the project, with no network at all. You do not write Rattle
 code: `rack init` writes the program.
 
-It takes about ten minutes on a computer with four cores. Much of it is the checked builds: every
-`rack test`, `build`, `run` and `verify` builds the program and checks every proof afresh in a new
-sandbox, and each takes from half a minute to a minute or so, by how fast the computer is. On a Mac each takes several
-minutes, so allow an hour there.
+It takes about ten minutes on a computer with four cores. Much of it is the checked builds: the first `rack test` and the first
+`rack build` each take from half a minute to a minute or so, by how fast the computer is. When nothing has changed since, rack uses what it
+has, and answers in seconds. `rack verify` checks every proof from scratch. On a Mac the first test and the first build take about five
+minutes each and `rack verify` about eight, so allow an hour there.
 
 ## Before you start
 
@@ -84,7 +84,8 @@ rack run
 ```
 
 The program prints nothing: it exits with status 0, as its contract says. Check every proof once more
-from scratch, and read the report of what was checked and what that trusts:
+from scratch, and read the report of what was checked and what that trusts. On a Mac a proof
+[covers less](../explanation/trust-and-proofs.md#on-a-mac) than on Linux:
 
 ```sh
 rack verify
@@ -118,30 +119,26 @@ cp -r rack.toml rack.lock MODULE.bazel BUILD.bazel src specs proofs ~/demo-copy/
 cd ~/demo-copy
 ```
 
-Fetch every locked input, and build and test exactly the locked graph:
+Fetch every locked input:
 
 ```sh
 rack fetch
-rack build
-rack test
-cmp rack.lock ~/demo/rack.lock && echo "the same lock"
 ```
-
-Nothing was resolved again: rack built from the lock and refused anything that did not match it.
 
 Now take the network away: unplug the network cable and turn Wi-Fi off. If you reach the computer over
 SSH, leave it connected, or you lose your session: `--offline` alone keeps rack off the network. Build
-and test once more:
+and test exactly the locked graph:
 
 ```sh
 rack --offline build
 rack --offline test
 "$(rack path)"; echo $?
+cmp rack.lock ~/demo/rack.lock && echo "the same lock"
 ```
 
-Both pass, with every proof checked, and the last line is `0`. rack used only what `rack fetch`
-had cached, and said that, offline, it cannot learn of revocations issued since it last
-fetched the catalog. Connect the computer to the network again.
+Both pass, and the last two lines are `0` and `the same lock`. Nothing was resolved again: rack built from the lock and refused
+anything that did not match it. It used only what `rack fetch` had cached and the proofs that this computer had checked before, and said
+that, offline, it cannot learn of revocations issued since it last fetched the catalog. Connect the computer to the network again.
 
 ## What you did
 
