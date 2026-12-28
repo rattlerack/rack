@@ -456,8 +456,8 @@ fn one_or_all<T>(cans: &[T], of: impl Fn(&T) -> Vec<(&'static str, J)>, stale: b
 fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
     let r = match rack_workflow::lock(e, dir, &opts) {
         // The one failure of a lock that names files is of those that were edited.
-        Err(err) if !opts.regenerate && opts.update.is_empty() && err.code == Code::InvalidManifest && err.details.contains_key("files") => {
-            let files = err.details["files"].replace(',', " and ");
+        Err(err) if !opts.regenerate && opts.update.is_empty() && err.code == Code::InvalidManifest && err.text("files").is_some() => {
+            let files = err.text("files").unwrap_or_default().replace(',', " and ");
             let keep = Choice { value: "keep".into(), what: "leave the edit as it is, and lock nothing".into() };
             let replace = Choice { value: "replace".into(), what: "generate it again, and keep a copy of the edit".into() };
             match s.confirm(&format!("what to do about {files}, which was edited by hand"), keep, replace)? {

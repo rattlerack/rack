@@ -195,6 +195,7 @@ pub fn t07_publication() -> Outcome {
     // The author: the same locked library prepared twice gives the same bytes.
     a.cli(&rack, &work, 0, &["init", "demo_can", "--kind", "lib"]);
     let lib = work.join("demo_can");
+    rack_registrytest::fill_in(&lib);
     a.cli(&rack, &lib, 0, &["lock"]);
     commit_project(&lib);
     let prepare = |out: &str| a.cli(&rack, &lib, 0, &["can", "prepare", "--out", work.join(out).to_str().unwrap()]);

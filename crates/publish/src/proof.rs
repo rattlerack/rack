@@ -72,7 +72,7 @@ fn check_targets(r: &Release) -> Result<()> {
     let Some(other) = other_targets(target, if r.manifest.kind == "bin" { PROGRAM_ROOTS } else { LIBRARY_ROOTS }, |path| Ok(r.tree.get(path).map(<[u8]>::to_vec)))? else { return Ok(()) };
     let (name, version) = (&r.record.name, &r.record.version);
     Err(policy_error(RULE_SOURCE, other.path, format!("{name}@{version} does not support {target}: {other}. Its author adds \"{target}\" to that line, or takes the line out, in a new version"))
-        .with("line", other.line.to_string()))
+        .with("line", other.line as i64))
 }
 
 /// The address that a file of a release is published at.

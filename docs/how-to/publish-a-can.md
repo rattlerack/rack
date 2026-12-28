@@ -53,6 +53,8 @@ homepage = "https://example.org/snakebyte"
 license = "Apache-2.0"
 ```
 
+`rack init` writes a description and a homepage that only hold their places: `rack can prepare` refuses them until you write your own.
+
 Say plainly in the description what the can does, in the words someone would search for. `rack search` looks in
 names and descriptions, so `rack search hexadecimal` finds this one, whatever it is called.
 
@@ -217,7 +219,8 @@ rack checks the lock as `rack build` does, checks the can against the publicatio
 leaves out, warns when nothing [says what its functions may do](#say-what-its-functions-may-do), builds it with every proof
 checked and runs its tests, if it has any, from the lock, and only then writes:
 
-- `~/prepared/version.toml`: the version's table for your pull request;
+- `~/prepared/version.toml`: the version's table for your pull request. It is there only when the repository has a remote `origin` on GitHub, since the
+  table names it;
 - `~/prepared/can-NAME-VERSION-SHA256.tar.gz`: the can's archive, to look into. It is not submitted.
 
 The output folder must be new or empty, and outside the crate's folder. Choose one outside the repository too, or its files

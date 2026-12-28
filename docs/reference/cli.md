@@ -576,11 +576,11 @@ the message; `--json` gives them in `error.details`:
 | Field | What it holds |
 |---|---|
 | `failures` | up to 20 failures, in the order reported; left out when neither the compiler nor the test runner names one |
-| `moreFailures` | how many more the log has |
+| `moreFailures` | a number: how many more the log has; left out when there are none |
 | `log` | the file that holds the whole message |
 | `diagnostics` | without `failures`: the part of Bazel's output that says what went wrong |
-| `exitCode` | Bazel's exit status; left out by `check`, which runs no Bazel |
-| `notRun` | from `test NAME`: how many tests NAME left out; left out itself when there are none |
+| `exitCode` | a number: Bazel's exit status; left out by `check`, which runs no Bazel |
+| `notRun` | a number, from `test NAME`: how many tests NAME left out; left out itself when there are none |
 | `notChecked` | from `check` in a workspace: the members after the one that failed, which it did not get to, with commas between |
 | `logNotKept` | in place of `log`: why the reports could not be written |
 
@@ -603,7 +603,7 @@ An entry of a failure's `goals` has the goal for a person in `text`, and the sam
 | `text` | what is not proved, where, and why, in at most 20 lines of 400 characters |
 | `statement` | what has to hold |
 | `names` | what the names in it stand for, such as `value = args.value` |
-| `why` | why it is open: when it is false, with values that break it |
+| `why` | why it is open, with values that break it when the prover can tell that it is false; left out when the prover says nothing |
 | `known` | what is known where the goal stands beyond what is known at the goals before it: with theirs, in order, it is all that is known. Where nothing more is, it is left out. A line `-- no longer known: NAME` takes back an earlier one |
 | `cut` | true when one of these four is not whole, and left out otherwise |
 | `start` | what the compiler gives to start the goal's proof from, never cut. It gives this for one goal of a function: that of the next comes once this one is answered |

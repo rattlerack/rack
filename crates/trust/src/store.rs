@@ -438,10 +438,10 @@ impl Store {
         if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, now.unix()) {
             let mut e = refused(reason);
             if let Some(cat) = &cat {
-                e = e.with("sequence", cat.parsed.sequence.to_string());
+                e = e.with("sequence", cat.parsed.sequence);
             }
             if let Some(p) = &prior {
-                e = e.with("trustedSequence", p.sequence.to_string());
+                e = e.with("trustedSequence", p.sequence);
             }
             return Err(e);
         }
@@ -507,7 +507,7 @@ impl Store {
         let _lock = self.lock()?;
         let path = self.catalog_path(seq);
         let Some(envelope) = read_optional(&path)? else {
-            return Err(Error::new(Code::CacheMiss, format!("catalog snapshot {seq} is not cached: go online to fetch it")).with("sequence", seq.to_string()));
+            return Err(Error::new(Code::CacheMiss, format!("catalog snapshot {seq} is not cached: go online to fetch it")).with("sequence", seq));
         };
         let cat = self.verify_snapshot(&envelope, seq, payload_sha256)?;
         Ok(cat)
@@ -543,7 +543,7 @@ impl Store {
                 Code::Integrity,
                 format!("catalog snapshot {seq} is not the one the lock names: its payload's digest is {digest}, not {payload_sha256}"),
             )
-            .with("sequence", seq.to_string()));
+            .with("sequence", seq));
         }
         Ok(cat)
     }

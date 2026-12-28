@@ -214,7 +214,7 @@ impl TestRegistry {
 
 /// The rule a policy failure names, or "" when it is not a policy failure.
 pub(crate) fn rule_of(err: &Error) -> String {
-    if err.code == Code::Policy { err.details.get("rule").cloned().unwrap_or_default() } else { String::new() }
+    if err.code == Code::Policy { err.text("rule").unwrap_or_default().to_string() } else { String::new() }
 }
 
 /// Fails unless `res` is a policy failure, exit status 8, naming `rule`.

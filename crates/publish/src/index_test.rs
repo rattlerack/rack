@@ -65,7 +65,7 @@ fn test_an_index_that_changes_what_is_published_is_refused() {
     let refused = |f: &Fixture, what: &str| {
         let err = f.state.ledger.plan(&f.index()).unwrap_err();
         assert!(rule_of(&err) == RULE_INDEX && err.to_string().contains(what) && err.to_string().contains("hexbite@1.0.0"), "{err}");
-        assert_eq!(err.details.get("file").map(String::as_str), Some("cans/hexbite.toml"));
+        assert_eq!(err.text("file"), Some("cans/hexbite.toml"));
     };
     for (old, new) in [(commit.as_str(), "0123456789abcdef0123456789abcdef01234567"), ("alice/hexbite", "alice/other"), ("folder = \".\"", "folder = \"x\"")] {
         f.edit_entry("hexbite", old, new);

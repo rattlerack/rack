@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_bazel::{Confine, Shared};
-use rack_failure::{Code, Error, Result};
+use rack_failure::{Code, Detail, Error, Result};
 use rack_publish::{CheckRequest, CheckResult, Prepared};
 use rack_project::{Generated, Member, Project, Work, Workspace};
 use rack_registry::{Catalogs, Mode};
@@ -432,7 +432,7 @@ pub(crate) fn keep_logs(dir: &Path, to: &Path) -> Result<()> {
 
 /// A failure that names a log of the project in `dir`, naming it where [`keep_logs`] put it.
 pub(crate) fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
-    if let Some(log) = err.details.get_mut("log")
+    if let Some(Detail::Text(log)) = err.details.get_mut("log")
         && let Ok(rest) = Path::new(log.as_str()).strip_prefix(logs_of(dir))
     {
         *log = to.join(rest).to_string_lossy().into_owned();

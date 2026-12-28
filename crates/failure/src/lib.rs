@@ -1,6 +1,7 @@
 //! rack's error contract (specification section 8.1): every failure carries one of the fixed
 //! codes, which decides the exit status and the error object of a `--json` result.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::fmt;
@@ -202,13 +203,59 @@ pub struct Next {
     pub hint: Option<String>,
 }
 
+/// One detail of a failure: a text, or a number, which `--json` gives as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detail {
+    Text(String),
+    Number(i64),
+}
+
+impl From<String> for Detail {
+    fn from(text: String) -> Detail {
+        Detail::Text(text)
+    }
+}
+
+impl From<&String> for Detail {
+    fn from(text: &String) -> Detail {
+        Detail::Text(text.clone())
+    }
+}
+
+impl From<&str> for Detail {
+    fn from(text: &str) -> Detail {
+        Detail::Text(text.to_string())
+    }
+}
+
+impl From<Cow<'_, str>> for Detail {
+    fn from(text: Cow<'_, str>) -> Detail {
+        Detail::Text(text.into_owned())
+    }
+}
+
+impl From<i64> for Detail {
+    fn from(number: i64) -> Detail {
+        Detail::Number(number)
+    }
+}
+
+impl fmt::Display for Detail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Detail::Text(text) => f.write_str(text),
+            Detail::Number(number) => write!(f, "{number}"),
+        }
+    }
+}
+
 /// A failure: its code, an actionable message, bounded non-secret details, what in the user's
 /// code failed, and the error that caused it.
 #[derive(Debug)]
 pub struct Error {
     pub code: Code,
     pub message: String,
-    pub details: BTreeMap<String, String>,
+    pub details: BTreeMap<String, Detail>,
     pub failures: Vec<Failure>,
     /// What to do next, when that is known.
     pub next: Option<Box<Next>>,
@@ -249,9 +296,25 @@ impl Error {
     }
 
     /// The failure with one more detail.
-    pub fn with(mut self, key: impl Into<String>, value: impl Into<String>) -> Error {
+    pub fn with(mut self, key: impl Into<String>, value: impl Into<Detail>) -> Error {
         self.details.insert(key.into(), value.into());
         self
+    }
+
+    /// The detail `key`, when the failure has it as a text.
+    pub fn text(&self, key: &str) -> Option<&str> {
+        match self.details.get(key)? {
+            Detail::Text(text) => Some(text),
+            Detail::Number(_) => None,
+        }
+    }
+
+    /// The detail `key`, when the failure has it as a number.
+    pub fn number(&self, key: &str) -> Option<i64> {
+        match self.details.get(key)? {
+            Detail::Number(number) => Some(*number),
+            Detail::Text(_) => None,
+        }
     }
 }
 

@@ -103,6 +103,18 @@ fn sync_tree(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What a new library's description says around its name, and where its homepage is: on a host that no one can have.
+const DESCRIPTION_AROUND: [&str; 2] = ["Describe ", " here, in 1 to 256 characters"];
+const HOMEPAGE_SITE: &str = "https://example.test/";
+
+/// The fields of a manifest that still say what rack init wrote for the author to replace, under this name or an earlier one.
+pub fn left_as_made(m: &Manifest) -> Vec<&'static str> {
+    let [before, after] = DESCRIPTION_AROUND;
+    let description = m.description.as_ref().is_some_and(|d| d.starts_with(before) && d.ends_with(after));
+    let homepage = m.homepage.as_ref().is_some_and(|h| h.starts_with(HOMEPAGE_SITE));
+    [("description", description), ("homepage", homepage)].into_iter().filter(|(_, left)| *left).map(|(field, _)| field).collect()
+}
+
 /// What every new project's manifest says, of a valid name and kind.
 pub(crate) fn new_manifest(name: &str, kind: &str, toolchain: &str) -> Result<Manifest> {
     if kind != "bin" && kind != "lib" {
@@ -145,8 +157,8 @@ pub fn init_with_skills(parent: &Path, name: &str, kind: &str, toolchain: &Toolc
     if kind == "lib" {
         // What publishing needs: its author replaces the description and the homepage, and the
         // licence is that of the template's LICENSE.
-        m.description = Some(format!("Describe {name} here, in 1 to 256 characters"));
-        m.homepage = Some(format!("https://example.test/{name}"));
+        m.description = Some(DESCRIPTION_AROUND.join(name));
+        m.homepage = Some(format!("{HOMEPAGE_SITE}{name}"));
         m.license = Some("Apache-2.0".to_string());
     }
     let module = generate_module(&m, toolchain)?;

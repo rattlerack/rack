@@ -299,7 +299,7 @@ impl Workspace {
         // Before the build events, which Bazel may have left half written, and before any action's own
         // failure: a proof step that a limit stopped refutes no proof.
         if let Some(e) = o.result.limit_reached(Code::BuildFailed, &format!("bazel {command}"), &self.limits, &o.diagnostics) {
-            let e = e.with("exitCode", o.result.exit_code.to_string());
+            let e = e.with("exitCode", i64::from(o.result.exit_code));
             return (Some(o), Err(e));
         }
         let events = match read_events(&export_dir.join("logs").join(EVENTS_LOG)) {
@@ -404,7 +404,7 @@ impl Outcome {
         let res = &self.result;
         // What the compiler reports, or, when it reports nothing, the start of what Bazel does.
         let detail = |err: Error| {
-            let err = err.with("exitCode", res.exit_code.to_string());
+            let err = err.with("exitCode", i64::from(res.exit_code));
             report::compiler_error(err, &self.diagnostics)
         };
         // One target may have two actions of a kind.
@@ -475,7 +475,7 @@ impl Outcome {
     /// names one, the end of what they wrote.
     fn test_detail(&self, err: Error) -> Result<Error> {
         let found = self.read_tests()?;
-        let err = err.with("exitCode", self.result.exit_code.to_string());
+        let err = err.with("exitCode", i64::from(self.result.exit_code));
         if !found.failures.is_empty() {
             return Ok(found.into_error(err));
         }

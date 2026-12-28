@@ -54,9 +54,13 @@ Read it in this order:
 
 1. **Where**: the function at line 27, and in it line 30, which gives the result that does not meet the contract.
 2. **What was expected**: `result ≡ value - low`. This goal is named `returns`.
-3. **Why it fails**: when the goal is false, values that break it. Here `value` is 1, `low` is 0 and the result is 0.
+3. **Why it fails**: values that break the goal, when the prover can tell that it is false. Here `value` is 1, `low` is 0 and the result is 0.
 
 So the code is wrong: take the `- 1` out, and `rack check above` passes.
+
+A goal that comes without values may be false too. The prover gives none when it cannot decide the goal, because something known there is
+beyond it, such as a byte read out of a string, `b"!"[0]`. To see the values that break the goal by the other facts, answer it with `grind_qf` in
+`proofs/`, as the last lines of the log show, and check again.
 
 If the goal is true and its tactic cannot prove it, answer it by its name in `proofs/`. The file that `log` names has all that the
 goal may use, and the lines to start a proof from. [Read a proof that fails](read-a-failing-proof.md) goes through the cases.
@@ -136,8 +140,10 @@ a Mac, and rack says so before it builds: use a version that names `aarch64-maco
 
 ## Take proof results to another machine
 
-A build keeps what it proved, and your other projects on this machine take it by themselves. To take it to
-another machine that has the same toolchain installed:
+With a toolchain newer than 0.3.58, a build keeps what it proved, and your other projects on this machine take it by themselves. With 0.3.58
+nothing is kept: each build proves everything again but the standard library, and says `none: toolchain 0.3.58 takes none`.
+
+To take what is kept to another machine that has the same toolchain installed:
 
 ```sh
 rack proofs export --out results.tar.gz          # in the project, after rack build; prints the SHA-256
@@ -204,7 +210,8 @@ The setting is for the crate that has the constant. A project that depends on it
 
 ## Release a version
 
-1. Raise `version` in `rack.toml`. The lock and the generated files stay as they are.
+1. Raise `version` in `rack.toml`. The lock and the generated files stay as they are. If you change anything else in it, such as the
+   description, the homepage or the licence, the lock is stale: run `rack lock`.
 2. Check everything again from scratch, and run the tests:
 
    ```sh

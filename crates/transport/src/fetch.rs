@@ -293,7 +293,7 @@ impl Policy {
                 Ok(resp) => resp,
                 Err(ureq::Error::Status(code, resp)) => {
                     let status = format!("{code} {}", resp.status_text());
-                    let err = Error::new(Code::Network, format!("{raw} answered {status}")).with("status", code.to_string());
+                    let err = Error::new(Code::Network, format!("{raw} answered {status}")).with("status", i64::from(code));
                     if code == 408 || code == 429 || code >= 500 {
                         return Err(Failed::Retry { err, after: retry_after(resp.header("Retry-After")) });
                     }
@@ -323,7 +323,7 @@ impl Policy {
                 return Ok((resp.into_reader(), length));
             }
             let status = format!("{code} {}", resp.status_text());
-            return Err(Failed::Fatal(Error::new(Code::Network, format!("{raw} answered {status}")).with("status", code.to_string())));
+            return Err(Failed::Fatal(Error::new(Code::Network, format!("{raw} answered {status}")).with("status", i64::from(code))));
         }
     }
 }

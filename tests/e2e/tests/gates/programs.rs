@@ -92,6 +92,7 @@ pub fn a_program_is_published_and_installed() -> Outcome {
     let work = maker.a.work();
     maker.a.cli(&rack, &work, 0, &["init", "ranges", "--kind", "lib"]);
     let ranges = work.join("ranges");
+    rack_registrytest::fill_in(&ranges);
     maker.a.cli(&rack, &ranges, 0, &["lock"]);
     commit_project(&ranges);
     let (_, of_can) = maker.publish(&ranges, "0.1.0", "");
@@ -103,7 +104,7 @@ pub fn a_program_is_published_and_installed() -> Outcome {
     edit(
         &framed.join("rack.toml"),
         "\n[dependencies]\n",
-        "description = \"Ends with a status\"\nhomepage = \"https://example.test/framed\"\nlicense = \"Apache-2.0\"\n\n[host]\nsystem = \"linux\"\nprocessor = \"x86_64\"\nfeatures = [\"avx2\"]\nkernel = \"5.14\"\n\n[dependencies]\n",
+        "description = \"Ends with a status\"\nhomepage = \"https://cans.test/framed\"\nlicense = \"Apache-2.0\"\n\n[host]\nsystem = \"linux\"\nprocessor = \"x86_64\"\nfeatures = [\"avx2\"]\nkernel = \"5.14\"\n\n[dependencies]\n",
     );
     maker.a.cli(&rack, &framed, 0, &["add", "ranges@0.1.0"]);
     maker.a.cli(&rack, &framed, 0, &["lock"]);

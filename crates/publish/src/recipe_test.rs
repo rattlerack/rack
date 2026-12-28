@@ -183,7 +183,7 @@ fn test_a_recipe_and_its_version_are_bound() {
     let refused = |f: &Fixture, file: &str, mention: &str| {
         let err = f.state.ledger.plan(&f.index()).unwrap_err();
         assert!(rule_of(&err) == RULE_INDEX && err.to_string().contains(mention), "{err}: want {mention:?}");
-        assert_eq!(err.details.get("file").map(String::as_str), Some(file));
+        assert_eq!(err.text("file"), Some(file));
     };
     let line = entry.lines().find(|l| l.starts_with("recipe = ")).unwrap().to_string() + "\n";
     let reset = |f: &Fixture| {

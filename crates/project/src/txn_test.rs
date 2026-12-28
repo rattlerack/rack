@@ -80,7 +80,7 @@ fn a_file_that_was_edited_since_is_never_written_over() {
         let txn = cut_off(&dir, &[(LOCK_FILE, Some("old lock"), "new lock"), (MANIFEST_FILE, Some("old manifest"), "new manifest")]);
         for _ in 0..2 {
             let err = open(&dir).unwrap_err();
-            assert!(err.code == Code::Io && err.to_string().contains("rack.toml, which was edited since") && err.details["file"] == MANIFEST_FILE, "{what}: {err}");
+            assert!(err.code == Code::Io && err.to_string().contains("rack.toml, which was edited since") && err.text("file") == Some(MANIFEST_FILE), "{what}: {err}");
             assert!(read(&dir.join(LOCK_FILE)) == "old lock" && dir.join(MANIFEST_FILE).exists() == now.is_some() && read(&txn.join(MANIFEST_FILE)) == "new manifest", "{what}");
         }
         // As the error says.

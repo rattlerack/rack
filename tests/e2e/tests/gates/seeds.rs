@@ -156,6 +156,7 @@ fn false_proof_is_never_published(rack: &Path, a: &Place, registry: &mut Registr
     let work = a.work();
     a.cli(rack, &work, 0, &["init", "badproof", "--kind", "lib"]);
     let bad = work.join("badproof");
+    rack_registrytest::fill_in(&bad);
     edit(&bad.join("src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ low }");
     a.cli(rack, &bad, 0, &["lock"]);
     commit_project(&bad);

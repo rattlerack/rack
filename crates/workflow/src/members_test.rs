@@ -27,6 +27,7 @@ pub(crate) fn workspace(parent: &Path) -> PathBuf {
     for (folder, name, kind, dependency) in [("crates/a", "floor", "lib", None), ("crates/b", "mid", "lib", Some("floor")), ("app", "app", "bin", Some("mid"))] {
         let dir = top.join(folder);
         std::fs::rename(rack_project::init(parent, name, kind, &toolchain).unwrap().path, &dir).unwrap();
+        rack_registrytest::fill_in(&dir);
         let mut m = rack_project::read_manifest(&dir).unwrap();
         m.dependencies = dependency.map(|d| (d.to_string(), "0.1.0".to_string())).into_iter().collect();
         write(&dir, &m);
@@ -169,7 +170,7 @@ fn a_publication_waits_for_the_members_it_uses() {
     let top = workspace(&f.temp("ws"));
     let out = f.temp("prepared");
     let refused = can_prepare(&e, &top.join("crates/b"), &out).unwrap_err();
-    assert_eq!((refused.details["rule"].as_str(), refused.details["members"].as_str()), (rack_publish::RULE_UNPUBLISHED, "floor"));
+    assert_eq!((refused.text("rule").unwrap(), refused.text("members").unwrap()), (rack_publish::RULE_UNPUBLISHED, "floor"));
     want_code::<()>("a member not published", Err(refused), Code::Policy, "mid depends on floor 0.1.0, a member of this workspace that is not published: publish it first");
     // floor waits for none: it goes on to its resolution, which needs a sandbox.
     want_code("a member that uses none", can_prepare(&e, &top.join("crates/a"), &out), Code::UnsupportedHost, "no sandbox");
@@ -226,7 +227,7 @@ fn an_error_names_files_from_the_top() {
         Failure::Test { name: "mid::t".into(), reason: "panicked".into(), message: None, place: None, output: None, declared: place("src/lib.rt") },
     ];
     let e = st.with_folders(e);
-    assert_eq!(e.details["diagnostics"], "--> crates/a/src/lib.rt:3 and crates/b/src/lib.rt");
+    assert_eq!(e.text("diagnostics").unwrap(), "--> crates/a/src/lib.rt:3 and crates/b/src/lib.rt");
     let Failure::Compiler { place: Some(p), text, .. } = &e.failures[0] else { panic!() };
     assert_eq!((p.file.as_str(), text.as_str()), ("crates/b/src/lib.rt", "see crates/a/specs/Lib.antt"));
     let Failure::Test { declared: Some(p), .. } = &e.failures[1] else { panic!() };
@@ -254,7 +255,7 @@ fn each_member_has_its_own_test_log() {
     let keep = |r: &StagedRun, result| crate::frozen::TEST_REPORTS.keep(&p, Some(r), result);
     let read = |name: &str| std::fs::read_to_string(home.path().join(".rack/reports").join(name)).ok();
     let e = keep(&run(&[("build", "PASSED"), ("wire", "FAILED")]), Err(Error::new(Code::TestFailed, "x"))).unwrap_err();
-    assert!(e.details["log"].ends_with(".rack/reports/test.wire.log"), "{e:?}");
+    assert!(e.text("log").unwrap().ends_with(".rack/reports/test.wire.log"), "{e:?}");
     assert_eq!((read("test-build.log").as_deref(), read("test.build.log").as_deref()), (Some("all that Bazel wrote"), Some("build's tests")));
     keep(&run(&[("wire", "PASSED")]), Ok(())).unwrap();
     assert!(read("test.build.log").is_none() && read("test.wire.log").is_some() && read("test-build.log").is_some());

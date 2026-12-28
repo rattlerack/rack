@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use rack_failure::{Code, Error, Result};
+use rack_failure::{Code, Detail, Error, Result};
 
 use crate::spec::Limits;
 
@@ -48,7 +48,7 @@ fn unsupported(msg: String) -> Error {
 }
 
 /// A failure kept to be given again: rack prepares its cgroups once per process.
-type Kept = (Code, String, BTreeMap<String, String>);
+type Kept = (Code, String, BTreeMap<String, Detail>);
 
 impl Cgroups {
     /// A subtree at `base`, as [`delegated`] prepares it.

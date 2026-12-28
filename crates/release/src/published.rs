@@ -181,7 +181,7 @@ impl Source {
     /// Fetches one document; `missing` says what its absence means.
     fn document(&self, cancel: &Cancel, url: &str, limit: u64, missing: Error) -> Result<Vec<u8>> {
         match rack_transport::fetch_bytes(cancel, &self.documents, url, limit) {
-            Err(e) if e.details.get("status").is_some_and(|s| s == "404") => Err(missing),
+            Err(e) if e.number("status") == Some(404) => Err(missing),
             other => other,
         }
     }

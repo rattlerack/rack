@@ -192,12 +192,12 @@ impl World {
         let toolchain = m.use_toolchain(&rack_transport::Cancel::new(), "0.1.0").unwrap();
         let make = |parent: &Path, name: &str, kind: &str| rack_project::init(parent, name, kind, &toolchain.manifest).unwrap().path;
         make(at, "app", "bin");
-        make(at, "frames", "lib");
+        rack_registrytest::fill_in(&make(at, "frames", "lib"));
         let site = at.join("site");
         fs::create_dir(&site).unwrap();
         fs::write(site.join("rack-workspace.toml"), "schema = 1\nmembers = [\n    \"wire\",\n    \"policy\",\n    \"probe\",\n]\n").unwrap();
         for (name, kind) in [("wire", "lib"), ("policy", "bin"), ("probe", "bin")] {
-            make(&site, name, kind);
+            rack_registrytest::fill_in(&make(&site, name, kind));
         }
         toolchain.release().unwrap();
         let w = World { rack, home, issued };

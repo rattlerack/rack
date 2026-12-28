@@ -43,12 +43,12 @@ With `--json`, the last line of stdout is the answer: `{"type":"result","ok":tru
 | `name` | Which goal it is, such as `returns`. An answer to it in `proofs/` is named after the function and the goal, as `clamp-returns`. |
 | `line` | The line of the code that has to meet it |
 | `statement`, `names` | What has to hold, and what its names stand for |
-| `why` | Why it is open. Where it is false, values that break it. |
+| `why` | Why it is open, with values that break it when the prover can tell that it is false. Left out when the prover says nothing. |
 | `known` | The facts there that the goals before it did not have. With theirs, it is all that is known. |
 | `start` | Text to start its proof from, for `proofs/Lib.antt` |
 | `text` | The same for a person, cut at 20 lines |
 
-Read `why` first. Values that can happen mean that the code or the contract is wrong, so mend that. Values that can't happen mean that a fact is missing: an invariant, a callee's `ensures` or a lemma. If it shows no values, the tactic may only need a lemma.
+Read `why` first. Values that can happen mean that the code or the contract is wrong, so mend that. Values that can't happen mean that a fact is missing: an invariant, a callee's `ensures` or a lemma. If it shows no values, the goal may still be false; if it is true, the tactic may only need a lemma.
 
 An answer that cites goals needs these two lines on top of `proofs/Lib.antt`, above the imports. A new project's file lacks them.
 

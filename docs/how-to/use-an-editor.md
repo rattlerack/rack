@@ -96,7 +96,7 @@ serves every project that the editor opens. For a panel of goals, [the reference
 
 - **An error** is at the word that the compiler names.
 - **An unproved goal** is on the line of the code that has to meet it, and a second mark is on its function. Point at the
-  goal to read it whole: when it is false, it gives values that break it.
+  goal to read it whole: when the prover can tell that it is false, it gives values that break it.
   [Check an edit](everyday-work.md#check-an-edit) says how to read one.
 - **What has no line**, such as a limit that stopped the check, is on the first line of `rack.toml`.
 - **"not checked"**, on the first line of every open file, says that rack could not check the project, and what to do. It
@@ -116,7 +116,7 @@ Put the cursor in a function. The panel shows its open goals, and follows the cu
 
 ![VS Code with a function named above, whose code takes 1 too much. Beside the code the goals panel says that there is 1 open goal: that the result is value - low. Below it are why it is open, with values that break it, what is known there, folded, and a button that starts its proof.](goal-panel.png)
 
-- **The goal** comes first, then why it is open. When it is false, that gives values that break it: mend the code or the contract.
+- **The goal** comes first, then why it is open. When the prover can tell that it is false, that gives values that break it: mend the code or the contract.
 - **What is known** there is folded below it: all the facts that a proof may use, by the names that it uses them by.
 - **No open goal** is said only when the last check passed and nothing was edited since. When a check fails elsewhere, the panel says that no goal is
   *listed* here, since an error can hide goals.

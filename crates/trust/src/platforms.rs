@@ -200,7 +200,7 @@ pub fn accept_platforms(root: &Root, envelope: &[u8], catalog: &Snapshot, prior:
     let listing = listing_of(&p, &env.payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the platform list's records"))?;
     let c = PlatformCandidate { key_matches: true, signature_valid: true, registry_matches: p.registry_id == root.registry_id, listing };
     match decide_platforms(prior, catalog, &c) {
-        Some(reason) => Err(refused(reason).with("sequence", p.sequence.to_string())),
+        Some(reason) => Err(refused(reason).with("sequence", p.sequence)),
         None => Ok((p, c.listing)),
     }
 }

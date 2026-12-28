@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rack_failure::{Code, Error, code_of};
-use rack_registrytest::{Catalog, Entry, Home, Origin, SyntheticToolchain, fixtures, record, root};
+use rack_registrytest::{Catalog, Entry, Home, Origin, SyntheticToolchain, fill_in, fixtures, record, root};
 use rack_schema::{LockedCan, Manifest, CanRecord, Status, Time};
 use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::Cancel;
@@ -175,7 +175,9 @@ impl Fixture {
     pub fn project(&self, name: &str, kind: &str) -> PathBuf {
         let parent = self.temp("projects");
         std::fs::create_dir_all(&parent).unwrap();
-        rack_project::init(&parent, name, kind, &generation_toolchain("0.1.0")).unwrap().path
+        let dir = rack_project::init(&parent, name, kind, &generation_toolchain("0.1.0")).unwrap().path;
+        fill_in(&dir);
+        dir
     }
 }
 
@@ -306,7 +308,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     let snapshot = || -> BTreeMap<&str, Option<Vec<u8>>> { rack_project::TRANSACTED.iter().map(|n| (*n, std::fs::read(dir.join(n)).ok())).collect() };
     let before = snapshot();
     let err = lock(&e, &dir, &LockOptions::default()).unwrap_err();
-    assert_eq!(err.details.get("files").map(String::as_str), Some("MODULE.bazel"), "{err}");
+    assert_eq!(err.text("files"), Some("MODULE.bazel"), "{err}");
     want_code::<()>("a hand edit", Err(err), Code::InvalidManifest, "MODULE.bazel was edited by hand");
     // With --regenerate the lock goes on, keeps a copy, and here fails at the sandbox: nothing
     // is written.
@@ -636,7 +638,7 @@ fn test_can_prepare_checks_before_the_build() {
     let original = std::fs::read(&license).unwrap();
     std::fs::write(&license, "All rights reserved.\n").unwrap();
     let err = can_prepare(&e, &dir, &out).unwrap_err();
-    assert_eq!(err.details.get("rule").map(String::as_str), Some(rack_publish::RULE_LICENSE), "the refusal names no licence rule: {err}");
+    assert_eq!(err.text("rule"), Some(rack_publish::RULE_LICENSE), "the refusal names no licence rule: {err}");
     want_code::<()>("a licence rack.toml does not declare", Err(err), Code::Policy, "LICENSE");
     std::fs::write(&license, original).unwrap();
 
@@ -687,7 +689,7 @@ fn test_can_prepare_takes_a_program_that_can_run_here() {
     std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE"), dir.join("LICENSE")).unwrap();
     let write = |kernel: &str| {
         let mut m = rack_project::read_manifest(&dir).unwrap();
-        (m.description, m.homepage, m.license) = (Some("Frames".into()), Some("https://example.test/framed".into()), Some("Apache-2.0".into()));
+        (m.description, m.homepage, m.license) = (Some("Frames".into()), Some("https://cans.test/framed".into()), Some("Apache-2.0".into()));
         let (major, minor) = kernel.split_once('.').unwrap();
         m.host = Some(rack_schema::HostNeeds { system: Some("linux".into()), kernel: Some((major.parse().unwrap(), minor.parse().unwrap())), ..Default::default() });
         std::fs::write(dir.join("rack.toml"), m.text()).unwrap();
@@ -702,6 +704,45 @@ fn test_can_prepare_takes_a_program_that_can_run_here() {
     want_code("a program that needs a newer Linux", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "framed needs Linux 6.9 or newer, and this is 6.8.0-45-generic");
 }
 
+// What rack init wrote for the author to replace is not published: the refusal names each field that still has it, and what to
+// write there. It is known in a project that has another name since, too.
+#[test]
+fn test_can_prepare_refuses_what_init_wrote() {
+    let f = Fixture::new();
+    let e = f.env();
+    let (projects, out) = (f.temp("projects"), f.temp("prepared"));
+    std::fs::create_dir_all(&projects).unwrap();
+    let dir = rack_project::init(&projects, "demo_can", "lib", &generation_toolchain("0.1.0")).unwrap().path;
+    let made = rack_project::read_manifest(&dir).unwrap();
+    let with = |change: &dyn Fn(&mut rack_schema::Manifest)| {
+        let mut m = made.clone();
+        change(&mut m);
+        std::fs::write(dir.join("rack.toml"), m.text()).unwrap();
+        lock_by_hand(&f, &dir);
+        can_prepare(&e, &dir, &out).unwrap_err()
+    };
+    let (description, homepage) = ("in `description`, what the can does", "in `homepage`, the can's own https address");
+    let described = |m: &mut rack_schema::Manifest| m.description = Some("Describe a shape in words".into());
+    let housed = |m: &mut rack_schema::Manifest| m.homepage = Some("https://github.com/alice/demo_can".into());
+    let refused = [
+        ("both", with(&|_| {}), true, true),
+        ("the homepage", with(&described), false, true),
+        ("the description", with(&housed), true, false),
+        ("those of an earlier name", with(&|m| (m.description, m.homepage) = (Some("Describe old here, in 1 to 256 characters".into()), Some("https://example.test/old".into()))), true, true),
+    ];
+    for (what, err, of_description, of_homepage) in refused {
+        let said = err.to_string();
+        assert_eq!((err.code, err.text("rule"), err.text("file")), (Code::Policy, Some(rack_publish::RULE_MANIFEST), Some("rack.toml")), "{what}: {said}");
+        assert_eq!((said.contains(description), said.contains(homepage)), (of_description, of_homepage), "{what}: {said}");
+    }
+    let passed = with(&|m| {
+        described(m);
+        housed(m);
+    });
+    assert_eq!(passed.code, Code::UnsupportedHost, "a can that says its own stops only at the sandbox: {passed}");
+    assert!(!out.exists());
+}
+
 // The library rack init makes is a can at its folder's root, and stays that can with programs and
 // tools beside it. A file it needs and does not have is refused by name.
 #[test]
@@ -709,6 +750,7 @@ fn test_a_new_library_is_a_can_at_its_root() {
     let home = Home::new("can-list");
     let toolchain = generation_toolchain("0.1.0");
     let dir = rack_project::init(home.path(), "example", "lib", &toolchain).unwrap().path;
+    fill_in(&dir);
     let new = can_list(&dir).unwrap();
     rack_publish::check_can(&new.tree, &toolchain).unwrap();
     for p in ["conformance/run.sh", "examples/demo/rack.toml", "tools/bazel.sh"] {

@@ -153,6 +153,7 @@ fn many_libraries(toolchain: &str) -> Vec<Library> {
 fn the_manifest(g: &Gate) {
     g.cli(&g.work, 0, &["init", "fresh", "--kind", "lib"]);
     let fresh = g.work.join("fresh");
+    rack_registrytest::fill_in(&fresh);
     let manifest_file = fresh.join("rack.toml");
     let mut mine = String::from_utf8(read(&manifest_file)).unwrap().replace("[dependencies]\n", "[dependencies] # many\n");
     for l in many_libraries(&g.toolchain.id) {

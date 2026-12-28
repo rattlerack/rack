@@ -52,7 +52,7 @@ pub(crate) fn check(name: &str, members: &[String], run: &Outcome, ended: Result
         Ok(()) => {}
         Err(e) if e.code == Code::TestFailed => {
             let left: usize = run.chosen_tests()?.values().map(|c| c.left_out).sum();
-            return Err(if left == 0 { e } else { e.with("notRun", left.to_string()).hint(did_not_run(left)) });
+            return Err(if left == 0 { e } else { e.with("notRun", left as i64).hint(did_not_run(left)) });
         }
         Err(e) => return Err(e),
     }

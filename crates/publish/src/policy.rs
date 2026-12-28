@@ -275,6 +275,7 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     }
 
     let meta = m.author_metadata().map_err(|e| Error::wrap(Code::Policy, e, "rack.toml lacks what publishing needs").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
+    check_filled_in(&m)?;
     let license = t.get(LICENSE_FILE).unwrap_or_default();
     let ok = rack_licenses::matches(&meta.license, license).map_err(|e| Error::wrap(Code::Internal, e, "cannot read rack's licence texts"))?;
     if !ok {
@@ -297,11 +298,25 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
         if f.path.starts_with("src/")
             && let Some(line) = find_extern(&f.data)
         {
-            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} has the word extern at line {line}: a can holds no foreign code, and its source may not say the word, in a comment, a string or a proof text either", f.path)).with("line", line.to_string()));
+            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} has the word extern at line {line}: a can holds no foreign code, and its source may not say the word, in a comment, a string or a proof text either", f.path)).with("line", line as i64));
         }
     }
     check_readable(t, &m)?;
     Ok(Can { tree: t.clone(), manifest: m, metadata: meta })
+}
+
+/// Refuses a can whose rack.toml still says what `rack init` wrote for its author to replace.
+fn check_filled_in(m: &Manifest) -> Result<()> {
+    let left = rack_project::left_as_made(m);
+    if left.is_empty() {
+        return Ok(());
+    }
+    let what = |field: &&str| match *field {
+        "description" => "in `description`, what the can does, in 1 to 256 characters",
+        _ => "in `homepage`, the can's own https address, such as its repository's",
+    };
+    let write: Vec<&str> = left.iter().map(what).collect();
+    Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.toml still has the {} that `rack init` wrote. Write {}. Then run `rack lock`", left.join(" and the "), write.join("; and "))))
 }
 
 /// Reads the can's items as its page will.
@@ -312,7 +327,7 @@ fn check_readable(t: &Tree, m: &Manifest) -> Result<()> {
         Ok(_) => Ok(()),
         Err(u) => {
             let (file, line) = (&u.place.file, u.place.line);
-            Err(policy_error(RULE_UNREADABLE, file, format!("rack cannot read the items of {} for its reference: {file}:{line}: {}", m.name, u.why)).with("line", line.to_string()))
+            Err(policy_error(RULE_UNREADABLE, file, format!("rack cannot read the items of {} for its reference: {file}:{line}: {}", m.name, u.why)).with("line", line as i64))
         }
     }
 }

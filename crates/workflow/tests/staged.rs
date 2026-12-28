@@ -378,7 +378,7 @@ fn a_name_runs_its_tests_with_every_proof_checked() -> Outcome {
     assert!(e.code == Code::TestFailed && matches!(&e.failures[..], [Failure::Test { name, .. }] if name == "example::is_eight"), "{e}\n{}", diagnostics(&ran));
     assert!(!e.details.contains_key("notRun") && ran.unwrap().outcome.unwrap().passed_tests().unwrap()["//:example_test"].len() == 2);
     let e = run("eight", "out-fails").1.unwrap_err();
-    assert!(e.code == Code::TestFailed && e.details["notRun"] == "2" && e.hinted().unwrap().starts_with("2 other tests did not run"), "{e:?}");
+    assert!(e.code == Code::TestFailed && e.number("notRun") == Some(2) && e.hinted().unwrap().starts_with("2 other tests did not run"), "{e:?}");
 
     let e = run("is_sevn", "out-none").1.unwrap_err();
     assert!(e.code == Code::InvalidArgument && e.message.contains("has is_sevn in its name; there are: example::is_seven, "), "{e}");

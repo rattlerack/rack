@@ -112,7 +112,7 @@ fn materialize_is_deterministic_and_complete() {
         "modules/can.right/metadata.json",
     ];
     assert_eq!(a.keys().collect::<Vec<_>>(), want.iter().collect::<Vec<_>>());
-    assert_eq!(a["modules/can.base/metadata.json"], r#"{"homepage":"https://example.test/base","maintainers":[],"versions":["1.0.0","1.1.0"],"yanked_versions":{}}"#);
+    assert_eq!(a["modules/can.base/metadata.json"], r#"{"homepage":"https://cans.test/base","maintainers":[],"versions":["1.0.0","1.1.0"],"yanked_versions":{}}"#);
     assert_eq!(materialize(home.path(), &[], &test_toolchain(), "/cas").unwrap_err().code, Code::Io, "over an existing folder");
 }
 

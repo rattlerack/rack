@@ -88,9 +88,9 @@ pub fn read(record: &Value, top: &Path, manifest: &Path) -> Verdict {
         }
     }
     let log = ["log", "logNotKept"].iter().map(|name| text(details, name)).find(|s| !s.is_empty()).unwrap_or("");
-    match text(details, "moreFailures") {
-        "" => {}
-        more => unplaced(format!("{more} more failures are in {log}")),
+    match details["moreFailures"].as_u64() {
+        None => {}
+        Some(more) => unplaced(format!("{more} more failures are in {log}")),
     }
     if placed.is_empty() && details["failures"].as_array().is_none_or(Vec::is_empty) {
         let diagnostics = text(details, "diagnostics");
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(said(p.read(json!({"code": "BUILD_FAILED", "message": "out of memory", "details": {"log": "/l"}}))), [(1, "out of memory\n/l".to_string())]);
         let failures = json!([{"message": "a"}, {"message": "b", "file": "external/can.x+/src/lib.rt", "line": 3, "goals": [{"text": "goal g"}]}]);
         assert_eq!(
-            said(p.read(json!({"code": "BUILD_FAILED", "message": "m", "details": {"log": "/l", "moreFailures": "7", "failures": failures}}))),
+            said(p.read(json!({"code": "BUILD_FAILED", "message": "m", "details": {"log": "/l", "moreFailures": 7, "failures": failures}}))),
             [(1, "a".into()), (1, "external/can.x+/src/lib.rt:3: b\ngoal g".into()), (1, "7 more failures are in /l".into())]
         );
     }

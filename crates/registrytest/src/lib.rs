@@ -22,7 +22,7 @@ mod releases;
 pub use harness::{Outcome, Test, run_tests};
 pub use origin::{Origin, REGISTRY_HOST, TOOLCHAIN_HOST};
 pub use releases::{RELEASES, ReleaseKey, ReleaseLine, stand_in};
-pub use cans::{Library, OWNER, PROOF, fixtures, can_asset_url, publish};
+pub use cans::{Library, OWNER, PROOF, fixtures, can_asset_url, fill_in, publish};
 
 /// The fixture registry's UUID.
 pub const REGISTRY_ID: &str = "7d4f9a2e-3c1b-4e8a-9f60-1b2c3d4e5f60";

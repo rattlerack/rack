@@ -1093,7 +1093,7 @@ pub(crate) fn fetch_published<'c>(e: &Env, toolchain: &ToolchainManifest, toolch
 /// Whether a failed fetch is a host's answer about that file alone, such as that there is none. Any
 /// other is of the host: it did not answer, or says that it cannot now.
 fn refused(err: &Error) -> bool {
-    err.details.get("status").and_then(|s| s.parse::<u16>().ok()).is_some_and(|s| s < 500 && s != 408 && s != 429)
+    err.number("status").is_some_and(|s| s < 500 && s != 408 && s != 429)
 }
 
 /// Fetches one release's results. It returns why they were not kept, when there is no room.
@@ -1229,7 +1229,7 @@ pub fn proofs_export(e: &Env, dir: &Path, out: &Path) -> Result<Moved> {
         let others = crate::built::proofs_of(&records)?.into_iter().filter(|p| p.toolchain_archive_sha256 == *toolchain);
         let keys = others.flat_map(|p| p.steps).chain(report.steps.iter().cloned()).map(|s| s.key).collect();
         store(e).export(toolchain, &keys, out, &e.progress).inspect_err(|err| {
-            if let (Code::CacheMiss, Some(key)) = (err.code, err.details.get("key"))
+            if let (Code::CacheMiss, Some(key)) = (err.code, err.text("key"))
                 && let Err(why) = crate::built::forget_resting_on(&records, key)
             {
                 e.progress.warning(format!("the next `rack build` may use what is built, which leaves no result: {why}"));

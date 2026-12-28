@@ -1,6 +1,7 @@
 //! The fixture libraries of section 14: real Rattle crates, packed as source cans.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use rack_schema::{Archive, HostNeeds, Manifest, CanRecord, ToolchainBazel, ToolchainManifest, ToolchainTools, Status, Time};
 
@@ -90,7 +91,7 @@ impl Library {
     pub fn files(&self) -> rack_failure::Result<BTreeMap<String, Entry>> {
         let mut m = Manifest::new(&self.name, if self.program.is_some() { "bin" } else { "lib" }, &self.version, &self.toolchains[0]);
         m.description = Some("A fixture library".into());
-        m.homepage = Some(format!("https://example.test/{}", self.name));
+        m.homepage = Some(format!("https://cans.test/{}", self.name));
         m.license = Some("Apache-2.0".into());
         m.dependencies = self.deps.clone();
         m.const_eval = self.const_eval;
@@ -130,7 +131,7 @@ impl Library {
             version: self.version.clone(),
             owner: OWNER.into(),
             description: "A fixture library".into(),
-            homepage: format!("https://example.test/{}", self.name),
+            homepage: format!("https://cans.test/{}", self.name),
             license: "Apache-2.0".into(),
             dependencies: self.deps.clone(),
             archive: Archive { url: can_asset_url(&self.name, &self.version, &d), sha256: d, size_bytes: archive.len() as i64 },
@@ -209,4 +210,16 @@ pub fn publish(origin: Option<&Origin>, libs: &[Library], published: Time) -> ra
         records.push(r);
     }
     Ok(records)
+}
+
+/// Writes, as its author does before publishing it, what the library made by `rack init` in `dir` is and where its homepage is.
+pub fn fill_in(dir: &Path) {
+    let file = dir.join(rack_project::MANIFEST_FILE);
+    let made = std::fs::read_to_string(&file).unwrap();
+    let line = |l: &str| match l.split_once(" = ") {
+        Some(("description", _)) => "description = \"A library of a test\"\n".to_string(),
+        Some(("homepage", _)) => "homepage = \"https://cans.test/library\"\n".to_string(),
+        _ => format!("{l}\n"),
+    };
+    std::fs::write(&file, made.lines().map(line).collect::<String>()).unwrap();
 }

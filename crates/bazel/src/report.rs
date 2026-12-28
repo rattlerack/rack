@@ -62,7 +62,7 @@ impl Found {
 
     pub fn into_error(self, mut err: Error) -> Error {
         err.failures = self.failures;
-        if self.more > 0 { err.with("moreFailures", self.more.to_string()) } else { err }
+        if self.more > 0 { err.with("moreFailures", self.more as i64) } else { err }
     }
 }
 

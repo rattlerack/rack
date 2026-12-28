@@ -247,24 +247,24 @@ fn test_no_text_hides_foreign_code() {
     let home = Home::new("foreign-code");
     let toolchain = new_toolchain("0.1.0");
     let good = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let refused: [(&str, &str, &str); 15] = [
+    let refused: [(&str, &str, i64); 15] = [
         // The quote is in a comment of AnTT, which the compiler ends with the line.
-        ("behind a quote in a proof text", "fn f()\n    ensures {\n      -- \"\n      \u{22a4}\n    }\n{}\nunsafe extern \"C\" { fn abort(); }\n", "7"),
-        ("behind a quote on a clause's own line", "fn f() ensures { -- \"\n\u{22a4} } {}\nextern \"C\" { fn abort(); }\n", "3"),
-        ("in a line comment", "// one\n// an extern block\n", "2"),
-        ("in a block comment", "/* one\n/* two */ extern */\n", "2"),
-        ("in a string", "const S: &str = \"extern\";\n", "1"),
-        ("in a raw string", "const S: &str = r#\"\nextern\"#;\n", "2"),
-        ("in a proof text", "fn f()\n    ensures { extern }\n{}\n", "2"),
-        ("in a macro's rules", "macro_rules! m {\n    () => { extern \"C\" { fn abort(); } };\n}\n", "2"),
-        ("in a macro's arguments", "m! { extern \"C\" { fn abort(); } }\n", "1"),
-        ("after a letter beyond ASCII", "// \u{e9}extern\n", "1"),
-        ("at the end of the file", "fn f() {}\nextern", "2"),
-        ("as a raw name", "fn r#extern() {}\n", "1"),
+        ("behind a quote in a proof text", "fn f()\n    ensures {\n      -- \"\n      \u{22a4}\n    }\n{}\nunsafe extern \"C\" { fn abort(); }\n", 7),
+        ("behind a quote on a clause's own line", "fn f() ensures { -- \"\n\u{22a4} } {}\nextern \"C\" { fn abort(); }\n", 3),
+        ("in a line comment", "// one\n// an extern block\n", 2),
+        ("in a block comment", "/* one\n/* two */ extern */\n", 2),
+        ("in a string", "const S: &str = \"extern\";\n", 1),
+        ("in a raw string", "const S: &str = r#\"\nextern\"#;\n", 2),
+        ("in a proof text", "fn f()\n    ensures { extern }\n{}\n", 2),
+        ("in a macro's rules", "macro_rules! m {\n    () => { extern \"C\" { fn abort(); } };\n}\n", 2),
+        ("in a macro's arguments", "m! { extern \"C\" { fn abort(); } }\n", 1),
+        ("after a letter beyond ASCII", "// \u{e9}extern\n", 1),
+        ("at the end of the file", "fn f() {}\nextern", 2),
+        ("as a raw name", "fn r#extern() {}\n", 1),
         // Here the `r` ends a lifetime, a number or another name, and `extern` is the keyword.
-        ("after a lifetime and a mark", "m! { 'r#extern \"C\" fn f() {} }\n", "1"),
-        ("after a number and a mark", "m! { 1e-r#extern \"C\" fn f() {} }\n", "1"),
-        ("after a name and a mark", "m! { for#extern \"C\" fn f() {} }\n", "1"),
+        ("after a lifetime and a mark", "m! { 'r#extern \"C\" fn f() {} }\n", 1),
+        ("after a number and a mark", "m! { 1e-r#extern \"C\" fn f() {} }\n", 1),
+        ("after a name and a mark", "m! { for#extern \"C\" fn f() {} }\n", 1),
     ];
     for (name, source, line) in refused {
         for path in ["src/ffi.rt", "src/deep/ffi.rs"] {
@@ -275,8 +275,7 @@ fn test_no_text_hides_foreign_code() {
             ];
             for res in checks {
                 let err = res.expect_err(name);
-                let detail = |k: &str| err.details.get(k).map(String::as_str);
-                assert_eq!((rule_of(&err).as_str(), detail("file"), detail("line")), (RULE_FOREIGN, Some(path), Some(line)), "{name}: {err}");
+                assert_eq!((rule_of(&err).as_str(), err.text("file"), err.number("line")), (RULE_FOREIGN, Some(path), Some(line)), "{name}: {err}");
             }
         }
     }
@@ -301,7 +300,7 @@ fn test_check_can_refuses_source_that_has_no_reference() {
         (after(&"mod a { ".repeat(100_000)), "src/lib.rt", last, "modules nest more than 64 deep"),
     ] {
         let e = check_can(&tree, &toolchain.manifest).unwrap_err();
-        assert_eq!((rule_of(&e).as_str(), e.details.get("file").map(String::as_str), e.details.get("line").cloned()), (RULE_UNREADABLE, Some(file), Some(line.to_string())), "{e}");
+        assert_eq!((rule_of(&e).as_str(), e.text("file"), e.number("line")), (RULE_UNREADABLE, Some(file), Some(line as i64)), "{e}");
         assert!(e.to_string().contains(&format!("{file}:{line}: {why}")), "{e}");
     }
 }
@@ -397,7 +396,7 @@ fn test_read_project_refuses_a_root_name_in_another_case() {
         }
         write_file(&dir.join(path), b"x\n");
         let err = read_project(&dir).unwrap_err();
-        assert_eq!((rule_of(&err).as_str(), err.details.get("file").map(String::as_str)), (RULE_FILES, Some(name)), "{path}: {err}");
+        assert_eq!((rule_of(&err).as_str(), err.text("file")), (RULE_FILES, Some(name)), "{path}: {err}");
     }
 }
 
@@ -487,7 +486,7 @@ fn test_can_files_must_be_the_commits() {
             match (require_committed(&compared), want.first()) {
                 (Ok(()), None) => {}
                 (Err(e), Some((path, _))) => {
-                    assert_eq!((rule_of(&e).as_str(), e.details.get("file").map(String::as_str)), (RULE_UNCOMMITTED, Some(*path)), "{name}: {e}");
+                    assert_eq!((rule_of(&e).as_str(), e.text("file")), (RULE_UNCOMMITTED, Some(*path)), "{name}: {e}");
                     assert!(e.to_string().contains(path), "{name}: {e}");
                 }
                 (res, _) => panic!("{name}: {res:?}"),

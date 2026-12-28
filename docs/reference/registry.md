@@ -163,7 +163,7 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | `unreadable` | source whose items rack cannot read for a [reference](cli.md#reference-pages); the message gives the file, the line and why |
 | `files` | a link, an executable, a device; a hidden, absolute or traversing path; a path outside the allowed ones; two paths that differ only in case, or a root name that differs only in case from a can's; a file that is not UTF-8 text; a missing required file; two roots of the crate |
 | `limits` | more than 2,000 files, 64 MiB in all, 4 MiB in one, 240 bytes in a path, or 16 MiB compressed |
-| `manifest` | an invalid `rack.toml`, or one with no `description`, `homepage` or `license`; a library with a table [`host`](cli.md#what-a-program-needs-of-the-computer) |
+| `manifest` | an invalid `rack.toml`, or one with no `description`, `homepage` or `license`, or with the description or homepage that `rack init` wrote; a library with a table [`host`](cli.md#what-a-program-needs-of-the-computer) |
 | `source` | a version's commit that its repository does not have, or not on a branch or tag, or that has no can in the folder; a clone of another repository |
 | `source-mutation` | a source whose archive is not the one the index names |
 | `index` | an entry that is not one; an index that cannot be followed |

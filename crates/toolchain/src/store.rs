@@ -249,10 +249,10 @@ impl Manager {
         let url = format!("{}/catalog/platforms/{number}.json", self.root.origin.trim_end_matches('/'));
         self.progress.working_on(format!("fetching its platform list from {url}"));
         rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64).map_err(|e| {
-            if e.details.get("status").is_none_or(|s| s != "404") {
+            if e.number("status") != Some(404) {
                 return e;
             }
-            Error::new(Code::Integrity, format!("catalog refused: the registry serves catalog {number} without the platform list that stands beside it, {url}, and rack takes both or neither")).with("sequence", number.to_string())
+            Error::new(Code::Integrity, format!("catalog refused: the registry serves catalog {number} without the platform list that stands beside it, {url}, and rack takes both or neither")).with("sequence", number)
         })
     }
 

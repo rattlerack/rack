@@ -64,6 +64,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
         fs::write(dir.join(root), named(source)).unwrap();
         fs::remove_dir_all(dir.join("specs")).unwrap();
     }
+    rack_registrytest::fill_in(&mid);
     for field in ["description", "homepage", "license"] {
         edit(&floor.join("rack.toml"), &format!("{field} = "), &format!("# {field} = "));
     }

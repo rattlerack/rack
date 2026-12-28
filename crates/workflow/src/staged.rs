@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rack_bazel::{Confine, Limits, Outcome, can_repo};
 use rack_progress::Progress;
-use rack_failure::{Code, Error, Failure, Place, Result};
+use rack_failure::{Code, Detail, Error, Failure, Place, Result};
 use rack_project::{BUILD_FILE, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, STATE_DIR, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
 use rack_schema::{LockedCan, ToolchainManifest};
@@ -605,7 +605,11 @@ impl Staged {
         let fix = |text: &mut String| *text = named_from_top(text, &places);
         let fix_place = |p: &mut Option<Place>| p.iter_mut().for_each(|p| fix(&mut p.file));
         fix(&mut e.message);
-        e.details.values_mut().for_each(fix);
+        for detail in e.details.values_mut() {
+            if let Detail::Text(text) = detail {
+                fix(text);
+            }
+        }
         for f in &mut e.failures {
             match f {
                 Failure::Test { message, place, output, .. } => {

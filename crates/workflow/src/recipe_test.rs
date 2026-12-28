@@ -46,6 +46,7 @@ fn authors(f: &Fixture) -> (PathBuf, PathBuf) {
         std::fs::rename(made.join(name), clone.join("lib").join(name)).unwrap();
     }
     std::fs::rename(made.join("LICENSE"), clone.join("LICENSE")).unwrap();
+    rack_registrytest::fill_in(&made);
     std::fs::rename(made.join("rack.toml"), &recipe).unwrap();
     std::fs::write(clone.join("NOTICE"), NOTICE).unwrap();
     std::fs::write(clone.join("lib/BUILD.bazel"), "# the author's\n").unwrap();
@@ -118,7 +119,7 @@ fn a_recipe_that_fails_leaves_its_log_and_no_table() {
     want_code("--out in the clone, by a link to it", prepare(&link.join("a/prepared")), Code::InvalidArgument, "inside the author's repository");
     let err = prepare(&out).unwrap_err();
     let log = std::fs::canonicalize(&out).unwrap().join("reports/build.log");
-    assert_eq!((err.code, err.details.get("log").map(PathBuf::from)), (Code::TestFailed, Some(log.clone())), "{err}");
+    assert_eq!((err.code, err.text("log").map(PathBuf::from)), (Code::TestFailed, Some(log.clone())), "{err}");
     assert!(log.is_file());
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "more than the logs is left");
 

@@ -190,7 +190,7 @@ fn a_can_that_names_other_platforms_alone_is_refused_before_the_build() {
     let refused = |what: &str, (result, ran, said): (Result<()>, Vec<Ran>, String)| {
         let e = result.expect_err(what);
         assert!(ran.is_empty() && !said.contains("warning:"), "{what}: {ran:?} {said}");
-        assert_eq!((e.code, e.details["cans"].as_str(), e.details["target"].as_str()), (Code::Resolution, "cog@1.0.0,wire@1.0.0", "aarch64-macos"), "{what}: {e}");
+        assert_eq!((e.code, e.text("cans").unwrap(), e.text("target").unwrap()), (Code::Resolution, "cog@1.0.0,wire@1.0.0", "aarch64-macos"), "{what}: {e}");
         assert_eq!(
             e.message,
             "your project uses cans that do not support aarch64-macos. cog 1.0.0: line 3 of its src/lib.rt names x86_64-linux alone, in #![targets(…)]; wire 1.0.0, which frame 1.0.0 needs: line 2 of its src/lib.rt names x86_64-linux alone, in #![targets(…)]. The author of each has to add \"aarch64-macos\" to that line, in a new version",

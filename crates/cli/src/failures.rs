@@ -1,14 +1,14 @@
 //! What in the user's code failed a build or a test, as a failure's text and its `--json`
 //! details give it.
 
-use rack_failure::{Error, Failure, Goal, Place};
+use rack_failure::{Detail, Error, Failure, Goal, Place};
 use rack_terminal::{Paint, Style};
 
 use crate::json::J;
 
 /// A failure's details: its own, and under `failures` each thing that failed.
 pub(crate) fn details(err: &Error) -> J {
-    let mut members: Vec<(String, J)> = err.details.iter().map(|(k, v)| (k.clone(), J::str(v))).collect();
+    let mut members: Vec<(String, J)> = err.details.iter().map(|(k, v)| (k.clone(), detail(v))).collect();
     if !err.failures.is_empty() {
         members.push(("failures".into(), J::Arr(err.failures.iter().map(json).collect())));
     }
@@ -19,6 +19,13 @@ pub(crate) fn details(err: &Error) -> J {
         }
     }
     J::sorted(members)
+}
+
+fn detail(d: &Detail) -> J {
+    match d {
+        Detail::Text(text) => J::str(text),
+        Detail::Number(number) => J::Int(*number),
+    }
 }
 
 /// An object of the members there are.
@@ -131,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_failed_proof_shows_its_error_place_and_goal() {
-        let mut err = Error::new(Code::ProofFailed, "a proof does not check").with("log", "/h/reports/build.log").with("exitCode", "1");
+        let mut err = Error::new(Code::ProofFailed, "a proof does not check").with("log", "/h/reports/build.log").with("exitCode", 1);
         err.failures = vec![Failure::Compiler {
             message: "`f` has goals".into(),
             place: at("src/frame.rt", 19, Some(1)),
@@ -146,7 +153,7 @@ mod tests {
             more_goals: 2,
         }];
         assert_eq!(text(&err.failures, Style::default()), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    not proved when `f` returns at line 28: n ≤ 3\n      goal returns\n      -- it does not follow\n");
-        let want = "{\"exitCode\":\"1\",\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\",\"statement\":\"n ≤ 3\",\"why\":\"it does not follow\",\"known\":\"args : { n : ℕ; }\",\"cut\":true,\"start\":\"pub f-returns\"}],\"moreGoals\":2,\"advice\":\"mark it `#[partial]`\"}],\"log\":\"/h/reports/build.log\"}\n";
+        let want = "{\"exitCode\":1,\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\",\"statement\":\"n ≤ 3\",\"why\":\"it does not follow\",\"known\":\"args : { n : ℕ; }\",\"cut\":true,\"start\":\"pub f-returns\"}],\"moreGoals\":2,\"advice\":\"mark it `#[partial]`\"}],\"log\":\"/h/reports/build.log\"}\n";
         assert_eq!(String::from_utf8(details(&err).encode()).unwrap(), want);
     }
 
@@ -159,6 +166,16 @@ mod tests {
             let made = details(&rack_bazel::compiler_error(Error::new(Code::ProofFailed, "x"), &read("log"))).encode();
             assert_eq!(String::from_utf8(made).unwrap(), read("json"), "{name}");
         }
+    }
+
+    /// Numbers are numbers for a program, and the same digits for a person.
+    #[test]
+    fn a_number_of_a_failure_is_a_number() {
+        let log: String = (1..=27).map(|n| format!("error: `f{n}` is wrong\n --> src/lib.rt:{n}:1\n\n")).collect();
+        let err = rack_bazel::compiler_error(Error::new(Code::BuildFailed, "x").with("exitCode", 1), &log);
+        assert_eq!((err.failures.len(), err.details["moreFailures"].to_string().as_str()), (20, "7"));
+        let made: serde_json::Value = serde_json::from_slice(&details(&err).encode()).unwrap();
+        assert_eq!((&made["moreFailures"], &made["exitCode"]), (&serde_json::json!(7), &serde_json::json!(1)), "{made}");
     }
 
     #[test]
