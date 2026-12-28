@@ -108,7 +108,9 @@ impl Registry {
         // The build ran none of the can's code: the tests add their run to its report, and touch nothing else that it gave.
         let proved = read_built(out).unwrap();
         assert!(proved.parsed.test.is_none(), "the proof report of a build: {:?}", proved.parsed);
-        self.run(place, "test", &["--index", self.index.to_str().unwrap(), "--source", v.clone.to_str().unwrap(), "--build", out.to_str().unwrap()]);
+        let (repo, index, clone) = (self.repo.to_str().unwrap(), self.index.to_str().unwrap(), v.clone.to_str().unwrap());
+        // It runs the can's tests in the sandbox, for which rack takes a scope of its own, as for the build.
+        place.cli(&self.rack, &self.root, 0, &["registry", "test", "--repo", repo, "--index", index, "--source", clone, "--build", out.to_str().unwrap()]);
         let b = read_built(out).unwrap();
         assert!(b.results == proved.results && b.parsed.graph == proved.parsed.graph && b.parsed.build == proved.parsed.build, "the tests changed what was proved: {:?}, not {:?}", b.parsed, proved.parsed);
         let r = &b.parsed;
