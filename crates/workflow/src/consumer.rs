@@ -60,6 +60,7 @@ impl Env<'_> {
             overrides,
             expect: None,
             results: None,
+            shared: None,
             only: None,
             without: Default::default(),
         }

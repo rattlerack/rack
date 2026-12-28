@@ -41,6 +41,8 @@ pub struct Workspace {
     pub progress: Progress,
     /// The proof results that a build may take, or none: then every step runs but the toolchain's own.
     pub results: Option<KeptResults>,
+    /// Compiled code that builds share, or none: then all is compiled here.
+    pub shared: Option<Shared>,
     /// A script, by its path inside the sandbox ([`Confine::root`] comes before it), that runs each test program
     /// in its place, to choose among its tests. What is built does not depend on it.
     pub run_under: Option<String>,
@@ -56,6 +58,28 @@ pub struct KeptResults {
     pub folders: Vec<(String, PathBuf)>,
     /// Whether the build's own are exported, for the host to keep. Never where a project's code runs.
     pub gather: bool,
+}
+
+/// What a build's steps gave, in Bazel's own cache, for other builds with the same toolchain to take: a step whose
+/// inputs and command are the same is not run again. The steps that `KeptResults` covers are never among them, since
+/// the rules keep those out of the cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shared {
+    /// Fills an empty cache, which is exported as [`Shared::exported`] says.
+    Make,
+    /// Takes from the cache in this folder. The build has a copy of its own in the scratch, which goes with it: Bazel writes to
+    /// the cache that it reads, and nothing of one build may reach another through it.
+    Take(PathBuf),
+}
+
+/// The cache's folder under /scratch, and its name at /given.
+const SHARED: &str = "shared";
+
+impl Shared {
+    /// Where the cache that a build made lies in its export folder.
+    pub fn exported(export_dir: &Path) -> PathBuf {
+        export_dir.join("trees").join(SHARED)
+    }
 }
 
 impl KeptResults {
@@ -202,6 +226,9 @@ impl Workspace {
         if !self.validations {
             argv.push("--norun_validations".into());
         }
+        if self.shared.is_some() {
+            argv.push(format!("--disk_cache={root}{SCRATCH_PATH}/{SHARED}"));
+        }
         if let Some(script) = self.run_under.as_ref().filter(|_| command == "test") {
             argv.push(format!("--run_under={root}{script}"));
         }
@@ -246,6 +273,14 @@ impl Workspace {
         if let Some(r) = &self.results {
             spec.given = r.folders.iter().cloned().collect();
             spec.gather = r.gather.then(|| Gather { under: "workspace/bazel-bin".into(), suffix: RECORD_SUFFIX.into() });
+        }
+        match &self.shared {
+            None => {}
+            Some(Shared::Make) => spec.trees.push(Tree { path: SHARED.into(), always: false }),
+            Some(Shared::Take(from)) => {
+                spec.given.insert(SHARED.into(), from.clone());
+                spec.copies.insert(SHARED.into(), format!("{GIVEN_PATH}/{SHARED}"));
+            }
         }
         spec.export_dir = Some(export_dir.to_path_buf());
         spec.stdout = Some(diagnostics.clone() as Sink);
@@ -794,7 +829,7 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, run_under: None, validations: true };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
@@ -818,6 +853,7 @@ mod tests {
             links: BTreeMap::new(),
             progress: Default::default(),
             results: None,
+            shared: None,
             run_under: None,
             validations: true,
         };

@@ -74,6 +74,8 @@ pub struct Staged {
     pub progress: Progress,
     /// The kept proof results that a build may take: none, unless the caller asked for them.
     pub results: Option<rack_bazel::KeptResults>,
+    /// The toolchain's own compiled code, which registry checks share.
+    pub shared: Option<rack_bazel::Shared>,
     /// The name of the tests that a test runs, or none for all: [`crate::named`]. Whatever it is, the same is built
     /// and proved.
     pub only: Option<String>,
@@ -328,6 +330,7 @@ impl Staged {
             links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
             progress: self.progress.clone(),
             results: self.results.clone(),
+            shared: self.shared.clone(),
             run_under: self.only.as_ref().map(|_| crate::named::script()),
             // They reach every library below, and the tests' proofs are asked for by name where one is left out.
             validations: !self.leaves_out(),

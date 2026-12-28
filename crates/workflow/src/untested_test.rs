@@ -43,6 +43,8 @@ pub(crate) struct Played {
     pub fails: Fails,
     /// The command and targets of each run.
     pub ran: Arc<Mutex<Vec<String>>>,
+    /// What Bazel's own cache held for each run that had one, or nothing where the run was to fill it.
+    pub shared: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl Confine for Played {
@@ -58,6 +60,14 @@ impl Confine for Played {
         let build = std::fs::read_to_string(spec.input.as_ref().unwrap().join("BUILD.bazel")).unwrap();
         for t in &targets {
             assert!(build.contains(&format!("name = \"{}\"", t.trim_start_matches("//:"))), "{t} is no target of\n{build}");
+        }
+        if has("--disk_cache=/scratch/shared") {
+            // The sandbox's init copies what is given into the scratch, where alone the run writes.
+            let taken = spec.copies.get("shared").map(|from| {
+                assert_eq!(from, "/given/shared");
+                std::fs::read_to_string(spec.given["shared"].join("core")).unwrap()
+            });
+            self.shared.lock().unwrap().push(taken);
         }
         let write = |rel: String, body: &str| {
             let path = spec.export_dir.as_ref().unwrap().join(rel);
@@ -82,6 +92,9 @@ impl Confine for Played {
                 (true, Some(reach)) => write(format!("results/{r}"), reach),
                 _ => write(format!("results/{r}"), if r.ends_with(".tests.theorem") { self.theorem } else { "built" }),
             }
+        }
+        for tree in spec.trees.iter().filter(|t| t.path == "shared") {
+            write(format!("trees/{}/core", tree.path), "compiled once");
         }
         Ok(RunResult {
             exit_code: match self.fails {
@@ -124,11 +137,44 @@ pub(crate) fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> 
 
 /// The registry's check of the library in `dir`.
 fn registry(e: &Env, dir: &Path, cas: &Path) -> Result<rack_publish::CheckResult> {
+    registry_sharing(e, dir, cas, None)
+}
+
+/// The same, with the toolchain's own libraries compiled once in the folder `shared`.
+fn registry_sharing(e: &Env, dir: &Path, cas: &Path, shared: Option<&Path>) -> Result<rack_publish::CheckResult> {
     std::fs::create_dir_all(cas).unwrap();
     let inst = e.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
-    let result = registry_check(e, &inst, &rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.into() });
+    let shared = shared.map(|folder| registry_shared(e, &inst, folder)).transpose()?;
+    let result = registry_check(e, &inst, shared.as_deref(), &rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.into() });
     inst.release().unwrap();
     result
+}
+
+// The toolchain's own libraries are compiled in a run that has no can in it, once for all the checks that share them, and
+// each run of a check is given them to copy. A check that shares nothing has no such cache at all.
+#[test]
+fn registry_checks_share_the_toolchains_own_compiled_code() {
+    let f = Fixture::new();
+    let (one, other) = (library(&f, PLAIN), library(&f, &format!("{PLAIN}{TESTED}")));
+    let played = Played::default();
+    let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
+    let e = Env { sandbox: &sandbox, ..f.env() };
+    let took = || std::mem::take(&mut *played.shared.lock().unwrap());
+    let folder = f.temp("shared");
+    for dir in [&one, &other] {
+        registry_sharing(&e, dir, &f.temp("cas"), Some(&folder)).unwrap();
+    }
+    let ran = std::mem::take(&mut *played.ran.lock().unwrap());
+    assert_eq!(ran, ["build //:shared //:shared_test", "build //:wire", "build //:wire", "test //:wire //:wire_test"]);
+    let compiled = || Some("compiled once".to_string());
+    assert_eq!(took(), [None, compiled(), compiled(), compiled()]);
+    // It is kept by the toolchain that compiled it, and nothing else is left beside it.
+    let inst = f.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
+    let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(left, [inst.record.archive_sha256.clone()]);
+    inst.release().unwrap();
+    registry(&e, &one, &f.temp("cas")).unwrap();
+    assert!(took().is_empty(), "a check that shares nothing had a cache");
 }
 
 #[test]

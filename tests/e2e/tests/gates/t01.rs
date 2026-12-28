@@ -85,6 +85,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             links: Default::default(),
             progress: Default::default(),
             results: None,
+            shared: None,
             run_under: None,
             validations: true,
         };

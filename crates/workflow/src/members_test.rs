@@ -193,6 +193,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         expect: None,
         progress: Default::default(),
         results: None,
+        shared: None,
         only: None,
         without: Default::default(),
     }

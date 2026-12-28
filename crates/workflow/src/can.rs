@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::Confine;
+use rack_bazel::{Confine, Shared};
 use rack_failure::{Code, Error, Result};
 use rack_publish::{CheckRequest, CheckResult, Prepared};
 use rack_project::{Generated, Member, Project, Work, Workspace};
@@ -17,7 +17,7 @@ use crate::archive::{check_can_archive, temp_dir};
 use crate::consumer::{count_of, Env, frozen_releases, lockable_toolchain, record_of, resolve_lock};
 use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_back};
 use crate::pick::Pick;
-use crate::staged::{Staged, StagedRun, build_staged, graph_text, same_graph, test_staged};
+use crate::staged::{Staged, StagedRun, build_staged, check_staged, graph_text, same_graph, test_staged};
 
 /// Refuses a program that this computer cannot run, before it is built: nothing here could test it.
 fn check_host(e: &Env, m: &Manifest) -> Result<()> {
@@ -85,12 +85,61 @@ fn step(target: &str, r: &StagedRun) -> Result<ProofReportStep> {
     Ok(ProofReportStep { targets: vec![target.to_string()], exit_code, events_sha256: rack_project::sha256(&data) })
 }
 
+/// Compiles the toolchain's own libraries once for the registry checks of several cans, into `dir`, unless it holds them already, and
+/// returns the folder that they take it from. What is built is the library that `rack init` makes, with its tests, so no
+/// can's code has run where this comes from; and each check gets a copy of its own. It holds no proof of a can: every
+/// proof step of a can, and of those that it uses, runs in its own check.
+pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf> {
+    // Compiled with this toolchain, which its archive names.
+    let kept = dir.join(&inst.record.archive_sha256);
+    if kept.is_dir() {
+        return Ok(kept);
+    }
+    let io = |what: &'static str| move |err: std::io::Error| Error::wrap(Code::Io, err, what);
+    fs::create_dir_all(dir).map_err(io("cannot make the folder of the shared code"))?;
+    let step = e.progress.begin("shared code");
+    let work = temp_dir(dir, "shared-").map_err(|err| Error::wrap(Code::Io, err, "cannot make a folder for the shared code"))?;
+    let made = (|| {
+        let top = rack_project::init(&work, "shared", "lib", &inst.manifest)?.path;
+        let m = rack_project::read_manifest(&top)?;
+        let st = Staged {
+            state: top.join(rack_project::STATE_DIR),
+            workspace: Workspace::alone(m.clone(), vec![])?,
+            targets: vec![m.name],
+            top,
+            toolchain_dir: inst.dir.clone(),
+            toolchain: inst.manifest.clone(),
+            releases: vec![],
+            cas_dir: None,
+            jobs: e.jobs,
+            memory_mb: e.memory_mb,
+            limits: e.limits,
+            overrides: Default::default(),
+            expect: None,
+            progress: e.progress.clone(),
+            results: None,
+            shared: Some(Shared::Make),
+            only: None,
+            without: Default::default(),
+        };
+        fs::create_dir_all(&st.state).map_err(io("cannot make the shared code's project"))?;
+        let export = work.join("export");
+        check_staged(e.cancel, &*(e.sandbox)()?, &st, &export).1?;
+        fs::rename(Shared::exported(&export), &kept).map_err(io("cannot keep the shared code"))
+    })();
+    let removed = rack_project::remove_tree(&work).map_err(io("cannot remove the shared code's project"));
+    made?;
+    removed?;
+    step.done("the toolchain's own libraries are compiled");
+    Ok(kept)
+}
+
 /// The check rack registry build runs ([`rack_publish::Checker`], section 8.5 and S06): each
 /// dependency's archive is checked against its signed record, then the staged crate is built
 /// with every proof checked and its tests run in the sandbox, with the toolchain `inst`. The proof
 /// report's steps, tests and graph are what Bazel reported, and its evidence the build events of
-/// both runs.
-pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<CheckResult> {
+/// both runs. `shared` is what [`registry_shared`] made of the same toolchain, or none.
+pub fn registry_check(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<CheckResult> {
     if req.toolchain.id != inst.id {
         return Err(Error::new(Code::Internal, format!("the check is for toolchain {}, but toolchain {} is held", req.toolchain.id, inst.id)));
     }
@@ -121,6 +170,7 @@ pub fn registry_check(e: &Env, inst: &Installed, req: &CheckRequest) -> Result<C
         expect: None,
         progress: e.progress.clone(),
         results: crate::proofs::recording(&req.toolchain, &state)?,
+        shared: shared.map(|from| Shared::Take(from.to_path_buf())),
         only: None,
         without: Default::default(),
     };

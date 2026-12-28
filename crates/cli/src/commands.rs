@@ -84,6 +84,7 @@ const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Se
 const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's member of this name");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
 const RECIPE: Flag = flag("recipe", "FILE", false, "the rack.toml that packages a crate whose author does not: a recipe of the index");
+const SHARED: Flag = flag("shared", "DIR", false, "take the toolchain's own libraries compiled from DIR, where the first check puts them");
 const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
 const NAME: Flag = flag("name", "NAME", true, "the can");
 const VERSION: Flag = flag("version", "V", true, "its version");
@@ -623,7 +624,7 @@ root says so.",
     Command {
         name: "registry build",
         confines: true,
-        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes")],
+        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED],
         steps: &["build", "tests"],
         what: "review a version again, build it with every proof checked and test it",
         more: "Writes its archive, proof report, proof results where the toolchain's rules can record
@@ -667,7 +668,7 @@ byte for byte. The index's entry must be the one the build was made from.",
     Command {
         name: "registry prove",
         confines: true,
-        flags: &[REPO, NAME, VERSION, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes")],
+        flags: &[REPO, NAME, VERSION, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED],
         steps: &["build", "tests"],
         what: "check a published version on this platform, with every proof checked, and test it",
         more: "For a platform other than Linux, whose proofs registry build checks. It builds the

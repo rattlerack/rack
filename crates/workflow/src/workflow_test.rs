@@ -904,6 +904,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         expect: None,
         progress: Default::default(),
         results: None,
+        shared: None,
         only: None,
         without: Default::default(),
     };

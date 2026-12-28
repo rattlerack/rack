@@ -251,7 +251,8 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
             let env = workflow_env(ctx, m);
-            let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, req);
+            let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
+            let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, shared.as_deref(), req);
             let out = opts.path("out");
             let rec = rack_publish::build(s, &c, &check, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
             let report = rec.proof_report_sha256_by_toolchain.get(&c.toolchain.id).cloned().unwrap_or_default();
@@ -280,7 +281,8 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == id).expect("the toolchain just held");
             let env = workflow_env(ctx, m);
-            let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, req);
+            let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
+            let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, shared.as_deref(), req);
             let (out, platform) = (opts.path("out"), m.host.platform());
             let proof = rack_publish::prove(s, (&name, &version), &platform, &inst.manifest, &inst.record.archive_sha256, &check, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
             let res = J::sorted(vec![
