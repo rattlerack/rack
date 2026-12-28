@@ -407,6 +407,43 @@ fn a_missing_toolchain_is_fetched_by_the_command_that_needs_it() {
     }
 }
 
+// A build that finds the default toolchain damaged names one command. That one, and rack setup, say that it is damaged
+// and install it anew, and the build passes. Whole, it is not installed again.
+#[test]
+fn a_damaged_default_toolchain_is_put_right_by_the_command_that_rack_names() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world("damaged");
+    let run = |dir: &str, args: &[&str]| w.rack(dir, args).terminals(false, false, false).run();
+    let folder = w.at("home/.local/share/rattlerack/toolchains/0.1.0");
+    let delete = || {
+        assert!(std::process::Command::new("chmod").args(["-R", "u+w"]).arg(&folder).status().unwrap().success());
+        std::fs::remove_dir_all(&folder).unwrap();
+    };
+    let change = || {
+        let file = folder.join("bin/rattle");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&file, "#!/bin/sh\nexit 1\n").unwrap();
+    };
+    for damage in [&delete as &dyn Fn(), &change] {
+        for mend in [&["toolchain", "install", "0.1.0"][..], &["setup"], &["setup", "--toolchain", "0.1.0"]] {
+            damage();
+            w.edit("app/src/main.rt");
+            let e = run("app", &["build"]);
+            assert!(e.code == 4 && e.stderr.contains("toolchain 0.1.0 is damaged: run `rack toolchain install 0.1.0`, which installs it anew"), "{e:?}");
+            let e = run("", mend);
+            assert!(e.code == 0 && e.stderr.contains("toolchain 0.1.0 is damaged: installing it anew from "), "{mend:?}: {e:?}");
+            let e = run("app", &["build"]);
+            assert!(e.code == 0, "{mend:?}: {e:?}");
+            let e = run("", &["--json", "toolchain", "list"]);
+            assert!(e.stdout.contains(r#""default":true"#), "{mend:?}: {e:?}");
+            let e = run("", mend);
+            assert!(e.code == 0 && !e.stderr.contains("installing it anew") && !e.stderr.contains("unpack"), "{mend:?} of a whole one: {e:?}");
+        }
+    }
+    let e = run("", &["toolchain", "remove", "0.1.0"]);
+    assert!(e.code == 2 && e.stderr.contains("is the default"), "{e:?}");
+}
+
 // A project whose last test is taken away is stale until it is locked; rack test then says that it has none, and
 // passes. In a workspace the members with tests are told from those without.
 #[test]

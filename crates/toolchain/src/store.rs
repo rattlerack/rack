@@ -135,11 +135,26 @@ impl Installed {
     }
 }
 
+/// The failure of whatever finds installed toolchain `id` damaged, `why`. It names the command that puts it right.
+pub fn damaged(id: &str, why: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) -> Error {
+    Error::wrap(Code::Integrity, why, format!("installed toolchain {id} is damaged: run `rack toolchain install {id}`, which installs it anew")).with("toolchain", id)
+}
+
 fn broken(id: &str, err: Error) -> Error {
-    if err.code == Code::Cancelled {
-        return err;
-    }
-    Error::wrap(Code::Integrity, err, format!("installed toolchain {id} is damaged: run `rack toolchain remove {id}` and install it again")).with("toolchain", id)
+    if err.code == Code::Cancelled { err } else { damaged(id, err) }
+}
+
+/// What the store has of a toolchain's installation.
+enum Recorded {
+    /// No record: it is not installed.
+    Not,
+    /// A record that does not say what was installed.
+    Damaged(Error),
+    As(Install),
+}
+
+fn in_use(id: &str) -> Error {
+    Error::new(Code::Locked, format!("toolchain {id} is in use by another rack operation")).with("toolchain", id)
 }
 
 fn check_id(id: &str) -> Result<()> {
@@ -290,23 +305,31 @@ impl Manager {
         Ok(l)
     }
 
-    /// Reads a toolchain's install record; `None` when it has none.
-    fn read_record(&self, id: &str) -> Result<Option<Install>> {
+    fn recorded(&self, id: &str) -> Result<Recorded> {
         let path = self.dirs.record(id);
         let data = match fs::read(&path) {
             Ok(d) => d,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Recorded::Not),
             Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot read {}", path.display()))),
         };
-        let r = Install::parse(&data).map_err(|e| Error::wrap(Code::Io, e, format!("{} is damaged: run `rack toolchain remove {id}` and install it again", path.display())))?;
-        if r.id != id {
-            return Err(Error::new(Code::Io, format!("{} records toolchain {}", path.display(), r.id)));
-        }
-        Ok(Some(r))
+        Ok(match Install::parse(&data) {
+            Err(e) => Recorded::Damaged(Error::wrap(Code::Integrity, e, format!("its record {} is invalid", path.display()))),
+            Ok(r) if r.id != id => Recorded::Damaged(integrity(format!("its record {} is of toolchain {}", path.display(), r.id))),
+            Ok(r) => Recorded::As(r),
+        })
     }
 
-    /// Every install record, sorted by version.
-    fn records(&self) -> Result<Vec<Install>> {
+    /// Reads a toolchain's install record; `None` when it has none.
+    fn read_record(&self, id: &str) -> Result<Option<Install>> {
+        match self.recorded(id)? {
+            Recorded::Not => Ok(None),
+            Recorded::Damaged(why) => Err(damaged(id, why)),
+            Recorded::As(r) => Ok(Some(r)),
+        }
+    }
+
+    /// The toolchains that have an install record, sorted by version.
+    fn recorded_ids(&self) -> Result<Vec<String>> {
         let dir = self.dirs.installs();
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
@@ -328,12 +351,15 @@ impl Manager {
             if rack_schema::check_version_string(id).is_err() {
                 return Err(Error::new(Code::Io, format!("{} holds {name}, which names no toolchain version", dir.display())));
             }
-            if let Some(r) = self.read_record(id)? {
-                out.push(r);
-            }
+            out.push(id.to_string());
         }
-        out.sort_by(|a, b| version_cmp(&a.id, &b.id));
+        out.sort_by(|a, b| version_cmp(a, b));
         Ok(out)
+    }
+
+    /// Every install record, sorted by version.
+    fn records(&self) -> Result<Vec<Install>> {
+        self.recorded_ids()?.iter().filter_map(|id| self.read_record(id).transpose()).collect()
     }
 
     /// The default toolchain from config.json; `None` when none is set.
@@ -349,14 +375,20 @@ impl Manager {
     }
 
     /// The model's view of the toolchain store: its install records, its default, and the toolchains an
-    /// operation holds.
+    /// operation holds. Whether a toolchain's files are whole takes long to find out, so only an install of it
+    /// looks.
     pub fn store(&self) -> Result<Store> {
         let mut s = Store::default();
-        for r in self.records()? {
-            if self.in_use(&r.id) {
-                s.in_use.push(r.id.clone());
+        for id in self.recorded_ids()? {
+            let digest = match self.recorded(&id)? {
+                Recorded::Not => continue,
+                Recorded::Damaged(_) => None,
+                Recorded::As(r) => Some(r.archive_sha256),
+            };
+            if self.in_use(&id) {
+                s.in_use.push(id.clone());
             }
-            s.installed.push(InstalledToolchain { id: r.id, digest: r.archive_sha256 });
+            s.installed.push(InstalledToolchain { id, digest });
         }
         s.default = self.default_toolchain()?;
         Ok(s)
@@ -364,7 +396,12 @@ impl Manager {
 
     /// Whether an operation holds the toolchain: its use lock cannot be taken exclusively at once.
     fn in_use(&self, id: &str) -> bool {
-        rack_project::acquire(&self.dirs.use_lock(id), Some(Duration::ZERO)).is_err()
+        self.hold_alone(id).is_err()
+    }
+
+    /// Holds the toolchain so that no operation starts using it, unless one does already.
+    fn hold_alone(&self, id: &str) -> Result<Lock> {
+        rack_project::acquire(&self.dirs.use_lock(id), Some(Duration::ZERO)).map_err(|_| in_use(id))
     }
 
     /// Installs toolchain `id` from the latest catalog (section 8.2): it must be listed and active, for
@@ -372,7 +409,8 @@ impl Manager {
     /// catalog's digest, extracted safely beside the store, checked against its toolchain.json and
     /// files.sha256 and smoke-checked, and only then renamed into place and recorded. A failure
     /// at any step leaves the store as it was. A toolchain already installed from the same archive is
-    /// checked again; one installed from another archive is refused.
+    /// checked again, and installed anew when it is damaged, the default too, which it stays; one installed
+    /// from another archive is refused.
     pub fn install(&self, cancel: &Cancel, id: &str) -> Result<InstallResult> {
         self.install_from(cancel, id, None)
     }
@@ -382,6 +420,19 @@ impl Manager {
     /// `sha256` is the catalog's own archive, Linux's, on every platform.
     pub fn install_shipped(&self, cancel: &Cancel, id: &str, sha256: &str) -> Result<InstallResult> {
         self.install_from(cancel, id, Some(sha256))
+    }
+
+    /// Checks installed toolchain `id` in full and, when it is damaged, installs it anew, as [`Manager::install`]
+    /// does, or, with the digest `shipped`, as [`Manager::install_shipped`] does. For one that is whole, nothing is
+    /// asked of the registry.
+    pub fn ensure_whole(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<()> {
+        check_id(id)?;
+        self.host.check_cpu()?;
+        let _lock = self.lock_store(cancel)?;
+        if let Some(why) = self.damage(cancel, id, "is whole")? {
+            self.install_locked(cancel, id, shipped, false, Some(why))?;
+        }
+        Ok(())
     }
 
     /// Installs toolchain `id` for an operation that needs it, as [`Manager::install`] does, or, with the digest
@@ -400,7 +451,7 @@ impl Manager {
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
         if self.read_record(id)?.is_none() {
-            self.install_locked(cancel, id, shipped, true)?;
+            self.install_locked(cancel, id, shipped, true, None)?;
         }
         step.done(format!("toolchain {id} is installed"));
         Ok(())
@@ -410,12 +461,13 @@ impl Manager {
         check_id(id)?;
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
-        self.install_locked(cancel, id, shipped, false)
+        self.install_locked(cancel, id, shipped, false, None)
     }
 
     /// Installs a toolchain while the store's lock is held. When it is `needed`, and nobody asked for the
-    /// download, the user is told of it before it begins.
-    fn install_locked(&self, cancel: &Cancel, id: &str, shipped: Option<&str>, needed: bool) -> Result<InstallResult> {
+    /// download, the user is told of it before it begins, as of a damaged toolchain that is put right. `damage` is what
+    /// is wrong with the one that is installed, when the caller has found that out.
+    fn install_locked(&self, cancel: &Cancel, id: &str, shipped: Option<&str>, needed: bool, mut damage: Option<String>) -> Result<InstallResult> {
         let cat = self.catalog(cancel, false)?;
         let platform = self.host.platform();
         cat.use_toolchain(id, &platform, Use::Fresh)?;
@@ -436,32 +488,46 @@ impl Manager {
         let file = cat.toolchain_file(id, &platform)?.clone();
         let target = rack_schema::toolchain_target(&platform).ok_or_else(|| Error::new(Code::UnsupportedHost, format!("this rack installs no toolchain for {platform}")))?;
         let record = ToolchainRecord { target: target.into(), archive: file.archive, compiler_sha256: file.compiler_sha256, proof_report_sha256: file.proof_report_sha256, ..record };
-        let s = self.store()?;
-        match decide_install(&s, id, &record.archive.sha256) {
+        let mut s = self.store()?;
+        // One from another archive is refused, whole or not.
+        if damage.is_none() && s.lookup(id).is_some_and(|known| known.is_none_or(|d| d == record.archive.sha256)) {
+            damage = self.damage(cancel, id, "was installed from this archive, and is whole")?;
+        }
+        if damage.is_some() {
+            s.damaged.push(id.into());
+        }
+        // Held until the new one is in place, so that no operation uses what is there of a damaged one.
+        let _alone = match decide_install(&s, id, &record.archive.sha256) {
             InstallVerdict::Revalidate => {
-                let step = self.progress.begin("install");
-                self.verify_installed(cancel, id)?;
-                step.done(format!("toolchain {id} was installed from this archive, and is whole"));
                 return Ok(InstallResult { id: id.into(), sha256: record.archive.sha256, installed: true });
             }
             InstallVerdict::Mismatch => {
-                let installed = s.lookup(id).unwrap_or_default().to_string();
+                let installed = s.lookup(id).flatten().unwrap_or_default().to_string();
                 return Err(Error::new(Code::Integrity, format!("toolchain {id} is installed from archive {installed}, but the catalog lists archive {} for it", record.archive.sha256))
                     .with("toolchain", id)
                     .with("installed", installed)
                     .with("catalog", &record.archive.sha256));
             }
-            InstallVerdict::Proceed => {}
-        }
+            InstallVerdict::RefuseInUse => return Err(in_use(id)),
+            InstallVerdict::Repair => Some(self.hold_alone(id)?),
+            InstallVerdict::Proceed => None,
+        };
         // A folder with no record is what an install interrupted between its last two steps
-        // left: it was never installed state.
+        // left: it was never installed state. One of a damaged toolchain is of no use to anybody, and its room is
+        // needed; until the new one is there, its record says that it is damaged still.
         remove_tree(&self.dirs.toolchain(id))?;
 
         let size = record.archive.size_bytes as u64;
-        if needed {
+        if needed || damage.is_some() {
             let from = rack_schema::parse_https_url(&record.archive.url).map_err(|e| Error::wrap(Code::Internal, e, "the catalog's toolchain has no address"))?;
-            let how = if self.cache().path(&record.archive.sha256).exists() { "installing it from the cache".into() } else { format!("fetching it from {} ({:.1} GB)", from.hostname(), size as f64 / 1e9) };
-            self.progress.note(format!("toolchain {id} is not installed: {how}"));
+            let cached = self.cache().path(&record.archive.sha256).exists();
+            let at = format!("{} ({:.1} GB)", from.hostname(), size as f64 / 1e9);
+            self.progress.note(match (&damage, cached) {
+                (Some(why), true) => format!("toolchain {id} is damaged: installing it anew from the cache, since {why}"),
+                (Some(why), false) => format!("toolchain {id} is damaged: installing it anew from {at}, since {why}"),
+                (None, true) => format!("toolchain {id} is not installed: installing it from the cache"),
+                (None, false) => format!("toolchain {id} is not installed: fetching it from {at}"),
+            });
         }
         let step = self.progress.begin("download");
         self.cache().telling(&self.progress, format!("toolchain {id}")).fetch(cancel, &self.toolchain_policy, &record.archive.url, &record.archive.sha256, size)?;
@@ -522,6 +588,22 @@ impl Manager {
         let (manifest, inv) = self.read_installed(id)?;
         verify_tree(cancel, &inv, &self.dirs.toolchain(id), &self.progress).map_err(|e| broken(id, e))?;
         Ok(manifest)
+    }
+
+    /// What is wrong with an installed toolchain, by a check in full, or `None`. The step says of a whole one what it `is`.
+    fn damage(&self, cancel: &Cancel, id: &str, is: &str) -> Result<Option<String>> {
+        let step = self.progress.begin("install");
+        match self.verify_installed(cancel, id) {
+            Ok(_) => {
+                step.done(format!("toolchain {id} {is}"));
+                Ok(None)
+            }
+            Err(e) if e.code == Code::Integrity => {
+                step.done(format!("toolchain {id} is damaged"));
+                Ok(Some(e.source.map_or(e.message, |why| why.to_string())))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Reads an installed toolchain's manifest and inventory and checks them against each other and its
@@ -599,13 +681,12 @@ impl Manager {
                 return Ok(RemoveResult { id: id.into(), removed: false });
             }
             RemoveVerdict::RefuseDefault => return Err(Error::new(Code::InvalidArgument, format!("toolchain {id} is the default: make another toolchain the default first")).with("toolchain", id)),
-            RemoveVerdict::RefuseInUse => return Err(Error::new(Code::Locked, format!("toolchain {id} is in use by another rack operation")).with("toolchain", id)),
+            RemoveVerdict::RefuseInUse => return Err(in_use(id)),
             RemoveVerdict::Proceed => {}
         }
         // Hold the toolchain's use lock while removing it, so that no operation starts using it
         // meanwhile.
-        let _using = rack_project::acquire(&self.dirs.use_lock(id), Some(Duration::ZERO))
-            .map_err(|_| Error::new(Code::Locked, format!("toolchain {id} is in use by another rack operation")).with("toolchain", id))?;
+        let _using = self.hold_alone(id)?;
         // The record goes first: from then on the toolchain is not installed, and a removal
         // interrupted later leaves only a folder that is cleaned up.
         fs::remove_file(self.dirs.record(id)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", self.dirs.record(id).display())))?;

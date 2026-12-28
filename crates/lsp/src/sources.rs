@@ -70,15 +70,15 @@ impl Libraries {
         if let Some(known) = self.0.get(id) {
             return Ok(known.clone());
         }
-        let read = Rc::new(library(&stores.toolchains.join(id))?);
+        let read = Rc::new(library(id, &stores.toolchains.join(id))?);
         self.0.insert(id.into(), read.clone());
         Ok(read)
     }
 }
 
 /// Reads the library's crates in a toolchain's folder.
-fn library(dir: &Path) -> Result<Vec<(String, Rc<Known>)>, String> {
-    let damaged = |file: &str| format!("the toolchain in {} is damaged: its {file} is not as it was installed", dir.display());
+fn library(id: &str, dir: &Path) -> Result<Vec<(String, Rc<Known>)>, String> {
+    let damaged = |file: &str| rack_toolchain::damaged(id, format!("its {file} is not as it was installed")).to_string();
     let inventory = fs::read(dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|_| format!("no toolchain is installed in {}", dir.display()))?;
     let inventory = rack_toolchain::parse_inventory(&inventory).map_err(|e| e.to_string())?;
     let mut crates: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();

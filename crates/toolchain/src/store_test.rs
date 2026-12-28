@@ -377,6 +377,119 @@ fn use_refuses_damaged_toolchain() {
     assert!(err.to_string().contains("LICENSE"), "the failure does not name the file: {err}");
 }
 
+/// Writes `text` over a file of rack's, read-only or not.
+fn overwrite(path: &Path, text: &str) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// The ways in which an installed toolchain is damaged: its files gone, one of them changed, and its record.
+const DAMAGES: [(&str, fn(&Manager)); 4] = [
+    ("its folder deleted", |m| rack_project::remove_tree(&m.dirs.toolchain("0.1.0")).unwrap()),
+    ("a file changed", |m| overwrite(&m.dirs.toolchain("0.1.0").join("LICENSE"), "changed\n")),
+    ("its record cut off", |m| overwrite(&m.dirs.record("0.1.0"), "{")),
+    ("the record of another", |m| {
+        let text = fs::read_to_string(m.dirs.record("0.1.0")).unwrap();
+        overwrite(&m.dirs.record("0.1.0"), &text.replace("\"0.1.0\"", "\"0.2.0\""));
+    }),
+];
+
+// Whatever finds a toolchain damaged names the command that installs it anew, and that does, also for the default,
+// which it stays; so does what rack setup calls.
+#[test]
+fn a_damaged_toolchain_is_installed_anew() {
+    type Mend = fn(&Manager) -> Result<(), Error>;
+    let mends: [(&str, Mend); 2] = [("install", |m| m.install(&no_cancel(), "0.1.0").map(drop)), ("ensure_whole", |m| m.ensure_whole(&no_cancel(), "0.1.0", None))];
+    let mut f = Fixture::new("toolchain-anew");
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    f.m.set_default(&no_cancel(), "0.1.0").unwrap();
+    for (what, damage) in DAMAGES {
+        for (how, mend) in mends {
+            damage(&f.m);
+            let e = want_code(what, f.m.use_toolchain(&no_cancel(), "0.1.0"), Code::Integrity).to_string();
+            assert!(e.contains("toolchain 0.1.0 is damaged: run `rack toolchain install 0.1.0`") && !e.contains("remove"), "{what}: {e}");
+            mend(&f.m).unwrap_or_else(|e| panic!("{what}, {how}: {e}"));
+            f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap_or_else(|e| panic!("{what}, {how}: {e}")).release().unwrap();
+            assert_eq!(f.m.default_toolchain().unwrap().as_deref(), Some("0.1.0"), "{what}, {how}");
+            assert_eq!(f.state().join(" "), "toolchains/0.1.0 installs/0.1.0.json", "{what}, {how}");
+        }
+    }
+}
+
+// One damaged record keeps no other toolchain from being installed, and the toolchain can be removed.
+#[test]
+fn a_damaged_record_stops_no_other_toolchain() {
+    let mut f = Fixture::new("toolchain-bad-record");
+    for id in ["0.1.0", "0.2.0"] {
+        f.publish(&SyntheticToolchain::new(id), Status::Active);
+    }
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    overwrite(&f.m.dirs.record("0.1.0"), "{");
+    f.m.install(&no_cancel(), "0.2.0").unwrap();
+    assert!(f.m.remove(&no_cancel(), "0.1.0").unwrap().removed);
+    assert_eq!(f.state().join(" "), "toolchains/0.2.0 installs/0.2.0.json");
+}
+
+// A whole toolchain is only checked: nothing is fetched, its folder stays the same one, and as the default it is not removed.
+#[test]
+fn a_whole_toolchain_is_neither_installed_again_nor_removed_as_the_default() {
+    use std::os::unix::fs::MetadataExt;
+    let mut f = Fixture::new("toolchain-whole");
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    f.m.set_default(&no_cancel(), "0.1.0").unwrap();
+    let folder = || fs::metadata(f.m.dirs.toolchain("0.1.0")).unwrap().ino();
+    let (was, hits) = (folder(), f.origin.server.hits());
+    f.m.ensure_whole(&no_cancel(), "0.1.0", None).unwrap();
+    assert_eq!(f.origin.server.hits(), hits, "a check of a whole toolchain asked the registry");
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    want_code("remove the default", f.m.remove(&no_cancel(), "0.1.0"), Code::InvalidArgument);
+    assert_eq!(folder(), was, "a whole toolchain was installed again");
+}
+
+// A damaged toolchain that an operation holds, or that is known to be from another archive, is left as it is.
+#[test]
+fn a_damaged_toolchain_is_not_replaced_in_use_or_by_another_archive() {
+    let mut f = Fixture::new("toolchain-damaged-held");
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    let license = f.m.dirs.toolchain("0.1.0").join("LICENSE");
+    let held = f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap();
+    overwrite(&license, "changed\n");
+    want_code("in use", f.m.install(&no_cancel(), "0.1.0"), Code::Locked);
+    assert_eq!(fs::read_to_string(&license).unwrap(), "changed\n");
+    held.release().unwrap();
+
+    let record = f.m.dirs.record("0.1.0");
+    let mut rec = rack_schema::Install::parse(&fs::read(&record).unwrap()).unwrap();
+    rec.archive_sha256 = digest(b"another archive");
+    fs::write(&record, rack_schema::canonical(&rec.value()).unwrap()).unwrap();
+    let e = want_code("another archive", f.m.install(&no_cancel(), "0.1.0"), Code::Integrity);
+    assert!(e.to_string().contains("is installed from archive"), "{e}");
+    assert_eq!(fs::read_to_string(&license).unwrap(), "changed\n");
+}
+
+// An install of a damaged toolchain that fails leaves it damaged and the default, and the next one puts it right.
+#[test]
+fn a_failed_repair_can_be_tried_again() {
+    let mut f = Fixture::new("toolchain-repair-fails");
+    let archive = f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    f.m.set_default(&no_cancel(), "0.1.0").unwrap();
+    let url = download_url(&digest(&archive));
+    fs::remove_dir_all(f.m.dirs.cas()).unwrap();
+    f.origin.cut(&url, archive.len() / 3);
+    overwrite(&f.m.dirs.toolchain("0.1.0").join("LICENSE"), "changed\n");
+    f.m.install(&no_cancel(), "0.1.0").unwrap_err();
+    let e = want_code("after the failure", f.m.use_toolchain(&no_cancel(), "0.1.0"), Code::Integrity);
+    assert!(e.to_string().contains("run `rack toolchain install 0.1.0`"), "{e}");
+    assert_eq!(f.m.default_toolchain().unwrap().as_deref(), Some("0.1.0"));
+    f.origin.put(&url, archive);
+    f.m.install(&no_cancel(), "0.1.0").unwrap();
+    f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap().release().unwrap();
+}
+
 // Reading every file of a toolchain takes long on a cold disk: a cancel ends it, and calls no toolchain damaged.
 #[test]
 fn a_check_of_the_toolchains_files_is_cancelled() {

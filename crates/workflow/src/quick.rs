@@ -456,7 +456,7 @@ impl<'a> Quick<'a> {
 
     fn damaged(&self, rel: &str, why: &str) -> Error {
         let id = &self.st.toolchain.id;
-        Error::new(Code::Integrity, format!("installed toolchain {id} is damaged: run `rack toolchain remove {id}` and install it again: {rel}: {why}")).with("toolchain", id).with("file", rel)
+        rack_toolchain::damaged(id, format!("{rel}: {why}")).with("file", rel)
     }
 
     /// Runs the trials, of the functions whose names start with `only` or of all. Every part but the

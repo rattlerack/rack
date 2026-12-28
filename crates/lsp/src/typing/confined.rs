@@ -54,7 +54,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl Read + Send + 'static, output:
     let program = inst.dir.join(PROGRAM);
     // Only what was installed is run (S04).
     if !std::fs::File::open(&program).and_then(rack_transport::sha256_of).is_ok_and(|found| found == digest) {
-        return Err(Error::new(Code::Integrity, format!("toolchain {} is damaged: its {PROGRAM} is not as it was installed; run `rack toolchain remove {0}` and `rack toolchain install {0}`", inst.id)));
+        return Err(rack_toolchain::damaged(&inst.id, format!("its {PROGRAM} is not as it was installed")));
     }
     let sandbox = (e.sandbox)()?;
 

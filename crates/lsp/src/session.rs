@@ -78,7 +78,7 @@ fn check(cancel: &Cancel, inst: &Installed, inventory: &Inventory) -> Result<()>
                     some.iter().try_for_each(|(file, digest)| match fs::File::open(inst.dir.join(file)).and_then(|f| rack_transport::sha256_unless(cancel, f)) {
                         Ok(Some(found)) if found == **digest => Ok(()),
                         Ok(None) => Err(rack_toolchain::cancelled()),
-                        _ => Err(Error::new(Code::Integrity, format!("toolchain {} is damaged: its {file} is not as it was installed; run `rack toolchain remove {0}` and `rack toolchain install {0}`", inst.id))),
+                        _ => Err(rack_toolchain::damaged(&inst.id, format!("its {file} is not as it was installed"))),
                     })
                 })
             })

@@ -15,6 +15,7 @@ fn model_store(s: &Store) -> formal::Store {
         installed: List(s.installed.iter().map(|i| formal::Installed { id: i.id.clone(), digest: i.digest.clone() }).collect()),
         default: s.default.clone(),
         in_use: List(s.in_use.clone()),
+        damaged: List(s.damaged.clone()),
     }
 }
 
@@ -23,6 +24,7 @@ fn rack_store(m: &formal::Store) -> Store {
         installed: m.installed.0.iter().map(|i| InstalledToolchain { id: i.id.clone(), digest: i.digest.clone() }).collect(),
         default: m.default.clone(),
         in_use: m.in_use.0.clone(),
+        damaged: m.damaged.0.clone(),
     }
 }
 
@@ -31,6 +33,8 @@ fn install_verdict_of(v: &formal::InstallVerdict) -> InstallVerdict {
         formal::InstallVerdict::Proceed => InstallVerdict::Proceed,
         formal::InstallVerdict::Revalidate => InstallVerdict::Revalidate,
         formal::InstallVerdict::Mismatch => InstallVerdict::Mismatch,
+        formal::InstallVerdict::Repair => InstallVerdict::Repair,
+        formal::InstallVerdict::RefuseInUse => InstallVerdict::RefuseInUse,
     }
 }
 
@@ -63,10 +67,13 @@ fn random_store(r: &mut Pcg) -> Store {
     let mut s = Store::default();
     for id in STORE_IDS {
         if r.int_n(2) == 0 {
-            s.installed.push(InstalledToolchain { id: id.into(), digest: pick(r, &STORE_DIGESTS) });
+            s.installed.push(InstalledToolchain { id: id.into(), digest: (r.int_n(4) != 0).then(|| pick(r, &STORE_DIGESTS)) });
         }
         if r.int_n(3) == 0 {
             s.in_use.push(id.into());
+        }
+        if r.int_n(3) == 0 {
+            s.damaged.push(id.into());
         }
     }
     r.shuffle(&mut s.installed);

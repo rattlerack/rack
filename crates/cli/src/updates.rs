@@ -157,13 +157,15 @@ fn set_up(s: &Session, toolchain: &SetupToolchain, modify_path: bool) -> Result<
     if let Some((m, id)) = &manager {
         let store = m.store()?;
         match (toolchain, store.lookup(id)) {
-            (SetupToolchain::Shipped(toolchain), installed) if installed != Some(toolchain.sha256) => {
+            (SetupToolchain::Shipped(toolchain), Some(Some(installed))) if installed == toolchain.sha256 => m.ensure_whole(ctx.cancel, id, Some(toolchain.sha256))?,
+            (SetupToolchain::Shipped(toolchain), _) => {
                 m.install_shipped(ctx.cancel, id, toolchain.sha256)?;
             }
+            (SetupToolchain::Named(_), Some(_)) => m.ensure_whole(ctx.cancel, id, None)?,
             (SetupToolchain::Named(_), None) => {
                 m.install(ctx.cancel, id)?;
             }
-            _ => {}
+            (SetupToolchain::None, _) => {}
         }
         if m.default_toolchain()?.is_none() {
             m.set_default(ctx.cancel, id)?;

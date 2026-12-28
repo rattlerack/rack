@@ -83,8 +83,12 @@ What rack fetched or found cached is not what the registry published: a catalog 
 registry's, one that rolls back or rewrites an earlier one, one without the platform list signed with it, an archive with another
 SHA-256, an archive with a link or a path outside its folder, or an installed toolchain whose files changed.
 rack used none of it. Do not work around it: if it persists, report it to the registry's maintainers
-with the command's `--json` output. A damaged installed toolchain is fixed by removing and installing it
-again.
+with the command's `--json` output.
+
+**"installed toolchain ID is damaged"**: files of the toolchain are gone or changed since it was installed, as after a full
+disk or a deletion by hand. Run `rack toolchain install ID`, which the message names: it says that the toolchain is
+damaged and installs it anew, also when it is the default, which it stays. `rack setup` does the same for the toolchain
+that rack ships with. A toolchain in which nothing changed is only checked.
 
 **"another toolchain ID than the one this rack ships with"**, from `rack setup`: each rack is built for one archive of
 its toolchain, by its SHA-256, and the registry's catalog lists another archive under the same version. A
