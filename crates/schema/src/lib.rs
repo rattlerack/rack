@@ -69,6 +69,13 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// Whether the document has a field that this rack does not know, which a newer one may.
+    pub fn is_unknown_field(&self) -> bool {
+        matches!(self, Error::Field(e) if e.msg == fields::UNKNOWN)
+    }
+}
+
 impl From<SyntaxError> for Error {
     fn from(e: SyntaxError) -> Error {
         Error::Syntax(e)

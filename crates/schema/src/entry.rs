@@ -74,7 +74,7 @@ impl Fields<'_> {
 
     fn known(&self, names: &[&str]) -> Result<(), Error> {
         match self.table.iter().find(|(name, _)| !names.contains(name)) {
-            Some((name, _)) => Err(self.error(name, "is not a known field")),
+            Some((name, _)) => Err(self.error(name, UNKNOWN)),
             None => Ok(()),
         }
     }

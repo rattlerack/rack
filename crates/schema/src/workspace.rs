@@ -4,7 +4,7 @@
 use toml_edit::{Item, Value as Toml};
 
 use crate::Error;
-use crate::fields::{FieldError, field_error, index};
+use crate::fields::{FieldError, UNKNOWN, field_error, index};
 use crate::manifest::{File, quoted};
 
 /// The most members a workspace may have.
@@ -42,7 +42,7 @@ impl WorkspaceFile {
     pub fn parse(data: &[u8]) -> Result<WorkspaceFile, Error> {
         let file = File::read(data)?;
         if let Some((name, _)) = file.doc.as_table().iter().find(|(name, _)| !["schema", MEMBERS].contains(name)) {
-            return Err(file.error(name, "is not a known field"));
+            return Err(file.error(name, UNKNOWN));
         }
         file.schema()?;
         let item = file.item(MEMBERS).ok_or_else(|| file.error(MEMBERS, "is required"))?;

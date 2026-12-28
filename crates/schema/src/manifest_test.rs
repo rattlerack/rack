@@ -74,6 +74,21 @@ fn const_eval_is_off_unless_declared() {
     assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
 }
 
+// large is off unless declared, and declaring it off is not declaring it: the lock of a manifest without it stays fresh.
+#[test]
+fn large_is_off_unless_declared() {
+    let off = parse(DEMO).unwrap();
+    assert!(!off.large);
+    assert_eq!(parse(&demo("\n[dep", "large = false\n\n[dep")).unwrap(), off);
+    assert!(!off.text().contains("large"), "{}", off.text());
+    let text = demo("\n[dep", "large = true # 12 GB without it\n\n[dep");
+    let on = parse(&text).unwrap();
+    assert!(on.large && !on.const_eval);
+    assert_eq!(canon(&on), r#"{"dependencies":{"tincan":"1.0.0"},"kind":"bin","large":true,"name":"demo","schema":1,"toolchain":"0.1.0"}"#);
+    assert_eq!(parse(&on.text()).unwrap(), on);
+    assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
+}
+
 const NEEDS: &str = "[host] # tested on\nsystem = \"linux\"\nprocessor = \"x86_64\"\nfeatures = [\"avx2\", \"sse4.2\"]\nkernel = \"6.8\"\nallows = [\"user-namespaces\"]\n\n";
 
 // A program names what it needs of the computer it runs on; the lock's digest changes with it, and an edit leaves it.
@@ -156,6 +171,7 @@ fn refusals_name_the_field_and_its_line() {
         ("homepage over http", demo("\n[dep", "homepage = \"http://example.test\"\n[dep"), "line 6: homepage: "),
         ("unknown licence", demo("\n[dep", "license = \"GPL-3.0\"\n[dep"), "line 6: license: \"GPL-3.0\" is not one of"),
         ("string for a Boolean", demo("\n[dep", "const-eval = \"true\"\n[dep"), "line 6: const-eval: must be a boolean, not string"),
+        ("a number for large", demo("\n[dep", "large = 4\n[dep"), "line 6: large: must be a boolean, not integer"),
         ("the rule's own spelling", demo("\n[dep", "const_eval = true\n[dep"), "line 6: const_eval: is not a known field"),
         ("not TOML", r#"{"schema":1}"#.to_string(), "line 1: "),
         ("an unfinished string", demo("\"bin\"", "\"bin"), "line 3: "),

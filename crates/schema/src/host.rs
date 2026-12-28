@@ -4,7 +4,7 @@ use toml_edit::Item;
 
 use crate::Error;
 use crate::encode::m;
-use crate::fields::{field_error, join, one_of};
+use crate::fields::{UNKNOWN, field_error, join, one_of};
 use crate::json::Value;
 use crate::manifest::{File, quoted};
 
@@ -80,7 +80,7 @@ impl HostNeeds {
                     needs.kernel = Some(kernel(&s).ok_or_else(|| file.error(&path, format!("{s:?} is not MAJOR.MINOR, such as \"6.8\"")))?);
                 }
                 ALLOWS => needs.allows = list()?,
-                _ => return Err(file.error(&path, "is not a known field")),
+                _ => return Err(file.error(&path, UNKNOWN)),
             }
         }
         Ok(needs)

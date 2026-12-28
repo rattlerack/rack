@@ -203,6 +203,19 @@ The can archive is a gzip-compressed tar of `NAME-VERSION/` and everything
 below it, in lexical order of path, folders 0755 and files 0644, uid and gid 0
 with no names, every time 0, and a gzip header with no time or name.
 
+### A can with a key that an older rack does not know
+
+A crate may declare [`large`](cli.md#the-manifest) in its `rack.toml`, and its own `BUILD.bazel` carries that setting too. Whoever
+uses the crate or installs the program then needs rack 0.337 or newer. The catalog does not say so, and an older rack picks the can as any other; it
+refuses it with `INTEGRITY` (exit 4) once it has fetched it, also where another can of the project needs it:
+
+```text
+error: can frames@1.0.0 has an invalid rack.toml: line 8: large: is not a known field
+```
+
+The can is as it was published: [update rack](../how-to/install-rack.md#update-and-remove), and it is taken. A newer rack says so itself
+for a key that it does not know. An older one uses every other can as before.
+
 ## A can's page
 
 Each can has a page on [rattlerack.com](https://rattlerack.com):

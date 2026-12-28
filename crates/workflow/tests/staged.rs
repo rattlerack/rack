@@ -32,7 +32,7 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 14] = [
+    let tests: [Test; 15] = [
         ("a_name_runs_its_tests_with_every_proof_checked", a_name_runs_its_tests_with_every_proof_checked),
         ("a_name_changes_nothing_that_is_built", a_name_changes_nothing_that_is_built),
         ("a_limit_that_stops_a_build_or_check_is_named", a_limit_that_stops_a_build_or_check_is_named),
@@ -41,6 +41,7 @@ fn main() {
         ("quick_check_of_a_crate_without_tests", quick_check_of_a_crate_without_tests),
         ("a_can_of_the_tests_left_out_costs_no_verdict", a_can_of_the_tests_left_out_costs_no_verdict),
         ("const_eval_takes_another_cans_layout", const_eval_takes_another_cans_layout),
+        ("a_large_crate_is_proved_with_few_threads", a_large_crate_is_proved_with_few_threads),
         ("quick_check_of_a_program_with_cans", quick_check_of_a_program_with_cans),
         ("quick_check_survives_a_kill", quick_check_survives_a_kill),
         ("quick_check_finds_what_a_build_would", quick_check_finds_what_a_build_would),
@@ -477,6 +478,77 @@ fn a_name_changes_nothing_that_is_built() -> Outcome {
     println!("{} steps, {proofs} of them of proofs", all.0.len());
     assert!(all.0 == named.0, "a step differs: {:?}", all.0.iter().zip(&named.0).find(|(a, b)| a != b));
     assert!(all.1 == named.1 && all.2 == named.2, "the test program differs");
+    Ok(())
+}
+
+// A crate whose rack.toml says large has its theorem proved with 4 threads in place of 12, and every step of it gives the
+// same bytes. No other step's command changes, nor any step's inputs. The number of threads is one of the arguments that the
+// key of a kept proof result is made of, so the theorem's result has another key, and every other has the same.
+fn a_large_crate_is_proved_with_few_threads() -> Outcome {
+    const STEPS: &str = "steps.json";
+    let (s, toolchain_dir, mut toolchain) = real_toolchain()?;
+    toolchain.bazel.build_flags.push(format!("--execution_log_json_file={}/scratch/{STEPS}", s.root()));
+    let home = Home::new("large");
+    let (dir, mut m) = named_library(&home, &toolchain, |source| source.replace("seven() == 8", "seven() == 7"));
+    // A store of proof results with none in it, so that each step packs its own.
+    let none = home.path().join("none");
+    fs::create_dir(&none).unwrap();
+    let mut proofs = |large: bool, out: &str| {
+        m.large = large;
+        fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+        write_build(&dir, &m);
+        let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+        let out = home.path().join(out);
+        let results = [STEPS.to_string()];
+        let kept = rack_bazel::KeptResults { folders: vec![("none".into(), none.clone())], gather: false };
+        // One step at a time: the proofs of a crate alone need little memory.
+        let ws = rack_bazel::Workspace { results: Some(kept), jobs: 1, ..workspace(&s, &st) };
+        let (ran, err) = rack_bazel::build(&Cancel::new(), &s, &ws, &["//:example".into()], &results, &out);
+        if let Err(e) = err {
+            panic!("large = {large}: {e}\n{}", ran.map(|o| o.diagnostics).unwrap_or_default());
+        }
+        let steps = fs::read(out.join("results").join(STEPS)).unwrap();
+        let mut steps: Vec<_> = serde_json::Deserializer::from_slice(&steps)
+            .into_iter::<serde_json::Value>()
+            .map(Result::unwrap)
+            .filter(|step| rack_bazel::PROOF_MNEMONICS.iter().any(|m| step["mnemonic"] == *m))
+            .collect();
+        steps.sort_by_key(|step| step["listedOutputs"].to_string());
+        steps
+    };
+    let (usual, large) = (proofs(false, "out-usual"), proofs(true, "out-large"));
+    let threads = |step: &serde_json::Value| {
+        let words: Vec<_> = step["commandArgs"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect();
+        let at = words.iter().position(|w| w == "--threads").unwrap_or_else(|| panic!("no --threads: {words:?}"));
+        (words[at + 1].clone(), [&words[..at + 1], &words[at + 2..]].concat())
+    };
+    // What a step made, but for the record of it, and the key in that record's name.
+    let made = |step: &serde_json::Value| -> (Vec<serde_json::Value>, Vec<String>) {
+        let (records, others): (Vec<_>, Vec<_>) = step["actualOutputs"].as_array().unwrap().iter().cloned().partition(|o| o["path"].as_str().unwrap().contains(".record/"));
+        (others, records.iter().map(|o| o["path"].as_str().unwrap().to_string()).collect())
+    };
+    assert_eq!(usual.len(), large.len());
+    let mut theorems = 0;
+    for (a, b) in usual.iter().zip(&large) {
+        let outputs = a["listedOutputs"].to_string();
+        for same in ["mnemonic", "listedOutputs", "environmentVariables", "inputs"] {
+            assert_eq!(a[same], b[same], "{same} of {outputs}");
+        }
+        let ((bytes, key), (large_bytes, large_key)) = (made(a), made(b));
+        assert_eq!(bytes, large_bytes, "what {outputs} gave");
+        if a["mnemonic"] == "RattleTheorem" {
+            theorems += 1;
+            let ((usual, others), (large, same)) = (threads(a), threads(b));
+            println!("{outputs}: {usual} threads, and {large} with large");
+            assert_eq!((usual.as_str(), large.as_str()), ("12", "4"), "{outputs}");
+            assert_eq!(others, same, "{outputs}");
+            assert!(key.len() == 1 && large_key.len() == 1 && key != large_key, "{key:?} {large_key:?}");
+        } else {
+            assert_eq!(a["commandArgs"], b["commandArgs"], "{outputs}");
+            assert_eq!(key, large_key, "{outputs}");
+        }
+    }
+    assert!(theorems > 0, "no theorem of the crate among {} steps", usual.len());
     Ok(())
 }
 

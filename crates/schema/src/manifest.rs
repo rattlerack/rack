@@ -18,9 +18,10 @@ use crate::Error;
 const DEPENDENCIES: &str = "dependencies";
 const TEST_DEPENDENCIES: &str = "test-dependencies";
 const CONST_EVAL: &str = "const-eval";
+const LARGE: &str = "large";
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 12] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, HOST, DEPENDENCIES, TEST_DEPENDENCIES];
+const FIELDS: [&str; 13] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, HOST, DEPENDENCIES, TEST_DEPENDENCIES];
 
 /// Where a build reads a crate from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,9 @@ pub struct Manifest {
     /// Whether computing the crate's constants takes another crate's code or the layout of its
     /// types, Rattle's own library among them.
     pub const_eval: bool,
+    /// Whether proving the crate takes much memory: its theorem then runs with few threads, and no other beside it.
+    /// It changes nothing of what is proved.
+    pub large: bool,
     /// What a program needs of the computer it runs on. A library has none: a rack that is older than the table refuses
     /// a rack.toml with it, a dependency's too, and no project depends on a program.
     pub host: Option<HostNeeds>,
@@ -74,6 +78,7 @@ impl Manifest {
             homepage: None,
             license: None,
             const_eval: false,
+            large: false,
             host: None,
             dependencies: BTreeMap::new(),
             test_dependencies: BTreeMap::new(),
@@ -136,8 +141,8 @@ impl Manifest {
     }
 
     /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
-    /// manifestSha256 hashes: every field the manifest has but its version, const-eval only when it
-    /// is on, its test-dependencies only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
+    /// manifestSha256 hashes: every field the manifest has but its version, const-eval and large only when
+    /// they are on, its test-dependencies only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
     /// lock pins depends on the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
@@ -154,6 +159,9 @@ impl Manifest {
         }
         if self.const_eval {
             members.push(m(CONST_EVAL, Value::Bool(true)));
+        }
+        if self.large {
+            members.push(m(LARGE, Value::Bool(true)));
         }
         if let Some(host) = &self.host {
             members.push(m(HOST, host.value()));
@@ -191,8 +199,10 @@ impl Manifest {
                 out.push_str(&format!("{name} = {}\n", quoted(s)));
             }
         }
-        if self.const_eval {
-            out.push_str(&format!("{CONST_EVAL} = true\n"));
+        for (name, on) in [(CONST_EVAL, self.const_eval), (LARGE, self.large)] {
+            if on {
+                out.push_str(&format!("{name} = true\n"));
+            }
         }
         if let Some(host) = &self.host {
             out.push_str(&format!("\n{}", host.text()));
@@ -316,7 +326,7 @@ impl<'a> File<'a> {
     /// needs it, present. The values are still to be checked.
     fn manifest(&self) -> Result<Manifest, Error> {
         if let Some((name, _)) = self.doc.as_table().iter().find(|(name, _)| !FIELDS.contains(name)) {
-            return Err(self.error(name, "is not a known field"));
+            return Err(self.error(name, UNKNOWN));
         }
         let string = |path: &str, item: &Item| match item.as_str() {
             Some(s) => Ok(s.to_string()),
@@ -325,9 +335,9 @@ impl<'a> File<'a> {
         let optional = |name: &str| self.item(name).map(|item| string(name, item)).transpose();
         let required = |name: &str| optional(name)?.ok_or_else(|| self.error(name, "is required"));
         self.schema()?;
-        let const_eval = match self.item(CONST_EVAL) {
-            None => false,
-            Some(item) => item.as_bool().ok_or_else(|| self.error(CONST_EVAL, format!("must be a boolean, not {}", item.type_name())))?,
+        let flag = |name: &str| match self.item(name) {
+            None => Ok(false),
+            Some(item) => item.as_bool().ok_or_else(|| self.error(name, format!("must be a boolean, not {}", item.type_name()))),
         };
         let cans = |table: &str| {
             let mut cans = BTreeMap::new();
@@ -348,7 +358,8 @@ impl<'a> File<'a> {
             description: optional("description")?,
             homepage: optional("homepage")?,
             license: optional("license")?,
-            const_eval,
+            const_eval: flag(CONST_EVAL)?,
+            large: flag(LARGE)?,
             host,
             dependencies: cans(DEPENDENCIES)?,
             test_dependencies: cans(TEST_DEPENDENCIES)?,

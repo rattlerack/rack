@@ -996,6 +996,24 @@ fn test_check_can_archive() {
     let r = tested.record(&tested.archive().unwrap(), Time::now());
     assert_eq!(r.dependencies.keys().collect::<Vec<_>>(), ["base"]);
     check_can_archive(open(&tested.files().unwrap(), "left-1.0.0").as_slice(), &r, &scratch).expect("a can with test-only cans");
+    // One whose rack.toml says large is a good one too.
+    let mut m = Manifest::parse(&good["rack.toml"].body).unwrap();
+    m.large = true;
+    let mut large = with("rack.toml", &m.text());
+    large.insert("BUILD.bazel".into(), Entry::file(rack_project::generate_build(&m, rack_source::shows_tests(&good["src/lib.rt"].body)).unwrap()));
+    check_can_archive(open(&large, "left-1.0.0").as_slice(), &r, &scratch).expect("a large can");
+    // A key that this rack does not know may be a newer one's, and the refusal says so. Any other fault gets no such hint.
+    let hint = "a newer rack may know that key: update rack with apt or Homebrew if one of them installed it, and otherwise with `rack self update`";
+    let text = String::from_utf8(good["rack.toml"].body.clone()).unwrap();
+    for (what, manifest, mention, want) in [
+        ("an unknown key", text.replacen("schema = 1\n", "schema = 1\nhuge = true\n", 1), "can left@1.0.0 has an invalid rack.toml: line 2: huge: is not a known field", Some(hint)),
+        ("a wrong value", text.replacen("schema = 1\n", "schema = 1\nlarge = 4\n", 1), "can left@1.0.0 has an invalid rack.toml: line 2: large: must be a boolean, not integer", None),
+    ] {
+        let archive = open(&with("rack.toml", &manifest), "left-1.0.0");
+        for err in [check_can_archive(archive.as_slice(), &r, &scratch).unwrap_err(), crate::archive::kind_of(archive.as_slice(), &r).unwrap_err()] {
+            assert!(code_of(&err) == Code::Integrity && err.to_string() == mention && err.hinted() == want, "{what}: {err} {:?}", err.hinted());
+        }
+    }
     assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0, "the checks left files behind");
 }
 

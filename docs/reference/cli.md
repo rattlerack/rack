@@ -843,6 +843,7 @@ packets = "1.0.0"
 | `toolchain` | the toolchain's id |
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib. Only publishing needs them. |
 | `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false`. It needs rack 0.118 or newer: `rack --version` says which you have. |
+| `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it. It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
 | `host` | for a program alone: [what it needs of the computer](#what-a-program-needs-of-the-computer); may be left out |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
 | `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is in one of the two tables. It needs rack 0.320 or newer |

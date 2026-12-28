@@ -90,6 +90,10 @@ disk or a deletion by hand. Run `rack toolchain install ID`, which the message n
 damaged and installs it anew, also when it is the default, which it stays. `rack setup` does the same for the toolchain
 that rack ships with. A toolchain in which nothing changed is only checked.
 
+**"can NAME@VERSION has an invalid rack.toml: line N: KEY: is not a known field"**: nothing is wrong with the can. Its author used
+a key that your rack is too old to know, such as [`large`](../reference/cli.md#the-manifest). [Update rack](install-rack.md#update-and-remove) and
+run the command again. If you have the newest rack, report it as above.
+
 **"another toolchain ID than the one this rack ships with"**, from `rack setup`: each rack is built for one archive of
 its toolchain, by its SHA-256, and the registry's catalog lists another archive under the same version. A
 published toolchain never changes, so either the catalog or your rack is not genuine. rack itself is
@@ -214,6 +218,17 @@ error: bazel build ran out of memory, so it did not finish, and that decides not
 - **Memory**: 24 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
 
 In both, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four. It takes longer, and gives the same result.
+
+If one crate of yours is so large that proving it runs out of memory all the same, say so in its `rack.toml`, above `[dependencies]`:
+
+```toml
+large = true
+```
+
+Then run `rack lock`, which writes `large = True` into `BUILD.bazel`. The crate's theorem is proved with 4 threads in place of 12, since each takes
+memory of its own, and no other theorem runs beside it. It takes longer, and proves the same;
+the first build after you set it, or take it out, proves that theorem again. Leave it out of a crate that builds without it:
+it needs rack 0.337 or newer, and [an older rack refuses a published can that has it](../reference/registry.md#a-can-with-a-key-that-an-older-rack-does-not-know).
 
 ## IO, LOCKED (exit 7)
 

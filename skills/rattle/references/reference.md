@@ -41,7 +41,7 @@ A program starts at `main`, which may also return its exit status as a `u8`. The
 
 [`#[test]` functions]({{source}}/rattle/tests/runner/README.md) are proved like any other, by `rack test`, which then runs them. To call a function with `io` clauses, [a test writes `always io { ⊤ }`]({{source}}/rattle/tests/runner/README.md#tests-that-do-io).
 
-*Left out here: the attributes of the rules, and builds that skip proofs. rack generates the rules from `rack.toml`, which has only `const-eval` of them, and builds only what is proved. A program is built at O3.*
+*Left out here: the attributes of the rules, and builds that skip proofs. rack generates the rules from `rack.toml`, which has only `const-eval` and `large` of them, and builds only what is proved. A program is built at O3.*
 
 ## Starting with no proofs
 

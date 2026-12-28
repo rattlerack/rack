@@ -177,7 +177,8 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 
 /// The project's BUILD.bazel (section 8.3): the crate, named after the project, depending on
 /// the standard library and on each direct dependency's crate, sorted, its constants computed with
-/// those crates' code and layouts when rack.toml says const-eval, a program built with every pass
+/// those crates' code and layouts when rack.toml says const-eval, proved with few threads and the
+/// memory of a large crate reserved when it says large, a program built with every pass
 /// (o3); and, when the crate `has_tests`, its tests, NAME_test, run by upstream's harness, which
 /// refuses a crate without one. [`crate::project_shows_tests`] says whether a project has any.
 ///
@@ -236,6 +237,9 @@ fn build_file(m: &Manifest, has_tests: bool, no_verdict: Option<NoVerdict>) -> R
         }
         if m.const_eval {
             b.push_str("    const_eval = True,\n");
+        }
+        if m.large {
+            b.push_str("    large = True,\n");
         }
         if m.kind == "bin" {
             b.push_str("    o3 = True,\n");

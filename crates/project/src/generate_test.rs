@@ -119,6 +119,21 @@ fn const_eval_is_in_the_crates_rule() {
     }
 }
 
+// A manifest that declares large gives it to its crate's rule, after const-eval, and nothing else changes.
+#[test]
+fn large_is_in_the_crates_rule() {
+    for kind in ["lib", "bin"] {
+        let mut m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
+        m.const_eval = true;
+        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m, true).unwrap()));
+        assert!(!off.contains("large"), "{off}");
+        m.large = true;
+        let on = without_seal(&generate_build(&m, true).unwrap());
+        assert_eq!(on, off.replacen("    const_eval = True,\n", "    const_eval = True,\n    large = True,\n", 1));
+        assert_eq!(generate_module(&m, &test_toolchain()).unwrap(), module);
+    }
+}
+
 // Generation depends on the manifest's content only.
 #[test]
 fn generation_is_deterministic() {
@@ -185,7 +200,7 @@ fn manifest_hash_is_of_the_content() {
         assert_eq!(manifest_sha256(&read_manifest(&dir).unwrap()).unwrap(), sha256(want.as_bytes()));
     }
     type Change = fn(&mut Manifest);
-    let changes: [(&str, Change); 9] = [
+    let changes: [(&str, Change); 10] = [
         ("name", |m| m.name = "other".into()),
         ("kind", |m| m.kind = "lib".into()),
         ("toolchain", |m| m.toolchain = "0.2.0".into()),
@@ -195,6 +210,7 @@ fn manifest_hash_is_of_the_content() {
         ("homepage", |m| m.homepage = Some("https://example.org/demo".into())),
         ("license", |m| m.license = Some("MIT".into())),
         ("const-eval", |m| m.const_eval = true),
+        ("large", |m| m.large = true),
     ];
     for (what, change) in changes {
         let mut m = demo();

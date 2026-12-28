@@ -72,6 +72,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 | Use one in the tests alone | `rack add --test NAME@VERSION`, then `rack lock`; the crate itself cannot name it |
 | See what the cans of the project offer | `rack doc`, which prints the path of the first page |
 | Compute a constant with another crate's code | `const-eval = true` in `rack.toml`, above `[dependencies]`, then `rack lock` |
+| Prove a large crate that runs out of memory | `large = true` in `rack.toml`, above `[dependencies]`, then `rack lock` |
 | Install a program that is published as a can | `rack install NAME`; `rack install --list` shows those there are |
 | Make a project | `rack init NAME --kind bin` or `--kind lib` |
 | Learn a command's arguments, flags and result | `rack --json COMMAND --help` |

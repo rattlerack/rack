@@ -87,8 +87,21 @@ pub(crate) fn kind_of(archive: impl Read, r: &CanRecord) -> Result<String> {
     let at = format!("{}-{}/{MANIFEST_FILE}", r.name, r.version);
     let (text, _) = rack_transport::read_plain_tar(flate2::read::GzDecoder::new(archive), &at, rack_schema::MAX_MANIFEST_BYTES as u64)?;
     let text = text.ok_or_else(|| bad(r, format!("has no {MANIFEST_FILE}")))?;
-    Manifest::parse(&text).map(|m| m.kind).map_err(|e| bad(r, format!("has an invalid {MANIFEST_FILE}: {e}")))
+    manifest_of(&text, r).map(|m| m.kind)
 }
+
+/// Reads a can's rack.toml. A key that this rack does not know is no fault of the can's: a newer rack brought it.
+fn manifest_of(text: &[u8], r: &CanRecord) -> Result<Manifest> {
+    Manifest::parse(text).map_err(|e| {
+        let unknown = e.is_unknown_field();
+        let key = rack_registry::key(&r.name, &r.version);
+        let refused = Error::wrap(Code::Integrity, e, format!("can {key} has an invalid {MANIFEST_FILE}")).with("can", key);
+        if unknown { refused.hint(NEWER_RACK) } else { refused }
+    })
+}
+
+/// How to get a rack that may know a key that this one does not.
+const NEWER_RACK: &str = "a newer rack may know that key: update rack with apt or Homebrew if one of them installed it, and otherwise with `rack self update`";
 
 fn bad(r: &CanRecord, message: impl std::fmt::Display) -> Error {
     let key = rack_registry::key(&r.name, &r.version);
@@ -108,7 +121,7 @@ pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Resu
         }
     }
     let read = |name: &str| std::fs::read(dest.join(name)).map_err(|_| bad(format!("has no {name}")));
-    let m = Manifest::parse(&read(MANIFEST_FILE)?).map_err(|e| Error::wrap(Code::Integrity, e, format!("can {key} has an invalid rack.toml")).with("can", key.clone()))?;
+    let m = manifest_of(&read(MANIFEST_FILE)?, r)?;
     if m.name != r.name || m.version != r.version {
         return Err(bad(format!("calls itself {}@{}", m.name, m.version)));
     }

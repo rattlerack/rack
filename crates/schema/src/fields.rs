@@ -9,6 +9,9 @@ use crate::names::{NAME_RULE, is_name, reserved};
 use crate::time::{Time, parse_time};
 use crate::Error;
 
+/// What is wrong with a field that its document does not have.
+pub(crate) const UNKNOWN: &str = "is not a known field";
+
 /// A document field that is missing, unknown or invalid, named by its path (for example
 /// `cans[3].archive.sha256`), and in a manifest by its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,7 +123,7 @@ impl<'a> Object<'a> {
     /// Fails if the object has a member that no reader asked for.
     pub fn done(&self) -> Result<(), Error> {
         match self.members.iter().zip(&self.read).find(|(_, read)| !**read) {
-            Some((m, _)) => Err(field_error(&join(&self.path, &m.name), "is not a known field")),
+            Some((m, _)) => Err(field_error(&join(&self.path, &m.name), UNKNOWN)),
             None => Ok(()),
         }
     }
