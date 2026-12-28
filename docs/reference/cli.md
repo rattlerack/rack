@@ -636,8 +636,9 @@ The logs hold what was written as it was, so they name files by their paths insi
 `rack setup` puts on `PATH`. The command is a link into the program's folder, and is switched in one step once everything is
 there. An install that is cut off leaves the version before or the new one, never a mixture.
 
-- **What it is built from.** The can's source, checked against its digest in the signed catalog; the versions of its cans that its
-  `rack.toml` asks for, as when it was published; and the newest toolchain that the registry checked it with and that is not withdrawn. The tests are not built.
+- **What it is built from.** The can's source, checked against its digest in the catalog; the versions of its cans that its `rack.toml`
+  asks for, as when it was published; and the newest toolchain that the registry checked it with and that is not withdrawn. The
+  tests are not built.
 - **A file that is not rack's.** Where one is in the command's place, nothing is built and it stays.
 - **Another command of the same name.** rack says what the name ran until now, or what comes before it on `PATH`.
 - **An old version that still runs** keeps its files until rack next installs or uninstalls a program.

@@ -7,8 +7,8 @@ order: 2
 This guide is for whoever wants to use a program that is published as a can. You need no project, only
 [rack](install-rack.md), on [a host that has what a build needs](../reference/release.md#supported-platform).
 
-`rack install` does what `cargo install` does. It fetches the program's source, checks it against the signed catalog, builds it on your
-computer and puts its command on your `PATH`. The registry has no finished programs.
+`rack install` does what `cargo install` does. It fetches the program's source, checks it against the catalog, builds it on your computer
+and puts its command on your `PATH`. The registry has no finished programs.
 
 ## Install it
 
