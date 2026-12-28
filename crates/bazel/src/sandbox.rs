@@ -18,6 +18,7 @@ use rack_transport::Cancel;
 
 use crate::cgroup::{Cgroups, Op, delegated};
 use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, stdin, take};
+use crate::passage::check_passage;
 use crate::spec::{Confine, HOME_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
 
 pub(crate) const INIT_PATH: &str = "/rack/init";
@@ -148,6 +149,11 @@ impl Sandbox {
 
     pub(crate) fn run_as(&self, cancel: &Cancel, spec: &Spec, probe: bool) -> Result<RunResult> {
         let (cfg, env) = configure(self.root(), spec, probe)?;
+        // What bubblewrap would say of a folder closed to it tells nobody what to do.
+        check_passage(&self.self_exe)?;
+        for (host, _) in spec.folders()? {
+            check_passage(host)?;
+        }
         let mut op = self.cgroups.new_op(&spec.limits)?;
         let mut result = self.run_in(cancel, &op, spec, &cfg, &env);
         if let Ok(r) = &mut result {

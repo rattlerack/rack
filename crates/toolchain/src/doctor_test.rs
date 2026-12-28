@@ -162,6 +162,58 @@ fn doctor_names_an_old_kernel() {
     assert!(got.status == FAIL && got.message.contains("Linux 5.14 or later"), "{got:?}");
 }
 
+// Root's sandbox does not pass a folder that is closed, though root does: the doctor names that folder for rack's own
+// program and for the toolchain, and does not say that the sandbox fails to hold. The test is root in a user namespace.
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_names_a_folder_closed_to_roots_sandbox() {
+    const INSIDE: &str = "RACK_TEST_AS_ROOT";
+    if std::env::var_os(INSIDE).is_none() {
+        let as_root = |program: &Path, args: &[&str]| std::process::Command::new("unshare").args(["--user", "--map-root-user"]).arg(program).args(args).env(INSIDE, "1").output();
+        if !as_root(Path::new("true"), &[]).is_ok_and(|o| o.status.success()) {
+            println!("skipped: this host gives a test no user namespace of its own");
+            return;
+        }
+        let out = as_root(&std::env::current_exe().unwrap(), &["--exact", "doctor_test::doctor_names_a_folder_closed_to_roots_sandbox", "--nocapture"]).unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let mut f = Fixture::new("doctor-closed");
+    let c = Cancel::new();
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.m.install(&c, "0.1.0").unwrap();
+    f.m.set_default(&c, "0.1.0").unwrap();
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "");
+    let base = f.home.path().join("cgroup");
+    fs::create_dir(&base).unwrap();
+    let bin = f.home.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let rack = bin.join("rack");
+    fs::write(&rack, "").unwrap();
+    fs::set_permissions(&rack, fs::Permissions::from_mode(0o755)).unwrap();
+    let cgroups = std::sync::Arc::new(rack_bazel::Cgroups::at(base.clone()));
+    f.m.host.cgroups = Box::new(move || Ok(base.clone()));
+    let program = rack.clone();
+    f.m.host.sandbox = Box::new(move || Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: program.clone(), cgroups: cgroups.clone() }));
+    let toolchain = f.m.dirs.toolchain("0.1.0");
+    let store = toolchain.parent().unwrap().to_path_buf();
+    let mode = |dir: &Path, mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+
+    let closed = |r: &Report, check: &str, what: &Path, dir: &Path| {
+        let got = check_of(r, check);
+        got.status == FAIL && got.message.starts_with(&format!("the sandbox cannot use {}, as {} is closed to it", what.display(), dir.display()))
+    };
+    let r = f.m.doctor(&c);
+    assert!(!closed(&r, "sandbox", &rack, &bin) && check_of(&r, "toolchain").status == PASS, "open folders: {:?}", r.checks);
+    mode(&bin, 0);
+    mode(&store, 0);
+    let r = f.m.doctor(&c);
+    mode(&bin, 0o700);
+    mode(&store, 0o700);
+    assert!(closed(&r, "sandbox", &rack, &bin) && closed(&r, "toolchain", &toolchain, &store), "{:?}", r.checks);
+}
+
 // The build's tools count only where the sandbox has them: one elsewhere on the user's PATH is not
 // there when a build runs.
 #[test]

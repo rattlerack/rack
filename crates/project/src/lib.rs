@@ -94,6 +94,22 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A user as a person is told of them: by the name that /etc/passwd has for the id, where it has one.
+pub fn user_name(uid: u32) -> String {
+    let users = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let name = users.lines().find_map(|l| {
+        let mut fields = l.split(':');
+        let name = fields.next()?;
+        (fields.nth(1)?.parse() == Ok(uid)).then_some(name)
+    });
+    match name {
+        Some(name) if uid == 0 => name.into(),
+        Some(name) => format!("user {name}"),
+        None if uid == 0 => "root".into(),
+        None => format!("user {uid}"),
+    }
+}
+
 /// A name no other file in the directory is likely to have: a temporary file is created
 /// exclusively under it, and a clash is retried.
 fn random_suffix() -> u64 {

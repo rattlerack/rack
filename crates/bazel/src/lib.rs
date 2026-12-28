@@ -19,6 +19,7 @@ mod init;
 mod inside;
 #[cfg(target_os = "macos")]
 mod macos;
+mod passage;
 #[cfg(target_os = "linux")]
 mod probe;
 mod report;
@@ -40,6 +41,7 @@ pub use init::{init, init_with};
 pub use inside::Facts;
 #[cfg(target_os = "macos")]
 pub use macos::Sandbox;
+pub use passage::check_passage;
 pub use report::compiler_error;
 #[cfg(target_os = "linux")]
 pub use sandbox::{Sandbox, find_bwrap};

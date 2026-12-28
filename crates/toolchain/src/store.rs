@@ -554,6 +554,8 @@ impl Manager {
     fn hold(&self, id: &str, check: impl FnOnce(&str) -> Result<ToolchainManifest>) -> Result<Installed> {
         rack_project::ensure_private_dir(&self.dirs.locks())?;
         let lock = rack_project::acquire_shared(&self.dirs.use_lock(id), Some(self.wait()))?;
+        // Whoever holds it gives it to the sandbox, and the doctor asks here whether that can use it.
+        rack_bazel::check_passage(&self.dirs.toolchain(id))?;
         let manifest = check(id)?;
         let record = self.read_record(id)?.ok_or_else(|| Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed: run `rack toolchain install {id}`")).with("toolchain", id))?;
         Ok(Installed { id: id.into(), dir: self.dirs.toolchain(id), manifest, record, progress: self.progress.clone(), lock })

@@ -3,6 +3,7 @@
 //! rack did not make stays.
 
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use rack_failure::{Code, Error, Result};
 use crate::folders::is_folder;
 use crate::home::{EDITOR, HELD, REPORTS};
 use crate::manifest::sha256;
-use crate::{Project, STATE_DIR, TEMP_PREFIX, Wait, acquire, acquire_telling, bytes_under, ensure_private_dir, remove_tree, write_file_atomic};
+use crate::{Project, STATE_DIR, TEMP_PREFIX, Wait, acquire, acquire_telling, bytes_under, ensure_private_dir, remove_tree, user_name, write_file_atomic};
 
 const LOCK: &str = "project.lock";
 const TXN: &str = "txn";
@@ -73,6 +74,16 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whose the folder is and what to do about it, where it is another user's: root's, once root built the project.
+fn whose(old: &Path) -> String {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let me = unsafe { libc::getuid() };
+    match fs::symlink_metadata(old) {
+        Ok(m) if m.uid() != me => format!(". It belongs to {}: with sudo, remove it or give it back to the project's owner", user_name(m.uid())),
+        _ => String::new(),
+    }
+}
+
 impl Project {
     /// Ends the `.rack/` that an earlier rack left in `folder`, the project's or a member's, and says so. Where it cannot, as in
     /// a project that nobody may write to, it warns, once: nothing there is read. A rack or an editor that still works there is
@@ -95,7 +106,7 @@ impl Project {
         }
         match self.end_in(&old, wait) {
             Err(e) if e.code != Code::Locked => {
-                let text = format!("{} is of an earlier rack and cannot be removed: {e}. rack reads nothing there", old.display());
+                let text = format!("{} is of an earlier rack and cannot be removed: {e}. rack reads nothing there{}", old.display(), whose(&old));
                 if self.home().tells_first(&text) {
                     wait.progress.warning(text);
                 }

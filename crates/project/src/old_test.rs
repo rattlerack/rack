@@ -148,3 +148,34 @@ fn a_project_that_nobody_may_write_to_is_used_with_a_warning() {
     done.unwrap();
     remove_tree(&at).unwrap();
 }
+
+// Root built the project once, with an earlier rack: its owner is told whose the folder is and what to do, and goes on.
+// Another user's closed folder is here root's own /root, bound over the project's in namespaces of the test's own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_of_another_users_is_said_to_be_theirs() {
+    const INSIDE: &str = "RACK_TEST_BESIDE_ROOT";
+    if std::env::var_os(INSIDE).is_none() {
+        let run = |c: &str| std::process::Command::new("unshare").args(["--user", "--map-root-user", "--mount", "sh", "-c", c]).arg(std::env::current_exe().unwrap()).output();
+        // SAFETY: getuid has no preconditions and cannot fail.
+        if unsafe { libc::getuid() } == 0 || !run("true").is_ok_and(|o| o.status.success()) {
+            println!("skipped: this needs a user other than root, and a mount namespace of the test's own");
+            return;
+        }
+        let out = run(&format!("{INSIDE}=1 exec \"$0\" --exact old::old_test::a_folder_of_another_users_is_said_to_be_theirs --nocapture")).unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let (at, top) = project("theirs");
+    let old = top.join(".rack");
+    fs::create_dir(&old).unwrap();
+    let mount = |args: &[&str]| assert!(std::process::Command::new(args[0]).args(&args[1..]).arg(&old).status().unwrap().success(), "{args:?}");
+    mount(&["mount", "--rbind", "/root"]);
+    let owner = user_name(fs::metadata(&old).unwrap().uid());
+    let (done, said) = opened(&top, &at);
+    mount(&["umount", "-l"]);
+    done.unwrap();
+    assert!(said.len() == 1 && said[0].contains(old.to_str().unwrap()) && said[0].ends_with(&format!("It belongs to {owner}: with sudo, remove it or give it back to the project's owner")), "{said:?}");
+    remove_tree(&at).unwrap();
+}

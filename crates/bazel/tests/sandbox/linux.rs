@@ -19,10 +19,11 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 14] = [
+pub const TESTS: [Test; 15] = [
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("unsupported_host_fails_closed", unsupported_host_fails_closed),
     ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
+    ("a_folder_closed_to_roots_sandbox_is_named", a_folder_closed_to_roots_sandbox_is_named),
     ("probe_holds_on_supported_host", probe_holds_on_supported_host),
     ("root_keeps_no_capability_in_the_sandbox", root_keeps_no_capability_in_the_sandbox),
     ("t08_malicious_command_is_contained", t08_malicious_command_is_contained),
@@ -108,6 +109,53 @@ fn sandbox_refuses_bad_specs() -> Outcome {
         let err = s.run(&Cancel::new(), &spec).expect_err(name);
         assert_eq!(err.code, Code::Internal, "{name}: {err}");
     }
+    Ok(())
+}
+
+// Root passes a folder that is closed, and its sandbox does not: the program, the toolchain or any other folder there is
+// refused by a message that names the closed folder, before bubblewrap starts. The test is root in a user namespace.
+fn a_folder_closed_to_roots_sandbox_is_named() -> Outcome {
+    const INSIDE: &str = "RACK_TEST_AS_ROOT";
+    if std::env::var_os(INSIDE).is_none() {
+        let as_root = |program: &Path, args: &[&str]| Command::new("unshare").args(["--user", "--map-root-user"]).arg(program).args(args).env(INSIDE, "1").output();
+        if !as_root(Path::new("true"), &[]).is_ok_and(|o| o.status.success()) {
+            return Err("needs a user namespace of its own".into());
+        }
+        let out = as_root(&std::env::current_exe().unwrap(), &["--exact", "a_folder_closed_to_roots_sandbox_is_named"]).unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return Ok(());
+    }
+    let s = Scratch::new("closed");
+    let (home, open) = (s.path().join("home"), s.path().join("open"));
+    for dir in [home.join("bin"), home.join("toolchain"), open.join("toolchain")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    for program in [home.join("bin/rack"), open.join("rack")] {
+        fs::copy("/bin/true", program).unwrap();
+    }
+    std::os::unix::fs::symlink(home.join("toolchain"), open.join("link")).unwrap();
+    let mode = |mode| fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    mode(0);
+    assert!(fs::read_dir(&home).is_ok(), "root itself does not pass the closed folder, so this shows nothing");
+
+    let refused = |program: PathBuf, toolchain: PathBuf| {
+        // Neither is there: whatever starts, or makes a cgroup, fails otherwise.
+        let s = Sandbox { bwrap: "/nonexistent".into(), self_exe: program, cgroups: Arc::new(Cgroups::at("/nonexistent".into())) };
+        s.run(&Cancel::new(), &Spec { command: vec!["true".into()], toolchain: Some(toolchain), limits: test_limits(), ..Spec::default() }).unwrap_err()
+    };
+    let cases = [
+        ("the program", home.join("bin/rack"), open.join("toolchain"), home.join("bin/rack")),
+        ("the toolchain", open.join("rack"), home.join("toolchain"), home.join("toolchain")),
+        ("a link to the toolchain", open.join("rack"), open.join("link"), open.join("link")),
+    ];
+    for (what, program, toolchain, named) in cases {
+        let err = refused(program, toolchain);
+        let begins = format!("the sandbox cannot use {}, as {} is closed to it", named.display(), home.display());
+        assert!(err.code == Code::UnsupportedHost && err.to_string().starts_with(&begins), "{what}: {err}");
+    }
+    let err = refused(open.join("rack"), open.join("toolchain"));
+    assert!(!err.to_string().contains("closed"), "folders that are open: {err}");
+    mode(0o700);
     Ok(())
 }
 

@@ -33,6 +33,10 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
 - **the sandbox probe fails to make namespaces**: the kernel does not let this user make user
   namespaces. On Ubuntu, AppArmor can restrict them (`sysctl kernel.apparmor_restrict_unprivileged_userns`);
   bubblewrap needs them allowed. Allowing them is your host's security decision, not rack's.
+- **"the sandbox cannot use FILE, as FOLDER is closed to it"**: rack's own program, its toolchain or its cache lies in a folder that
+  others may not pass, such as another user's home. This happens to `root`: it passes such a folder itself, but the sandbox has none
+  of its rights. Run rack as the owner of that folder, or keep what the message names where other users may pass, such as
+  `/usr/local/bin` for the program. A project may lie in such a folder: the sandbox reads a copy of it.
 - **os**: a warning, not a failure: rack is not tested on this distribution. The other checks say whether it has
   what a build needs.
 - **cpu, memory, disk**: on Linux, rack needs x86-64 with AVX2, with 12 GiB of memory
@@ -210,6 +214,10 @@ In both, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on fou
 A file could not be read or written (check permissions and free space), or another rack command
 holds the project's or the toolchain store's lock. Wait for it to finish; locks are released when their
 command ends, even if it was killed.
+
+"PROJECT/.rack is of an earlier rack and cannot be removed" is a warning, and the build goes on: earlier racks kept their files in
+that folder, and rack reads nothing there now. Where it "belongs to root", or to another user, `sudo rm -r .rack` in the project
+removes it, and `sudo chown -R "$USER" .rack` gives it back to you: the next command then removes it.
 
 "rack was cut off while it changed FILE, which was edited since" means that rack or the computer was stopped in the middle of a
 command such as `rack lock`, and that you changed FILE before the next one. rack finishes such a change by itself, but never
