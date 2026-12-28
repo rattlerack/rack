@@ -28,11 +28,10 @@ If the shell does not find it, run `rack setup` and open a new shell.
   results that the registry publishes with the program and its cans, where they are of the very same source, and checks the rest.
   The first install also fetches the toolchain, if you lack the one that the program was checked with.
 - **To check every proof yourself**, add `--verify`. rack then takes no result, not even one of your own earlier builds.
-- **If rack warns that a can in it is not proved**, nobody has published its proofs for your platform. On a Mac that is every can today, and
-  its proofs are coming. The program is installed all the same, but it is
+- **If rack warns that a can in it is not proved**, nobody has published its proofs for your platform. The program is installed all the same, but it is
   [not proved as a whole](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack install --verify NAME` proves everything here,
   which can take hours, and installs it so.
-- **If its code is for Linux alone**, rack says so on a Mac before it builds, and does not install it.
+- **If its author, or that of a can in it, names Linux alone**, it does not build on a Mac, and rack says so before it builds.
 - **What the program needs of your computer**, such as a newer Linux, rack compares before it fetches or builds more than the source, and names
   what is missing.
 

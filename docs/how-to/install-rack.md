@@ -26,8 +26,9 @@ Open a new shell after it.
 It needs Apple's Command Line Tools, which Homebrew installs too (`xcode-select --install`), 12 GiB of memory and 10 GiB of free disk. Nothing else has to be
 installed, and [`rack doctor`](troubleshoot.md) names what is missing.
 
-The proofs of the registry's crates are not published for a Mac yet, but they are coming. Until then rack builds with such a crate, proves your own code, and
-[warns you of the crate by name](everyday-work.md#when-rack-warns-that-a-can-is-not-proved). A crate whose code is for Linux alone does not build on a Mac.
+On a Mac, rack builds with a crate whose proofs are not published for a Mac, and
+[warns you of it by name](everyday-work.md#when-rack-warns-that-a-can-is-not-proved). A crate whose author names Linux alone does not build on a Mac, and rack says
+so before it builds.
 [What differs from Linux](../reference/release.md#macos) has the rest, such as how long a build takes.
 
 rack is signed and not notarized by Apple. macOS runs what Homebrew or `curl` brings, and refuses a copy that a browser downloaded, until you allow it in

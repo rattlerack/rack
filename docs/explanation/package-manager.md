@@ -14,7 +14,7 @@ driven by Bazel and doesn't provide any package registry." RattleRack, which mak
 
 ```sh
 rack search base64
-rack add basilisk@0.6.131
+rack add basilisk@0.8.150
 rack lock
 rack build
 ```
@@ -23,8 +23,9 @@ rack build
 you accept into `rack.toml`. `rack lock` settles on a version of each crate and writes `rack.lock`, which you commit. The same lock
 gives the same build on another computer, and [offline](../how-to/build-offline.md).
 
-[On a Mac](../reference/release.md#macos) the proofs of crates are not published yet, but they are coming. Until then rack builds with such a crate, proves your own
-code against what it promises, and [warns you of it by name](trust-and-proofs.md#a-can-without-published-proofs).
+[On a Mac](../reference/release.md#macos), rack builds with a crate whose proofs are not published for a Mac, proves your own code against what it promises, and
+[warns you of it by name](trust-and-proofs.md#a-can-without-published-proofs). A crate whose author names Linux alone does not build on a Mac, and rack says so before
+it builds.
 
 A crate in the registry is called a **can**. It holds source, specifications and proofs, and never changes. The registry checks every
 proof before it publishes one, and `rack verify` checks them all again on your machine.

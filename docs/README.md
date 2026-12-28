@@ -22,8 +22,10 @@ Bazel builds that check your proofs. It runs on Linux x86-64 with AVX2, tested o
 Apple silicon and macOS 27 or later ([supported platforms](reference/release.md#supported-platform)).
 
 A crate in the registry is a **can**, short for rattle can: its source, specifications and proofs, in one archive that never
-changes. The registry checks every proof before it publishes one, and `rack verify` checks them all again on your machine. The registry's
-proofs are for Linux today, and those for a Mac are coming: until then rack warns you on a Mac of each can that is not proved there.
+changes. The registry checks every proof before it publishes one, and `rack verify` checks them all again on your machine.
+
+On a Mac, rack builds with a can whose proofs are not published for a Mac, and warns you of it by name. A can whose author names Linux alone
+does not build on a Mac, and rack says so before it builds.
 
 ## Start here
 

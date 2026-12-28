@@ -36,8 +36,8 @@ What differs from Linux:
 | | On a Mac |
 |---|---|
 | What a proof covers | The contracts, and each function's machine code. Not the start, memory, threads, link and macOS's own library. [Trust and proofs](../explanation/trust-and-proofs.md#on-a-mac) says more |
-| The proofs of cans | Not published yet, but they are coming. rack builds with such a can, proves your own code against what it promises, and [warns of it by name](../explanation/trust-and-proofs.md#a-can-without-published-proofs). `rack verify` proves everything on your Mac, and later builds take that |
-| Which cans build | Each whose source names `aarch64-macos` or no platform. One that names Linux alone does not |
+| The proofs of cans | Published after those for Linux. rack builds with a can whose proofs are not published for a Mac, proves your own code against what it promises, and [warns of it by name](../explanation/trust-and-proofs.md#a-can-without-published-proofs). `rack verify` proves everything on your Mac, and later builds take that |
+| Which cans build | Each whose source names `aarch64-macos` or no platform. One whose author names Linux alone does not, and rack says so before it builds |
 | Speed of a build | Several minutes, where Linux takes about one. `rack check` answers in about one, once it has prepared the project |
 | Speed of what you build | Slower than on Linux: the code is not optimized |
 | The sandbox | The same rules, held in other ways, and three are [weaker](../explanation/trust-and-proofs.md#why-builds-are-confined) |

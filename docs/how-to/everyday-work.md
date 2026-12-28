@@ -120,8 +120,8 @@ program's.
 
 ## When rack warns that a can is not proved
 
-The warning names a can whose proofs are not published for your platform. On a Mac that is every can today, and its proofs are
-coming. Your project is built, and your own code is proved, but the program as a whole is not
+The warning names a can whose proofs are not published for your platform. Your project is built, and your own code is proved,
+but the program as a whole is not
 ([what that means](../explanation/trust-and-proofs.md#a-can-without-published-proofs)). To have it proved, prove the cans on this machine once, then build again:
 
 ```sh
@@ -130,6 +130,9 @@ rack build
 ```
 
 `rack verify` can take long, and later builds take what it proved.
+
+On a Mac, rack builds with a can whose proofs are not published for a Mac, and warns you of it in this way. A can whose author names Linux alone does not build on
+a Mac, and rack says so before it builds: use a version that names `aarch64-macos`, or ask its author for one.
 
 ## Take proof results to another machine
 

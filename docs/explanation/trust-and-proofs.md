@@ -59,7 +59,7 @@ trusted to have checked the proof.** Who that is depends on where the result cam
 |---|---|---|---|
 | The standard library's and logic's | the toolchain's builder | every command, `rack verify` too | that the toolchain was built as its proof report says |
 | Your own, from earlier builds and `rack verify` | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the toolchain's compiler and rules, as in any build |
-| Published with a can | the registry, when it checked the can on that platform | the same commands, by default; those for a Mac [are coming](#on-a-mac) | that the registry really checked the can |
+| Published with a can | the registry, when it checked the can on that platform | the same commands, by default; those for a Mac [follow](#on-a-mac) | that the registry really checked the can |
 | Imported | whoever wrote the file | the same commands, once you run `rack proofs import` | the maker of the file, and how it reached you |
 
 **`rack verify` takes none but the toolchain's.** It proves the project and all its cans itself. Run it before you rely on a
@@ -130,9 +130,9 @@ that the translation of each function to machine code is right on a model of App
 whole: how the program starts, its memory and threads, how it is linked, and macOS's own library are trusted, not proved. A program that
 calls foreign code, or has an `asm fn`, gets no verdict on macOS.
 
-The registry has checked the proofs of its cans on Linux. Those for a Mac are not published yet, but they are coming. Until then every can that you use
-on a Mac is [one without published proofs](#a-can-without-published-proofs): rack warns of it by name, and proves your own code. To have a program
-proved as a whole, as far as a verdict reaches on a Mac, run `rack verify` once, then `rack build`.
+The registry checks the proofs of a can on Linux first, and publishes those for a Mac later. rack builds with a can whose proofs are not published for a Mac,
+proves your own code, and [warns you of the can by name](#a-can-without-published-proofs). A can whose author names Linux alone does not build on a Mac, and
+rack says so before it builds. To have a program proved as a whole, as far as a verdict reaches on a Mac, run `rack verify` once, then `rack build`.
 
 ## The research status
 
