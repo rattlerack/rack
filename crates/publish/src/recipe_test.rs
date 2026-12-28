@@ -106,6 +106,28 @@ fn test_a_recipe_packages_a_program() {
     assert_eq!(p.tree(&f.toolchain.manifest).unwrap(), tree);
 }
 
+// A recipe names the cans that only the tests need as a rack.toml does, and the can is the one that its author would make: whoever takes
+// it reads the same archive, and a record that names none of them.
+#[test]
+fn test_a_recipe_with_cans_of_the_tests() {
+    let mut f = Fixture::new();
+    for name in ["buzztail", "tincan"] {
+        let used = f.submit_tree(name, "1.0.0", &[], "bob");
+        f.publish(&used);
+        f.reopen();
+    }
+    let program = program_tree(&f.toolchain.manifest, "hexbite");
+    let mut m = rack_schema::Manifest::parse(program.get(MANIFEST_FILE).unwrap()).unwrap();
+    m.test_dependencies.insert("tincan".into(), "1.0.0".into());
+    let tree = program.clone()
+        .set(MANIFEST_FILE, m.text().as_bytes())
+        .set(MODULE_FILE, &rack_project::generate_module(&m, &f.toolchain.manifest).unwrap())
+        .set(BUILD_FILE, &rack_project::generate_build(&m, program.shows_tests()).unwrap());
+    let s = submit(&f, &tree, None);
+    assert_eq!(f.review(&s, "").unwrap().can.tree, tree);
+    assert_eq!(f.publish(&s).dependencies.into_keys().collect::<Vec<_>>(), ["buzztail"]);
+}
+
 // LICENSE and NOTICE are each the folder's own where it has one, and the root's where it has none.
 #[test]
 fn test_the_root_gives_only_what_the_folder_lacks() {

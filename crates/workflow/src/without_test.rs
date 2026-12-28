@@ -327,19 +327,22 @@ fn a_can_of_the_tests_with_no_proofs_here_costs_the_program_no_verdict() {
 }
 
 // Whoever installs a program neither fetches nor proves the cans that only its tests need, and its tests, which need them, are no
-// part of its build, whatever the source of those cans says and though they are gone from the registry.
+// part of its build, whatever the source of those cans says and though they are gone from the registry. So it is offline too, where the
+// cache holds none of them.
 #[test]
 fn an_installed_program_is_spared_the_cans_of_its_tests() {
     let source = format!("{MAIN}\n#[test]\nfn is_wired() {{\n    wire::f();\n}}\n");
     let mut program = rack_registrytest::Library::new("framed", "1.0.0", &[], source, &["0.1.0"]);
     program.test_deps.insert("wire".into(), "1.0.0".into());
     let p = MacProject::of(LINUX_ALONE, &[program.as_program(Default::default())]);
-    p.f.origin.remove(&p.catalog.cans.iter().find(|c| c.name == "wire").unwrap().archive.url);
-    for verify in [false, true] {
-        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions { verify, force: true, ..Default::default() }).unwrap());
+    let wire = &p.catalog.cans.iter().find(|c| c.name == "wire").unwrap().archive;
+    p.f.origin.remove(&wire.url);
+    for (offline, verify) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions { verify, force: true, offline }).unwrap());
         assert!(r.installed && r.not_proved.is_empty() && !said.contains("wire"), "{r:?} {said}");
         assert_eq!(ran.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["build --norun_validations //.rack/own:framed //:framed"]);
         let own = ran[0].own.as_ref().unwrap();
         assert!(own.contains("\"//:framed\",\n    ]") && !own.contains(".tests") && !ran[0].build.contains("wire"), "{own} {}", ran[0].build);
+        assert!(!p.mac.dirs.cas().join("sha256").join(&wire.sha256).exists(), "its archive was fetched");
     }
 }
