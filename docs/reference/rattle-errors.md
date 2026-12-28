@@ -9,7 +9,7 @@ fact that a contract or an operation needs, and that the default tactic did not 
 The errors of rack itself, such as `STALE_LOCK`, are in [Fix Rattle build, proof and install errors](../how-to/troubleshoot.md).
 
 `rack check` prints each message with its file and line, and each open goal with what is known there.
-[Check an edit](../how-to/everyday-work.md#check-an-edit) says how to read one.
+[Read a proof that fails](../how-to/read-a-failing-proof.md) says how to find what is missing.
 
 ## Before you write a proof
 

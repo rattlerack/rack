@@ -59,7 +59,7 @@ Read it in this order:
 So the code is wrong: take the `- 1` out, and `rack check above` passes.
 
 If the goal is true and its tactic cannot prove it, answer it by its name in `proofs/`. The file that `log` names has all that the
-goal may use, and the lines to start a proof from.
+goal may use, and the lines to start a proof from. [Read a proof that fails](read-a-failing-proof.md) goes through the cases.
 
 To have each check run when you save, with its errors and goals on their lines, [set up your editor](use-an-editor.md). It can
 [start the proof of a goal](use-an-editor.md#work-on-the-goals-of-a-function) for you, too.

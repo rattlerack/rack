@@ -1,7 +1,7 @@
 ---
 title: Publish a Rattle crate
 description: Name a Rattle library or program, prepare it, and open a pull request to have it in the registry of crates.
-order: 6
+order: 9
 ---
 
 This guide is for the author of a Rattle library or program: naming it, preparing it, having it added to the registry by a pull request, and withdrawing a version.

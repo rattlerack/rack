@@ -30,6 +30,9 @@ before it publishes one, and `rack verify` checks them all again on your machine
 - Tutorials: [a Rattle tutorial for your first program](docs/tutorials/first-program.md), [examples](docs/tutorials/examples.md)
 - How-to guides: [install Rattle on Linux and macOS](docs/how-to/install-rack.md),
   [check, test and release Rattle code](docs/how-to/everyday-work.md),
+  [read a proof that fails](docs/how-to/read-a-failing-proof.md),
+  [read and write JSON](docs/how-to/read-and-write-json.md),
+  [read files and arguments](docs/how-to/read-files-and-arguments.md),
   [work on several projects in one repository](docs/how-to/use-a-workspace.md),
   [build offline and on another host](docs/how-to/build-offline.md),
   [publish a Rattle crate](docs/how-to/publish-a-can.md),
