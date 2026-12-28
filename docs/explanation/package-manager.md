@@ -8,7 +8,7 @@ A Rattle project names the crates it uses in `rack.toml`, and `rack.lock` fixes 
 [the registry](https://rattlerack.com/cans), which has checked its proofs before publishing it.
 
 Rattle's own release has no package manager; rack is made by RattleRack, independently of Anthropic.
-[Rattle's README](https://github.com/anthropics/rattle#open-questions) puts it so: "Rattle currently assumes a monorepo-like setup
+[Rattle's README](https://github.com/anthropics/rattle#open-questions) says: "Rattle currently assumes a monorepo-like setup
 driven by Bazel and doesn't provide any package registry."
 
 ## Add a crate to a project
