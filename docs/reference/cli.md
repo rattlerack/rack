@@ -244,6 +244,19 @@ crate, it fails with `INTERNAL`, and nothing counts as proved. A pass is not a b
 contracts of the project's cans are taken as they are, no test runs, and the last build stays as it is.
 `rack build`, `rack test` and `rack verify` check everything afresh and read nothing that it keeps.
 
+`rack check NAME` still compiles the whole crate with its tests, and checks every lemma and proof that is written in `specs/`,
+`lemmas/` and `proofs/`. So it reports a type error in a test, a false lemma, and a wrong proof for a function that NAME does not take.
+Only the goals are fewer: those of the functions whose names start with NAME, and of the functions that these use. What
+its pass leaves out:
+
+| Not checked | Checked by |
+|---|---|
+| The goals of every other function. The callers of a function that NAME takes are among them: when its contract changes, they may no longer be proved | `rack check` |
+| What the tests find when they run | `rack test` |
+| The linking of the proofs, and the proofs of the project's cans | `rack build`, and `rack verify` for a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) |
+
+After you change a contract, run `rack check` without a name.
+
 The first check with a toolchain has Bazel prepare what every project's check reads, and the first with a lock what
 your project's does. Of the toolchain, a check then verifies the files that it reads, not all of them as other commands do.
 What it keeps is made again when it no longer fits or is damaged, and rack says so.

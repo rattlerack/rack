@@ -509,17 +509,18 @@ fn deps(s: &Session, r: &rack_workflow::DepsResult) -> Answer {
     Answer::shows(J::obj(j), text)
 }
 
+/// The hint of a check whose first failure is a function's open goals: that function's own check is the quickest way
+/// round. It says what the command takes for a name, as its help does.
+fn named_check(failures: &[rack_failure::Failure]) -> Option<String> {
+    let [rack_failure::Failure::Compiler { message, goals, .. }, ..] = failures else { return None };
+    let function = message.split('`').nth(1).filter(|_| !goals.is_empty())?;
+    Some(format!("`rack check {function}` checks only the functions whose names start with {function}, and what they use"))
+}
+
 fn check(s: &Session, e: &Env, dir: &Path, pick: &Pick) -> Result<Answer> {
     let only = s.line.one("name");
-    let r = rack_workflow::check(e, dir, pick, s.global.offline, only).map_err(|err| match (only, &err.failures[..]) {
-        // The function's own check is the quickest way round.
-        (None, [rack_failure::Failure::Compiler { message, goals, .. }, ..]) if !goals.is_empty() => match message.split('`').nth(1) {
-            Some(function) => {
-                let hint = format!("`rack check {function}` checks this function alone");
-                err.hint(hint)
-            }
-            None => err,
-        },
+    let r = rack_workflow::check(e, dir, pick, s.global.offline, only).map_err(|err| match named_check(&err.failures) {
+        Some(hint) if only.is_none() => err.hint(hint),
         _ => err,
     })?;
     let whose = r.checked.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ");
@@ -780,6 +781,17 @@ fn can_list_text(list: &CanList, differences: &[Difference]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The hint names what the command takes, in the words of its help, so that neither says less than the other.
+    #[test]
+    fn a_failed_checks_hint_says_what_a_named_check_takes() {
+        let failed = |goals| rack_failure::Failure::Compiler { message: "`is_space` has goals that its tactic doesn't prove".into(), place: None, goals, text: String::new(), advice: String::new(), more_goals: 0 };
+        let goal = rack_failure::Goal { name: "returns".into(), line: Some(435), text: String::new(), parts: rack_failure::GoalParts::default() };
+        let takes = crate::commands::Command::named("check").unwrap().params[0].what.strip_prefix("check ").unwrap();
+        assert_eq!(named_check(&[failed(vec![goal])]).unwrap(), format!("`rack check is_space` checks {}", takes.replace("NAME", "is_space")));
+        assert_eq!(named_check(&[failed(vec![])]), None);
+        assert_eq!(named_check(&[]), None);
+    }
 
     #[test]
     fn a_test_by_name_says_what_ran_and_that_not_every_test_did() {

@@ -12,7 +12,7 @@ The forms that come up most, for somebody who [has written a first program](../t
 |---|---|
 | Make a program, or a library | `rack init NAME --kind bin`, `rack init NAME --kind lib` |
 | Add a crate, and lock what is used | `rack add CAN@VERSION`, then `rack lock` |
-| Check the proofs quickly, of all or of one function | `rack check`, `rack check NAME` |
+| Check the proofs quickly, of all functions, or of those whose names start with NAME and what they use | `rack check`, `rack check NAME` |
 | Check every proof and run the tests | `rack test` |
 | Build, and run | `rack build`, `rack run` |
 
