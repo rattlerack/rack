@@ -4,8 +4,8 @@ description: Compute SHA-256 and CRC-32 of a file in a Rattle program, and turn 
 order: 8
 ---
 
-This guide computes checksums of a file, and writes bytes as text and reads them back. It assumes [rack](install-rack.md). Four crates do the work, and you add those
-that you need:
+This guide computes checksums of a file, and writes bytes as text and reads them back. It assumes [rack](install-rack.md). Four crates do the
+work, and you add those that you need:
 
 | To | Crate | Call |
 |---|---|---|
@@ -30,7 +30,8 @@ Put this in `src/main.rt`:
 ```rattle
 //! Prints the checksums of a file.
 
-/// `bytes` as hexadecimal digits. A digest is far below the length that hexbite refuses.
+/// `bytes` as hexadecimal digits. A digest is far shorter than what
+/// hexbite refuses.
 fn digits(bytes: &[u8]) -> String {
     hexbite::encode(bytes).unwrap_or(String::new())
 }
@@ -61,7 +62,8 @@ fn main() -> u8 {
 fn reads_back_what_it_writes() {
     let digest = shed::sha256(b"Rattle");
     assert!(hexbite::decode(&digits(&digest)).unwrap() == digest.to_vec());
-    assert!(basilisk::STANDARD.decode(basilisk::STANDARD.encode(&digest).as_bytes()).unwrap() == digest.to_vec());
+    let text = basilisk::STANDARD.encode(&digest);
+    assert!(basilisk::STANDARD.decode(text.as_bytes()).unwrap() == digest.to_vec());
 }
 ```
 
