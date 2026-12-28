@@ -9,7 +9,7 @@ use std::process::Command;
 
 use rack_e2e::*;
 use rack_publish::Built;
-use rack_registrytest::{Catalog, Origin, Outcome};
+use rack_registrytest::{Origin, Outcome};
 use serde_json::Value;
 
 use crate::publication::{Registry, commit_project};
@@ -38,7 +38,8 @@ struct Maker<'a> {
     origin: &'a Origin,
     toolchain: String,
     registry: Registry,
-    published: i64,
+    /// The number of the catalog that is served.
+    catalog: i64,
 }
 
 impl Maker<'_> {
@@ -52,8 +53,8 @@ impl Maker<'_> {
         let out = self.site.path().join(format!("build-{name}-{version}"));
         let b = self.registry.build(&self.a, &listed, &self.toolchain, &out, text(&prepared["sha256"]));
         self.registry.publish(&self.a, self.origin, &listed, &self.toolchain, &out, &b);
-        self.published += 1;
-        self.registry.deploy(&self.a, self.origin, self.published);
+        self.catalog += 1;
+        self.registry.deploy(&self.a, self.origin, self.catalog);
         (table, b)
     }
 }
@@ -77,13 +78,14 @@ pub fn a_program_is_published_and_installed() -> Outcome {
     let origin = public_origin()?;
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone()], cans: vec![], files: vec![], before: None });
     let site = Site::new("e2e-programs", &origin);
     let a = site.place("a");
+    // Every catalog is the registry's own: rack refuses another one with the number of one that it trusts.
+    let registry = Registry::start(&rack, &site, &a, &toolchain);
+    registry.deploy(&a, &origin, 1);
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
     a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
-    let registry = Registry::start(&rack, &site, &a, &toolchain);
-    let mut maker = Maker { rack: &rack, a, site: &site, origin: &origin, toolchain: manifest.id.clone(), registry, published: 0 };
+    let mut maker = Maker { rack: &rack, a, site: &site, origin: &origin, toolchain: manifest.id.clone(), registry, catalog: 1 };
 
     // A library, and the program that uses it.
     let work = maker.a.work();
