@@ -203,9 +203,9 @@ unless `rack verify` proved it here: rack warns of it by name, and proves your o
 against what it promises. A program that uses one is not proved as a whole.
 
 rack prints the path of the program, or of a library crate's compiled interface, which is
-in rack's cache; `rack path` prints it again. Where the files, the lock, the toolchain, the
-build's options and rack are the same as for the last build, that one is used, and rack
-says so. rack never locks again on its own: a stale lock fails with status 5.",
+in rack's cache; `rack path` prints it again. Where the files, the lock, the toolchain,
+the build's options and rack are the same as for the last build, that one is used, and
+rack says so. rack never locks again on its own: a stale lock fails with status 5.",
         result: "{target, artifactPath, unchangedSince, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}]}, unchangedSince null for a new build, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, unchangedSince, verdict, reach}]",
         ..PLAIN
     },
