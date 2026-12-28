@@ -330,7 +330,7 @@ impl Reports {
         }
         match (result, kept) {
             (Ok(()), kept) => kept.map(|_| ()),
-            (Err(e), Ok(Some(log))) if matches!(e.code, Code::BuildFailed | Code::ProofFailed | Code::TestFailed) => Err(e.with("log", log.to_string_lossy())),
+            (Err(e), Ok(Some(log))) if matches!(e.code, Code::BuildFailed | Code::ProofFailed | Code::TestFailed | Code::Unfinished) => Err(e.with("log", log.to_string_lossy())),
             (Err(e), Ok(_)) => Err(e),
             (Err(e), Err(why)) => Err(e.with("logNotKept", why.to_string())),
         }
@@ -901,6 +901,7 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
         Trial::Passed => pr.p.home().logged("check", None, false),
         Trial::DoesNotCompile(report) => failed(Code::BuildFailed, &format!("{name} does not compile"), report),
         Trial::DoesNotProve(report) => failed(Code::ProofFailed, "a proof does not check", report),
+        Trial::Refused(report) => failed(Code::BuildFailed, &format!("{name} does not pass: it does not compile, or a proof does not check, and the step that tells which was ended"), report),
     }
 }
 

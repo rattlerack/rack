@@ -203,33 +203,6 @@ While you edit, `rack check` finds the same errors in your code, contracts and p
 `rack check NAME` shows only the goals of the functions whose names start with NAME. Only a build gives the
 verdict.
 
-### A limit that stops a build
-
-A build or check that passes 4 hours, or writes more output than it may, is stopped and fails. Two other limits make a step of it
-fail, and rack then names the limit and not the step, since a proof step that could not go on decides nothing about its proof:
-
-```text
-error: bazel build reached rack's limit of 1024 processes and threads, so it did not finish, and that decides nothing about the code or its proofs
-error: bazel build ran out of memory, so it did not finish, and that decides nothing about the code or its proofs: ...
-```
-
-- **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
-  that starts many.
-- **Memory**: 24 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
-
-In both, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four. It takes longer, and gives the same result.
-
-If one crate of yours is so large that proving it runs out of memory all the same, say so in its `rack.toml`, above `[dependencies]`:
-
-```toml
-large = true
-```
-
-Then run `rack lock`, which writes `large = True` into `BUILD.bazel`. The crate's theorem is proved with 4 threads in place of 12, since each takes
-memory of its own, and no other theorem runs beside it. It takes longer, and proves the same;
-the first build after you set it, or take it out, proves that theorem again. Leave it out of a crate that builds without it:
-it needs rack 0.337 or newer, and [an older rack refuses a published can that has it](../reference/registry.md#a-can-with-a-key-that-an-older-rack-does-not-know).
-
 ## IO, LOCKED (exit 7)
 
 A file could not be read or written (check permissions and free space), or another rack command
@@ -256,3 +229,47 @@ commit: commit the files it names, or restore them. See
 ## INTERNAL (exit 9)
 
 A defect in rack. Report it with the command, its `--json` output and `rack --version`.
+
+## UNFINISHED (exit 10)
+
+The build, a proof, a test run or a check was ended before it had an answer. That decides nothing about your code or its proofs, so change
+neither: do what the message says about the cause, and run the command again. rack keeps no result of a step that was ended.
+
+### A step that a signal ended
+
+```text
+error: //:app (RattleTheorem) was ended by SIGTERM, so it did not finish, and that decides nothing about the code or its proofs
+```
+
+- **`SIGTERM`, `SIGKILL`, `SIGINT`**: rack did not send it. Look first for a guard against full memory on your computer, such as
+  `earlyoom` or `systemd-oomd`, whose log names what it ended. Then give the build more memory, as below.
+- **`SIGSEGV`, `SIGABRT`, `SIGILL`, `SIGTRAP`**: the compiler or the prover crashed. If it does so each time, report it with the log.
+
+A command that you end yourself, with Ctrl-C, is `CANCELLED` (exit 130).
+
+### A limit that stops a build
+
+A build or check that passes 4 hours, or writes more output than it may, is stopped. Two other limits make a step of it
+fail, and rack then names the limit and not the step:
+
+```text
+error: bazel build reached rack's limit of 1024 processes and threads, so it did not finish, and that decides nothing about the code or its proofs
+error: bazel build ran out of memory, so it did not finish, and that decides nothing about the code or its proofs: ...
+```
+
+- **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
+  that starts many.
+- **Memory**: 24 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
+
+In both, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four. It takes longer, and gives the same result.
+
+If one crate of yours is so large that proving it runs out of memory all the same, say so in its `rack.toml`, above `[dependencies]`:
+
+```toml
+large = true
+```
+
+Then run `rack lock`, which writes `large = True` into `BUILD.bazel`. The crate's theorem is proved with 4 threads in place of 12, since each takes
+memory of its own, and no other theorem runs beside it. It takes longer, and proves the same;
+the first build after you set it, or take it out, proves that theorem again. Leave it out of a crate that builds without it:
+it needs rack 0.337 or newer, and [an older rack refuses a published can that has it](../reference/registry.md#a-can-with-a-key-that-an-older-rack-does-not-know).

@@ -223,21 +223,66 @@ pub enum Over {
     Processes,
 }
 
+/// Why a command that was ended decides nothing, after what ended it.
+const UNDECIDED: &str = "so it did not finish, and that decides nothing about the code or its proofs";
+
+/// How a command ended that gave no answer of its own, by its status: 128 plus the signal that ended it, or what a shell says of
+/// one that it could not start. `None` for a status that the command chose.
+pub(crate) fn no_answer(status: i32) -> Option<String> {
+    match status {
+        126 | 127 => Some(format!("could not be started (status {status})")),
+        129..=192 => Some(format!("was ended by {}", signal_name(status - 128))),
+        _ => None,
+    }
+}
+
+fn signal_name(signal: i32) -> String {
+    let named = [
+        (libc::SIGHUP, "SIGHUP"), (libc::SIGINT, "SIGINT"), (libc::SIGQUIT, "SIGQUIT"), (libc::SIGILL, "SIGILL"), (libc::SIGTRAP, "SIGTRAP"),
+        (libc::SIGABRT, "SIGABRT"), (libc::SIGBUS, "SIGBUS"), (libc::SIGFPE, "SIGFPE"), (libc::SIGKILL, "SIGKILL"), (libc::SIGSEGV, "SIGSEGV"),
+        (libc::SIGPIPE, "SIGPIPE"), (libc::SIGALRM, "SIGALRM"), (libc::SIGTERM, "SIGTERM"), (libc::SIGXCPU, "SIGXCPU"), (libc::SIGXFSZ, "SIGXFSZ"), (libc::SIGSYS, "SIGSYS"),
+    ];
+    named.iter().find(|(n, _)| *n == signal).map_or_else(|| format!("signal {signal}"), |(_, name)| name.to_string())
+}
+
+/// The failure of what ended without an answer, as `how` says. `status` is its own, when it is known.
+pub fn unfinished(how: &str, status: Option<i32>) -> Error {
+    let e = Error::new(Code::Unfinished, format!("{how}, {UNDECIDED}"));
+    let Some(signal) = status.filter(|s| (129..=192).contains(s)).map(|s| s - 128) else { return e.hint("run the command again") };
+    let crashed = [libc::SIGILL, libc::SIGTRAP, libc::SIGABRT, libc::SIGBUS, libc::SIGFPE, libc::SIGSEGV, libc::SIGSYS].contains(&signal);
+    let hint = if crashed {
+        "it crashed: run the command again, and if it ends so each time, report it with the log"
+    } else {
+        "rack did not end it: something else on this computer did, such as a guard against full memory. Run the command again, with more memory free"
+    };
+    e.hint(hint).with("signal", signal_name(signal))
+}
+
 impl RunResult {
+    /// The failure of `what`, when a signal ended it or it could not start, with the end of all that it `said`.
+    pub fn without_answer(&self, what: &str, said: &str) -> Option<Error> {
+        let how = no_answer(self.exit_code)?;
+        Some(unfinished(&format!("{what} {how}"), Some(self.exit_code)).with("diagnostics", crate::report::plain(&crate::bazel::last_lines(said, 20))))
+    }
+
+    /// The failure of `what`, when the watchdog ended it.
+    pub fn watchdog_ended(&self, what: &str) -> Option<Error> {
+        self.ended().map(|why| Error::new(Code::Unfinished, format!("{what} was ended: {why}, {UNDECIDED}")))
+    }
+
     /// The failure of `what`, when a limit of its cgroup stopped it: what a compiler or a prover said
     /// then came of that, such as a step that could not start a thread, and decides nothing. A command
     /// that got by with fewer processes than it asked for did not fail. The end of all that it `said`
     /// goes with it, which may show what started too many.
-    pub fn limit_reached(&self, code: Code, what: &str, limits: &Limits, said: &str) -> Option<Error> {
+    pub fn limit_reached(&self, what: &str, limits: &Limits, said: &str) -> Option<Error> {
         let said = || crate::report::plain(&crate::bazel::last_lines(said, 20));
-        let undecided = "so it did not finish, and that decides nothing about the code or its proofs";
         if self.exit_code != 0 && self.pids_denied > 0 {
-            let e = Error::new(code, format!("{what} reached rack's limit of {} processes and threads, {undecided}", limits.pids));
+            let e = Error::new(Code::Unfinished, format!("{what} reached rack's limit of {} processes and threads, {UNDECIDED}", limits.pids));
             return Some(e.hint("run it on fewer CPUs, which starts fewer at once: put `taskset -c 0-3` before the command").with("diagnostics", said()));
         }
         if self.oom_kills > 0 {
             // The kernel counts here what it ends for want of the machine's memory too.
-            let e = Error::new(code, format!("{what} ran out of memory, {undecided}: the kernel ended one of its processes. Its limit is {} GiB, and this machine may have had less to give", limits.memory_bytes as f64 / (1u64 << 30) as f64));
+            let e = Error::new(Code::Unfinished, format!("{what} ran out of memory, {UNDECIDED}: the kernel ended one of its processes. Its limit is {} GiB, and this machine may have had less to give", limits.memory_bytes as f64 / (1u64 << 30) as f64));
             return Some(e.hint("close what else uses memory, another rack among them, or run it on fewer CPUs, which takes less: put `taskset -c 0-3` before the command").with("diagnostics", said()));
         }
         None

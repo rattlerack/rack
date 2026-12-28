@@ -254,20 +254,37 @@ fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
     for (script, says) in [("crowded", format!("reached rack's limit of {number} processes and threads, so it did not finish, and that decides nothing")), ("starved", "ran out of memory, so it did not finish, and that decides nothing".into())] {
         for command in ["build", "test", "verify", "check"] {
             let e = w.rack("app", &[command]).build(script).terminals(false, false, false).run();
-            assert!(e.code == 6 && e.stderr.contains(&says) && e.stderr.contains("taskset -c 0-3"), "{command}: {e:?}");
+            assert!(e.code == 10 && e.stderr.contains(&says) && e.stderr.contains("taskset -c 0-3"), "{command}: {e:?}");
             // The end of what the build said goes with it.
             assert!(!e.stderr.contains("a proof does not check") && e.stderr.contains("diagnostics: "), "{command}: {e:?}");
         }
         // The kernel may end Bazel itself, or refuse it a thread, while it writes its build events.
         for events in ["cut", "nothing"] {
             let e = w.rack("app", &["build"]).build(script).env("RACK_WORLD_EVENTS", Some(events)).terminals(false, false, false).run();
-            assert!(e.code == 6 && e.stderr.contains(&says) && !e.stderr.contains("do not parse"), "{events}: {e:?}");
+            assert!(e.code == 10 && e.stderr.contains(&says) && !e.stderr.contains("do not parse"), "{events}: {e:?}");
         }
         let e = w.rack("app", &["--json", "build"]).build(script).run();
-        assert!(records(&e).last().unwrap()["error"]["code"] == "BUILD_FAILED", "{e:?}");
+        assert!(records(&e).last().unwrap()["error"]["code"] == "UNFINISHED", "{e:?}");
     }
     for command in ["build", "check"] {
         assert_eq!(w.rack("app", &[command]).build("squeezed").run().code, 0, "{command}");
+    }
+}
+
+// Nor does one that a signal ended, whoever sent it: the failure names the step and the signal, for a person and for a program.
+#[test]
+fn a_step_that_a_signal_ended_is_not_finished() {
+    let w = world("ended");
+    for (script, signal, hint) in [("terminated", "SIGTERM", "rack did not end it"), ("killed", "SIGKILL", "rack did not end it"), ("crashed", "SIGSEGV", "it crashed")] {
+        for (command, what) in [("build", "//:app (RattleTheorem)"), ("test", "(RattleTheorem)"), ("verify", "(RattleTheorem)"), ("check", "the check")] {
+            let e = w.rack("app", &[command]).build(script).terminals(false, false, false).run();
+            let says = format!("{what} was ended by {signal}, so it did not finish, and that decides nothing about the code or its proofs");
+            assert!(e.code == 10 && e.stderr.contains(&says) && e.stderr.contains(hint) && !e.stderr.contains("does not check"), "{command}: {e:?}");
+            let e = w.rack("app", &["--json", command]).build(script).run();
+            let last = records(&e).pop().unwrap();
+            let error = &last["error"];
+            assert!(e.code == 10 && error["code"] == "UNFINISHED" && error["details"]["signal"] == signal && error["message"].as_str().unwrap().contains(&says), "{command}: {e:?}");
+        }
     }
 }
 

@@ -24,6 +24,8 @@ pub enum Code {
     BuildFailed,
     ProofFailed,
     TestFailed,
+    /// A build, a proof or a check was ended before it had an answer, which decides nothing.
+    Unfinished,
     Io,
     Locked,
     Policy,
@@ -33,7 +35,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, in section 8.1's order.
-    pub const ALL: [Code; 20] = [
+    pub const ALL: [Code; 21] = [
         Code::InvalidArgument,
         Code::InvalidManifest,
         Code::UnsupportedHost,
@@ -49,6 +51,7 @@ impl Code {
         Code::BuildFailed,
         Code::ProofFailed,
         Code::TestFailed,
+        Code::Unfinished,
         Code::Io,
         Code::Locked,
         Code::Policy,
@@ -74,6 +77,7 @@ impl Code {
             Code::BuildFailed => "BUILD_FAILED",
             Code::ProofFailed => "PROOF_FAILED",
             Code::TestFailed => "TEST_FAILED",
+            Code::Unfinished => "UNFINISHED",
             Code::Io => "IO",
             Code::Locked => "LOCKED",
             Code::Policy => "POLICY",
@@ -85,7 +89,7 @@ impl Code {
     /// The exit status of a failure with this code: 2 invalid invocation or manifest, 3 missing
     /// prerequisite, 4 network, authenticity or revocation, 5 resolution or stale lock, 6
     /// build, test or proof, 7 I/O, state integrity or concurrent operation, 8 publication
-    /// policy, 9 internal, 130 cancelled by the user. A yanked release fails resolution: yanking stops new locks.
+    /// policy, 9 internal, 10 ended before it had an answer, 130 cancelled by the user. A yanked release fails resolution: yanking stops new locks.
     pub fn exit_status(self) -> i32 {
         match self {
             Code::InvalidArgument | Code::InvalidManifest => 2,
@@ -96,6 +100,7 @@ impl Code {
             Code::Io | Code::Locked => 7,
             Code::Policy => 8,
             Code::Internal => 9,
+            Code::Unfinished => 10,
             Code::Cancelled => 130,
         }
     }
@@ -372,6 +377,7 @@ mod tests {
             (Code::BuildFailed, 6, "BUILD_FAILED"),
             (Code::ProofFailed, 6, "PROOF_FAILED"),
             (Code::TestFailed, 6, "TEST_FAILED"),
+            (Code::Unfinished, 10, "UNFINISHED"),
             (Code::Io, 7, "IO"),
             (Code::Locked, 7, "LOCKED"),
             (Code::Policy, 8, "POLICY"),

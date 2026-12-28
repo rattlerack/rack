@@ -237,10 +237,12 @@ fn a_failure_on_the_same_files_takes_the_build_back() {
         ("a proof fails in rack test NAME", named, proof("//:app"), Code::ProofFailed, true),
         ("a proof of a test fails in rack test", test, proof("//:app_test"), Code::ProofFailed, false),
         ("a test fails", test, Fails::Test, Code::TestFailed, false),
-        ("memory runs out in rack verify", verify, Fails::ShortOfMemory("//:app", "RattleTheorem"), Code::BuildFailed, false),
-        ("memory runs out in rack test", test, Fails::ShortOfMemory("//:app", "RattleTheorem"), Code::BuildFailed, false),
+        ("memory runs out in rack verify", verify, Fails::ShortOfMemory("//:app", "RattleTheorem"), Code::Unfinished, false),
+        ("memory runs out in rack test", test, Fails::ShortOfMemory("//:app", "RattleTheorem"), Code::Unfinished, false),
         ("Bazel fails in rack verify", verify, Fails::Bazel, Code::BuildFailed, false),
-        ("rack verify is cancelled", verify, Fails::Cancelled, Code::BuildFailed, false),
+        ("rack verify is cancelled", verify, Fails::Cancelled, Code::Unfinished, false),
+        ("a prover is ended in rack verify", verify, Fails::Ended("//:app", "RattleTheorem", 143), Code::Unfinished, false),
+        ("the compiler is ended in rack test", test, Fails::Ended("//:app", "RattleObject", 137), Code::Unfinished, false),
     ];
     let f = Fixture::new();
     let (e, m, dir) = (f.env(), machine(), app(&f));

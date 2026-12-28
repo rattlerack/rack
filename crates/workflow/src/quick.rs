@@ -43,12 +43,17 @@ fn script_names(of: Of) -> [&'static str; 2] {
 /// Where the names of the proof files go in the script.
 const PROOF_WORDS: &str = "@RACK_PROOF_WORDS@";
 
-/// Runs the trial whose two scripts it is given and, when it fails, the step that reads the source
-/// alone, to tell a crate that does not compile (3) from one whose proofs do not check (4). The
-/// file that a trial leaves when it proves nothing is never an earlier trial's.
-const RUN: &str = "cd _main; trial=$1 source=$2; shift 2; rm -f \"$RATTLE_DEV_STATE/theorem\"; status=0; bash \"../$trial\" \"$@\" || status=$?; [ $status -ne 0 ] || exit 0; [ $status -lt 125 ] || exit $status; bash \"../$source\" > /dev/null 2>&1 || exit 3; exit 4";
+/// Runs the trial whose two scripts it is given and, when it refuses the crate, the step that reads the source alone, to tell a
+/// crate that does not compile (3) from one whose proofs do not check (4). The compiler refuses with 1. A trial that a signal
+/// ended, or that could not start, has no answer, and its status is the script's; any other status is none either (125). Where the second
+/// step has no answer, the crate is refused all the same (5). The file that a trial leaves when it proves nothing is never an
+/// earlier trial's.
+const RUN: &str = "cd _main; trial=$1 source=$2; shift 2; rm -f \"$RATTLE_DEV_STATE/theorem\"; status=0; bash \"../$trial\" \"$@\" || status=$?; \
+case $status in 0) exit 0;; 1) ;; *) [ $status -lt 125 ] || exit $status; exit 125;; esac; \
+bash \"../$source\" > /dev/null 2>&1 || status=$((status + $?)); case $status in 1) exit 4;; 2) exit 3;; *) exit 5;; esac";
 const DOES_NOT_COMPILE: i32 = 3;
 const DOES_NOT_PROVE: i32 = 4;
+const REFUSED: i32 = 5;
 
 /// What a quick check works on.
 pub struct Quick<'a> {
@@ -78,6 +83,15 @@ pub enum Trial {
     /// The compiler's own report.
     DoesNotCompile(String),
     DoesNotProve(String),
+    /// It does not compile, or a proof of it does not check: what tells the two apart was ended.
+    Refused(String),
+}
+
+/// How one trial ended.
+enum Tried {
+    Answered(Answer, String),
+    /// It refused the crate, with this report, and rack cannot tell for which of the two reasons.
+    Refused(String),
 }
 
 fn io_err(what: impl Into<String>) -> impl FnOnce(std::io::Error) -> Error {
@@ -473,8 +487,16 @@ impl<'a> Quick<'a> {
     /// other trial to report it.
     fn trials_in(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path) -> Result<Trial> {
         let staged = self.stage(cancel, s.root(), temp)?;
-        let (tests, tests_said) = self.try_one(cancel, s, only, temp, &staged, Of::WithTests)?;
-        let (shipped, shipped_said) = if goes_on(tests) { self.try_one(cancel, s, only, temp, &staged, Of::Shipped)? } else { (Answer::NotRun, String::new()) };
+        // A refusal of either is the check's, whatever the other would say.
+        let (tests, tests_said) = match self.try_one(cancel, s, only, temp, &staged, Of::WithTests)? {
+            Tried::Answered(answer, said) => (answer, said),
+            Tried::Refused(report) => return Ok(Trial::Refused(report)),
+        };
+        let (shipped, shipped_said) = match goes_on(tests).then(|| self.try_one(cancel, s, only, temp, &staged, Of::Shipped)).transpose()? {
+            Some(Tried::Answered(answer, said)) => (answer, said),
+            Some(Tried::Refused(report)) => return Ok(Trial::Refused(report)),
+            None => (Answer::NotRun, String::new()),
+        };
         let of = |of: Of| if of == Of::WithTests { tests_said.clone() } else { shipped_said.clone() };
         let name = &self.st.targets[0];
         match (say(tests, shipped), only) {
@@ -525,7 +547,7 @@ impl<'a> Quick<'a> {
     }
 
     /// Runs one trial over its own cache, and gives its answer with all that it wrote.
-    fn try_one(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path, staged: &TrialInputs, of: Of) -> Result<(Answer, String)> {
+    fn try_one(&self, cancel: &Cancel, s: &dyn Confine, only: Option<&str>, temp: &Path, staged: &TrialInputs, of: Of) -> Result<Tried> {
         let (cache, out) = match of {
             Of::WithTests => (&self.tests, temp.join("out-tests")),
             Of::Shipped => (&self.shipped, temp.join("out-shipped")),
@@ -560,21 +582,21 @@ impl<'a> Quick<'a> {
         };
         let ended = s.run(cancel, &spec)?;
         let said = String::from_utf8_lossy(&said.lock().expect("the check's output is never poisoned")).into_owned();
-        if let Some(why) = ended.ended() {
-            return Err(Error::new(Code::BuildFailed, format!("the check was ended: {why}")));
-        }
-        if let Some(e) = ended.limit_reached(Code::BuildFailed, "the check", &self.st.limits, &said) {
+        if let Some(e) = ended.watchdog_ended("the check").or_else(|| ended.limit_reached("the check", &self.st.limits, &said)).or_else(|| ended.without_answer("the check", &said)) {
             return Err(e);
         }
         let Some(answer) = answer(&self.st.targets[0], ended.exit_code, &said, only) else {
-            return Err(Error::new(Code::BuildFailed, format!("the check failed with status {}", ended.exit_code)).with("diagnostics", said));
+            if ended.exit_code == REFUSED {
+                return Ok(Tried::Refused(said));
+            }
+            return Err(rack_bazel::unfinished("the check ended without an answer of the prover's", None).with("diagnostics", rack_bazel::excerpt(&said)));
         };
         // A failed trial's cache serves the next one as well.
         let made = out.join("trees").join(STATE);
         if made.is_dir() {
             cache.put(&made, &BTreeMap::new())?;
         }
-        Ok((answer, said))
+        Ok(Tried::Answered(answer, said))
     }
 }
 
@@ -609,7 +631,7 @@ struct TrialInputs {
 }
 
 /// What a trial of the crate `name` answered, from its status and all that it wrote; `None` for a
-/// status that no trial ends with. A status of 0 is a pass only with the line that Rattle's script
+/// status that is no answer, or that does not say which it is. A status of 0 is a pass only with the line that Rattle's script
 /// ends a pass with: a trial that checked nothing has that status too.
 fn answer(name: &str, status: i32, said: &str, only: Option<&str>) -> Option<Answer> {
     let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
@@ -619,7 +641,7 @@ fn answer(name: &str, status: i32, said: &str, only: Option<&str>) -> Option<Ans
         0 if last == format!("{name} has no tests to prove.") => Answer::NoTests,
         0 => Answer::Unclear,
         DOES_NOT_COMPILE => Answer::DoesNotCompile,
-        DOES_NOT_PROVE if only.is_some_and(|only| said.contains(&format!("no function's name starts with `{only}`"))) => Answer::NoName,
+        DOES_NOT_PROVE | REFUSED if only.is_some_and(|only| said.contains(&format!("no function's name starts with `{only}`"))) => Answer::NoName,
         DOES_NOT_PROVE => Answer::DoesNotProve,
         _ => return None,
     })
@@ -791,6 +813,33 @@ mod tests {
     }
 
     // The lines are those that Rattle's bazel/dev.bzl ends a trial with.
+    // The script that a check runs, on stand-ins for the trial and for the step that reads the source alone.
+    #[test]
+    fn a_refusal_stays_one_and_what_was_ended_is_no_answer() {
+        let home = rack_registrytest::Home::new("quick-run");
+        fs::create_dir_all(home.path().join("_main")).unwrap();
+        for (trial, source, want) in [
+            ("exit 0", "exit 1", 0),
+            ("exit 1", "exit 0", DOES_NOT_PROVE),
+            ("exit 1", "exit 1", DOES_NOT_COMPILE),
+            ("exit 1", "kill -TERM $$", REFUSED),
+            ("exit 1", "kill -KILL $$", REFUSED),
+            ("exit 1", "exit 127", REFUSED),
+            ("kill -TERM $$", "exit 1", 143),
+            ("kill -KILL $$", "exit 0", 137),
+            ("kill -SEGV $$", "exit 1", 139),
+            ("exit 127", "exit 1", 127),
+            ("exit 3", "exit 1", 125),
+        ] {
+            fs::write(home.path().join("trial"), trial).unwrap();
+            fs::write(home.path().join("source"), source).unwrap();
+            let ran = std::process::Command::new("bash").args(["-c", RUN, "rack-check", "trial", "source"]).env("RATTLE_DEV_STATE", home.path()).current_dir(home.path()).output().unwrap();
+            assert_eq!(ran.status.code(), Some(want), "{trial}, then {source}: {ran:?}");
+        }
+        assert_eq!(answer("demo", REFUSED, "error: x\n", None), None);
+        assert_eq!(answer("demo", REFUSED, "error: no function's name starts with `next`\n", Some("next")), Some(Answer::NoName));
+    }
+
     #[test]
     fn a_status_of_0_is_a_pass_only_when_the_trial_says_so() {
         let passes = "demo passes its trial. Only a build checks the rest, and gives a verdict.\n";

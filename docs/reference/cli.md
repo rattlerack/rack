@@ -618,6 +618,7 @@ A check that fails says nothing. It is recorded for `rack doctor`, and tried aga
 | 7 | `IO`, `LOCKED` | A file could not be read or written, or another rack operation holds the lock. |
 | 8 | `POLICY` | A can breaks the registry's publication policy. |
 | 9 | `INTERNAL` | A defect in rack. |
+| 10 | `UNFINISHED` | The build, a proof, a test run or a check was ended before it had an answer: by a signal, a limit or a crash, or it could not start. It decides nothing about the code or its proofs. |
 | 130 | `CANCELLED` | You cancelled the command with Ctrl-C, or declined its question. |
 
 `rack run` exits with the program's own status once the program has started.
@@ -638,6 +639,9 @@ the message; `--json` gives them in `error.details`:
 | `notRun` | a number, from `test NAME`: how many tests NAME left out; left out itself when there are none |
 | `notChecked` | from `check` in a workspace: the members after the one that failed, which it did not get to, with commas between |
 | `logNotKept` | in place of `log`: why the reports could not be written |
+| `signal` | with `UNFINISHED`: the name of the signal that ended the step, such as `SIGTERM`, when one did |
+
+What was ended before it had an answer (exit 10) names what ended it, and has no `failures`.
 
 A failure of the compiler, a proof's included, has `message`; `file`, `line` and `column` when the compiler gives
 them; [`goals`](#a-goal-under---json), up to 10; `moreGoals`, how many more the log has; `advice`, what the compiler says below the

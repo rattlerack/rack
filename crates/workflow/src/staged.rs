@@ -734,7 +734,7 @@ impl StagedRun {
             Code::BuildFailed | Code::ProofFailed => {
                 let tests: Vec<String> = st.targets.iter().map(|n| format!(":{}", rack_project::test_target(n))).collect();
                 let of_tests = |label: &str| tests.iter().any(|t| label.ends_with(t.as_str()));
-                if o.failed_actions.iter().all(|a| of_tests(&a.label)) { Ended::TestsFailed } else { Ended::Failed }
+                if o.failed_actions.iter().filter(|a| a.no_answer().is_none()).all(|a| of_tests(&a.label)) { Ended::TestsFailed } else { Ended::Failed }
             }
             _ => Ended::Unfinished,
         }

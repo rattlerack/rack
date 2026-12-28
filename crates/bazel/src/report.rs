@@ -142,7 +142,7 @@ fn bounded(lines: &[&str]) -> String {
 
 /// The start of what went wrong in Bazel's output: from its first error, or its last lines when
 /// it names none.
-pub(crate) fn excerpt(output: &str) -> String {
+pub fn excerpt(output: &str) -> String {
     let text = plain(output);
     let lines: Vec<&str> = text.trim_end().lines().collect();
     match lines.iter().position(|l| l.starts_with("ERROR:") || l.starts_with("FATAL:")) {

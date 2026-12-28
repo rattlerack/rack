@@ -72,7 +72,8 @@ to a program.
 
 Exit status: 0 success, 2 invalid invocation, 3 missing toolchain, host or cache
 prerequisite, 4 network, authenticity or revocation, 5 resolution, 6 build, test or proof,
-7 I/O or concurrent operation, 8 policy, 9 internal, 130 cancelled.
+7 I/O or concurrent operation, 8 policy, 9 internal, 10 ended before it had an answer,
+130 cancelled.
 
 Rattle is experimental research software; a proof rack reports is checked by that
 research toolchain, not a production-safety guarantee.

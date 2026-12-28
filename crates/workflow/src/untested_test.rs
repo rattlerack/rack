@@ -22,6 +22,8 @@ pub(crate) enum Fails {
     Nothing,
     /// An action of this kind of this target.
     Action(&'static str, &'static str),
+    /// An action of this kind of this target, which ended with this status and no answer.
+    Ended(&'static str, &'static str, i32),
     /// The test target, whose harness ran.
     Test,
     /// The same action, once the kernel has ended a process for want of memory.
@@ -78,8 +80,14 @@ impl Confine for Played {
         for t in targets.iter().filter(|_| has("test")).filter(|t| t.ends_with("_test")) {
             events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"{}\"}}}}\n", if self.fails == Fails::Test { "FAILED" } else { "PASSED" }));
         }
-        if let Fails::Action(label, kind) | Fails::ShortOfMemory(label, kind) = self.fails {
-            events.push_str(&format!("{{\"id\":{{}},\"action\":{{\"success\":false,\"label\":\"@@{label}\",\"type\":\"{kind}\"}}}}\n"));
+        let failed = match self.fails {
+            Fails::Action(label, kind) => Some((label, kind, 1)),
+            Fails::ShortOfMemory(label, kind) => Some((label, kind, 137)),
+            Fails::Ended(label, kind, status) => Some((label, kind, status)),
+            _ => None,
+        };
+        if let Some((label, kind, status)) = failed {
+            events.push_str(&format!("{{\"id\":{{}},\"action\":{{\"success\":false,\"exitCode\":1,\"label\":\"@@{label}\",\"type\":\"{kind}\",\"failureDetail\":{{\"spawn\":{{\"code\":\"NON_ZERO_EXIT\",\"spawnExitCode\":{status}}}}}}}}}\n"));
         }
         events.push_str("{\"id\":{},\"finished\":{}}\n");
         for log in &spec.logs {

@@ -32,7 +32,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 15] = [
+    let tests: [Test; 16] = [
+        ("a_step_that_a_signal_ended_decides_nothing", a_step_that_a_signal_ended_decides_nothing),
         ("a_name_runs_its_tests_with_every_proof_checked", a_name_runs_its_tests_with_every_proof_checked),
         ("a_name_changes_nothing_that_is_built", a_name_changes_nothing_that_is_built),
         ("a_limit_that_stops_a_build_or_check_is_named", a_limit_that_stops_a_build_or_check_is_named),
@@ -370,12 +371,12 @@ fn a_limit_that_stops_a_build_or_check_is_named() -> Outcome {
         let (run, err) = build_staged(&Cancel::new(), &s, &Staged { limits, ..whole.clone() }, &home.path().join(format!("out-{what}")));
         let e = err.expect_err(what);
         // Memory may run out before the build, as Bazel resolves.
-        assert!((e.code == Code::BuildFailed || what == "memory" && e.code == Code::Resolution) && e.to_string().contains(says) && !e.to_string().contains("does not check"), "{what}: {e}\n{}", diagnostics(&run));
+        assert!(e.code == Code::Unfinished && e.to_string().contains(says) && !e.to_string().contains("does not check"), "{what}: {e}\n{}", diagnostics(&run));
     }
     // A trial has few threads: a process for each job, two for each of its CPUs, and the shells.
     let few = Staged { limits: Limits { pids: 8, ..whole.limits }, ..whole.clone() };
     let e = quick(&s, &few, &prepared, None).0.expect_err("a check of 8 processes and threads");
-    assert!(e.code == Code::BuildFailed && e.to_string().contains("the check reached rack's limit of 8 processes and threads"), "{e}");
+    assert!(e.code == Code::Unfinished && e.to_string().contains("the check reached rack's limit of 8 processes and threads"), "{e}");
     Ok(())
 }
 
@@ -597,6 +598,82 @@ fn a_library_without_tests_is_built_as_one() -> Outcome {
 }
 
 /// Runs the quick check of a staged project as rack check does, with its lines.
+/// Ends the first process of the toolchain's compiler that this process has below it, that runs `step` of the crate `name`, with
+/// `signal`. It says whether there was one before `done`.
+fn end_step(step: &'static str, name: &'static str, signal: i32, done: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<bool> {
+    let parent = |pid: u32| -> Option<u32> {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse().ok()
+    };
+    let runs_it = move |pid: u32| {
+        let line = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let words: Vec<String> = line.split(|b| *b == 0).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
+        words[0].rsplit('/').next() == Some("rattle") && words.get(1).is_some_and(|w| w == step) && words.iter().any(|w| w.contains(name))
+            && std::iter::successors(Some(pid), |p| parent(*p)).take_while(|p| *p > 1).any(|p| p == std::process::id())
+    };
+    std::thread::spawn(move || {
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            for pid in fs::read_dir("/proc").unwrap().flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok()) {
+                if runs_it(pid) {
+                    // SAFETY: a signal to a process of this test's own sandbox.
+                    return unsafe { libc::kill(pid as i32, signal) } == 0;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    })
+}
+
+// The compiler or the prover that a signal ends, whoever sent it, has no answer: the build is not finished, names the step and
+// the signal, and leaves nothing of that step for a later build to take. A check says the same of its trial.
+fn a_step_that_a_signal_ended_decides_nothing() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("ended");
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
+    let own = home.path().join("own");
+    fs::create_dir_all(&own).unwrap();
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    // As a build that keeps what it proves: the rules run its proof steps under a script of theirs.
+    let keeping = Staged { results: Some(rack_bazel::KeptResults { folders: vec![("own".into(), own)], gather: true }), ..st.clone() };
+    let ending = |step: &'static str, signal: i32, run: &dyn Fn() -> Option<rack_failure::Error>| {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ender = end_step(step, "example", signal, done.clone());
+        let err = run();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(ender.join().unwrap(), "no {step} step ran: {err:?}");
+        err.unwrap_or_else(|| panic!("{step} was ended, and the run passed"))
+    };
+    let undecided = |e: &rack_failure::Error, says: &str| {
+        assert!(e.code == Code::Unfinished && e.to_string().contains(says) && e.to_string().contains("that decides nothing") && !e.to_string().contains("does not check"), "{says}: {e}");
+    };
+    for (step, mnemonic, signal, name, st) in [
+        ("contracts", "RattleContracts", libc::SIGTERM, "SIGTERM", &st),
+        ("typing", "RattleTyping", libc::SIGKILL, "SIGKILL", &st),
+        ("theorem", "RattleTheorem", libc::SIGSEGV, "SIGSEGV", &keeping),
+        ("object", "RattleObject", libc::SIGTERM, "SIGTERM", &st),
+    ] {
+        let out = home.path().join(format!("out-{step}"));
+        let e = ending(step, signal, &|| build_staged(&Cancel::new(), &s, st, &out).1.err());
+        undecided(&e, &format!("({mnemonic}) was ended by {name}"));
+        let kept = std::process::Command::new("find").arg(out.join(rack_bazel::GATHERED)).args(["-name", &format!("*.{step}.record")]).output().unwrap().stdout;
+        assert!(kept.is_empty(), "{step}: {}", String::from_utf8_lossy(&kept));
+    }
+    // The prover's own no is one still.
+    let good = fs::read_to_string(dir.join("src/lib.rt")).unwrap();
+    edit(&dir.join("src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
+    let e = build_staged(&Cancel::new(), &s, &st, &home.path().join("out-false")).1.unwrap_err();
+    assert!(e.code == Code::ProofFailed && e.to_string().contains("a proof does not check: //:example (RattleTheorem)") && !e.failures.is_empty(), "{e}");
+    fs::write(dir.join("src/lib.rt"), good).unwrap();
+    let prepared = home.path().join("prepared");
+    assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
+    edit(&dir.join("src/lib.rt"), "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(43, 10, 100) == 43);");
+    let e = ending("theorem", libc::SIGTERM, &|| quick(&s, &st, &prepared, None).0.err());
+    undecided(&e, "the check was ended by SIGTERM");
+    assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed, "after a check that was ended");
+    Ok(())
+}
+
 fn quick(s: &Sandbox, st: &Staged, prepared: &Path, only: Option<&str>) -> (Result<Trial, rack_failure::Error>, Vec<String>) {
     let inventory = rack_toolchain::parse_inventory(&fs::read(st.toolchain_dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).unwrap()).unwrap();
     let said = std::cell::RefCell::new(Vec::new());

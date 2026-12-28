@@ -25,6 +25,8 @@ pub enum Build {
     Crowded,
     /// The kernel ends a proof step for want of memory.
     Starved,
+    /// A proof step ends with this status, and no answer.
+    Ended(i32),
     /// It cannot start a thread at first, and passes all the same.
     Squeezed,
     /// It goes on when it is cancelled.
@@ -63,6 +65,9 @@ impl Scripted {
             Ok("crowded") => Build::Crowded,
             Ok("starved") => Build::Starved,
             Ok("squeezed") => Build::Squeezed,
+            Ok("terminated") => Build::Ended(143),
+            Ok("killed") => Build::Ended(137),
+            Ok("crashed") => Build::Ended(139),
             Ok("stubborn") => Build::Stubborn,
             Ok("panics") => Build::Panics,
             Ok("overruns") => Build::Overruns,
@@ -304,7 +309,11 @@ impl Confine for Scripted {
         if spec.command[0] == "bash" {
             // rack check's own build has passed by now, so a script of one that fails is this trial's.
             say(&spec.stdout, &passes(spec));
-            return Ok(self.ended(if matches!(self.build, Build::Crowded | Build::Starved) { 4 } else { 0 }));
+            return Ok(self.ended(match self.build {
+                Build::Crowded | Build::Starved => 4,
+                Build::Ended(status) => status,
+                _ => 0,
+            }));
         }
         let has = |word: &str| spec.command.iter().any(|w| w == word);
         if has("mod") {
@@ -320,8 +329,14 @@ impl Confine for Scripted {
         }
         // What rack check reads is built whole: it is the trial that fails.
         let prepares = !spec.trees.is_empty();
-        let refuted = self.build == Build::Refuted || !prepares && matches!(self.build, Build::Crowded | Build::Starved);
-        if refuted {
+        let status = match self.build {
+            Build::Ended(status) if !prepares => status,
+            _ => 1,
+        };
+        let refuted = self.build == Build::Refuted || !prepares && matches!(self.build, Build::Crowded | Build::Starved | Build::Ended(_));
+        if status != 1 {
+            say(&spec.stderr, "ERROR: /scratch/workspace/BUILD.bazel:9:15: Checking the theorem of //:app failed: (a signal): bash failed\nTarget //:app failed to build\n");
+        } else if refuted {
             say(&spec.stderr, REFUTED);
         }
         let out = spec.export_dir.as_ref().unwrap();
@@ -336,7 +351,7 @@ impl Confine for Scripted {
                 events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n"));
             }
             if refuted {
-                events.push_str(&format!("{{\"id\":{{}},\"action\":{{\"success\":false,\"label\":\"{t}\",\"type\":\"RattleTheorem\"}}}}\n"));
+                events.push_str(&format!("{{\"id\":{{}},\"action\":{{\"success\":false,\"exitCode\":1,\"label\":\"{t}\",\"type\":\"RattleTheorem\",\"failureDetail\":{{\"spawn\":{{\"code\":\"NON_ZERO_EXIT\",\"spawnExitCode\":{status}}}}}}}}}\n"));
             }
         }
         events.push_str("{\"id\":{},\"finished\":{}}\n");

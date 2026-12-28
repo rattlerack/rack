@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::report;
 use crate::confine::MAX_EXPORTED;
-use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree};
+use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree, no_answer, unfinished};
 
 /// A Bazel workspace that an installed toolchain builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -314,13 +314,13 @@ impl Workspace {
         let diag = String::from_utf8_lossy(&diagnostics.lock().unwrap().all).into_owned();
         let left = |files: BTreeMap<String, String>| files.into_iter().map(|(t, file)| (t, export_dir.join("logs").join(file))).filter(|(_, file)| file.exists()).collect();
         let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs: left(test_logs), test_lists: left(test_lists), export_dir: Some(export_dir.to_path_buf()) };
-        if let Some(why) = o.result.ended() {
-            let e = Error::new(Code::BuildFailed, format!("bazel {command} was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
+        if let Some(e) = o.result.watchdog_ended(&format!("bazel {command}")) {
+            let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
             return (Some(o), Err(e));
         }
         // Before the build events, which Bazel may have left half written, and before any action's own
-        // failure: a proof step that a limit stopped refutes no proof.
-        if let Some(e) = o.result.limit_reached(Code::BuildFailed, &format!("bazel {command}"), &self.limits, &o.diagnostics) {
+        // failure: a proof step that a limit stopped refutes no proof, and Bazel ended by a signal says nothing of any.
+        if let Some(e) = o.result.limit_reached(&format!("bazel {command}"), &self.limits, &o.diagnostics).or_else(|| o.result.without_answer(&format!("bazel {command}"), &o.diagnostics)) {
             let e = e.with("exitCode", i64::from(o.result.exit_code));
             return (Some(o), Err(e));
         }
@@ -393,6 +393,27 @@ pub struct Outcome {
 pub struct FailedAction {
     pub label: String,
     pub mnemonic: String,
+    /// The status that its command ended with, 128 plus the signal for one that a signal ended; `None` when Bazel tells none, as
+    /// of a command that it could not run.
+    pub status: Option<i32>,
+}
+
+/// The status with which the compiler and the prover refuse what they are given. No other is an answer of theirs.
+const REFUSED: i32 = 1;
+
+impl FailedAction {
+    fn checks_a_proof(&self) -> bool {
+        PROOF_MNEMONICS.contains(&self.mnemonic.as_str())
+    }
+
+    /// How it ended, when that is no answer: it says nothing about the code or its proofs then. A step that checks a proof
+    /// answers with one status alone, and of any other step only a signal, or that it could not start, is told apart.
+    pub fn no_answer(&self) -> Option<String> {
+        match self.status {
+            Some(status) => no_answer(status).or_else(|| (self.checks_a_proof() && status != REFUSED).then(|| format!("ended with status {status}, which is no answer of the prover's"))),
+            None => self.checks_a_proof().then(|| "failed without an answer of the prover's".into()),
+        }
+    }
 }
 
 impl std::fmt::Display for FailedAction {
@@ -402,8 +423,8 @@ impl std::fmt::Display for FailedAction {
 }
 
 /// Builds targets, checking every proof, and exports the results given (paths under /scratch)
-/// to `export_dir`. It fails with PROOF_FAILED when a proof does not check, BUILD_FAILED for any
-/// other failure. The outcome is given whenever the sandbox ran, with or without the failure.
+/// to `export_dir`. It fails with PROOF_FAILED when a proof does not check, UNFINISHED when
+/// a step was ended before it had an answer, and BUILD_FAILED for any other failure. The outcome is given whenever the sandbox ran, with or without the failure.
 pub fn build(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
     w.invoke(cancel, s, Wanted { command: "build", targets: targets.to_vec(), tests: vec![] }, results, vec![], export_dir)
 }
@@ -416,7 +437,7 @@ pub fn build_tree(cancel: &Cancel, s: &dyn Confine, w: &Workspace, targets: &[St
 /// Runs test targets with proofs checked: rattle_test's harness on the crate's tests, which rests on
 /// the proofs of the crate with its tests alone. `beside` are built too, with every proof checked: the
 /// crates as they ship, and the results given are exported as [`build`] does. It fails with PROOF_FAILED when a proof does not check, TEST_FAILED when a test fails or any target's
-/// tests did not all run and pass, and BUILD_FAILED for any other failure.
+/// tests did not all run and pass, UNFINISHED when a step was ended before it had an answer, and BUILD_FAILED for any other failure.
 pub fn test(cancel: &Cancel, s: &dyn Confine, w: &Workspace, beside: &[String], tests: &[String], results: &[String], export_dir: &Path) -> (Option<Outcome>, Result<()>) {
     w.invoke(cancel, s, Wanted { command: "test", targets: [beside, tests].concat(), tests: tests.to_vec() }, results, vec![], export_dir)
 }
@@ -430,11 +451,21 @@ impl Outcome {
             report::compiler_error(err, &self.diagnostics)
         };
         // One target may have two actions of a kind.
-        let mut proofs: Vec<String> = self.failed_actions.iter().filter(|a| PROOF_MNEMONICS.contains(&a.mnemonic.as_str())).map(|a| a.to_string()).collect();
-        proofs.sort();
-        proofs.dedup();
+        let named = |mut all: Vec<String>| {
+            all.sort();
+            all.dedup();
+            all.join(", ")
+        };
+        let (ended, answered): (Vec<&FailedAction>, Vec<&FailedAction>) = self.failed_actions.iter().partition(|a| a.no_answer().is_some());
+        let proofs: Vec<String> = answered.iter().filter(|a| a.checks_a_proof()).map(|a| a.to_string()).collect();
         if !proofs.is_empty() {
-            return Err(detail(Error::new(Code::ProofFailed, format!("a proof does not check: {}", proofs.join(", ")))));
+            return Err(detail(Error::new(Code::ProofFailed, format!("a proof does not check: {}", named(proofs)))));
+        }
+        // An answer of another step is worth more than that this one has none.
+        if answered.is_empty() && !ended.is_empty() {
+            let how = ended.iter().filter_map(|a| Some(format!("{a} {}", a.no_answer()?))).collect();
+            let status = ended.iter().find_map(|a| a.status);
+            return Err(unfinished(&named(how), status).with("exitCode", i64::from(res.exit_code)).with("diagnostics", report::excerpt(&self.diagnostics)));
         }
         if res.exit_code != 0 {
             if command == "test" && res.exit_code == 3 {
@@ -443,7 +474,7 @@ impl Outcome {
             if command == "test" && res.exit_code == 4 {
                 return Err(detail(Error::new(Code::TestFailed, "no tests ran")));
             }
-            let actions: Vec<String> = self.failed_actions.iter().map(|a| a.to_string()).collect();
+            let actions: Vec<String> = answered.iter().map(|a| a.to_string()).collect();
             if !actions.is_empty() {
                 return Err(detail(Error::new(Code::BuildFailed, format!("bazel {command} failed in {}", actions.join(", ")))));
             }
@@ -567,6 +598,21 @@ struct RawAction {
     label: String,
     #[serde(default, rename = "type")]
     kind: String,
+    #[serde(default, rename = "failureDetail")]
+    detail: RawDetail,
+}
+
+/// Why an action failed. The event's own exitCode is 1 for one that a signal ended, too.
+#[derive(Deserialize, Default)]
+struct RawDetail {
+    #[serde(default)]
+    spawn: RawSpawn,
+}
+
+#[derive(Deserialize, Default)]
+struct RawSpawn {
+    #[serde(default, rename = "spawnExitCode")]
+    status: Option<i32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -619,7 +665,7 @@ pub(crate) fn read_events(file: &Path) -> Result<Events> {
         }
         let ev: RawEvent = serde_json::from_slice(&line).map_err(|err| Error::wrap(Code::BuildFailed, err, "Bazel's build events do not parse"))?;
         if let Some(a) = ev.action.filter(|a| !a.success) {
-            e.failed.push(FailedAction { label: main_label(&a.label), mnemonic: a.kind });
+            e.failed.push(FailedAction { label: main_label(&a.label), mnemonic: a.kind, status: a.detail.spawn.status });
         }
         if let (Some(id), Some(summary)) = (ev.id.test_summary, ev.test_summary) {
             e.tests.insert(main_label(&id.label), summary.overall_status);
@@ -778,11 +824,11 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         Err(e) => return (None, Err(e)),
     };
     let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
-    if let Some(why) = o.result.ended() {
-        let e = Error::new(Code::Resolution, format!("bazel mod graph was ended: {why}")).with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
+    if let Some(e) = o.result.watchdog_ended("bazel mod graph") {
+        let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
     }
-    if let Some(e) = o.result.limit_reached(Code::Resolution, "bazel mod graph", &w.limits, &o.diagnostics) {
+    if let Some(e) = o.result.limit_reached("bazel mod graph", &w.limits, &o.diagnostics).or_else(|| o.result.without_answer("bazel mod graph", &o.diagnostics)) {
         return (Some(o), Err(e));
     }
     let g = graph.lock().unwrap();
@@ -908,6 +954,37 @@ mod tests {
         assert_eq!(test_list("@wire//:wire_test"), format!("workspace/bazel-bin/external/{}/wire.tests.test-list", can_repo("wire")));
     }
 
+    // Only the prover's own no is one: what was ended decides nothing, and a no beside it is named alone.
+    #[test]
+    fn only_a_refusal_says_that_a_proof_does_not_check() {
+        let failed = |kinds: &[(&str, Option<i32>)]| {
+            let failed_actions = kinds.iter().map(|(mnemonic, status)| FailedAction { label: "//:a".into(), mnemonic: mnemonic.to_string(), status: *status }).collect();
+            let result = RunResult { exit_code: 1, ..RunResult::default() };
+            let o = Outcome { result, failed_actions, tests: BTreeMap::new(), diagnostics: "ERROR: it failed\n".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
+            o.classify("build", &[], &Events::default()).unwrap_err()
+        };
+        for kind in ["RattleContracts", "RattleTyping", "RattleTheorem", "RattleVerdict", "RattleInterface", "RattleObject"] {
+            for (status, signal) in [(143, "SIGTERM"), (137, "SIGKILL"), (130, "SIGINT"), (139, "SIGSEGV"), (134, "SIGABRT"), (132, "SIGILL")] {
+                let e = failed(&[(kind, Some(status))]);
+                assert_eq!(e.code, Code::Unfinished, "{kind} {status}: {e}");
+                assert!(e.message.starts_with(&format!("//:a ({kind}) was ended by {signal}, so it did not finish, and that decides nothing")), "{e}");
+                assert_eq!(e.details["signal"].to_string(), signal);
+            }
+            let e = failed(&[(kind, Some(127))]);
+            assert!(e.code == Code::Unfinished && e.message.contains("could not be started"), "{e}");
+        }
+        for status in [None, Some(0), Some(3)] {
+            assert_eq!(failed(&[("RattleTheorem", status)]).code, Code::Unfinished, "{status:?}");
+        }
+        assert_eq!(failed(&[("RattleTheorem", Some(1))]).code, Code::ProofFailed);
+        assert_eq!(failed(&[("RattleObject", Some(1))]).code, Code::BuildFailed);
+        assert_eq!(failed(&[("CopyFile", None)]).code, Code::BuildFailed);
+        let e = failed(&[("RattleTyping", Some(143)), ("RattleTheorem", Some(1))]);
+        assert!(e.code == Code::ProofFailed && e.message == "a proof does not check: //:a (RattleTheorem)", "{e}");
+        let e = failed(&[("RattleTheorem", Some(137)), ("RattleObject", Some(1))]);
+        assert!(e.code == Code::BuildFailed && !e.message.contains("RattleTheorem"), "{e}");
+    }
+
     #[test]
     fn events_name_failed_actions_tests_and_the_end() {
         let dir = std::env::temp_dir().join(format!("rack-bazel-events-{}", std::process::id()));
@@ -916,7 +993,7 @@ mod tests {
         std::fs::write(
             &file,
             concat!(
-                r#"{"id":{"actionCompleted":{}},"action":{"success":false,"label":"@@//bounds:bounds","type":"RattleTheorem"}}"#,
+                r#"{"id":{"actionCompleted":{}},"action":{"success":false,"label":"@@//bounds:bounds","type":"RattleTheorem","exitCode":1,"failureDetail":{"message":"bash failed","spawn":{"code":"NON_ZERO_EXIT","spawnExitCode":143}}}}"#,
                 "\n",
                 r#"{"id":{"testSummary":{"label":"@//bounds:bounds_test"}},"testSummary":{"overallStatus":"FAILED"}}"#,
                 "\n",
@@ -926,7 +1003,7 @@ mod tests {
         )
         .unwrap();
         let e = read_events(&file).unwrap();
-        assert_eq!(e.failed, vec![FailedAction { label: "//bounds:bounds".into(), mnemonic: "RattleTheorem".into() }]);
+        assert_eq!(e.failed, vec![FailedAction { label: "//bounds:bounds".into(), mnemonic: "RattleTheorem".into(), status: Some(143) }]);
         assert_eq!(e.tests, BTreeMap::from([("//bounds:bounds_test".to_string(), "FAILED".to_string())]));
         assert!(e.finished);
         assert_eq!(read_events(&dir.join("missing.json")).unwrap(), Events::default(), "a missing file means no build started");
