@@ -9,8 +9,8 @@ This guide makes a small HTTP server with the standard library, and has it prove
 ## Make the program
 
 ```sh
-rack init hello-web --kind bin
-cd hello-web
+rack init hello_web --kind bin
+cd hello_web
 ```
 
 Put this in `src/main.rt`:
@@ -88,7 +88,7 @@ fn main() -> u8 {
     let listener = match TcpListener::bind("127.0.0.1:8080") {
         Ok(listener) => listener,
         Err(error) => {
-            eprintln!("hello-web: {}", error);
+            eprintln!("hello_web: {}", error);
             return 1;
         }
     };
@@ -99,7 +99,7 @@ fn main() -> u8 {
             Err(error) => Err(error),
         };
         if let Err(error) = served {
-            eprintln!("hello-web: {}", error);
+            eprintln!("hello_web: {}", error);
         }
     }
 }
