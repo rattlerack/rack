@@ -807,7 +807,7 @@ allows = ["user-namespaces"]
 
 | Field | Value |
 |---|---|
-| `system` | `"linux"` or `"macos"` |
+| `system` | `"linux"` |
 | `processor` | `"x86_64"` or `"arm64"` |
 | `features` | what the processor must have, of `aes`, `avx`, `avx2`, `avx512bw`, `avx512f`, `avx512vl`, `bmi1`, `bmi2`, `fma`, `pclmulqdq`, `popcnt`, `sha` and `sse4.2`; needs `processor = "x86_64"` |
 | `kernel` | the oldest Linux that will do, `MAJOR.MINOR`; needs `system = "linux"` |
