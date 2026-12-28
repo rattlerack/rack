@@ -116,7 +116,7 @@ structure Can where
   listed : List Listed
   tags : List Tag
   /-- The versions of it that an open pull request on the index brings, whoever
-  opened it, or that one of the bot's own brought and was closed unmerged. -/
+  opened it, or that one of RattleRack's own brought and was closed unmerged. -/
   pulls : List Version
   /-- Its entry says that new versions are not to be brought. -/
   stopped : Bool

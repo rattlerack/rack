@@ -330,9 +330,9 @@ Each version has a recipe of its own, and the ones before it stay as they are. F
 
 Once the author keeps a `rack.toml` in the crate's folder, the next version is submitted without a recipe.
 
-The author's next release needs nothing from you: a bot finds its tag, builds it and opens
-[a pull request](../reference/registry.md#new-versions-by-a-recipe) with it. To have none of these, write `bot = false` above the first `[[version]]` of the
-entry, by a pull request of your own.
+You need not submit the author's later releases: RattleRack brings a new one from the author's tags, by
+[a pull request](../reference/registry.md#new-versions-by-a-recipe) of its own. You can submit one yourself as well. To have RattleRack bring none, write `bot = false` above the
+first `[[version]]` of the entry, by a pull request.
 
 ## Withdraw a version, or hand the can over
 

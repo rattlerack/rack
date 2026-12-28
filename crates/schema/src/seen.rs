@@ -27,7 +27,7 @@ pub struct SeenCan {
     /// The names of the tags whose release is marked as a pre-release.
     pub pre_releases: Vec<String>,
     /// The versions of the can that an open pull request on the index brings, whoever opened it, or that
-    /// one of the bot's own brought and was closed unmerged.
+    /// one of RattleRack's own brought and was closed unmerged.
     pub pulls: Vec<String>,
 }
 

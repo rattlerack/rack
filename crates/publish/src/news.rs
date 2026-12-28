@@ -36,7 +36,7 @@ pub struct Can {
     pub listed: Vec<Listed>,
     pub tags: Vec<Tag>,
     /// The versions of it that an open pull request on the index brings, whoever opened it, or that one
-    /// of the bot's own brought and was closed unmerged.
+    /// of RattleRack's own brought and was closed unmerged.
     pub pulls: Vec<String>,
     /// Its entry says that new versions are not to be brought.
     pub stopped: bool,

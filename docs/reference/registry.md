@@ -131,7 +131,7 @@ TOML 1.1, at most 256 KiB:
 | `schema` | 1 |
 | `owner` | the owner's GitHub username |
 | `owner-id` | the owner's numeric GitHub id, which stays theirs when a username is given up and taken by someone else |
-| `bot` | `false` when the bot is not to look for [new versions](#new-versions-by-a-recipe) of the can; absent or `true` otherwise. It stands above the first `[[version]]` |
+| `bot` | `false` when RattleRack is not to bring [new versions](#new-versions-by-a-recipe) of the can by itself; absent or `true` otherwise. It stands above the first `[[version]]` |
 | `[[version]]` | a table for each version, at least one |
 
 | Field of a version | |
@@ -152,17 +152,17 @@ take back a revocation. Each recipe is named by its version, and each version th
 
 ### New versions by a recipe
 
-When a recipe packages a can's newest version, a bot looks for the next one among the tags of the author's repository. It builds
-what it finds, with every proof checked and its tests run, and opens a pull request with the version and its recipe, which is the last
-one with the new version in it. It merges nothing. A version is new when all of this holds:
+When a recipe packages a can's newest version, RattleRack brings a new one from the tags of the author's repository. It builds the
+version, with every proof checked and its tests run, and opens a pull request with it and its recipe, which is the last
+one with the new version in it. Like any other, the pull request is read before it is merged. A version is new when all of this holds:
 
 - Its tag is `X.Y.Z` or `vX.Y.Z`, the newest such tag, and newer than every version listed, withdrawn ones too. A tag with a suffix such as
   `-rc.1` does not count, nor one whose release on GitHub is marked as a pre-release.
 - The newest version listed is at the tag of its own number. Without that, the tags may be those of another library in the repository.
-- No open pull request brings it, whoever opened that, and none of the bot's own was closed unmerged: closing the bot's pull request refuses that version
+- No open pull request brings it, whoever opened that, and none of RattleRack's own was closed unmerged: closing that refuses the version
   alone.
 
-An author who agreed to the recipe once need not agree to each version. `bot = false` in the entry ends it for every later version.
+An author who agreed to the recipe once need not agree to each version. With `bot = false` in the entry, RattleRack brings none, and a later version is submitted as any other is.
 
 ## The publication policy
 
