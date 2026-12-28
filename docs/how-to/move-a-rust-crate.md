@@ -79,7 +79,6 @@ pub fn hash_from(start: u64, bytes: &[u8]) -> u64
 -- What the crate's contracts say, in AnTT.
 
 pub mod Allows
-
 from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, ◌*◌, ◌%◌, ◌^◌, bit_xor
 
 -- For each byte: mix it in, then multiply, in 64 bits.

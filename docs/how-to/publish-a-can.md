@@ -164,9 +164,7 @@ from RattleDescriptions.Mode use Allowance, allocations, no_more, unrestricted
 from std.List use List, [], ◌∷◌
 
 abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
-allowances = [
-  ("", no_more),
-]
+allowances = [ ("", no_more) ]
 ```
 
 The line `("", no_more)` is for every function of the crate. One that does more, such as a first function that makes a `Vec`,

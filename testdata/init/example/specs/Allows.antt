@@ -6,6 +6,4 @@ from RattleDescriptions.Mode use Allowance, allocations, no_more, unrestricted
 from std.List use List, [], ◌∷◌
 
 abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
-allowances = [
-  ("", no_more),
-]
+allowances = [ ("", no_more) ]

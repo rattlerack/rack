@@ -2,7 +2,6 @@
 
 -- What its functions may do beside giving their results.
 pub mod Allows
-
 from Prim.Native.Nat use ℕ
 from native.Bool use ltb
 from std.Bool use cond
