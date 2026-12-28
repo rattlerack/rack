@@ -649,16 +649,29 @@ library's of the same repository otherwise.",
         name: "registry build",
         confines: true,
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED],
-        steps: &["build", "tests"],
-        what: "review a version again, build it with every proof checked and test it",
+        steps: &["build"],
+        what: "review a version again and build it with every proof checked",
         more: "Writes its archive, proof report, proof results where the toolchain's rules can record
-them, release record and build evidence to DIR for upload.",
+them, release record and build evidence to DIR. None of the can's code runs. A can with
+tests is published only once `rack registry test` has run them.",
         result: "{name, version, toolchain, change, archiveSha256, proofReportSha256, out}",
         ..PLAIN
     },
     Command {
+        name: "registry test",
+        confines: true,
+        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the output of rack registry build"), SHARED],
+        steps: &["tests"],
+        what: "run the tests of a version that was built",
+        more: "Reviews the version again, runs its tests, and adds the run to the proof report in DIR and
+to the build evidence. The report gets another name by it, which the release record then
+gives. All else in DIR stays as it is, and all of it does for a can without tests.",
+        result: "{name, version, toolchain, proofReportSha256, out}",
+        ..PLAIN
+    },
+    Command {
         name: "registry publish",
-        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the build output"), flag("review", "FILE", true, "the record of its review")],
+        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the build output, tested"), flag("review", "FILE", true, "the record of its review")],
         what: "catalogue a checked build with the record of its review",
         more: "Fetches its uploaded archive, proof report and proof results first, and compares them
 byte for byte. The index's entry must be the one the build was made from.",
@@ -696,8 +709,9 @@ byte for byte. The index's entry must be the one the build was made from.",
         steps: &["build", "tests"],
         what: "check a published version on this platform, with every proof checked, and test it",
         more: "For a platform other than Linux, whose proofs registry build checks. It builds the
-published archive, and writes the proof report, the proof results where the toolchain's
-rules can record them, the record for the platform list and the build evidence to DIR.",
+published archive, takes the proof results where the toolchain's rules can record them,
+and only then runs its tests. It writes the proof report, the proof results, the record
+for the platform list and the build evidence to DIR.",
         result: "{name, version, toolchain, platform, proofReportSha256, out}",
         ..PLAIN
     },

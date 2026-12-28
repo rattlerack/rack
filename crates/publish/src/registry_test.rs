@@ -605,14 +605,13 @@ fn test_publication_refuses_a_mismatched_proof_report() {
     want_rule(f.publish_build(&rel, &out), RULE_REPORT);
 }
 
-// A can without tests is published with a report that has no run of them; no other report is taken for it,
-// and none without a run for a can that has tests.
+// A can without tests is published with a report that has no run of them, and no other report is taken for it. A can that has
+// tests is not published before they have run: the test of the checked build has that.
 #[test]
 fn test_a_can_without_tests_is_published_as_such() {
     let mut f = Fixture::new();
     let id = f.toolchain.manifest.id.clone();
     let without = |r: &mut ProofReport| (r.test, r.tests) = (None, Default::default());
-    let tested = f.submit_tree("hexbite", "1.0.0", &[], "alice");
     let tree = lib_tree(&f.toolchain.manifest, "tincan", "1.0.0", &[]);
     let source = std::str::from_utf8(tree.get("src/lib.rt").unwrap()).unwrap().split("\n#[test]").next().unwrap().to_string();
     let tree = tree.set("src/lib.rt", source.as_bytes());
@@ -621,13 +620,11 @@ fn test_a_can_without_tests_is_published_as_such() {
     assert_eq!(rule_of(&err), RULE_GENERATED, "{err}");
     let build = rack_project::generate_build(&Manifest::parse(tree.get("rack.toml").unwrap()).unwrap(), false).unwrap();
     let untested = f.submit(&tree.set("BUILD.bazel", &build), "alice", None);
-    for (rel, edit, says) in [(&tested, Some(&without as &dyn Fn(&mut ProofReport)), "no run of tests, but the can has some"), (&untested, None, "a run of tests, but the can has none")] {
-        let c = f.review(rel, &id).unwrap();
-        let out = f.temp("other");
-        std::fs::create_dir_all(&out).unwrap();
-        let err = write_built(&f.state, &c, &report_for(&c, &f.toolchain, edit), &out).unwrap_err();
-        assert!(rule_of(&err) == RULE_REPORT && err.to_string().contains(says), "{err}");
-    }
+    let c = f.review(&untested, &id).unwrap();
+    let out = f.temp("other");
+    std::fs::create_dir_all(&out).unwrap();
+    let err = write_built(&f.state, &c, &report_for(&c, &f.toolchain, None), &out).unwrap_err();
+    assert!(rule_of(&err) == RULE_REPORT && err.to_string().contains("a run of tests, but the can has none"), "{err}");
     let (out, rec, report) = f.build(&untested, Some(&without));
     f.upload(&rec, &f.archive_of(&out, &rec), &report);
     f.publish_build(&untested, &out).expect("a can without tests");

@@ -79,7 +79,11 @@ fn a_registry_build_writes_to_a_relative_out_in_the_folder_it_runs_in() {
     );
     let out = w.at("work/out/build");
     assert_eq!(built["result"]["out"], out.to_str().unwrap());
+    assert!(rack_publish::read_built(&out).unwrap().parsed.test.is_none(), "a build runs no tests");
+    let tested = answer(&w, "work", 0, &["registry", "test", "--repo", "../registry", "--index", "../index", "--source", "../frames", "--build", "out/build"]);
+    assert_eq!(tested["result"]["out"], out.to_str().unwrap());
     let b = rack_publish::read_built(&out).unwrap();
+    assert!(b.parsed.test.is_some(), "the tests' run is not in the report");
     assert_eq!((b.record.name.as_str(), b.record.version.as_str()), ("frames", v.as_str()));
     assert!(out.join("evidence").is_dir(), "no evidence in {}", out.display());
 }
@@ -101,6 +105,7 @@ fn a_path_that_cannot_be_used_is_refused_by_its_options_name() {
     let init = ["registry", "init", "--repo", "new", "--registry-id", REGISTRY_ID, "--origin", ORIGIN, "--release-registry", RELEASES, "--public-key", &public, "--review", "required"];
     let validate = ["registry", "validate", "--repo", "registry", "--index", "index", "--name", "frames", "--version", &v, "--source", "frames"];
     let build = ["registry", "build", "--repo", "registry", "--index", "index", "--name", "frames", "--version", &v, "--source", "frames", "--toolchain", "0.1.0", "--out", "out"];
+    let test = ["registry", "test", "--repo", "registry", "--index", "index", "--source", "frames", "--build", "empty"];
     let review = Review { name: "frames".into(), version: v.clone(), submitter: "alice".into(), index_commit: "3".repeat(40), reviewer: Some("reviewer".into()), recipe: None };
     fs::write(w.at("review.json"), rack_schema::canonical(&review.value()).unwrap()).unwrap();
     let publish = ["registry", "publish", "--repo", "registry", "--index", "index", "--source", "frames", "--build", "empty", "--review", "review.json"];
@@ -111,12 +116,13 @@ fn a_path_that_cannot_be_used_is_refused_by_its_options_name() {
     let prepare = ["can", "prepare", "--out", "../out"];
     let export = ["proofs", "export", "--out", "../out"];
     // Each command, the folder it runs in, and the options of it that take a path.
-    let commands: [(&[&str], &str, &[&str]); 12] = [
+    let commands: [(&[&str], &str, &[&str]); 13] = [
         (&init, "", &["--repo"]),
         (&["registry", "plan", "--repo", "registry", "--index", "index"], "", &["--repo", "--index"]),
         (&["registry", "news", "--index", "index", "--seen", "review.json"], "", &["--index", "--seen"]),
         (&validate, "", &["--repo", "--index", "--source"]),
         (&build, "", &["--repo", "--index", "--source", "--out"]),
+        (&test, "", &["--repo", "--index", "--build"]),
         (&publish, "", &["--repo", "--index", "--build", "--review"]),
         (&snapshot, "", &["--repo", "--out"]),
         (&sign, "", &["--payload", "--key", "--previous"]),

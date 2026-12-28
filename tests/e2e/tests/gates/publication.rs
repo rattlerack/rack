@@ -94,7 +94,7 @@ impl Registry {
         ["registry", "build", "--repo", repo, "--index", index, "--name", &v.name, "--version", &v.version, "--source", clone, "--toolchain", toolchain, "--out", out]
     }
 
-    /// Builds a version in the sandbox with every proof checked and its tests run; its archive
+    /// Builds a version in the sandbox with every proof checked, then runs its tests; its archive
     /// must be the one its author prepared.
     pub fn build(&self, place: &Place, v: &Listed, toolchain: &str, out: &Path, archive_sha256: &str) -> Built {
         self.build_as("publish", place, v, toolchain, out, archive_sha256)
@@ -105,7 +105,12 @@ impl Registry {
     pub fn build_as(&self, change: &str, place: &Place, v: &Listed, toolchain: &str, out: &Path, archive_sha256: &str) -> Built {
         let built = place.cli(&self.rack, &self.root, 0, &self.build_args(v, toolchain, out));
         assert!(built["archiveSha256"] == archive_sha256 && built["change"] == change, "registry build: {built}, want to {change} the prepared archive {archive_sha256}");
+        // The build ran none of the can's code: the tests add their run to its report, and touch nothing else that it gave.
+        let proved = read_built(out).unwrap();
+        assert!(proved.parsed.test.is_none(), "the proof report of a build: {:?}", proved.parsed);
+        self.run(place, "test", &["--index", self.index.to_str().unwrap(), "--source", v.clone.to_str().unwrap(), "--build", out.to_str().unwrap()]);
         let b = read_built(out).unwrap();
+        assert!(b.results == proved.results && b.parsed.graph == proved.parsed.graph && b.parsed.build == proved.parsed.build, "the tests changed what was proved: {:?}, not {:?}", b.parsed, proved.parsed);
         let r = &b.parsed;
         assert!(r.build.exit_code == 0 && r.test.as_ref().is_some_and(|t| t.exit_code == 0) && !r.tests.is_empty() && r.toolchain.id == toolchain, "the proof report: {r:?}");
         assert!(r.tests.values().all(|status| status == "PASSED"), "the report's tests: {:?}", r.tests);

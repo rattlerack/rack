@@ -27,6 +27,8 @@ const MAX_TOOLCHAIN_MEMBER: u64 = 64 << 20;
 pub const RELEASE_FILE: &str = "release.json";
 pub const ENTRY_FILE: &str = "entry.toml";
 pub const EVIDENCE_DIR: &str = "evidence";
+/// The event log of the build, or of the tests, in the folder of that name in the evidence.
+pub(crate) const EVENTS_FILE: &str = "events.json";
 
 /// A checked build's output, read back.
 #[derive(Debug, Clone)]
@@ -90,9 +92,8 @@ fn catalogued(record: &ToolchainRecord, m: &ToolchainManifest) -> ProofReportToo
 }
 
 /// Checks that a proof report is the evidence of exactly this release, built from its reviewed
-/// source with this toolchain, and that it records a run of tests exactly when the can has a
-/// test target.
-pub(crate) fn check_report(r: &ProofReport, rec: &CanRecord, tree: &Tree, toolchain: &ProofReportToolchain) -> Result<()> {
+/// source with this toolchain.
+pub(crate) fn check_proved(r: &ProofReport, rec: &CanRecord, toolchain: &ProofReportToolchain) -> Result<()> {
     for (field, have, want) in [
         ("name", &r.name, &rec.name),
         ("version", &r.version, &rec.version),
@@ -109,10 +110,27 @@ pub(crate) fn check_report(r: &ProofReport, rec: &CanRecord, tree: &Tree, toolch
             return Err(policy_error(RULE_REPORT, "", format!("the proof report's {field} is {}, but the release's is {}", go_quote(have), go_quote(want))).with("field", field));
         }
     }
+    Ok(())
+}
+
+/// Checks the same, and that the report records a run of tests exactly when the can has a test target.
+pub(crate) fn check_report(r: &ProofReport, rec: &CanRecord, tree: &Tree, toolchain: &ProofReportToolchain) -> Result<()> {
+    check_proved(r, rec, toolchain)?;
     let has_tests = tree.shows_tests();
     if r.test.is_some() != has_tests {
         let (says, has) = if has_tests { ("no", "has some") } else { ("a", "has none") };
         return Err(policy_error(RULE_REPORT, "", format!("the proof report records {says} run of tests, but the can {has}")).with("field", "test"));
+    }
+    Ok(())
+}
+
+/// Checks that a build is of this candidate: of the same entry of the index, and of the archive that its reviewed source gives.
+pub(crate) fn check_same(b: &Built, c: &Candidate) -> Result<()> {
+    if c.entry != b.entry {
+        return Err(policy_error(RULE_MUTATION, ENTRY_FILE, format!("the index's entry of {} is not the one this build was made from: build it again", b.record.name)));
+    }
+    if b.archive != c.archive {
+        return Err(policy_error(RULE_MUTATION, "", "the built archive is not the one rebuilt from the reviewed source"));
     }
     Ok(())
 }
@@ -158,9 +176,7 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
     let c = review(s, Listed { index, name: &rec.name, version: &rec.version, clone }, &rec.supported_toolchains[0], toolchains, now)?;
     check_review(&c, reviewed)?;
     let toolchain = &c.toolchain;
-    if c.entry != b.entry {
-        return Err(policy_error(RULE_MUTATION, ENTRY_FILE, format!("the index's entry of {} is not the one this build was made from: build it again", rec.name)));
-    }
+    check_same(&b, &c)?;
     let want = release_of(&c.change(
         reviewed,
         rec.proof_report_sha256_by_toolchain.get(&toolchain.id).map(String::as_str).unwrap_or(""),
@@ -171,9 +187,6 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
     have.reviewed = want.reviewed;
     if !records_equal(&have, &want) {
         return Err(policy_error(RULE_MUTATION, RELEASE_FILE, format!("{RELEASE_FILE} is not the record the reviewed version gives")));
-    }
-    if b.archive != c.archive {
-        return Err(policy_error(RULE_MUTATION, "", "the built archive is not the one rebuilt from the reviewed source"));
     }
     let report_url = asset_url(&s.config.release_registry, &rec.name, &rec.version, &report_name(&rec.name, &rec.version, &toolchain.id, &rack_project::sha256(&b.report)));
     let have_url = rec.proof_report_url_by_toolchain.get(&toolchain.id).map(String::as_str).unwrap_or("");
@@ -331,6 +344,30 @@ pub fn set_owner(s: &mut State, name: &str, owner: &str, reason: &str, now: Time
     s.append(Change::SetOwner { name: name.into(), owner: owner.into(), reason: reason.into() }, now)
 }
 
+/// The release record that names this proof report, the report's published name, and the record's bytes.
+fn naming(s: &State, rec: &CanRecord, toolchain: &str, report: &[u8]) -> Result<(CanRecord, String, Vec<u8>)> {
+    let digest = rack_project::sha256(report);
+    let name = report_name(&rec.name, &rec.version, toolchain, &digest);
+    let mut release = rec.clone();
+    release.proof_report_sha256_by_toolchain = [(toolchain.to_string(), digest)].into();
+    release.proof_report_url_by_toolchain = [(toolchain.to_string(), asset_url(&s.config.release_registry, &rec.name, &rec.version, &name))].into();
+    let data = rack_schema::canonical(&release.value()).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot encode {RELEASE_FILE}")))?;
+    CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
+    Ok((release, name, data))
+}
+
+/// Puts a proof report in the place of the one, `old`, that the output `dir` of a checked build has, and has its release record `rec` name
+/// it. It returns that record.
+pub(crate) fn replace_report(s: &State, rec: &CanRecord, old: &[u8], report: &[u8], dir: &Path) -> Result<CanRecord> {
+    let toolchain = &rec.supported_toolchains[0];
+    let (release, name, data) = naming(s, rec, toolchain, report)?;
+    create_file(&dir.join(name), report, 0o644)?;
+    rack_project::write_file_atomic(&dir.join(RELEASE_FILE), &data, 0o644)?;
+    let gone = dir.join(report_name(&rec.name, &rec.version, toolchain, &rack_project::sha256(old)));
+    fs::remove_file(&gone).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", gone.display())))?;
+    Ok(release)
+}
+
 /// Writes a checked build's output in `out`, which exists: the candidate's archive and its proof
 /// report under their asset names, the entry it was built from, and the release record that names
 /// the archive and report. It returns that record.
@@ -338,14 +375,10 @@ pub fn write_built(s: &State, c: &Candidate, report: &[u8], out: &Path) -> Resul
     let parsed = ProofReport::parse(report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?;
     let rec = &c.record;
     let ledger_toolchain = s.ledger.toolchain(&c.toolchain.id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the ledger has no toolchain {}", c.toolchain.id)))?;
-    check_report(&parsed, rec, &c.can.tree, &catalogued(&ledger_toolchain, &c.toolchain))?;
-    let digest = rack_project::sha256(report);
-    let name = report_name(&rec.name, &rec.version, &c.toolchain.id, &digest);
-    let mut release = rec.clone();
-    release.proof_report_sha256_by_toolchain = [(c.toolchain.id.clone(), digest.clone())].into();
-    release.proof_report_url_by_toolchain = [(c.toolchain.id.clone(), asset_url(&s.config.release_registry, &rec.name, &rec.version, &name))].into();
-    let data = rack_schema::canonical(&release.value()).map_err(|e| Error::wrap(Code::Internal, e, format!("cannot encode {RELEASE_FILE}")))?;
-    CanRecord::parse(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("{RELEASE_FILE} would be invalid")))?;
+    let toolchain = catalogued(&ledger_toolchain, &c.toolchain);
+    // A build's own report has no run of the tests yet, whether or not the can has some.
+    if parsed.test.is_some() { check_report(&parsed, rec, &c.can.tree, &toolchain)? } else { check_proved(&parsed, rec, &toolchain)? }
+    let (release, name, data) = naming(s, rec, &c.toolchain.id, report)?;
     for (file, bytes) in [(archive_name(&rec.name, &rec.version, &rec.archive.sha256), c.archive.as_slice()), (name, report), (ENTRY_FILE.to_string(), c.entry.as_slice()), (RELEASE_FILE.to_string(), data.as_slice())] {
         create_file(&out.join(file), bytes, 0o644)?;
     }

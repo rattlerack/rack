@@ -1,11 +1,11 @@
-//! A crate's checked build and tests, for rack can prepare and rack registry build.
+//! A crate's checked build and tests, for rack can prepare, rack registry build and rack registry test.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_bazel::{Confine, Shared};
 use rack_failure::{Code, Detail, Error, Result};
-use rack_publish::{CheckRequest, CheckResult, Prepared};
+use rack_publish::{CheckRequest, Prepared, Proved, Tested};
 use rack_project::{Generated, Member, Project, Work, Workspace};
 use rack_registry::{Catalogs, Mode};
 use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ProofReportStep, ToolchainRecord};
@@ -46,13 +46,11 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
     if let Err(err) = fs::create_dir(export_dir) {
         return (c, Err(Error::wrap(Code::Io, err, format!("cannot make the export folder {}", export_dir.display()))));
     }
-    let step = e.progress.begin("build");
-    let (build, err) = build_staged(e.cancel, s, st, &export_dir.join("build"));
+    let (build, err) = prove_crate(e, s, st, &export_dir.join("build"));
     c.build = build;
     if let Err(err) = err {
         return (c, Err(err));
     }
-    step.done("every proof checked");
     let step = e.progress.begin("tests");
     if !c.build.as_ref().expect("a finished build").untested.is_empty() {
         step.done(NO_TESTS);
@@ -72,6 +70,16 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
     }
     step.done("");
     (c, Ok(()))
+}
+
+/// Builds the crate with every proof checked, which runs none of its code, and exports its logs to `export_dir`.
+fn prove_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+    let step = e.progress.begin("build");
+    let (build, err) = build_staged(e.cancel, s, st, export_dir);
+    if err.is_ok() {
+        step.done("every proof checked");
+    }
+    (build, err)
 }
 
 /// A run's command as a proof report records it: its targets, its exit status and the digest of
@@ -136,12 +144,9 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
     Ok(kept)
 }
 
-/// The check rack registry build runs ([`rack_publish::Checker`], section 8.5 and S06): each
-/// dependency's archive is checked against its signed record, then the staged crate is built
-/// with every proof checked and its tests run in the sandbox, with the toolchain `inst`. The proof
-/// report's steps, tests and graph are what Bazel reported, and its evidence the build events of
-/// both runs. `shared` is what [`registry_shared`] made of the same toolchain, or none.
-pub fn registry_check(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<CheckResult> {
+/// A can to check for the registry: its project, staged for the sandbox, with the archive of each
+/// dependency checked against its signed record (section 8.5 and S06), and a new folder for what a run exports.
+fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<(Staged, PathBuf)> {
     if req.toolchain.id != inst.id {
         return Err(Error::new(Code::Internal, format!("the check is for toolchain {}, but toolchain {} is held", req.toolchain.id, inst.id)));
     }
@@ -154,13 +159,12 @@ pub fn registry_check(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Ch
         let f = cas.open(&r.record.archive.sha256, r.record.archive.size_bytes as u64)?;
         check_can_archive(f, &r.record, &state)?;
     }
-    let s = (e.sandbox)()?;
     let exports = temp_dir(&state, "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
     let st = Staged {
         top: req.dir.clone(),
-        state: state.clone(),
+        state,
         workspace: Workspace::alone(m.clone(), vec![])?,
-        targets: vec![m.name.clone()],
+        targets: vec![m.name],
         toolchain_dir: inst.dir.clone(),
         toolchain: req.toolchain.clone(),
         releases: req.releases.clone(),
@@ -171,27 +175,49 @@ pub fn registry_check(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Ch
         overrides: Default::default(),
         expect: None,
         progress: e.progress.clone(),
-        results: crate::proofs::recording(&req.toolchain, &state)?,
+        results: None,
         shared: shared.map(|from| Shared::Take(from.to_path_buf())),
         only: None,
         without: Default::default(),
         without_tests: false,
         proof_files: false,
     };
-    let (c, err) = check_crate(e, &*s, &st, &exports.join("out"));
+    Ok((st, exports))
+}
+
+/// The build that rack registry build runs ([`rack_publish::Prover`]): the staged crate, built in the sandbox with every proof
+/// checked, with the toolchain `inst`. The proof report's step and graph are what Bazel reported, and its evidence the build's
+/// events. What the crate's own proof steps gave is packed here, and none of the crate's code has run by then. `shared` is
+/// what [`registry_shared`] made of the same toolchain, or none.
+pub fn registry_prove(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<Proved> {
+    let (mut st, exports) = registry_staged(e, inst, shared, req)?;
+    st.results = crate::proofs::recording(&req.toolchain, &st.state)?;
+    let (build, err) = prove_crate(e, &*(e.sandbox)()?, &st, &exports.join("build"));
     err?;
-    let (b, t) = (c.build.expect("a finished build"), c.test);
-    let packed = state.join("proof-results.tar.gz");
-    let results = st.results.is_some() && crate::proofs::pack_release(&inst.record.archive_sha256, &exports.join("out/build"), &packed, &e.progress)?;
-    let log = |r: &StagedRun| r.events_log.clone().unwrap_or_default();
-    Ok(CheckResult {
-        graph: b.graph.clone(),
-        tests: t.as_ref().and_then(|t| t.outcome.as_ref()).map(|o| o.tests.clone()).unwrap_or_default(),
-        evidence: [Some(("build", &b)), t.as_ref().map(|t| ("test", t))].into_iter().flatten().map(|(of, r)| (format!("{of}/{}", rack_bazel::EVENTS_LOG), log(r))).collect(),
-        build: step(&rack_project::root_target(&m.name), &b)?,
-        test: t.as_ref().map(|t| step(&rack_project::root_target(&rack_project::test_target(&m.name)), t)).transpose()?,
-        results: results.then_some(packed),
-    })
+    let b = build.expect("a finished build");
+    let packed = st.state.join("proof-results.tar.gz");
+    let results = st.results.is_some() && crate::proofs::pack_release(&inst.record.archive_sha256, &exports.join("build"), &packed, &e.progress)?;
+    let build = step(&rack_project::root_target(&st.targets[0]), &b)?;
+    Ok(Proved { build, graph: b.graph, events: b.events_log.expect("the events of a build"), results: results.then_some(packed) })
+}
+
+/// The run of the tests that rack registry test runs ([`rack_publish::Tester`]), in the sandbox and from the same staged crate. It runs
+/// the crate's own code, so nothing is taken out of it but its logs. A crate without tests has no run: its build had the compiler
+/// confirm that there is none.
+pub fn registry_test(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<Option<Tested>> {
+    let progress = e.progress.begin("tests");
+    if !rack_project::project_shows_tests(&req.dir)? {
+        progress.done(NO_TESTS);
+        return Ok(None);
+    }
+    let (st, exports) = registry_staged(e, inst, shared, req)?;
+    let (test, err) = test_staged(e.cancel, &*(e.sandbox)()?, &st, &exports.join("test"));
+    err?;
+    let t = test.expect("finished tests");
+    let test = step(&rack_project::root_target(&rack_project::test_target(&st.targets[0])), &t)?;
+    let tests = t.outcome.as_ref().map(|o| o.tests.clone()).unwrap_or_default();
+    progress.done("");
+    Ok(Some(Tested { test, tests, graph: t.graph, events: t.events_log.expect("the events of the tests") }))
 }
 
 /// What a crate's can holds, and what of its project it leaves out (rack can list).

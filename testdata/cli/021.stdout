@@ -6,8 +6,9 @@ The registry maintainer's commands.
   registry plan              show what the registry lacks of what the index says
   registry news              show the new versions of the cans that a recipe packages
   registry validate          review a version against the publication policy and ledger
-  registry build             review a version again, build it with every proof checked
-                             and test it
+  registry build             review a version again and build it with every proof
+                             checked
+  registry test              run the tests of a version that was built
   registry publish           catalogue a checked build with the record of its review
   registry update            record the yanks, revocations and owners that the index
                              asks for

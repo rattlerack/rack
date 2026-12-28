@@ -8,7 +8,7 @@ use rack_schema::{CanRecord, Change, LINUX_X86_64, LedgerEvent, Manifest, Platfo
 use rack_transport::{CAN_LIMITS, Cancel, Cas, Policy};
 
 use crate::archive::archive_root;
-use crate::build::{Checker, Subject, checked, toolchain_on};
+use crate::build::{Prover, Subject, Tester, checked, encoded, toolchain_on};
 use crate::policy::{RULE_REPORT, RULE_SOURCE, RULE_STATUS, RULE_TOOLCHAIN, policy_error, read_manifest};
 use crate::publication::{Uploads, check_report, make_temp_dir, read_asset};
 use crate::review::{asset_url, report_name, results_name};
@@ -80,11 +80,11 @@ fn url_of(s: &State, record: &CanRecord, file: &str) -> String {
     asset_url(&s.config.release_registry, &record.name, &record.version, file)
 }
 
-/// Checks a published release on the platform that this host is, with every proof checked and its tests run, and writes to
+/// Checks a published release on the platform that this host is, with every proof checked and, once what that gave is taken, its tests run, and writes to
 /// `out`, a new folder, the proof report, the proof results where the toolchain's rules record them, the record for the
 /// platform list and the build's evidence. `toolchain` is the installed one, from the archive of the digest `archive`.
 #[allow(clippy::too_many_arguments)]
-pub fn prove(s: &State, (name, version): (&str, &str), platform: &str, toolchain: &ToolchainManifest, archive: &str, check: Checker, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<PlatformProof> {
+pub fn prove(s: &State, (name, version): (&str, &str), platform: &str, toolchain: &ToolchainManifest, archive: &str, check: (Prover, Tester), cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<PlatformProof> {
     let found = records(s, name, version, &toolchain.id, platform)?;
     if found.1.archive.sha256 != archive {
         return Err(Error::new(Code::Integrity, format!("the installed toolchain {} came from the archive {archive}, and the ledger's for {platform} is {}", toolchain.id, found.1.archive.sha256)));
@@ -97,7 +97,8 @@ pub fn prove(s: &State, (name, version): (&str, &str), platform: &str, toolchain
     check_targets(&release)?;
     let subject = Subject { record: &release.record, tree: &release.tree, manifest: &release.manifest, toolchain, toolchain_archive: archive, platform: Some(platform) };
     let report = checked(s, &subject, check, cas, cancel, policy, out, now)?;
-    check_report(&ProofReport::parse(&report).map_err(|e| Error::wrap(Code::Internal, e, "the proof report is invalid"))?, &release.record, &release.tree, &release.toolchain())?;
+    check_report(&report, &release.record, &release.tree, &release.toolchain())?;
+    let report = encoded(&report)?;
     proof.report_sha256 = rack_project::sha256(&report);
     let file = report_name(name, version, &toolchain_on(&toolchain.id, platform), &proof.report_sha256);
     proof.report_url = url_of(s, &release.record, &file);

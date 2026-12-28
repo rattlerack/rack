@@ -306,9 +306,9 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
             let env = workflow_env(ctx, m);
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
-            let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, shared.as_deref(), req);
+            let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), req);
             let out = opts.path("out");
-            let rec = rack_publish::build(s, &c, &check, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
+            let rec = rack_publish::build(s, &c, &prove, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
             let report = rec.proof_report_sha256_by_toolchain.get(&c.toolchain.id).cloned().unwrap_or_default();
             let res = J::sorted(vec![
                 ("name".into(), J::str(&rec.name)),
@@ -319,9 +319,32 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
                 ("proofReportSha256".into(), J::str(&report)),
                 ("out".into(), J::str(shown(out))),
             ]);
-            let did = format!("checked {}@{} with toolchain {}, every proof and test passing", rec.name, rec.version, c.toolchain.id);
-            let next = format!("publish its archive, its proof report and, where there are any, its proof results as {} {}, then run `rack registry publish --build {}`", rec.name, rec.version, out.display());
-            Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![shown(out)]).more(next))))
+            let did = format!("built {}@{} with toolchain {}, every proof checked", rec.name, rec.version, c.toolchain.id);
+            Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![shown(out)]).more(format!("run its tests with `rack registry test --build {}`", out.display())))))
+        }
+        "test" => {
+            let index = Index::read(opts.path("index"))?;
+            let dir = opts.path("build");
+            let built = rack_publish::read_built(dir)?.record;
+            let (name, version, id) = (&built.name, &built.version, &built.supported_toolchains[0]);
+            let c = rack_publish::review(s, Listed { index: &index, name, version, clone: opts.path("source") }, id, &get, now)?;
+            toolchains.get(id)?;
+            let held = toolchains.held.lock().expect("the held toolchains");
+            let inst = held.iter().find(|h| h.id == *id).expect("the toolchain just held");
+            let env = workflow_env(ctx, m);
+            let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
+            let run = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), req);
+            let rec = rack_publish::test(s, &c, dir, &run, &m.cache(), ctx.cancel, &m.archive_policy, now)?;
+            let res = J::sorted(vec![
+                ("name".into(), J::str(name)),
+                ("version".into(), J::str(version)),
+                ("toolchain".into(), J::str(id)),
+                ("proofReportSha256".into(), J::str(&rec.proof_report_sha256_by_toolchain[id])),
+                ("out".into(), J::str(shown(dir))),
+            ]);
+            let did = format!("tested {name}@{version} with toolchain {id}, every test passing");
+            let next = format!("publish its archive, its proof report and, where there are any, its proof results as {name} {version}, then run `rack registry publish --build {}`", dir.display());
+            Ok(Done::Answer(Box::new(Answer::did(res, did).made(vec![shown(dir)]).more(next))))
         }
         "publish" => {
             let data = opts.read("review")?;
@@ -336,9 +359,10 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let inst = held.iter().find(|h| h.id == id).expect("the toolchain just held");
             let env = workflow_env(ctx, m);
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
-            let check = |req: &rack_publish::CheckRequest| rack_workflow::registry_check(&env, inst, shared.as_deref(), req);
+            let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), req);
+            let test = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), req);
             let (out, platform) = (opts.path("out"), m.host.platform());
-            let proof = rack_publish::prove(s, (&name, &version), &platform, &inst.manifest, &inst.record.archive_sha256, &check, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
+            let proof = rack_publish::prove(s, (&name, &version), &platform, &inst.manifest, &inst.record.archive_sha256, (&prove, &test), &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
             let res = J::sorted(vec![
                 ("name".into(), J::str(&name)),
                 ("version".into(), J::str(&version)),

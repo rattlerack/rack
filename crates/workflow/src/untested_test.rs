@@ -135,17 +135,18 @@ pub(crate) fn with<T>(f: &Fixture, theorem: &'static str, run: impl Fn(&Env) -> 
     (result, ran)
 }
 
-/// The registry's check of the library in `dir`.
-fn registry(e: &Env, dir: &Path, cas: &Path) -> Result<rack_publish::CheckResult> {
+/// The registry's build of the library in `dir`, and the run of its tests.
+fn registry(e: &Env, dir: &Path, cas: &Path) -> Result<(rack_publish::Proved, Option<rack_publish::Tested>)> {
     registry_sharing(e, dir, cas, None)
 }
 
 /// The same, with the toolchain's own libraries compiled once in the folder `shared`.
-fn registry_sharing(e: &Env, dir: &Path, cas: &Path, shared: Option<&Path>) -> Result<rack_publish::CheckResult> {
+fn registry_sharing(e: &Env, dir: &Path, cas: &Path, shared: Option<&Path>) -> Result<(rack_publish::Proved, Option<rack_publish::Tested>)> {
     std::fs::create_dir_all(cas).unwrap();
     let inst = e.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let shared = shared.map(|folder| registry_shared(e, &inst, folder)).transpose()?;
-    let result = registry_check(e, &inst, shared.as_deref(), &rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.into() });
+    let req = rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.into() };
+    let result = registry_prove(e, &inst, shared.as_deref(), &req).and_then(|proved| Ok((proved, registry_test(e, &inst, shared.as_deref(), &req)?)));
     inst.release().unwrap();
     result
 }
@@ -209,8 +210,9 @@ fn a_library_without_tests_is_tested_verified_prepared_and_checked() {
     assert!(out.exists());
     assert_eq!(ran, ["build //:wire"], "a library without tests is built once");
 
-    let (r, _) = with(&f, "", |e| registry(e, &dir, &f.temp("cas")).unwrap());
-    assert!(r.test.is_none() && r.tests.is_empty() && r.evidence.keys().eq(["build/events.json"]), "{r:?}");
+    let ((_, tested), ran) = with(&f, "", |e| registry(e, &dir, &f.temp("cas")).unwrap());
+    assert!(tested.is_none(), "{tested:?}");
+    assert_eq!(ran, ["build //:wire"], "the registry builds a library without tests once");
 }
 
 // A library that does not declare what its functions may do is prepared, with a warning that names it, the file and what

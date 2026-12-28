@@ -41,20 +41,21 @@ fn proved(f: &mut Fixture, version: &str, platform: &str, archive: &str, tests: 
     write_file(&files.join("events.json"), b"{}");
     write_file(&files.join("results.tar.gz"), b"a Mac's proof results");
     let step = |target: &str| ProofReportStep { targets: vec![target.into()], exit_code: 0, events_sha256: rack_project::sha256(b"events") };
-    let check = |req: &CheckRequest| -> rack_failure::Result<CheckResult> {
+    let out_now = out.clone();
+    let prove_it = |req: &CheckRequest| -> rack_failure::Result<Proved> {
         for name in [rack_project::MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "src/lib.rt", LICENSE_FILE] {
             assert!(req.dir.join(name).exists(), "the staged project lacks {name}");
         }
-        Ok(CheckResult {
-            build: step("//:hexbite"),
-            test: tests.then(|| step("//:hexbite_test")),
-            tests: tests.then(|| ("//:hexbite_test".to_string(), "PASSED".to_string())).into_iter().collect(),
-            graph: vec![],
-            evidence: [("build/events.json".to_string(), files.join("events.json"))].into(),
-            results: Some(files.join("results.tar.gz")),
-        })
+        std::fs::copy(files.join("results.tar.gz"), req.dir.join("results.tar.gz")).unwrap();
+        Ok(Proved { build: step("//:hexbite"), graph: vec![], events: files.join("events.json"), results: Some(req.dir.join("results.tar.gz")) })
     };
-    let proof = prove(&f.state, ("hexbite", version), platform, &f.toolchain.manifest, archive, &check, &cas, &f.cancel, &f.server.policies().1, &out, now)?;
+    // What the build gave is taken before the can's code runs, which is in the tests alone.
+    let test_it = |req: &CheckRequest| -> rack_failure::Result<Option<Tested>> {
+        file(&out_now, "results-");
+        write_file(&req.dir.join("results.tar.gz"), b"what a test made up");
+        Ok(tests.then(|| Tested { test: step("//:hexbite_test"), tests: [("//:hexbite_test".to_string(), "PASSED".to_string())].into(), graph: vec![], events: files.join("events.json") }))
+    };
+    let proof = prove(&f.state, ("hexbite", version), platform, &f.toolchain.manifest, archive, (&prove_it, &test_it), &cas, &f.cancel, &f.server.policies().1, &out, now)?;
     Ok((out, proof))
 }
 

@@ -94,26 +94,31 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// What a checked build of the release found, standing for the sandboxed Bazel run: its build
-/// and tests passing, the graph its minimum versions reach, and its build events.
-fn check(req: &CheckRequest) -> rack_failure::Result<CheckResult> {
-    let m = rack_project::read_manifest(&req.dir)?;
+/// The graph that a release's minimum versions reach, and the events of a run of Bazel's, standing for the sandboxed one.
+fn ran(req: &CheckRequest) -> (String, Vec<LockedCan>, PathBuf) {
+    let name = rack_project::read_manifest(&req.dir).unwrap().name;
     let events = req.dir.join("events.json");
-    std::fs::write(&events, format!("{{\"built\":\"{}\"}}\n", m.name)).unwrap();
+    std::fs::write(&events, format!("{{\"built\":\"{name}\"}}\n")).unwrap();
     let graph = req
         .releases
         .iter()
         .map(|r| LockedCan { name: r.record.name.clone(), version: r.record.version.clone(), archive_sha256: r.record.archive.sha256.clone(), dependencies: r.record.dependencies.clone() })
         .collect();
-    let test = format!("//:{}_test", m.name);
-    Ok(CheckResult {
-        build: ProofReportStep { targets: vec![format!("//:{}", m.name)], exit_code: 0, events_sha256: rack_project::sha256(format!("build {}", m.name).as_bytes()) },
-        test: Some(ProofReportStep { targets: vec![test.clone()], exit_code: 0, events_sha256: rack_project::sha256(format!("test {}", m.name).as_bytes()) }),
-        tests: [(test, "PASSED".to_string())].into(),
-        graph,
-        evidence: [("build/events.json".to_string(), events)].into(),
-        results: None,
-    })
+    (name, graph, events)
+}
+
+/// What a build of the release found: every proof checked.
+fn proves(req: &CheckRequest) -> rack_failure::Result<Proved> {
+    let (name, graph, events) = ran(req);
+    Ok(Proved { build: ProofReportStep { targets: vec![format!("//:{name}")], exit_code: 0, events_sha256: rack_project::sha256(format!("build {name}").as_bytes()) }, graph, events, results: None })
+}
+
+/// What the run of its tests found: every one passing.
+fn tests(req: &CheckRequest) -> rack_failure::Result<Option<Tested>> {
+    let (name, graph, events) = ran(req);
+    let test = format!("//:{name}_test");
+    let run = ProofReportStep { targets: vec![test.clone()], exit_code: 0, events_sha256: rack_project::sha256(format!("test {name}").as_bytes()) };
+    Ok(Some(Tested { test: run, tests: [(test, "PASSED".to_string())].into(), graph, events }))
 }
 
 /// Makes the registry `dir`/repo and publishes the seeds in it: the toolchain's record added, then each
@@ -171,7 +176,8 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 
         let c = review(&s, Listed { index: &index, name, version: "1.0.0", clone: &clone }, "", &toolchains, at(step + 1)).unwrap();
         let out = dir.join(format!("build-{name}"));
-        let rec = build(&s, &c, &check, &cas, &cancel, &policy, &out, at(step + 1)).unwrap();
+        build(&s, &c, &proves, &cas, &cancel, &policy, &out, at(step + 1)).unwrap();
+        let rec = test(&s, &c, &out, &tests, &cas, &cancel, &policy, at(step + 1)).unwrap();
         let built = read_built(&out).unwrap();
         origin.put(&rec.archive.url, built.archive.clone());
         origin.put(&rec.proof_report_url_by_toolchain[&rec.supported_toolchains[0]], built.report.clone());
