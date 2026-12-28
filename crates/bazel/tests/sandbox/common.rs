@@ -323,22 +323,28 @@ fn gathered_folders_come_out_of_a_failure_too() -> Outcome {
     let spec = |script: &str, out: &str| Spec {
         command: cmd(script),
         given: BTreeMap::from([("own".to_string(), kept.clone())]),
-        gather: Some(Gather { under: "link".into(), suffix: ".record".into() }),
+        gather: Some(Gather { under: "link".into(), suffixes: vec![".record".into(), "y/whole".into()], most: 5 }),
         export_dir: Some(dir.path().join(out)),
         limits: test_limits(),
         ..Spec::default()
     };
-    let make = "mkdir -p /scratch/bin/x/a.record /scratch/bin/b.record /scratch/else/c.record && ln -s bin /scratch/link && printf a > /scratch/bin/x/a.record/a && printf b > /scratch/bin/b.record/b && printf c > /scratch/else/c.record/c && ln -s /scratch/else /scratch/bin/else && printf n > /scratch/bin/plain";
+    let make = "mkdir -p /scratch/bin/x/a.record /scratch/bin/b.record /scratch/else/c.record && ln -s bin /scratch/link && printf a > /scratch/bin/x/a.record/a && printf b > /scratch/bin/b.record/b && printf c > /scratch/else/c.record/c && ln -s /scratch/else /scratch/bin/else && printf n > /scratch/bin/plain && mkdir -p /scratch/bin/y/whole/below /scratch/bin/z/whole && printf d > /scratch/bin/y/whole/below/d && printf w > /scratch/bin/z/whole/w";
     let (res, _, stderr) = run(&s, spec(&format!("{make}; echo forged > /given/own/a.tar; echo forged > /given/own/b.tar; rm -f /given/own/a.tar; exit 3"), "out"));
     assert_eq!(res.exit_code, 3, "{stderr}");
     let out = dir.path().join("out").join(GATHERED);
     let read = |file: &str| fs::read_to_string(out.join(file)).ok();
     assert_eq!((read("x/a.record/a"), read("b.record/b")), (Some("a".into()), Some("b".into())));
-    assert!(!out.join("else").exists() && !out.join("plain").exists(), "more was exported than the folders with the suffix");
+    assert_eq!(read("y/whole/below/d"), Some("d".into()), "a folder by the end of its path, with the folders in it");
+    assert!(!out.join("else").exists() && !out.join("plain").exists() && !out.join("z").exists(), "more was exported than the folders with the suffixes");
     assert!(fs::read_to_string(kept.join("a.tar")).unwrap() == "kept" && !kept.join("b.tar").exists(), "a folder given to the sandbox was written");
     // With nothing to look in, nothing is there.
     let (res, _, stderr) = run(&s, spec("true", "none"));
     assert!(res.exit_code == 0 && !dir.path().join("none").join(GATHERED).exists(), "{stderr}");
+    // More than the export may hold is refused: it holds four, two files with a suffix and a folder with a file.
+    let mut few = spec(make, "few");
+    few.gather.as_mut().unwrap().most = 3;
+    let (res, _, stderr) = run(&s, few);
+    assert!(res.exit_code == 125 && stderr.contains("more than 3 files") && !dir.path().join("few").exists(), "exit {}, {stderr}", res.exit_code);
     // A link in such a folder is refused, and nothing is exported.
     let (res, _, stderr) = run(&s, spec(&format!("{make}; ln -s /given/own/a.tar /scratch/bin/b.record/l"), "linked"));
     assert!(res.exit_code == 125 && stderr.contains("is not a regular file") && !dir.path().join("linked").exists(), "exit {}, {stderr}", res.exit_code);

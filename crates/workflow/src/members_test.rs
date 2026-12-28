@@ -198,6 +198,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         only: None,
         without: Default::default(),
         without_tests: false,
+        proof_files: false,
     }
 }
 

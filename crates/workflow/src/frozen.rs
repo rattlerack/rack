@@ -19,6 +19,7 @@ use crate::built::{Artifacts, Found, FoundTests, Inputs, Passed, Records, clock,
 use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, frozen_releases, locked_inputs, record_of, refs, toolchain_record_of};
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
+use crate::proof_files;
 use crate::proofs::{Counts, Report, Reusing};
 use crate::reach::Reach;
 use crate::without::NotProved;
@@ -906,33 +907,54 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
 /// Checks every proof of the graph, the root and its tests again from scratch (rack verify): a
 /// fresh, private Bazel output base, no proof result kept or imported for reuse, and none but the
 /// toolchain's own for its standard library and logic, which its proof report states. It writes the trust report.
-pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyResult> {
+///
+/// With `proof_files`, a folder that is new or empty, it proves that library and logic too, and leaves there every step's
+/// proof files; when it fails, the folder is as it was.
+pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Option<&Path>) -> Result<VerifyResult> {
+    proof_files.map_or(Ok(()), |out| proof_files::check(e, out))?;
     with_prepared(e, dir, pick, offline, |pr| {
         let s = (e.sandbox)()?;
-        let (out, parent) = export_dir(&pr.p)?;
-        let mut st = frozen_staged(e, pr);
-        // It takes no result, and what it proves is there for later builds.
-        st.results = crate::proofs::recording(&pr.inst().manifest, &parent)?;
-        let step = e.progress.begin("proofs");
-        e.progress.working_on(pr.picked.join(", "));
-        let (run, err) = check_staged(e.cancel, &*s, &st, &out);
-        let (untested, reach) = run.as_ref().map(|r| (r.untested.clone(), r.reach.clone())).unwrap_or_default();
-        if let (Some(run), Err(err)) = (&run, &err) {
-            take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
-        }
-        if st.results.is_some() && err.is_ok() {
-            keep_proved(e, pr.inst(), &out, &pr.l.cans);
-        }
-        let result = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
+        // Beside the folder that is asked for, what is exported gets its place there by its name alone.
+        let parent = match proof_files {
+            Some(to) => temp_dir(proof_files::beside(to)?, "proof-files-")?,
+            None => export_dir(&pr.p)?.1,
+        };
+        let (out, files) = (parent.join("out"), parent.join("files"));
+        let mut st = Staged { proof_files: proof_files.is_some(), ..frozen_staged(e, pr) };
+        let verified = (|| {
+            // It takes no result, and what it proves is there for later builds.
+            st.results = crate::proofs::recording(&pr.inst().manifest, &parent)?;
+            let step = e.progress.begin("proofs");
+            e.progress.working_on(pr.picked.join(", "));
+            let (run, err) = check_staged(e.cancel, &*s, &st, &out);
+            let (untested, reach) = run.as_ref().map(|r| (r.untested.clone(), r.reach.clone())).unwrap_or_default();
+            if let (Some(run), Err(err)) = (&run, &err) {
+                take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
+            }
+            // Before the results are read, which lie among them.
+            let laid_out = if err.is_ok() && proof_files.is_some() { proof_files::lay_out(&st, &out, &files) } else { Ok(()) };
+            if st.results.is_some() && err.is_ok() {
+                keep_proved(e, pr.inst(), &out, &pr.l.cans);
+            }
+            VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err)?;
+            laid_out?;
+            step.done("each checked from scratch");
+            let step = e.progress.begin("trust report");
+            let report = pr.p.reports(TRUST_REPORT);
+            let reports = report.parent().expect("the reports folder");
+            fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
+            rack_project::write_file_atomic(&report, trust_report(pr, &untested, &reach, proof_files.is_some()).as_bytes(), 0o644)?;
+            if let Some(to) = proof_files {
+                if e.cancel.is_cancelled() {
+                    return Err(Error::new(Code::Cancelled, "cancelled before the proof files were kept"));
+                }
+                proof_files::put(&files, to)?;
+            }
+            step.done("");
+            Ok(report)
+        })();
         let _ = rack_project::remove_tree(&parent);
-        result?;
-        step.done("each checked from scratch");
-        let step = e.progress.begin("trust report");
-        let report = pr.p.reports(TRUST_REPORT);
-        let reports = report.parent().expect("the reports folder");
-        fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
-        rack_project::write_file_atomic(&report, trust_report(pr, &untested, &reach).as_bytes(), 0o644)?;
-        step.done("");
+        let report = verified?;
         e.progress.note(format!(
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
             report.display()
@@ -943,8 +965,8 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<VerifyR
 
 /// What was checked and what it trusts. It holds no time or path, so the same inputs give the
 /// same report. `untested` are the members picked that have no tests, and `reach` says how far the verdicts
-/// of its programs reach, where they do not cover the whole.
-fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Reach>) -> String {
+/// of its programs reach, where they do not cover the whole. `library_too` says that the library and logic were proved too.
+fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Reach>, library_too: bool) -> String {
     let (l, toolchain) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
     let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
@@ -956,9 +978,14 @@ fn trust_report(pr: &Prepared, untested: &[String], reach: &BTreeMap<String, Rea
         .map(|n| if untested.contains(n) { format!("`{}`", label(n, n)) } else { format!("`{}` and `{}`", label(n, n), label(n, &rack_project::test_target(n))) })
         .collect();
     b.push_str(&format!(
-        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the toolchain's compiler and AnTT. No proof result was taken, kept from an earlier build or imported, but the toolchain's own recorded results for its standard library and logic.\n\n",
+        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the toolchain's compiler and AnTT. {}\n\n",
         built.join(", "),
-        if pr.w.listed { "these members, of those they depend on" } else { "the project" }
+        if pr.w.listed { "these members, of those they depend on" } else { "the project" },
+        if library_too {
+            "Its standard library and logic were proved here too. No proof result was taken, neither the toolchain's own nor one kept from an earlier build or imported."
+        } else {
+            "No proof result was taken, kept from an earlier build or imported, but the toolchain's own recorded results for its standard library and logic."
+        }
     ));
     if !untested.is_empty() {
         let whose = untested.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");

@@ -885,7 +885,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
             };
             run("build", &|| build(&e, &lib, &Pick::Here, offline).map(drop));
             run("test", &|| test(&e, &lib, &Pick::Here, offline, None, false).map(drop));
-            run("verify", &|| verify(&e, &lib, &Pick::Here, offline).map(drop));
+            run("verify", &|| verify(&e, &lib, &Pick::Here, offline, None).map(drop));
             run("check", &|| check(&e, &lib, &Pick::Here, offline, None).map(drop));
             run("run", &|| {
                 let sink: Arc<Mutex<Vec<u8>>> = Default::default();
@@ -928,7 +928,7 @@ fn test_only_the_quick_check_goes_on_past_a_changed_toolchain_file() {
     std::fs::write(&license, "changed\n").unwrap();
     want_code("build", build(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
     want_code("test", test(&e, &dir, &Pick::Here, false, None, false), Code::Integrity, "damaged");
-    want_code("verify", verify(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
+    want_code("verify", verify(&e, &dir, &Pick::Here, false, None), Code::Integrity, "damaged");
     want_code("can prepare", can_prepare(&e, &dir, &f.temp("prepared")), Code::Integrity, "damaged");
     want_code("check", check(&e, &dir, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox in this test");
 }
@@ -1041,6 +1041,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         only: None,
         without: Default::default(),
         without_tests: false,
+        proof_files: false,
     };
     let staged = st.stage("").unwrap();
     let mut files = Vec::new();

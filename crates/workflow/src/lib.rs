@@ -17,6 +17,7 @@ mod named;
 mod path;
 mod pick;
 mod program;
+mod proof_files;
 mod proofs;
 mod quick;
 mod reach;
@@ -50,6 +51,8 @@ mod kept_test;
 mod members_test;
 #[cfg(test)]
 mod proofs_test;
+#[cfg(test)]
+mod proof_files_test;
 #[cfg(test)]
 mod recipe_test;
 #[cfg(test)]

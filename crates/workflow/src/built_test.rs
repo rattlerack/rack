@@ -224,7 +224,7 @@ fn a_library_is_built_into_the_files_that_its_platforms_toolchain_makes() {
 #[test]
 fn a_failure_on_the_same_files_takes_the_build_back() {
     type Command = fn(&Env, &Path) -> Result<()>;
-    let verify: Command = |e, dir| verify(e, dir, &Pick::Here, false).map(drop);
+    let verify: Command = |e, dir| verify(e, dir, &Pick::Here, false, None).map(drop);
     let test: Command = |e, dir| test(e, dir, &Pick::Here, false, None, false).map(drop);
     let named: Command = |e, dir| crate::test(e, dir, &Pick::Here, false, Some("is_seven"), false).map(drop);
     let builds: Command = |e, dir| build(e, dir, &Pick::Here, false).map(drop);
@@ -334,7 +334,7 @@ fn a_failure_takes_back_that_the_tests_passed() {
     type Command = fn(&Env, &Path) -> Result<()>;
     let all: Command = |e, dir| test(e, dir, &Pick::Here, false, None, true).map(drop);
     let named: Command = |e, dir| test(e, dir, &Pick::Here, false, Some("seven"), true).map(drop);
-    let verify: Command = |e, dir| verify(e, dir, &Pick::Here, false).map(drop);
+    let verify: Command = |e, dir| verify(e, dir, &Pick::Here, false, None).map(drop);
     test_on(&f, &e, &m, &dir, None, false);
     for (what, command, fails, taken_back) in [
         ("a test fails", all, Fails::Test, true),

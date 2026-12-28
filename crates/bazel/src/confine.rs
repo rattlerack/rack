@@ -91,7 +91,7 @@ impl<H: Hold> Running for Under<H> {
     }
 }
 
-/// The most files and folders one export may hold.
+/// The most files and folders one export may hold, unless what it gathers is allowed more ([`Gather::most`]).
 pub(crate) const MAX_EXPORTED: usize = 16384;
 
 /// `^[A-Z_][A-Z0-9_]{0,63}$`.
@@ -403,7 +403,8 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
             f.seek(SeekFrom::Start(0)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
             let size = f.metadata().map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?.len();
             if size > 0 {
-                let limits = rack_transport::Limits { files: MAX_EXPORTED, bytes: scratch_limit, file_bytes: scratch_limit };
+                let files = spec.gather.as_ref().map_or(MAX_EXPORTED, |g| g.most);
+                let limits = rack_transport::Limits { files, bytes: scratch_limit, file_bytes: scratch_limit };
                 // What a command keeps of its exports it writes, and syncs, itself.
                 match rack_transport::extract_unsynced(&mut f, dir, limits, "") {
                     // The init could not export everything, and said why: nothing is taken.

@@ -1,4 +1,4 @@
-Usage: rack verify [--member MEMBER] [--all]
+Usage: rack verify [--member MEMBER] [--all] [--proof-files DIR]
 
 Check every proof again from scratch.
 
@@ -6,7 +6,12 @@ Checks every proof of the graph, taking no result that was kept, imported or pub
 and writes a trust report: what was checked, and what that trusts. It prints the report's
 path, and so does `rack path report`.
 
-  --member MEMBER  only the workspace's member of this name
-  --all            every member of the workspace, each after those it depends on
+With --proof-files it proves the toolchain's own library and logic too, and leaves in DIR
+all that AnTT checked, for a program that checks it again, such as Rattle's recheck. On
+Linux alone. That takes more time, memory and disk; the command reference says how much.
+
+  --member MEMBER    only the workspace's member of this name
+  --all              every member of the workspace, each after those it depends on
+  --proof-files DIR  keep every step's proof files in DIR, a new or empty folder
 
 Every command also takes the flags that `rack --help` lists.

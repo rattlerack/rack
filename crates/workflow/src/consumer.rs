@@ -64,6 +64,7 @@ impl Env<'_> {
             only: None,
             without: Default::default(),
             without_tests: false,
+            proof_files: false,
         }
     }
 }

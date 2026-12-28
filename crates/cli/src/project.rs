@@ -346,12 +346,15 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             Ok(a)
         }
         "test" => rack_workflow::test(&e, &dir, &pick, offline, line.one("name"), line.on("again")).map(|r| tested(&r)),
-        _ => rack_workflow::verify(&e, &dir, &pick, offline).map(|r| {
+        _ => {
+            let files = line.one("proof-files").map(|out| s.path("proof-files", out)).transpose()?.map(|out| rack_publish::clean_path(&out.to_string_lossy()));
+            let r = rack_workflow::verify(&e, &dir, &pick, offline, files.as_deref().map(Path::new))?;
             let path = r.trust_report_path.to_string_lossy().into_owned();
-            let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path))];
+            let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path)), ("proofFilesPath", files.as_ref().map_or(J::Null, J::str))];
             let result = results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest);
-            Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}", r.verified.join(", "), r.toolchain)).made(vec![path])
-        }),
+            let made = [Some(path), files].into_iter().flatten().collect();
+            Ok(Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}", r.verified.join(", "), r.toolchain)).made(made))
+        }
     }
 }
 

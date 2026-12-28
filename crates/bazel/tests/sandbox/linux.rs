@@ -316,7 +316,7 @@ fn build_limits() -> Limits {
 }
 
 fn workspace(toolchain: &Path, m: &rack_schema::ToolchainManifest, input: &Path) -> Workspace {
-    Workspace { toolchain: toolchain.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true }
+    Workspace { toolchain: toolchain.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: false }
 }
 
 /// Copies a fixture folder.

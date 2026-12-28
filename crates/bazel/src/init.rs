@@ -258,14 +258,14 @@ fn write_exports<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, results: &[Str
     if let Some(g) = gather {
         match fs::canonicalize(at.scratch(&g.under)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            under => gather_folders(at, tw, &under?, "", &g.suffix, &mut count)?,
+            under => gather_folders(at, tw, &under?, "", g, &mut count)?,
         }
     }
     Ok(())
 }
 
-/// Exports the files of each folder below `dir`, at `rel` in it, whose name ends with `suffix`.
-fn gather_folders<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel: &str, suffix: &str, count: &mut usize) -> io::Result<()> {
+/// Exports each folder below `dir`, at `rel` in it, whose path ends with one of the suffixes.
+fn gather_folders<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel: &str, g: &Gather, count: &mut usize) -> io::Result<()> {
     let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
@@ -275,21 +275,31 @@ fn gather_folders<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, r
         }
         let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
         let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        if !rel.ends_with(suffix) {
-            gather_folders(at, tw, &e.path(), &rel, suffix, count)?;
-            continue;
+        if g.suffixes.iter().any(|suffix| rel.ends_with(suffix.as_str())) {
+            gather_files(at, tw, &e.path(), &rel, g.most, count)?;
+        } else {
+            gather_folders(at, tw, &e.path(), &rel, g, count)?;
         }
-        for file in fs::read_dir(e.path())? {
-            let file = file?;
-            *count += 1;
-            if *count > MAX_EXPORTED {
-                return Err(io::Error::other(format!("there are more than {MAX_EXPORTED} files to gather")));
-            }
-            let name = file.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
-            if !file.file_type()?.is_file() {
-                return Err(io::Error::other(format!("{rel}/{name} is not a regular file")));
-            }
-            append_file(at, tw, &format!("{GATHERED}/{rel}/{name}"), &file.path())?;
+    }
+    Ok(())
+}
+
+/// Exports all that a gathered folder holds, `dir` at `rel`.
+fn gather_files<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel: &str, most: usize, count: &mut usize) -> io::Result<()> {
+    for file in fs::read_dir(dir)? {
+        let file = file?;
+        *count += 1;
+        if *count > most {
+            return Err(io::Error::other(format!("there are more than {most} files to gather")));
+        }
+        let name = file.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
+        let (rel, kind) = (format!("{rel}/{name}"), file.file_type()?);
+        if kind.is_dir() {
+            gather_files(at, tw, &file.path(), &rel, most, count)?;
+        } else if kind.is_file() {
+            append_file(at, tw, &format!("{GATHERED}/{rel}"), &file.path())?;
+        } else {
+            return Err(io::Error::other(format!("{rel} is not a regular file")));
         }
     }
     Ok(())

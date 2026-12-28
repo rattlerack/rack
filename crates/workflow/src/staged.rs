@@ -16,6 +16,7 @@ use rack_transport::Cancel;
 
 use crate::archive::temp_dir;
 use crate::reach::Reach;
+use crate::proof_files;
 use crate::without;
 
 /// The digest of each file under `dir`, by path from the stage, but not of the registry, nor of the name of the tests to run.
@@ -84,6 +85,9 @@ pub struct Staged {
     /// The tests of the project's own crate are no part of the run, neither built nor proved: of a program that is installed
     /// from its can.
     pub without_tests: bool,
+    /// Every step's proof files are exported, with the crates of each member asked for: [`crate::proof_files`]. The toolchain's
+    /// logic and library are proved in the run too.
+    pub proof_files: bool,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -224,6 +228,14 @@ impl Staged {
                 fs::write(package.join(name), text).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project's proofs"))?;
             }
         }
+        if self.proof_files {
+            let package = dir.join(proof_files::PACKAGE);
+            fs::create_dir_all(&package).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the list of the crates"))?;
+            let crates: Vec<_> = self.targets.iter().map(|n| (n.clone(), self.label(n, n))).collect();
+            for (name, text) in proof_files::package(&crates) {
+                fs::write(package.join(name), text).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the list of the crates"))?;
+            }
+        }
         rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, &format!("{root}{}", rack_bazel::CAS_PATH))
     }
 
@@ -356,7 +368,7 @@ impl Staged {
             registries: vec![registry_in()],
             jobs: self.jobs,
             memory_mb: self.memory_mb,
-            limits: self.limits,
+            limits: Limits { scratch_bytes: self.limits.scratch_bytes + if self.proof_files { proof_files::SCRATCH } else { 0 }, ..self.limits },
             links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
             progress: self.progress.clone(),
             results: self.results.clone(),
@@ -364,6 +376,7 @@ impl Staged {
             run_under: self.only.as_ref().map(|_| crate::named::script()),
             // They reach every library below, and the tests' proofs are asked for by name where one is left out.
             validations: !self.leaves_out(),
+            proof_files: self.proof_files,
         }
     }
 
@@ -437,7 +450,7 @@ impl Staged {
     fn target_files(&self, input: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
-        all.retain(|(at, _)| Path::new(at).parent() != Some(Path::new(without::PACKAGE)));
+        all.retain(|(at, _)| ![without::PACKAGE, proof_files::PACKAGE].iter().any(|package| Path::new(at).parent() == Some(Path::new(package))));
         for m in self.workspace.members.iter().filter(|m| self.tests_lack_proofs(&m.manifest.name)) {
             let staged = if self.workspace.listed { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
             let own = member_path(&m.folder, BUILD_FILE);
@@ -504,7 +517,11 @@ impl Staged {
             // Bazel's test command refuses to run no test.
             RunKind::Test if tests.is_empty() => rack_bazel::build(cancel, s, &w, &crates, &theorems, export_dir),
             RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, &theorems, export_dir),
-            RunKind::Check => rack_bazel::build(cancel, s, &w, &[crates, tests].concat(), &beside, export_dir),
+            RunKind::Check => {
+                let of = |f: fn(&str) -> String| self.targets.iter().filter(|_| self.proof_files).map(|n| f(n)).collect::<Vec<_>>();
+                let (lists, listed) = (of(proof_files::target), of(proof_files::listed));
+                rack_bazel::build(cancel, s, &w, &[crates, tests, lists].concat(), &[beside, listed].concat(), export_dir)
+            }
             RunKind::Build => {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
                 let paths: Vec<String> = results.iter().map(|(_, p)| p).chain(&beside).cloned().collect();

@@ -10,6 +10,8 @@
 //! | `RACK_SUPPORTED_HOST` | `1` on a supported host (section 1.3), as the only process of a delegated cgroup scope |
 //! | `RACK_E2E_ARCHIVE` | the toolchain archive the gates install |
 //! | `RACK_E2E_ARCHIVE_BEFORE` | the archive of an older toolchain, for the gate that checks published cans with another one |
+//! | `RACK_E2E_RATTLE` | the folder `rattle` of the source that the toolchain is built from, which may be written in, for the gate that has Rattle check kept proof files again |
+//! | `RACK_E2E_ANTT_CORE` | the `antt-core` built from that source, for the same gate |
 //! | `RACK_E2E_RACK_BEFORE` | a rack from before programs were published, with the same trust root, for what it makes of a catalog with one |
 //! | `RACK_E2E_SLICE` | a slice of systemd's for every rack that is started, for a limit on the memory of all together; without it, the user's own |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |

@@ -278,14 +278,18 @@ When a file is not as rack wrote it, rack writes nothing and names it.",
     Command {
         name: "verify",
         confines: true,
-        flags: &[MEMBER, ALL],
+        flags: &[MEMBER, ALL, flag("proof-files", "DIR", false, "keep every step's proof files in DIR, a new or empty folder")],
         offline: true,
         steps: &["inputs", "proofs", "trust report"],
         what: "check every proof again from scratch",
         more: "Checks every proof of the graph, taking no result that was kept, imported or published,
 and writes a trust report: what was checked, and what that trusts. It prints the report's
-path, and so does `rack path report`.",
-        result: "{toolchain, lockSha256, proofsChecked, trustReportPath}; in a workspace, members: [{name}]",
+path, and so does `rack path report`.
+
+With --proof-files it proves the toolchain's own library and logic too, and leaves in DIR
+all that AnTT checked, for a program that checks it again, such as Rattle's recheck. On
+Linux alone. That takes more time, memory and disk; the command reference says how much.",
+        result: "{toolchain, lockSha256, proofsChecked, trustReportPath, proofFilesPath}; in a workspace, members: [{name}]",
         ..PLAIN
     },
     Command {

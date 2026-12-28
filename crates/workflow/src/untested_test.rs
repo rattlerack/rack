@@ -171,7 +171,7 @@ fn registry_checks_share_the_toolchains_own_compiled_code() {
     // It is kept by the toolchain that compiled it, and nothing else is left beside it.
     let inst = f.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-    assert_eq!(left, [inst.record.archive_sha256.clone()]);
+    assert_eq!(left, std::slice::from_ref(&inst.record.archive_sha256));
     inst.release().unwrap();
     registry(&e, &one, &f.temp("cas")).unwrap();
     assert!(took().is_empty(), "a check that shares nothing had a cache");
@@ -199,7 +199,7 @@ fn a_library_without_tests_is_tested_verified_prepared_and_checked() {
     want_code("what is no name", refused, Code::InvalidArgument, "\"is seven\" is no test's name");
     assert!(ran.is_empty(), "{ran:?}");
 
-    let (r, ran) = with(&f, "", |e| verify(e, &dir, &Pick::Here, false).unwrap());
+    let (r, ran) = with(&f, "", |e| verify(e, &dir, &Pick::Here, false, None).unwrap());
     let report = std::fs::read_to_string(r.trust_report_path).unwrap();
     assert!(report.contains("`wire` has no tests") && report.contains("built `//:wire` in") && !report.contains("wire_test"), "{report}");
     assert_eq!(ran, ["build //:wire"]);
@@ -245,7 +245,7 @@ fn tests_that_only_the_compiler_finds_are_refused() {
     let dir = library(&f, PLAIN);
     let (theorem, says) = ("the theorem of a test", "wire has code for its tests, and its sources show no #[test]");
     want_code("rack test", with(&f, theorem, |e| test(e, &dir, &Pick::Here, false, None, false)).0, Code::TestFailed, says);
-    want_code("rack verify", with(&f, theorem, |e| verify(e, &dir, &Pick::Here, false).map(|r| r.verified)).0, Code::TestFailed, says);
+    want_code("rack verify", with(&f, theorem, |e| verify(e, &dir, &Pick::Here, false, None).map(|r| r.verified)).0, Code::TestFailed, says);
     let out = f.temp("prepared");
     want_code("rack can prepare", with(&f, theorem, |e| can_prepare(e, &dir, &out).map(|_| ())).0, Code::TestFailed, says);
     assert!(!out.exists());

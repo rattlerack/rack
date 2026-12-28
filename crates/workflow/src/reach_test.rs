@@ -65,7 +65,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
         assert_eq!(std::fs::read_to_string(&beside).unwrap(), PLAIN);
         let said = f.said();
         assert!(!said.contains("thread") && !said.contains("No theorem covers"), "{said}");
-        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
+        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false, None).unwrap().trust_report_path).unwrap();
         assert!(report.contains("- `app`, for aarch64-macos: No theorem covers the whole executable.\n") && !report.contains("start threads"), "{report}");
         assert!(report.contains(&format!("- toolchain 0.1.0: archive `{}`, compiler `{}`", listed.files[1].archive.sha256, listed.files[1].compiler_sha256)), "{report}");
     });
@@ -78,7 +78,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
         assert_eq!(std::fs::read_to_string(&beside).unwrap(), THREADS);
         let said = f.said();
         assert!(said.contains("app: this program can start threads. What they share is not proved") && !said.contains("No theorem covers"), "{said}");
-        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
+        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false, None).unwrap().trust_report_path).unwrap();
         for text in ["## What is not proved on macOS", "- `app`, for aarch64-macos: No theorem covers the whole executable.\n", "- `app`, for aarch64-macos: this program can start threads. What they share is not proved.\n", "the models of Apple's processors and of macOS"] {
             assert!(report.contains(text), "no {text:?} in\n{report}");
         }
@@ -91,7 +91,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     edit();
     on(&mac, None, &|e| {
         want_code("a build without the file", build(e, &dir, &Pick::Here, false), Code::BuildFailed, "rack cannot tell what its verdict does not cover on macOS");
-        want_code("a verify without the file", verify(e, &dir, &Pick::Here, false).map(|r| r.verified), Code::BuildFailed, "app.verdict.reach.json");
+        want_code("a verify without the file", verify(e, &dir, &Pick::Here, false, None).map(|r| r.verified), Code::BuildFailed, "app.verdict.reach.json");
     });
     // A run of the tests makes no program: it neither asks for the file nor needs it.
     on(&mac, None, &|e| {
@@ -100,7 +100,7 @@ fn a_macs_build_and_trust_report_say_how_far_a_verdict_reaches() {
     });
     on(&f.manager, None, &|e| {
         assert_eq!(build(e, &dir, &Pick::Here, false).unwrap().built[0].reach, None);
-        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false).unwrap().trust_report_path).unwrap();
+        let report = std::fs::read_to_string(verify(e, &dir, &Pick::Here, false, None).unwrap().trust_report_path).unwrap();
         assert!(!report.contains("not proved on macOS") && report.contains("the x86-64 and Linux models"), "{report}");
     });
     assert!(f.at(&dir, "out/app").exists() && !f.at(&dir, "out/app.verdict.reach.json").exists(), "Linux has no such file");

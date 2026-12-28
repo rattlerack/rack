@@ -139,7 +139,7 @@ fn a_library_with_no_proofs_here_is_a_warning() {
 fn what_verify_proved_here_is_taken_in_silence() {
     let p = MacProject::new();
     on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
-    let (_, ran, said) = on(&p, |e| verify(e, &p.dir, &Pick::Here, false).unwrap());
+    let (_, ran, said) = on(&p, |e| verify(e, &p.dir, &Pick::Here, false, None).unwrap());
     assert!(ran[0].line == "build //:app //:app_test" && ran[0].own.is_none() && !said.contains("warning:"), "verify leaves nothing out: {ran:?} {said}");
     let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert!(said.contains("builds again: the proofs of wire are there now"), "{said}");
@@ -220,7 +220,7 @@ fn a_proved_can_that_names_other_platforms_alone_is_refused_beside_one_without_p
 fn a_can_that_names_other_platforms_alone_is_built_where_all_is_proved() {
     let p = MacProject::of(LINUX_ALONE, &[]);
     want_code("before it is proved", on(&p, |e| build(e, &p.dir, &Pick::Here, false)).0, Code::Resolution, "a can that does not support aarch64-macos. wire 1.0.0: line 2");
-    on(&p, |e| verify(e, &p.dir, &Pick::Here, false).expect("verify leaves nothing out"));
+    on(&p, |e| verify(e, &p.dir, &Pick::Here, false, None).expect("verify leaves nothing out"));
     let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert_whole(&built, &ran, &said);
 }

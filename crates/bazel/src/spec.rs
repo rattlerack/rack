@@ -180,13 +180,15 @@ pub struct Tree {
     pub always: bool,
 }
 
-/// The folders under one whose names end with a suffix, each exported whenever the command ends by
-/// itself, by its path there. No link is followed, and such a folder holds only regular files.
+/// The folders under one whose paths there end with one of some suffixes, each exported whenever the command ends by
+/// itself, by its path there. No link is followed, and such a folder holds only regular files and folders of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gather {
     /// The path under /scratch of the folder to look in, which may be a link or not be there.
     pub under: String,
-    pub suffix: String,
+    pub suffixes: Vec<String>,
+    /// The most files and folders that the whole export may then hold.
+    pub most: usize,
 }
 
 /// Where an export holds what was gathered.

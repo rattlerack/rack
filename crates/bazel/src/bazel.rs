@@ -15,6 +15,7 @@ use rack_transport::Cancel;
 use serde::Deserialize;
 
 use crate::report;
+use crate::confine::MAX_EXPORTED;
 use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree};
 
 /// A Bazel workspace that an installed toolchain builds in a sandbox.
@@ -49,6 +50,9 @@ pub struct Workspace {
     /// Whether what a target has checked beside its files is part of a build: the tests' proofs of a program, and with them
     /// those of every library below it.
     pub validations: bool,
+    /// Whether every step's proof files are gathered: all that AnTT checked in it, by which another program can check it again.
+    /// The toolchain comes with the results of its logic and library and not with those files, so these are proved here too.
+    pub proof_files: bool,
 }
 
 /// Proof results kept from earlier builds, for a build to take.
@@ -91,12 +95,21 @@ impl KeptResults {
 
 /// What ends the name of the folder in which each proof step leaves its record, beside its output.
 pub const RECORD_SUFFIX: &str = ".record";
+/// What the folder that a proof step leaves its proof files in is named after its output: AnTT's checked files.
+pub const PROOF_FILES_SUFFIX: &str = ".cache";
+/// The folder of the proof files of the logic, by its path in Bazel's folder for the module rattle: Linux's, which has the base's in it.
+pub const LINUX_LOGIC: &str = "bazel/checked_linux_logic";
 
 // Paths, under /scratch, of what Bazel writes besides the workspace.
 const BAZEL_ROOT: &str = "/scratch/bazel";
 const REPOSITORY_CACHE: &str = "/scratch/repository-cache";
 /// Bazel's build event protocol file, relative to /scratch.
 pub const EVENTS_LOG: &str = "events.json";
+
+/// The most files that the export of a run with its proof files may hold. The library's and the logic's are about 8,000
+/// with toolchain 0.27.376, and a crate of a project adds some hundreds, so this is room for several hundred crates; the
+/// scratch bounds the bytes.
+const MAX_PROOF_FILES: usize = 1 << 18;
 
 /// The actions that check proofs: the rules label each "Checking the ... of" (contracts, theorem,
 /// typing, verdict) or "Checking the antt library". A build that fails in one of them failed a
@@ -223,6 +236,10 @@ impl Workspace {
             // After the toolchain's flags, which turn it off: the last one counts.
             argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| format!("{root}{}", KeptResults::inside(name))).collect::<Vec<_>>().join(":")));
         }
+        if self.proof_files {
+            // After the toolchain's flags, one of which has the logic's and the library's results taken.
+            argv.push("--define=checked=off".into());
+        }
         if !self.validations {
             argv.push("--norun_validations".into());
         }
@@ -272,7 +289,12 @@ impl Workspace {
         spec.trees = trees;
         if let Some(r) = &self.results {
             spec.given = r.folders.iter().cloned().collect();
-            spec.gather = r.gather.then(|| Gather { under: "workspace/bazel-bin".into(), suffix: RECORD_SUFFIX.into() });
+        }
+        let records = self.results.as_ref().is_some_and(|r| r.gather).then_some(RECORD_SUFFIX);
+        let files = self.proof_files.then_some([PROOF_FILES_SUFFIX, LINUX_LOGIC]);
+        let suffixes: Vec<String> = records.into_iter().chain(files.into_iter().flatten()).map(String::from).collect();
+        if !suffixes.is_empty() {
+            spec.gather = Some(Gather { under: "workspace/bazel-bin".into(), suffixes, most: if self.proof_files { MAX_PROOF_FILES } else { MAX_EXPORTED } });
         }
         match &self.shared {
             None => {}
@@ -829,7 +851,7 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: false };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
@@ -856,11 +878,19 @@ mod tests {
             shared: None,
             run_under: None,
             validations: true,
+            proof_files: false,
         };
         let last = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
         assert_eq!(last(&w).unwrap(), "--define=reuse=off");
         w.results = Some(KeptResults { folders: vec![("own".into(), "/a".into()), ("imported".into(), "/b".into())], gather: true });
         assert_eq!(last(&w).unwrap(), "--define=reuse=/given/own:/given/imported");
+
+        // The library is proved here only for its proof files.
+        w.manifest.bazel.build_flags.push("--define=checked=take".into());
+        let library = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=checked="));
+        assert_eq!(library(&w).unwrap(), "--define=checked=take");
+        w.proof_files = true;
+        assert_eq!(library(&w).unwrap(), "--define=checked=off");
 
         // Under a sandbox's root, each path that Bazel is told lies there, and nothing else changes.
         w.registries = vec!["/scratch/workspace/.rack/registry".into()];

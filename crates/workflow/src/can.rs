@@ -122,6 +122,7 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
             only: None,
             without: Default::default(),
             without_tests: false,
+            proof_files: false,
         };
         fs::create_dir_all(&st.state).map_err(io("cannot make the shared code's project"))?;
         let export = work.join("export");
@@ -175,6 +176,7 @@ pub fn registry_check(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Ch
         only: None,
         without: Default::default(),
         without_tests: false,
+        proof_files: false,
     };
     let (c, err) = check_crate(e, &*s, &st, &exports.join("out"));
     err?;

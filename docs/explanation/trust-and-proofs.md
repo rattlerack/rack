@@ -57,13 +57,14 @@ trusted to have checked the proof.** Who that is depends on where the result cam
 
 | Results | Made by | Taken by | What you trust |
 |---|---|---|---|
-| The standard library's and logic's | the toolchain's builder | every command, `rack verify` too | that the toolchain was built as its proof report says |
+| The standard library's and logic's | the toolchain's builder | every command, `rack verify` too, but not with `--proof-files` | that the toolchain was built as its proof report says |
 | Your own, from earlier builds and `rack verify` | rack on this machine | `rack build`, `test`, `run`, and what `check` prepares | your account and the disk that keeps them; the toolchain's compiler and rules, as in any build |
 | Published with a can | the registry, when it checked the can on that platform | the same commands, by default; those for a Mac [follow](#on-a-mac) | that the registry really checked the can |
 | Imported | whoever wrote the file | the same commands, once you run `rack proofs import` | the maker of the file, and how it reached you |
 
 **`rack verify` takes none but the toolchain's.** It proves the project and all its cans itself. Run it before you rely on a
-build whose results came from elsewhere.
+build whose results came from elsewhere. With [`--proof-files`](../reference/cli.md#proof-files) it takes not even those, and keeps
+what AnTT checked, so that a program that does not trust the compiler can check it again.
 
 **Your own results** are for your account alone, and one project of yours cannot make a false one for another. A
 result is added only by a run in which no code of a project runs, such as `rack build` and `rack verify`. `rack test` runs such code, so it may take results and
