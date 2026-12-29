@@ -437,10 +437,11 @@ fn another_lock_toolchain_option_or_rack_builds_again() {
     fs::write(&lock, format!("{}\n", fs::read_to_string(&lock).unwrap())).unwrap();
     run_on(&f, &e, &m, &dir).built_since("rack.lock has changed");
 
+    // Bazel only orders its steps by the memory that it plans for.
+    let less = Env { memory_mb: e.memory_mb / 2, ..f.env() };
+    run_on(&f, &less, &m, &dir).used_what_is_there();
     let more = Env { jobs: e.jobs + 1, ..f.env() };
     run_on(&f, &more, &m, &dir).built_since("the build's options have changed");
-    let less = Env { memory_mb: e.memory_mb / 2, ..f.env() };
-    run_on(&f, &less, &m, &dir).built_since("the build's options have changed");
     let limits = Env { limits: rack_bazel::RUN_LIMITS, ..f.env() };
     run_on(&f, &limits, &m, &dir).built_since("the build's options have changed");
     run_on(&f, &e, &m, &dir).built_since("the build's options have changed");

@@ -29,11 +29,11 @@ pub(crate) fn install(s: &Session) -> Result<Answer> {
     let opts = InstallOptions { verify: line.on("verify"), force: line.on("force"), offline };
     let r = match (given, path) {
         (Some(_), Some(_)) => return excluded("--path", "NAME"),
-        (None, Some(dir)) => rack_workflow::install_project(&workflow_env(s.ctx, s.manager()?), &s.path("path", dir)?, opts)?,
+        (None, Some(dir)) => rack_workflow::install_project(&workflow_env(s.ctx, s.manager()?)?, &s.path("path", dir)?, opts)?,
         (given, None) => {
             let given = given.map_or_else(|| s.typed("program", "The program to install", "NAME, or NAME@VERSION"), |g| Ok(g.to_string()))?;
             let (name, version) = rack_workflow::parse_release(&given)?;
-            rack_workflow::install(&workflow_env(s.ctx, s.manager()?), &name, version.as_deref(), opts)?
+            rack_workflow::install(&workflow_env(s.ctx, s.manager()?)?, &name, version.as_deref(), opts)?
         }
     };
     Ok(installed(s, &r, path))
@@ -106,7 +106,7 @@ fn list(s: &Session) -> Result<Answer> {
         Err(e) if e.code == Code::CacheMiss => None,
         cat => Some(cat?),
     };
-    let all = rack_workflow::programs_list(&workflow_env(s.ctx, m), catalog.as_ref())?;
+    let all = rack_workflow::programs_list(&workflow_env(s.ctx, m)?, catalog.as_ref())?;
     let of = |p: &ListedProgram| {
         let state = match p.state {
             State::Whole => "installed",
@@ -180,12 +180,12 @@ pub(crate) fn uninstall(s: &Session) -> Result<Answer> {
     let name = match s.line.one("program") {
         Some(name) => name.to_string(),
         None => {
-            let programs = rack_workflow::programs_list(&workflow_env(s.ctx, s.manager()?), None)?;
+            let programs = rack_workflow::programs_list(&workflow_env(s.ctx, s.manager()?)?, None)?;
             let choices = programs.into_iter().map(|p| Choice { what: p.version.unwrap_or_default(), value: p.name }).collect();
             s.chosen("program", "a program to uninstall", false, "no program is installed", Ok(choices))?
         }
     };
-    let r = rack_workflow::uninstall(&workflow_env(s.ctx, s.manager()?), &name)?;
+    let r = rack_workflow::uninstall(&workflow_env(s.ctx, s.manager()?)?, &name)?;
     let result = J::obj([("name", J::str(&r.name)), ("version", J::opt(&r.version)), ("runs", J::Bool(r.runs))]);
     let a = Answer::did(result, format!("uninstalled {}{}", r.name, r.version.map_or(String::new(), |v| format!(" {v}"))));
     let a = if r.runs { a.more("it still runs, so its files stay until rack next installs or uninstalls a program") } else { a };
@@ -199,8 +199,8 @@ pub(crate) fn uninstall(s: &Session) -> Result<Answer> {
 pub(crate) fn checked(ctx: &Context, m: &Manager) -> Check {
     let check = |status: &str, message: String| Check { name: "programs".into(), status: status.into(), message };
     let all = match m.catalog(ctx.cancel, true) {
-        Err(e) if e.code == Code::CacheMiss => rack_workflow::programs_list(&workflow_env(ctx, m), None),
-        cat => cat.and_then(|cat| rack_workflow::programs_list(&workflow_env(ctx, m), Some(&cat))),
+        Err(e) if e.code == Code::CacheMiss => workflow_env(ctx, m).and_then(|env| rack_workflow::programs_list(&env, None)),
+        cat => cat.and_then(|cat| rack_workflow::programs_list(&workflow_env(ctx, m)?, Some(&cat))),
     };
     let all = match all {
         Err(e) => return check(rack_toolchain::WARNING, format!("rack cannot tell how the installed programs are: {e}")),
@@ -231,7 +231,7 @@ pub(crate) fn revoked_line(ctx: &Context, now: Time) -> Option<String> {
         return None;
     }
     let cat = m.catalog(ctx.cancel, true).ok()?;
-    let found = rack_workflow::programs_revoked(&workflow_env(ctx, &m), &cat).ok()?;
+    let found = rack_workflow::programs_revoked(&workflow_env(ctx, &m).ok()?, &cat).ok()?;
     let (says, told_at) = rack_programs::tell(true, !found.is_empty(), told_at, now);
     if !says {
         return None;

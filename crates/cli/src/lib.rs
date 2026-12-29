@@ -223,10 +223,10 @@ fn lsp(s: &Session) -> Result<i32> {
     let m = s.manager()?;
     let stdin = std::io::BufReader::new(std::io::stdin());
     if s.line.on(ANTT) {
-        return rack_lsp::session::serve(&project::workflow_env(ctx, m), &ctx.cwd()?, stdin, std::io::stdout()).map(|()| 0);
+        return rack_lsp::session::serve(&project::workflow_env(ctx, m)?, &ctx.cwd()?, stdin, std::io::stdout()).map(|()| 0);
     }
     if s.line.on(TYPES) {
-        return rack_lsp::typing::confined::serve(&project::workflow_env(ctx, m), &ctx.cwd()?, stdin, std::io::stdout());
+        return rack_lsp::typing::confined::serve(&project::workflow_env(ctx, m)?, &ctx.cwd()?, stdin, std::io::stdout());
     }
     let program = ctx.program.clone().map_err(|e| Error::new(Code::Io, format!("cannot find the rack that runs: {e}")))?;
     let cancel = ctx.cancel.clone();
@@ -311,7 +311,7 @@ fn toolchain_command(s: &Session, sub: &str) -> Result<Answer> {
         }
         "use" => {
             let id = s.choose("id", "the project's toolchain", false, NONE, || installed(s.manager()?, false))?;
-            let env = project::workflow_env(ctx, s.manager()?);
+            let env = project::workflow_env(ctx, s.manager()?)?;
             let res = rack_workflow::use_toolchain(&env, &ctx.cwd()?, &id)?;
             let result = J::obj([("id", J::str(&res.id)), ("lockStale", J::Bool(res.lock_stale)), ("skillsStale", J::Bool(res.skills_stale))]);
             let a = project::stale_note(Answer::did(result, format!("the project now uses toolchain {}", res.id)), res.lock_stale);

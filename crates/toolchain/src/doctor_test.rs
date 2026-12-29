@@ -275,6 +275,26 @@ fn doctor_memory_is_what_a_checked_build_needs() {
     }
 }
 
+// Bazel plans for what the machine has or, if that is less, what rack's cgroup lets it have, without what a build takes
+// besides its steps. A machine of 24 GB, whose firmware keeps some, gets all of the 12 GiB, and none gets nothing.
+#[test]
+fn bazel_plans_for_the_memory_that_there_is() {
+    let mut f = Fixture::new("memory-to-plan");
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+    for (total, cap, want) in [(64, None, 12288), (23, None, 12288), (16, None, 10240), (12, None, 6144), (64, Some(10), 4096), (12, Some(64), 6144), (64, Some(7), 1024), (4, None, 1024)] {
+        fs::write(f.m.host.root.join("proc/meminfo"), format!("MemTotal:       {} kB\nMemAvailable:       1024 kB\n", total << 20)).unwrap();
+        f.m.host.memory_cap = Box::new(move || Ok(cap.map(|gib: u64| gib << 30)));
+        assert_eq!(f.m.host.memory_to_plan().unwrap(), want, "{total} GiB, limited to {cap:?}");
+    }
+    // A Mac keeps the scratch on its disk.
+    let h = &mut f.m.host;
+    (h.os, h.arch, h.memory_cap) = ("macos".into(), "arm64".into(), Box::new(|| Ok(None)));
+    for (total, want) in [(8u64, 7168), (16, 12288)] {
+        h.mac_memory = Box::new(move || Ok(total << 30));
+        assert_eq!(h.memory_to_plan().unwrap(), want, "a Mac of {total} GiB");
+    }
+}
+
 // The disk check asks for what a toolchain and a checked build need (section 1.3: 10 GiB free), not
 // more: an install takes 4.4 GiB with its cached archive, and replacing a toolchain holds two at
 // once.

@@ -36,18 +36,18 @@ fn cpus() -> i32 {
 }
 
 /// What the project commands run with on this host.
-pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Env<'a> {
-    Env {
+pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Result<Env<'a>> {
+    Ok(Env {
         manager: m,
         sandbox: ctx.sandbox,
         jobs: cpus().min(rack_bazel::BUILD_LIMITS.cpus),
-        memory_mb: 12 << 10,
+        memory_mb: m.host.memory_to_plan()?,
         limits: rack_bazel::BUILD_LIMITS,
         run_limits: rack_bazel::RUN_LIMITS,
         progress: m.progress.clone(),
         lock_wait: m.lock_wait,
         cancel: ctx.cancel,
-    }
+    })
 }
 
 /// The answer, saying that the lock no longer fits when it does not.
@@ -253,7 +253,7 @@ pub(crate) fn run(s: &Session) -> Result<i32> {
     let (ctx, m) = (s.ctx, s.manager()?);
     let dir = ctx.cwd()?;
     let pick = program(s, &dir)?;
-    let status = rack_workflow::run(&workflow_env(ctx, m), &dir, &pick, s.global.offline, &s.line.rest, ctx.stdout.clone(), ctx.stderr.clone())?;
+    let status = rack_workflow::run(&workflow_env(ctx, m)?, &dir, &pick, s.global.offline, &s.line.rest, ctx.stdout.clone(), ctx.stderr.clone())?;
     if status != 0 && !s.global.asked.quiet {
         ctx.err(&format!("rack: the program exited with status {status}\n"));
     }
@@ -290,7 +290,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         _ => line.all("cans").to_vec(),
     };
     let m = s.manager()?;
-    let e = workflow_env(ctx, m);
+    let e = workflow_env(ctx, m)?;
     match line.command.name {
         "add" => {
             let table = match (line.on("build"), line.on("test")) {
@@ -596,7 +596,7 @@ pub(crate) fn proofs(s: &Session, sub: &str) -> Result<Answer> {
         _ => PathBuf::new(),
     };
     let m = s.manager()?;
-    let env = workflow_env(s.ctx, m);
+    let env = workflow_env(s.ctx, m)?;
     let moved = |r: &rack_workflow::Moved| J::obj([("sha256", J::str(&r.sha256)), ("toolchainArchiveSha256", J::str(&r.toolchain_archive_sha256)), ("records", J::Int(r.records as i64)), ("bytes", J::Int(r.bytes as i64))]);
     Ok(match sub {
         "export" => {
@@ -680,7 +680,7 @@ fn which(s: &Session) -> Result<Option<Which>> {
 
 pub(crate) fn cache_prune(s: &Session) -> Result<Answer> {
     let which = which(s)?;
-    let e = workflow_env(s.ctx, s.manager()?);
+    let e = workflow_env(s.ctx, s.manager()?)?;
     let r = match &which {
         None => rack_workflow::cache_prune(&e)?,
         Some(which) => rack_workflow::clear_projects(&e, which)?,
@@ -741,7 +741,7 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
     let out = s.path("out", &out)?;
     let m = s.manager()?;
-    let (e, dir) = (workflow_env(s.ctx, m), s.ctx.cwd()?);
+    let (e, dir) = (workflow_env(s.ctx, m)?, s.ctx.cwd()?);
     let r = match recipe(s)? {
         None => rack_workflow::can_prepare(&e, &dir, &out)?,
         Some(recipe) => rack_workflow::can_prepare_by_recipe(&e, &dir, &recipe, &out)?,

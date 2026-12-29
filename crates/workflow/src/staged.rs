@@ -773,9 +773,10 @@ impl Staged {
     }
 
     /// What a build of the member `name` is told besides its files, in words to compare. The jobs come from the processors
-    /// that rack may run on, and the rest is the same for every build of this rack.
+    /// that rack may run on, and the rest is the same for every build of this rack. The memory that Bazel plans for only orders its
+    /// steps, so a build under another limit is still the one that would be made now.
     pub(crate) fn options(&self, name: &str) -> String {
-        format!("{} jobs={} memory={} {:?}", self.label(name, name), self.jobs, self.memory_mb, self.limits)
+        format!("{} jobs={} {:?}", self.label(name, name), self.jobs, self.limits)
     }
 
     fn run_staged(&self, cancel: &Cancel, s: &dyn Confine, input: &Path, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {

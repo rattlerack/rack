@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::Code;
 
-use crate::cgroup::{SCOPED, check_delegated, has_scope, needs_scope, scoped};
+use crate::cgroup::{SCOPED, cap_from, check_delegated, has_scope, needs_scope, scoped};
 
 #[test]
 fn test_a_scope_is_started_only_by_a_rack_that_has_none_and_can_and_only_once() {
@@ -53,6 +53,29 @@ fn test_a_missing_controller_is_named() {
         let e = got.expect_err(controller);
         assert!(e.code == Code::UnsupportedHost && e.to_string().contains(&format!("lacks the {controller} controllers")), "{controller}: {e}");
     }
+}
+
+// The least limit of a cgroup and those above it binds it. The hierarchy's root has none, and neither has a cgroup
+// without the controller. What cannot be read as a limit is an error, not no limit.
+#[test]
+fn test_the_least_limit_above_a_cgroup_is_its_cap() {
+    let mount = folder("cap");
+    let own = mount.join("user.slice/rack.scope");
+    fs::create_dir_all(&own).unwrap();
+    let cap = |above: Option<&str>, at: Option<&str>| {
+        for (dir, says) in [(mount.join("user.slice"), above), (own.clone(), at)] {
+            let _ = fs::remove_file(dir.join("memory.max"));
+            if let Some(says) = says {
+                fs::write(dir.join("memory.max"), format!("{says}\n")).unwrap();
+            }
+        }
+        cap_from(&mount, &own)
+    };
+    let found = [(None, None), (Some("max"), Some("max")), (Some("max"), Some("4096")), (Some("4096"), Some("max")), (Some("4096"), Some("8192")), (Some("8192"), None)].map(|(above, at)| cap(above, at).unwrap());
+    let bad = cap(None, Some("much"));
+    fs::remove_dir_all(&mount).unwrap();
+    assert_eq!(found, [None, None, Some(4096), Some(4096), Some(4096), Some(8192)]);
+    assert!(bad.unwrap_err().to_string().contains("rack.scope/memory.max holds no limit"));
 }
 
 // Without a scope of its own rack says how to get one: a minimal Debian has no user bus until

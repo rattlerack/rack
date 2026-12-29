@@ -45,6 +45,16 @@ pub const HOST_FREE_GIB: u64 = 10;
 /// [`HOST_FREE_GIB`] in bytes: free and held by rack together.
 pub const MIN_FREE_BYTES: u64 = HOST_FREE_GIB << 30;
 
+/// The most memory that Bazel plans its steps for. Each step reserves some of it, by its kind.
+const MOST_PLANNED: u64 = 12 << 30;
+/// The least. A step that reserves more than Bazel plans for runs by itself, so any figure lets every step run.
+const LEAST_PLANNED: u64 = 1 << 30;
+/// What a build on Linux takes besides its steps: the scratch, in which a large crate's build with toolchain 0.27.376
+/// left 5.4 GiB, and Bazel itself, 0.6 GiB.
+const BESIDE_ON_LINUX: u64 = 6 << 30;
+/// The same on a Mac, where the scratch is on the disk.
+const BESIDE_ON_MAC: u64 = 1 << 30;
+
 /// Finds a program.
 pub type LookPath = Box<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
 
@@ -64,6 +74,8 @@ pub struct Host {
     pub look_sandboxed: LookPath,
     /// The memory of a Mac, in bytes. Linux says it in a file.
     pub mac_memory: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
+    /// The limit that rack's cgroups set on its memory, in bytes, if they do.
+    pub memory_cap: Box<dyn Fn() -> Result<Option<u64>> + Send + Sync>,
     /// Prepares rack's delegated cgroups, and names the cgroup that holds them.
     pub cgroups: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
     /// Makes the sandbox the doctor probes.
@@ -82,6 +94,16 @@ fn cgroups() -> Result<PathBuf> {
 #[cfg(target_os = "macos")]
 fn cgroups() -> Result<PathBuf> {
     Err(Error::new(Code::UnsupportedHost, "macOS has no cgroups").with("check", "cgroups"))
+}
+
+#[cfg(target_os = "linux")]
+fn memory_cap() -> Result<Option<u64>> {
+    rack_bazel::memory_cap()
+}
+
+#[cfg(target_os = "macos")]
+fn memory_cap() -> Result<Option<u64>> {
+    Ok(None)
 }
 
 #[cfg(target_os = "macos")]
@@ -119,6 +141,7 @@ impl Host {
             look_path: Box::new(|name| rack_bazel::look_path(name, &std::env::var_os("PATH").unwrap_or_default())),
             look_sandboxed: Box::new(|name| rack_bazel::look_path(name, PROGRAMS_PATH.as_ref())),
             mac_memory: Box::new(mac_memory),
+            memory_cap: Box::new(memory_cap),
             cgroups: Box::new(cgroups),
             sandbox: Box::new(Sandbox::new),
             probe_limits: PROBE_LIMITS,
@@ -257,6 +280,16 @@ impl Host {
         let settings = [("user.max_user_namespaces", "0", true), ("kernel.unprivileged_userns_clone", "0", !root), ("kernel.apparmor_restrict_unprivileged_userns", "1", !root)];
         let found = settings.iter().filter(|(setting, value, binds)| *binds && is(setting, value));
         found.map(|(setting, value, _)| format!("leave to make user namespaces, which this system withholds: {setting} is {value}")).collect()
+    }
+
+    /// How much memory, in MiB, Bazel is to plan its steps for: what this machine has, or what rack's cgroup lets it have
+    /// if that is less, without what a build takes besides its steps. What is free at the moment has no part in it, so it is
+    /// the same from one build to the next.
+    pub fn memory_to_plan(&self) -> Result<i64> {
+        let total = self.mem_total().map_err(|e| Error::wrap(Code::Io, e, "cannot read how much memory this computer has"))?;
+        let has = (self.memory_cap)()?.map_or(total, |cap| cap.min(total));
+        let beside = if self.is_mac() { BESIDE_ON_MAC } else { BESIDE_ON_LINUX };
+        Ok((has.saturating_sub(beside).clamp(LEAST_PLANNED, MOST_PLANNED) >> 20) as i64)
     }
 
     pub(crate) fn mem_total(&self) -> io::Result<u64> {

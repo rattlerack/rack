@@ -305,7 +305,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             toolchains.get(&c.toolchain.id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
-            let env = workflow_env(ctx, m);
+            let env = workflow_env(ctx, m)?;
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
             let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), req);
             let out = opts.path("out");
@@ -332,7 +332,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             toolchains.get(id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == *id).expect("the toolchain just held");
-            let env = workflow_env(ctx, m);
+            let env = workflow_env(ctx, m)?;
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
             let run = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), req);
             let rec = rack_publish::test(s, &c, dir, &run, &m.cache(), ctx.cancel, &m.archive_policy, now)?;
@@ -358,7 +358,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             get(&id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == id).expect("the toolchain just held");
-            let env = workflow_env(ctx, m);
+            let env = workflow_env(ctx, m)?;
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
             let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), req);
             let test = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), req);

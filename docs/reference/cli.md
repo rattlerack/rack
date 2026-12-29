@@ -170,7 +170,9 @@ on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-co
 with these limits: 32 GiB of memory, 1024 processes and threads, 12 cores,
 4 hours a build, 60 seconds a run, 16 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
 the limit is there to stop a program that starts others without end. On Linux what a build or a check writes is kept in memory until it ends, up to 16 GiB, and counts among the 32:
-[a large crate needs more memory for it](../how-to/troubleshoot.md#a-limit-that-stops-a-build). A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). On a Mac rack measures memory and processes, and Bazel is told how many cores to use while nothing holds it to that.
+[a large crate needs more memory for it](../how-to/troubleshoot.md#a-limit-that-stops-a-build). A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
+Bazel starts only as many steps at once as fit in 12 GiB of memory, by an estimate of each. Where there is less, it is told less: the memory of the computer,
+or of the cgroup that rack runs in, less 6 GiB for what a build takes besides its steps (1 GiB on a Mac). On a Mac rack measures memory and processes, and Bazel is told how many cores to use while nothing holds it to that.
 
 For the cgroup on Linux rack starts itself in a scope of its own, which your systemd
 user session gives it. You have that session when you log in on the console, over SSH or in a desktop session.
@@ -274,7 +276,8 @@ build, when all of these are the same as then:
 - `rack.lock`, byte for byte;
 - the toolchain;
 - the build's options: what is built, and the limits and number of jobs that rack gives Bazel. The jobs follow from the
-  processors that rack may run on, so on Linux `taskset` can change them;
+  processors that rack may run on, so on Linux `taskset` can change them. The memory that Bazel is told of is not among them, since
+  it only orders the steps;
 - rack's version;
 - each [imported proof result](../explanation/trust-and-proofs.md#whose-checks-you-take) that the build took, which must still
   be kept;

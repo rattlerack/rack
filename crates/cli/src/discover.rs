@@ -57,7 +57,7 @@ pub(crate) fn info(s: &Session) -> Result<Answer> {
         *url = root.can_url(url);
     }
     let record = cat.parsed.cans.iter().find(|r| r.name == res.name && r.version == res.version).expect("the release just shown");
-    let kind = rack_workflow::can_kind(&crate::project::workflow_env(s.ctx, s.manager()?), record, s.global.offline);
+    let kind = rack_workflow::can_kind(&crate::project::workflow_env(s.ctx, s.manager()?)?, record, s.global.offline);
     if let Err(why) = &kind {
         s.progress.note(format!("whether it is a library or a program is not known here, since only its source says so: {why}"));
     }

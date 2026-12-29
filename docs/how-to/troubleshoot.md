@@ -262,7 +262,8 @@ error: bazel build filled its scratch space of 16 GiB, so it did not finish, and
   that starts many.
 - **Memory**: 32 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
   On Linux, what a build writes is kept in memory until it ends, up to 16 GiB, and the error says how much that was. The rest is
-  what the proofs took: the largest theorem of a large crate takes 3 to 4 GiB, and two or more may be checked at once.
+  what the proofs took: the largest theorem of a large crate can take more than 5 GiB. rack checks fewer proofs at once where there is
+  less memory, by what the computer has, or by the limit of the cgroup that rack runs in, such as a container's. It does not know what other programs take.
 - **Scratch space**: 16 GiB, for all that one build writes: what it makes of every crate, and the files of its tests. A build of
   [`rack verify --proof-files`](../reference/cli.md#proof-files) that proves the toolchain's library has 22 GiB. It takes nothing of
   your disk on Linux, where it is memory, and closing other programs gives no more of it.

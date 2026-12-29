@@ -119,6 +119,36 @@ fn own_cgroup(mount: &Path, self_file: &Path) -> Result<PathBuf> {
     Ok(if lines[0] == "0::/" { mount.to_path_buf() } else { own })
 }
 
+/// The most memory that rack's own cgroup and those above it let it have, or `None` where none of them sets a limit.
+pub fn memory_cap() -> Result<Option<u64>> {
+    let mount = Path::new("/sys/fs/cgroup");
+    match own_cgroup(mount, Path::new("/proc/self/cgroup")) {
+        Ok(own) => cap_from(mount, &own),
+        // Without cgroups v2 there is no such limit, and no build either: [`delegated`] refuses one, and says why.
+        Err(e) if e.code == Code::UnsupportedHost => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The least memory.max of `own` and of each cgroup above it, up to the hierarchy's root at `mount`.
+pub(crate) fn cap_from(mount: &Path, own: &Path) -> Result<Option<u64>> {
+    let mut least = None;
+    for dir in own.ancestors().take_while(|dir| dir.starts_with(mount)) {
+        let file = dir.join("memory.max");
+        let says = match fs::read_to_string(&file) {
+            Ok(says) => says,
+            // The root has none, and neither has a cgroup that is not given the controller.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot read {}", file.display()))),
+        };
+        if says.trim() != "max" {
+            let bytes: u64 = says.trim().parse().map_err(|e| Error::wrap(Code::Io, io::Error::other(e), format!("{} holds no limit", file.display())))?;
+            least = Some(least.map_or(bytes, |l: u64| l.min(bytes)));
+        }
+    }
+    Ok(least)
+}
+
 /// Whether the process `pid` has a delegated cgroup to itself, which is what [`prepare`] asks. It
 /// changes nothing.
 pub(crate) fn has_scope(mount: &Path, self_file: &Path, pid: u32) -> bool {

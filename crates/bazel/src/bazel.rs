@@ -121,7 +121,6 @@ pub const LINUX_LOGIC: &str = "bazel/checked_linux_logic";
 
 // Paths, under /scratch, of what Bazel writes besides the workspace.
 const BAZEL_ROOT: &str = "/scratch/bazel";
-const REPOSITORY_CACHE: &str = "/scratch/repository-cache";
 /// Bazel's build event protocol file, relative to /scratch.
 pub const EVENTS_LOG: &str = "events.json";
 
@@ -209,7 +208,8 @@ impl Workspace {
         argv.extend([
             format!("--registry=file://{root}{TOOLCHAIN_PATH}/{}", self.manifest.bazel.registry),
             format!("--distdir={root}{TOOLCHAIN_PATH}/{}", self.manifest.bazel.distdir),
-            format!("--repository_cache={root}{REPOSITORY_CACHE}"),
+            // Each archive is read from a file as it is, and a build ends with its scratch: a cache would hold them once more, in memory.
+            "--repository_cache=".into(),
             "--lockfile_mode=update".into(),
             "--remote_cache=".into(),
             "--remote_executor=".into(),
@@ -258,6 +258,10 @@ impl Workspace {
         if let Some(r) = &self.results {
             // After the toolchain's flags, which turn it off: the last one counts.
             argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| format!("{root}{}", KeptResults::inside(name))).collect::<Vec<_>>().join(":")));
+        }
+        if self.results.as_ref().is_some_and(|r| !r.gather) {
+            // Each step would leave its results a second time, for nobody.
+            argv.push("--define=record=off".into());
         }
         if let Some(library) = &self.proof_files {
             // After the toolchain's flags, by which the logic's and the library's results are taken, and the library's interfaces.
@@ -988,6 +992,13 @@ mod tests {
         assert_eq!(last(&w).unwrap(), "--define=reuse=off");
         w.results = Some(KeptResults { folders: vec![("own".into(), "/a".into()), ("imported".into(), "/b".into())], gather: true });
         assert_eq!(last(&w).unwrap(), "--define=reuse=/given/own:/given/imported");
+
+        // Its steps pack their results only for a run that collects them.
+        let packs = |w: &Workspace| !w.argv("", "test", &["//:a".into()]).contains(&"--define=record=off".to_string());
+        assert!(packs(&w));
+        w.results.as_mut().unwrap().gather = false;
+        assert!(!packs(&w));
+        w.results.as_mut().unwrap().gather = true;
 
         // The library is proved here only for its proof files.
         w.manifest.bazel.build_flags.push("--define=checked=take".into());
