@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{Archive, Envelope, CanRecord, LINUX_X86_64, MACOS_ARM64, Payload, PlatformFile, Platforms, ToolchainRecord, Time, TOOLCHAIN_TARGET};
+use rack_schema::{Cans, Archive, Envelope, CanRecord, LINUX_X86_64, MACOS_ARM64, Payload, PlatformFile, Platforms, ToolchainRecord, Time, TOOLCHAIN_TARGET};
 
 use super::*;
 
@@ -129,13 +129,36 @@ fn signed_list(list: &Platforms) -> Vec<u8> {
     signed(&rack_schema::canonical(&list.value()).unwrap(), &signing_key(), &key_id(&signing_key()))
 }
 
-/// The platform list that a registry serves beside the catalog of `envelope`, chained to the last that `s` keeps
-/// of a lower number: it has no file. Nothing for an envelope that has no catalog.
-fn beside(s: &Store, envelope: &[u8]) -> Vec<u8> {
-    let Some((env, p)) = Envelope::parse(envelope).ok().and_then(|e| Payload::parse(&e.payload).ok().map(|p| (e, p))) else { return vec![] };
-    let before = (1..p.sequence).rev().find_map(|n| fs::read(s.platforms_path(n)).ok()).map(|l| payload_hash(&Envelope::parse(&l).unwrap().payload));
-    let list = Platforms { registry_id: p.registry_id, sequence: p.sequence, catalog_payload_sha256: payload_hash(&env.payload), files: vec![], proofs: vec![], previous_payload_sha256: before };
-    signed_list(&list)
+fn signed_cans(list: &Cans) -> Vec<u8> {
+    signed(&rack_schema::canonical(&list.value()).unwrap(), &signing_key(), &key_id(&signing_key()))
+}
+
+/// Accepts a catalog with this platform list beside it.
+fn with_list(s: &Store, envelope: &[u8], platforms: &[u8]) -> rack_failure::Result<Catalog> {
+    s.accept(envelope, Some(crate::Lists { platforms, cans: &beside(s, envelope).cans }), NOW)
+}
+
+/// The lists that a registry serves beside a catalog.
+struct Served {
+    platforms: Vec<u8>,
+    cans: Vec<u8>,
+}
+
+impl Served {
+    fn lists(&self) -> crate::Lists<'_> {
+        crate::Lists { platforms: &self.platforms, cans: &self.cans }
+    }
+}
+
+/// The lists that a registry serves beside the catalog of `envelope`, each chained to the last that `s` keeps of a
+/// lower number: neither has a file or a can. Nothing for an envelope that has no catalog.
+fn beside(s: &Store, envelope: &[u8]) -> Served {
+    let Some((env, p)) = Envelope::parse(envelope).ok().and_then(|e| Payload::parse(&e.payload).ok().map(|p| (e, p))) else { return Served { platforms: vec![], cans: vec![] } };
+    let before = |path: &dyn Fn(i64) -> PathBuf| (1..p.sequence).rev().find_map(|n| fs::read(path(n)).ok()).map(|l| payload_hash(&Envelope::parse(&l).unwrap().payload));
+    let catalog = payload_hash(&env.payload);
+    let platforms = Platforms { registry_id: p.registry_id.clone(), sequence: p.sequence, catalog_payload_sha256: catalog.clone(), files: vec![], proofs: vec![], previous_payload_sha256: before(&|n| s.platforms_path(n)) };
+    let cans = Cans { registry_id: p.registry_id.clone(), sequence: p.sequence, catalog_payload_sha256: catalog, cans: vec![], owners: Default::default(), proofs: vec![], previous_payload_sha256: before(&|n| s.cans_path(n)) };
+    Served { platforms: signed_list(&platforms), cans: signed_cans(&cans) }
 }
 
 /// A store in a folder of its own, removed when the test is done with it.
@@ -183,14 +206,14 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 fn accept(s: &Store, envelope: &[u8], at: Time) {
-    s.accept(envelope, Some(&beside(s, envelope)), at).unwrap_or_else(|e| panic!("accept: {e}"));
+    s.accept(envelope, Some(beside(s, envelope).lists()), at).unwrap_or_else(|e| panic!("accept: {e}"));
 }
 
 /// Checks that `s` refuses `envelope` with `code` and `exit`, for `reason` if one is given,
 /// and that its state is byte for byte what it was.
 fn refused(name: &str, s: &Store, envelope: &[u8], at: Time, code: Code, exit: i32, reason: Option<Reason>) {
     let before = tree(&s.dir);
-    let err = match s.accept(envelope, Some(&beside(s, envelope)), at) {
+    let err = match s.accept(envelope, Some(beside(s, envelope).lists()), at) {
         Ok(_) => panic!("{name}: accepted"),
         Err(e) => e,
     };
@@ -344,7 +367,7 @@ fn t02_yanked_and_revoked_records() {
     revoked.reason = Some("malicious upload".into());
     c.cans.extend([yanked, revoked]);
     let s = new_store();
-    let cat = s.accept(&c.envelope(), Some(&beside(&s, &c.envelope())), NOW).unwrap();
+    let cat = s.accept(&c.envelope(), Some(beside(&s, &c.envelope()).lists()), NOW).unwrap();
     let check = |name: &str, got: rack_failure::Result<Option<String>>, code: Option<Code>, exit: i32, warns: bool| match (got, code) {
         (Ok(warning), None) => assert_eq!(warning.is_some(), warns, "{name}: warning {warning:?}"),
         (Err(e), Some(code)) => {
@@ -438,7 +461,7 @@ fn envelope_seeds() {
     ];
     for data in seeds {
         let s = new_store();
-        match s.accept(&data, Some(&beside(&s, &data)), NOW) {
+        match s.accept(&data, Some(beside(&s, &data).lists()), NOW) {
             Err(_) => assert!(s.current().is_err(), "a refused envelope left a trusted catalog"),
             Ok(cat) => {
                 let env = Envelope::parse(&data).unwrap();
@@ -490,7 +513,7 @@ fn a_catalog_is_taken_with_its_platform_list_or_not_at_all() {
     let digest = |l: &Platforms| payload_hash(&rack_schema::canonical(&l.value()).unwrap());
     let two = list_of(&second, one.files.clone(), Some(digest(&one)));
     assert_eq!(s.list_wanted(&first.envelope()).unwrap(), Some(1));
-    s.accept(&first.envelope(), Some(&signed_list(&one)), NOW).unwrap();
+    with_list(&s, &first.envelope(), &signed_list(&one)).unwrap();
     assert_eq!(fs::read(s.dir.join("platforms/1.json")).unwrap(), signed_list(&one));
     assert_eq!(s.current().unwrap().platforms, Some(one.clone()));
 
@@ -513,11 +536,11 @@ fn a_catalog_is_taken_with_its_platform_list_or_not_at_all() {
         ("a forged one", Some(forged), Code::Signature),
         ("the catalog itself", Some(second.envelope()), Code::Integrity),
     ] {
-        let e = s.accept(&second.envelope(), list.as_deref(), NOW).expect_err(what);
+        let e = list.as_deref().map_or_else(|| s.accept(&second.envelope(), None, NOW), |list| with_list(&s, &second.envelope(), list)).expect_err(what);
         assert_eq!(e.code, code, "{what}: {e}");
         assert_eq!(tree(&s.dir), before, "{what}: the state changed");
     }
-    s.accept(&second.envelope(), Some(&signed_list(&two)), NOW).unwrap();
+    with_list(&s, &second.envelope(), &signed_list(&two)).unwrap();
     assert_eq!(s.current().unwrap().platforms, Some(two));
 
     // An envelope that the registry's key did not sign is refused before its number is asked for.
@@ -538,7 +561,19 @@ fn a_catalog_taken_without_a_list_gets_one() {
     accept(&s, &c.envelope(), NOW);
     assert!(s.current().unwrap().platforms.is_some());
 
+    // The same of a rack that took a catalog and its platform list, from before the list of cans.
+    fs::remove_file(s.cans_path(1)).unwrap();
+    assert!(s.current().unwrap().platforms.is_some());
+    assert_eq!(s.list_wanted(&c.envelope()).unwrap(), Some(1));
+    accept(&s, &c.envelope(), NOW);
+    assert_eq!(s.list_wanted(&c.envelope()).unwrap(), None);
+
     // A list that is damaged where it is kept is said to be, and never overlooked.
+    let kept = fs::read(s.cans_path(1)).unwrap();
+    fs::write(s.cans_path(1), "{}").unwrap();
+    let e = s.current().unwrap_err();
+    assert!(e.code == Code::Io && e.to_string().contains("cans/1.json"), "{e}");
+    fs::write(s.cans_path(1), kept).unwrap();
     fs::write(s.platforms_path(1), "{}").unwrap();
     let e = s.current().unwrap_err();
     assert!(e.code == Code::Io && e.to_string().contains("platforms/1.json"), "{e}");
@@ -553,7 +588,7 @@ fn a_toolchain_is_given_and_refused_by_platform() {
         let mut c = first_catalog();
         c.toolchains[0].status = status;
         let s = new_store();
-        s.accept(&c.envelope(), Some(&signed_list(&list_of(&c, files, None))), NOW).unwrap()
+        with_list(&s, &c.envelope(), &signed_list(&list_of(&c, files, None))).unwrap()
     };
     let mac = |status| PlatformFile { status, ..file(MACOS_ARM64, DIGEST_B) };
     let linux = || file(LINUX_X86_64, DIGEST_A);

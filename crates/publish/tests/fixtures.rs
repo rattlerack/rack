@@ -27,12 +27,12 @@ fn snapshot_as_recorded(dir: &Path, seq: i64) {
     // toolchain, which is given here and not recorded.
     s.ledger.files = s.ledger.toolchains.iter().map(rack_registrytest::linux_file).collect();
     let out = dir.join(format!("snapshot-{seq}"));
-    let (payload, list) = make_snapshot(&s, seq, issued, &out).unwrap();
+    let Made { payload, platforms: list, cans } = make_snapshot(&s, seq, issued, &out).unwrap();
     assert!(payload == recorded_payload, "snapshot {seq}'s payload is not the recorded one");
     let mut written: Vec<_> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
     written.sort();
-    assert_eq!(written, [PAYLOAD_FILE, PLATFORMS_FILE], "a snapshot writes its payload and its platform list alone");
-    assert!(std::fs::read(out.join(PAYLOAD_FILE)).unwrap() == payload && std::fs::read(out.join(PLATFORMS_FILE)).unwrap() == list, "what was written is not what was made");
+    assert_eq!(written, [CANS_FILE, PAYLOAD_FILE, PLATFORMS_FILE], "a snapshot writes its payload and the two lists beside it alone");
+    assert!(std::fs::read(out.join(PAYLOAD_FILE)).unwrap() == payload && std::fs::read(out.join(PLATFORMS_FILE)).unwrap() == list && std::fs::read(out.join(CANS_FILE)).unwrap() == cans, "what was written is not what was made");
     let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
     let previous = s.latest().map(|l| l.envelope.clone());
     let envelope = sign(&payload, &key, previous.as_deref(), rack_schema::ReviewPolicy::Required, issued).unwrap();

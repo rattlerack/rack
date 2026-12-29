@@ -7,6 +7,7 @@ use std::fmt;
 
 pub mod base64;
 mod canonical;
+mod cans;
 mod documents;
 mod encode;
 mod entry;
@@ -26,6 +27,7 @@ mod time;
 mod workspace;
 
 pub use canonical::{canonical, canonical_bytes, format_number};
+pub use cans::Cans;
 pub use documents::*;
 pub use encode::{m, nullable, string_map};
 pub use entry::*;

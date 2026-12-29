@@ -728,14 +728,15 @@ byte. The report must be of the published version and the platform's toolchain."
     Command {
         name: "registry snapshot",
         flags: &[REPO, flag("sequence", "N", true, "one more than the last signed snapshot's"), flag("out", "DIR", true, "where the payload goes")],
-        what: "write the next catalog payload and its platform list",
-        result: "{sequence, payloadPath, sha256, platformsPath, platformsSha256}",
+        what: "write the next catalog payload, its platform list and its list of cans",
+        result: "{sequence, payloadPath, sha256, platformsPath, platformsSha256, cansPath, cansSha256}",
         ..PLAIN
     },
     Command {
         name: "registry reference",
         flags: &[
             flag("payload", "FILE", true, "a catalog's payload"),
+            flag("cans", "FILE", false, "the payload of the list of cans beside it"),
             flag("archives", "DIR", true, "the archive of each of its releases, each file named by its SHA-256"),
             flag("out", "DIR", true, "where the pages go, a new folder"),
         ],
@@ -752,11 +753,12 @@ is missing or cannot be read is an error that names it, and nothing is written."
         flags: &[
             flag("payload", "FILE", true, "the payload to sign"),
             flag("key", "FILE", true, "the signing key, which only its owner may read"),
-            flag("previous", "FILE", false, "the signed snapshot or platform list it follows; needed after the first"),
-            flag("catalog", "FILE", false, "for a platform list, the signed snapshot it stands beside"),
+            flag("previous", "FILE", false, "the signed snapshot or list it follows; needed after the first"),
+            flag("catalog", "FILE", false, "for a list, the signed snapshot it stands beside"),
+            flag("platforms", "FILE", false, "for a list of cans, the signed platform list too"),
             flag("out", "FILE", true, "the signed snapshot, a new file"),
         ],
-        what: "sign a payload or a platform list offline",
+        what: "sign a payload, a platform list or a list of cans offline",
         result: "{path, sha256}",
         ..PLAIN
     },

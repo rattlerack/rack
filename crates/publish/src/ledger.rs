@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Change, CanRecord, Payload, PlatformFile, PlatformProof, Platforms, ToolchainRecord, Status as RecordStatus, Time};
-use rack_trust::{CanFact, Report, ToolchainFact, Status, file_fact_of, locked_state, can_fact_of, proof_fact_of, toolchain_fact_of};
+use rack_schema::{Cans, Change, CanRecord, Payload, PlatformFile, PlatformProof, Platforms, ToolchainRecord, Status as RecordStatus, Time};
+use rack_trust::{CanFact, Places, Report, ToolchainFact, Status, file_fact_of, locked_state, can_fact_of, proof_fact_of, split, toolchain_fact_of};
 
 use crate::platforms::{PlatformEvent, PlatformFacts, platform_event_of, step_platforms};
 use crate::policy::{policy_error, RULE_CAPACITY, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_NAME, RULE_OWNER, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS};
@@ -343,11 +343,50 @@ impl Ledger {
     pub fn platforms(&self, registry_id: &str, sequence: i64, catalog: String, previous: Option<String>) -> Platforms {
         let mut files = self.files.clone();
         files.sort_by(|a, b| version_order(&a.toolchain, &b.toolchain).then_with(|| a.platform.cmp(&b.platform)));
-        let mut proofs = self.proofs.clone();
+        // It names only releases that the catalog lists: an older rack refuses it otherwise.
+        let proofs = self.proofs_of(&self.places().catalog);
+        Platforms { registry_id: registry_id.to_string(), sequence, catalog_payload_sha256: catalog, files, proofs, previous_payload_sha256: previous }
+    }
+
+    /// Which releases the catalog lists, and which the list of cans beside it.
+    pub fn places(&self) -> Places {
+        split(&self.releases)
+    }
+
+    /// The proofs on platforms of these releases, by release, toolchain and platform.
+    fn proofs_of(&self, releases: &[CanRecord]) -> Vec<PlatformProof> {
+        let of = |p: &&PlatformProof| releases.iter().any(|r| r.name == p.name && r.version == p.version);
+        let mut proofs: Vec<PlatformProof> = self.proofs.iter().filter(of).cloned().collect();
         proofs.sort_by(|a, b| {
             a.name.cmp(&b.name).then_with(|| version_order(&a.version, &b.version)).then_with(|| version_order(&a.toolchain, &b.toolchain)).then_with(|| a.platform.cmp(&b.platform))
         });
-        Platforms { registry_id: registry_id.to_string(), sequence, catalog_payload_sha256: catalog, files, proofs, previous_payload_sha256: previous }
+        proofs
+    }
+
+    /// The owners of the cans that these releases are of.
+    fn owners_of(&self, releases: &[CanRecord]) -> BTreeMap<String, String> {
+        self.owners.iter().filter(|o| releases.iter().any(|r| r.name == o.name)).map(|o| (o.name.clone(), o.login.clone())).collect()
+    }
+
+    /// The list of cans of the ledger, beside the catalog of `sequence` whose payload has the digest `catalog`.
+    pub fn cans(&self, registry_id: &str, sequence: i64, catalog: String, previous: Option<String>) -> Cans {
+        let cans = in_order(self.places().beside);
+        Cans {
+            registry_id: registry_id.to_string(),
+            sequence,
+            catalog_payload_sha256: catalog,
+            owners: self.owners_of(&cans),
+            proofs: self.proofs_of(&cans),
+            cans,
+            previous_payload_sha256: previous,
+        }
+    }
+
+    /// The catalog with every release, as a client reads it with the list of cans beside it.
+    pub fn whole(&self, registry_id: &str, sequence: i64, issued: Time) -> Payload {
+        let mut p = self.payload(registry_id, sequence, issued, None);
+        p.join(&self.cans(registry_id, sequence, String::new(), None));
+        p
     }
 
     /// The ledger's record of a toolchain.
@@ -436,9 +475,8 @@ impl Ledger {
     pub fn payload(&self, registry_id: &str, sequence: i64, issued: Time, previous: Option<String>) -> Payload {
         let mut toolchains = self.toolchains.clone();
         toolchains.sort_by(|a, b| version_order(&a.id, &b.id));
-        let mut releases = self.releases.clone();
-        releases.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| version_order(&a.version, &b.version)));
-        let owners: BTreeMap<String, String> = self.owners.iter().map(|o| (o.name.clone(), o.login.clone())).collect();
+        let releases = in_order(self.places().catalog);
+        let owners = self.owners_of(&releases);
         Payload {
             registry_id: registry_id.to_string(),
             sequence,
@@ -449,6 +487,12 @@ impl Ledger {
             previous_payload_sha256: previous,
         }
     }
+}
+
+/// Releases by can and version.
+fn in_order(mut releases: Vec<CanRecord>) -> Vec<CanRecord> {
+    releases.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| version_order(&a.version, &b.version)));
+    releases
 }
 
 /// Numeric version order, as Go's sort.Slice with schema.VersionLess orders distinct versions.

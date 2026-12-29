@@ -1,14 +1,15 @@
 //! Catalog snapshots (sections 7.4 and 8.5): the payload generated from the ledger, and its
-//! offline signature; and those of the platform list that stands beside each.
+//! offline signature; and those of the platform list and the list of cans that stand beside each.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Envelope, Payload, Platforms, ReviewPolicy, Time, format_time};
-use rack_trust::{Candidate, FUTURE_SKEW, PlatformCandidate, PlatformListing, Root, Status, decide_platforms, listing_of, Snapshot as Facts, Verdict, decide, payload_hash, snapshot_of, verify_signature};
+use rack_schema::{Cans, Envelope, Payload, Platforms, ReviewPolicy, Time, format_time};
+use rack_trust::{Candidate, CansCandidate, CansListing, FUTURE_SKEW, PlatformCandidate, PlatformListing, Root, Status, cans_listing_of, decide_cans, decide_platforms, listing_of, Snapshot as Facts, Verdict, decide, payload_hash, snapshot_of, verify_signature};
 
 use crate::ledger::MAX_RELEASES;
 use crate::policy::{policy_error, RULE_CAPACITY, RULE_TOOLCHAIN};
@@ -19,6 +20,17 @@ use crate::tree::read_regular;
 pub const PAYLOAD_FILE: &str = "payload.json";
 /// And the platform list that stands beside it, to sign with it.
 pub const PLATFORMS_FILE: &str = "platforms.json";
+
+/// And the list of cans that stands beside both, to sign with them.
+pub const CANS_FILE: &str = "cans.json";
+
+/// What the next snapshot is made of, each to be signed: the catalog's payload, and the lists that stand beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub payload: Vec<u8>,
+    pub platforms: Vec<u8>,
+    pub cans: Vec<u8>,
+}
 
 /// The file name of a signed snapshot.
 pub fn snapshot_file(sequence: i64) -> String {
@@ -56,9 +68,9 @@ fn candidate(s: &State, p: &Payload, payload: &[u8]) -> Result<Candidate> {
 /// last signed snapshot, the payload must chain to that snapshot's payload, and a client that
 /// trusts that snapshot must accept it: nothing is dropped or changed and no revoked record
 /// returns. A payload over 8 MiB or a catalog over 500 releases is refused:
-/// no history is ever dropped to fit. The platform list of the same number goes with it, made and checked the
-/// same way. It returns the payload and the list.
-pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
+/// no history is ever dropped to fit. The platform list and the list of cans of the same number go with it, made and
+/// checked the same way.
+pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<Made> {
     let want = s.snapshots.len() as i64 + 1;
     if sequence != want {
         return Err(Error::new(
@@ -93,12 +105,39 @@ pub fn make_snapshot(s: &State, sequence: i64, now: Time, out: &Path) -> Result<
     if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, c.issued_at) {
         return Err(Error::new(Code::Integrity, format!("a client that trusts snapshot {} would refuse this one: {reason}", sequence - 1)));
     }
-    let list = make_platforms(s, sequence, &c.snapshot)?;
+    let platforms = make_platforms(s, sequence, &c.snapshot)?;
+    let cans = make_cans(s, sequence, &c.snapshot, &parsed.owners, &platforms)?;
     prepare_out(out)?;
-    for (file, data) in [(PAYLOAD_FILE, &payload), (PLATFORMS_FILE, &list)] {
+    for (file, data) in [(PAYLOAD_FILE, &payload), (PLATFORMS_FILE, &platforms), (CANS_FILE, &cans)] {
         create_file(&out.join(file), data, 0o644).map_err(unwritable(out))?;
     }
-    Ok((payload, list))
+    Ok(Made { payload, platforms, cans })
+}
+
+/// The list of cans beside the catalog whose facts are `catalog` and the platform list `platforms`, chained to the list
+/// before it, if there is one.
+fn make_cans(s: &State, sequence: i64, catalog: &Facts, owners: &BTreeMap<String, String>, platforms: &[u8]) -> Result<Vec<u8>> {
+    let prior = s.latest().and_then(|l| l.cans.as_ref()).map(|(_, listing)| listing);
+    let p = s.ledger.cans(&s.config.registry_id, sequence, catalog.payload_hash.clone(), prior.map(|l| l.payload_hash.clone()));
+    let list = rack_schema::canonical(&p.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the list of cans"))?;
+    if list.len() > rack_schema::MAX_PAYLOAD_BYTES {
+        return Err(policy_error(RULE_CAPACITY, "", format!("the list of cans would have {} bytes, more than {}", list.len(), rack_schema::MAX_PAYLOAD_BYTES)));
+    }
+    let files = Platforms::parse(platforms).and_then(|p| listing_of(&p, platforms)).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the platform list's facts"))?;
+    check_cans(&list, s.config.review, (catalog, owners), &files, prior)?;
+    Ok(list)
+}
+
+/// Checks a list of cans as a client would that trusts `prior` and has just taken the catalog and the platform list, but for
+/// its signature and its registry's id, which the caller compares. It returns the list.
+fn check_cans(list: &[u8], review: ReviewPolicy, (catalog, owners): (&Facts, &BTreeMap<String, String>), files: &PlatformListing, prior: Option<&CansListing>) -> Result<Cans> {
+    let p = Cans::parse(list).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the list of cans is invalid"))?;
+    let listing = cans_listing_of(&p, list).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the facts of the list of cans"))?;
+    let c = CansCandidate { key_matches: true, signature_valid: true, registry_matches: true, review_optional: review == ReviewPolicy::Optional, listing };
+    match decide_cans(prior, catalog, owners, &files.files, &c) {
+        Some(reason) => Err(Error::new(Code::Integrity, format!("a client would refuse this list of cans: {reason}"))),
+        None => Ok(p),
+    }
 }
 
 /// The platform list beside the catalog whose facts are `catalog`, chained to the list before it, if there is one.
@@ -134,36 +173,84 @@ fn check_platforms(list: &[u8], registry_matches: bool, catalog: &Facts, prior: 
     }
 }
 
+/// Opens a signed document that the registry's key signed, for its payload.
+fn opened(public: &[u8; 32], what: &'static str, envelope: &[u8]) -> Result<Vec<u8>> {
+    let env = Envelope::parse(envelope).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{what} is invalid")))?;
+    if env.key_id != payload_hash(public) || !verify_signature(public, &env.payload, &env.signature) {
+        return Err(Error::new(Code::Signature, format!("{what} is not signed with this key")));
+    }
+    Ok(env.payload)
+}
+
+fn invalid(what: &'static str) -> impl FnOnce(rack_schema::Error) -> Error {
+    move |e| Error::wrap(Code::InvalidArgument, e, what)
+}
+
+/// The signed snapshot that a list stands beside, and its facts.
+fn beside(public: &[u8; 32], catalog: &[u8]) -> Result<(Payload, Facts)> {
+    let payload = opened(public, "the catalog", catalog)?;
+    let p = Payload::parse(&payload).map_err(invalid("the catalog's payload is invalid"))?;
+    let facts = snapshot_of(&p, &payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the catalog's facts"))?;
+    Ok((p, facts))
+}
+
+/// Refuses a list that names one before it when none is given, or none when one is.
+fn check_follows(what: &str, names: bool, given: bool) -> Result<()> {
+    if names == given {
+        return Ok(());
+    }
+    let why = if given { format!("{what} names none before it, and one is given") } else { format!("{what} follows another: give the signed one it follows") };
+    Err(Error::new(Code::InvalidArgument, why))
+}
+
+fn signed(payload: &[u8], key: &SigningKey) -> Result<Vec<u8>> {
+    let env = Envelope { key_id: payload_hash(&key.verifying_key().to_bytes()), payload: payload.to_vec(), signature: key.sign(payload).to_bytes().to_vec() };
+    rack_schema::canonical(&env.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the envelope"))
+}
+
 /// Signs a platform list with the registry's key, after checking it beside `catalog`, the signed snapshot of its number, and
 /// after `previous`, the signed list before it, which only the registry's first has none of. It returns the envelope's bytes.
 pub fn sign_platforms(list: &[u8], key: &SigningKey, catalog: &[u8], previous: Option<&[u8]>) -> Result<Vec<u8>> {
     let public = key.verifying_key().to_bytes();
-    let opened = |what: &'static str, envelope: &[u8]| -> Result<Vec<u8>> {
-        let env = Envelope::parse(envelope).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{what} is invalid")))?;
-        if env.key_id != payload_hash(&public) || !verify_signature(&public, &env.payload, &env.signature) {
-            return Err(Error::new(Code::Signature, format!("{what} is not signed with this key")));
-        }
-        Ok(env.payload)
-    };
-    let invalid = |what: &'static str| move |e: rack_schema::Error| Error::wrap(Code::InvalidArgument, e, what);
-    let payload = opened("the catalog", catalog)?;
-    let beside = Payload::parse(&payload).map_err(invalid("the catalog's payload is invalid"))?;
-    let facts = snapshot_of(&beside, &payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the catalog's facts"))?;
+    let (catalog, facts) = beside(&public, catalog)?;
     let p = Platforms::parse(list).map_err(invalid("the platform list is invalid"))?;
     let prior = previous
         .map(|envelope| {
-            let before = opened("the previous platform list", envelope)?;
+            let before = opened(&public, "the previous platform list", envelope)?;
             let parsed = Platforms::parse(&before).map_err(invalid("the previous platform list is invalid"))?;
             listing_of(&parsed, &before).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the previous platform list's facts"))
         })
         .transpose()?;
-    if p.previous_payload_sha256.is_some() != prior.is_some() {
-        let why = if prior.is_some() { "the platform list names none before it, and one is given" } else { "the platform list follows another: give the signed one it follows" };
-        return Err(Error::new(Code::InvalidArgument, why));
+    check_follows("the platform list", p.previous_payload_sha256.is_some(), prior.is_some())?;
+    check_platforms(list, p.registry_id == catalog.registry_id, &facts, prior.as_ref())?;
+    signed(list, key)
+}
+
+/// Signs a list of cans with the registry's key, after checking it beside `catalog` and `platforms`, the signed snapshot and
+/// platform list of its number, and after `previous`, the signed list before it, which only the registry's first has none of.
+/// `review` is the policy of the registry's trust root. It returns the envelope's bytes.
+pub fn sign_cans(list: &[u8], key: &SigningKey, (catalog, platforms): (&[u8], &[u8]), previous: Option<&[u8]>, review: ReviewPolicy) -> Result<Vec<u8>> {
+    let public = key.verifying_key().to_bytes();
+    let (catalog, facts) = beside(&public, catalog)?;
+    let platforms = opened(&public, "the platform list", platforms)?;
+    let files = Platforms::parse(&platforms).map_err(invalid("the platform list is invalid"))?;
+    if files.catalog_payload_sha256 != facts.payload_hash {
+        return Err(Error::new(Code::InvalidArgument, "the platform list is not that of the catalog"));
     }
-    check_platforms(list, p.registry_id == beside.registry_id, &facts, prior.as_ref())?;
-    let env = Envelope { key_id: payload_hash(&public), payload: list.to_vec(), signature: key.sign(list).to_bytes().to_vec() };
-    rack_schema::canonical(&env.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the envelope"))
+    let files = listing_of(&files, &platforms).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the platform list's facts"))?;
+    let prior = previous
+        .map(|envelope| {
+            let before = opened(&public, "the previous list of cans", envelope)?;
+            let parsed = Cans::parse(&before).map_err(invalid("the previous list of cans is invalid"))?;
+            cans_listing_of(&parsed, &before).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the facts of the previous list of cans"))
+        })
+        .transpose()?;
+    let p = check_cans(list, review, (&facts, &catalog.owners), &files, prior.as_ref())?;
+    if p.registry_id != catalog.registry_id {
+        return Err(Error::new(Code::InvalidArgument, "the list of cans is of another registry than the catalog"));
+    }
+    check_follows("the list of cans", p.previous_payload_sha256.is_some(), prior.is_some())?;
+    signed(list, key)
 }
 
 /// Makes the output folder `--out` names, which must not exist or be empty.

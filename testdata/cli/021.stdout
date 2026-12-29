@@ -17,10 +17,11 @@ The registry maintainer's commands.
   registry prove             check a published version on this platform, with every
                              proof checked, and test it
   registry add-proof         record that a version's proofs passed on a platform
-  registry snapshot          write the next catalog payload and its platform list
+  registry snapshot          write the next catalog payload, its platform list and its
+                             list of cans
   registry reference         draw the reference and source pages of every release, for
                              the registry's site
-  registry sign              sign a payload or a platform list offline
+  registry sign              sign a payload, a platform list or a list of cans offline
   registry yank-toolchain    stop new use of a toolchain
   registry unyank-toolchain  restore a yanked toolchain
   registry revoke-toolchain  block every use of a toolchain, for good

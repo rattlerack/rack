@@ -244,18 +244,20 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
                 Error::new(Code::InvalidArgument, format!("--sequence must be a positive integer, not {}", rack_publish::go_quote(&opt("sequence"))))
             })?;
             let out = opts.path("out");
-            let (payload, list) = rack_publish::make_snapshot(&s, seq, now, out)?;
-            let (sha, list_sha) = (rack_project::sha256(&payload), rack_project::sha256(&list));
-            let paths = [rack_publish::PAYLOAD_FILE, rack_publish::PLATFORMS_FILE].map(|file| shown(&out.join(file)));
+            let made = rack_publish::make_snapshot(&s, seq, now, out)?;
+            let [sha, platforms, cans] = [&made.payload, &made.platforms, &made.cans].map(|data| rack_project::sha256(data));
+            let paths = [rack_publish::PAYLOAD_FILE, rack_publish::PLATFORMS_FILE, rack_publish::CANS_FILE].map(|file| shown(&out.join(file)));
             let res = J::sorted(vec![
                 ("sequence".into(), J::Int(seq)),
                 ("payloadPath".into(), J::str(&paths[0])),
                 ("sha256".into(), J::str(&sha)),
                 ("platformsPath".into(), J::str(&paths[1])),
-                ("platformsSha256".into(), J::str(&list_sha)),
+                ("platformsSha256".into(), J::str(&platforms)),
+                ("cansPath".into(), J::str(&paths[2])),
+                ("cansSha256".into(), J::str(&cans)),
             ]);
-            let a = Answer::did(res, format!("wrote snapshot {seq}'s payload and its platform list")).made(paths.to_vec());
-            return Ok(a.more(format!("payload sha256 {sha}")).more(format!("platform list sha256 {list_sha}")).more("sign both offline"));
+            let a = Answer::did(res, format!("wrote snapshot {seq}'s payload, its platform list and its list of cans")).made(paths.to_vec());
+            return Ok(a.more(format!("payload sha256 {sha}")).more(format!("platform list sha256 {platforms}")).more(format!("list of cans sha256 {cans}")).more("sign all three offline"));
         }
         _ => {
             let m = session.manager()?;
@@ -390,13 +392,12 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
 
 /// The review policy a payload is signed under: this rack's trust root's when the payload is of that
 /// registry and the key is its own, and a required one for any other.
-fn signing_policy(session: &Session, payload: &[u8], key: &[u8; 32]) -> Result<ReviewPolicy> {
-    let payload = rack_schema::Payload::parse(payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the payload is invalid"))?;
-    if payload.cans.iter().all(|r| r.reviewed) {
+fn signing_policy(session: &Session, registry_id: &str, cans: &[rack_schema::CanRecord], key: &[u8; 32]) -> Result<ReviewPolicy> {
+    if cans.iter().all(|r| r.reviewed) {
         return Ok(ReviewPolicy::Required);
     }
     let root = &session.manager()?.root;
-    Ok(if root.registry_id == payload.registry_id && &root.public_key == key { root.review } else { ReviewPolicy::Required })
+    Ok(if root.registry_id == registry_id && &root.public_key == key { root.review } else { ReviewPolicy::Required })
 }
 
 /// The folder for what need not stay. An empty TMPDIR is as one that is not set.
@@ -405,8 +406,11 @@ fn scratch(ctx: &Context) -> PathBuf {
 }
 
 fn reference(ctx: &Context, opts: &Opts) -> Result<Answer> {
-    let payload = rack_schema::Payload::parse(&opts.read("payload")?).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a catalog's payload", opts.shown("payload"))))?;
+    let mut payload = rack_schema::Payload::parse(&opts.read("payload")?).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a catalog's payload", opts.shown("payload"))))?;
     let out = opts.path("out");
+    if opts.paths.contains_key("cans") {
+        payload.join(&rack_schema::Cans::parse(&opts.read("cans")?).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not the payload of a list of cans", opts.shown("cans"))))?);
+    }
     let n = rack_workflow::registry_reference(&payload, opts.path("archives"), out, &scratch(ctx))?;
     let result = J::sorted(vec![("releases".into(), J::Int(n as i64)), ("out".into(), J::str(shown(out)))]);
     Ok(Answer::did(result, format!("drew the pages of {n} release{}", if n == 1 { "" } else { "s" })).made(vec![shown(out)]))
@@ -417,9 +421,17 @@ fn sign(session: &Session, opts: &Opts, now: Time) -> Result<Answer> {
     let key = rack_publish::read_signing_key(opts.path("key"))?;
     let previous = opts.paths.contains_key("previous").then(|| opts.read("previous")).transpose()?;
     let envelope = if opts.paths.contains_key("catalog") {
-        rack_publish::sign_platforms(&payload, &key, &opts.read("catalog")?, previous.as_deref())?
+        let catalog = opts.read("catalog")?;
+        if opts.paths.contains_key("platforms") {
+            let list = rack_schema::Cans::parse(&payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the list of cans is invalid"))?;
+            let review = signing_policy(session, &list.registry_id, &list.cans, &key.verifying_key().to_bytes())?;
+            rack_publish::sign_cans(&payload, &key, (&catalog, &opts.read("platforms")?), previous.as_deref(), review)?
+        } else {
+            rack_publish::sign_platforms(&payload, &key, &catalog, previous.as_deref())?
+        }
     } else {
-        let review = signing_policy(session, &payload, &key.verifying_key().to_bytes())?;
+        let p = rack_schema::Payload::parse(&payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the payload is invalid"))?;
+        let review = signing_policy(session, &p.registry_id, &p.cans, &key.verifying_key().to_bytes())?;
         rack_publish::sign(&payload, &key, previous.as_deref(), review, now)?
     };
     let out = opts.path("out");

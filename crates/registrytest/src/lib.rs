@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Archive, Envelope, Payload, PlatformFile, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Platforms, Status, Time};
+use rack_schema::{Archive, Cans, Envelope, Payload, PlatformFile, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Platforms, Status, Time};
 use rack_trust::Root;
 
 mod harness;
@@ -54,25 +54,70 @@ pub struct Catalog {
     pub issued: Time,
     pub previous: Option<String>,
     pub toolchains: Vec<ToolchainRecord>,
-    /// The can releases; each can's owner is its releases' owner.
+    /// The can releases; each can's owner is its releases' owner. The list of cans beside the catalog has those under a
+    /// licence that older racks do not know, and those that ask for one of them; the catalog has the others.
     pub cans: Vec<rack_schema::CanRecord>,
     /// The files that the platform list beside it has, besides Linux's of each toolchain ([`linux_file`]) or in
     /// its place.
     pub files: Vec<PlatformFile>,
     /// The digest of the platform list before it.
     pub before: Option<String>,
+    /// The digest of the list of cans before it.
+    pub before_cans: Option<String>,
 }
 
 impl Catalog {
+    /// The releases that the catalog lists, or those of the list `beside` it.
+    fn listed(&self, beside: bool) -> Vec<rack_schema::CanRecord> {
+        let mut late: Vec<(&str, &str)> = Vec::new();
+        loop {
+            let more: Vec<_> = self
+                .cans
+                .iter()
+                .filter(|r| !rack_schema::FIRST_LICENCES.contains(&r.license.as_str()) || r.dependencies.iter().any(|(n, v)| late.contains(&(n.as_str(), v.as_str()))))
+                .map(|r| (r.name.as_str(), r.version.as_str()))
+                .collect();
+            if more.len() == late.len() {
+                break;
+            }
+            late = more;
+        }
+        self.cans.iter().filter(|r| late.contains(&(r.name.as_str(), r.version.as_str())) == beside).cloned().collect()
+    }
+
+    /// The list of cans that stands beside the catalog.
+    pub fn beside(&self) -> Cans {
+        let cans = self.listed(true);
+        Cans {
+            registry_id: REGISTRY_ID.into(),
+            sequence: self.sequence,
+            catalog_payload_sha256: digest(&self.payload()),
+            owners: cans.iter().map(|r| (r.name.clone(), r.owner.clone())).collect(),
+            cans,
+            proofs: vec![],
+            previous_payload_sha256: self.before_cans.clone(),
+        }
+    }
+
+    fn cans_payload(&self) -> Vec<u8> {
+        rack_schema::canonical(&self.beside().value()).expect("a fixture list encodes")
+    }
+
+    /// The list of cans signed with the fixture key.
+    pub fn cans_envelope(&self) -> Vec<u8> {
+        sign(self.cans_payload())
+    }
+
     /// The catalog's canonical payload.
     pub fn payload(&self) -> Vec<u8> {
-        let owners: BTreeMap<String, String> = self.cans.iter().map(|r| (r.name.clone(), r.owner.clone())).collect();
+        let cans = self.listed(false);
+        let owners: BTreeMap<String, String> = cans.iter().map(|r| (r.name.clone(), r.owner.clone())).collect();
         let p = Payload {
             registry_id: REGISTRY_ID.into(),
             sequence: self.sequence,
             issued_at: self.issued,
             toolchains: self.toolchains.clone(),
-            cans: self.cans.clone(),
+            cans,
             owners,
             previous_payload_sha256: self.previous.clone(),
         };
@@ -108,9 +153,9 @@ impl Catalog {
         sign(self.platforms_payload())
     }
 
-    /// Serves the catalog as the registry's latest and as its snapshot, with its platform list.
+    /// Serves the catalog as the registry's latest and as its snapshot, with the lists beside it.
     pub fn serve(&self, origin: &Origin) {
-        serve_envelopes(origin, self.sequence, self.envelope(), self.platforms_envelope());
+        serve_envelopes(origin, self.sequence, self.envelope(), self.platforms_envelope(), self.cans_envelope());
     }
 
     /// The catalog after this one, chained to it, issued a second later.
@@ -123,6 +168,7 @@ impl Catalog {
             cans: self.cans.clone(),
             files: self.files.clone(),
             before: Some(digest(&self.platforms_payload())),
+            before_cans: Some(digest(&self.cans_payload())),
         }
     }
 }
@@ -134,8 +180,9 @@ pub fn sign(payload: Vec<u8>) -> Vec<u8> {
     rack_schema::canonical(&e.value()).expect("a fixture envelope encodes")
 }
 
-/// Serves a signed catalog as the registry's latest and as snapshot `sequence`, and the platform list beside it.
-pub fn serve_envelopes(origin: &Origin, sequence: i64, catalog: Vec<u8>, platforms: Vec<u8>) {
+/// Serves a signed catalog as the registry's latest and as snapshot `sequence`, and the lists beside it.
+pub fn serve_envelopes(origin: &Origin, sequence: i64, catalog: Vec<u8>, platforms: Vec<u8>, cans: Vec<u8>) {
+    origin.put(&format!("{ORIGIN}/catalog/cans/{sequence}.json"), cans);
     origin.put(&format!("{ORIGIN}/catalog/platforms/{sequence}.json"), platforms);
     origin.put(&format!("{ORIGIN}/catalog/snapshots/{sequence}.json"), catalog.clone());
     origin.put(&format!("{ORIGIN}/catalog/latest.json"), catalog);

@@ -104,7 +104,7 @@ fn tar_seeds() -> Vec<Vec<u8>> {
 pub fn envelope(data: &[u8]) {
     let scratch = Scratch::new();
     let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
-    match store.accept(data, Some(&beside(data)), NOW) {
+    match store.accept(data, Some(beside(data).lists()), NOW) {
         Err(_) => assert!(store.current().is_err(), "a refused envelope left a trusted catalog"),
         Ok(catalog) => {
             let e = Envelope::parse(data).expect("an accepted envelope parses");
@@ -117,16 +117,28 @@ pub fn envelope(data: &[u8]) {
     }
 }
 
-/// The platform list that stands beside the seeds' catalog, or none beside another.
-fn beside(data: &[u8]) -> Vec<u8> {
+/// The lists that are served beside a catalog.
+struct Served {
+    platforms: Vec<u8>,
+    cans: Vec<u8>,
+}
+
+impl Served {
+    fn lists(&self) -> rack_trust::Lists<'_> {
+        rack_trust::Lists { platforms: &self.platforms, cans: &self.cans }
+    }
+}
+
+/// Those that stand beside the seeds' catalog, or none beside another.
+fn beside(data: &[u8]) -> Served {
     let valid = valid_catalog();
-    if data == valid.envelope() { valid.platforms_envelope() } else { vec![] }
+    if data == valid.envelope() { Served { platforms: valid.platforms_envelope(), cans: valid.cans_envelope() } } else { Served { platforms: vec![], cans: vec![] } }
 }
 
 fn valid_catalog() -> Catalog {
     let toolchain = SyntheticToolchain::new("0.1.0");
     let toolchains = vec![record(&toolchain.manifest, &toolchain.archive(), Status::Active, ISSUED)];
-    Catalog { sequence: 1, issued: ISSUED, previous: None, toolchains, cans: vec![], files: vec![], before: None }
+    Catalog { sequence: 1, issued: ISSUED, previous: None, toolchains, cans: vec![], files: vec![], before: None, before_cans: None }
 }
 
 fn envelope_seeds() -> Vec<Vec<u8>> {
@@ -149,7 +161,7 @@ pub fn platforms(data: &[u8]) {
     for served in [data.to_vec(), sign(data.to_vec())] {
         let scratch = Scratch::new();
         let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
-        if store.accept(&BESIDE.envelope(), Some(&served), NOW).is_err() {
+        if store.accept(&BESIDE.envelope(), Some(rack_trust::Lists { platforms: &served, cans: &BESIDE.cans_envelope() }), NOW).is_err() {
             assert!(store.current().is_err(), "a catalog whose platform list was refused is trusted");
             continue;
         }
@@ -239,7 +251,7 @@ mod tests {
         let store = super::Store { root: super::root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
         let list = super::BESIDE.platforms_envelope();
         assert!(super::platforms_seeds().contains(&list));
-        store.accept(&super::BESIDE.envelope(), Some(&list), super::NOW).unwrap();
+        store.accept(&super::BESIDE.envelope(), Some(rack_trust::Lists { platforms: &list, cans: &super::BESIDE.cans_envelope() }), super::NOW).unwrap();
     }
 
     // Each target holds of its seeds and of every input a past run failed on (regressions/TARGET/).

@@ -50,8 +50,8 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/ProgramsLaws.lean` | Their laws, proved and registered as lungo claims: only an active release is taken, the one asked for or the newest, with the newest active toolchain that it was checked with and that is there for this computer, and a refusal says truly why; a file that rack did not put there is never replaced, and nothing else holds an install back; what is there stays only if it is what is asked for, and is then not built again; a folder goes exactly when no command leads to it and nothing uses it; and a program that was revoked is told of only to a person, at most once a day, for as long as it is so. |
 
 rack follows the model by hand, definition by definition, in the same order of
-checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
-`step` the ledger's `apply`, its `step_platforms` the platform list's, its `plan` the index's and its `take` and `next` the recipe's, `crates/toolchain` the store's steps, `crates/schema` the dependencies' `asks`, `crates/project` their `label`,
+checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, the platform list's `decide` and `fileUse`, and the list of cans' `split` and `decide`, whose `whole` is `crates/schema`'s, `crates/licenses` the licence's decisions, `crates/publish`'s
+`step` the ledger's `apply`, its `step_platforms` the platform list's, its `plan` the index's and its `take`, `packed` and `next` the recipe's, `crates/toolchain` the store's steps, `crates/schema` the dependencies' `asks`, `crates/project` their `label`,
 `decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results, the workspace's `decide` and `unpublished` and those about an agent's skills, `crates/registry` `wanted` and `reads`, and `crates/release` `start`, `tell` and
 `decideUpdate`, `crates/terminal` the decisions about showing a command, `crates/programs` those about installed programs, `crates/lsp` the language server's, and `crates/source` those about names. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
@@ -62,7 +62,7 @@ project and has lungo generate a Rust package from it, refusing a decision that 
 proved claim covers. The tests run `crates/trust` and the model on every T02 case
 and on 20,000 generated cases, `crates/publish` and the model on every refusal, at
 the 500-release capacity and on 2,000 random sequences of 40 ledger events,
-`crates/trust` and the model on 20,000 generated platform lists, `crates/publish` and the model on 2,000 random sequences of 30 events of that list,
+`crates/trust` and the model on 20,000 generated platform lists, on 20,000 lists of cans and 10,000 random orders of releases, `crates/licenses` and the model on 20,000 random licences with their files, `crates/publish` and the model on 2,000 random sequences of 30 events of that list,
 `crates/schema`, `crates/registry` and `crates/project` and the model on 5,000 random sets of releases with crates and their tests' cans,
 `crates/publish` and the model on 20,000 random pairs of an index and a registry, with the index's recipes, and on every combination of the files that a library's folder and its repository's root may have, and on 50,000 random cans with their tags,
 `crates/toolchain` and the model on 2,000 random sequences of installs, removals and

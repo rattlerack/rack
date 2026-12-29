@@ -161,7 +161,7 @@ fn toolchain_break(old: &ToolchainFact, news: &[ToolchainFact]) -> Option<Reason
 }
 
 /// The model's `canBreak`.
-fn can_break(old: &CanFact, news: &[CanFact]) -> Option<Reason> {
+pub(crate) fn can_break(old: &CanFact, news: &[CanFact]) -> Option<Reason> {
     let Some(n) = news.iter().find(|n| n.name == old.name && n.version == old.version) else {
         return Some(Reason::CanRemoved);
     };

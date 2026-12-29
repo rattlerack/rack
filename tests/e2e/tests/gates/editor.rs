@@ -289,7 +289,7 @@ pub fn an_editor_is_told_what_a_check_finds() -> Outcome {
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
     let base: Vec<_> = fixtures(&manifest.id, "0.9.0").into_iter().filter(|l| l.name == "base" && l.version == "1.0.0").collect();
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: publish(Some(&origin), &base, issued).unwrap(), files: vec![], before: None });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: publish(Some(&origin), &base, issued).unwrap(), files: vec![], before: None, before_cans: None });
     let site = Site::new("e2e-editor", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);

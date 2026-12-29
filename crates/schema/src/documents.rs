@@ -217,14 +217,15 @@ pub struct CanRecord {
 }
 
 impl CanRecord {
-    pub(crate) fn read(v: &Value, path: &str) -> Result<CanRecord, Error> {
+    /// Reads a record, whose licence `check_license` takes.
+    pub(crate) fn read(v: &Value, path: &str, check_license: Check) -> Result<CanRecord, Error> {
         let mut o = as_object(v, path)?;
         let name = o.string("name", &check_can_name)?;
         let version = o.string("version", &check_version)?;
         let owner = o.string("owner", &check_login)?;
         let description = o.string("description", &bounded_text(1, 256))?;
         let homepage = o.string("homepage", &check_https_url)?;
-        let license = o.string("license", &one_of(FIRST_LICENCES))?;
+        let license = o.string("license", check_license)?;
         let dependencies = o.string_map("dependencies", None, &check_can_name, &check_version)?;
         if dependencies.contains_key(&name) {
             return Err(field_error(&join(path, "dependencies"), "names the can itself"));
@@ -389,6 +390,18 @@ pub(crate) fn decode_base64(s: &str, path: &str, max_bytes: usize) -> Result<Vec
     Ok(b)
 }
 
+/// Checks that a list gives an owner of every can that it has a release of, and of no other.
+pub(crate) fn check_owners(cans: &[CanRecord], owners: &BTreeMap<String, String>) -> Result<(), Error> {
+    let names: BTreeSet<&String> = cans.iter().map(|r| &r.name).collect();
+    if let Some(name) = names.iter().find(|name| !owners.contains_key(**name)) {
+        return Err(field_error(&join("owners", name), format!("is required: the catalog lists releases of {name}")));
+    }
+    match owners.keys().find(|name| !names.contains(name)) {
+        Some(name) => Err(field_error(&join("owners", name), "names a can with no release")),
+        None => Ok(()),
+    }
+}
+
 /// A catalog snapshot, the bytes an envelope signs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Payload {
@@ -428,15 +441,13 @@ impl Payload {
         }
         let (can_values, cans_path) = o.array("cans", MAX_CAN_RELEASES)?;
         let mut seen_release = BTreeSet::new();
-        let mut names = BTreeSet::new();
         let mut cans = Vec::new();
         for (i, s) in can_values.iter().enumerate() {
-            let r = CanRecord::read(s, &index(&cans_path, i))?;
+            let r = CanRecord::read(s, &index(&cans_path, i), &one_of(FIRST_LICENCES))?;
             let key = format!("{}@{}", r.name, r.version);
             if !seen_release.insert(key.clone()) {
                 return Err(field_error(&index(&cans_path, i), format!("repeats release {key}")));
             }
-            names.insert(r.name.clone());
             for id in &r.supported_toolchains {
                 if !seen_toolchain.contains(id) {
                     return Err(field_error(&index(&cans_path, i), format!("supports toolchain {id:?}, which the catalog does not list")));
@@ -445,16 +456,7 @@ impl Payload {
             cans.push(r);
         }
         let owners = o.string_map("owners", Some(MAX_CAN_RELEASES), &check_can_name, &check_login)?;
-        for name in &names {
-            if !owners.contains_key(name) {
-                return Err(field_error(&join("owners", name), format!("is required: the catalog lists releases of {name}")));
-            }
-        }
-        for name in owners.keys() {
-            if !names.contains(name) {
-                return Err(field_error(&join("owners", name), "names a can with no release"));
-            }
-        }
+        check_owners(&cans, &owners)?;
         let previous_payload_sha256 = o.nullable_string("previousPayloadSha256", &check_digest)?;
         match (sequence, &previous_payload_sha256) {
             (1, Some(_)) => return Err(field_error("previousPayloadSha256", "must be null at sequence 1")),

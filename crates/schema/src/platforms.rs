@@ -45,7 +45,7 @@ pub fn rattle_target(platform: &str) -> Option<&'static str> {
 /// The most files a list may have: 1,024 toolchains for 8 platforms.
 const MAX_FILES: usize = 1024 * 8;
 /// The most proofs a list may have.
-const MAX_PROOFS: usize = MAX_CAN_RELEASES * 64;
+pub(crate) const MAX_PROOFS: usize = MAX_CAN_RELEASES * 64;
 
 /// The hosts that a platform's files are downloaded from: GitHub sends each release's file on to the second.
 pub const DOWNLOAD_HOSTS: &[&str] = &["github.com", "release-assets.githubusercontent.com"];
@@ -169,6 +169,21 @@ impl PlatformProof {
     }
 }
 
+/// Reads a list's proofs, each said once.
+pub(crate) fn read_proofs(values: &[Value], path: &str) -> Result<Vec<PlatformProof>, Error> {
+    let mut proofs: Vec<PlatformProof> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (i, v) in values.iter().enumerate() {
+        let p = PlatformProof::read(v, &index(path, i))?;
+        let (name, version, toolchain, platform) = p.key();
+        if !seen.insert([name, version, toolchain, platform].map(str::to_string)) {
+            return Err(field_error(&index(path, i), format!("repeats {name}@{version} with toolchain {toolchain} on {platform}")));
+        }
+        proofs.push(p);
+    }
+    Ok(proofs)
+}
+
 /// A platform list, the bytes an envelope signs. It has the number of the catalog it stands beside.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Platforms {
@@ -204,16 +219,7 @@ impl Platforms {
             files.push(f);
         }
         let (values, path) = o.array("proofs", MAX_PROOFS)?;
-        let mut proofs: Vec<PlatformProof> = Vec::new();
-        let mut seen = BTreeSet::new();
-        for (i, v) in values.iter().enumerate() {
-            let p = PlatformProof::read(v, &index(&path, i))?;
-            let (name, version, toolchain, platform) = p.key();
-            if !seen.insert([name, version, toolchain, platform].map(str::to_string)) {
-                return Err(field_error(&index(&path, i), format!("repeats {name}@{version} with toolchain {toolchain} on {platform}")));
-            }
-            proofs.push(p);
-        }
+        let proofs = read_proofs(values, &path)?;
         let previous_payload_sha256 = o.nullable_string("previousPayloadSha256", &check_digest)?;
         o.done()?;
         Ok(Platforms { registry_id, sequence, catalog_payload_sha256, files, proofs, previous_payload_sha256 })

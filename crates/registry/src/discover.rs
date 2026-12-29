@@ -36,7 +36,7 @@ pub enum Roots {
 }
 
 impl Roots {
-    fn requests(&self) -> VecDeque<Request> {
+    pub fn requests(&self) -> VecDeque<Request> {
         let of = |by: &str, direct: &BTreeMap<String, String>| direct.iter().map(|(n, v)| Request { name: n.clone(), version: v.clone(), by: by.into() }).collect::<Vec<_>>();
         match self {
             Roots::Project(direct) => of(ROOT_REQUESTER, direct).into(),
@@ -44,7 +44,7 @@ impl Roots {
         }
     }
 
-    pub(crate) fn member(&self, name: &str) -> Option<&RootMember> {
+    pub fn member(&self, name: &str) -> Option<&RootMember> {
         match self {
             Roots::Project(_) => None,
             Roots::Members(members) => members.get(name),

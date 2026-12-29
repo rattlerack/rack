@@ -236,7 +236,7 @@ impl Manager {
     }
 
     /// The catalog an operation decides by: online, the latest one, fetched from the registry with the
-    /// platform list of its number and accepted (S03); offline, the trusted cached one. An old one is used like any other, and the
+    /// lists of its number and accepted (S03); offline, the trusted cached one. An old one is used like any other, and the
     /// user is told so once.
     pub fn catalog(&self, cancel: &Cancel, offline: bool) -> Result<Catalog> {
         let cat = if offline { self.trust_store().current()? } else { self.latest_catalog(cancel)? };
@@ -255,29 +255,59 @@ impl Manager {
         self.progress.working_on(format!("refreshing it from {url}"));
         let envelope = rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64)?;
         let store = self.trust_store();
-        let list = store.list_wanted(&envelope)?.map(|number| self.platform_list(cancel, number)).transpose()?;
-        let cat = store.accept(&envelope, list.as_deref(), self.now())?;
+        let cat = match store.list_wanted(&envelope)? {
+            None => store.accept(&envelope, None, self.now())?,
+            Some(number) => {
+                let platforms = self.list_beside(cancel, number, "platforms", "platform list")?;
+                let cans = self.list_beside(cancel, number, "cans", "list of cans")?;
+                store.accept(&envelope, Some(rack_trust::Lists { platforms: &platforms, cans: &cans }), self.now())?
+            }
+        };
         step.done(format!("number {}, issued {}", cat.parsed.sequence, rack_schema::format_time(cat.parsed.issued_at)));
         Ok(cat)
     }
 
-    /// The signed platform list that the registry serves beside catalog `number`.
-    fn platform_list(&self, cancel: &Cancel, number: i64) -> Result<Vec<u8>> {
-        let url = format!("{}/catalog/platforms/{number}.json", self.root.origin.trim_end_matches('/'));
-        self.progress.working_on(format!("fetching its platform list from {url}"));
+    /// The signed list that the registry serves in `folder` beside catalog `number`.
+    fn list_beside(&self, cancel: &Cancel, number: i64, folder: &str, what: &str) -> Result<Vec<u8>> {
+        let url = self.list_url(folder, number);
+        self.progress.working_on(format!("fetching its {what} from {url}"));
         rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64).map_err(|e| {
             if e.number("status") != Some(404) {
                 return e;
             }
-            Error::new(Code::Integrity, format!("catalog refused: the registry serves catalog {number} without the platform list that stands beside it, {url}, and rack takes both or neither")).with("sequence", number)
+            Error::new(Code::Integrity, format!("catalog refused: the registry serves catalog {number} without the {what} that stands beside it, {url}, and rack takes all of them or none")).with("sequence", number)
         })
+    }
+
+    fn list_url(&self, folder: &str, number: i64) -> String {
+        format!("{}/catalog/{folder}/{number}.json", self.root.origin.trim_end_matches('/'))
     }
 
     /// The signed catalog snapshot of sequence `seq` whose payload has the digest
     /// `payload_sha256`, as a lock names it: from the cache, or, online, from the registry's
     /// /catalog/snapshots/SEQ.json, verified and cached. Offline, a snapshot that is not cached
-    /// fails with CACHE_MISS.
-    pub fn snapshot(&self, cancel: &Cancel, seq: i64, payload_sha256: &str, offline: bool) -> Result<Catalog> {
+    /// fails with CACHE_MISS. `needed` are releases that the lock and the project name: where the catalog lacks one, the
+    /// list of cans that stood beside it is read too, if there was one.
+    pub fn snapshot(&self, cancel: &Cancel, seq: i64, payload_sha256: &str, needed: &[(String, String)], offline: bool) -> Result<Catalog> {
+        let mut cat = self.catalog_snapshot(cancel, seq, payload_sha256, offline)?;
+        let store = self.trust_store();
+        if needed.iter().all(|(name, version)| cat.lists(name, version)) || store.join_snapshot(&mut cat, None)? {
+            return Ok(cat);
+        }
+        if offline {
+            return Err(Error::new(Code::CacheMiss, format!("the list of cans of catalog {seq} is not cached: go online to fetch it")).with("sequence", seq));
+        }
+        let url = self.list_url("cans", seq);
+        self.progress.working_on(format!("fetching the list of cans of catalog {seq} from {url}"));
+        match rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64) {
+            Ok(list) => store.join_snapshot(&mut cat, Some(&list)).map(|_| cat),
+            // A catalog from before the first list has none, and what it lacks is said where it is looked for.
+            Err(e) if e.number("status") == Some(404) => Ok(cat),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn catalog_snapshot(&self, cancel: &Cancel, seq: i64, payload_sha256: &str, offline: bool) -> Result<Catalog> {
         let store = self.trust_store();
         match store.snapshot(seq, payload_sha256) {
             Err(e) if e.code == Code::CacheMiss && !offline => {}
