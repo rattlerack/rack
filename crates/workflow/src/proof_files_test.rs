@@ -26,7 +26,8 @@ const LEFT: [&str; 6] = [
 struct Played {
     /// What it does not leave of them.
     lacks: &'static str,
-    fails: bool,
+    /// The status with which the verdict of the program fails: 1 when it refuses, and 128 plus the signal that ended it.
+    fails: Option<i32>,
     /// Cancels the command once the run has ended.
     cancels: Option<Cancel>,
     /// The command line of each build, and its scratch.
@@ -46,7 +47,11 @@ impl Confine for Played {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, body).unwrap();
         };
-        let failed = if self.fails { "{\"id\":{},\"action\":{\"success\":false,\"label\":\"@@//:app\",\"type\":\"RattleVerdict\"}}\n" } else { "" };
+        // As Bazel's log has it, which leaves out that the action has no success.
+        let failed = self.fails.map(|status| {
+            format!(r#"{{"id":{{"actionCompleted":{{"primaryOutput":"bazel-out/k8-fastbuild/bin/app","label":"//:app"}}}},"action":{{"exitCode":1,"label":"//:app","type":"RattleVerdict","failureDetail":{{"message":"bash failed","spawn":{{"code":"NON_ZERO_EXIT","spawnExitCode":{status}}}}}}}}}"#) + "\n"
+        });
+        let failed = failed.unwrap_or_default();
         spec.logs.iter().for_each(|log| write(&format!("logs/{log}"), &format!("{failed}{{\"id\":{{}},\"finished\":{{}}}}\n")));
         if let Some(gather) = &spec.gather {
             for at in LEFT.iter().filter(|at| **at != self.lacks && gather.suffixes.iter().any(|s| at.ends_with(s.as_str()))) {
@@ -54,7 +59,7 @@ impl Confine for Played {
                 write(&format!("gathered/{at}/long/B.oantt"), at);
             }
         }
-        if self.fails {
+        if self.fails.is_some() {
             return Ok(RunResult { exit_code: 1, ..RunResult::default() });
         }
         for r in &spec.results {
@@ -153,7 +158,7 @@ fn a_mac_keeps_none() {
     assert!(!out.exists());
 }
 
-// Failed, cancelled or short of a step, a run leaves the folder as it was, and nothing beside it.
+// Refused, ended before it had an answer, cancelled or short of a step, a run leaves the folder as it was, and nothing beside it.
 #[test]
 fn a_run_that_does_not_end_well_leaves_the_folder_as_it_was() {
     let f = Fixture::new();
@@ -161,7 +166,8 @@ fn a_run_that_does_not_end_well_leaves_the_folder_as_it_was() {
     let empty = at.join("empty");
     fs::create_dir_all(&empty).unwrap();
     let ways = [
-        (Played { fails: true, ..Played::default() }, Code::ProofFailed, ""),
+        (Played { fails: Some(1), ..Played::default() }, Code::ProofFailed, "a proof does not check: //:app (RattleVerdict)"),
+        (Played { fails: Some(143), ..Played::default() }, Code::Unfinished, "//:app (RattleVerdict) was ended by SIGTERM"),
         (Played { cancels: Some(Cancel::default()), ..Played::default() }, Code::Cancelled, "cancelled"),
         (Played { lacks: "external/rattle+/library/std/std.theorem.cache", ..Played::default() }, Code::Internal, "no proof files of the theorem of std"),
         (Played { lacks: "app.verdict.cache", ..Played::default() }, Code::Internal, "app"),
