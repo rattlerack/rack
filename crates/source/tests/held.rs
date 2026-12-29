@@ -172,6 +172,9 @@ fn what_a_type_derives_beyond_a_drop_a_clone_and_a_debug_is_proved_only_by_a_mar
             assert!(h.unsettled.is_empty() && h.partial_types.is_empty(), "{mark} {derives}");
         }
     }
+    // Any other form of the mark is none that is known here.
+    assert_eq!(partial(of("#![total(others)]", "PartialEq")), ["E"]);
+    assert_eq!(partial(of("#![total(derives, others)]", "PartialEq")), ["E"]);
     // `Copy` and `Eq` have no function.
     for derives in ["Drop", "Clone, Copy", "Debug, Eq", "std::fmt::Debug"] {
         let h = of("", derives);
