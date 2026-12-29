@@ -54,7 +54,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "The `rack` to start. Empty: the one on `PATH`, or else the one that `rack setup` installed."
+          "markdownDescription": "The `rack` to start. Empty: the one on `PATH`, or else the one that `rack setup` installed, or else Homebrew's."
         }
       }
     },

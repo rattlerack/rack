@@ -41,12 +41,14 @@ export interface Answer {
 	advice: string;
 	proofs: { name: string; location: Location }[];
 	functions: { name: string; goals: number; location: Location }[];
+	/** Of the extension's own answer without a rack: whether it has the commands that install one here. */
+	installs?: boolean;
 }
 
 export type List = 'function' | 'goals' | 'answered' | 'errors' | 'proofs' | 'functions';
 
 /** What a button asks for: a place to open, a proof to start or a text to copy, by its index in the answer. */
-export type Act = { do: 'open'; list: List; index: number } | { do: 'start' | 'copy'; index: number } | { do: 'copyAdvice' | 'install' | 'again' };
+export type Act = { do: 'open'; list: List; index: number } | { do: 'start' | 'copy'; index: number } | { do: 'copyAdvice' | 'install' | 'howTo' | 'again' };
 
 export type Tag = 'button' | 'details' | 'div' | 'h2' | 'h3' | 'li' | 'p' | 'pre' | 'section' | 'summary' | 'ul';
 export type Look = 'code' | 'goal' | 'link' | 'note' | 'old' | 'row' | 'second';
@@ -122,7 +124,14 @@ function goal(g: Goal, i: number, open: boolean, whole: string): Part {
 export function draw(a: Answer): Part[] {
 	const out: Part[] = [];
 	if (a.state === NO_RACK) {
-		out.push({ tag: 'div', look: 'row', parts: [{ tag: 'button', text: 'How to Install', act: { do: 'install' }, key: 'install' }, { tag: 'button', look: 'second', text: 'Try Again', act: { do: 'again' }, key: 'again' }] });
+		const row: Part[] = [{ tag: 'button', look: a.installs ? 'second' : undefined, text: 'How to Install', act: { do: 'howTo' }, key: 'howTo' }, { tag: 'button', look: 'second', text: 'Try Again', act: { do: 'again' }, key: 'again' }];
+		if (a.installs) {
+			row.unshift({ tag: 'button', text: 'Install rack', act: { do: 'install' }, key: 'install' });
+		}
+		out.push({ tag: 'div', look: 'row', parts: row });
+		if (a.installs) {
+			out.push(p('Install rack types the commands into a terminal, and runs nothing: read them there, and press Enter.', 'note'));
+		}
 	}
 	if (a.function !== null) {
 		out.push({ tag: 'h2', parts: [link(a.function.name, 'function', 0)] });

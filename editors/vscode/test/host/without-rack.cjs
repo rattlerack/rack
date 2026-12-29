@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
-const { commands, extensions, workspace, window } = require('vscode');
+const { commands, env, extensions, workspace, window } = require('vscode');
 
 exports.run = async () => {
 	const source = await workspace.openTextDocument(join(workspace.workspaceFolders[0].uri.fsPath, 'src/lib.rt'));
@@ -17,11 +17,29 @@ exports.run = async () => {
 		}
 	};
 	// It opens by itself, and the cursor stays in the file.
-	await shows('rack is not installed, so nothing here is checked.', 'How to Install', 'Try Again');
+	await shows('rack is not installed, so nothing here is checked.', 'Install rack', 'How to Install', 'Try Again');
 	assert.equal(window.activeTextEditor?.document, source);
 	assert.match(panel.warning(), /^rack is not installed/);
 	await panel.act({ do: 'again' });
 	await shows('rack is still not found on PATH, nor where `rack setup` puts it, so nothing here is checked.', 'Try Again');
+	// The commands are typed into a terminal and not run: they are the last thing on its screen.
+	await panel.act({ do: 'install' });
+	const terminal = window.terminals.find(t => t.name === 'Install rack');
+	const screen = async () => {
+		await commands.executeCommand('workbench.action.terminal.selectAll');
+		await commands.executeCommand('workbench.action.terminal.copySelection');
+		return (await env.clipboard.readText()).replace(/\s+/g, ' ').trim();
+	};
+	let typed = '';
+	for (const end = Date.now() + 20_000; !/&& rack setup$/.test(typed); typed = await screen()) {
+		assert.ok(Date.now() < end, `the terminal shows ${typed}`);
+		await new Promise(r => setTimeout(r, 250));
+	}
+	await new Promise(r => setTimeout(r, 1_000));
+	assert.equal(await screen(), typed);
+	// Pressed again, it leads to the same terminal.
+	await panel.act({ do: 'install' });
+	assert.deepEqual(window.terminals.filter(t => t.name === 'Install rack'), [terminal]);
 	// One that is there now is found, though this one knows no `lsp`.
 	const rack = join(process.env.XDG_DATA_HOME, 'rattlerack', 'bin', 'rack');
 	mkdirSync(dirname(rack), { recursive: true });
@@ -39,8 +57,11 @@ exports.run = async () => {
 	assert.equal(panel.opened(), true);
 	const hello = '{"jsonrpc":"2.0","id":0,"result":{"capabilities":{}}}';
 	writeFileSync(rack, `#!/bin/sh\ncase "$*" in *--help*) exit 0 ;; esac\nprintf 'Content-Length: ${hello.length}\\r\\n\\r\\n${hello}'\nexec /bin/cat > /dev/null\n`, { mode: 0o755 });
-	await panel.act({ do: 'again' });
-	assert.equal(panel.warning(), undefined);
+	// While the terminal is open it is found by itself.
+	for (const end = Date.now() + 20_000; panel.warning() !== undefined;) {
+		assert.ok(Date.now() < end, 'the new rack is not found');
+		await new Promise(r => setTimeout(r, 100));
+	}
 	assert.equal(panel.opened(), false);
 	assert.equal(panel.answer().state, 'noProject');
 };

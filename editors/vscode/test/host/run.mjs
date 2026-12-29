@@ -1,4 +1,5 @@
 // Runs without-rack.cjs and suite.cjs in a real VS Code, on a project that rack makes: first where no rack is, then with one.
+// The system is one that src/install.ts has commands for, and on a Mac Homebrew has installed no rack.
 //
 //   RACK_TEST_RACK   the rack to test, which can check a project here
 //   RACK_TEST_CODE   a VS Code executable; without it, one is downloaded into .vscode-test

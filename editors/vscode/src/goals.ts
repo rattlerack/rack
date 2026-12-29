@@ -43,8 +43,8 @@ export class Goals implements WebviewViewProvider, Disposable {
 	private serial = 0;
 	private drawn: ((text: { drawn: string; elements: string[] }) => void) | undefined;
 
-	/** Without a rack, `install` leads to one, and `again` looks for it once more. */
-	constructor(extension: Uri, languages: string[], client: () => LanguageClient | undefined, private readonly memory: Memento, private readonly without: { install(): Promise<unknown>; again(): Promise<unknown> }) {
+	/** Without a rack, `install` types what installs it, `howTo` opens the page that says how, and `again` looks for it once more. */
+	constructor(extension: Uri, languages: string[], client: () => LanguageClient | undefined, private readonly memory: Memento, private readonly without: { install(): Promise<unknown>; howTo(): Promise<unknown>; again(): Promise<unknown> }) {
 		[this.folder, this.languages, this.client] = [Uri.joinPath(extension, 'dist'), languages, client];
 		this.subscriptions.push(
 			window.registerWebviewViewProvider(Goals.view, this),
@@ -55,10 +55,11 @@ export class Goals implements WebviewViewProvider, Disposable {
 
 	/**
 	 * Says why no rack serves this editor, with a way to one: in the panel, which opens by itself the first time and leaves the cursor
-	 * where it is, and in the status of the languages. A message of VS Code's could not be taken back once a rack is found.
+	 * where it is, and in the status of the languages. A message of VS Code's could not be taken back once a rack is found. `installs`
+	 * says that the panel can offer the commands that install it here.
 	 */
-	async withoutRack(why: string): Promise<void> {
-		this.show(said(why, NO_RACK));
+	async withoutRack(why: string, installs: boolean): Promise<void> {
+		this.show({ ...said(why, NO_RACK), installs });
 		this.warning ??= languages.createLanguageStatusItem('rack', this.languages);
 		this.warning.name = 'RattleRack';
 		this.warning.severity = LanguageStatusSeverity.Warning;
@@ -155,6 +156,9 @@ export class Goals implements WebviewViewProvider, Disposable {
 				return env.clipboard.writeText(a.advice);
 			case 'install':
 				await this.without.install();
+				return;
+			case 'howTo':
+				await this.without.howTo();
 				return;
 			case 'again':
 				await this.without.again();

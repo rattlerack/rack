@@ -27,8 +27,12 @@ trusted gets colors only.
 A panel beside the code shows [the goals of the function at the cursor](#work-on-the-goals-of-a-function). If you do not see it, run
 **Goals: Focus on Goals View** from the Command Palette.
 
-The extension starts the `rack` on your `PATH`, or else the one that `rack setup` installed. To have it start another,
-give its path in the setting `rack.path`.
+Where rack is missing, the panel says so. On a Mac with Homebrew, and on Ubuntu 24.04, Debian 12 and Debian 13, its button **Install rack** opens a
+terminal with [the commands that install it](install-rack.md) typed in, `rack setup` among them. Nothing runs until you press Enter there, and `sudo` may ask for
+your password. The extension starts rack once it is there, without a restart. On another system the panel leads to the install page.
+
+The extension starts the `rack` on your `PATH`, or else the one that `rack setup` installed, or else Homebrew's in `/opt/homebrew/bin`. To have it
+start another, give its path in the setting `rack.path`.
 
 ### Make the extension from source
 

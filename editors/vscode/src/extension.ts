@@ -2,38 +2,65 @@
 
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { ExtensionContext, ExtensionMode, Uri, env, workspace } from 'vscode';
+import { ExtensionContext, ExtensionMode, Terminal, Uri, env, window, workspace } from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { Goals, showsGoals } from './goals';
+import { PAGE, type Way, wayFor } from './install';
 
-const INSTALL = 'https://rattlerack.com';
+/** Where Homebrew puts programs on a Mac with Apple silicon: an editor started from the Dock may lack it on its PATH. */
+const HOMEBREW = '/opt/homebrew/bin';
+/** How often a rack that is being installed is looked for. */
+const LOOK_EVERY = 2_000;
+/** How long a shell has to say that it is ready: not every one can. */
+const SHELL_WITHIN = 3_000;
+const PROMPT_WITHIN = 500;
 const LANGUAGES = ['rattle', 'antt', 'rack-manifest'];
 
 let client: LanguageClient | undefined;
 let starting: Promise<void> | undefined;
+let installing: Terminal | undefined;
 
 async function runs(file: string): Promise<boolean> {
 	return access(file, constants.X_OK).then(() => true, () => false);
 }
 
-/** The rack of the settings, or on PATH, or where `rack setup` puts it: an editor started from a desktop may lack the shell's PATH. */
+/** A program's places on PATH. */
+function onPath(name: string): string[] {
+	return (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).map(f => join(f, name));
+}
+
+async function first(files: string[]): Promise<string | undefined> {
+	for (const file of files) {
+		if (await runs(file)) {
+			return file;
+		}
+	}
+	return undefined;
+}
+
+/** The rack of the settings, or on PATH, or where `rack setup` puts it, or Homebrew: an editor started from a desktop may lack the shell's PATH. */
 async function findRack(): Promise<string | undefined> {
 	const set = workspace.getConfiguration('rack').get<string>('path', '');
 	if (set !== '') {
 		return set;
 	}
 	const data = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
-	const folders = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
-	for (const file of [...folders.map(f => join(f, 'rack')), join(data, 'rattlerack', 'bin', 'rack')]) {
-		if (await runs(file)) {
-			return file;
-		}
-	}
-	return undefined;
+	return first([...onPath('rack'), join(data, 'rattlerack', 'bin', 'rack'), ...(process.platform === 'darwin' ? [join(HOMEBREW, 'rack')] : [])]);
+}
+
+async function wayHere(): Promise<Way> {
+	const brew = await first(onPath('brew')) !== undefined ? '' : await runs(join(HOMEBREW, 'brew')) ? `${HOMEBREW}/` : undefined;
+	return wayFor({
+		platform: process.platform,
+		arch: process.arch,
+		release: await readFile('/etc/os-release', 'utf8').catch(() => ''),
+		root: process.getuid?.() === 0,
+		brew,
+	});
 }
 
 /** Why this rack cannot serve an editor, or nothing when it can. */
@@ -53,17 +80,76 @@ function start(context: ExtensionContext, goals: Goals, again = false): Promise<
 	return starting ??= serve(context, goals, again).finally(() => starting = undefined);
 }
 
-const install = async () => env.openExternal(Uri.parse(INSTALL));
+async function howTo(): Promise<void> {
+	const way = await wayHere();
+	await env.openExternal(Uri.parse('page' in way ? way.page : PAGE));
+}
+
+/**
+ * Waits until the shell of a terminal reads what is typed, as far as it can say so: what is typed earlier is shown twice. It says that
+ * it has started, and draws its prompt a moment after.
+ */
+async function ready(terminal: Terminal): Promise<void> {
+	const started = new Promise<void>(done => {
+		const said = window.onDidChangeTerminalShellIntegration(e => e.terminal === terminal && end());
+		const late = setTimeout(() => end(), SHELL_WITHIN);
+		const end = () => {
+			clearTimeout(late);
+			said.dispose();
+			done();
+		};
+	});
+	await started;
+	await new Promise(done => setTimeout(done, PROMPT_WITHIN));
+}
+
+/** Types what installs rack into a terminal, where a person reads it and runs it, and serves the editor once rack is there. */
+async function install(context: ExtensionContext, goals: Goals): Promise<void> {
+	const way = await wayHere();
+	if (installing !== undefined) {
+		installing.show();
+		return;
+	}
+	if ('page' in way) {
+		return howTo();
+	}
+	const terminal = installing = window.createTerminal({ name: 'Install rack', cwd: homedir(), shellPath: way.shell });
+	const look = async () => {
+		if (client === undefined && await findRack() !== undefined) {
+			await start(context, goals);
+		}
+		if (client !== undefined) {
+			clearInterval(looking);
+		}
+	};
+	const looking = setInterval(() => void look(), LOOK_EVERY);
+	const closed = window.onDidCloseTerminal(t => {
+		if (t === terminal) {
+			installing = undefined;
+			clearInterval(looking);
+			closed.dispose();
+			void look();
+		}
+	});
+	context.subscriptions.push(closed, { dispose: () => clearInterval(looking) });
+	terminal.show();
+	await ready(terminal);
+	terminal.sendText(way.line, false);
+}
 
 async function serve(context: ExtensionContext, goals: Goals, again: boolean): Promise<void> {
 	if (client !== undefined) {
 		return;
 	}
 	const rack = await findRack();
-	const missing = again ? 'rack is still not found on PATH, nor where `rack setup` puts it' : 'rack is not installed';
-	const why = rack === undefined ? `${missing}, so nothing here is checked.` : await refusal(rack);
-	if (rack === undefined || why !== undefined) {
-		await goals.withoutRack(why ?? '');
+	if (rack === undefined) {
+		const [missing, way] = [again ? 'rack is still not found on PATH, nor where `rack setup` puts it' : 'rack is not installed', await wayHere()];
+		await goals.withoutRack(`${missing}, so nothing here is checked.${'missing' in way ? ` ${way.missing}` : ''}`, 'line' in way);
+		return;
+	}
+	const why = await refusal(rack);
+	if (why !== undefined) {
+		await goals.withoutRack(why, false);
 		return;
 	}
 	client = new LanguageClient('rack', 'RattleRack', { command: rack, args: ['lsp'] }, {
@@ -76,7 +162,7 @@ async function serve(context: ExtensionContext, goals: Goals, again: boolean): P
 }
 
 export async function activate(context: ExtensionContext): Promise<unknown> {
-	const goals = new Goals(context.extensionUri, ['rattle', 'antt'], () => client, context.globalState, { install, again: () => start(context, goals, true) });
+	const goals = new Goals(context.extensionUri, ['rattle', 'antt'], () => client, context.globalState, { install: () => install(context, goals), howTo, again: () => start(context, goals, true) });
 	context.subscriptions.push(goals);
 	// A check compiles the project, so only a trusted folder's is started.
 	if (workspace.isTrusted) {

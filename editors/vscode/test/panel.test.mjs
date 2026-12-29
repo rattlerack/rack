@@ -35,8 +35,12 @@ test('without goals it leads to proofs, errors and the functions that have some'
 });
 
 test('without a rack it leads to one', () => {
-	const none = draw(answer({ state: 'noRack', message: 'rack is not installed', function: null, goals: [], nearest: null }));
-	assert.deepEqual(all(none).filter(x => x.act !== undefined).map(x => [x.text, x.act]), [['How to Install', { do: 'install' }], ['Try Again', { do: 'again' }]]);
+	const none = more => draw(answer({ state: 'noRack', message: 'rack is not installed', function: null, goals: [], nearest: null, ...more }));
+	const buttons = parts => all(parts).filter(x => x.act !== undefined).map(x => [x.text, x.act.do, x.look]);
+	assert.deepEqual(buttons(none({ installs: true })), [['Install rack', 'install', undefined], ['How to Install', 'howTo', 'second'], ['Try Again', 'again', 'second']]);
+	assert.ok(texts(none({ installs: true })).some(t => t.includes('runs nothing') && t.includes('press Enter')));
+	// Where it has no commands, the page is what it leads to.
+	assert.deepEqual(buttons(none({ installs: false })), [['How to Install', 'howTo', undefined], ['Try Again', 'again', 'second']]);
 });
 
 const HOSTILE = '</pre><img src=x onerror="alert(1)"><script>alert(1)</script><a href="command:workbench.action.terminal.new">x</a>[y](command:z)&lt;';
