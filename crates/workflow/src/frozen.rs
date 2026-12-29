@@ -874,7 +874,7 @@ fn test_prepared(e: &Env, pr: &Prepared, names: Vec<String>, only: Option<&str>)
             let _ = rack_project::remove_tree(&out);
             built.and(kept).map_err(|err| not_built(err, &then))?;
         }
-        let (mut tested, mut failed, mut none) = (vec![], None::<Error>, vec![]);
+        let (mut tested, mut failed, mut chosen) = (vec![], None::<Error>, vec![]);
         for (i, round) in then.iter().enumerate() {
             let n = first.len() + i;
             say(e, round, (n, of));
@@ -882,22 +882,32 @@ fn test_prepared(e: &Env, pr: &Prepared, names: Vec<String>, only: Option<&str>)
             let one = test_round(e, pr, &*s, Order { round, purpose: Purpose::Test, n, out: &out }, &so_far, only);
             let _ = rack_project::remove_tree(&out);
             match one {
-                Ok(one) => tested.extend(one),
+                Ok(one) => {
+                    tested.extend(one.tested);
+                    chosen.extend(one.chosen);
+                }
                 Err(err) if err.code == Code::TestFailed => {
                     failed = Some(match failed.take() {
                         Some(before) => both_failed(before, err),
                         None => err,
                     });
                 }
-                Err(err) if err.code == Code::InvalidArgument && only.is_some() && then.len() > 1 => none.push(err),
-                Err(err) => return Err(not_built(err, &then[i + 1..])),
+                Err(err) => {
+                    let err = match failed.take() {
+                        Some(tests) => after_failed(tests, err),
+                        None => err,
+                    };
+                    return Err(not_built(err, &then[i + 1..]));
+                }
             }
         }
         if let Some(failed) = failed {
-            return Err(failed);
+            // Those of the builds that passed too.
+            let left = failed.number(NOT_RUN).unwrap_or(0) + chosen.iter().map(|c| c.left_out as i64).sum::<i64>();
+            return Err(if left == 0 { failed } else { failed.with(NOT_RUN, left).hint(crate::named::did_not_run(left as usize)) });
         }
-        if none.len() == then.len() && let Some(err) = none.into_iter().next() {
-            return Err(err);
+        if let Some(name) = only.filter(|_| chosen.iter().all(|c| c.ran == 0)) {
+            return Err(crate::named::refused_by(name, &all.targets, &chosen));
         }
         let how = match (not_proved.is_empty(), takes_results(&pr.inst().manifest)) {
             (false, _) => format!("your own proofs checked, not those of {}", names_of(&not_proved)),
@@ -912,17 +922,40 @@ fn test_prepared(e: &Env, pr: &Prepared, names: Vec<String>, only: Option<&str>)
     result
 }
 
+/// In a failure's details: how many tests a name left out.
+const NOT_RUN: &str = "notRun";
+
 /// The failure of the tests of two builds.
 fn both_failed(first: Error, second: Error) -> Error {
     const FAILED: &str = "tests failed: ";
+    let first_left = first.number(NOT_RUN).unwrap_or(0);
     let mut both = first;
     both.message = format!("{}, {}", both.message, second.message.strip_prefix(FAILED).unwrap_or(&second.message));
+    if let Some(left) = second.number(NOT_RUN) {
+        both = both.with(NOT_RUN, left + first_left);
+    }
     both.failures.extend(second.failures);
     both
 }
 
-/// Runs the tests of the members that one build is for.
-fn test_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order, so_far: &SoFar, only: Option<&str>) -> Result<Vec<Tested>> {
+/// The failure of a build that ended a command, with the tests that failed in those before it.
+fn after_failed(tests: Error, err: Error) -> Error {
+    let mut both = err;
+    both.message = format!("{}; and before it {}", both.message, tests.message);
+    both.failures.extend(tests.failures);
+    both
+}
+
+/// What one build that ran tests gives: the members that it was for, and, where the tests were chosen by a name, those that there are and
+/// that ran.
+struct TestedRound {
+    tested: Vec<Tested>,
+    chosen: Vec<rack_bazel::Chosen>,
+}
+
+/// Runs the tests of the members that one build is for. Where they are chosen by a name that none of them has, the build has passed all
+/// the same: another's may have it.
+fn test_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order, so_far: &SoFar, only: Option<&str>) -> Result<TestedRound> {
     // Read-only, and nothing is taken out: the project's own code runs beside them.
     let mut st = Staged { only: only.map(str::to_string), ..order.round.staged(e, pr) };
     without_here(e, pr, &mut st, Purpose::Test);
@@ -930,11 +963,20 @@ fn test_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order,
     st.results = reusing.as_ref().map(|r| so_far.given(Some(r.given()), false));
     let imported = reusing.as_ref().map(Reusing::imported_at_hand).transpose()?.unwrap_or_default();
     e.progress.working_on(shown(&st, str::to_string));
-    let (run, err) = test_staged(e.cancel, s, &st, order.out);
+    let (mut run, mut err) = test_staged(e.cancel, s, &st, order.out);
+    // Before the logs become the project's. None of a build that did not get to the tests.
+    let chosen = match run.as_ref().and_then(|r| r.outcome.as_ref()) {
+        Some(o) if only.is_some() => o.chosen_tests()?,
+        _ => BTreeMap::new(),
+    };
+    if err.as_ref().is_err_and(|err| err.code == Code::InvalidArgument) && !chosen.is_empty() && chosen.values().all(|c| c.ran == 0) {
+        err = Ok(());
+        let left = |n: &String| Some((n.clone(), chosen.get(&st.label(n, &rack_project::test_target(n)))?.left_out));
+        run.as_mut().expect("tests that were chosen have their run").left_out = st.targets.iter().filter_map(left).collect();
+    }
     if let (Some(run), Err(err)) = (&run, &err) {
         take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Tests(tests_of(only)), run.ended_with(err, &st));
     }
-    // Before the logs become the project's.
     let outcome = run.as_ref().and_then(|r| r.outcome.as_ref());
     let (passed, ignored) = (outcome.map_or(Ok(BTreeMap::new()), |o| o.passed_tests()), outcome.map_or(Ok(BTreeMap::new()), |o| o.ignored_tests()));
     TEST_REPORTS.keep_nth(&pr.p, run.as_ref(), err, order.n)?;
@@ -951,7 +993,7 @@ fn test_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order,
         }
         tested.push(Tested { name, target, tests, left_out, unchanged_since: None });
     }
-    Ok(tested)
+    Ok(TestedRound { tested, chosen: chosen.into_values().collect() })
 }
 
 /// rack check's result.
