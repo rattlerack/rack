@@ -274,7 +274,8 @@ large = true
 ```
 
 Then run `rack lock`, which writes `large = True` into `BUILD.bazel`. The crate's theorem is proved with 4 threads in place of 12, since each takes
-memory of its own, and no other theorem runs beside it. It takes longer, and proves the same;
+memory of its own, and no other theorem runs beside it. In a workspace the crate also has [a build of its own](../reference/cli.md#large-members).
+It takes longer, and proves the same;
 the first build after you set it, or take it out, proves that theorem again. Leave it out of a crate that builds without it:
 it needs rack 0.337 or newer, and [an older rack refuses a published can that has it](../reference/registry.md#a-can-with-a-key-that-an-older-rack-does-not-know).
 
@@ -283,6 +284,9 @@ it needs rack 0.337 or newer, and [an older rack refuses a published can that ha
 `scratchLeft` in the message is the fewest bytes that were free. On a Mac a full scratch space still shows some, about 32 MiB of the 16 GiB, which
 nothing can use. The command may have failed for a reason of its own too, such as a proof that does not check: a run with room to spare shows it.
 
-- **In a workspace**, prove the members one at a time, those that others use first: `rack build --member NAME`. The next build takes
-  their proofs, which needs less room than proving them.
+- **In a workspace**, look at the member that rack names, whose proofs take the most of it. Put `large = true` in its `rack.toml`, above
+  `[dependencies]`, and run `rack lock`: rack then proves it in [a build of its own](../reference/cli.md#large-members). A member that is large
+  already and fills a build by itself has to be split into crates.
+- **Where rack names no member**, prove less at once: `rack build --member NAME`, those that others use first. The next build takes their
+  proofs, which needs less room than proving them.
 - **In `rack test`**, look for a test that writes large files, and have it write less.

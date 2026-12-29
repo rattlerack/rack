@@ -71,7 +71,7 @@ run. rack says so at the end. Before you rely on the whole workspace, run `rack 
 
 ## When the workspace is too large for one build
 
-One build has 16 GiB of scratch space for all that it proves. When a build fills it, rack says which member takes most of it. Put this in that
+One build has [16 GiB of scratch space](troubleshoot.md#a-build-that-fills-its-scratch-space) for all that it proves. When a build fills it, rack says which member takes most of it. Put this in that
 member's `rack.toml`, above `[dependencies]`, and run `rack lock`:
 
 ```toml

@@ -65,7 +65,7 @@ struct Played {
     failing_tests: Vec<&'static str>,
     /// It says of the first step that it took it from the command's own folder, whatever that has.
     lies: bool,
-    /// How many steps' results the scratch has room for, if it is small: one that finds none fails, as its last words say.
+    /// How many steps' results the scratch has room for, if it is small: the run ends with none left. mid's take the most of it.
     room: Option<usize>,
     /// The name that a run of the tests is for: the one test of each member is NAME::t.
     only: Option<&'static str>,
@@ -96,7 +96,7 @@ impl Confine for Played {
         };
         let words: Vec<&String> = spec.command.iter().skip_while(|w| !["build", "test"].contains(&w.as_str())).filter(|w| !w.starts_with("--")).collect();
         let mut ran = Ran { line: words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" "), given: spec.given.keys().cloned().collect(), steps: BTreeMap::new() };
-        let (mut events, mut code) = (String::new(), 0);
+        let (mut events, mut code, mut full) = (String::new(), 0, false);
         for (name, ..) in MEMBERS.iter().filter(|(name, ..)| words[1..].iter().any(|t| below(t[1..].split("//").next().unwrap()).contains(name))) {
             let build = fs::read_to_string(input.join(format!(".rack/members/{name}/BUILD.bazel"))).unwrap();
             let own = ["contracts", "theorem", "typing"].into_iter().filter(|step| *name != "app" || *step == "theorem").chain(if build.contains("has_tests = False") { None } else { Some("tests.theorem") });
@@ -106,8 +106,8 @@ impl Confine for Played {
                 let taken = if self.lies && ran.steps.is_empty() { Some("now".to_string()) } else { taken };
                 ran.steps.insert(output.clone(), taken.is_none());
                 if self.room.is_some_and(|room| ran.steps.len() > room) {
-                    spec.stderr.as_ref().unwrap().lock().unwrap().write_all(b"tar: base.tar: Cannot write: No space left on device\n").unwrap();
-                    code = 1;
+                    write(rack_bazel::SIZES, format!(r#"{{"rattle+":{},"can.base+":{},"can.mid+":{}}}"#, 3u64 << 30, 2u64 << 30, 6u64 << 30).as_bytes());
+                    (code, full) = (1, true);
                     break;
                 }
                 if taken.is_none() && step == "theorem" && self.false_proof == Some(name) {
@@ -145,7 +145,7 @@ impl Confine for Played {
             write(&format!("results/{r}"), r.as_bytes());
         }
         self.ran.lock().unwrap().push(ran);
-        Ok(RunResult { exit_code: code, ..RunResult::default() })
+        Ok(RunResult { exit_code: code, least_room: full.then_some(0), ..RunResult::default() })
     }
 }
 
@@ -215,7 +215,9 @@ fn a_workspace_larger_than_one_scratch_is_proved() {
     let top = workspace(&f);
     none_large(&f, &top);
     for (result, _) in passes(&f, &top) {
-        assert_eq!(result.unwrap_err().code, Code::Unfinished);
+        let e = result.unwrap_err();
+        assert_eq!((e.code, e.text("limit")), (Code::Unfinished, Some(rack_bazel::SCRATCH)), "{e}");
+        assert_eq!(e.hinted(), Some("of your members, mid takes most of it, 6.0 GiB. Put `large = true` in mid/rack.toml, above [dependencies], and run `rack lock`: it then has a build of its own"));
     }
 }
 

@@ -612,8 +612,10 @@ impl Staged {
             _ => err,
         };
         let err = err.map_err(|mut e| {
-            if e.text("limit") == Some(rack_bazel::SCRATCH) {
-                e = e.hint(self.what_fills_the_scratch(outcome.as_ref().map(|o| &o.sizes)));
+            if e.text("limit") == Some(rack_bazel::SCRATCH)
+                && let Some(what) = outcome.as_ref().and_then(|o| self.what_fills_the_scratch(&o.sizes))
+            {
+                e = e.hint(what);
             }
             for name in &self.targets {
                 crate::declared::place_tests(&input.join(self.staged_folder(name)), name, &mut e.failures);
@@ -627,16 +629,20 @@ impl Staged {
         (Some(r), err)
     }
 
-    /// What to do about a scratch that a build filled, by how much of it the outputs of each crate took.
-    fn what_fills_the_scratch(&self, sizes: Option<&BTreeMap<String, u64>>) -> String {
-        let of = |m: &&Member| sizes.and_then(|s| s.get(&m.manifest.name)).copied().unwrap_or(0);
-        let most = self.workspace.members.iter().filter(|_| self.workspace.listed).max_by_key(of).filter(|m| of(m) > 0);
-        let Some(m) = most else { return "the project is too large for one build: split it into crates".into() };
-        let (name, takes) = (&m.manifest.name, format!("of your members {} takes most of it, {:.1} GiB", m.manifest.name, of(&m) as f64 / (1u64 << 30) as f64));
-        if m.manifest.large {
-            return format!("{takes}. It is large by its rack.toml, so it has a build of its own already, and is too large for one: split it into crates");
+    /// What to do about a scratch that a build filled, where the outputs of the crates take most of it and a member is to blame: the
+    /// one whose outputs take the most of them.
+    fn what_fills_the_scratch(&self, sizes: &BTreeMap<String, u64>) -> Option<String> {
+        let of = |m: &&Member| sizes.get(&m.manifest.name).copied().unwrap_or(0);
+        if !self.workspace.listed || sizes.values().sum::<u64>() < self.limits.scratch_bytes as u64 / 2 {
+            return None;
         }
-        format!("{takes}. Put `large = true` in {}, above [dependencies], and run `rack lock`: {name} then has a build of its own", member_path(&m.folder, MANIFEST_FILE))
+        let m = self.workspace.members.iter().max_by_key(of).filter(|m| of(m) > 0)?;
+        let takes = format!("of your members, {} takes most of it, {:.1} GiB", m.manifest.name, of(&m) as f64 / (1u64 << 30) as f64);
+        Some(if m.manifest.large {
+            format!("{takes}. It is large by its rack.toml and has a build of its own already, so it is too large for one: split it into crates")
+        } else {
+            format!("{takes}. Put `large = true` in {}, above [dependencies], and run `rack lock`: it then has a build of its own", member_path(&m.folder, MANIFEST_FILE))
+        })
     }
 
     /// The theorem, under /scratch, of a member's crate with its tests, which every build of the crate

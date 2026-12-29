@@ -566,7 +566,8 @@ Say that `js` and `webapi` are large, `html` is used by `webapi`, and `worker` u
 | 3 | `webapi` |
 | 4 | `worker` |
 
-- **What a build proved** is given to those after it, so nothing is proved twice. Each further build takes some 40 seconds to start and to take it.
+- **What a build proved** is given to those after it, so nothing is proved twice. To start another build and take what is there costs a minute or two for a few small members, and
+  several minutes where there is much to take.
 - **For one member**, `rack build --member worker`, the large members below it are proved first in the same way, without their tests, unless
   their results are kept.
 - **`rack verify`** gives a build only what the same command has proved before it. No kept, imported or published result is taken, and the
