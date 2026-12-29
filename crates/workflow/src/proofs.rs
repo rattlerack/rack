@@ -54,10 +54,12 @@ pub enum Origin {
     Imported,
     /// The registry's checked build of a can made it.
     Published,
+    /// An earlier build of the same command made it ([`crate::rounds::SoFar`]): no folder of the store, and in no report.
+    Now,
 }
 
 impl Origin {
-    /// In the order that a step looks in them.
+    /// Those of the store, in the order that a step looks in them.
     const ALL: [Origin; 3] = [Origin::Own, Origin::Imported, Origin::Published];
 
     pub(crate) fn folder(self) -> &'static str {
@@ -65,6 +67,7 @@ impl Origin {
             Origin::Own => "own",
             Origin::Imported => "imported",
             Origin::Published => "published",
+            Origin::Now => "now",
         }
     }
 }
@@ -910,9 +913,13 @@ pub struct Counts {
 
 impl Report {
     pub fn counts(&self) -> Counts {
-        let of = |f: fn(&Step) -> bool| self.steps.iter().filter(|s| f(s)).count();
-        Counts { proved: of(|s| s.taken.is_none()), taken: of(|s| s.taken.is_some()), imported: of(|s| s.taken == Some(Origin::Imported)), published: of(|s| s.taken == Some(Origin::Published)) }
+        counts_of(&self.steps)
     }
+}
+
+pub(crate) fn counts_of(steps: &[Step]) -> Counts {
+    let of = |f: fn(&Step) -> bool| steps.iter().filter(|s| f(s)).count();
+    Counts { proved: of(|s| s.taken.is_none()), taken: of(|s| s.taken.is_some()), imported: of(|s| s.taken == Some(Origin::Imported)), published: of(|s| s.taken == Some(Origin::Published)) }
 }
 
 /// Whether a toolchain's rules can take kept results: then its build flags have the option, turned off.
@@ -925,7 +932,11 @@ pub struct Reusing<'a> {
     e: &'a Env<'a>,
     toolchain: String,
     adds: bool,
-    using: Using,
+    /// None once the run is done with the store.
+    using: std::cell::RefCell<Option<Using>>,
+    /// The records' folders that the run is given, own first, and how many records they hold.
+    folders: Vec<PathBuf>,
+    records: usize,
 }
 
 impl<'a> Reusing<'a> {
@@ -941,12 +952,12 @@ impl<'a> Reusing<'a> {
             return Ok(None);
         }
         let using = store.give(archive_sha256, &e.progress)?;
-        Ok(Some(Reusing { e, toolchain: archive_sha256.into(), adds: r.adds, using }))
+        Ok(Some(Reusing { e, toolchain: archive_sha256.into(), adds: r.adds, folders: using.folders.clone(), records: using.records, using: std::cell::RefCell::new(Some(using)) }))
     }
 
     /// How many results the run may take.
     pub fn at_hand(&self) -> usize {
-        self.using.records
+        self.records
     }
 
     /// The imported results that the run may take, each by its key with the digest that [`imported_now`] gives.
@@ -958,18 +969,24 @@ impl<'a> Reusing<'a> {
 
     /// What the run's sandbox is given.
     pub fn given(&self) -> KeptResults {
-        let folders = Origin::ALL.iter().zip(&self.using.folders).map(|(o, folder)| (o.folder().to_string(), folder.clone())).collect();
+        let folders = Origin::ALL.iter().zip(&self.folders).map(|(o, folder)| (o.folder().to_string(), folder.clone())).collect();
         KeptResults { folders, gather: self.adds }
     }
 
     /// Adds what a run left under its export folder to the user's results, and says of each step what
-    /// it did; nothing of a run that may add none. With the report come the imported results that it took, as
+    /// it did; nothing of a run that may add none. `passed` says that the run did. With the report come the imported results that it took, as
     /// [`imported_now`] gives them.
-    pub fn finish(self, export_dir: &Path) -> Result<Option<(Report, BTreeMap<String, String>)>> {
+    pub fn finish(self, export_dir: &Path, passed: bool) -> Result<Option<(Report, BTreeMap<String, String>)>> {
         if !self.adds {
             return Ok(None);
         }
-        let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED))?;
+        let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED), passed)?;
+        let imported = self.keep(&steps, &made)?;
+        Ok(Some((Report { schema: 1, toolchain_archive_sha256: self.toolchain.clone(), steps, not_proved: vec![], tests_not_proved: vec![] }, imported)))
+    }
+
+    /// Adds these results of a run's steps to the user's, and returns the imported ones that it took, as [`imported_now`] gives them.
+    pub fn keep(&self, steps: &[Step], made: &[PathBuf]) -> Result<BTreeMap<String, String>> {
         let store = store(self.e);
         // While none of them can go.
         let imported = steps.iter().filter(|s| s.taken == Some(Origin::Imported)).map(|s| {
@@ -978,19 +995,41 @@ impl<'a> Reusing<'a> {
         });
         let imported = imported.collect::<Result<_>>()?;
         // Others may use the store on; this run is done with it.
-        drop(self.using);
-        let took: Vec<(Origin, String)> = steps.iter().filter_map(|s| Some((s.taken?, s.key.clone()))).collect();
+        self.using.borrow_mut().take();
+        let took: Vec<(Origin, String)> = steps.iter().filter_map(|s| Some((s.taken.filter(|o| *o != Origin::Now)?, s.key.clone()))).collect();
         store.took(&self.toolchain, &took)?;
-        store.add(&self.toolchain, &made, &|| room(self.e), &self.e.progress)?;
-        Ok(Some((Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps, not_proved: vec![], tests_not_proved: vec![] }, imported)))
+        store.add(&self.toolchain, made, &|| room(self.e), &self.e.progress)?;
+        Ok(imported)
     }
 }
 
-/// Keeps what a run proved that took nothing, as rack verify does, whose export folder is `export_dir`.
+/// Keeps what a run proved that took nothing, whose export folder is `export_dir`.
 pub(crate) fn keep_all(e: &Env, toolchain: &str, export_dir: &Path) -> Result<Vec<Step>> {
-    let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED))?;
-    store(e).add(toolchain, &made, &|| room(e), &e.progress)?;
+    let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED), true)?;
+    keep_made(e, toolchain, &made)?;
     Ok(steps)
+}
+
+/// Adds these records, which a run that took nothing of the user's made, to their results.
+pub(crate) fn keep_made(e: &Env, toolchain: &str, made: &[PathBuf]) -> Result<()> {
+    store(e).add(toolchain, made, &|| room(e), &e.progress).map(|_| ())
+}
+
+/// Notes that this computer proved a member of a workspace, by what its own proofs are made from ([`crate::staged::StagedRun::made_from`]),
+/// where `steps` have every result of them. Its tests' are not among them: nothing above it rests on those.
+pub(crate) fn note_member(e: &Env, toolchain: &str, name: &str, made_from: &str, steps: &[Step]) -> Result<()> {
+    let own = [".contracts", ".theorem", ".typing"].map(|step| rack_project::member_target(name, &format!("{name}{step}")));
+    let keys: BTreeSet<String> = steps.iter().filter(|s| own.contains(&s.step)).map(|s| s.key.clone()).collect();
+    let store = store(e);
+    if keys.len() == own.len() && !store.has_proved(toolchain, made_from) {
+        store.note_proved(toolchain, made_from, &keys)?;
+    }
+    Ok(())
+}
+
+/// Whether this computer proved a member that is made from this, and has the results.
+pub(crate) fn member_proved_here(e: &Env, toolchain: &str, made_from: &str) -> bool {
+    store(e).has_proved(toolchain, made_from)
 }
 
 /// Notes the cans that a run proved, all of whose proofs were part of it, so that a later build takes them in silence.
@@ -1026,7 +1065,7 @@ pub(crate) fn recording(toolchain: &ToolchainManifest, state: &Path) -> Result<O
 /// is `export_dir`, into the new file `out`, for the registry to publish: not those of the cans
 /// below it, which have their own. It returns whether there is anything to publish.
 pub(crate) fn pack_release(toolchain_archive_sha256: &str, export_dir: &Path, out: &Path, progress: &Progress) -> Result<bool> {
-    let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED))?;
+    let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED), true)?;
     if let Some(s) = steps.iter().find(|s| s.taken.is_some()) {
         return Err(Error::new(Code::Internal, format!("the checked build took the result of {} and did not prove it", s.step)));
     }
@@ -1135,8 +1174,9 @@ fn fetch_release(e: &Env, store: &Store, toolchain: &str, can: &CanRecord, diges
 ///
 /// A step makes its record in a folder that Bazel lets no other step declare, and a record must
 /// hold that step's outputs, OUTPUT and names that go on from it: one with another step's is an
-/// error, and nothing of the build is kept.
-pub(crate) fn left_by_steps(gathered: &Path) -> Result<(Vec<Step>, Vec<PathBuf>)> {
+/// error, and nothing of the build is kept. A record ends with its own key: where the build did not pass, one that was cut short, as
+/// by a full scratch, is of a step that did not end, and counts as none.
+pub(crate) fn left_by_steps(gathered: &Path, passed: bool) -> Result<(Vec<Step>, Vec<PathBuf>)> {
     fn records(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
         for e in fs::read_dir(dir)? {
             let e = e?;
@@ -1174,12 +1214,16 @@ pub(crate) fn left_by_steps(gathered: &Path) -> Result<(Vec<Step>, Vec<PathBuf>)
         let taken = match file.extension().and_then(|e| e.to_str()) {
             Some("taken") => {
                 let from = fs::read_to_string(file).map_err(io_err("cannot read", file))?;
-                let origin = Origin::ALL.into_iter().find(|o| KeptResults::inside(o.folder()) == rack_bazel::without_root(from.trim_end()));
+                let origin = Origin::ALL.into_iter().chain([Origin::Now]).find(|o| KeptResults::inside(o.folder()) == rack_bazel::without_root(from.trim_end()));
                 Some(origin.ok_or_else(|| bad(format!("it took one from {:?}, which it was not given", from.trim_end())))?)
             }
             Some(RECORD) => {
                 let data = File::open(file).map_err(io_err("cannot read", file))?;
-                let (_, names) = rack_transport::read_plain_tar(io::BufReader::new(data), KEY_MEMBER, 128)?;
+                let names = match rack_transport::read_plain_tar(io::BufReader::new(data), KEY_MEMBER, 128) {
+                    Err(e) if e.code == Code::Integrity && !passed => continue,
+                    Ok((held, _)) if !passed && held.as_deref() != Some(format!("{key}\n").as_bytes()) => continue,
+                    read => read?.1,
+                };
                 let outputs: Vec<&String> = names.iter().filter(|n| *n != KEY_MEMBER).collect();
                 let its = |name: &str| name.strip_prefix(own).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
                 if let Some(other) = outputs.iter().find(|n| !its(n)) {

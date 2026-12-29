@@ -131,6 +131,7 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
             without: Default::default(),
             without_tests: false,
             without_tests_below: false,
+            proofs_alone: false,
             proof_files: false,
         };
         fs::create_dir_all(&st.state).map_err(io("cannot make the shared code's project"))?;
@@ -182,6 +183,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         without: Default::default(),
         without_tests: false,
         without_tests_below: false,
+        proofs_alone: false,
         proof_files: false,
     };
     Ok((st, exports))

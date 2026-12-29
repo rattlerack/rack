@@ -88,6 +88,9 @@ pub struct Staged {
     /// The tests of the members below those asked for are no part of the run either, neither built nor proved, nor is what only
     /// they need: nothing above a library rests on its tests. The toolchain has to be able to leave them out.
     pub without_tests_below: bool,
+    /// The members asked for are themselves below others, for which their proofs are made: without their tests, as
+    /// [`Staged::without_tests_below`] leaves out those below them.
+    pub proofs_alone: bool,
     /// Every step's proof files are exported, with the crates of each member asked for: [`crate::proof_files`]. The toolchain's
     /// logic and library are proved in the run too.
     pub proof_files: bool,
@@ -194,7 +197,7 @@ impl Staged {
                 fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the workspace"))?;
             }
         }
-        let with_sources: Vec<&str> = self.workspace.closure(&self.targets).iter().map(|m| m.manifest.name.as_str()).collect();
+        let with_sources: Vec<&str> = self.made_of(&self.targets).iter().map(|m| m.manifest.name.as_str()).collect();
         for m in &self.workspace.members {
             let to = dir.join(self.staged_folder(&m.manifest.name));
             fs::create_dir_all(&to).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", m.folder)))?;
@@ -279,11 +282,16 @@ impl Staged {
         Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown))
     }
 
+    /// These members with all that a run for them builds: what their tests use too, unless those are no part of it.
+    fn made_of(&self, names: &[String]) -> Vec<&Member> {
+        if self.proofs_alone { self.workspace.closure_without_tests(names) } else { self.workspace.closure(names) }
+    }
+
     /// The cans that a member or its tests use, those that members below it use themselves, and those below them.
     fn cans_below(&self, name: &str) -> BTreeSet<&str> {
         let graph = self.expect.as_deref().unwrap_or_default();
-        let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
-        let of = |m: &&Member| m.manifest.asks(if m.manifest.name == name { ReadFrom::Folder } else { ReadFrom::Registry });
+        let members = self.made_of(std::slice::from_ref(&name.to_string()));
+        let of = |m: &&Member| m.manifest.asks(if m.manifest.name == name && !self.proofs_alone { ReadFrom::Folder } else { ReadFrom::Registry });
         members.iter().flat_map(|m| without::reached_from(of(m).keys(), graph)).collect()
     }
 
@@ -336,15 +344,15 @@ impl Staged {
         self.targets.iter().filter(|n| self.tests_lack_proofs(n)).flat_map(|n| self.cans_below(n)).map(String::from).collect()
     }
 
-    /// Whether the tests of this member are left out, as those of a library that is not asked for itself.
+    /// Whether the tests of this member are left out, as those of a library that is not asked for for its own sake.
     fn leaves_tests_of(&self, m: &Member) -> bool {
-        self.without_tests_below && m.manifest.kind == "lib" && !self.targets.contains(&m.manifest.name)
+        self.without_tests_below && m.manifest.kind == "lib" && (self.proofs_alone || !self.targets.contains(&m.manifest.name))
     }
 
     /// The members below those asked for that have tests which are no part of the run, by name.
     pub(crate) fn tests_not_proved(&self) -> Result<Vec<String>> {
         let mut left_out = vec![];
-        for m in self.workspace.closure(&self.targets).into_iter().filter(|m| self.leaves_tests_of(m)) {
+        for m in self.made_of(&self.targets).into_iter().filter(|m| self.leaves_tests_of(m)) {
             if rack_project::project_shows_tests(&self.top.join(&m.folder))? {
                 left_out.push(m.manifest.name.clone());
             }
@@ -360,7 +368,7 @@ impl Staged {
     /// The crates whose proofs are part of the run for this member: its own and those of the members below it, each with its
     /// tests' unless those are left out ([`Staged::without_tests`], [`Staged::without_tests_below`]), and those of the cans that are not left out.
     fn crates_to_prove(&self, name: &str) -> Vec<String> {
-        let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
+        let members = self.made_of(std::slice::from_ref(&name.to_string()));
         let of = |m: &&Member| {
             let tests = (!self.without_tests && !self.leaves_tests_of(m)).then(|| self.label(&m.manifest.name, &format!("{}.tests", m.manifest.name)));
             [self.label(&m.manifest.name, &m.manifest.name)].into_iter().chain(tests)
@@ -445,12 +453,13 @@ impl Staged {
             Err(e) => return (None, Err(e)),
         };
         // Of the stage, which is what Bazel reads: the project's own files may change meanwhile.
-        let read = self.target_files(&input);
+        let read = self.staged_files(&input);
         let result = match read {
-            Ok(read) => {
+            Ok(all) => {
                 let (mut run, err) = self.run_staged(cancel, s, &input, export_dir, kind);
                 if let Some(run) = &mut run {
-                    run.read = read;
+                    run.read = self.target_files(&all);
+                    run.made_from = self.targets.iter().map(|n| (n.clone(), self.made_from(n, &all))).collect();
                 }
                 (run, err)
             }
@@ -464,15 +473,39 @@ impl Staged {
     pub(crate) fn target_files_now(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         // Where the archives lie in the sandbox stands in the registry alone, which is not among them.
         let input = self.stage("")?;
-        let files = self.target_files(&input);
+        let files = self.staged_files(&input).map(|all| self.target_files(&all));
         let _ = rack_project::remove_tree(&input);
         files
     }
 
-    /// Of each member asked for, the digest of every staged file that its build reads, by path from the top: all that is
-    /// staged but the registry, which rack.lock decides, and the sources of members that it does not use. What rack stages of
+    /// What the own proofs of each member asked for would be made from now, as [`StagedRun::made_from`] gives it.
+    pub(crate) fn made_from_now(&self) -> Result<BTreeMap<String, String>> {
+        let input = self.stage("")?;
+        let all = self.staged_files(&input);
+        let _ = rack_project::remove_tree(&input);
+        let all = all?;
+        Ok(self.targets.iter().map(|n| (n.clone(), self.made_from(n, &all))).collect())
+    }
+
+    /// What stands for all that the own proofs of this member are made from, of these staged files: its files and those of the
+    /// members that it uses, and the archives of the cans.
+    fn made_from(&self, name: &str, all: &[(String, String)]) -> String {
+        let used = self.workspace.closure_without_tests(std::slice::from_ref(&name.to_string()));
+        let folders: Vec<String> = used.iter().map(|m| format!("{MEMBERS}/{}/", m.manifest.name)).collect();
+        let cans = self.cans_within(name);
+        let mut text = format!("{name}\n");
+        for (at, sha256) in all.iter().filter(|(at, _)| folders.iter().any(|f| at.starts_with(f))) {
+            text.push_str(&format!("{at} {sha256}\n"));
+        }
+        for can in self.expect.iter().flatten().filter(|c| cans.contains(c.name.as_str())) {
+            text.push_str(&format!("{} {}\n", can.name, can.archive_sha256));
+        }
+        rack_project::sha256(text.as_bytes())
+    }
+
+    /// The digest of every staged file, by path from the stage, but of the registry, which rack.lock decides. What rack stages of
     /// its own to leave out proofs or tests is no file of the project: a member's BUILD.bazel stands for itself.
-    fn target_files(&self, input: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+    fn staged_files(&self, input: &Path) -> Result<Vec<(String, String)>> {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
         all.retain(|(at, _)| ![without::PACKAGE, proof_files::PACKAGE].iter().any(|package| Path::new(at).parent() == Some(Path::new(package))));
@@ -485,6 +518,13 @@ impl Staged {
             };
             all.iter_mut().filter(|(at, _)| *at == staged).for_each(|(_, sha256)| *sha256 = rack_project::sha256(&data));
         }
+        all.sort();
+        Ok(all)
+    }
+
+    /// Of each member asked for, the digest of every one of these staged files that its build reads, by path from the top: all but
+    /// the sources of members that it does not use.
+    fn target_files(&self, all: &[(String, String)]) -> BTreeMap<String, BTreeMap<String, String>> {
         let of = |name: &String| {
             let used: Vec<&str> = self.workspace.closure(std::slice::from_ref(name)).iter().map(|m| m.manifest.name.as_str()).collect();
             let files = all.iter().filter_map(|(at, sha256)| {
@@ -498,7 +538,7 @@ impl Staged {
             });
             files.collect()
         };
-        Ok(self.targets.iter().map(|n| (n.clone(), of(n))).collect())
+        self.targets.iter().map(|n| (n.clone(), of(n))).collect()
     }
 
     /// What a build of the member `name` is told besides its files, in words to compare. The jobs come from the processors
@@ -519,14 +559,14 @@ impl Staged {
                 Code::StaleLock,
                 format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&res.graph), graph_text(expect)),
             );
-            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new() }), Err(err));
+            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }), Err(err));
         }
-        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new() };
+        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() };
         let w = self.bazel_workspace(input);
         let crates: Vec<String> = self.targets.iter().flat_map(|n| self.whole_targets(n)).collect();
         // From the stage, which is what Bazel reads.
         let mut tested = Vec::new();
-        for n in self.targets.iter().filter(|_| !self.without_tests) {
+        for n in self.targets.iter().filter(|_| !self.without_tests && !self.proofs_alone) {
             match rack_project::project_shows_tests(&input.join(self.staged_folder(n))) {
                 Ok(true) => tested.push(n),
                 Ok(false) => r.untested.push(n.clone()),
@@ -572,6 +612,9 @@ impl Staged {
             _ => err,
         };
         let err = err.map_err(|mut e| {
+            if e.text("limit") == Some(rack_bazel::SCRATCH) {
+                e = e.hint(self.what_fills_the_scratch(outcome.as_ref().map(|o| &o.sizes)));
+            }
             for name in &self.targets {
                 crate::declared::place_tests(&input.join(self.staged_folder(name)), name, &mut e.failures);
             }
@@ -582,6 +625,18 @@ impl Staged {
             r.events_log = None;
         }
         (Some(r), err)
+    }
+
+    /// What to do about a scratch that a build filled, by how much of it the outputs of each crate took.
+    fn what_fills_the_scratch(&self, sizes: Option<&BTreeMap<String, u64>>) -> String {
+        let of = |m: &&Member| sizes.and_then(|s| s.get(&m.manifest.name)).copied().unwrap_or(0);
+        let most = self.workspace.members.iter().filter(|_| self.workspace.listed).max_by_key(of).filter(|m| of(m) > 0);
+        let Some(m) = most else { return "the project is too large for one build: split it into crates".into() };
+        let (name, takes) = (&m.manifest.name, format!("of your members {} takes most of it, {:.1} GiB", m.manifest.name, of(&m) as f64 / (1u64 << 30) as f64));
+        if m.manifest.large {
+            return format!("{takes}. It is large by its rack.toml, so it has a build of its own already, and is too large for one: split it into crates");
+        }
+        format!("{takes}. Put `large = true` in {}, above [dependencies], and run `rack lock`: {name} then has a build of its own", member_path(&m.folder, MANIFEST_FILE))
     }
 
     /// The theorem, under /scratch, of a member's crate with its tests, which every build of the crate
@@ -746,6 +801,8 @@ pub struct StagedRun {
     pub reach: BTreeMap<String, Reach>,
     /// What each member was made from of the project's files, by its name: [`Staged::target_files`].
     pub read: BTreeMap<String, BTreeMap<String, String>>,
+    /// What stands for all that each member's own proofs were made from, by its name.
+    pub made_from: BTreeMap<String, String>,
 }
 
 impl StagedRun {

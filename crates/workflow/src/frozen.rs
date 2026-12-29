@@ -20,8 +20,9 @@ use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, froz
 use crate::quick::{Quick, Trial};
 use crate::pick::{Open, Pick};
 use crate::proof_files;
-use crate::proofs::{Counts, Report, Reusing};
+use crate::proofs::{Counts, Report, Reusing, counts_of, takes_results};
 use crate::reach::Reach;
+use crate::rounds::{Round, SoFar, at_once, not_built, rounds, rounds_of_tests, say};
 use crate::without::NotProved;
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, roots, test_staged};
 
@@ -334,7 +335,12 @@ impl Reports {
     /// a failed build, proof or test names the log that holds its whole message. The run's
     /// exports must still be there.
     pub(crate) fn keep(&self, p: &Project, r: Option<&StagedRun>, result: Result<()>) -> Result<()> {
-        let kept = self.write(p, r);
+        self.keep_nth(p, r, result, 0)
+    }
+
+    /// The same of a command's build after `before` others, whose reports it adds to.
+    pub(crate) fn keep_nth(&self, p: &Project, r: Option<&StagedRun>, result: Result<()>, before: usize) -> Result<()> {
+        let kept = self.write(p, r, before > 0);
         if let Ok(log @ Some(_)) = &kept {
             p.home().logged(self.command, log.as_deref(), result.is_err())?;
         }
@@ -347,7 +353,7 @@ impl Reports {
     }
 
     /// Writes the reports, and returns the log to read first: the tests', when they ran.
-    fn write(&self, p: &Project, r: Option<&StagedRun>) -> Result<Option<PathBuf>> {
+    fn write(&self, p: &Project, r: Option<&StagedRun>, adds: bool) -> Result<Option<PathBuf>> {
         let reports = p.reports("");
         let mut old: Vec<PathBuf> = [Some(self.events), Some(self.build), self.tests].into_iter().flatten().map(|name| reports.join(name)).collect();
         if let (Some(name), Ok(entries)) = (self.tests, fs::read_dir(&reports)) {
@@ -355,7 +361,7 @@ impl Reports {
             let of_member = |e: &fs::DirEntry| e.file_name().to_string_lossy().strip_prefix(name.trim_end_matches("log")).is_some_and(|rest| rest.ends_with(".log"));
             old.extend(entries.flatten().filter(of_member).map(|e| e.path()));
         }
-        for path in old {
+        for path in old.into_iter().filter(|_| !adds) {
             match fs::remove_file(&path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", path.display()))),
                 _ => {}
@@ -367,10 +373,16 @@ impl Reports {
         let failed = |e, name: &str| Error::wrap(Code::Io, e, format!("cannot write {}", reports.join(name).display()));
         fs::create_dir_all(&reports).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", reports.display())))?;
         if let Some(events) = r.and_then(|r| r.events_log.as_ref()) {
-            fs::rename(events, reports.join(self.events)).map_err(|e| failed(e, self.events))?;
+            // Each event is a line of its own.
+            let to = reports.join(self.events);
+            if adds { append(&to, &fs::read(events).map_err(|e| failed(e, self.events))?) } else { fs::rename(events, to) }.map_err(|e| failed(e, self.events))?;
         }
         let mut log = reports.join(self.build);
-        rack_project::write_file_atomic(&log, outcome.diagnostics.as_bytes(), 0o644)?;
+        if adds {
+            append(&log, outcome.diagnostics.as_bytes()).map_err(|e| failed(e, self.build))?;
+        } else {
+            rack_project::write_file_atomic(&log, outcome.diagnostics.as_bytes(), 0o644)?;
+        }
         let Some(name) = self.tests else { return Ok(Some(log)) };
         // A project alone has one test target; each member of a workspace has its own log.
         for (target, tests) in &outcome.test_logs {
@@ -388,6 +400,11 @@ impl Reports {
         }
         Ok(Some(log))
     }
+}
+
+fn append(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    fs::File::options().create(true).append(true).open(path)?.write_all(data)
 }
 
 /// The members an operation is for, as a line of progress names them.
@@ -492,6 +509,12 @@ fn takes_none(pr: &Prepared) -> String {
     format!("none: toolchain {} takes none", pr.inst().id)
 }
 
+/// Fetches what the registry publishes with the project's cans, and says how many results are at hand for the builds of a command
+/// that may take any.
+fn begin_results(e: &Env, pr: &Prepared, purpose: Purpose) -> Result<()> {
+    reusing(e, pr, purpose).map(drop)
+}
+
 /// The user's kept proof results, for a run of this project that may take them.
 fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option<Reusing<'a>>> {
     let (toolchain, archive) = (&pr.inst().manifest, &pr.inst().record.archive_sha256);
@@ -512,26 +535,20 @@ fn reusing<'a>(e: &'a Env<'a>, pr: &Prepared, purpose: Purpose) -> Result<Option
     Ok(reusing)
 }
 
-/// Keeps what a build proved, and leaves the report of it in place of the last build's. `whole` says that the build passed:
-/// then all the cans whose proofs it had are proved. It returns the report, and the imported results that the build took.
-fn keep_results(e: &Env, pr: &Prepared, reusing: Option<Reusing>, export_dir: &Path, whole: bool, not_proved: &[NotProved], tests_not_proved: &[String]) -> Result<Option<(Report, BTreeMap<String, String>)>> {
-    let p = &pr.p;
-    let reports = p.reports("");
-    let at = reports.join(crate::proofs::REPORT);
-    match fs::remove_file(&at) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::wrap(Code::Io, e, format!("cannot replace {}", at.display()))),
-        _ => {}
-    }
-    let Some((mut report, imported)) = reusing.map(|r| r.finish(export_dir)).transpose()?.flatten() else { return Ok(None) };
+/// Leaves the report of what the builds of a command proved so far in place of the last build's. `whole` says that they passed:
+/// then all the cans whose proofs they had are proved. It returns the report.
+fn keep_report(e: &Env, pr: &Prepared, so_far: &SoFar, whole: bool, not_proved: &[NotProved], tests_not_proved: &[String]) -> Result<Report> {
+    let reports = pr.p.reports("");
+    let toolchain = pr.inst().record.archive_sha256.clone();
     if whole && not_proved.is_empty() {
-        crate::proofs::note_proved(e, &report.toolchain_archive_sha256, &report.steps, &pr.l.cans)?;
+        crate::proofs::note_proved(e, &toolchain, &so_far.steps, &pr.l.cans)?;
     }
-    report.not_proved = not_proved.iter().map(|can| rack_registry::key(&can.name, &can.version)).collect();
-    report.tests_not_proved = tests_not_proved.to_vec();
+    let not_proved = not_proved.iter().map(|can| rack_registry::key(&can.name, &can.version)).collect();
+    let report = Report { schema: 1, toolchain_archive_sha256: toolchain, steps: so_far.steps.clone(), not_proved, tests_not_proved: tests_not_proved.to_vec() };
     fs::create_dir_all(&reports).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make {}", reports.display())))?;
     let data = serde_json::to_vec_pretty(&report).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the report of the proof results"))?;
-    rack_project::write_file_atomic(&at, &data, 0o644)?;
-    Ok(Some((report, imported)))
+    rack_project::write_file_atomic(&reports.join(crate::proofs::REPORT), &data, 0o644)?;
+    Ok(report)
 }
 
 /// Builds the project, or the members picked, frozen from the lock (rack build), every proof
@@ -625,80 +642,152 @@ pub(crate) fn say_reach(e: &Env, name: &str, reach: Option<&Reach>) {
     reach.iter().flat_map(|r| r.thread_notes()).for_each(|note| e.progress.note(format!("{name}: {note}")));
 }
 
-/// Builds these members, whatever is there of them.
+/// Builds these members, whatever is there of them, in as many builds as they need. Where one fails, those after it are not made,
+/// and those before it count: what they left is there, and on record.
 fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>, purpose: Purpose) -> Result<BuildResult> {
     let s = (e.sandbox)()?;
-    let (out, parent) = export_dir(&pr.p)?;
-    let mut st = Staged { targets: names, ..frozen_staged(e, pr) };
+    let (_, parent) = export_dir(&pr.p)?;
     let result = (|| {
-        let reusing = reusing(e, pr, purpose)?;
-        // From scratch it takes no result, and what it proves is there for later builds.
-        st.results = if purpose == Purpose::Verify { crate::proofs::recording(&pr.inst().manifest, &parent)? } else { reusing.as_ref().map(Reusing::given) };
-        let not_proved = leave_out(e, pr, &mut st, purpose)?;
-        let tests_not_proved = st.tests_not_proved()?;
+        let mut all = Staged { targets: names, ..frozen_staged(e, pr) };
+        let rounds = rounds(e, pr, &all.targets, purpose)?;
+        if purpose != Purpose::Verify {
+            begin_results(e, pr, purpose)?;
+        }
+        let not_proved = leave_out(e, pr, &mut all, purpose)?;
+        let tests_not_proved = all.tests_not_proved()?;
+        // The last build's, which this one's takes the place of.
+        remove_report(pr)?;
+        let mut so_far = SoFar::new(&parent)?;
         let step = e.progress.begin("build");
-        e.progress.working_on(shown(&st, str::to_string));
-        let (run, err) = build_staged(e.cancel, &*s, &st, &out);
-        if purpose == Purpose::Verify && st.results.is_some() && err.is_ok() {
-            keep_proved(e, pr.inst(), &out, &pr.l.cans);
+        let mut built = Vec::new();
+        let mut reaches = Vec::new();
+        for (n, round) in rounds.iter().enumerate() {
+            say(e, round, (n, rounds.len()));
+            let out = parent.join(format!("out-{n}"));
+            let one = build_round(e, pr, &*s, Order { round, purpose, n, out: &out }, &mut so_far, (&not_proved, &tests_not_proved));
+            let _ = rack_project::remove_tree(&out);
+            let (made, reach) = one.map_err(|err| not_built(err, &rounds[n + 1..]))?;
+            built.extend(made);
+            reaches.extend(reach);
         }
-        // What a build that failed did prove is kept too.
-        let results = keep_results(e, pr, reusing, &out, err.is_ok(), &not_proved, &tests_not_proved);
-        let ended = run.as_ref().zip(err.as_ref().err()).map(|(run, err)| (run, run.ended_with(err, &st)));
-        if let Some((run, ended)) = ended {
-            take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Build, ended);
-        }
-        let built = BUILD_REPORTS.keep(&pr.p, run.as_ref(), err);
-        if let (Err(_), Err(why)) = (&built, &results) {
-            e.progress.warning(format!("the build's proof results are not kept: {why}"));
-        }
-        built?;
-        let (report, imported) = results?.map_or((None, BTreeMap::new()), |(report, imported)| (Some(report), imported));
-        let results = report.as_ref().map(Report::counts);
+        let results = takes_results(&pr.inst().manifest).then(|| counts_of(&so_far.steps)).filter(|_| purpose != Purpose::Verify);
         step.done(format!("{}{}", proved(results.as_ref(), &not_proved), without_tests_of(&tests_not_proved)));
         let step = e.progress.begin("result");
-        let run = run.expect("a finished build has its run");
-        let dest = pr.p.state(OUT);
-        fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
-        let mut built: Vec<Built> = Vec::new();
-        // Of each program, the digest of each file written.
-        let mut made: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-        for (name, a) in &run.artifacts {
-            let base = a.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let data = fs::read(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
-            let mode = if st.member(name).manifest.kind == "bin" { 0o755 } else { 0o644 };
-            let target = dest.join(&base);
-            rack_project::write_file_atomic(&target, &data, mode)?;
-            let files = made.entry(name.clone()).or_default();
-            files.insert(base.clone(), rack_project::sha256(&data));
-            match built.last_mut().filter(|b| b.name == *name) {
-                None => {
-                    let reach = run.reach.get(name).cloned();
-                    if reach.is_some() {
-                        let file = Reach::file_name(name);
-                        let from = a.with_file_name(&file);
-                        let said = fs::read(&from).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {file}")))?;
-                        rack_project::write_file_atomic(&dest.join(&file), &said, 0o644)?;
-                        files.insert(file, rack_project::sha256(&said));
-                    }
-                    built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, unchanged_since: None, reach, verdict: st.verdict(name) })
-                }
-                Some(b) if base.ends_with(".rti") => b.artifact_path = target,
-                Some(_) => {}
-            }
-        }
-        for (name, files) in run.read {
-            let made = Artifacts { files: made.remove(&name).unwrap_or_default(), proofs: report.clone() };
-            if let Err(why) = records(&pr.p, &st, &name).built(inputs(pr, &st, &name, files), imported.clone(), made) {
-                e.progress.warning(format!("this build of {name} is not on record, so the next one builds again: {why}"));
-            }
-        }
-        step.done(built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", "));
-        run.reach.iter().for_each(|(name, reach)| say_reach(e, name, Some(reach)));
+        step.done(built.iter().map(|b: &Built| b.name.as_str()).collect::<Vec<_>>().join(", "));
+        reaches.iter().for_each(|(name, reach)| say_reach(e, name, Some(reach)));
         Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: not_proved.is_empty(), not_proved, tests_not_proved, results })
     })();
     let _ = rack_project::remove_tree(&parent);
     result
+}
+
+/// Removes the report of the proof results that the last build left.
+fn remove_report(pr: &Prepared) -> Result<()> {
+    let at = pr.p.reports("").join(crate::proofs::REPORT);
+    match fs::remove_file(&at) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::wrap(Code::Io, e, format!("cannot replace {}", at.display()))),
+        _ => Ok(()),
+    }
+}
+
+/// One of a command's builds: which it is, what for, how many came before it, and where it exports to.
+struct Order<'a> {
+    round: &'a Round,
+    purpose: Purpose,
+    n: usize,
+    out: &'a Path,
+}
+
+/// Runs one of the builds that run no code of the project's, with what may be taken, and keeps what it proved for those after it and
+/// for the user, whether it passed or not. `run` makes the build. It returns the build's run, and how it ended.
+fn prove_round(e: &Env, pr: &Prepared, order: &Order, st: &mut Staged, so_far: &mut SoFar, run: impl FnOnce(&Staged) -> (Option<StagedRun>, Result<()>)) -> (Option<StagedRun>, Result<()>, Result<()>) {
+    let (toolchain, archive) = (&pr.inst().manifest, &pr.inst().record.archive_sha256);
+    let from_scratch = order.purpose == Purpose::Verify;
+    let reusing = match Reusing::start(e, toolchain, archive, order.purpose) {
+        Ok(reusing) => reusing,
+        Err(err) => return (None, Err(err), Ok(())),
+    };
+    st.results = takes_results(toolchain).then(|| so_far.given(reusing.as_ref().map(Reusing::given), true));
+    let (run, err) = run(st);
+    let kept = (|| {
+        if st.results.is_none() {
+            return Ok(());
+        }
+        // What a build that failed did prove is kept too.
+        let (steps, made) = so_far.take_in(order.out, err.is_ok())?;
+        if let Some(r) = &reusing {
+            so_far.imported.extend(r.keep(&steps, &made)?);
+        } else if from_scratch && err.is_ok() {
+            // What cannot be kept is told, and is no fault of what was proved.
+            if let Err(why) = crate::proofs::keep_made(e, archive, &made) {
+                e.progress.warning(format!("what was proved is not kept, so the next build does not have it: {why}"));
+            }
+        }
+        if err.is_ok() { so_far.note(e, pr, order.round, run.as_ref()) } else { Ok(()) }
+    })();
+    (run, err, kept)
+}
+
+/// Makes one build of rack build, and leaves what it made of the members that it is for, with a record of each.
+fn build_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order, so_far: &mut SoFar, (not_proved, tests_not_proved): (&[NotProved], &[String])) -> Result<(Vec<Built>, Vec<(String, Reach)>)> {
+    let mut st = order.round.staged(e, pr);
+    without_here(e, pr, &mut st, order.purpose);
+    e.progress.working_on(shown(&st, str::to_string));
+    let (run, err, kept) = prove_round(e, pr, &order, &mut st, so_far, |st| build_staged(e.cancel, s, st, order.out));
+    let ended = run.as_ref().zip(err.as_ref().err()).map(|(run, err)| (run, run.ended_with(err, &st)));
+    if let Some((run, ended)) = ended {
+        take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Build, ended);
+    }
+    let report = kept.and_then(|()| (st.results.is_some() && order.purpose != Purpose::Verify).then(|| keep_report(e, pr, so_far, err.is_ok(), not_proved, tests_not_proved)).transpose());
+    let built = BUILD_REPORTS.keep_nth(&pr.p, run.as_ref(), err, order.n);
+    if let (Err(_), Err(why)) = (&built, &report) {
+        e.progress.warning(format!("the build's proof results are not kept: {why}"));
+    }
+    built?;
+    let report = report?;
+    if order.purpose == Purpose::Verify && st.results.is_some() {
+        crate::proofs::note_proved(e, &pr.inst().record.archive_sha256, &so_far.steps, &pr.l.cans)?;
+    }
+    if !order.round.asked {
+        return Ok((vec![], vec![]));
+    }
+    let run = run.expect("a finished build has its run");
+    let dest = pr.p.state(OUT);
+    fs::create_dir_all(&dest).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", dest.display())))?;
+    let mut built: Vec<Built> = Vec::new();
+    // Of each program, the digest of each file written.
+    let mut made: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (name, a) in &run.artifacts {
+        let base = a.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let data = fs::read(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
+        let mode = if st.member(name).manifest.kind == "bin" { 0o755 } else { 0o644 };
+        let target = dest.join(&base);
+        rack_project::write_file_atomic(&target, &data, mode)?;
+        let files = made.entry(name.clone()).or_default();
+        files.insert(base.clone(), rack_project::sha256(&data));
+        match built.last_mut().filter(|b| b.name == *name) {
+            None => {
+                let reach = run.reach.get(name).cloned();
+                if reach.is_some() {
+                    let file = Reach::file_name(name);
+                    let from = a.with_file_name(&file);
+                    let said = fs::read(&from).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {file}")))?;
+                    rack_project::write_file_atomic(&dest.join(&file), &said, 0o644)?;
+                    files.insert(file, rack_project::sha256(&said));
+                }
+                built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, unchanged_since: None, reach, verdict: st.verdict(name) })
+            }
+            Some(b) if base.ends_with(".rti") => b.artifact_path = target,
+            Some(_) => {}
+        }
+    }
+    for (name, files) in run.read {
+        let made = Artifacts { files: made.remove(&name).unwrap_or_default(), proofs: report.clone() };
+        if let Err(why) = records(&pr.p, &st, &name).built(inputs(pr, &st, &name, files), so_far.imported.clone(), made) {
+            e.progress.warning(format!("this build of {name} is not on record, so the next one builds again: {why}"));
+        }
+    }
+    Ok((built, run.reach.into_iter().collect()))
 }
 
 /// Runs the tests of the project, or of the members picked, frozen from the lock (rack test),
@@ -758,37 +847,98 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>,
     })
 }
 
-/// Runs the tests of these members, or those of the name `only`, whatever is on record of them.
+/// Runs the tests of these members, or those of the name `only`, whatever is on record of them, in as many builds as they need. What
+/// others need of a large member is proved first, in builds that run no test and whose results are kept. Tests that fail do not
+/// keep those of the builds after them from running.
 fn test_prepared(e: &Env, pr: &Prepared, names: Vec<String>, only: Option<&str>) -> Result<Vec<Tested>> {
     let s = (e.sandbox)()?;
-    let (out, parent) = export_dir(&pr.p)?;
+    let (_, parent) = export_dir(&pr.p)?;
+    let result = (|| {
+        let mut all = Staged { targets: names, ..frozen_staged(e, pr) };
+        let (first, then) = rounds_of_tests(e, pr, &all.targets)?;
+        begin_results(e, pr, Purpose::Test)?;
+        let not_proved = leave_out(e, pr, &mut all, Purpose::Test)?;
+        let without = without_tests_of(&all.tests_not_proved()?);
+        let mut so_far = SoFar::new(&parent)?;
+        let step = e.progress.begin("build and tests");
+        let of = first.len() + then.len();
+        for (n, round) in first.iter().enumerate() {
+            say(e, round, (n, of));
+            let out = parent.join(format!("out-{n}"));
+            let mut st = round.staged(e, pr);
+            without_here(e, pr, &mut st, Purpose::Build);
+            e.progress.working_on(shown(&st, str::to_string));
+            let order = Order { round, purpose: Purpose::Build, n, out: &out };
+            let (run, err, kept) = prove_round(e, pr, &order, &mut st, &mut so_far, |st| build_staged(e.cancel, &*s, st, &out));
+            let built = TEST_REPORTS.keep_nth(&pr.p, run.as_ref(), err, n);
+            let _ = rack_project::remove_tree(&out);
+            built.and(kept).map_err(|err| not_built(err, &then))?;
+        }
+        let (mut tested, mut failed, mut none) = (vec![], None::<Error>, vec![]);
+        for (i, round) in then.iter().enumerate() {
+            let n = first.len() + i;
+            say(e, round, (n, of));
+            let out = parent.join(format!("out-{n}"));
+            let one = test_round(e, pr, &*s, Order { round, purpose: Purpose::Test, n, out: &out }, &so_far, only);
+            let _ = rack_project::remove_tree(&out);
+            match one {
+                Ok(one) => tested.extend(one),
+                Err(err) if err.code == Code::TestFailed => {
+                    failed = Some(match failed.take() {
+                        Some(before) => both_failed(before, err),
+                        None => err,
+                    });
+                }
+                Err(err) if err.code == Code::InvalidArgument && only.is_some() && then.len() > 1 => none.push(err),
+                Err(err) => return Err(not_built(err, &then[i + 1..])),
+            }
+        }
+        if let Some(failed) = failed {
+            return Err(failed);
+        }
+        if none.len() == then.len() && let Some(err) = none.into_iter().next() {
+            return Err(err);
+        }
+        let how = match (not_proved.is_empty(), takes_results(&pr.inst().manifest)) {
+            (false, _) => format!("your own proofs checked, not those of {}", names_of(&not_proved)),
+            (true, true) => "each proof checked or its result taken".into(),
+            (true, false) => "every proof checked".into(),
+        };
+        let ran = if tested.iter().all(|t: &Tested| t.target.is_none()) { "no tests".into() } else { format!("{} passed", count_of(tested.iter().map(|t| t.tests.len()).sum(), "test")) };
+        step.done(format!("{how}{without}, {ran}"));
+        Ok(tested)
+    })();
+    let _ = rack_project::remove_tree(&parent);
+    result
+}
+
+/// The failure of the tests of two builds.
+fn both_failed(first: Error, second: Error) -> Error {
+    const FAILED: &str = "tests failed: ";
+    let mut both = first;
+    both.message = format!("{}, {}", both.message, second.message.strip_prefix(FAILED).unwrap_or(&second.message));
+    both.failures.extend(second.failures);
+    both
+}
+
+/// Runs the tests of the members that one build is for.
+fn test_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order, so_far: &SoFar, only: Option<&str>) -> Result<Vec<Tested>> {
     // Read-only, and nothing is taken out: the project's own code runs beside them.
-    let mut st = Staged { targets: names, only: only.map(str::to_string), ..frozen_staged(e, pr) };
-    let reusing = reusing(e, pr, Purpose::Test)?;
-    st.results = reusing.as_ref().map(Reusing::given);
+    let mut st = Staged { only: only.map(str::to_string), ..order.round.staged(e, pr) };
+    without_here(e, pr, &mut st, Purpose::Test);
+    let reusing = Reusing::start(e, &pr.inst().manifest, &pr.inst().record.archive_sha256, Purpose::Test)?;
+    st.results = reusing.as_ref().map(|r| so_far.given(Some(r.given()), false));
     let imported = reusing.as_ref().map(Reusing::imported_at_hand).transpose()?.unwrap_or_default();
-    let not_proved = leave_out(e, pr, &mut st, Purpose::Test)?;
-    let without = without_tests_of(&st.tests_not_proved()?);
-    let step = e.progress.begin("build and tests");
     e.progress.working_on(shown(&st, str::to_string));
-    let (run, err) = test_staged(e.cancel, &*s, &st, &out);
+    let (run, err) = test_staged(e.cancel, s, &st, order.out);
     if let (Some(run), Err(err)) = (&run, &err) {
         take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::Tests(tests_of(only)), run.ended_with(err, &st));
     }
     // Before the logs become the project's.
     let outcome = run.as_ref().and_then(|r| r.outcome.as_ref());
     let (passed, ignored) = (outcome.map_or(Ok(BTreeMap::new()), |o| o.passed_tests()), outcome.map_or(Ok(BTreeMap::new()), |o| o.ignored_tests()));
-    let result = TEST_REPORTS.keep(&pr.p, run.as_ref(), err);
-    let _ = rack_project::remove_tree(&parent);
-    result?;
+    TEST_REPORTS.keep_nth(&pr.p, run.as_ref(), err, order.n)?;
     let (mut passed, mut ignored, run) = (passed?, ignored?, run.expect("finished tests have their run"));
-    let how = match (not_proved.is_empty(), st.results.is_some()) {
-        (false, _) => format!("your own proofs checked, not those of {}", names_of(&not_proved)),
-        (true, true) => "each proof checked or its result taken".into(),
-        (true, false) => "every proof checked".into(),
-    };
-    let ran = if run.untested.len() == st.targets.len() { "no tests".into() } else { format!("{} passed", count_of(passed.values().map(Vec::len).sum(), "test")) };
-    step.done(format!("{how}{without}, {ran}"));
     let mut tested = vec![];
     for (name, files) in run.read {
         let target = (!run.untested.contains(&name)).then(|| st.label(&name, &rack_project::test_target(&name)));
@@ -943,32 +1093,43 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
             Some(to) => temp_dir(proof_files::beside(to)?, "proof-files-")?,
             None => export_dir(&pr.p)?.1,
         };
-        let (out, files) = (parent.join("out"), parent.join("files"));
-        let mut st = Staged { proof_files: proof_files.is_some(), ..frozen_staged(e, pr) };
+        let files = parent.join("files");
         let verified = (|| {
-            // It takes no result, and what it proves is there for later builds.
-            st.results = crate::proofs::recording(&pr.inst().manifest, &parent)?;
-            let tests_not_proved = st.tests_not_proved()?;
+            let all = Staged { proof_files: proof_files.is_some(), ..frozen_staged(e, pr) };
+            let tests_not_proved = all.tests_not_proved()?;
+            // A build that takes what another proved has no proof files of it, and each would prove the library again.
+            let rounds = if all.proof_files { at_once(&pr.picked) } else { rounds(e, pr, &pr.picked, Purpose::Verify)? };
+            let mut so_far = SoFar::new(&parent)?;
+            let (mut untested, mut reach) = (vec![], BTreeMap::new());
             let step = e.progress.begin("proofs");
-            e.progress.working_on(pr.picked.join(", "));
-            let (run, err) = check_staged(e.cancel, &*s, &st, &out);
-            let (untested, reach) = run.as_ref().map(|r| (r.untested.clone(), r.reach.clone())).unwrap_or_default();
-            if let (Some(run), Err(err)) = (&run, &err) {
-                take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
+            for (n, round) in rounds.iter().enumerate() {
+                say(e, round, (n, rounds.len()));
+                let out = parent.join(format!("out-{n}"));
+                let mut st = Staged { proof_files: all.proof_files, ..round.staged(e, pr) };
+                e.progress.working_on(round.members.join(", "));
+                // It takes no result but those of the builds before it, and what it proves is there for later commands.
+                let order = Order { round, purpose: Purpose::Verify, n, out: &out };
+                let (run, err, kept) = prove_round(e, pr, &order, &mut st, &mut so_far, |st| check_staged(e.cancel, &*s, st, &out));
+                if let (Some(run), Err(err)) = (&run, &err) {
+                    take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
+                }
+                let laid_out = if err.is_ok() && all.proof_files { proof_files::lay_out(&st, &out, &files) } else { Ok(()) };
+                let passed = VERIFY_REPORTS.keep_nth(&pr.p, run.as_ref(), err, n);
+                let _ = rack_project::remove_tree(&out);
+                passed.and(kept).and(laid_out).map_err(|err| not_built(err, &rounds[n + 1..]))?;
+                let run = run.expect("a finished build has its run");
+                untested.extend(run.untested);
+                reach.extend(run.reach);
             }
-            // Before the results are read, which lie among them.
-            let laid_out = if err.is_ok() && proof_files.is_some() { proof_files::lay_out(&st, &out, &files) } else { Ok(()) };
-            if st.results.is_some() && err.is_ok() {
-                keep_proved(e, pr.inst(), &out, &pr.l.cans);
+            if takes_results(&pr.inst().manifest) {
+                crate::proofs::note_proved(e, &pr.inst().record.archive_sha256, &so_far.steps, &pr.l.cans)?;
             }
-            VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err)?;
-            laid_out?;
             step.done(format!("each checked from scratch{}", without_tests_of(&tests_not_proved)));
             let step = e.progress.begin("trust report");
             let report = pr.p.reports(TRUST_REPORT);
             let reports = report.parent().expect("the reports folder");
             fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
-            rack_project::write_file_atomic(&report, trust_report(pr, &untested, &tests_not_proved, &reach, proof_files.is_some()).as_bytes(), 0o644)?;
+            rack_project::write_file_atomic(&report, trust_report(pr, rounds.len(), (&untested, &tests_not_proved), &reach, proof_files.is_some()).as_bytes(), 0o644)?;
             if let Some(to) = proof_files {
                 if e.cancel.is_cancelled() {
                     return Err(Error::new(Code::Cancelled, "cancelled before the proof files were kept"));
@@ -989,10 +1150,10 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
 }
 
 /// What was checked and what it trusts. It holds no time or path, so the same inputs give the
-/// same report. `untested` are the members picked that have no tests, `tests_not_proved` those below them whose tests were no part of
+/// same report. `builds` says in how many builds it was proved. `untested` are the members picked that have no tests, `tests_not_proved` those below them whose tests were no part of
 /// the run, and `reach` says how far the verdicts
 /// of its programs reach, where they do not cover the whole. `library_too` says that the library and logic were proved too.
-fn trust_report(pr: &Prepared, untested: &[String], tests_not_proved: &[String], reach: &BTreeMap<String, Reach>, library_too: bool) -> String {
+fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[String], &[String]), reach: &BTreeMap<String, Reach>, library_too: bool) -> String {
     let (l, toolchain) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
     let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
@@ -1013,6 +1174,9 @@ fn trust_report(pr: &Prepared, untested: &[String], tests_not_proved: &[String],
             "No proof result was taken, kept from an earlier build or imported, but the toolchain's own recorded results for its standard library and logic."
         }
     ));
+    if builds > 1 {
+        b.push_str(&format!("It was proved in {builds} builds, one after another. A build took from those before it what they had proved, and no result of an earlier command, imported or published.\n\n"));
+    }
     if !untested.is_empty() {
         let whose = untested.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
         b.push_str(&format!("{whose} {} no tests: the compiler found none. What is known here rests on the proofs alone.\n\n", if untested.len() == 1 { "has" } else { "have" }));

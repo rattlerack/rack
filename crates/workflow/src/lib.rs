@@ -21,6 +21,7 @@ mod proof_files;
 mod proofs;
 mod quick;
 mod reach;
+mod rounds;
 mod staged;
 mod without;
 
@@ -35,6 +36,7 @@ pub use built::clock;
 pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, Compiled, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, check, compiled, deps, fetch, run, test, verify, without_tests_of};
 pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_prove, registry_shared, registry_test};
 pub use program::{InstallOptions, InstallResult, ListedProgram, State, Taken, UninstallResult, Withdrawn, can_kind, install, install_project, parse_release, programs_list, programs_revoked, uninstall};
+pub use rounds::NOT_BUILT;
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use quick::{Quick, Trial};
 pub use reach::Reach;
@@ -49,6 +51,8 @@ mod doc_test;
 mod kept_test;
 #[cfg(test)]
 mod members_test;
+#[cfg(test)]
+mod rounds_test;
 #[cfg(test)]
 mod proofs_test;
 #[cfg(test)]

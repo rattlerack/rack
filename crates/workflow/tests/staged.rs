@@ -131,6 +131,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         without: Default::default(),
         without_tests: false,
         without_tests_below: false,
+        proofs_alone: false,
         proof_files: false,
     }
 }

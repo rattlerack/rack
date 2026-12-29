@@ -417,7 +417,7 @@ impl<'a> Quick<'a> {
                 let st = Staged { results: reusing.as_ref().map(Reusing::given), ..self.st.clone() };
                 let prepared = prepare(cancel, s, &st, &input, &temp.join("out"))?;
                 if let Some(r) = reusing {
-                    r.finish(&temp.join("out"))?;
+                    r.finish(&temp.join("out"), true)?;
                 }
                 Ok((prepared, proof_files(&sources)?))
             })();

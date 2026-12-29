@@ -418,7 +418,7 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
         keep_proved(e, inst, &out, &graph);
     }
     // What a build that failed did prove is kept too.
-    let results = reusing.map(|r| r.finish(&out)).transpose();
+    let results = reusing.map(|r| r.finish(&out, err.is_ok())).transpose();
     BUILD_REPORTS.keep(p, run.as_ref(), err)?;
     let report = results?.flatten().map(|(report, _)| report);
     if let Some(report) = report.as_ref().filter(|_| not_proved.is_empty()) {

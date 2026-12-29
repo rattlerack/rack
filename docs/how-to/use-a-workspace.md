@@ -69,6 +69,18 @@ below them, from scratch.
 A command for one member leaves out [the tests of the members below it](../reference/cli.md#whose-tests-are-proved): they are neither proved nor
 run. rack says so at the end. Before you rely on the whole workspace, run `rack test --all`.
 
+## When the workspace is too large for one build
+
+One build has 16 GiB of scratch space for all that it proves. When a build fills it, rack says which member takes most of it. Put this in that
+member's `rack.toml`, above `[dependencies]`, and run `rack lock`:
+
+```toml
+large = true
+```
+
+rack then proves [that member in a build of its own](../reference/cli.md#large-members), after those it uses, and `rack build --all`,
+`rack test --all` and `rack verify --all` go through the workspace one build after another. You run the same commands as before.
+
 ## Publish a member
 
 A member that you do not publish needs nothing: it builds, tests and verifies as the others do.
