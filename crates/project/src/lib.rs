@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 
+mod builds;
 mod built;
 mod check;
 mod clear;
@@ -53,6 +54,7 @@ pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_with_skills, left_as_made, rename_no_replace};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
+pub use builds::{Build, PlannedMember, builds, built};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, library, reuse};
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use source::project_shows_tests;
