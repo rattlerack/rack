@@ -140,6 +140,8 @@ pub(crate) struct InitConfig {
     pub trees: Vec<Tree>,
     #[serde(default)]
     pub gather: Option<Gather>,
+    #[serde(default)]
+    pub sizes: Option<String>,
     #[serde(rename = "fileBytes", default)]
     pub file_bytes: i64,
     #[serde(default)]
@@ -194,7 +196,7 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
             return Err(Error::new(Code::Internal, format!("{from:?} to {to:?} is not a copy into the scratch")));
         }
     }
-    for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)) {
+    for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)).chain(&spec.sizes) {
         check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
     }
     if let Some(dir) = &spec.export_dir
@@ -209,6 +211,7 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
         logs: spec.logs.clone(),
         trees: spec.trees.clone(),
         gather: spec.gather.clone(),
+        sizes: spec.sizes.clone(),
         file_bytes: spec.limits.file_bytes,
         export: spec.export_dir.is_some(),
         probe,

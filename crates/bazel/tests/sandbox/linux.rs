@@ -19,7 +19,8 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 15] = [
+pub const TESTS: [Test; 16] = [
+    ("a_full_scratch_is_told_with_what_fills_it", a_full_scratch_is_told_with_what_fills_it),
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("unsupported_host_fails_closed", unsupported_host_fails_closed),
     ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -284,6 +285,30 @@ fn limits_hold() -> Outcome {
         }
         nothing_left(&s);
     }
+    Ok(())
+}
+
+// A command that filled its scratch is not finished, whatever a step of it said, and the export says how much each folder holds. One
+// that passed, or failed for another reason, has not filled it.
+fn a_full_scratch_is_told_with_what_fills_it() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("full");
+    let limits = Limits { scratch_bytes: 32 << 20, ..test_limits() };
+    let ran = |script: &str, out: &str| {
+        let export = dir.path().join(out);
+        let (res, _, errs) = run(&s, Spec { command: cmd(script), sizes: Some("out".into()), export_dir: Some(export.clone()), limits, ..Spec::default() });
+        let sizes = fs::read(export.join(SIZES)).ok().map(|d| serde_json::from_slice::<BTreeMap<String, u64>>(&d).unwrap());
+        (res.scratch_filled("bazel build", &limits, &errs), sizes)
+    };
+    let (e, sizes) = ran("mkdir -p /scratch/out/small/a /scratch/out/large; head -c 2M /dev/zero > /scratch/out/small/a/f; head -c 64M /dev/zero > /scratch/out/large/f", "full");
+    let e = e.expect("a full scratch");
+    assert!(e.code == Code::Unfinished && e.to_string().contains("filled its scratch space of 0.03125 GiB, so it did not finish"), "{e}");
+    let sizes = sizes.expect("the sizes of what a failed command left");
+    assert!(sizes["small"] == 2 << 20 && sizes["large"] > 16 << 20 && sizes.len() == 2, "{sizes:?}");
+    let (e, sizes) = ran("exit 3", "other");
+    assert!(e.is_none() && sizes == Some(BTreeMap::new()));
+    let (e, sizes) = ran("mkdir -p /scratch/out/a; echo No space left on device >&2", "passed");
+    assert!(e.is_none() && sizes.is_none());
     Ok(())
 }
 

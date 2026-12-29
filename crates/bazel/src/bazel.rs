@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::report;
 use crate::confine::MAX_EXPORTED;
-use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree, no_answer, unfinished};
+use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, SIZES, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree, no_answer, unfinished};
 
 /// A Bazel workspace that an installed toolchain builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -294,7 +294,7 @@ impl Workspace {
         let files = self.proof_files.then_some([PROOF_FILES_SUFFIX, LINUX_LOGIC]);
         let suffixes: Vec<String> = records.into_iter().chain(files.into_iter().flatten()).map(String::from).collect();
         if !suffixes.is_empty() {
-            spec.gather = Some(Gather { under: "workspace/bazel-bin".into(), suffixes, most: if self.proof_files { MAX_PROOF_FILES } else { MAX_EXPORTED } });
+            spec.gather = Some(Gather { under: OUTPUTS.into(), suffixes, most: if self.proof_files { MAX_PROOF_FILES } else { MAX_EXPORTED } });
         }
         match &self.shared {
             None => {}
@@ -304,6 +304,7 @@ impl Workspace {
                 spec.copies.insert(SHARED.into(), format!("{GIVEN_PATH}/{SHARED}"));
             }
         }
+        spec.sizes = Some(format!("{OUTPUTS}/external"));
         spec.export_dir = Some(export_dir.to_path_buf());
         spec.stdout = Some(diagnostics.clone() as Sink);
         spec.stderr = Some(diagnostics.clone() as Sink);
@@ -313,9 +314,13 @@ impl Workspace {
         };
         let diag = String::from_utf8_lossy(&diagnostics.lock().unwrap().all).into_owned();
         let left = |files: BTreeMap<String, String>| files.into_iter().map(|(t, file)| (t, export_dir.join("logs").join(file))).filter(|(_, file)| file.exists()).collect();
-        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs: left(test_logs), test_lists: left(test_lists), export_dir: Some(export_dir.to_path_buf()) };
+        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs: left(test_logs), test_lists: left(test_lists), export_dir: Some(export_dir.to_path_buf()), sizes: read_sizes(export_dir) };
         if let Some(e) = o.result.watchdog_ended(&format!("bazel {command}")) {
             let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
+            return (Some(o), Err(e));
+        }
+        // A step that the full scratch stopped may say so as if it refused a proof.
+        if let Some(e) = o.result.scratch_filled(&format!("bazel {command}"), &self.limits, &o.diagnostics) {
             return (Some(o), Err(e));
         }
         // Before the build events, which Bazel may have left half written, and before any action's own
@@ -333,6 +338,19 @@ impl Workspace {
         let verdict = o.classify(command, &tests, &events);
         (Some(o), verdict)
     }
+}
+
+/// Where Bazel's outputs lie, by path under /scratch.
+const OUTPUTS: &str = "workspace/bazel-bin";
+
+/// What an export says of the sizes of the outputs, by crate; nothing where it says none.
+fn read_sizes(export_dir: &Path) -> BTreeMap<String, u64> {
+    let folders: BTreeMap<String, u64> = std::fs::read(export_dir.join(SIZES)).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+    let name = |folder: &str| {
+        let module = folder.trim_end_matches('+');
+        can_of_module(module).unwrap_or(module).to_string()
+    };
+    folders.iter().map(|(folder, bytes)| (name(folder), *bytes)).collect()
 }
 
 /// What a run of Bazel is for: its command, the targets it builds, and those of them that are tests, which
@@ -386,6 +404,9 @@ pub struct Outcome {
     pub test_lists: BTreeMap<String, PathBuf>,
     /// Holds the exported results/ and logs/.
     pub export_dir: Option<PathBuf>,
+    /// Of a command that failed: how many bytes of the scratch the outputs of each crate below the root module take up, by its
+    /// name: a can's, a workspace's member's, or `rattle` for the toolchain's own.
+    pub sizes: BTreeMap<String, u64>,
 }
 
 /// An action that the build event protocol reports failed.
@@ -823,7 +844,7 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         Ok(r) => r,
         Err(e) => return (None, Err(e)),
     };
-    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
+    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None, sizes: BTreeMap::new() };
     if let Some(e) = o.result.watchdog_ended("bazel mod graph") {
         let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
@@ -960,7 +981,7 @@ mod tests {
         let failed = |kinds: &[(&str, Option<i32>)]| {
             let failed_actions = kinds.iter().map(|(mnemonic, status)| FailedAction { label: "//:a".into(), mnemonic: mnemonic.to_string(), status: *status }).collect();
             let result = RunResult { exit_code: 1, ..RunResult::default() };
-            let o = Outcome { result, failed_actions, tests: BTreeMap::new(), diagnostics: "ERROR: it failed\n".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
+            let o = Outcome { result, failed_actions, tests: BTreeMap::new(), diagnostics: "ERROR: it failed\n".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None, sizes: BTreeMap::new() };
             o.classify("build", &[], &Events::default()).unwrap_err()
         };
         for kind in ["RattleContracts", "RattleTyping", "RattleTheorem", "RattleVerdict", "RattleInterface", "RattleObject"] {

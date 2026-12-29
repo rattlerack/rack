@@ -139,6 +139,9 @@ pub struct Spec {
     pub trees: Vec<Tree>,
     /// Folders exported wherever they lie.
     pub gather: Option<Gather>,
+    /// A folder, by path under /scratch, which may be a link or not be there: when the command fails, the export says how much
+    /// each folder in it holds, in [`SIZES`].
+    pub sizes: Option<String>,
     /// Receives results under results/, logs under logs/, a folder's files under trees/PATH with its
     /// links in links/PATH.json, and what was gathered under gathered/; it must not exist. `None` when nothing is exported.
     pub export_dir: Option<PathBuf>,
@@ -196,6 +199,12 @@ pub struct Gather {
 
 /// Where an export holds what was gathered.
 pub const GATHERED: &str = "gathered";
+
+/// What the detail `limit` of a failure names when the scratch was full.
+pub const SCRATCH: &str = "scratch";
+
+/// The file of an export that says how many bytes each folder of [`Spec::sizes`] holds, by its name.
+pub const SIZES: &str = "sizes.json";
 
 /// How a sandboxed command ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -262,6 +271,17 @@ pub fn unfinished(how: &str, status: Option<i32>) -> Error {
 }
 
 impl RunResult {
+    /// The failure of `what`, when it filled its scratch: whatever a step said then came of that, and decides nothing. No
+    /// file system but the scratch can be written, so by all that it `said` a full one was the scratch.
+    pub fn scratch_filled(&self, what: &str, limits: &Limits, said: &str) -> Option<Error> {
+        // The system's own words for ENOSPC, which the compiler, tar and Java pass on.
+        (self.exit_code != 0 && said.contains("No space left on device")).then(|| {
+            Error::new(Code::Unfinished, format!("{what} filled its scratch space of {} GiB, {UNDECIDED}", limits.scratch_bytes as f64 / (1u64 << 30) as f64))
+                .with("limit", SCRATCH)
+                .with("diagnostics", crate::report::plain(&crate::bazel::last_lines(said, 20)))
+        })
+    }
+
     /// The failure of `what`, when a signal ended it or it could not start, with the end of all that it `said`.
     pub fn without_answer(&self, what: &str, said: &str) -> Option<Error> {
         let how = no_answer(self.exit_code)?;
