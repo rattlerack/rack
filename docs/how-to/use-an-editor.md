@@ -12,8 +12,8 @@ marks are what `rack check` prints, no more and no less, and they are the same i
 
 ## Visual Studio Code
 
-Install [RattleRack](https://marketplace.visualstudio.com/items?itemName=BahramJoharshamshiri.rattlerack) from the Marketplace: search for
-`rattlerack` in the Extensions view, or run
+Install [Rattle Language Server](https://marketplace.visualstudio.com/items?itemName=BahramJoharshamshiri.rattlerack) from the Marketplace. It is
+independent, and not affiliated with Rattle's authors. Search for `Rattle Language Server` in the Extensions view, or run
 
 ```sh
 code --install-extension BahramJoharshamshiri.rattlerack
@@ -25,7 +25,7 @@ Then open the project's folder, and trust it when VS Code asks: a check compiles
 trusted gets colors only.
 
 A panel beside the code shows [the goals of the function at the cursor](#work-on-the-goals-of-a-function). If you do not see it, run
-**Goals: Focus on Goals View** from the Command Palette.
+**Rattle Language Server: Focus on Goals View** from the Command Palette.
 
 Where rack is missing, the panel says so. On a Mac with Homebrew, and on Ubuntu 24.04, Debian 12 and Debian 13, its button **Install rack** opens a
 terminal with [the commands that install it](install-rack.md) typed in, `rack setup` among them. Nothing runs until you press Enter there, and `sudo` may ask for

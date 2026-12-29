@@ -178,7 +178,7 @@ async function serve(context: ExtensionContext, goals: Goals, again: boolean): P
 		await goals.withoutRack(why, false);
 		return;
 	}
-	client = new LanguageClient('rack', 'RattleRack', { command: rack, args: ['lsp'] }, {
+	client = new LanguageClient('rack', 'Rattle Language Server', { command: rack, args: ['lsp'] }, {
 		documentSelector: LANGUAGES.map(language => ({ scheme: 'file', language })),
 	});
 	client.registerFeature(showsGoals);

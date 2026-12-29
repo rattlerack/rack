@@ -76,7 +76,7 @@ export class Goals implements WebviewViewProvider, Disposable {
 	private warn(answer: Answer): void {
 		this.show(answer);
 		this.warning ??= languages.createLanguageStatusItem('rack', this.languages);
-		this.warning.name = 'RattleRack';
+		this.warning.name = 'Rattle Language Server';
 		this.warning.severity = LanguageStatusSeverity.Warning;
 		this.warning.text = answer.message;
 		this.warning.command = { title: 'Show', command: `${Goals.view}.focus` };
