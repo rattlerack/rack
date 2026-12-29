@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::items::{Crate, Declaration, Item, Kind, Member, Place, Seen, Source, Unread, read_crate};
-use crate::lex::{Lexed, Lexeme, lex};
+use crate::lex::{Lexed, Lexeme, lex, lex_antt};
 use crate::parse::Impled;
 
 /// A function of a crate, outside its tests.
@@ -23,6 +23,8 @@ pub struct HeldFunction {
     /// It has a contract of its own on its result, or on what it changes: an `ensures`, or what its impl's ghosts make its trait's contract say.
     /// What writes a value as text is left out of the latter: such a ghost says of the text what a reader sees.
     pub ensures: bool,
+    /// Its only clauses on its result say that a loop over it ends.
+    pub only_ends: bool,
     /// It asks something of its callers: a `requires`.
     pub requires: bool,
     /// It runs code that its caller chooses, through a trait's bound, a `dyn` or a function pointer. Its mark assumes the same of that code.
@@ -145,6 +147,82 @@ fn keeps_a_promise(item: &Item) -> bool {
     item.kind != Kind::Trait && tokens.windows(4).any(|w| word(&w[0], "ghost") && w[1].kind == Lexeme::Word && w[2].text == ":" && w[3].kind == Lexeme::OpenAntt)
 }
 
+/// The library's count from which on it promises nothing of a loop, and the module that it is in.
+const ENDLESS: &str = "endless";
+const ENDING: &str = "Rattle.core.specs.Traits.Iterator.Ending";
+/// How many tokens an import's path may have, its dots among them. One that has more is none that is known here.
+const PATH: usize = 64;
+
+/// Whether `specs.endless` in a crate's clauses is the library's: the crate's specs bring it from there, directly or through modules of their own, and
+/// have no other thing of that name, nor bring all of a module that is not theirs.
+fn endless_is_the_librarys(name: &str, files: &BTreeMap<String, String>) -> bool {
+    let own = format!("Rattle.{name}.specs");
+    let mut brought = false;
+    for text in files.iter().filter(|(f, _)| f.starts_with("specs/")).map(|(_, t)| t) {
+        let tokens: Vec<Lexed> = lex_antt(text).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment)).collect();
+        for (i, t) in tokens.iter().enumerate() {
+            let next = tokens.get(i + 1).map_or("", |n| n.text);
+            let before = i.checked_sub(1).map_or("", |b| tokens[b].text);
+            if t.text == ENDLESS && (matches!(before, "as" | "pub" | "abbrev") || matches!(next, ":" | "=" | "{" | "(")) {
+                return false;
+            }
+            if t.text != "from" {
+                continue;
+            }
+            let Some(uses) = tokens[i..].iter().take(PATH).position(|u| u.text == "use").map(|n| i + n) else { continue };
+            let path: String = tokens[i + 1..uses].iter().map(|p| p.text).collect();
+            // The names go on to the line's end, and past it after a comma.
+            let names = tokens[uses + 1..].iter().scan(uses, |last, n| {
+                let (l, at) = (tokens[*last], *last);
+                *last += 1;
+                (n.text != "from" && (at == uses || l.text == "," || !text[l.at..n.at].contains('\n'))).then_some(n.text)
+            });
+            let its_own = !path.starts_with("Rattle.") || path == own || path.starts_with(&format!("{own}."));
+            for n in names {
+                match n {
+                    ENDLESS if path == ENDING => brought = true,
+                    ENDLESS | "*" if !its_own => return false,
+                    _ => {}
+                }
+            }
+        }
+    }
+    brought
+}
+
+/// The clauses `ensures` of a declaration: of each, whether it says only that a loop over the value ends. That is told by its shape alone, a count
+/// `< specs.endless` and nothing beside it, since a real contract may be called `ends` too. No other clause is told that says nothing: `⊤`, or that a
+/// length is at least 0, counts as a contract, and whoever puts it in words sees it.
+fn promises(text: &str, endless: bool) -> Vec<bool> {
+    let tokens = code(text);
+    let shadowed = tokens.iter().any(|t| word(t, "specs"));
+    let mut out = Vec::new();
+    for (i, _) in tokens.iter().enumerate().filter(|(_, t)| word(t, "ensures")) {
+        // A name, or a star, may stand before its brace.
+        let Some(open) = tokens[i..].iter().take(4).position(|t| t.kind == Lexeme::OpenAntt).map(|n| i + n + 1) else {
+            out.push(false);
+            continue;
+        };
+        let inside: Vec<&str> = tokens[open..].iter().take_while(|t| t.kind != Lexeme::CloseAntt).map(|t| t.text).collect();
+        let count = inside.strip_suffix(&["<", "specs", ".", ENDLESS]).or_else(|| inside.strip_suffix(&["<", "specs.endless"]));
+        // What a count is written with: names, numbers and sums of them. Anything else may say more.
+        let plain = |t: &&str| matches!(*t, "." | "(" | ")" | "+" | "-" | "*" | "/") || (!matches!(*t, "elim" | "let" | "in" | "if") && t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')));
+        out.push(endless && !shadowed && count.is_some_and(|c| !c.is_empty() && c.iter().all(plain)));
+    }
+    out
+}
+
+/// Whether a declaration has a contract on its result.
+fn ensures(text: &str, endless: bool) -> bool {
+    promises(text, endless).contains(&false)
+}
+
+/// Whether all that a declaration says of its result is that a loop over it ends.
+fn only_ends(text: &str, endless: bool) -> bool {
+    let all = promises(text, endless);
+    !all.is_empty() && !all.contains(&false)
+}
+
 /// Reads what a crate's source says is proved of it. Its tests are left out.
 pub fn read_held(source: Source) -> Result<Held, Unread> {
     let c = read_crate(Source { tests: false, ..source })?;
@@ -160,7 +238,7 @@ pub fn read_held(source: Source) -> Result<Held, Unread> {
         }
     }
     out.unsettled.extend(c.choices.iter().map(|(place, text)| Unsettled { place: place.clone(), why: format!("`{text}`: rack does not decide a condition") }));
-    c.hold(&mut out);
+    c.hold(&mut out, endless_is_the_librarys(source.name, source.files));
     c.followed(&Place { file: c.root().to_string(), line: 1 })?;
     let by_place = |a: &Place, b: &Place| (&a.file, a.line).cmp(&(&b.file, b.line));
     out.functions.sort_by(|a, b| by_place(&a.place, &b.place).then_with(|| a.name.cmp(&b.name)));
@@ -176,6 +254,8 @@ struct Around<'a> {
     takes_code: bool,
     /// It is an impl that says by a ghost what its trait's contract leaves open.
     says: bool,
+    /// See [`endless_is_the_librarys`].
+    endless: bool,
 }
 
 /// The crate's own types whose derived functions are sure to end, by their names: a type leads to none but plain ones and others of them, so that
@@ -210,7 +290,7 @@ impl Crate {
         out
     }
 
-    fn hold(&self, out: &mut Held) {
+    fn hold(&self, out: &mut Held, endless: bool) {
         let paths = self.paths();
         let mut unmarked: Vec<(&Item, String)> = Vec::new();
         for declared in &self.modules {
@@ -224,10 +304,10 @@ impl Crate {
                 match i.kind {
                     Kind::Function => {
                         out.unsettled.extend(beyond(&i.text).map(|why| Unsettled { place: i.place.clone(), why: format!("`{path}` is {why}") }));
-                        out.functions.push(HeldFunction { name: path, own_name: i.name.clone(), of_trait: None, public, total: i.total, ensures: has(&i.text, "ensures"), requires: has(&i.text, "requires"), takes_code: takes_code(&i.text, "fn"), place: i.place.clone() });
+                        out.functions.push(HeldFunction { name: path, own_name: i.name.clone(), of_trait: None, public, total: i.total, ensures: ensures(&i.text, endless), only_ends: only_ends(&i.text, endless), requires: has(&i.text, "requires"), takes_code: takes_code(&i.text, "fn"), place: i.place.clone() });
                     }
                     // Whoever writes an impl chooses what a trait's own bodies run.
-                    Kind::Trait => self.hold_members(out, &i.members, &Around { path, of_trait: None, public, takes_code: true, says: false }),
+                    Kind::Trait => self.hold_members(out, &i.members, &Around { path, of_trait: None, public, takes_code: true, says: false, endless }),
                     Kind::Struct | Kind::Enum | Kind::Union => {
                         if keeps_a_promise(i) {
                             out.promises.push((path.clone(), i.place.clone()));
@@ -246,7 +326,7 @@ impl Crate {
         let mut loose = BTreeSet::new();
         for (at, declared) in self.modules.iter().enumerate() {
             for (x, hidden) in declared.impls.iter().map(|x| (x, false)).chain(declared.hidden.iter().map(|x| (x, true))) {
-                self.hold_impl(out, at, x, hidden, &paths);
+                self.hold_impl(out, at, (x, hidden), &paths, endless);
                 if x.of_trait.is_some() && x.members.iter().any(|m| m.kind == Kind::Macro || (m.kind == Kind::Function && !m.total)) {
                     loose.extend(self.type_of(at, &x.of));
                 }
@@ -262,7 +342,7 @@ impl Crate {
         }
     }
 
-    fn hold_impl(&self, out: &mut Held, at: usize, x: &Impled, hidden: bool, paths: &BTreeMap<Declaration, String>) {
+    fn hold_impl(&self, out: &mut Held, at: usize, (x, hidden): (&Impled, bool), paths: &BTreeMap<Declaration, String>, endless: bool) {
         let of = self.type_of(at, &x.of);
         let shown = of.and_then(|d| paths.get(&d));
         let written = || if x.of.is_empty() { x.header.split_whitespace().collect::<Vec<_>>().join(" ") } else { x.of.join("::") };
@@ -280,7 +360,7 @@ impl Crate {
                 (format!("<{whole} as {name}>"), Some(name))
             }
         };
-        self.hold_members(out, &x.members, &Around { path, of_trait, public, takes_code: takes_code(&x.header, "impl"), says: of_trait.is_some() && x.members.iter().any(|m| m.kind == Kind::Ghost) });
+        self.hold_members(out, &x.members, &Around { path, of_trait, public, takes_code: takes_code(&x.header, "impl"), says: of_trait.is_some() && x.members.iter().any(|m| m.kind == Kind::Ghost), endless });
     }
 
     fn hold_members(&self, out: &mut Held, members: &[Member], around: &Around) {
@@ -289,6 +369,7 @@ impl Crate {
             match m.kind {
                 Kind::Macro => out.unsettled.push(Unsettled { place: m.place.clone(), why: format!("the macro `{}!` is called, and what it writes is not known here", m.name) }),
                 Kind::Function => {
+                    let says_by_a_ghost = around.says && !shows_a_value(around.of_trait, &m.name);
                     out.unsettled.extend(beyond(&m.text).map(|why| Unsettled { place: m.place.clone(), why: format!("`{name}` is {why}") }));
                     out.functions.push(HeldFunction {
                         name,
@@ -297,7 +378,8 @@ impl Crate {
                         // What an impl of a trait gives is as public as the trait and the type are.
                         public: around.public && (around.of_trait.is_some() || m.seen == Seen::Public),
                         total: m.total,
-                        ensures: has(&m.text, "ensures") || (around.says && !shows_a_value(around.of_trait, &m.name)),
+                        ensures: ensures(&m.text, around.endless) || says_by_a_ghost,
+                        only_ends: !says_by_a_ghost && only_ends(&m.text, around.endless),
                         requires: has(&m.text, "requires"),
                         takes_code: around.takes_code || takes_code(&m.text, "fn"),
                         place: m.place.clone(),

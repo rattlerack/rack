@@ -52,6 +52,76 @@ fn an_impls_ghosts_are_a_contract_on_what_it_gives() {
     assert_eq!(h.functions.iter().map(|f| (f.name.as_str(), f.ensures)).collect::<Vec<_>>(), [("<W as Iterator>::next", true), ("<W as fmt::Display>::fmt", false), ("<W as Default>::default", false)]);
 }
 
+/// What the library calls the count from which on nothing is promised, brought into a crate's specs as the published cans do.
+const ENDING: (&str, &str) = ("specs/Iterators.antt", "pub from Rattle.core.specs.Traits.Iterator use Lifted\npub from Rattle.core.specs.Traits.Iterator.Ending use Remaining, endless\n");
+const LIB: (&str, &str) = ("specs/Lib.antt", "pub mod Iterators\npub from Iterators use *\n");
+
+/// The clauses of a function in a crate with these specs: whether they are a contract on its result, and whether they say only that a loop over it ends.
+fn says(clauses: &str, specs: &[(&str, &str)]) -> (bool, bool) {
+    let text = format!("#![total]\npub fn f(n: u8) -> Words\n    {clauses}\n{{ Words }}");
+    let h = held(&[&[("src/lib.rt", text.as_str())], specs].concat());
+    let f = function(&h, "f");
+    (f.ensures, f.only_ends)
+}
+
+// It tells a caller's proof that a loop over the value ends, by a count that every value is far below. A reader learns nothing of the result.
+#[test]
+fn a_clause_that_says_only_that_a_loop_ends_is_no_contract_on_the_result() {
+    let specs = [LIB, ENDING];
+    for alone in ["ensures ends { length result.left.now < specs.endless }", "ensures ends { specs.span result.at result.end < specs.endless }", "ensures { result.left < specs.endless -- it ends\n }", "ensures ends { (specs.left_of result) + 1 < specs.endless }"] {
+        assert_eq!(says(alone, &specs), (false, true), "{alone}");
+    }
+    let beside = "ensures ends { specs.left_of result < specs.endless }\n    ensures same { result.n ≡ n }";
+    assert_eq!(says(beside, &specs), (true, false));
+    // In one clause with it, a real one counts too.
+    for real in ["ensures ends { result.left < specs.endless × result.n ≡ n }", "ensures ends { n < result.left × result.left < specs.endless }", "ensures ends { (i : ℕ) → i < specs.endless }", "ensures ends { elim result.left [ Some x ↦ x | None ↦ 0 ] < specs.endless }", "ensures ends { specs.endless < result.left }"] {
+        assert_eq!(says(real, &specs), (true, false), "{real}");
+    }
+}
+
+// Neither its name nor that it is true of any value tells such a clause: whoever writes the statement has to look at every other one.
+#[test]
+fn any_other_clause_counts_whatever_it_is_called_and_however_little_it_says() {
+    let specs = [LIB, ENDING];
+    for clause in ["ensures ends { specs.Ends n result.now }", "ensures { 0 ≤ length result.now }", "ensures { result ≡ result }", "ensures { ⊤ }", "ensures ends { result.left < 100 }"] {
+        assert_eq!(says(clause, &specs), (true, false), "{clause}");
+    }
+    assert_eq!(says("requires { n < specs.endless }", &specs), (false, false));
+}
+
+// The word is the library's only where the crate's specs bring it from there. One of the crate's own may be 5, and is a bound like any other.
+#[test]
+fn a_bound_of_the_crates_own_by_that_name_is_a_contract() {
+    let clause = "ensures ends { result.left < specs.endless }";
+    let chain = [("specs/Lib.antt", "pub mod Matches\npub from Matches use Within, endless\n"), ("specs/Matches.antt", ENDING.1)];
+    assert_eq!(says(clause, &chain), (false, true));
+    let library = "pub from Rattle.core.specs.Traits.Iterator.Ending use endless\n";
+    for own in [
+        "",
+        "abbrev pub endless : ℕ\nendless = 5\n",
+        "pub from Rattle.other.specs use endless\n",
+        "pub from Rattle.core.specs.Traits.Iterator.Ending use ℕ as endless\n",
+        "-- pub from Rattle.core.specs.Traits.Iterator.Ending use endless\n",
+        &format!("{library}pub from Rattle.other.specs use *\n"),
+        &format!("{library}abbrev endless : ℕ\nendless = 5\n"),
+    ] {
+        assert_eq!(says(clause, &[("specs/Lib.antt", own)]), (true, false), "{own}");
+    }
+    let hidden = "#![total]\npub fn f(specs: Bounds) -> Words ensures ends { result.left < specs.endless } { Words }";
+    assert!(function(&held(&[("src/lib.rt", hidden), LIB, ENDING]), "f").ensures);
+}
+
+// The files may be anybody's.
+#[test]
+fn specs_and_clauses_that_are_made_to_be_slow_are_read_soon() {
+    let start = std::time::Instant::now();
+    let many = |word: &str| word.repeat(200_000);
+    for specs in [many("from "), many("from a use b "), format!("{}{}", ENDING.1, many("endless, "))] {
+        says("ensures ends { result.left < specs.endless }", &[("specs/Lib.antt", &specs)]);
+    }
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
 #[test]
 fn tests_do_not_count_and_what_is_hidden_does() {
     let h = root("#![total]\n#[cfg(test)]\nmod tests { fn a() {} make!(); }\n#[test]\nfn b() { panic!() }\n#[cfg(not(test))]\nfn c() {}\nstruct S;\n#[doc(hidden)]\nimpl S {\n    #[partial]\n    pub fn d() {}\n}");

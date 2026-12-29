@@ -424,6 +424,7 @@ fn proved(ctx: &Context, opts: &Opts) -> Result<Answer> {
         d.check(s)?;
     }
     let contracts: Vec<_> = d.held.functions.iter().filter(|f| f.public && f.ensures).collect();
+    let loops: Vec<_> = d.held.functions.iter().filter(|f| f.public && f.only_ends).collect();
     let place = |p: &rack_source::Place| J::obj([("file", J::str(&p.file)), ("line", J::Int(p.line as i64))]);
     let named = |n: &str, p: &rack_source::Place| J::obj([("name", J::str(n)), ("place", place(p))]);
     let written = |s: &rack_schema::Statement| {
@@ -443,6 +444,7 @@ fn proved(ctx: &Context, opts: &Opts) -> Result<Answer> {
         ("trusted", J::str(rack_publish::TRUSTED)),
         ("checkedBy", J::str(d.checked_by())),
         ("contracts", J::Arr(contracts.iter().map(|f| named(&f.name, &f.place)).collect())),
+        ("loops", J::Arr(loops.iter().map(|f| named(&f.name, &f.place)).collect())),
         ("promises", J::Arr(d.held.promises.iter().map(|(n, p)| named(n, p)).collect())),
         ("unsettled", J::Arr(d.held.unsettled.iter().map(|u| J::obj([("place", place(&u.place)), ("why", J::str(&u.why))])).collect())),
         ("statement", statement.as_ref().map_or(J::Null, written)),
@@ -463,6 +465,7 @@ fn proved(ctx: &Context, opts: &Opts) -> Result<Answer> {
     if statement.is_none() {
         let line = |n: &str, p: &rack_source::Place| format!("{n} ({}:{})", p.file, p.line);
         part("To put in words: these have a contract on their result", contracts.iter().map(|f| line(&f.name, &f.place)).collect());
+        part("Left out: all that these say of their result is that a loop over it ends", loops.iter().map(|f| line(&f.name, &f.place)).collect());
         part("To read with them: these types keep a promise", d.held.promises.iter().map(|(n, p)| line(n, p)).collect());
         part("Not settled by the source, so that no statement can be shown", d.held.unsettled.iter().map(|u| line(&u.why, &u.place)).collect());
     }

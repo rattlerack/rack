@@ -757,11 +757,12 @@ is missing or cannot be read is an error that names it, and nothing is written."
         ],
         what: "say what is proved of a release, from its source, for its page",
         more: "Without a statement it says what the source gives, and lists what a person has to put in
-words: each public function that has a contract on its result. With one it says the whole.
-A statement of another archive is refused, and so is one that names a function without
-such a contract, or leaves out one that has it, and any where the source has what rack
-cannot settle, such as a macro that writes functions. It runs nothing of the crate.",
-        result: "{name, version, archive, toolchain, checked, proved, notProved, relies, trusted, checkedBy, contracts, promises, unsettled, statement}",
+words: each public function that has a contract on its result. One that says only that a
+loop over its result ends has none, and is listed apart. With a statement it says the
+whole. A statement of another archive is refused, and so is one that names a function
+without such a contract, or leaves out one that has it, and any where the source has what
+rack cannot settle, such as a macro that writes functions. It runs nothing of the crate.",
+        result: "{name, version, archive, toolchain, checked, proved, notProved, relies, trusted, checkedBy, contracts, loops, promises, unsettled, statement}",
         ..PLAIN
     },
     Command {
