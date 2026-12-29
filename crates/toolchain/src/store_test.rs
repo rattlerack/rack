@@ -70,7 +70,7 @@ impl Fixture {
             told_old: Default::default(),
             progress: Default::default(),
         };
-        Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None }, m, home }
+        Fixture { origin, catalog: Catalog { sequence: 1, issued: issued(), previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None, before_cans: None }, m, home }
     }
 
     /// Adds a toolchain archive to the catalog and serves both; it returns the archive.
@@ -642,6 +642,52 @@ fn a_catalog_without_its_own_platform_list_is_refused() {
     f.m.install(&no_cancel(), "0.2.0").unwrap();
     f.m.catalog(&no_cancel(), false).unwrap();
     assert_eq!(f.origin.hits(&list), asked + 1);
+}
+
+/// The record of a can under a licence.
+fn can(name: &str, license: &str, deps: &[(&str, &str)]) -> rack_schema::CanRecord {
+    let lib = rack_registrytest::Library { deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(), ..rack_registrytest::fixtures("0.1.0", "0.1.0")[0].clone() };
+    let mut r = lib.record(b"archive", Time::from_unix(1_700_000_000));
+    (r.name, r.license) = (name.into(), license.into());
+    r
+}
+
+// The list of cans is taken with the catalog or not at all, and the two are read as one. A lock's earlier catalog has its
+// list read only where the lock or the project names a can that the catalog lacks.
+#[test]
+fn a_catalog_is_read_with_its_list_of_cans() {
+    let mut f = Fixture::new("toolchain-cans");
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.catalog.cans = vec![can("plain", "MIT", &[]), can("gnu", "GPL-3.0-only", &[]), can("on_gnu", "MIT", &[("gnu", "1.0.0")])];
+    f.catalog.cans.iter_mut().for_each(|r| r.version = "1.0.0".into());
+    f.catalog.serve(&f.origin);
+    let list = format!("{ORIGIN}/catalog/cans/1.json");
+    f.origin.remove(&list);
+    let e = want_code("no list of cans", f.m.catalog(&no_cancel(), false), Code::Integrity);
+    assert!(e.to_string().contains("without the list of cans") && e.to_string().contains("cans/1.json"), "{e}");
+    f.origin.put(&list, f.catalog.cans_envelope());
+    let cat = f.m.catalog(&no_cancel(), false).unwrap();
+    assert!(["plain", "gnu", "on_gnu"].iter().all(|n| cat.lists(n, "1.0.0")));
+    let alone = rack_schema::Payload::parse(&cat.payload).unwrap();
+    assert_eq!(alone.cans.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["plain"], "what an older rack reads");
+    assert!(f.m.catalog(&no_cancel(), true).unwrap().lists("gnu", "1.0.0"), "offline");
+
+    // Another computer's lock names catalog 1, whose list is not here.
+    let digest = digest(&cat.payload);
+    std::fs::remove_file(f.m.trust_store().cans_path(1)).unwrap();
+    let needs = |name: &str| [(name.to_string(), "1.0.0".to_string())];
+    let asked = f.origin.hits(&list);
+    assert!(!f.m.snapshot(&no_cancel(), 1, &digest, &needs("plain"), false).unwrap().lists("gnu", "1.0.0"));
+    assert_eq!(f.origin.hits(&list), asked, "a list that is not needed was asked for");
+    want_code("offline", f.m.snapshot(&no_cancel(), 1, &digest, &needs("gnu"), true), Code::CacheMiss);
+    assert!(f.m.snapshot(&no_cancel(), 1, &digest, &needs("gnu"), false).unwrap().lists("on_gnu", "1.0.0"));
+    assert!(f.m.snapshot(&no_cancel(), 1, &digest, &needs("gnu"), true).unwrap().lists("gnu", "1.0.0"), "kept");
+    // Another catalog's list is refused, and a catalog from before the first list is read alone.
+    std::fs::remove_file(f.m.trust_store().cans_path(1)).unwrap();
+    f.origin.put(&list, f.catalog.next().cans_envelope());
+    want_code("another's", f.m.snapshot(&no_cancel(), 1, &digest, &needs("gnu"), false), Code::Integrity);
+    f.origin.remove(&list);
+    assert!(!f.m.snapshot(&no_cancel(), 1, &digest, &needs("gnu"), false).unwrap().lists("gnu", "1.0.0"));
 }
 
 /// A Mac with Apple silicon.

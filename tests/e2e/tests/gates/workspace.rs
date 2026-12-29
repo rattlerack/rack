@@ -39,7 +39,7 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     let other = SyntheticToolchain::new("0.9.0");
     let other = record(&other.manifest, &other.archive(), Status::Active, issued);
     let libraries = fixtures(&manifest.id, "0.9.0");
-    let first = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap(), files: vec![], before: None };
+    let first = Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: publish(Some(&origin), &libraries, issued).unwrap(), files: vec![], before: None, before_cans: None };
     deploy(&origin, &first);
     let site = Site::new("e2e-workspace", &origin);
     let a = site.place("a");

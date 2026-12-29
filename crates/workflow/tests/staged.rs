@@ -1169,7 +1169,7 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
     files.iter().for_each(|f| origin.put_file(f, archive.clone()));
     // It is large, and what this process holds counts against what a build may have.
     origin.put_toolchain(&r, archive);
-    Catalog { sequence: 1, issued, previous: None, toolchains: vec![r], cans: vec![], files, before: None }.serve(&origin);
+    Catalog { sequence: 1, issued, previous: None, toolchains: vec![r], cans: vec![], files, before: None, before_cans: None }.serve(&origin);
     let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = origin.policies();
     let at = home.path().join("home");
     let manager = rack_toolchain::Manager {

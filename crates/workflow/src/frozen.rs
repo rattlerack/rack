@@ -145,7 +145,11 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
     if latest.parsed.sequence < l.catalog_sequence {
         return Err(Error::new(Code::Integrity, format!("rack.lock names catalog {}, newer than the latest, {}", l.catalog_sequence, latest.parsed.sequence)));
     }
-    let snapshot = e.manager.snapshot(e.cancel, l.catalog_sequence, &l.catalog_payload_sha256, offline)?;
+    // What the catalog lists asks for nothing that it does not list, so what the project and the lock name says it all.
+    let roots = roots(&pr.w);
+    let asked = roots.requests().into_iter().filter(|r| roots.member(&r.name).is_none()).map(|r| (r.name, r.version));
+    let needed: Vec<_> = asked.chain(l.cans.iter().map(|c| (c.name.clone(), c.version.clone()))).collect();
+    let snapshot = e.manager.snapshot(e.cancel, l.catalog_sequence, &l.catalog_payload_sha256, &needed, offline)?;
     let locked = toolchain_record_of(&snapshot, &l.toolchain_id).filter(|r| r.archive.sha256 == l.toolchain_archive_sha256).cloned();
     let Some(locked) = locked else {
         return Err(Error::new(Code::Integrity, format!("rack.lock's toolchain {} (archive {}) is not the one catalog {} lists", l.toolchain_id, l.toolchain_archive_sha256, l.catalog_sequence)));
@@ -159,7 +163,6 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
         pr.leaves_tests = pr.inst().can_leave_tests_out()?;
         crate::scripts::check_toolchain(&pr.p.dir, &pr.w, pr.inst())?;
     }
-    let roots = roots(&pr.w);
     let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
     for can in &l.cans {
         let key = rack_registry::key(&can.name, &can.version);

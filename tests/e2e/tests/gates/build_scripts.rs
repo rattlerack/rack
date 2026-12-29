@@ -40,7 +40,7 @@ fn with_toolchain(name: &str, cans: impl Fn(&str) -> Vec<Library>) -> Result<(Pa
     let origin = public_origin()?;
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: publish(Some(&origin), &cans(&manifest.id), issued).unwrap(), files: vec![], before: None });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: publish(Some(&origin), &cans(&manifest.id), issued).unwrap(), files: vec![], before: None, before_cans: None });
     let site = Site::new(name, &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);

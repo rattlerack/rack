@@ -78,7 +78,7 @@ impl Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
         let progress = Arc::new(Mutex::new(Vec::new()));
-        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None, before_cans: None };
         for id in ["0.1.0", "0.9.0"] {
             let mut syn = SyntheticToolchain::new(id);
             if id == "0.9.0" {
@@ -174,7 +174,7 @@ impl Fixture {
         let file = |s: &SyntheticToolchain, platform| rack_registrytest::platform_record(&s.manifest, &s.archive(), platform, self.catalog.issued);
         let (of_linux, of_mac) = (file(&linux, LINUX_X86_64), file(&own, MACOS_ARM64));
         self.origin.put_file(&of_mac, own.archive());
-        let next = Catalog { files: vec![of_linux, of_mac], before: None, ..self.catalog.next() };
+        let next = Catalog { files: vec![of_linux, of_mac], before: None, before_cans: None, ..self.catalog.next() };
         next.serve(&self.origin);
 
         let (home, mut host) = (self.temp("mac"), fake_host(&self.temp("mac-host")));
@@ -681,7 +681,7 @@ impl MacProject {
         });
         self.f.origin.put(&url, report);
         let list = rack_registrytest::sign(rack_schema::canonical(&list.value()).unwrap());
-        rack_registrytest::serve_envelopes(&self.f.origin, next.sequence, next.envelope(), list);
+        rack_registrytest::serve_envelopes(&self.f.origin, next.sequence, next.envelope(), list, next.cans_envelope());
         url
     }
 

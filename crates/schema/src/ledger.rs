@@ -1,5 +1,6 @@
 //! The registry's append-only ledger of events, `release/catalog-state/ledger/NNNNNN.json`.
 
+use crate::licence::check_licence;
 use crate::canonical::canonical;
 use crate::documents::{CanRecord, ToolchainRecord, Status, check_status, MAX_REASON_CHARACTERS};
 use crate::encode::{m, nullable};
@@ -92,7 +93,7 @@ impl Change {
             }
             CHANGE_PUBLISH | CHANGE_ATTEST => {
                 let (v, path) = o.field("record")?;
-                let release = CanRecord::read(v, &path)?;
+                let release = CanRecord::read(v, &path, &check_licence)?;
                 let mut ro = o.object("review")?;
                 ro.schema_version()?;
                 let review = Review::read(&mut ro)?;
@@ -213,6 +214,6 @@ impl ToolchainRecord {
 impl CanRecord {
     /// Reads and validates one release record.
     pub fn parse(data: &[u8]) -> Result<CanRecord, Error> {
-        CanRecord::read(&parse(data, Mode::Strict, MAX_LEDGER_EVENT_BYTES)?, "")
+        CanRecord::read(&parse(data, Mode::Strict, MAX_LEDGER_EVENT_BYTES)?, "", &check_licence)
     }
 }

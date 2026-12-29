@@ -40,7 +40,7 @@ impl Registry {
     /// `pace` is how long each piece of the second toolchain takes to come.
     pub fn new(issued: Time, pace: Option<Duration>) -> Registry {
         let origin = Origin::new();
-        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None, before_cans: None };
         for id in ["0.1.0", "0.2.0"] {
             let mut syn = SyntheticToolchain::new(id);
             if id == "0.2.0" {
@@ -109,7 +109,7 @@ impl Registry {
                 let mut other = self.catalog.clone();
                 other.cans.iter_mut().filter(|r| r.name == "framed").for_each(|r| r.archive.sha256 = "0".repeat(64));
                 let forged = rack_schema::Envelope { payload: envelope(&other).payload, ..envelope(&self.catalog) };
-                rack_registrytest::serve_envelopes(&self.origin, self.catalog.sequence, rack_schema::canonical(&forged.value()).unwrap(), self.catalog.platforms_envelope());
+                rack_registrytest::serve_envelopes(&self.origin, self.catalog.sequence, rack_schema::canonical(&forged.value()).unwrap(), self.catalog.platforms_envelope(), self.catalog.cans_envelope());
             }
         }
     }

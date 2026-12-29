@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_e2e::*;
-use rack_publish::{Built, CANS_DIR, EVIDENCE_DIR, PAYLOAD_FILE, PLATFORMS_DIR, PLATFORMS_FILE, SNAPSHOTS_DIR, STATE_DIR, read_built};
+use rack_publish::{Built, CANS_DIR, EVIDENCE_DIR, PAYLOAD_FILE, CANS_FILE, CAN_LISTS_DIR, PLATFORMS_DIR, PLATFORMS_FILE, SNAPSHOTS_DIR, STATE_DIR, read_built};
 use rack_registrytest::{Catalog, ORIGIN, Origin, Outcome, REGISTRY_ID, RELEASES, key, serve_envelopes};
 use rack_schema::{ProofReportStep, Review, ToolchainRecord, Status};
 
@@ -178,7 +178,18 @@ impl Registry {
             args.extend(["--previous", before.to_str().unwrap()]);
         }
         place.rack(&self.rack, 0, &args);
-        serve_envelopes(origin, sequence, fs::read(&envelope).unwrap(), fs::read(&signed_list).unwrap());
+        let cans = payload.with_file_name(CANS_FILE);
+        let kept = |n: i64| self.repo.join(STATE_DIR).join(CAN_LISTS_DIR).join(format!("{n}.json"));
+        let (signed_cans, before) = (kept(sequence), kept(sequence - 1));
+        fs::create_dir_all(signed_cans.parent().unwrap()).unwrap();
+        let mut args = vec![
+            "registry", "sign", "--payload", cans.to_str().unwrap(), "--catalog", envelope.to_str().unwrap(), "--platforms", signed_list.to_str().unwrap(), "--key", key_file.to_str().unwrap(), "--out", signed_cans.to_str().unwrap(),
+        ];
+        if sequence > 1 {
+            args.extend(["--previous", before.to_str().unwrap()]);
+        }
+        place.rack(&self.rack, 0, &args);
+        serve_envelopes(origin, sequence, fs::read(&envelope).unwrap(), fs::read(&signed_list).unwrap(), fs::read(&signed_cans).unwrap());
     }
 }
 
@@ -192,7 +203,7 @@ pub fn t07_publication() -> Outcome {
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone()], cans: vec![], files: vec![], before: None });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain.clone()], cans: vec![], files: vec![], before: None, before_cans: None });
     let site = Site::new("e2e-publication", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);

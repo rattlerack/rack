@@ -137,13 +137,19 @@ impl Fixture {
         rec
     }
 
-    /// Makes, signs and records the next snapshot with its platform list, and returns its envelope.
+    /// Makes, signs and records the next snapshot with the lists beside it, and returns its envelope.
     pub fn snapshot(&mut self) -> Vec<u8> {
-        self.sign_next(true)
+        self.sign_with(2)
     }
 
-    /// The same, or as a rack that knew no platform list did.
-    pub fn sign_next(&mut self, with_list: bool) -> Vec<u8> {
+    /// The same, or as a rack that knew no list did.
+    pub fn sign_next(&mut self, with_lists: bool) -> Vec<u8> {
+        self.sign_with(if with_lists { 2 } else { 0 })
+    }
+
+    /// The next snapshot with the platform list alone beside it (1), as a rack that knew no list of cans signed it, or with
+    /// both lists (2), or neither (0).
+    pub fn sign_with(&mut self, lists: u8) -> Vec<u8> {
         let seq = self.state.snapshots.len() as i64 + 1;
         let now = self.tick();
         // Every active toolchain has its file for Linux, or no catalog is made.
@@ -151,16 +157,25 @@ impl Fixture {
             self.state.append(rack_schema::Change::AddFile(platform_file(rack_schema::LINUX_X86_64)), now).unwrap();
         }
         let out = self.temp("snapshot");
-        let (payload, list) = make_snapshot(&self.state, seq, now, &out).unwrap();
+        let Made { payload, platforms: list, cans } = make_snapshot(&self.state, seq, now, &out).unwrap();
         let previous = self.state.latest().map(|l| l.envelope.clone());
         let envelope = sign(&payload, &self.key, previous.as_deref(), self.state.config.review, now).unwrap();
         write_new(&self.repo.join(STATE_DIR).join(SNAPSHOTS_DIR).join(snapshot_file(seq)), &envelope).unwrap();
-        if with_list {
-            let before = (seq > 1).then(|| self.list_path(seq - 1)).filter(|p| p.exists()).map(|p| std::fs::read(p).unwrap());
-            write_new(&self.list_path(seq), &sign_platforms(&list, &self.key, &envelope, before.as_deref()).unwrap()).unwrap();
+        let before = |path: PathBuf| (seq > 1 && path.exists()).then(|| std::fs::read(path).unwrap());
+        if lists > 0 {
+            let signed = sign_platforms(&list, &self.key, &envelope, before(self.list_path(seq - 1)).as_deref()).unwrap();
+            write_new(&self.list_path(seq), &signed).unwrap();
+            if lists > 1 {
+                let cans = sign_cans(&cans, &self.key, (&envelope, &signed), before(self.cans_path(seq - 1)).as_deref(), self.state.config.review).unwrap();
+                write_new(&self.cans_path(seq), &cans).unwrap();
+            }
         }
         self.reopen();
         envelope
+    }
+
+    fn cans_path(&self, seq: i64) -> PathBuf {
+        self.repo.join(STATE_DIR).join(CAN_LISTS_DIR).join(snapshot_file(seq))
     }
 
     fn list_path(&self, seq: i64) -> PathBuf {
@@ -174,10 +189,11 @@ impl Fixture {
         Store::new(self.state.root(), dir)
     }
 
-    /// The signed catalog as a client takes it, with the platform list beside it.
+    /// The signed catalog as a client takes it, with the lists beside it.
     pub fn taken(&self, client: &Store, envelope: &[u8]) -> rack_failure::Result<rack_trust::Catalog> {
         let seq = rack_schema::Payload::parse(&Envelope::parse(envelope).unwrap().payload).unwrap().sequence;
-        client.accept(envelope, Some(&std::fs::read(self.list_path(seq)).unwrap()), self.now)
+        let (platforms, cans) = (std::fs::read(self.list_path(seq)).unwrap(), std::fs::read(self.cans_path(seq)).unwrap());
+        client.accept(envelope, Some(rack_trust::Lists { platforms: &platforms, cans: &cans }), self.now)
     }
 
     pub fn submit_tree(&self, name: &str, version: &str, deps: &[(&str, &str)], submitter: &str) -> Submitted {
@@ -797,7 +813,7 @@ fn test_sign_refuses() {
     };
     let good = payload_of(&|_| {});
     sign(&good, &f.key, Some(&first), ReviewPolicy::Required, issued).expect("a good payload");
-    let other = rack_registrytest::Catalog { sequence: 1, issued: T0, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None }.envelope();
+    let other = rack_registrytest::Catalog { sequence: 1, issued: T0, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None, before_cans: None }.envelope();
     let cases: Vec<(&str, Vec<u8>, Option<&[u8]>, Code)> = vec![
         (
             "a dropped release",
@@ -1120,4 +1136,71 @@ fn test_a_can_with_cans_of_its_tests() {
     let client = f.client();
     let taken = f.taken(&client, &envelope).unwrap();
     assert!(taken.parsed.cans.iter().find(|r| r.name == "tincan").unwrap().dependencies.is_empty());
+}
+
+/// The library under another licence than the first six, whose text its LICENSE is.
+fn under_gpl(f: &Fixture, name: &str, deps: &[(&str, &str)]) -> Tree {
+    let tree = lib_tree(&f.toolchain.manifest, name, "1.0.0", deps);
+    let mut m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+    m.license = Some("GPL-3.0-or-later".into());
+    tree.set(rack_project::MANIFEST_FILE, m.text().as_bytes()).set(LICENSE_FILE, include_bytes!("../../licenses/testdata/published/GPL-3.0-only"))
+}
+
+// A can that an older rack could not take is in the list beside the catalog, and so is one that needs it. The catalog that such
+// a rack reads has neither, and holds all that its cans ask for; a newer rack reads both as one.
+#[test]
+fn test_a_can_under_another_licence_stands_beside_the_catalog() {
+    let mut f = Fixture::new();
+    for (tree, owner) in [
+        (lib_tree(&f.toolchain.manifest, "buzztail", "1.0.0", &[]), "bob"),
+        (under_gpl(&f, "gnu", &[("buzztail", "1.0.0")]), "alice"),
+        (lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[("gnu", "1.0.0")]), "alice"),
+        (lib_tree(&f.toolchain.manifest, "tincan", "1.0.0", &[("buzztail", "1.0.0")]), "bob"),
+    ] {
+        let s = f.submit(&tree, owner, None);
+        f.publish(&s);
+        f.reopen();
+    }
+    let client = f.client();
+    let envelope = f.snapshot();
+    // What older racks parse, whose reading of the licence is this one's of the catalog.
+    let old = rack_schema::Payload::parse(&Envelope::parse(&envelope).unwrap().payload).unwrap();
+    assert_eq!(old.cans.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["buzztail", "tincan"]);
+    assert_eq!(old.owners.keys().collect::<Vec<_>>(), ["buzztail", "tincan"]);
+    let taken = f.taken(&client, &envelope).unwrap();
+    let mut names: Vec<_> = taken.parsed.cans.iter().map(|r| (r.name.as_str(), r.license.as_str())).collect();
+    names.sort();
+    assert_eq!(names, [("buzztail", "Apache-2.0"), ("gnu", "GPL-3.0-or-later"), ("hexbite", "Apache-2.0"), ("tincan", "Apache-2.0")]);
+    assert_eq!(taken.parsed.owners["gnu"], "alice");
+
+    // Its withdrawal reaches the client through the list, which cannot be left out or be another's.
+    let now = f.now;
+    set_release(&mut f.state, "gnu", "1.0.0", rack_schema::Status::Revoked, "stolen key", now).unwrap();
+    let next = f.snapshot();
+    let platforms = std::fs::read(f.list_path(2)).unwrap();
+    for cans in [std::fs::read(f.cans_path(1)).unwrap(), platforms.clone(), vec![]] {
+        let e = client.accept(&next, Some(rack_trust::Lists { platforms: &platforms, cans: &cans }), f.now).unwrap_err();
+        assert_eq!(e.code, Code::Integrity, "{e}");
+        assert_eq!(client.current().unwrap().parsed.sequence, 1);
+    }
+    let taken = f.taken(&client, &next).unwrap();
+    assert_eq!(taken.use_can("gnu", "1.0.0", rack_trust::Use::Fresh).unwrap_err().code, Code::Revoked);
+}
+
+// A registry from before the list signs its first beside any snapshot, and one for each after it.
+#[test]
+fn test_the_first_list_of_cans_follows_a_catalog_without_one() {
+    let mut f = Fixture::new();
+    let s = f.submit_tree("buzztail", "1.0.0", &[], "bob");
+    f.publish(&s);
+    f.reopen();
+    f.sign_with(1);
+    f.sign_with(2);
+    let latest = f.state.latest().unwrap();
+    assert_eq!(latest.cans.as_ref().unwrap().0.previous_payload_sha256, None);
+    f.sign_with(2);
+    assert!(f.state.latest().unwrap().cans.as_ref().unwrap().0.previous_payload_sha256.is_some());
+    std::fs::remove_file(f.cans_path(3)).unwrap();
+    let e = State::open(&f.repo).unwrap_err();
+    assert!(e.to_string().contains("3.json has no list of cans beside it"), "{e}");
 }

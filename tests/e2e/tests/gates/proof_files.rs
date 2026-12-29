@@ -71,7 +71,7 @@ impl User {
         let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
         let other = SyntheticToolchain::new("0.9.0");
         let other = record(&other.manifest, &other.archive(), Status::Active, issued);
-        deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: vec![], files: vec![], before: None });
+        deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: vec![], files: vec![], before: None, before_cans: None });
         // The host needs its memory for the proofs.
         drop(archive);
         let site = Site::new(name, &origin);

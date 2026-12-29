@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{self as schema, Envelope, CanRecord, Payload, PlatformFile, Platforms, ReviewPolicy, ToolchainRecord, Time, TrustState, Value};
+use rack_schema::{self as schema, Cans, Envelope, CanRecord, Payload, PlatformFile, Platforms, ReviewPolicy, ToolchainRecord, Time, TrustState, Value};
 use sha2::{Digest, Sha256};
 
 use crate::decide::*;
+use crate::cans::{CansListing, accept_cans, cans_beside};
 use crate::platforms::{PlatformListing, accept_platforms, file_use, worse};
 
 /// The lowercase hex SHA-256 of `data`.
@@ -132,14 +133,17 @@ pub fn snapshot_of(p: &Payload, payload: &[u8]) -> std::result::Result<Snapshot,
     })
 }
 
-/// An accepted catalog: its envelope's bytes, its payload's bytes and parsed payload, and the platform
-/// list that was taken with it. An earlier snapshot that a lock names has none, nor has a catalog that a
-/// rack from before the first list took.
+/// An accepted catalog: its envelope's bytes, its payload's bytes, what it says, and the platform list that was
+/// taken with it. An earlier snapshot that a lock names has none, nor has a catalog that a rack from before the
+/// first list took.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     pub envelope: Vec<u8>,
     pub payload: Vec<u8>,
+    /// The payload, and in it the releases and owners of the list of cans beside it, which a client reads as one with it
+    /// (the model's `whole`): what the payload's bytes list alone is what older racks read.
     pub parsed: Payload,
+    /// The platform list, and in it the proofs of the list of cans.
     pub platforms: Option<Platforms>,
 }
 
@@ -195,6 +199,19 @@ pub fn code_of(r: Reason) -> Code {
 }
 
 impl Catalog {
+    /// Reads the list of cans beside this catalog as one with it.
+    fn join(&mut self, list: Cans) {
+        self.parsed.join(&list);
+        if let Some(p) = &mut self.platforms {
+            p.proofs.extend(list.proofs);
+        }
+    }
+
+    /// Whether the catalog, with the list of cans if it was read, has a release.
+    pub fn lists(&self, name: &str, version: &str) -> bool {
+        self.parsed.cans.iter().any(|r| r.name == name && r.version == version)
+    }
+
     /// What a user is told of a catalog that is old at `now` ([`old`]): its age, and what rack
     /// cannot know by it. Nothing is refused for it. `None` when it is not old.
     pub fn age_warning(&self, now: Time) -> Option<String> {
@@ -310,9 +327,16 @@ impl Catalog {
     }
 }
 
+/// The signed lists that a registry serves beside a catalog.
+#[derive(Debug, Clone, Copy)]
+pub struct Lists<'a> {
+    pub platforms: &'a [u8],
+    pub cans: &'a [u8],
+}
+
 /// The trust state of one user (section 7.6): the highest accepted catalog in
-/// trust-state.json, every accepted envelope in catalog/<sequence>.json and the platform list taken with it
-/// in platforms/<sequence>.json, under one transaction lock.
+/// trust-state.json, every accepted envelope in catalog/<sequence>.json, and the platform list and list of cans taken
+/// with it in platforms/<sequence>.json and cans/<sequence>.json, under one transaction lock.
 #[derive(Debug, Clone)]
 pub struct Store {
     pub root: Root,
@@ -322,11 +346,12 @@ pub struct Store {
     pub lock_wait: Duration,
 }
 
-/// The trusted catalog, with the platform list taken with it, and the facts of both.
+/// The trusted catalog, with the lists taken with it, and the facts of each.
 struct Trusted {
     catalog: Catalog,
     snapshot: Snapshot,
     listing: Option<PlatformListing>,
+    cans: Option<CansListing>,
 }
 
 fn refused(reason: Reason) -> Error {
@@ -362,6 +387,11 @@ impl Store {
     /// Where the platform list taken with the catalog of sequence `seq` is kept.
     pub fn platforms_path(&self, seq: i64) -> PathBuf {
         self.dir.join("platforms").join(format!("{seq}.json"))
+    }
+
+    /// Where the list of cans taken with the catalog of sequence `seq` is kept.
+    pub fn cans_path(&self, seq: i64) -> PathBuf {
+        self.dir.join("cans").join(format!("{seq}.json"))
     }
 
     /// Takes the store's transaction lock, which its holder releases by dropping it, on
@@ -407,11 +437,22 @@ impl Store {
                 Some(listing)
             }
         };
-        Ok(Some(Trusted { catalog: cat, snapshot: c.snapshot, listing }))
+        let path = self.cans_path(state.sequence);
+        // A catalog that a rack from before the first list of cans took has none until it is fetched again.
+        let cans = match (&listing, read_optional(&path)?) {
+            (Some(files), Some(list)) => {
+                let (list, cans) = accept_cans(&self.root, &list, &c.snapshot, &cat.parsed.owners, &files.files, None)
+                    .map_err(|e| Error::wrap(Code::Io, e, format!("{} is not the list of cans of the catalog this rack trusts: remove it to fetch it afresh", path.display())))?;
+                cat.join(list);
+                Some(cans)
+            }
+            _ => None,
+        };
+        Ok(Some(Trusted { catalog: cat, snapshot: c.snapshot, listing, cans }))
     }
 
-    /// Which platform list a fetched envelope needs beside it to be accepted: that of its number, or none
-    /// when it is the trusted catalog again and its list is kept. An envelope that the registry's key did
+    /// Which lists a fetched envelope needs beside it to be accepted: those of its number, or none
+    /// when it is the trusted catalog again and both are kept. An envelope that the registry's key did
     /// not sign is refused, before its number is read.
     pub fn list_wanted(&self, envelope: &[u8]) -> Result<Option<i64>> {
         let _lock = self.lock()?;
@@ -420,19 +461,22 @@ impl Store {
             let reason = if c.key_matches { Reason::BadSignature } else { Reason::WrongKey };
             return Err(refused(reason));
         };
-        let kept = self.trusted()?.is_some_and(|t| t.listing.is_some() && t.snapshot.payload_hash == c.snapshot.payload_hash);
+        let kept = self.trusted()?.is_some_and(|t| t.listing.is_some() && t.cans.is_some() && t.snapshot.payload_hash == c.snapshot.payload_hash);
         Ok((!kept).then_some(cat.parsed.sequence))
     }
 
-    /// Decides on a fetched envelope, and on the platform list fetched beside it, against the trusted state at
-    /// time `now`. Both are taken and recorded, or neither: on refusal nothing changes, and the reason is
-    /// returned as a failure with its code. Only the trusted catalog again, whose list is kept
-    /// ([`Store::list_wanted`]), needs no list.
-    pub fn accept(&self, envelope: &[u8], list: Option<&[u8]>, now: Time) -> Result<Catalog> {
+    /// Decides on a fetched envelope, and on the lists fetched beside it, against the trusted state at
+    /// time `now`. All three are taken and recorded, or none: on refusal nothing changes, and the reason is
+    /// returned as a failure with its code. Only the trusted catalog again, whose lists are kept
+    /// ([`Store::list_wanted`]), needs none.
+    pub fn accept(&self, envelope: &[u8], lists: Option<Lists>, now: Time) -> Result<Catalog> {
         let _lock = self.lock()?;
-        let (prior, listed, kept) = match self.trusted()? {
-            Some(t) => (Some(t.snapshot), t.listing, t.catalog.platforms),
-            None => (None, None, None),
+        let (prior, listed, cans_listed, kept) = match self.trusted()? {
+            Some(t) => {
+                let whole = t.listing.is_some() && t.cans.is_some();
+                (Some(t.snapshot), t.listing, t.cans, whole.then_some(t.catalog))
+            }
+            None => (None, None, None, None),
         };
         let (c, cat) = examine(&self.root, envelope)?;
         if let Verdict::Reject(reason) = decide(prior.as_ref(), &c, now.unix()) {
@@ -447,15 +491,18 @@ impl Store {
         }
         let mut cat = cat.expect("an accepted catalog's signature verified");
         let again = prior.is_some_and(|p| p.sequence == cat.parsed.sequence);
-        cat.platforms = Some(match list {
-            Some(list) => {
-                let taken = accept_platforms(&self.root, list, &c.snapshot, listed.as_ref())?.0;
+        match lists {
+            Some(lists) => {
+                let (platforms, files) = accept_platforms(&self.root, lists.platforms, &c.snapshot, listed.as_ref())?;
+                let (cans, _) = accept_cans(&self.root, lists.cans, &c.snapshot, &cat.parsed.owners, &files.files, cans_listed.as_ref())?;
                 // Kept first: a rack that ends here leaves the trusted catalog as it was.
-                self.keep(&self.platforms_path(cat.parsed.sequence), list)?;
-                taken
+                self.keep(&self.platforms_path(cat.parsed.sequence), lists.platforms)?;
+                self.keep(&self.cans_path(cat.parsed.sequence), lists.cans)?;
+                cat.platforms = Some(platforms);
+                cat.join(cans);
             }
-            None => kept.filter(|_| again).ok_or_else(|| Error::new(Code::Internal, format!("catalog {} was given without its platform list", cat.parsed.sequence)))?,
-        });
+            None => cat = kept.filter(|_| again).ok_or_else(|| Error::new(Code::Internal, format!("catalog {} was given without the lists beside it", cat.parsed.sequence)))?,
+        }
         if !again {
             self.record(&cat)?;
         }
@@ -520,6 +567,21 @@ impl Store {
         let cat = self.verify_snapshot(envelope, seq, payload_sha256)?;
         self.keep(&self.catalog_path(seq), envelope)?;
         Ok(cat)
+    }
+
+    /// Adds to an earlier snapshot, which a lock names, the list of cans that stood beside it: the fetched one, which is
+    /// then kept, or the one that is kept. It says whether there was one.
+    pub fn join_snapshot(&self, cat: &mut Catalog, fetched: Option<&[u8]>) -> Result<bool> {
+        let _lock = self.lock()?;
+        let path = self.cans_path(cat.parsed.sequence);
+        let kept = if fetched.is_some() { None } else { read_optional(&path)? };
+        let Some(envelope) = fetched.or(kept.as_deref()) else { return Ok(false) };
+        let list = cans_beside(&self.root, envelope, cat.parsed.sequence, &payload_hash(&cat.payload))?;
+        if fetched.is_some() {
+            self.keep(&path, envelope)?;
+        }
+        cat.join(list);
+        Ok(true)
     }
 
     fn verify_snapshot(&self, envelope: &[u8], seq: i64, payload_sha256: &str) -> Result<Catalog> {

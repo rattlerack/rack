@@ -262,7 +262,7 @@ impl Fixture {
     /// Serves a catalog of the synthetic toolchains given, with their states.
     fn serve(&self, toolchains: &[(&str, Status)]) -> Catalog {
         let issued = Time::now().add(-60);
-        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None };
+        let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None, before_cans: None };
         for (id, status) in toolchains {
             let syn = SyntheticToolchain::new(id);
             let archive = syn.archive();
@@ -670,8 +670,8 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     std::fs::write(&record_file, rack_schema::canonical(&on_github.value()).unwrap()).unwrap();
     assert!(f.cli(0, &["registry", "add-platform", "--repo", &repo_s, "--record", &record_s]).contains("\"change\":\"add-platform-file\""));
 
-    // deploy signs the next snapshot and its platform list, and serves the snapshot as the origin's latest.
-    let [snapshots, lists] = [rack_publish::SNAPSHOTS_DIR, rack_publish::PLATFORMS_DIR].map(|of| repo.join(rack_publish::STATE_DIR).join(of));
+    // deploy signs the next snapshot and the lists beside it, and serves the snapshot as the origin's latest.
+    let [snapshots, lists, cans_lists] = [rack_publish::SNAPSHOTS_DIR, rack_publish::PLATFORMS_DIR, rack_publish::CAN_LISTS_DIR].map(|of| repo.join(rack_publish::STATE_DIR).join(of));
     let mut sequence = 0;
     let mut deploy = || {
         sequence += 1;
@@ -694,7 +694,15 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
             args.extend(["--previous", &before]);
         }
         f.cli(0, &args);
-        rack_registrytest::serve_envelopes(&f.origin, sequence, std::fs::read(&signed).unwrap(), std::fs::read(&list_signed).unwrap());
+        let of = |n: i64| cans_lists.join(format!("{n}.json")).to_string_lossy().into_owned();
+        let (cans, cans_signed, before) = (out.join(rack_publish::CANS_FILE).to_string_lossy().into_owned(), of(sequence), of(sequence - 1));
+        let mut args = vec!["registry", "sign", "--payload", &cans, "--catalog", &signed, "--platforms", &list_signed, "--key", key_file.to_str().unwrap(), "--out", &cans_signed];
+        if sequence > 1 {
+            assert!(f.cli(2, &args).contains("give the signed one it follows"));
+            args.extend(["--previous", &before]);
+        }
+        f.cli(0, &args);
+        rack_registrytest::serve_envelopes(&f.origin, sequence, std::fs::read(&signed).unwrap(), std::fs::read(&list_signed).unwrap(), std::fs::read(&cans_signed).unwrap());
     };
     deploy();
     f.cli(0, &["toolchain", "install", "0.1.0"]);

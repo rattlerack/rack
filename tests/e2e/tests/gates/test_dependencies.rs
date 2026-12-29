@@ -39,7 +39,7 @@ pub fn cans_of_the_tests_are_spared_to_a_user() -> Outcome {
     runner.test_deps.insert("gauge".into(), "1.0.0".into());
     let records = publish(Some(&origin), &[gauge, tested, runner], issued).unwrap();
     let of_gauge = records[0].archive.url.clone();
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: records, files: vec![], before: None });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: records, files: vec![], before: None, before_cans: None });
     let site = Site::new("e2e-test-dependencies", &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
