@@ -13,6 +13,8 @@
 //! | `RACK_E2E_RATTLE` | the folder `rattle` of the source that the toolchain is built from, which may be written in, for the gate that has Rattle check kept proof files again |
 //! | `RACK_E2E_ANTT_CORE` | the `antt-core` built from that source, for the same gate |
 //! | `RACK_E2E_RACK_BEFORE` | a rack from before programs were published, with the same trust root, for what it makes of a catalog with one |
+//! | `RACK_E2E_OLDER_RACKS` | racks of earlier releases, parted by colons, with the same trust root, for what they make of a registry with a list of cans |
+//! | `RACK_E2E_LOCK` | a file that is locked while a rack runs in a scope of its own, where others build on the host too |
 //! | `RACK_E2E_SLICE` | a slice of systemd's for every rack that is started, for a limit on the memory of all together; without it, the user's own |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |
 //! | `RACK_MEASURES_OUT` | a folder for the raw times of section 11's measurements |
@@ -262,7 +264,15 @@ impl Place {
     /// sandbox requires.
     pub fn scoped(&self, rack: &Path, dir: &Path, args: &[&str]) -> Command {
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR must name the user's runtime folder, for systemd-run --user");
-        let mut c = Command::new("systemd-run");
+        // Another process of the scope would keep rack from it, so the lock is held from outside.
+        let mut c = match std::env::var_os("RACK_E2E_LOCK") {
+            None => Command::new("systemd-run"),
+            Some(lock) => {
+                let mut c = Command::new("flock");
+                c.arg(lock).arg("systemd-run");
+                c
+            }
+        };
         c.args(["--user", "--scope", "-p", "Delegate=yes", "--quiet"]);
         // A scope is beside the one that this runs in, and not under its limits.
         c.args(std::env::var("RACK_E2E_SLICE").ok().map(|slice| format!("--slice={slice}")));

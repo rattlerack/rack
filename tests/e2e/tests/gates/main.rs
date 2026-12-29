@@ -6,6 +6,8 @@
 //!
 //! - `embeds_the_fixture_root` runs anywhere, with `RACK_E2E_RACK`;
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
+//! - `older_racks_read_the_catalog_alone` needs those names and that port, and older racks in `RACK_E2E_OLDER_RACKS`;
+//! - `older_racks_build_as_before` needs all that, and a supported host with the real toolchain;
 //! - `published_cans_take_another_toolchain` needs a second real toolchain too, in `RACK_E2E_ARCHIVE_BEFORE`;
 //! - `verify_keeps_the_proof_files` needs a host with 20 GiB of memory, and is skipped on a smaller one;
 //! - `several_builds_keep_the_proof_files` needs that and a toolchain whose rules can;
@@ -18,6 +20,7 @@ mod editor;
 mod failures;
 mod measures;
 mod old_catalog;
+mod older_racks;
 mod programs;
 mod projects;
 mod proof_files;
@@ -41,7 +44,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 26] = [
+    let tests: [Test; 28] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -63,6 +66,8 @@ fn main() {
         ("an_editor_is_told_what_a_check_finds", editor::an_editor_is_told_what_a_check_finds),
         ("a_real_build_is_seen_told_and_cancelled", terminal::a_real_build_is_seen_told_and_cancelled),
         ("a_year_old_catalog_stops_nothing", old_catalog::a_year_old_catalog_stops_nothing),
+        ("older_racks_read_the_catalog_alone", older_racks::older_racks_read_the_catalog_alone),
+        ("older_racks_build_as_before", older_racks::older_racks_build_as_before),
         ("t07_publication", publication::t07_publication),
         ("a_program_is_published_and_installed", programs::a_program_is_published_and_installed),
         ("seeds_and_the_example", seeds::seeds_and_the_example),

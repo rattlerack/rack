@@ -1,0 +1,177 @@
+//! What racks from before the list of cans make of a registry that has one (section 7.4). `RACK_E2E_OLDER_RACKS` names them,
+//! parted by colons: each built from its released source with the fixture registry's trust root. They read the catalog alone,
+//! so every can in it has to be of use to them, and one that is not there is said not to be listed.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rack_e2e::{Ran, Site, a_minute_ago, deploy, manifest_of, on_supported_host, public_origin, publish_toolchain, text};
+use rack_registrytest::{Catalog, Library, Outcome, SyntheticToolchain, fixtures, publish};
+use rack_schema::{CanRecord, Lock, LockedCan, LockedMember, Manifest};
+
+/// The racks to look at, or why there is none.
+fn older_racks() -> Result<Vec<PathBuf>, String> {
+    let all = std::env::var_os("RACK_E2E_OLDER_RACKS").ok_or("needs RACK_E2E_OLDER_RACKS, older racks with the fixture registry's trust root")?;
+    Ok(std::env::split_paths(&all).map(|p| p.canonicalize().unwrap_or_else(|e| panic!("{}: {e}", p.display()))).collect())
+}
+
+/// The fixture cans, and those of the list beside the catalog: `gnu`, under the GPL; `on_gnu`, under a licence that older
+/// racks know, which needs it; and `split`, whose 1.1.0 needs it and whose 1.0.0 does not.
+fn cans(toolchain: &str, origin: &rack_registrytest::Origin) -> Vec<CanRecord> {
+    let mut libraries = fixtures(toolchain, toolchain);
+    let base = libraries[0].clone();
+    let of = |name: &str, version: &str, deps: &[(&str, &str)]| Library {
+        name: name.into(),
+        version: version.into(),
+        deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+        ..base.clone()
+    };
+    libraries.extend([of("gnu", "1.0.0", &[]), of("on_gnu", "1.0.0", &[("gnu", "1.0.0")]), of("split", "1.0.0", &[("base", "1.0.0")]), of("split", "1.1.0", &[("gnu", "1.0.0")])]);
+    let mut records = publish(Some(origin), &libraries, a_minute_ago()).unwrap();
+    records.iter_mut().filter(|r| r.name == "gnu").for_each(|r| r.license = "GPL-3.0-or-later".into());
+    records
+}
+
+/// Writes a program that asks for these cans, and the lock that a rack makes of it from `catalog`.
+fn locked_project(dir: &Path, toolchain: &rack_schema::ToolchainManifest, catalog: &Catalog, deps: &[(&str, &str)]) {
+    let mut m = Manifest::new("app", "bin", "0.1.0", &toolchain.id);
+    m.dependencies = deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    let (module, build) = (rack_project::generate_module(&m, toolchain).unwrap(), rack_project::generate_build(&m, false).unwrap());
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/main.rt"), "fn main() {}\n").unwrap();
+    fs::write(dir.join("rack.toml"), m.text()).unwrap();
+    fs::write(dir.join("MODULE.bazel"), &module).unwrap();
+    fs::write(dir.join("BUILD.bazel"), &build).unwrap();
+    let mut cans: BTreeMap<String, LockedCan> = BTreeMap::new();
+    let mut asked: Vec<(String, String)> = m.dependencies.clone().into_iter().collect();
+    while let Some((name, version)) = asked.pop() {
+        let r = catalog.cans.iter().find(|r| r.name == name && r.version == version).unwrap();
+        asked.extend(r.dependencies.clone());
+        cans.insert(name.clone(), LockedCan { name, version, archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
+    }
+    let record = &catalog.toolchains[0];
+    let lock = Lock {
+        members: vec![LockedMember {
+            folder: ".".into(),
+            name: "app".into(),
+            manifest_sha256: rack_project::manifest_sha256(&m).unwrap(),
+            generated_module_sha256: rack_project::sha256(&module),
+            generated_build_sha256: rack_project::sha256(&build),
+        }],
+        registry_id: rack_registrytest::REGISTRY_ID.into(),
+        catalog_sequence: catalog.sequence,
+        catalog_payload_sha256: rack_registrytest::digest(&catalog.payload()),
+        toolchain_id: toolchain.id.clone(),
+        toolchain_archive_sha256: record.archive.sha256.clone(),
+        bazel_version: toolchain.bazel_version.clone(),
+        cans: cans.into_values().collect(),
+        upstream_inputs_sha256: catalog.files[0].upstream_inputs_sha256.clone(),
+    };
+    fs::write(dir.join("rack.lock"), rack_schema::canonical(&lock.value()).unwrap()).unwrap();
+}
+
+pub fn older_racks_read_the_catalog_alone() -> Outcome {
+    let racks = older_racks()?;
+    let origin = public_origin()?;
+    let toolchain = SyntheticToolchain::new("0.1.0");
+    let record = publish_toolchain(&origin, &toolchain.manifest, &toolchain.archive(), a_minute_ago());
+    let file = rack_registrytest::platform_record(&toolchain.manifest, &toolchain.archive(), rack_schema::LINUX_X86_64, a_minute_ago());
+    let catalog = Catalog { sequence: 1, issued: a_minute_ago(), previous: None, toolchains: vec![record], cans: cans("0.1.0", &origin), files: vec![file], before: None, before_cans: None };
+    deploy(&origin, &catalog);
+    let site = Site::new("e2e-older-racks", &origin);
+    for (i, rack) in racks.iter().enumerate() {
+        let place = site.place(&format!("rack-{i}"));
+        let version = place.command(rack, &place.home, &["--version"]).output().unwrap();
+        let version = String::from_utf8(version.stdout).unwrap().trim().to_string();
+        println!("== {version}");
+        let run = |dir: &Path, args: &[&str]| -> Ran { place.command(rack, dir, args).output().unwrap().into() };
+
+        // It takes the catalog, with all that it had before, and does not know the others.
+        let found = place.rack(rack, 0, &["search", ""]);
+        let names: Vec<&str> = found["cans"].as_array().unwrap().iter().map(|c| text(&c["name"])).collect();
+        assert!(names.contains(&"base") && names.contains(&"left") && !names.contains(&"gnu") && !names.contains(&"on_gnu"), "{version}: {names:?}");
+        // Of a can with a later version that it could not use, it finds the last one that it can.
+        assert_eq!(place.rack(rack, 0, &["info", "split"])["version"], "1.0.0", "{version}");
+        let gone = place.rack(rack, 5, &["info", "gnu"]);
+        assert_eq!((text(&gone["code"]), text(&gone["message"])), ("RESOLUTION", "the catalog lists no can gnu"), "{version}");
+
+        let work = place.work();
+        let app = work.join("app");
+        locked_project(&app, &toolchain.manifest, &catalog, &[("left", "1.0.0")]);
+        let added = run(&app, &["add", "split@1.0.0"]);
+        assert_eq!(added.code, 0, "{version}: {added:?}");
+        let refused = run(&app, &["add", "gnu@1.0.0"]);
+        println!("rack add gnu@1.0.0: exit {}: {}", refused.code, refused.stderr.trim());
+        assert!(refused.code == 5 && refused.stderr.contains("the catalog lists no release gnu@1.0.0"), "{version}: {refused:?}");
+
+        // A project that somebody with a newer rack locked.
+        for (name, deps, missing) in [("shared", ("gnu", "1.0.0"), "gnu@1.0.0"), ("through", ("on_gnu", "1.0.0"), "on_gnu@1.0.0")] {
+            let dir = work.join(name);
+            locked_project(&dir, &toolchain.manifest, &catalog, &[deps]);
+            let refused = run(&dir, &["fetch"]);
+            println!("rack fetch with {missing} in the lock: exit {}: {}", refused.code, refused.stderr.trim());
+            assert!(refused.code == 5 && refused.stderr.contains(&format!("{missing}, which the catalog does not list")), "{version}: {refused:?}");
+        }
+        // One whose own licence it does not know.
+        let own = work.join("own");
+        locked_project(&own, &toolchain.manifest, &catalog, &[]);
+        let manifest = fs::read_to_string(own.join("rack.toml")).unwrap();
+        fs::write(own.join("rack.toml"), manifest.replacen("toolchain = ", "license = \"GPL-3.0-or-later\"\ntoolchain = ", 1)).unwrap();
+        let refused = run(&own, &["add", "base@1.0.0"]);
+        println!("rack add in a project under the GPL: exit {}: {}", refused.code, refused.stderr.trim());
+        assert!(refused.code != 0 && refused.stderr.contains("license: \"GPL-3.0-or-later\" is not one of"), "{version}: {refused:?}");
+    }
+    Ok(())
+}
+
+/// A program that uses left, which needs base.
+const USER: &str = "//! Exits with left's level.\n\n#[total]\nfn main() -> u8 {\n    left::left()\n}\n";
+
+// On the real toolchain: a project that was locked before the registry had the list still builds once it has it, and a new lock
+// comes to the same releases.
+pub fn older_racks_build_as_before() -> Outcome {
+    let racks = older_racks()?;
+    if !on_supported_host() {
+        return Err("needs a supported host".into());
+    }
+    let archive = std::env::var_os("RACK_E2E_ARCHIVE").ok_or("needs RACK_E2E_ARCHIVE, the toolchain that the older racks ship with")?;
+    let archive = fs::read(&archive).unwrap_or_else(|e| panic!("{}: {e}", archive.display()));
+    let manifest = manifest_of(&archive);
+    let origin = public_origin()?;
+    let toolchain = publish_toolchain(&origin, &manifest, &archive, a_minute_ago());
+    drop(archive);
+    let all = cans(&manifest.id, &origin);
+    let plain: Vec<CanRecord> = all.iter().filter(|r| !matches!(r.name.as_str(), "gnu" | "on_gnu" | "split")).cloned().collect();
+    let before = Catalog { sequence: 1, issued: a_minute_ago(), previous: None, toolchains: vec![toolchain], cans: plain, files: vec![], before: None, before_cans: None };
+    let after = Catalog { cans: all, before_cans: None, ..before.next() };
+    let site = Site::new("e2e-older-builds", &origin);
+    for (i, rack) in racks.iter().enumerate() {
+        deploy(&origin, &before);
+        origin.remove(&format!("{}/catalog/cans/1.json", rack_registrytest::ORIGIN));
+        let place = site.place(&format!("rack-{i}"));
+        let version = place.command(rack, &place.home, &["--version"]).output().unwrap();
+        println!("== {}", String::from_utf8(version.stdout).unwrap().trim());
+        place.rack(rack, 0, &["toolchain", "install", &manifest.id]);
+        place.rack(rack, 0, &["toolchain", "default", &manifest.id]);
+        place.cli(rack, &place.work(), 0, &["init", "demo", "--kind", "bin"]);
+        let demo = place.work().join("demo");
+        fs::write(demo.join("src/main.rt"), USER).unwrap();
+        place.cli(rack, &demo, 0, &["add", "left@1.0.0"]);
+        let locked = place.cli(rack, &demo, 0, &["lock"]);
+        assert_eq!((&locked["catalogSequence"], cans_of(&locked)), (&serde_json::json!(1), vec!["base@1.0.0".to_string(), "left@1.0.0".into()]));
+
+        deploy(&origin, &after);
+        place.cli(rack, &demo, 0, &["build"]);
+        let again = place.cli(rack, &demo, 0, &["lock"]);
+        assert_eq!((&again["catalogSequence"], cans_of(&again)), (&serde_json::json!(2), cans_of(&locked)), "a new lock comes to other releases");
+        assert_eq!(text(&place.rack(rack, 5, &["info", "gnu"])["message"]), "the catalog lists no can gnu");
+        // Each has a toolchain of its own, of several gigabytes.
+        rack_project::remove_tree(&place.home).unwrap();
+    }
+    Ok(())
+}
+
+fn cans_of(result: &serde_json::Value) -> Vec<String> {
+    rack_e2e::cans(result)
+}

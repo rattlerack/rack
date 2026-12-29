@@ -265,9 +265,9 @@ fn test_add_names_the_licences_that_it_brings() {
     let of = |r: AddResult| r.brought.into_iter().map(|b| format!("{} {}", b.name, b.license)).collect::<Vec<_>>();
     let dir = f.project("app", "bin");
     // The tests have it first, which brings nothing to the program.
-    assert_eq!(of(add(&e, &dir, &["gnu@1.0.0".into()], true).unwrap()), ["gnu GPL-3.0-or-later"]);
-    assert_eq!(of(add(&e, &dir, &["on_gnu@1.0.0".into()], false).unwrap()), ["gnu GPL-3.0-or-later", "on_gnu Apache-2.0"]);
-    assert_eq!(of(add(&e, &dir, &["too@1.0.0".into()], false).unwrap()), ["too Apache-2.0"]);
+    assert_eq!(of(add(&e, &dir, &["gnu@1.0.0".into()], Table::Tests).unwrap()), ["gnu GPL-3.0-or-later"]);
+    assert_eq!(of(add(&e, &dir, &["on_gnu@1.0.0".into()], Table::Crate).unwrap()), ["gnu GPL-3.0-or-later", "on_gnu Apache-2.0"]);
+    assert_eq!(of(add(&e, &dir, &["too@1.0.0".into()], Table::Crate).unwrap()), ["too Apache-2.0"]);
 }
 
 // add --test puts a can in the table of the tests, remove and update find it in either, and a can is in one of the two.
