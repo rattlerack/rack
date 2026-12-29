@@ -810,6 +810,8 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     assert!(out.contains("\"owner\":\"alice\"") && out.contains("\"sourceRepo\":\"https://github.com/alice/hexbite\"") && out.contains(&built.archive.sha256), "info: {out}");
     assert!(out.contains(&format!("\"reviewed\":{}", review == ReviewPolicy::Required)), "info: {out}");
 
+    assert!(out.contains("\"license\":\"Apache-2.0\",\"licenseAsks\":[],\"licenseUnknown\":[]"), "info: {out}");
+
     // Yanked, it leaves search but keeps its record.
     std::fs::write(&entry_file, format!("{entry}yanked = \"a bug in decode\"\n")).unwrap();
     assert!(registry(&f, 0, "update", &[]).contains("\"change\":\"set-release\""), "update");
@@ -1199,4 +1201,39 @@ fn test_the_catalog_and_the_cans_come_from_the_registrys_host_and_the_toolchains
     assert_eq!(m.toolchain_policy.hosts, ["github.com", "release-assets.githubusercontent.com"]);
     let e = made("").err().expect("a rack that says no toolchain host is refused");
     assert!(e.code == Code::Signature && e.to_string().contains("toolchain origin"), "{e}");
+}
+
+// Whoever adds a can sees its licence, and in a line whether it asks something of whoever passes on a program.
+#[test]
+fn test_a_licence_that_asks_something_is_said() {
+    let f = Fixture::new("cli-licences");
+    let syn = SyntheticToolchain::new("0.1.0");
+    let (archive, issued) = (syn.archive(), Time::now().add(-60));
+    let toolchain = record(&syn.manifest, &archive, Status::Active, issued);
+    f.origin.put_toolchain(&toolchain, archive);
+    let mut cans = rack_registrytest::publish(Some(&f.origin), &rack_registrytest::fixtures("0.1.0", "0.1.0"), issued).unwrap();
+    cans.iter_mut().filter(|r| r.name == "base").for_each(|r| r.license = "GPL-3.0-or-later".into());
+    cans.iter_mut().filter(|r| r.name == "right").for_each(|r| r.license = "Later-1.0".into());
+    Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans, files: vec![], before: None, before_cans: None }.serve(&f.origin);
+    f.cli(0, &["toolchain", "install", "0.1.0"]);
+    let env = |_: Getenv, progress: &Progress| f.manager(progress);
+    let say = |dir: &Path, args: &[&str]| {
+        let ran = invoke_in(&env, dir, args);
+        assert_eq!(ran.code, 0, "{args:?}: {}", ran.stderr);
+        ran.stdout + &ran.stderr
+    };
+    let shown = say(f.home.path(), &["info", "base", "--version", "1.0.0"]);
+    assert!(shown.contains("licence:      GPL-3.0-or-later\n                it asks something of whoever passes on a program"), "{shown}");
+    assert!(say(f.home.path(), &["info", "right", "--version", "1.0.0"]).contains("this rack does not know what Later-1.0 asks"));
+    let left = say(f.home.path(), &["info", "left", "--version", "1.0.0"]);
+    assert!(left.contains("licence:      Apache-2.0\n  dependencies:"), "{left}");
+
+    say(f.home.path(), &["init", "app", "--kind", "bin"]);
+    let app = f.home.path().join("app");
+    // The can that is added asks nothing, and one that it needs does.
+    let added = say(&app, &["add", "left@1.0.0"]);
+    assert!(added.contains("left 1.0.0 or later, under Apache-2.0") && added.contains("base 1.0.0 is under GPL-3.0-or-later, which asks something"), "{added}");
+    say(&app, &["remove", "left"]);
+    let tests = say(&app, &["add", "--test", "left@1.0.0"]);
+    assert!(!tests.contains("asks something"), "a program has nothing of what its tests alone use: {tests}");
 }

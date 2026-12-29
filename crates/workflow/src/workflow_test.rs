@@ -202,7 +202,9 @@ fn test_add_and_remove() {
     let dir = f.project("app", "bin");
     let before = std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap();
     let r = add(&e, &dir, &["left@1.0.0".into()], false).unwrap();
-    assert_eq!(r, AddResult { cans: vec![("left".into(), "1.0.0".into())], lock_stale: true });
+    let of = |r: &AddResult| r.brought.iter().map(|b| format!("{}@{} {}", b.name, b.version, b.license)).collect::<Vec<_>>();
+    assert!(r.cans == [("left".to_string(), "1.0.0".to_string())] && r.lock_stale, "{r:?}");
+    assert_eq!(of(&r), ["base@1.0.0 Apache-2.0", "left@1.0.0 Apache-2.0"]);
     assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.get("left").map(String::as_str), Some("1.0.0"));
     assert_eq!(std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap(), before, "add changed MODULE.bazel: it resolves and generates nothing");
     add(&e, &dir, &["left@1.0.0".into()], false).expect("the same minimum again");
@@ -225,6 +227,26 @@ fn test_add_and_remove() {
     assert!(res.cans == [("base".to_string(), true)] && res.lock_stale, "remove: {res:?}");
     assert!(!remove(&e, &dir, &["base".into()]).unwrap().cans[0].1, "remove again");
     want_code("remove no-name", remove(&e, &dir, &["no-name".into()]), Code::InvalidArgument, "");
+}
+
+// What an addition brings is named with its licence, a can that the added one needs too; what the project has already is not.
+#[test]
+fn test_add_names_the_licences_that_it_brings() {
+    let f = Fixture::new();
+    let mut next = f.catalog.next();
+    let base = fixtures("0.1.0", "0.9.0").into_iter().find(|l| l.name == "base" && l.version == "1.0.0").unwrap();
+    let lib = |name: &str, deps: &[(&str, &str)]| rack_registrytest::Library { name: name.into(), deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(), ..base.clone() };
+    let mut new = rack_registrytest::publish(Some(&f.origin), &[lib("gnu", &[]), lib("on_gnu", &[("gnu", "1.0.0")]), lib("too", &[("gnu", "1.0.0")])], next.issued).unwrap();
+    new[0].license = "GPL-3.0-or-later".into();
+    next.cans.extend(new);
+    next.serve(&f.origin);
+    let e = f.env();
+    let of = |r: AddResult| r.brought.into_iter().map(|b| format!("{} {}", b.name, b.license)).collect::<Vec<_>>();
+    let dir = f.project("app", "bin");
+    // The tests have it first, which brings nothing to the program.
+    assert_eq!(of(add(&e, &dir, &["gnu@1.0.0".into()], true).unwrap()), ["gnu GPL-3.0-or-later"]);
+    assert_eq!(of(add(&e, &dir, &["on_gnu@1.0.0".into()], false).unwrap()), ["gnu GPL-3.0-or-later", "on_gnu Apache-2.0"]);
+    assert_eq!(of(add(&e, &dir, &["too@1.0.0".into()], false).unwrap()), ["too Apache-2.0"]);
 }
 
 // add --test puts a can in the table of the tests, remove and update find it in either, and a can is in one of the two.

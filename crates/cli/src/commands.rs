@@ -332,7 +332,7 @@ A build takes the results of that check; rack verify checks all again.",
         more: "Shows its owner and publisher, licence, dependencies, whether anyone but its author and
 the registry's maintainer reviewed it, the toolchains it was checked against, and its
 status, with every version of the can. -v adds the digests and addresses.",
-        result: "{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, dependencies, supportedToolchains, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
+        result: "{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, licenseAsks, licenseUnknown, dependencies, supportedToolchains, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
         ..PLAIN
     },
     Command {
@@ -342,11 +342,12 @@ status, with every version of the can. -v adds the digests and addresses.",
         what: "add cans to rack.toml as direct dependencies",
         more: "Each release must be active and checked with the project's toolchain. Another member of
 the workspace is added by its name alone, in the version it has. Nothing is resolved: the
-lock is then stale.
+lock is then stale. rack names each can that this brings to the project whose licence asks
+something of whoever passes on a program made with it, as the GPL and the MPL do.
 
 With --test they go to [test-dependencies]. The tests can use them and the crate itself
 cannot, and whoever uses the crate neither fetches nor proves them.",
-        result: "{name, minimum, lockStale} for one can, {cans: [{name, minimum}], lockStale} for several",
+        result: "{name, minimum, license, lockStale, licencesThatAsk: [{name, version, license, asking, unknown}]} for one can, {cans: [{name, minimum, license}], lockStale, licencesThatAsk} for several",
         ..PLAIN
     },
     Command {

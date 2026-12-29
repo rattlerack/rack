@@ -28,6 +28,7 @@ rack-registry.workspace = true
 rack-bazel.workspace = true
 rack-toolchain.workspace = true
 rack-publish.workspace = true
+rack-licenses.workspace = true
 rack-workflow.workspace = true
 rack-release.workspace = true
 rack-programs.workspace = true

@@ -293,9 +293,20 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
     match line.command.name {
         "add" => {
             let r = rack_workflow::add(&e, &dir, &asked, line.on("test"))?;
-            let of = |(n, v): &(String, String)| vec![("name", J::str(n)), ("minimum", J::str(v))];
-            let did = r.cans.iter().map(|(n, v)| format!("{n} {v} or later")).collect::<Vec<_>>().join(", ");
-            Ok(stale_note(Answer::did(one_or_all(&r.cans, of, r.lock_stale), format!("rack.toml requires {did}")), r.lock_stale))
+            // None where the can was there already, or is another member of the workspace.
+            let licence = |n: &str, v: &str| r.brought.iter().find(|b| b.name == n && b.version == v).map(|b| b.license.clone());
+            let of = |(n, v): &(String, String)| vec![("name", J::str(n)), ("minimum", J::str(v)), ("license", J::opt(&licence(n, v)))];
+            let did = r.cans.iter().map(|(n, v)| format!("{n} {v} or later{}", licence(n, v).map(|l| format!(", under {l}")).unwrap_or_default())).collect::<Vec<_>>().join("; ");
+            // A program that is passed on has nothing of what its tests alone use.
+            let passed_on = if line.on("test") { &[][..] } else { &r.brought[..] };
+            let asks = passed_on.iter().map(|b| (b, rack_licenses::Asks::of(&b.license))).filter(|(_, a)| !a.is_nothing()).collect::<Vec<_>>();
+            let mut result = one_or_all(&r.cans, of, r.lock_stale);
+            if let J::Obj(fields) = &mut result {
+                let each = asks.iter().map(|(b, a)| J::obj([("name", J::str(&b.name)), ("version", J::str(&b.version)), ("license", J::str(&b.license)), ("asking", J::strs(&a.asking)), ("unknown", J::strs(&a.unknown))]));
+                fields.push(("licencesThatAsk".into(), J::Arr(each.collect())));
+            }
+            let said = asks.iter().filter_map(|(b, a)| a.remark(&format!("{} {}", b.name, b.version), &b.license));
+            Ok(stale_note(said.fold(Answer::did(result, format!("rack.toml requires {did}")), Answer::more), r.lock_stale))
         }
         "remove" => {
             let r = rack_workflow::remove(&e, &dir, &asked)?;

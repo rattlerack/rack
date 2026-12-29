@@ -170,4 +170,8 @@ fn what_a_licence_asks_is_said_unless_a_choice_asks_nothing() {
         assert_eq!(asks(&format!("MIT AND {id}")).asking, [id]);
     }
     assert_eq!(asks("Later-1.0"), Asks { asking: vec![], unknown: vec!["Later-1.0".into()] });
+    let remark = |licence: &str| Asks::of(licence).remark("gnu 1.0.0", licence);
+    assert_eq!(remark("MIT OR GPL-3.0-only"), None);
+    assert!(remark("GPL-3.0-only").unwrap().starts_with("gnu 1.0.0 is under GPL-3.0-only, which asks something of whoever passes on a program"));
+    assert!(remark("Later-1.0 AND MIT").unwrap().contains("this rack does not know what Later-1.0 asks"));
 }

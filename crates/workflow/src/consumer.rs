@@ -86,7 +86,31 @@ pub(crate) fn refs(ps: &[LockedCan]) -> Vec<CanRef> {
 pub struct AddResult {
     /// Each can's name and minimum version, as they were asked for.
     pub cans: Vec<(String, String)>,
+    /// The cans that this brings to the crate, or to its tests, those that the added ones need among them, by name and
+    /// version. One that is there already, or is another member of the workspace, is not among them.
+    pub brought: Vec<Brought>,
     pub lock_stale: bool,
+}
+
+/// A can that an addition brings, with its licence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Brought {
+    pub name: String,
+    pub version: String,
+    pub license: String,
+}
+
+/// The releases that these requests lead to in the catalog, by name and version. One that the catalog lacks is left out:
+/// the lock says what cannot be resolved.
+fn reached(cat: &Catalog, from: impl IntoIterator<Item = (String, String)>) -> std::collections::BTreeMap<(String, String), String> {
+    let (mut met, mut next) = (std::collections::BTreeMap::new(), from.into_iter().collect::<Vec<_>>());
+    while let Some((name, version)) = next.pop() {
+        let Some(r) = record_of(cat, &name, &version) else { continue };
+        if met.insert((name, version), r.license.clone()).is_none() {
+            next.extend(r.dependencies.clone());
+        }
+    }
+    met
 }
 
 /// rack remove's result.
@@ -205,8 +229,12 @@ fn parse_requirements(all: &[String]) -> Result<Vec<(String, String)>> {
 /// of the two it belongs in is for the author to say.
 pub fn add(e: &Env, dir: &Path, requirements: &[String], tests: bool) -> Result<AddResult> {
     let cans = parse_requirements(requirements)?;
+    let mut brought = std::collections::BTreeMap::new();
     let stale = edit_manifests(e, dir, false, &mut |o, m| {
         let mut catalog = None;
+        // What only the tests have is no part of a program: a can that they had is new to the crate itself.
+        let own = |m: &Manifest| m.dependencies.clone().into_iter().chain(if tests { m.test_dependencies.clone() } else { Default::default() }).filter(|(name, _)| o.w.by_name(name).is_none()).collect::<Vec<_>>();
+        let before = own(m);
         let mut changed = false;
         for (name, minimum) in &cans {
             if *name == m.name {
@@ -238,9 +266,14 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String], tests: bool) -> Result<
             if tests { &mut m.test_dependencies } else { &mut m.dependencies }.insert(name.clone(), minimum.clone());
             changed = true;
         }
+        if let Some(cat) = &catalog {
+            let there = reached(cat, before);
+            brought.extend(reached(cat, own(m)).into_iter().filter(|(release, _)| !there.contains_key(release)));
+        }
         Ok(changed)
     })?;
-    Ok(AddResult { cans, lock_stale: stale })
+    let brought = brought.into_iter().map(|((name, version), license)| Brought { name, version, license }).collect();
+    Ok(AddResult { cans, brought, lock_stale: stale })
 }
 
 /// Removes direct dependencies (rack remove), the tests' too, together; a missing one changes nothing. Transitive
