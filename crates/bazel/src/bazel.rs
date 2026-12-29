@@ -1041,13 +1041,19 @@ mod tests {
             build(&Cancel::new(), ends, &w, &["//:a".into()], &[], &dir).1
         };
         let bound = crate::spec::BUILD_LIMITS.scratch_bytes as u64;
-        for (status, room, said, events) in [(38, 0, NO_SPACE, CUT), (1, 0, "", REFUSED_PROOF), (1, bound / 1024 - 1, NO_SPACE, REFUSED_PROOF), (135, 0, "", ""), (36, 0, "", "")] {
+        assert_eq!([false, true].map(|mac| crate::spec::full_below(bound, mac)), [16 << 20, 48 << 20]);
+        // What a Mac's disk of each size still showed when it refused a write of 1 MiB.
+        for (bytes, room) in [(64 << 20, 2_281_472), (1 << 30, 22_798_336), (4 << 30, 33_968_128), (16 << 30, 34_463_744)] {
+            assert!(room < crate::spec::full_below(bytes, true), "{bytes}");
+        }
+        let full = crate::spec::full_below(bound, cfg!(target_os = "macos"));
+        for (status, room, said, events) in [(38, 0, NO_SPACE, CUT), (1, 0, "", REFUSED_PROOF), (1, full - 1, NO_SPACE, REFUSED_PROOF), (135, 0, "", ""), (36, 0, "", "")] {
             let e = ran(&Ends(status, room, said, events)).unwrap_err();
             assert!(e.code == Code::Unfinished && e.message.starts_with("bazel build filled its scratch space of 16 GiB, so it did not finish, and that decides nothing"), "{status}: {e}");
             assert!(e.details["limit"].to_string() == "scratch" && e.details["scratchLeft"].to_string() == room.to_string(), "{e:?}");
         }
         for (status, room, said, events, code, says) in [
-            (1, bound / 1024, NO_SPACE, REFUSED_PROOF, Code::ProofFailed, "a proof does not check"),
+            (1, full, NO_SPACE, REFUSED_PROOF, Code::ProofFailed, "a proof does not check"),
             (1, bound / 2, NO_SPACE, REFUSED_PROOF, Code::ProofFailed, "a proof does not check"),
             (1, bound / 2, NO_SPACE, CUT, Code::BuildFailed, "Bazel's build events do not parse"),
             (0, 0, "", CUT, Code::BuildFailed, "Bazel's build events do not parse"),

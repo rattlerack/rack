@@ -200,8 +200,10 @@ fn a_full_scratch_is_told_by_its_room_alone() -> Outcome {
     let said = full(ran(Spec { input: Some(large_input(&dir, 100 << 20)), command: cmd("echo ran"), ..Spec::default() }));
     assert!(said.contains("cannot stage the input"), "{said}");
 
+    // A Mac's disk refuses a write while it still shows some room.
+    let full = if cfg!(target_os = "macos") { 4 << 20 } else { 64 << 10 };
     let (res, told, _) = of("head -c 100000000 /dev/zero > /scratch/fill; exit 0");
-    assert!(told.is_none() && res.exit_code == 0 && res.least_room.is_some_and(|room| room < 64 << 10), "a command that passed: {res:?}");
+    assert!(told.is_none() && res.exit_code == 0 && res.least_room.is_some_and(|room| room < full), "a command that passed: {res:?}");
     let (res, told, said) = of("echo No space left on device >&2; exit 1");
     assert!(told.is_none() && said.contains("No space left") && res.least_room.is_some_and(|room| room > 48 << 20), "a scratch with room: {res:?}");
 

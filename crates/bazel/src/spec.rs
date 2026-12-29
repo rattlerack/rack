@@ -202,11 +202,15 @@ pub struct Gather {
 /// Where an export holds what was gathered.
 pub const GATHERED: &str = "gathered";
 
-/// A scratch was full when at some look less than one part in this many was left of it: 16 MiB of 16 GiB. It is not nothing at
-/// all, since the init looks only now and then, and a Mac's disk may keep a little to itself. Two kinds of full scratch are missed,
-/// and end as the failure that came of them: one that has room again before the next look, 5 ms later, and one that refuses a
-/// single large reservation (fallocate) with room left.
-const FULL: u64 = 1024;
+/// A scratch of `bytes` was full when at some look less than this was left of it: of 16 GiB, 16 MiB on Linux and 48 MiB on a Mac.
+/// It is not nothing at all, since the init looks only now and then. A Mac's disk besides refuses every write while it still shows
+/// room: 1.8 MiB of 64 MiB, 21 MiB of 1 GiB, and 32.1 MiB of 4 GiB and of 16 GiB, as measured on macOS 27.2 with disks like the
+/// sandbox's. The curve between those sizes is ours, not a documented one, with room for a refused write of 1 MiB.
+/// Two kinds of full scratch are missed, and end as the failure that came of them: one that has room again before the next look,
+/// 5 ms later, and one that refuses a single large reservation (fallocate) with room left.
+pub(crate) fn full_below(bytes: u64, mac: bool) -> u64 {
+    bytes / 1024 + if mac { (bytes / 16).min(32 << 20) } else { 0 }
+}
 
 /// A failure tells the room that was left when it was less than one part in this many, so that one near the bound can be judged.
 const NEAR: u64 = 10;
@@ -290,7 +294,7 @@ impl RunResult {
     /// it, and a program may say of itself that a disk is full. A command that passed did not need more room.
     /// A failure that has another cause, in a run that came so near to its bound, is told as this one too: with more room it shows.
     pub fn scratch_filled(&self, what: &str, limits: &Limits, said: &str) -> Option<Error> {
-        let full = self.least_room.is_some_and(|room| room < limits.scratch_bytes as u64 / FULL);
+        let full = self.least_room.is_some_and(|room| room < full_below(limits.scratch_bytes as u64, cfg!(target_os = "macos")));
         (self.exit_code != 0 && full).then(|| {
             let e = Error::new(Code::Unfinished, format!("{what} filled its scratch space of {} GiB, {UNDECIDED}. It may have failed for a reason of its own too, which a run with room to spare shows", limits.scratch_bytes as f64 / (1u64 << 30) as f64));
             self.near_full(e, limits)

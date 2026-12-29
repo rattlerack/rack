@@ -280,8 +280,8 @@ it needs rack 0.337 or newer, and [an older rack refuses a published can that ha
 
 ### A build that fills its scratch space
 
-`scratchLeft` in the message is the fewest bytes that were free. The command may have failed for a reason of its own too, such as a proof
-that does not check: a run with room to spare shows it.
+`scratchLeft` in the message is the fewest bytes that were free. On a Mac a full scratch space still shows some, about 32 MiB of the 16 GiB, which
+nothing can use. The command may have failed for a reason of its own too, such as a proof that does not check: a run with room to spare shows it.
 
 - **In a workspace**, prove the members one at a time, those that others use first: `rack build --member NAME`. The next build takes
   their proofs, which needs less room than proving them.
