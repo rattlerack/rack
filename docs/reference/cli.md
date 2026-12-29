@@ -167,8 +167,8 @@ with their name in `details.field`.
 Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox
 (on Linux bubblewrap with fresh namespaces, read-only inputs and bounded scratch, inside a cgroup v2 of its own;
 on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)),
-with these limits: 24 GiB of memory, 1024 processes and threads, 12 cores,
-4 hours a build, 60 seconds a run, 10 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
+with these limits: 32 GiB of memory, 1024 processes and threads, 12 cores,
+4 hours a build, 60 seconds a run, 16 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
 the limit is there to stop a program that starts others without end. A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). On a Mac rack measures memory and processes, and Bazel is told how many cores to use while nothing holds it to that.
 
 For the cgroup on Linux rack starts itself in a scope of its own, which your systemd

@@ -161,8 +161,14 @@ fn a_folder_closed_to_roots_sandbox_is_named() -> Outcome {
 
 fn probe_holds_on_supported_host() -> Outcome {
     let s = sandbox()?;
-    let f = s.probe(&Cancel::new(), test_limits()).unwrap();
+    // With a build's limits, as rack doctor asks it.
+    let f = s.probe(&Cancel::new(), PROBE_LIMITS).unwrap();
     println!("probe: {f}");
+    assert_eq!(f.scratch_bytes, 16 << 30);
+    let mut op = s.cgroups.new_op(&PROBE_LIMITS).unwrap();
+    let memory = fs::read_to_string(op.dir.join("memory.max"));
+    op.remove().unwrap();
+    assert_eq!(memory.unwrap().trim(), (32u64 << 30).to_string());
     nothing_left(&s);
     Ok(())
 }

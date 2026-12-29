@@ -259,7 +259,7 @@ error: bazel build ran out of memory, so it did not finish, and that decides not
 
 - **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
   that starts many.
-- **Memory**: 24 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
+- **Memory**: 32 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
 
 In both, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four. It takes longer, and gives the same result.
 

@@ -36,7 +36,7 @@ pub struct Limits {
     pub timeout: Duration,
 }
 
-/// A build's or a test's limits: 24 GiB of memory, 1024 processes and threads, 12 CPUs, a 10 GiB
+/// A build's or a test's limits: 32 GiB of memory, 1024 processes and threads, 12 CPUs, a 16 GiB
 /// scratch tmpfs and 4 hours (N10).
 ///
 /// The processes and threads are about twice what 12 jobs can ask for at once, by thread counts sampled
@@ -47,13 +47,16 @@ pub struct Limits {
 /// nine cans used 267. None of it grows with the machine: there are at most `cpus` jobs, and what
 /// sizes itself by the processors it finds is told the jobs instead.
 ///
+/// The memory and the scratch are for a crate that is large by its rack.toml: one took 15.9 GB of memory, 9.6 GB of it scratch, on
+/// 2026-12-29 with toolchain 0.27.376, and larger ones are to be expected. A build that needs less takes no more.
+///
 /// The time is for a large program with every proof checked from nothing: about two hours are expected of
 /// one of 40 crates on 4 processors, and its longest single step does not get shorter with more of them.
 pub const BUILD_LIMITS: Limits = Limits {
-    memory_bytes: 24 << 30,
+    memory_bytes: 32 << 30,
     pids: 1024,
     cpus: 12,
-    scratch_bytes: 10 << 30,
+    scratch_bytes: 16 << 30,
     file_bytes: 10 << 30,
     output_bytes: 64 << 20,
     timeout: Duration::from_secs(4 * 60 * 60),
@@ -340,6 +343,23 @@ pub fn read_links(export_dir: &Path, tree: &str) -> Result<BTreeMap<String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A build, a run and rack doctor's probe have the same memory and scratch, and the pages give both.
+    #[test]
+    fn the_documentation_gives_the_memory_and_the_scratch() {
+        for limits in [BUILD_LIMITS, RUN_LIMITS, PROBE_LIMITS] {
+            assert_eq!((limits.memory_bytes, limits.scratch_bytes), (32 << 30, 16 << 30));
+        }
+        for (page, says) in [
+            (include_str!("../../../docs/reference/cli.md"), &["with these limits: 32 GiB of memory,", "16 GiB of output."][..]),
+            (include_str!("../../../docs/reference/release.md"), &["| Sandbox | 32 GiB of memory,", "16 GiB of output and scratch;"]),
+            (include_str!("../../../docs/how-to/troubleshoot.md"), &["- **Memory**: 32 GiB,"]),
+        ] {
+            for says in says {
+                assert!(page.contains(says), "{says}");
+            }
+        }
+    }
 
     /// The pages that a person looks the limits up in give the ones that rack holds to.
     #[test]
