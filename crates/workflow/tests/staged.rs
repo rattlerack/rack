@@ -663,7 +663,9 @@ fn a_step_that_a_signal_ended_decides_nothing() -> Outcome {
     let good = fs::read_to_string(dir.join("src/lib.rt")).unwrap();
     edit(&dir.join("src/lib.rt"), "ensures { result ≡ specs.clamped value low high }", "ensures { result ≡ value }");
     let e = build_staged(&Cancel::new(), &s, &st, &home.path().join("out-false")).1.unwrap_err();
-    assert!(e.code == Code::ProofFailed && e.to_string().contains("a proof does not check: //:example (RattleTheorem)") && !e.failures.is_empty(), "{e}");
+    // The crate's theorem and the one with its tests both rest on the contract, and Bazel stops at whichever of the two fails first.
+    let refused = ["//:example", "//:example.tests"].map(|target| format!("a proof does not check: {target} (RattleTheorem)"));
+    assert!(e.code == Code::ProofFailed && refused.iter().any(|says| e.to_string().contains(says)) && !e.failures.is_empty(), "{e}");
     fs::write(dir.join("src/lib.rt"), good).unwrap();
     let prepared = home.path().join("prepared");
     assert_eq!(quick(&s, &st, &prepared, None).0.unwrap(), Trial::Passed);
