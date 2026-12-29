@@ -23,24 +23,35 @@ fn every_open_licence_of_the_list_is_taken_and_no_other() {
     let t = table();
     assert_eq!(t.version, "3.29.0");
     let count = |f: &dyn Fn(&Standing) -> bool| t.licences.values().filter(|s| f(s)).count();
-    assert_eq!(count(&|s| matches!(s, Standing::Taken { .. })), 187, "the licences that the OSI approved or the FSF calls free");
+    assert_eq!(t.fedora, "1.75");
+    assert_eq!(count(&|s| matches!(s, Standing::Taken { .. })), 456, "the licences that the OSI approved, the FSF calls free or Fedora allows for code, and Libpng");
     assert_eq!(t.licences.len(), 740);
     for id in rack_schema::FIRST_LICENCES {
         assert_eq!(t.refuse(&expr(id)), None, "{id}");
     }
-    for s in ["GPL-3.0-or-later", "LGPL-2.1-only", "MIT OR Apache-2.0", "GPL-2.0-only WITH Classpath-exception-2.0", "MPL-2.0 AND (ISC OR 0BSD)"] {
+    for s in ["GPL-3.0-or-later", "LGPL-2.1-only", "MIT OR Apache-2.0", "GPL-2.0-only WITH Classpath-exception-2.0", "MPL-2.0 AND (ISC OR 0BSD)", "PSF-2.0", "bzip2-1.0.6", "libpng-2.0", "Libpng", "blessing", "GPL-1.0-or-later", "AGPL-1.0-or-later", "Info-ZIP"] {
         assert_eq!(t.refuse(&expr(s)), None, "{s}");
     }
     for (s, want) in [
         ("GPL-3.0", "GPL-3.0 does not say which licence is meant: say GPL-3.0-only or GPL-3.0-or-later"),
         ("MIT OR LGPL-2.1", "say LGPL-2.1-only or LGPL-2.1-or-later"),
-        ("BUSL-1.1", "BUSL-1.1 is not an open-source licence"),
-        ("CC-BY-NC-4.0", "CC-BY-NC-4.0 is not an open-source licence"),
+        ("BUSL-1.1", "BUSL-1.1 is not known to rack as an open-source licence: the OSI has not approved it, the FSF does not list it as free, and Fedora does not allow it for code"),
+        ("BSD-2-Clause-FreeBSD", "SPDX has withdrawn the identifier BSD-2-Clause-FreeBSD"),
+        ("any-OSI", "any-OSI is not known"),
         ("MIT AND Proprietary", "Proprietary is no licence of the SPDX list 3.29.0"),
         ("GPL-2.0-only WITH Classpath", "Classpath is no exception of the SPDX list"),
     ] {
         let why = t.refuse(&expr(s)).unwrap_or_else(|| panic!("{s} is taken")).to_string();
         assert!(why.contains(want), "{s}: {why}");
+    }
+}
+
+// Licences that keep a use, a field or a user out, and those that Fedora allows for content alone.
+#[test]
+fn what_is_not_open_source_stays_out() {
+    for id in ["SSPL-1.0", "BUSL-1.1", "Elastic-2.0", "FSL-1.1-MIT", "PolyForm-Noncommercial-1.0.0", "CC-BY-NC-4.0", "CC-BY-ND-4.0", "Hippocratic-2.1", "JSON", "CC-BY-3.0", "PDDL-1.0"] {
+        assert_eq!(table().refuse(&expr(id)), Some(Refusal::NotOpen(id.into())), "{id}");
+        assert_eq!(table().refuse(&expr(&format!("MIT OR {id}"))), Some(Refusal::NotOpen(id.into())), "MIT OR {id}");
     }
 }
 

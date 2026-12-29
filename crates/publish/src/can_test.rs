@@ -667,7 +667,7 @@ fn test_check_can_takes_every_open_licence() {
     }
     for (licence, files, rule, says) in [
         ("GPL-3.0", &[("LICENSE", "GPL-3.0-only")][..], RULE_LICENSE, "say GPL-3.0-only or GPL-3.0-or-later"),
-        ("BUSL-1.1", &[("LICENSE", "MIT")], RULE_LICENSE, "BUSL-1.1 is not an open-source licence"),
+        ("BUSL-1.1", &[("LICENSE", "MIT")], RULE_LICENSE, "BUSL-1.1 is not known to rack as an open-source licence"),
         ("Mine-1.0", &[("LICENSE", "MIT")], RULE_LICENSE, "Mine-1.0 is no licence of the SPDX list"),
         ("GPL-3.0-only", &[("LICENSE", "GPL-2.0-only")], RULE_LICENSE, "LICENSE is not the text of GPL-3.0-only"),
         ("LGPL-3.0-only", &[("LICENSE", "LGPL-3.0-only")], RULE_LICENSE, "lacks the text of GPL-3.0"),

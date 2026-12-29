@@ -1,5 +1,5 @@
 //! The licences a can may be under (specification section 5): every one of the SPDX licence list that the OSI has
-//! approved or the FSF calls free, alone or in an expression; the texts that a can under it holds, and whether its
+//! approved, the FSF calls free or Fedora allows for code, alone or in an expression; the texts that a can under it holds, and whether its
 //! licence files are those; and what it asks of whoever passes on a program made with the can.
 //!
 //! The decisions are the Lean model's (`formal/RackFormal/Licences.lean`), definition by definition: [`Table::refuse`],
@@ -41,9 +41,9 @@ pub fn letters(s: &str) -> String {
 pub enum Standing {
     /// It is an open-source licence, with the keys of the texts that a can under it holds.
     Taken { texts: Vec<String>, asks: bool },
-    /// SPDX has withdrawn it, since it does not say which of these is meant.
+    /// SPDX has withdrawn it: it does not say which of these is meant, or, when there are none, has another name now.
     Unclear { choices: Vec<String> },
-    /// Neither the OSI has approved it nor the FSF calls it free.
+    /// None of the lists that the table is made of has it as open source.
     NotOpen,
 }
 
@@ -60,8 +60,9 @@ impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refusal::UnknownLicence(id) => write!(f, "{id} is no licence of the SPDX list {}: https://spdx.org/licenses has them", table().version),
+            Refusal::UnclearLicence(id, choices) if choices.is_empty() => write!(f, "SPDX has withdrawn the identifier {id}: https://spdx.org/licenses says which one the licence has now"),
             Refusal::UnclearLicence(id, choices) => write!(f, "{id} does not say which licence is meant: say {}", choices.join(" or ")),
-            Refusal::NotOpen(id) => write!(f, "{id} is not an open-source licence: neither the OSI has approved it nor the FSF calls it free"),
+            Refusal::NotOpen(id) => write!(f, "{id} is not known to rack as an open-source licence: the OSI has not approved it, the FSF does not list it as free, and Fedora does not allow it for code"),
             Refusal::UnknownException(id) => write!(f, "{id} is no exception of the SPDX list {}: https://spdx.org/licenses/exceptions-index.html has them", table().version),
         }
     }
@@ -109,8 +110,10 @@ impl Asks {
 /// What this rack knows of the SPDX licence list.
 #[derive(Debug, Clone)]
 pub struct Table {
-    /// The version of the list.
+    /// The version of SPDX's list.
     pub version: String,
+    /// And of Fedora's.
+    pub fedora: String,
     pub licences: BTreeMap<String, Standing>,
     /// The key of each exception's text.
     pub exceptions: BTreeMap<String, String>,
@@ -131,12 +134,13 @@ impl Table {
     /// Reads the table as `examples/spdx.rs` writes it.
     #[doc(hidden)]
     pub fn read(data: &str) -> Table {
-        let mut t = Table { version: String::new(), licences: BTreeMap::new(), exceptions: BTreeMap::new(), templates: BTreeMap::new() };
+        let mut t = Table { version: String::new(), fedora: String::new(), licences: BTreeMap::new(), exceptions: BTreeMap::new(), templates: BTreeMap::new() };
         let split = |s: &str| s.split(',').map(str::to_string).collect::<Vec<_>>();
         for line in data.lines() {
             let words: Vec<&str> = line.split(' ').collect();
             match words[..] {
-                ["V", version] => t.version = version.into(),
+                ["V", version, fedora] => (t.version, t.fedora) = (version.into(), fedora.into()),
+                ["W", id] => drop(t.licences.insert(id.into(), Standing::Unclear { choices: vec![] })),
                 ["L", id, asks, texts] => drop(t.licences.insert(id.into(), Standing::Taken { texts: split(texts), asks: asks == "asks" })),
                 ["U", id, choices] => drop(t.licences.insert(id.into(), Standing::Unclear { choices: split(choices) })),
                 ["N", id] => drop(t.licences.insert(id.into(), Standing::NotOpen)),
