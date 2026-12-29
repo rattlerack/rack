@@ -145,7 +145,7 @@ impl Manager {
                 add(&mut r, "developer-tools", FAIL, "Apple's Command Line Tools are not installed: run `xcode-select --install`".into());
             }
             // What confines a build there is one thing, and the probe makes it whole.
-            match (h.sandbox)().and_then(|s| s.probe(cancel, h.probe_limits)) {
+            match (h.sandbox)().and_then(|s| s.probe(cancel, h.bounds(h.probe_limits)?)) {
                 Err(e) => add(&mut r, "sandbox", FAIL, e.to_string()),
                 Ok(facts) => add(&mut r, "sandbox", PASS, format!("the system's own: no file, network, service or process of yours in reach; {facts}")),
             }
@@ -259,7 +259,7 @@ impl Manager {
         if bwrap.is_err() || cgroups.is_err() {
             add(r, "sandbox", FAIL, "cannot confine a build without bubblewrap and delegated cgroups".into());
         } else {
-            match (h.sandbox)().and_then(|s| s.probe(cancel, h.probe_limits)) {
+            match (h.sandbox)().and_then(|s| s.probe(cancel, h.bounds(h.probe_limits)?)) {
                 Err(e) => add(r, "sandbox", FAIL, e.to_string()),
                 Ok(facts) => add(r, "sandbox", PASS, format!("user, mount, PID, IPC, UTS, cgroup and network namespaces; {facts}")),
             }

@@ -12,7 +12,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rack_bazel::{GIVEN_PATH, Limits, Spec};
+use rack_bazel::{GIVEN_PATH, Limits, MemoryBy, Spec};
 use rack_failure::{Code, Error, Result};
 use rack_workflow::{Compiled, Env};
 
@@ -27,6 +27,7 @@ const TOOLS: &str = "tools";
 /// The largest crates measured take 110 MB. A run lives as long as somebody asks it, and `rack lsp` ends it when an answer is late.
 const LIMITS: Limits = Limits {
     memory_bytes: 1 << 30,
+    memory_by: MemoryBy::Rack,
     pids: 32,
     cpus: 1,
     scratch_bytes: 16 << 20,

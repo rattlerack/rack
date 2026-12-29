@@ -68,8 +68,9 @@ structure Facts where
   toolchain : Bool
   /-- It was given the options that would be given now: the target, and the
   jobs and limits. These come from the machine and the processors that rack may
-  run on, never from what is free at the moment. How much memory Bazel plans for
-  is none of them: it orders the steps, and changes nothing that they make. -/
+  run on, never from what is free at the moment. The memory is none of them,
+  neither what Bazel plans for nor the bounds of a build's memory and of what it
+  writes: these order the steps or stop a build, and change nothing that is made. -/
   options : Bool
   /-- rack.lock is the one that it read. -/
   lock : Bool

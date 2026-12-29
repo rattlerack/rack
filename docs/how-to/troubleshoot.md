@@ -43,6 +43,8 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
   for complete checked builds and 10 GiB of disk for rack: free, or already holding its toolchains and cache.
   `doctor` reports what this host has. Its memory check fails below 11 GiB, since a machine with 12 GiB
   reports somewhat less.
+- **"nothing is run confined with less than"**: the computer, or the cgroup or container that rack runs in, has too little memory for any build. The
+  message says which, and how much it has. Give the container more.
 - **On a Mac**, `doctor` checks macOS 27 or later, Apple silicon, memory, disk, Apple's Command Line Tools (`xcode-select --install`) and the
   system's sandbox. "processes of a sandbox outlived it" names a folder that rack uses again only once they are gone: restart the Mac if they stay.
 - **setup**: another `rack` comes before the installed one on `PATH`, or the installed one is gone. Remove
@@ -260,13 +262,14 @@ error: bazel build filled its scratch space of 16 GiB, so it did not finish, and
 
 - **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
   that starts many.
-- **Memory**: 32 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
+- **Memory**: 32 GiB, or [on Linux what the computer or its cgroup can give](../reference/cli.md#confinement) if that is less: the error says which it was. Other programs
+  may leave it less still, so close what else uses memory, another rack among them. In a container or a cgroup, raise its limit.
   On Linux, what a build writes is kept in memory until it ends, up to 16 GiB, and the error says how much that was. The rest is
   what the proofs took: the largest theorem of a large crate can take more than 5 GiB. rack checks fewer proofs at once where there is
   less memory, by what the computer has, or by the limit of the cgroup that rack runs in, such as a container's. It does not know what other programs take.
 - **Scratch space**: 16 GiB, for all that one build writes: what it makes of every crate, and the files of its tests. A build of
   [`rack verify --proof-files`](../reference/cli.md#proof-files) that proves the toolchain's library has 22 GiB. It takes nothing of
-  your disk on Linux, where it is memory, and closing other programs gives no more of it.
+  your disk on Linux, where it is memory: a computer with less than that has less of it, and closing other programs gives no more.
   [Prove less at once](#a-build-that-fills-its-scratch-space).
 
 For the first two, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four, and `taskset -c 0-1 rack build` on two. It takes longer, and gives the same result.

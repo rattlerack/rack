@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::{Confine, LibraryProofs, Limits, Outcome, can_repo};
+use rack_bazel::{Confine, LibraryProofs, Limits, MemoryBy, Outcome, can_repo};
 use rack_progress::Progress;
 use rack_failure::{Code, Detail, Error, Failure, Place, Result};
 use rack_project::{BUILD_FILE, CrateCode, Foreign, Linked, Shown, Staging, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, RAN_OUT, RAN_SAID, SCRIPT_FILE, Member, NoVerdict, STATE_DIR, Workspace, member_path};
@@ -617,7 +617,7 @@ impl Staged {
             registries: vec![registry_in()],
             jobs: self.jobs,
             memory_mb: self.memory_mb,
-            limits: Limits { scratch_bytes: self.scratch_bytes(), ..self.limits },
+            limits: self.build_limits(),
             links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
             progress: self.progress.clone(),
             results: self.results.clone(),
@@ -774,9 +774,11 @@ impl Staged {
 
     /// What a build of the member `name` is told besides its files, in words to compare. The jobs come from the processors
     /// that rack may run on, and the rest is the same for every build of this rack. The memory that Bazel plans for only orders its
-    /// steps, so a build under another limit is still the one that would be made now.
+    /// steps, and the bounds of the memory and the scratch only let a build end or not. So one that was made under others
+    /// is still the one that would be made now, and they are left out.
     pub(crate) fn options(&self, name: &str) -> String {
-        format!("{} jobs={} {:?}", self.label(name, name), self.jobs, self.limits)
+        let limits = Limits { memory_bytes: 0, memory_by: MemoryBy::Rack, scratch_bytes: 0, ..self.limits };
+        format!("{} jobs={} {limits:?}", self.label(name, name), self.jobs)
     }
 
     fn run_staged(&self, cancel: &Cancel, s: &dyn Confine, input: &Path, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {
@@ -870,7 +872,7 @@ impl Staged {
     /// member, whichever takes the most. Only of a member is there something to do about it.
     fn what_fills_the_scratch(&self, sizes: &BTreeMap<String, u64>) -> Option<String> {
         let of = |m: &&Member| sizes.get(&m.manifest.name).copied().unwrap_or(0);
-        if !self.workspace.listed || sizes.values().sum::<u64>() < self.scratch_bytes() as u64 / 2 {
+        if !self.workspace.listed || sizes.values().sum::<u64>() < self.build_limits().scratch_bytes as u64 / 2 {
             return None;
         }
         let m = self.workspace.members.iter().max_by_key(of)?;
@@ -889,10 +891,11 @@ impl Staged {
         })
     }
 
-    /// The scratch that a build of this has: more where the toolchain's logic and library are proved in it for their proof files.
-    fn scratch_bytes(&self) -> i64 {
+    /// The limits of a build of this. Its scratch is larger where the toolchain's logic and library are proved in it for their proof files, as far
+    /// as the memory leaves room for that.
+    pub(crate) fn build_limits(&self) -> Limits {
         let proves_library = matches!(self.proof_files, Some(LibraryProofs::Here | LibraryProofs::Recorded));
-        self.limits.scratch_bytes + if proves_library { proof_files::SCRATCH } else { 0 }
+        if proves_library { self.limits.with_scratch(self.limits.scratch_bytes + proof_files::SCRATCH) } else { self.limits }
     }
 
     /// Proves the toolchain's logic and library alone, for the builds of a command that keeps proof files, and records the results.

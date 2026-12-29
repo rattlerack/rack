@@ -21,6 +21,8 @@ pub struct Limits {
     /// The sandbox's memory: on Linux memory.max, its tmpfs included; on a Mac what its processes hold
     /// together, which rack watches.
     pub memory_bytes: i64,
+    /// What the memory is bounded by.
+    pub memory_by: MemoryBy,
     /// The most processes and threads at once: on Linux pids.max; on a Mac rack watches them.
     pub pids: i64,
     /// cpu.max's quota, in whole CPUs. A Mac has no such limit.
@@ -36,8 +38,77 @@ pub struct Limits {
     pub timeout: Duration,
 }
 
+/// What a sandbox's memory is bounded by, which an error tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemoryBy {
+    /// The most that rack gives anywhere.
+    #[default]
+    Rack,
+    /// What the machine has.
+    Machine,
+    /// The limit of the cgroup that rack runs in, or of one above it.
+    Cgroup,
+}
+
+/// What a sandbox leaves of the machine's memory to the system and to other programs. It is no guarantee, since they may
+/// hold more. A larger share would stop builds that a machine of 12 GiB, the least that rack asks for, has room for.
+const LEFT_TO_THE_MACHINE: i64 = 1 << 30;
+/// What it leaves of a cgroup's limit to rack itself, which runs in the same cgroup: if a build could fill that, the kernel might end
+/// rack in place of the build, and nobody would be told why. rack held 16 MiB at the most in a build and a verify of a small project
+/// (2026-12-29), and it keeps what a build says, up to 64 MiB, more than once.
+const LEFT_TO_RACK: i64 = 256 << 20;
+/// How much less than its memory a sandbox's scratch may hold where it is memory too. A program that writes without
+/// end is then refused with no space left, as long as those beside it hold less than this.
+const BESIDE_THE_SCRATCH: i64 = 2 << 30;
+/// The least memory with which anything is run confined: some of it has to be left for the scratch.
+const LEAST_MEMORY: i64 = BESIDE_THE_SCRATCH + (512 << 20);
+
+fn gib(bytes: i64) -> String {
+    let n = format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
+    n.strip_suffix(".0").map(String::from).unwrap_or(n)
+}
+
+impl Limits {
+    /// These limits on a Linux machine with `machine` bytes of memory, where rack's cgroups let it have `cap` bytes, if they
+    /// set a limit. What is free at the moment has no part in it.
+    pub fn within(self, machine: u64, cap: Option<u64>) -> Limits {
+        let bytes = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        let machine = (bytes(machine) - LEFT_TO_THE_MACHINE, MemoryBy::Machine);
+        let cap = cap.map(|cap| (bytes(cap) - LEFT_TO_RACK, MemoryBy::Cgroup));
+        let least = [Some((self.memory_bytes, self.memory_by)), Some(machine), cap].into_iter().flatten().min_by_key(|(bytes, _)| *bytes).expect("there are two at the least");
+        Limits { memory_bytes: least.0, memory_by: least.1, ..self }.with_scratch(self.scratch_bytes)
+    }
+
+    /// These limits with a scratch of `bytes`, or of as much as the memory leaves room for where the machine bounds that.
+    pub fn with_scratch(self, bytes: i64) -> Limits {
+        let room = if self.memory_by == MemoryBy::Rack { bytes } else { self.memory_bytes - BESIDE_THE_SCRATCH };
+        Limits { scratch_bytes: bytes.min(room), ..self }
+    }
+
+    /// The failure of a sandbox that would have too little memory for anything, by what bounds it.
+    pub(crate) fn too_little(&self) -> Option<Error> {
+        let (by, leaves) = match self.memory_by {
+            MemoryBy::Rack => return None,
+            MemoryBy::Machine => ("this machine", LEFT_TO_THE_MACHINE),
+            MemoryBy::Cgroup => ("the cgroup that rack runs in", LEFT_TO_RACK),
+        };
+        let least = gib(LEAST_MEMORY + leaves);
+        (self.memory_bytes < LEAST_MEMORY).then(|| Error::new(Code::UnsupportedHost, format!("{by} has {} GiB of memory for rack, and nothing is run confined with less than {least} GiB", gib(self.memory_bytes + leaves))).with("check", "memory"))
+    }
+
+    /// The limit on the memory, and what set it.
+    fn memory_said(&self) -> String {
+        let limit = format!("Its limit is {} GiB, ", gib(self.memory_bytes));
+        limit + &match self.memory_by {
+            MemoryBy::Rack => "the most that rack gives a build".to_string(),
+            MemoryBy::Machine => format!("this machine's memory less the {} GiB that rack leaves to the rest", gib(LEFT_TO_THE_MACHINE)),
+            MemoryBy::Cgroup => "what the cgroup that rack runs in may have, less a little for rack itself".to_string(),
+        } + ", and other programs may have left it less"
+    }
+}
+
 /// A build's or a test's limits: 32 GiB of memory, 1024 processes and threads, 12 CPUs, a 16 GiB
-/// scratch tmpfs and 4 hours (N10).
+/// scratch tmpfs and 4 hours (N10). On Linux a smaller machine or cgroup gives less memory ([`Limits::within`]).
 ///
 /// The processes and threads are about twice what 12 jobs can ask for at once, by thread counts sampled
 /// on 2026-12-25 with toolchain 0.3.58, which may lie a little below the true peaks: 12 proof
@@ -54,6 +125,7 @@ pub struct Limits {
 /// one of 40 crates on 4 processors, and its longest single step does not get shorter with more of them.
 pub const BUILD_LIMITS: Limits = Limits {
     memory_bytes: 32 << 30,
+    memory_by: MemoryBy::Rack,
     pids: 1024,
     cpus: 12,
     scratch_bytes: 16 << 30,
@@ -350,9 +422,8 @@ impl RunResult {
         }
         if self.oom_kills > 0 {
             // The kernel counts here what it ends for want of the machine's memory too.
-            let gib = |bytes: i64| bytes as f64 / (1u64 << 30) as f64;
-            let scratch = self.scratch_held.map(|held| format!(". The files that it wrote are kept in memory until it ends, and took up to {:.1} GiB", gib(held))).unwrap_or_default();
-            let e = Error::new(Code::Unfinished, format!("{what} ran out of memory, {UNDECIDED}: the kernel ended one of its processes. Its limit is {} GiB, and this machine may have had less to give{scratch}", gib(limits.memory_bytes)));
+            let scratch = self.scratch_held.map(|held| format!(". The files that it wrote are kept in memory until it ends, and took up to {} GiB", gib(held))).unwrap_or_default();
+            let e = Error::new(Code::Unfinished, format!("{what} ran out of memory, {UNDECIDED}: the kernel ended one of its processes. {}{scratch}", limits.memory_said()));
             let fewer = fewer(jobs).map(|cpus| format!(", or run it on fewer CPUs, which takes less: put `taskset -c {cpus}` before the command")).unwrap_or_default();
             return Some(e.hint(format!("close what else uses memory, another rack among them{fewer}")).with("diagnostics", said()));
         }
@@ -436,6 +507,13 @@ mod tests {
                 assert!(page.contains(says), "{says}");
             }
         }
+        // What a smaller computer gives, by the example of the reference.
+        let small = BUILD_LIMITS.within(11980 << 20, None);
+        let says = format!("a build gets {} GiB, and may write {}. With\nless than {} GiB nothing is run", gib(small.memory_bytes), gib(small.scratch_bytes), gib(LEAST_MEMORY));
+        let left = format!("the computer's memory less {} GiB, or the limit of the cgroup that rack runs in, such as a container's, less {} MiB", gib(LEFT_TO_THE_MACHINE), LEFT_TO_RACK >> 20);
+        for says in [says, left, format!("all of that but {} GiB", gib(BESIDE_THE_SCRATCH))] {
+            assert!(include_str!("../../../docs/reference/cli.md").contains(&says), "{says}");
+        }
     }
 
     /// A build that ran out of memory says how much of it the scratch took, where that is memory, and names fewer
@@ -448,13 +526,44 @@ mod tests {
             (e.to_string(), e.hinted().unwrap().to_string())
         };
         let (message, hint) = said(Some(5681 << 20), 12);
-        assert!(message.ends_with("Its limit is 32 GiB, and this machine may have had less to give. The files that it wrote are kept in memory until it ends, and took up to 5.5 GiB"), "{message}");
+        assert!(message.ends_with("Its limit is 32 GiB, the most that rack gives a build, and other programs may have left it less. The files that it wrote are kept in memory until it ends, and took up to 5.5 GiB"), "{message}");
         assert!(hint.contains("`taskset -c 0-3`"), "{hint}");
         for (jobs, cpus) in [(5, "0-3"), (4, "0-1"), (3, "0"), (2, "0")] {
             assert!(said(None, jobs).1.contains(&format!("`taskset -c {cpus}`")), "{jobs}");
         }
         let (message, hint) = said(None, 1);
         assert!(!message.contains("kept in memory") && !hint.contains("taskset"), "{message} {hint}");
+    }
+
+    /// A build that ran out of memory is told which bound held, and one that would have next to none is refused, by the
+    /// same name, before anything is run.
+    #[test]
+    fn the_bound_that_held_is_named() {
+        const GIB: u64 = 1 << 30;
+        let said = |machine, cap| {
+            let ran = RunResult { exit_code: 1, oom_kills: 1, ..RunResult::default() };
+            ran.limit_reached("bazel build", &BUILD_LIMITS.within(machine, cap), 1, "").unwrap().to_string()
+        };
+        for (machine, cap, says) in [
+            (64 * GIB, None, "Its limit is 32 GiB, the most that rack gives a build,"),
+            (12 * GIB, Some(64 * GIB), "Its limit is 11 GiB, this machine's memory less the 1 GiB that rack leaves to the rest,"),
+            (64 * GIB, Some(10 * GIB), "Its limit is 9.8 GiB, what the cgroup that rack runs in may have, less a little for rack itself,"),
+        ] {
+            let message = said(machine, cap);
+            assert!(message.contains(says), "{message}");
+        }
+        for (machine, cap, says) in [
+            (3 * GIB, None, "this machine has 3 GiB of memory for rack, and nothing is run confined with less than 3.5 GiB"),
+            (64 * GIB, Some(2 * GIB), "the cgroup that rack runs in has 2 GiB of memory for rack, and nothing is run confined with less than 2.8 GiB"),
+            (64 * GIB, Some(0), "the cgroup that rack runs in has 0 GiB"),
+        ] {
+            let e = BUILD_LIMITS.within(machine, cap).validate().unwrap_err();
+            assert!(e.code == Code::UnsupportedHost && e.to_string().contains(says), "{e}");
+        }
+        for (machine, cap) in [(7 * GIB / 2, None), (64 * GIB, Some(11 * GIB / 4))] {
+            let least = BUILD_LIMITS.within(machine, cap);
+            assert!(least.validate().is_ok() && least.scratch_bytes == 512 << 20, "{least:?}");
+        }
     }
 
     /// The pages that say how much memory a build takes give the scratch's bound as rack holds to it.

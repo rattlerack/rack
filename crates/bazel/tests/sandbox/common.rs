@@ -29,7 +29,7 @@ pub const TESTS: [Test; 10] = [
 
 /// Small enough for a test host, and short.
 pub fn test_limits() -> Limits {
-    Limits { memory_bytes: 1 << 30, pids: 64, cpus: 2, scratch_bytes: 256 << 20, file_bytes: 128 << 20, output_bytes: 1 << 20, timeout: Duration::from_secs(60) }
+    Limits { memory_bytes: 1 << 30, memory_by: MemoryBy::Rack, pids: 64, cpus: 2, scratch_bytes: 256 << 20, file_bytes: 128 << 20, output_bytes: 1 << 20, timeout: Duration::from_secs(60) }
 }
 
 /// A host folder to bind, holding the files given.

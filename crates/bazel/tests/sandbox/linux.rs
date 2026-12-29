@@ -249,7 +249,7 @@ fn limits_hold() -> Outcome {
     let s = sandbox()?;
     type Check = fn(&RunResult, &str, &str) -> Option<&'static str>;
     type Case = (&'static str, fn(&mut Limits), &'static str, Check);
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (
             "memory",
             |l| {
@@ -258,6 +258,13 @@ fn limits_hold() -> Outcome {
             },
             "head -c 400M /dev/zero > /scratch/fill; echo wrote",
             |r, out, _| (r.oom_kills == 0 || out.contains("wrote")).then_some("filling memory past memory.max was not stopped by the OOM killer"),
+        ),
+        (
+            // On a machine of 3.5 GiB: the write is refused with most of the memory still free, and nothing is ended for it.
+            "a write without end",
+            |l| *l = Limits { timeout: l.timeout, ..BUILD_LIMITS.within(7 << 29, None) },
+            "cat /dev/zero > /scratch/fill; echo status=$?; rm /scratch/fill",
+            |r, out, errs| (r.oom_kills != 0 || !out.contains("status=1") || !errs.contains("No space left")).then_some("a write without end was not refused before the memory ran out"),
         ),
         (
             "the scratch's share",

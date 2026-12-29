@@ -440,6 +440,9 @@ fn another_lock_toolchain_option_or_rack_builds_again() {
     // Bazel only orders its steps by the memory that it plans for.
     let less = Env { memory_mb: e.memory_mb / 2, ..f.env() };
     run_on(&f, &less, &m, &dir).used_what_is_there();
+    // On another machine, or in another cgroup, a build has other bounds, and what it makes is the same.
+    let small = Env { limits: e.limits.within(12 << 30, None), ..f.env() };
+    run_on(&f, &small, &m, &dir).used_what_is_there();
     let more = Env { jobs: e.jobs + 1, ..f.env() };
     run_on(&f, &more, &m, &dir).built_since("the build's options have changed");
     let limits = Env { limits: rack_bazel::RUN_LIMITS, ..f.env() };

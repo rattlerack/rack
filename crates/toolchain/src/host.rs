@@ -80,7 +80,7 @@ pub struct Host {
     pub cgroups: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
     /// Makes the sandbox the doctor probes.
     pub sandbox: Box<dyn Fn() -> Result<Sandbox> + Send + Sync>,
-    /// The limits the doctor's probe establishes.
+    /// The limits the doctor's probe establishes, as far as this machine can give them.
     pub probe_limits: Limits,
     /// The free space for this user on the file system that holds a folder.
     pub free_bytes: FreeBytes,
@@ -286,10 +286,23 @@ impl Host {
     /// if that is less, without what a build takes besides its steps. What is free at the moment has no part in it, so it is
     /// the same from one build to the next.
     pub fn memory_to_plan(&self) -> Result<i64> {
-        let total = self.mem_total().map_err(|e| Error::wrap(Code::Io, e, "cannot read how much memory this computer has"))?;
+        let total = self.memory()?;
         let has = (self.memory_cap)()?.map_or(total, |cap| cap.min(total));
         let beside = if self.is_mac() { BESIDE_ON_MAC } else { BESIDE_ON_LINUX };
         Ok((has.saturating_sub(beside).clamp(LEAST_PLANNED, MOST_PLANNED) >> 20) as i64)
+    }
+
+    /// These limits as this machine can give them: on Linux with no more memory than it has, or than rack's cgroups let it
+    /// have. A Mac's stay as they are: its scratch is on the disk, and it compresses and swaps memory, so that a build may hold more than there is.
+    pub fn bounds(&self, limits: Limits) -> Result<Limits> {
+        if self.is_mac() {
+            return Ok(limits);
+        }
+        Ok(limits.within(self.memory()?, (self.memory_cap)()?))
+    }
+
+    fn memory(&self) -> Result<u64> {
+        self.mem_total().map_err(|e| Error::wrap(Code::Io, e, "cannot read how much memory this computer has"))
     }
 
     pub(crate) fn mem_total(&self) -> io::Result<u64> {

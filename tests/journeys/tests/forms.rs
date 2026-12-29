@@ -281,7 +281,10 @@ fn a_full_scratch_is_what_the_failure_names() {
     let w = world("filled");
     for command in ["build", "test", "verify", "check"] {
         let e = w.rack("app", &[command]).build("filled").terminals(false, false, false).run();
-        for says in ["filled its scratch space of 16 GiB, so it did not finish, and that decides nothing about the code or its proofs", "hint: prove less at once", "limit: scratch", "scratchLeft: 0"] {
+        // Its size is 16 GiB, or less where the memory that these tests may use leaves no room for that.
+        let size = e.stderr.split_once("filled its scratch space of ").and_then(|(_, rest)| rest.split_once(" GiB, so it did not finish, and that decides nothing about the code or its proofs")).map(|(size, _)| size.parse::<f64>().unwrap());
+        assert!(size.is_some_and(|size| size > 0.0 && size <= 16.0), "{command}: {e:?}");
+        for says in ["hint: prove less at once", "limit: scratch", "scratchLeft: 0"] {
             assert!(e.stderr.contains(says), "{command}: {says}: {e:?}");
         }
         assert!(e.code == 10 && !e.stderr.contains("does not check"), "{command}: {e:?}");

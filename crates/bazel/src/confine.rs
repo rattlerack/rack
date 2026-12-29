@@ -22,6 +22,9 @@ use crate::spec::{Gather, HOME_PATH, Limits, Over, PROGRAMS_PATH, RunResult, SCR
 
 impl Limits {
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(e) = self.too_little() {
+            return Err(e);
+        }
         if self.memory_bytes <= 0 || self.pids <= 0 || self.cpus <= 0 || self.scratch_bytes <= 0 || self.file_bytes <= 0 || self.output_bytes <= 0 || self.timeout.is_zero() {
             return Err(Error::new(Code::Internal, format!("sandbox limits must all be positive: {self:?}")));
         }

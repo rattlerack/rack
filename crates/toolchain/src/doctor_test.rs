@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use rack_bazel::Limits;
 use rack_failure::{Code, Error};
 use rack_registrytest::SyntheticToolchain;
 use rack_schema::Status;
@@ -293,6 +294,39 @@ fn bazel_plans_for_the_memory_that_there_is() {
         h.mac_memory = Box::new(move || Ok(total << 30));
         assert_eq!(h.memory_to_plan().unwrap(), want, "a Mac of {total} GiB");
     }
+}
+
+// A build gets what rack gives at the most, or less on a small machine or in a small cgroup, and never a scratch that alone could fill
+// its memory. Doctor's probe asks for the same. In MiB: a machine of 12 GiB reports about 11.7, and a build may have all of that but 1 GiB.
+#[test]
+fn a_build_gets_no_more_than_the_machine_can_give() {
+    let mut f = Fixture::new("bounds");
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+    let most = rack_bazel::BUILD_LIMITS;
+    let mib = |l: Limits| (l.memory_bytes >> 20, l.scratch_bytes >> 20);
+    for (total, cap, memory, scratch) in [
+        (11980u64, None, 10956, 8908),
+        (15974, None, 14950, 12902),
+        (23961, None, 22937, 16384),
+        (48128, None, 32768, 16384),
+        (48128, Some(10240u64), 9984, 7936),
+        (11980, Some(48128), 10956, 8908),
+    ] {
+        fs::write(f.m.host.root.join("proc/meminfo"), format!("MemTotal:       {} kB\nMemAvailable:       1024 kB\n", total << 10)).unwrap();
+        f.m.host.memory_cap = Box::new(move || Ok(cap.map(|mib| mib << 20)));
+        for limits in [most, rack_bazel::RUN_LIMITS, rack_bazel::PROBE_LIMITS] {
+            let got = f.m.host.bounds(limits).unwrap();
+            assert_eq!(mib(got), (memory, scratch), "{total} MiB, limited to {cap:?}");
+            assert_eq!(Limits { memory_bytes: limits.memory_bytes, memory_by: limits.memory_by, scratch_bytes: limits.scratch_bytes, ..got }, limits);
+        }
+        // A run that needs a larger scratch gets it as far as there is room.
+        let larger = f.m.host.bounds(most).unwrap().with_scratch(22 << 30);
+        assert_eq!(mib(larger).1, if memory == 32768 { 22528 } else { memory - 2048 });
+    }
+    // A Mac's build may hold more than there is.
+    let h = &mut f.m.host;
+    (h.os, h.arch, h.mac_memory) = ("macos".into(), "arm64".into(), Box::new(|| Ok(12 << 30)));
+    assert_eq!(h.bounds(most).unwrap(), most);
 }
 
 // The disk check asks for what a toolchain and a checked build need (section 1.3: 10 GiB free), not

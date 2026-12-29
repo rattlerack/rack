@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rack_bazel::{Limits, Spec, TOOLCHAIN_PATH};
+use rack_bazel::{Limits, MemoryBy, Spec, TOOLCHAIN_PATH};
 use rack_failure::{Code, Error, Result};
 use rack_project::{HELD, Home};
 use rack_toolchain::{Installed, Inventory};
@@ -26,7 +26,7 @@ use crate::{place, wire};
 
 /// The bounds of a server, which lives as long as its editor: a session's worth of output, and no limit on its time.
 const LIMITS: Limits =
-    Limits { memory_bytes: 8 << 30, pids: 128, cpus: 4, scratch_bytes: 2 << 30, file_bytes: 1 << 30, output_bytes: 64 << 30, timeout: Duration::from_secs(365 * 24 * 60 * 60) };
+    Limits { memory_bytes: 8 << 30, memory_by: MemoryBy::Rack, pids: 128, cpus: 4, scratch_bytes: 2 << 30, file_bytes: 1 << 30, output_bytes: 64 << 30, timeout: Duration::from_secs(365 * 24 * 60 * 60) };
 
 fn io_err(what: impl Into<String>) -> impl FnOnce(io::Error) -> Error {
     let what = what.into();

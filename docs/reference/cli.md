@@ -170,7 +170,13 @@ on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-co
 with these limits: 32 GiB of memory, 1024 processes and threads, 12 cores,
 4 hours a build, 60 seconds a run, 16 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
 the limit is there to stop a program that starts others without end. On Linux what a build or a check writes is kept in memory until it ends, up to 16 GiB, and counts among the 32:
-[a large crate needs more memory for it](../how-to/troubleshoot.md#a-limit-that-stops-a-build). A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
+[a large crate needs more memory for it](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
+
+On Linux the memory is also bounded by what there is: the computer's memory less 1 GiB, or the limit of the cgroup that rack runs in, such as a container's, less 256 MiB.
+What is written may take all of that but 2 GiB. So on a computer of 12 GiB, which reports about 11.7, a build gets 10.7 GiB, and may write 8.7. With
+less than 2.5 GiB nothing is run, and the error is `UNSUPPORTED_HOST`. On a Mac these bounds stay 32 and 16 GiB, since what is written is on the disk, and macOS swaps memory.
+
+A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
 Bazel starts only as many steps at once as fit in 12 GiB of memory, by an estimate of each. Where there is less, it is told less: the memory of the computer,
 or of the cgroup that rack runs in, less 6 GiB for what a build takes besides its steps (1 GiB on a Mac). On a Mac rack measures memory and processes, and Bazel is told how many cores to use while nothing holds it to that.
 
