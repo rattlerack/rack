@@ -5,7 +5,7 @@ use rack_model::licences as formal;
 use rack_schema::Expr;
 
 pub fn table() -> Table {
-    Table::read("V 0\nL MIT free mit\nL Apache-2.0 free apache\nL GPL-3.0-only asks gpl\nL LGPL-3.0-only asks lgpl,gpl\nL Twice free mit,mit\nU GPL-3.0 GPL-3.0-only,GPL-3.0-or-later\nN BUSL-1.1\nX Classpath classpath\n")
+    Table::read("V 0 0\nL MIT free mit\nL Apache-2.0 free apache\nL GPL-3.0-only asks gpl\nL LGPL-3.0-only asks lgpl,gpl\nL Twice free mit,mit\nU GPL-3.0 GPL-3.0-only,GPL-3.0-or-later\nW Old\nN BUSL-1.1\nX Classpath classpath\n")
 }
 
 fn list(l: &[String]) -> lungo::List<String> {

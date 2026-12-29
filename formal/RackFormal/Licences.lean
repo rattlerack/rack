@@ -31,9 +31,10 @@ inductive Standing where
   /-- It is an open-source licence: the texts that a can under it holds, more than one where the licence
   is built on another, and whether it asks something of whoever passes on a program made with it. -/
   | taken (texts : List String) (asks : Bool)
-  /-- SPDX has withdrawn it, since it does not say which of these is meant. -/
+  /-- SPDX has withdrawn it: it does not say which of these is meant, or, when there are none, has another
+  name now. -/
   | unclear (choices : List String)
-  /-- Neither the OSI has approved it nor the FSF calls it free. -/
+  /-- None of the lists that say so has it as open source. -/
   | notOpen
   deriving DecidableEq, Repr
 

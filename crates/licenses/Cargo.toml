@@ -11,3 +11,6 @@ publish.workspace = true
 [dependencies]
 flate2.workspace = true
 rack-schema.workspace = true
+
+[dev-dependencies]
+toml_edit.workspace = true
