@@ -36,6 +36,8 @@ import RackFormal.Skills
 import RackFormal.SkillsLaws
 import RackFormal.Built
 import RackFormal.BuiltLaws
+import RackFormal.Scripts
+import RackFormal.ScriptsLaws
 import RackFormal.Clearing
 import RackFormal.ClearingLaws
 import RackFormal.Programs
