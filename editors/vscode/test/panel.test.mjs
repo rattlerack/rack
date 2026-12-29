@@ -41,6 +41,8 @@ test('without a rack it leads to one', () => {
 	assert.ok(texts(none({ installs: true })).some(t => t.includes('runs nothing') && t.includes('press Enter')));
 	// Where it has no commands, the page is what it leads to.
 	assert.deepEqual(buttons(none({ installs: false })), [['How to Install', 'howTo', undefined], ['Try Again', 'again', 'second']]);
+	// While the command runs, nothing is offered but the way to its terminal.
+	assert.deepEqual(buttons(none({ state: 'installing' })), [['Show the Terminal', 'install', 'second']]);
 });
 
 const HOSTILE = '</pre><img src=x onerror="alert(1)"><script>alert(1)</script><a href="command:workbench.action.terminal.new">x</a>[y](command:z)&lt;';

@@ -18,6 +18,8 @@ const LOOK_EVERY = 2_000;
 /** How long a shell has to say that it is ready: not every one can. */
 const SHELL_WITHIN = 3_000;
 const PROMPT_WITHIN = 500;
+const MISSING = 'rack is not installed';
+const UNCHECKED = 'so nothing here is checked.';
 const LANGUAGES = ['rattle', 'antt', 'rack-manifest'];
 
 let client: LanguageClient | undefined;
@@ -103,7 +105,10 @@ async function ready(terminal: Terminal): Promise<void> {
 	await new Promise(done => setTimeout(done, PROMPT_WITHIN));
 }
 
-/** Types what installs rack into a terminal, where a person reads it and runs it, and serves the editor once rack is there. */
+/**
+ * Types what installs rack into a terminal, where a person reads it and runs it, and serves the editor once rack is there: when the
+ * command has ended, since rack is there before its toolchain is, or as soon as it is found, where the shell does not report commands.
+ */
 async function install(context: ExtensionContext, goals: Goals): Promise<void> {
 	const way = await wayHere();
 	if (installing !== undefined) {
@@ -114,8 +119,9 @@ async function install(context: ExtensionContext, goals: Goals): Promise<void> {
 		return howTo();
 	}
 	const terminal = installing = window.createTerminal({ name: 'Install rack', cwd: homedir(), shellPath: way.shell });
+	let runs = false;
 	const look = async () => {
-		if (client === undefined && await findRack() !== undefined) {
+		if (!runs && client === undefined && await findRack() !== undefined) {
 			await start(context, goals);
 		}
 		if (client !== undefined) {
@@ -123,15 +129,35 @@ async function install(context: ExtensionContext, goals: Goals): Promise<void> {
 		}
 	};
 	const looking = setInterval(() => void look(), LOOK_EVERY);
+	// A shell that reports its commands gives the line whole, which names rack. One that gives a part of it is as one that reports none.
+	const begun = window.onDidStartTerminalShellExecution(e => {
+		if (e.terminal === terminal && client === undefined && /\brack\b/.test(e.execution.commandLine.value)) {
+			runs = true;
+			// A look that is under way says first what it found.
+			void Promise.resolve(starting).then(() => runs && goals.installing());
+		}
+	});
+	const over = async (failed: boolean) => {
+		runs = false;
+		await look();
+		if (client === undefined && await findRack() === undefined) {
+			await goals.withoutRack(failed ? `${MISSING}: the line in the terminal stopped, and the terminal says why. To run it again, press the up arrow and Enter there.` : `${MISSING}, ${UNCHECKED}`, true);
+		}
+	};
+	const ended = window.onDidEndTerminalShellExecution(e => {
+		if (e.terminal === terminal && runs) {
+			void over(e.exitCode !== undefined && e.exitCode !== 0);
+		}
+	});
 	const closed = window.onDidCloseTerminal(t => {
 		if (t === terminal) {
 			installing = undefined;
 			clearInterval(looking);
-			closed.dispose();
-			void look();
+			[begun, ended, closed].forEach(d => d.dispose());
+			void (runs ? over(false) : look());
 		}
 	});
-	context.subscriptions.push(closed, { dispose: () => clearInterval(looking) });
+	context.subscriptions.push(begun, ended, closed, { dispose: () => clearInterval(looking) });
 	terminal.show();
 	await ready(terminal);
 	terminal.sendText(way.line, false);
@@ -143,8 +169,8 @@ async function serve(context: ExtensionContext, goals: Goals, again: boolean): P
 	}
 	const rack = await findRack();
 	if (rack === undefined) {
-		const [missing, way] = [again ? 'rack is still not found on PATH, nor where `rack setup` puts it' : 'rack is not installed', await wayHere()];
-		await goals.withoutRack(`${missing}, so nothing here is checked.${'missing' in way ? ` ${way.missing}` : ''}`, 'line' in way);
+		const [missing, way] = [again ? 'rack is still not found on PATH, nor where `rack setup` puts it' : MISSING, await wayHere()];
+		await goals.withoutRack(`${missing}, ${UNCHECKED}${'missing' in way ? ` ${way.missing}` : ''}`, 'line' in way);
 		return;
 	}
 	const why = await refusal(rack);

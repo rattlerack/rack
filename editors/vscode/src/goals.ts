@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { Disposable, LanguageStatusItem, LanguageStatusSeverity, Memento, Range, Uri, ViewColumn, WebviewView, WebviewViewProvider, commands, env, languages, window } from 'vscode';
 import { LanguageClient, StaticFeature } from 'vscode-languageclient/node';
 import { rest } from './panel/rest';
-import { type Act, type Answer, type Location, NO_RACK, placeOf } from './panel/view';
+import { type Act, type Answer, type Location, INSTALLING, NO_RACK, placeOf } from './panel/view';
 
 /** How long the cursor has to rest before the server is asked. */
 const REST = 200;
@@ -59,16 +59,26 @@ export class Goals implements WebviewViewProvider, Disposable {
 	 * says that the panel can offer the commands that install it here.
 	 */
 	async withoutRack(why: string, installs: boolean): Promise<void> {
-		this.show({ ...said(why, NO_RACK), installs });
-		this.warning ??= languages.createLanguageStatusItem('rack', this.languages);
-		this.warning.name = 'RattleRack';
-		this.warning.severity = LanguageStatusSeverity.Warning;
-		this.warning.text = why;
-		this.warning.command = { title: 'Show', command: `${Goals.view}.focus` };
+		this.warn({ ...said(why, NO_RACK), installs });
 		if (!this.memory.get(OPENED, false)) {
 			await this.memory.update(OPENED, true);
 			await commands.executeCommand(`${Goals.view}.focus`, { preserveFocus: true });
 		}
+	}
+
+	/** Says that the command which installs rack runs in its terminal. */
+	installing(): void {
+		this.warn(said('rack is being installed in the terminal, which may ask you something.', INSTALLING));
+	}
+
+	/** Shows an answer without a rack, and says it in the status of the languages too. */
+	private warn(answer: Answer): void {
+		this.show(answer);
+		this.warning ??= languages.createLanguageStatusItem('rack', this.languages);
+		this.warning.name = 'RattleRack';
+		this.warning.severity = LanguageStatusSeverity.Warning;
+		this.warning.text = answer.message;
+		this.warning.command = { title: 'Show', command: `${Goals.view}.focus` };
 	}
 
 	untrusted(): void {

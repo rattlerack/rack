@@ -1,6 +1,6 @@
 // Runs in VS Code's extension host, where no rack is: what a person sees of a project there, and of a rack that appears.
 const assert = require('node:assert/strict');
-const { mkdirSync, writeFileSync } = require('node:fs');
+const { mkdirSync, rmSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { commands, env, extensions, workspace, window } = require('vscode');
 
@@ -40,6 +40,24 @@ exports.run = async () => {
 	// Pressed again, it leads to the same terminal.
 	await panel.act({ do: 'install' });
 	assert.deepEqual(window.terminals.filter(t => t.name === 'Install rack'), [terminal]);
+	// In place of the line, which is never run here, a command that names rack and ends when it is told to.
+	const end = join(dirname(process.env.XDG_DATA_HOME), 'end');
+	const runs = async status => {
+		rmSync(end, { force: true });
+		terminal.sendText('\x15', false);
+		terminal.sendText(`: rack; until [ -e '${end}' ]; do /bin/sleep 0.1; done; (exit ${status})`);
+		await warns('rack is being installed in the terminal, which may ask you something.');
+	};
+	const warns = async text => {
+		for (const late = Date.now() + 20_000; panel.warning() !== text;) {
+			assert.ok(Date.now() < late, `the warning is ${panel.warning()}, not ${text}`);
+			await new Promise(r => setTimeout(r, 100));
+		}
+	};
+	await runs(100);
+	await shows('rack is being installed', 'Show the Terminal');
+	writeFileSync(end, '');
+	await shows('rack is not installed: the line in the terminal stopped, and the terminal says why.', 'press the up arrow and Enter there.', 'Install rack');
 	// One that is there now is found, though this one knows no `lsp`.
 	const rack = join(process.env.XDG_DATA_HOME, 'rattlerack', 'bin', 'rack');
 	mkdirSync(dirname(rack), { recursive: true });
@@ -56,12 +74,13 @@ exports.run = async () => {
 	assert.equal(panel.warning(), old);
 	assert.equal(panel.opened(), true);
 	const hello = '{"jsonrpc":"2.0","id":0,"result":{"capabilities":{}}}';
+	// A rack that is there while the command still runs is left alone until it has ended.
+	await runs(0);
 	writeFileSync(rack, `#!/bin/sh\ncase "$*" in *--help*) exit 0 ;; esac\nprintf 'Content-Length: ${hello.length}\\r\\n\\r\\n${hello}'\nexec /bin/cat > /dev/null\n`, { mode: 0o755 });
-	// While the terminal is open it is found by itself.
-	for (const end = Date.now() + 20_000; panel.warning() !== undefined;) {
-		assert.ok(Date.now() < end, 'the new rack is not found');
-		await new Promise(r => setTimeout(r, 100));
-	}
+	await new Promise(r => setTimeout(r, 5_000));
+	assert.match(panel.warning() ?? 'it serves already', /^rack is being installed/);
+	writeFileSync(end, '');
+	await warns(undefined);
 	assert.equal(panel.opened(), false);
 	assert.equal(panel.answer().state, 'noProject');
 };

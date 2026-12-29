@@ -24,6 +24,8 @@ export interface Goal {
 
 /** The state of an answer that the extension gives itself, when there is no rack that can serve it. */
 export const NO_RACK = 'noRack';
+/** The state while the command that installs rack runs in its terminal. */
+export const INSTALLING = 'installing';
 
 /** An answer of `rack/goals`, as docs/reference/cli.md has it. */
 export interface Answer {
@@ -132,6 +134,9 @@ export function draw(a: Answer): Part[] {
 		if (a.installs) {
 			out.push(p('Install rack types the commands into a terminal and runs nothing. Read them there, then press Enter to run them.', 'note'));
 		}
+	}
+	if (a.state === INSTALLING) {
+		out.push({ tag: 'div', look: 'row', parts: [{ tag: 'button', look: 'second', text: 'Show the Terminal', act: { do: 'install' }, key: 'install' }] });
 	}
 	if (a.function !== null) {
 		out.push({ tag: 'h2', parts: [link(a.function.name, 'function', 0)] });
