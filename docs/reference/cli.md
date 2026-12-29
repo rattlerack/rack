@@ -579,6 +579,9 @@ When a proof is false or a member does not compile, rack stops at that build. Th
 command does not build them again; `notBuilt` in [the failure](#failure-reports) names those that rack did not get to. A test that fails does not
 keep the tests of the other builds from running.
 
+A large member still has to fit one build by itself, with its tests and the results of what it uses. [What to do when it does
+not](../how-to/troubleshoot.md#a-build-that-fills-its-scratch-space) is to split it, or its tests.
+
 This needs a toolchain that can take proof results. With another, such as 0.3.58, all members are in one build.
 
 ### Tests by name

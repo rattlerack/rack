@@ -639,7 +639,7 @@ impl Staged {
         let m = self.workspace.members.iter().max_by_key(of).filter(|m| of(m) > 0)?;
         let takes = format!("of your members, {} takes most of it, {:.1} GiB", m.manifest.name, of(&m) as f64 / (1u64 << 30) as f64);
         Some(if m.manifest.large {
-            format!("{takes}. It is large by its rack.toml and has a build of its own already, so it is too large for one: split it into crates")
+            format!("{takes}. It is large by its rack.toml and has a build of its own already, so it is too large for one: split it, or its tests, into crates")
         } else {
             format!("{takes}. Put `large = true` in {}, above [dependencies], and run `rack lock`: it then has a build of its own", member_path(&m.folder, MANIFEST_FILE))
         })

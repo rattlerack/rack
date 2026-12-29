@@ -285,8 +285,10 @@ it needs rack 0.337 or newer, and [an older rack refuses a published can that ha
 nothing can use. The command may have failed for a reason of its own too, such as a proof that does not check: a run with room to spare shows it.
 
 - **In a workspace**, look at the member that rack names, whose proofs take the most of it. Put `large = true` in its `rack.toml`, above
-  `[dependencies]`, and run `rack lock`: rack then proves it in [a build of its own](../reference/cli.md#large-members). A member that is large
-  already and fills a build by itself has to be split into crates.
+  `[dependencies]`, and run `rack lock`: rack then proves it in [a build of its own](../reference/cli.md#large-members).
+- **When a member that is large already fills a build by itself**, the bound stays the same, so give the build less. If only `rack test` or
+  `rack verify` fills it, move tests of what the crate makes public into a library of their own that uses it: they are then proved in another build.
+  If `rack build` fills it too, split the crate into several.
 - **Where rack names no member**, prove less at once: `rack build --member NAME`, those that others use first. The next build takes their
   proofs, which needs less room than proving them.
 - **In `rack test`**, look for a test that writes large files, and have it write less.
