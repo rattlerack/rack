@@ -20,6 +20,10 @@ import RackFormal.Index
 import RackFormal.IndexLaws
 import RackFormal.Dependencies
 import RackFormal.DependenciesLaws
+import RackFormal.Licences
+import RackFormal.LicencesLaws
+import RackFormal.Cans
+import RackFormal.CansLaws
 import RackFormal.Recipe
 import RackFormal.RecipeLaws
 import RackFormal.Proofs

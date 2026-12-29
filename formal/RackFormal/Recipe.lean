@@ -8,7 +8,9 @@ from where, and when a recipe is refused. rack's crates/publish follows these
 definitions; a defect is fixed here first.
 
 `take` reads which of a can's names the library's folder has at the author's
-commit, and which the root of the repository has. Reading the commit, and the
+commit, and which the root of the repository has, and what the licence files of
+both hold. It takes those files by what they hold, since a recipe cannot change
+the author's repository, and authors name them in many ways. Reading the commit, and the
 publication policy, which checks the files taken as it does any can's, are
 outside the model.
 
@@ -16,13 +18,14 @@ outside the model.
 and the pull requests on the index, and says which new version is to be brought,
 or why none is. Reading them, and building the version, are outside the model.
 -/
+import RackFormal.Licences
 import RackFormal.Project
 
 namespace Rack.Recipe
 
 open Rack.Project (Version)
 
-/-- A file of a can, by what it is. -/
+/-- A file of a can that is no licence's, by what it is. -/
 inductive Name where
   /-- rack.toml -/
   | manifest
@@ -30,8 +33,6 @@ inductive Name where
   | module
   /-- BUILD.bazel -/
   | build
-  /-- LICENSE -/
-  | license
   /-- NOTICE -/
   | notice
   /-- README.md -/
@@ -56,13 +57,22 @@ inductive Origin where
 inductive Refusal where
   /-- The library's folder has a rack.toml: its author packages it. -/
   | packagedByAuthor
-  /-- Neither the library's folder nor the root of its repository has a LICENSE. -/
+  /-- Neither the library's folder nor the root of its repository has a licence file. -/
   | noLicense
+  /-- No file there that is made of the declared licences' texts alone has these. -/
+  | lacking (texts : List String)
+  deriving DecidableEq, Repr
+
+/-- A licence file of the can: its name there, and the author's file that it is. -/
+structure Terms where
+  name : String
+  file : Licences.File
+  origin : Origin
   deriving DecidableEq, Repr
 
 /-- What a can is made of. -/
 inductive Verdict where
-  | taken (files : List (Name × Origin))
+  | taken (files : List (Name × Origin)) (terms : List Terms)
   | refused (why : Refusal)
   deriving DecidableEq, Repr
 
@@ -79,16 +89,37 @@ def pick (folder top : List Name) (n : Name) : Option Origin :=
   else if top.contains n then some .top
   else none
 
-/-- What a can is made of by a recipe. -/
-def take (folder top : List Name) : Verdict :=
+/-- The licence files that there are: the folder's, and each of the root's whose name the folder lacks. -/
+def found (folder top : List Licences.File) : List Terms :=
+  folder.map (fun f => ⟨f.name, f, .folder⟩) ++
+  (top.filter (fun f => !folder.any (fun g => g.name == f.name))).map (fun f => ⟨f.name, f, .top⟩)
+
+/-- Those that the can takes: each that is made of texts that it needs and of nothing else. A can under one
+of the first licences by itself has the one file LICENSE, so it takes one, that of this name first, and
+gives it this name. -/
+def terms (alone : Bool) (needed : List String) (there : List Terms) : List Terms :=
+  if alone then
+    match (there.filter (fun x => Licences.fits needed x.file)).find? (fun x => x.name == Licences.licenseFile) with
+    | some x => [x]
+    | none => ((there.filter (fun x => Licences.fits needed x.file)).take 1).map (fun x => { x with name := Licences.licenseFile })
+  else there.filter (fun x => Licences.fits needed x.file)
+
+/-- A can's licence files as `Licences.fault` reads them. -/
+def named (ts : List Terms) : List Licences.File := ts.map (fun x => ⟨x.name, x.file.holds⟩)
+
+/-- What a can is made of by a recipe that declares the licence `e`. `folder` and `top` are the names that the
+library's folder and the root have, and `folderTerms` and `topTerms` their licence files. -/
+def take (t : Licences.Table) (e : Licences.Expr) (folder top : List Name) (folderTerms topTerms : List Licences.File) : Verdict :=
   if folder.contains .manifest then .refused .packagedByAuthor
+  else if (found folderTerms topTerms).isEmpty then .refused .noLicense
   else
-    match pick folder top .license with
-    | none => .refused .noLicense
-    | some license => .taken (
-        [(.manifest, .recipe), (.module, .generated), (.build, .generated), (.license, license)]
+    let ts := terms (Licences.isFirst e) (Licences.texts t e) (found folderTerms topTerms)
+    if (Licences.lacking (Licences.texts t e) (named ts)).isEmpty then
+      .taken (
+        [(.manifest, .recipe), (.module, .generated), (.build, .generated)]
         ++ ((pick folder top .notice).toList.map (fun o => (.notice, o))
-        ++ (folder.filter own).map (fun n => (n, .folder))))
+        ++ (folder.filter own).map (fun n => (n, .folder)))) ts
+    else .refused (.lacking (Licences.lacking (Licences.texts t e) (named ts)))
 
 /-! ## The next version -/
 

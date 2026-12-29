@@ -4,9 +4,10 @@ SPDX-License-Identifier: Apache-2.0
 
 What a recipe's can is guaranteed to hold, proved, and registered with lungo as
 claims about `take`: the packaging is never the author's, a repository's root
-gives only a LICENSE or NOTICE that the library's folder lacks, all that is the
+gives only licence files and a NOTICE that the library's folder lacks, all that is the
 library's own is there, each file once, and a recipe is refused exactly where
-the author packages the library himself or no licence is found.
+the author packages the library himself, no licence file is found or a text is
+lacking; and the licence files it takes are as any can's have to be.
 
 And what is guaranteed of `next`: it brings only the greatest stable version
 that is tagged, newer than all that are listed, at the one commit of its tag;
@@ -41,153 +42,285 @@ theorem pick_none {folder top : List Name} {n : Name} : pick folder top n = none
   next hf => split <;> simp_all
 
 /-- What a can that is taken is made of. -/
-theorem take_taken {folder top : List Name} {fs : List (Name × Origin)} (h : take folder top = .taken fs) :
-    Name.manifest ∉ folder ∧ ∃ l, pick folder top .license = some l ∧
+theorem take_taken {t : Licences.Table} {e : Licences.Expr} {folder top : List Name} {ft tt : List Licences.File}
+    {fs : List (Name × Origin)} {ts : List Terms} (h : take t e folder top ft tt = .taken fs ts) :
+    Name.manifest ∉ folder ∧
+    ts = terms (Licences.isFirst e) (Licences.texts t e) (found ft tt) ∧
+    Licences.lacking (Licences.texts t e) (named ts) = [] ∧
       ∀ n o, (n, o) ∈ fs ↔ (n = .manifest ∧ o = .recipe) ∨ (n = .module ∧ o = .generated) ∨ (n = .build ∧ o = .generated) ∨
-        (n = .license ∧ o = l) ∨ (n = .notice ∧ pick folder top .notice = some o) ∨ (own n = true ∧ n ∈ folder ∧ o = .folder) := by
+        (n = .notice ∧ pick folder top .notice = some o) ∨ (own n = true ∧ n ∈ folder ∧ o = .folder) := by
   unfold take at h
   split at h
   · cases h
   next hm =>
   split at h
   · cases h
-  next l hl =>
-  injection h with h
-  subst h
-  refine ⟨by simpa using hm, l, hl, fun n o => ?_⟩
-  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_map, List.mem_filter, Option.mem_toList,
-    Prod.mk.injEq]
+  simp only at h
+  split at h
+  next hl =>
+    injection h with h ht
+    subst h
+    subst ht
+    refine ⟨by simpa using hm, rfl, List.isEmpty_iff.mp hl, fun n o => ?_⟩
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_map, List.mem_filter, Option.mem_toList,
+      Prod.mk.injEq]
+    constructor
+    · rintro ((h | h | h) | ⟨a, ha, rfl, rfl⟩ | ⟨a, ⟨ha, ho⟩, rfl, rfl⟩)
+      · exact Or.inl h
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (Or.inl h))
+      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, ha⟩)))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨ho, ha, rfl⟩)))
+    · rintro (h | h | h | ⟨rfl, h⟩ | ⟨ho, hn, rfl⟩)
+      · exact Or.inl (Or.inl h)
+      · exact Or.inl (Or.inr (Or.inl h))
+      · exact Or.inl (Or.inr (Or.inr h))
+      · exact Or.inr (Or.inl ⟨o, h, rfl, rfl⟩)
+      · exact Or.inr (Or.inr ⟨n, ⟨hn, ho⟩, rfl, rfl⟩)
+  · cases h
+
+/-- Each licence file that the can takes is one that is there and is made of the texts needed; it has its
+own name, or is the only one and has the name LICENSE. -/
+theorem mem_terms {alone : Bool} {needed : List String} {there : List Terms} {x : Terms}
+    (h : x ∈ terms alone needed there) :
+    ∃ y ∈ there, x.file = y.file ∧ x.origin = y.origin ∧ Licences.fits needed y.file = true ∧
+      (alone = true → x.name = Licences.licenseFile ∧ terms alone needed there = [x]) ∧ (alone = false → x = y) := by
+  unfold terms at h ⊢
+  cases alone with
+  | false =>
+    simp only [Bool.false_eq_true, ite_false, List.mem_filter] at h
+    exact ⟨x, h.1, rfl, rfl, h.2, by simp, by simp⟩
+  | true =>
+    simp only [ite_true] at h ⊢
+    split at h
+    next y hy =>
+      have hx : x = y := by simpa using h
+      subst hx
+      have hm := List.mem_filter.mp (List.mem_of_find?_eq_some hy)
+      have hn : x.name = Licences.licenseFile := by simpa using List.find?_some hy
+      exact ⟨x, hm.1, rfl, rfl, hm.2, fun _ => ⟨hn, by simp⟩, by simp⟩
+    next hy =>
+      cases hf : there.filter (fun x => Licences.fits needed x.file) with
+      | nil => simp [hf] at h
+      | cons y rest =>
+        have hm : y ∈ there.filter (fun x => Licences.fits needed x.file) := by simp [hf]
+        have hm := List.mem_filter.mp hm
+        simp only [hf, List.take_succ_cons, List.take_zero, List.map_cons, List.map_nil, List.mem_singleton] at h ⊢
+        subst h
+        exact ⟨y, hm.1, rfl, rfl, hm.2, fun _ => ⟨rfl, rfl⟩, by simp⟩
+
+theorem mem_found {ft tt : List Licences.File} {x : Terms} :
+    x ∈ found ft tt ↔ x.name = x.file.name ∧
+      ((x.origin = .folder ∧ x.file ∈ ft) ∨ (x.origin = .top ∧ x.file ∈ tt ∧ ∀ g ∈ ft, g.name ≠ x.file.name)) := by
+  obtain ⟨n, f, o⟩ := x
+  simp only [found, List.mem_append, List.mem_map, List.mem_filter, Terms.mk.injEq, Bool.not_eq_true', List.any_eq_false,
+    beq_iff_eq]
   constructor
-  · rintro ((h | h | h | h) | ⟨a, ha, rfl, rfl⟩ | ⟨a, ⟨ha, ho⟩, rfl, rfl⟩)
-    · exact Or.inl h
-    · exact Or.inr (Or.inl h)
-    · exact Or.inr (Or.inr (Or.inl h))
-    · exact Or.inr (Or.inr (Or.inr (Or.inl h)))
-    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, ha⟩))))
-    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨ho, ha, rfl⟩))))
-  · rintro (h | h | h | h | ⟨rfl, h⟩ | ⟨ho, hn, rfl⟩)
-    · exact Or.inl (Or.inl h)
-    · exact Or.inl (Or.inr (Or.inl h))
-    · exact Or.inl (Or.inr (Or.inr (Or.inl h)))
-    · exact Or.inl (Or.inr (Or.inr (Or.inr h)))
-    · exact Or.inr (Or.inl ⟨o, h, rfl, rfl⟩)
-    · exact Or.inr (Or.inr ⟨n, ⟨hn, ho⟩, rfl, rfl⟩)
+  · rintro (⟨a, ha, rfl, rfl, rfl⟩ | ⟨a, ⟨ha, hb⟩, rfl, rfl, rfl⟩)
+    · exact ⟨rfl, .inl ⟨rfl, ha⟩⟩
+    · exact ⟨rfl, .inr ⟨rfl, ha, hb⟩⟩
+  · rintro ⟨rfl, ⟨rfl, ha⟩ | ⟨rfl, ha, hb⟩⟩
+    · exact .inl ⟨f, ha, rfl, rfl, rfl⟩
+    · exact .inr ⟨f, ⟨ha, hb⟩, rfl, rfl, rfl⟩
 
 /-! ## The laws -/
 
 /-- The type of the decision. -/
-abbrev Taker := List Name → List Name → Verdict
+abbrev Taker := Licences.Table → Licences.Expr → List Name → List Name → List Licences.File → List Licences.File → Verdict
 
 /-- A can has its rack.toml from the recipe and both Bazel files from rack, and
 none of the three from its author's repository. -/
 @[lungo_spec "lungo.state"]
 def PackagingIsTheRegistrys (d : Taker) : Prop :=
-  ∀ folder top fs, d folder top = .taken fs → ∀ o,
+  ∀ t e folder top ft tt fs ts, d t e folder top ft tt = .taken fs ts → ∀ o,
     ((.manifest, o) ∈ fs ↔ o = .recipe) ∧ ((.module, o) ∈ fs ↔ o = .generated) ∧ ((.build, o) ∈ fs ↔ o = .generated)
 
-/-- The repository's root gives a LICENSE or a NOTICE and nothing else, and only
-one that it has and the library's folder has not. -/
+/-- The repository's root gives licence files and a NOTICE and nothing else, and only
+what it has and the library's folder has not. -/
 @[lungo_spec "lungo.state"]
 def RootGivesOnlyWhatIsLacking (d : Taker) : Prop :=
-  ∀ folder top fs, d folder top = .taken fs → ∀ n, (n, .top) ∈ fs →
-    (n = .license ∨ n = .notice) ∧ n ∉ folder ∧ n ∈ top
+  ∀ t e folder top ft tt fs ts, d t e folder top ft tt = .taken fs ts →
+    (∀ n, (n, .top) ∈ fs → n = .notice ∧ n ∉ folder ∧ n ∈ top) ∧
+    (∀ x ∈ ts, x.origin = .top → x.file ∈ tt ∧ ∀ g ∈ ft, g.name ≠ x.file.name)
 
-/-- The can has all that is the library's own, and the LICENSE and NOTICE that
-the folder or the root has; what is said to be from the folder is there. -/
+/-- The can has all that is the library's own, and the NOTICE that the folder or
+the root has; what is said to be from the folder is there. -/
 @[lungo_spec "lungo.state"]
 def NothingIsLost (d : Taker) : Prop :=
-  ∀ folder top fs, d folder top = .taken fs →
-    (∀ n ∈ folder, own n = true ∨ n = .license ∨ n = .notice → (n, .folder) ∈ fs) ∧
-    (∀ n ∈ top, n ∉ folder → n = .license ∨ n = .notice → (n, .top) ∈ fs) ∧
+  ∀ t e folder top ft tt fs ts, d t e folder top ft tt = .taken fs ts →
+    (∀ n ∈ folder, own n = true ∨ n = .notice → (n, .folder) ∈ fs) ∧
+    (.notice ∈ top → .notice ∉ folder → (.notice, .top) ∈ fs) ∧
     (∀ n, (n, .folder) ∈ fs → n ∈ folder) ∧
-    (∃ o, (.license, o) ∈ fs)
+    (∀ x ∈ ts, x.origin = .folder → x.file ∈ ft)
+
+/-- The licence files of a recipe's can are the author's, and are as any can's have to be: they have the text
+of every licence that the recipe declares and no other, and one of the first licences by itself stands in
+LICENSE alone. -/
+@[lungo_spec "lungo.state"]
+def LicencesStand (d : Taker) : Prop :=
+  ∀ t e folder top ft tt fs ts, d t e folder top ft tt = .taken fs ts →
+    Licences.fault t e (named ts) = none ∧ ∀ x ∈ ts, x.file ∈ ft ∨ x.file ∈ tt
 
 /-- No file is taken from two places. -/
 @[lungo_spec "lungo.state"]
 def EachFromOnePlace (d : Taker) : Prop :=
-  ∀ folder top fs, d folder top = .taken fs → ∀ n a b, (n, a) ∈ fs → (n, b) ∈ fs → a = b
+  ∀ t e folder top ft tt fs ts, d t e folder top ft tt = .taken fs ts →
+    (∀ n a b, (n, a) ∈ fs → (n, b) ∈ fs → a = b) ∧
+    (∀ x ∈ ts, ∀ y ∈ ts, x.name = y.name → x.origin = y.origin)
 
 /-- A recipe is refused for the author's own packaging exactly when the folder
-has his rack.toml, and for want of a licence exactly when neither place has one. -/
+has his rack.toml, and for want of a licence file exactly when neither place has
+one; the texts that a refusal names are those that the recipe's licence needs and
+that no file taken has. -/
 @[lungo_spec "lungo.state"]
 def RefusedOnlyWithCause (d : Taker) : Prop :=
-  ∀ folder top,
-    (d folder top = .refused .packagedByAuthor ↔ .manifest ∈ folder) ∧
-    (d folder top = .refused .noLicense ↔ .manifest ∉ folder ∧ .license ∉ folder ∧ .license ∉ top)
+  ∀ t e folder top ft tt,
+    (d t e folder top ft tt = .refused .packagedByAuthor ↔ .manifest ∈ folder) ∧
+    (d t e folder top ft tt = .refused .noLicense ↔ .manifest ∉ folder ∧ ft = [] ∧ tt = []) ∧
+    (∀ xs, d t e folder top ft tt = .refused (.lacking xs) →
+      xs ≠ [] ∧ ∀ x ∈ xs, x ∈ Licences.texts t e ∧
+        (Licences.isFirst e = false → ∀ f ∈ found ft tt, Licences.fits (Licences.texts t e) f.file = true → x ∉ f.file.holds))
 
 @[lungo_claim "lungo.law" subject take spec PackagingIsTheRegistrys]
 theorem take_packaging_is_the_registrys : PackagingIsTheRegistrys take := by
-  intro folder top fs h o
-  obtain ⟨_, l, _, hm⟩ := take_taken h
+  intro t e folder top ft tt fs ts h o
+  obtain ⟨_, _, _, hm⟩ := take_taken h
   simp [hm, own]
 
 @[lungo_claim "lungo.law" subject take spec RootGivesOnlyWhatIsLacking]
 theorem take_root_gives_only_what_is_lacking : RootGivesOnlyWhatIsLacking take := by
-  intro folder top fs h n hn
-  obtain ⟨_, l, hl, hm⟩ := take_taken h
-  rcases (hm n .top).mp hn with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨rfl, rfl⟩ | ⟨rfl, hp⟩ | ⟨_, _, e⟩
-  · cases e
-  · cases e
-  · cases e
-  · rcases pick_some hl with ⟨e, _⟩ | ⟨_, a, b⟩
+  intro t e folder top ft tt fs ts h
+  obtain ⟨_, ht, _, hm⟩ := take_taken h
+  refine ⟨fun n hn => ?_, fun x hx ho => ?_⟩
+  · rcases (hm n .top).mp hn with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨rfl, hp⟩ | ⟨_, _, e⟩
     · cases e
-    · exact ⟨Or.inl rfl, a, b⟩
-  · rcases pick_some hp with ⟨e, _⟩ | ⟨_, a, b⟩
     · cases e
-    · exact ⟨Or.inr rfl, a, b⟩
-  · cases e
+    · cases e
+    · rcases pick_some hp with ⟨e, _⟩ | ⟨_, a, b⟩
+      · cases e
+      · exact ⟨rfl, a, b⟩
+    · cases e
+  · subst ht
+    obtain ⟨y, hy, hf, hoy, _⟩ := mem_terms hx
+    rcases (mem_found.mp hy).2 with ⟨a, _⟩ | ⟨_, a, b⟩
+    · rw [← hoy, ho] at a; cases a
+    · rw [hf]; exact ⟨a, b⟩
 
 @[lungo_claim "lungo.law" subject take spec NothingIsLost]
 theorem take_nothing_is_lost : NothingIsLost take := by
-  intro folder top fs h
-  obtain ⟨_, l, hl, hm⟩ := take_taken h
-  refine ⟨fun n hn hk => ?_, fun n ht hf hk => ?_, fun n hn => ?_, l, by simp [hm]⟩
-  · rcases hk with hk | rfl | rfl
+  intro t e folder top ft tt fs ts h
+  obtain ⟨_, ht, _, hm⟩ := take_taken h
+  refine ⟨fun n hn hk => ?_, fun ht hf => ?_, fun n hn => ?_, fun x hx ho => ?_⟩
+  · rcases hk with hk | rfl
     · simp [hm, hk, hn]
-    · have : l = .folder := by simp [pick, hn] at hl; exact hl.symm
-      simp [hm, this]
     · simp [hm, pick, hn]
-  · rcases hk with rfl | rfl
-    · have : l = .top := by simp [pick, hf, ht] at hl; exact hl.symm
-      simp [hm, this]
-    · simp [hm, pick, hf, ht]
-  · rcases (hm n .folder).mp hn with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨rfl, rfl⟩ | ⟨rfl, hp⟩ | ⟨_, hf, _⟩
+  · simp [hm, pick, hf, ht]
+  · rcases (hm n .folder).mp hn with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨rfl, hp⟩ | ⟨_, hf, _⟩
     · cases e
     · cases e
     · cases e
-    · rcases pick_some hl with ⟨_, a⟩ | ⟨e, _⟩
-      · exact a
-      · cases e
     · rcases pick_some hp with ⟨_, a⟩ | ⟨e, _⟩
       · exact a
       · cases e
     · exact hf
+  · subst ht
+    obtain ⟨y, hy, hf, hoy, _⟩ := mem_terms hx
+    rcases (mem_found.mp hy).2 with ⟨_, a⟩ | ⟨a, _⟩
+    · rw [hf]; exact a
+    · rw [← hoy, ho] at a; cases a
+
+@[lungo_claim "lungo.law" subject take spec LicencesStand]
+theorem take_licences_stand : LicencesStand take := by
+  intro t e folder top ft tt fs ts h
+  obtain ⟨_, ht, hl, _⟩ := take_taken h
+  subst ht
+  constructor
+  · unfold Licences.fault
+    rw [List.find?_eq_none.mpr, List.find?_eq_none.mpr]
+    · simp [hl]
+    · intro f hf
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hf
+      obtain ⟨y, _, hy, _, hfit, _⟩ := mem_terms hx
+      have : Licences.fits (Licences.texts t e) ⟨x.name, x.file.holds⟩ = true := by rw [hy]; exact hfit
+      simp [this]
+    · intro f hf
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hf
+      obtain ⟨y, _, _, _, _, ha, _⟩ := mem_terms hx
+      cases hi : Licences.isFirst e
+      · simp
+      · simp [(ha hi).1]
+  · intro x hx
+    obtain ⟨y, hy, hf, _⟩ := mem_terms hx
+    rw [hf]
+    rcases (mem_found.mp hy).2 with ⟨_, a⟩ | ⟨_, a, _⟩
+    · exact .inl a
+    · exact .inr a
 
 @[lungo_claim "lungo.law" subject take spec EachFromOnePlace]
 theorem take_each_from_one_place : EachFromOnePlace take := by
-  intro folder top fs h n a b ha hb
-  obtain ⟨_, l, _, hm⟩ := take_taken h
-  have ha := (hm n a).mp ha
-  have hb := (hm n b).mp hb
-  cases n <;> simp_all [own]
+  intro t e folder top ft tt fs ts h
+  obtain ⟨_, ht, _, hm⟩ := take_taken h
+  constructor
+  · intro n a b ha hb
+    have ha := (hm n a).mp ha
+    have hb := (hm n b).mp hb
+    cases n <;> simp_all [own]
+  · intro x hx y hy hn
+    subst ht
+    obtain ⟨x', hx', _, _, _, hxa, hxn⟩ := mem_terms hx
+    obtain ⟨y', hy', _, _, _, hya, hyn⟩ := mem_terms hy
+    cases hi : Licences.isFirst e with
+    | true =>
+      have := (hxa hi).2
+      rw [(hya hi).2] at this
+      injection this with this
+      rw [this]
+    | false =>
+      have hx := mem_found.mp (hxn hi ▸ hx')
+      have hy := mem_found.mp (hyn hi ▸ hy')
+      rw [hx.1, hy.1] at hn
+      rcases hx.2 with ⟨a, b⟩ | ⟨a, _, b⟩ <;> rcases hy.2 with ⟨c, d⟩ | ⟨c, _, d⟩
+      · rw [a, c]
+      · exact absurd hn (d _ b)
+      · exact absurd hn.symm (b _ d)
+      · rw [a, c]
+
+theorem found_nil {ft tt : List Licences.File} : found ft tt = [] ↔ ft = [] ∧ tt = [] := by
+  constructor
+  · intro h
+    simp only [found, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
+    obtain ⟨rfl, h⟩ := h
+    exact ⟨rfl, List.eq_nil_iff_forall_not_mem.mpr (by simpa using h)⟩
+  · rintro ⟨rfl, rfl⟩; rfl
 
 @[lungo_claim "lungo.law" subject take spec RefusedOnlyWithCause]
 theorem take_refused_only_with_cause : RefusedOnlyWithCause take := by
-  intro folder top
+  intro t e folder top ft tt
   unfold take
   split
   next hm => simp at hm; simp [hm]
   next hm =>
     simp at hm
     split
-    next hl => have := pick_none.mp hl; simp [hm, this]
-    next l hl =>
-      have : ¬(Name.license ∉ folder ∧ Name.license ∉ top) := fun e => by
-        rw [pick_none.mpr e] at hl; cases hl
-      refine ⟨by simp [hm], ?_⟩
-      constructor
-      · intro e; cases e
-      · intro e; exact absurd e.2 this
+    next hl =>
+      have := found_nil.mp (List.isEmpty_iff.mp hl)
+      simp [hm, this]
+    next hl =>
+      have hne : ¬(ft = [] ∧ tt = []) := fun h => hl (List.isEmpty_iff.mpr (found_nil.mpr h))
+      simp only
+      split
+      · exact ⟨by simp [hm], by simp [hm]; exact fun a b => hne ⟨a, b⟩, by simp⟩
+      next hk =>
+        refine ⟨by simp [hm], by simp [hm]; exact fun a b => hne ⟨a, b⟩, ?_⟩
+        intro xs hx
+        injection hx with hx
+        injection hx with hx
+        subst hx
+        refine ⟨fun h => hk (List.isEmpty_iff.mpr h), fun x hx => ?_⟩
+        simp only [Licences.lacking, List.mem_filter, Bool.not_eq_true', List.any_eq_false] at hx
+        refine ⟨hx.1, fun hi f hf hfit hh => ?_⟩
+        refine hx.2 ⟨f.name, f.file.holds⟩ (List.mem_map.mpr ⟨f, ?_, rfl⟩) (by simpa using hh)
+        simp [terms, hi, hf, hfit]
 
 /-! ## The next version -/
 
