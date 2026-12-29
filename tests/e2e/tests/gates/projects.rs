@@ -170,7 +170,7 @@ fn the_manifest(g: &Gate) {
     assert_eq!(g.cli(&fresh, 0, &["build"])["proofsChecked"], true);
     let out = g.work.join("fresh-prepared");
     let p = g.cli(&fresh, 0, &["can", "prepare", "--out", out.to_str().unwrap()]);
-    let tree = rack_publish::read_project(&fresh).unwrap();
+    let tree = rack_publish::read_project(&fresh, &[]).unwrap();
     assert!(tree.get("rack.toml").unwrap() == read(&manifest_file), "the can's rack.toml is not its author's");
     assert_eq!(p["sha256"], digest(&rack_publish::pack("fresh", "0.1.0", &tree).unwrap()).as_str(), "the archive is not of those files");
     assert!(p["versionPath"].is_null(), "a project in no repository has a table for the index: {p}");
