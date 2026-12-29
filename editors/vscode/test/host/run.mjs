@@ -22,6 +22,8 @@ try {
 	run(temp, 'init', 'clamps', '--kind', 'lib');
 	const project = join(temp, 'clamps');
 	run(project, 'lock');
+	// A home of its own has no keychain on a Mac, which then asks the person for one, and VS Code waits: it keeps its secrets in memory.
+	const secrets = process.platform === 'darwin' ? ['--use-inmemory-secretstorage'] : [];
 	// Started in a terminal of VS Code, this variable would have it run as Node.
 	delete process.env.ELECTRON_RUN_AS_NODE;
 	const test = async (suite, settings, env) => {
@@ -33,7 +35,7 @@ try {
 			extensionDevelopmentPath: root,
 			extensionTestsPath: join(root, 'test/host', `${suite}.cjs`),
 			extensionTestsEnv: env,
-			launchArgs: [project, '--user-data-dir', user, '--extensions-dir', join(temp, 'extensions'), '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--disable-gpu'],
+			launchArgs: [project, '--user-data-dir', user, '--extensions-dir', join(temp, 'extensions'), '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--disable-gpu', ...secrets],
 		});
 	};
 	// A home of its own: a person's settings of the shell can keep it from reporting what runs in a terminal. VSCODE_CLI keeps VS Code

@@ -4,7 +4,17 @@ const { mkdirSync, rmSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { commands, env, extensions, workspace, window } = require('vscode');
 
+// It reads the terminal through the clipboard, which is the person's: the text that was there is put back.
 exports.run = async () => {
+	const kept = await env.clipboard.readText();
+	try {
+		await without();
+	} finally {
+		await env.clipboard.writeText(kept);
+	}
+};
+
+const without = async () => {
 	const source = await workspace.openTextDocument(join(workspace.workspaceFolders[0].uri.fsPath, 'src/lib.rt'));
 	await window.showTextDocument(source);
 	const panel = await extensions.getExtension('BahramJoharshamshiri.rattlerack').activate();
@@ -30,8 +40,10 @@ exports.run = async () => {
 		await commands.executeCommand('workbench.action.terminal.copySelection');
 		return (await env.clipboard.readText()).replace(/\s+/g, ' ').trim();
 	};
+	// On a Mac the PATH here lacks Homebrew, so the line names its folder.
+	const line = process.platform === 'darwin' ? /brew install rattlerack\/tap\/rack && \/opt\/homebrew\/bin\/rack setup$/ : /&& rack setup$/;
 	let typed = '';
-	for (const end = Date.now() + 20_000; !/&& rack setup$/.test(typed); typed = await screen()) {
+	for (const end = Date.now() + 20_000; !line.test(typed); typed = await screen()) {
 		assert.ok(Date.now() < end, `the terminal shows ${typed}`);
 		await new Promise(r => setTimeout(r, 250));
 	}
