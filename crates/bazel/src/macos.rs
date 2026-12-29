@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
-use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, stdin, take};
+use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, configure, drive, pipe, stdin, take};
 use crate::inside::Facts;
 use crate::slot::Slot;
 use crate::spec::{Confine, Limits, RunResult, Sink, Spec};
@@ -165,7 +165,8 @@ impl Sandbox {
     fn run_in(&self, cancel: &Cancel, spec: &Spec, args: &[OsString], env: &std::collections::BTreeMap<String, String>) -> Result<RunResult> {
         let (export_r, export_w) = pipe()?;
         let (gate_r, gate_w) = pipe()?;
-        let given = Given::new(vec![(export_w.into(), EXPORT_FD), (gate_r.into(), GATE_FD)]).map_err(|e| Error::wrap(Code::Io, e, "cannot make a pipe"))?;
+        let (room_r, room_w) = pipe()?;
+        let given = Given::new(vec![(export_w.into(), EXPORT_FD), (gate_r.into(), GATE_FD), (room_w.into(), ROOM_FD)]).map_err(|e| Error::wrap(Code::Io, e, "cannot make a pipe"))?;
         let moves = given.moves();
         // The watch ends a sandbox at its limit. One that starts processes faster than it is ended
         // meets this one, which macOS holds, but counts for the user as a whole.
@@ -188,7 +189,7 @@ impl Sandbox {
             });
         }
         let watch = Arc::new(Watch::new(&self.slot.inside(), &self.slot.outside(), Some(gate_w))?);
-        let result = drive(cancel, spec, cmd, given, export_r, watch.clone(), SANDBOX_EXEC)?;
+        let result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, watch.clone(), SANDBOX_EXEC)?;
         if !watch.began() && result.ended().is_none() {
             return Err(Error::new(Code::UnsupportedHost, format!("macOS did not confine the command: sandbox-exec ended with status {}", result.exit_code)).with("check", "sandbox"));
         }

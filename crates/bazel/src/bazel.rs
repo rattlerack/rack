@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::report;
 use crate::confine::MAX_EXPORTED;
-use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree, no_answer, unfinished};
+use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, SIZES, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree, no_answer, unfinished};
 
 /// A Bazel workspace that an installed toolchain builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -268,7 +268,7 @@ impl Workspace {
     }
 
     fn spec(&self, command: Vec<String>) -> Spec {
-        Spec { toolchain: Some(self.toolchain.clone()), input: Some(self.input.clone()), cas: self.cas.clone(), command, limits: self.limits, links: self.links.clone(), ..Spec::default() }
+        Spec { toolchain: Some(self.toolchain.clone()), input: Some(self.input.clone()), cas: self.cas.clone(), command, limits: self.limits, links: self.links.clone(), watch_room: true, ..Spec::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -294,7 +294,7 @@ impl Workspace {
         let files = self.proof_files.then_some([PROOF_FILES_SUFFIX, LINUX_LOGIC]);
         let suffixes: Vec<String> = records.into_iter().chain(files.into_iter().flatten()).map(String::from).collect();
         if !suffixes.is_empty() {
-            spec.gather = Some(Gather { under: "workspace/bazel-bin".into(), suffixes, most: if self.proof_files { MAX_PROOF_FILES } else { MAX_EXPORTED } });
+            spec.gather = Some(Gather { under: OUTPUTS.into(), suffixes, most: if self.proof_files { MAX_PROOF_FILES } else { MAX_EXPORTED } });
         }
         match &self.shared {
             None => {}
@@ -304,6 +304,7 @@ impl Workspace {
                 spec.copies.insert(SHARED.into(), format!("{GIVEN_PATH}/{SHARED}"));
             }
         }
+        spec.sizes = Some(format!("{OUTPUTS}/external"));
         spec.export_dir = Some(export_dir.to_path_buf());
         spec.stdout = Some(diagnostics.clone() as Sink);
         spec.stderr = Some(diagnostics.clone() as Sink);
@@ -313,7 +314,11 @@ impl Workspace {
         };
         let diag = String::from_utf8_lossy(&diagnostics.lock().unwrap().all).into_owned();
         let left = |files: BTreeMap<String, String>| files.into_iter().map(|(t, file)| (t, export_dir.join("logs").join(file))).filter(|(_, file)| file.exists()).collect();
-        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs: left(test_logs), test_lists: left(test_lists), export_dir: Some(export_dir.to_path_buf()) };
+        let mut o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diag, test_logs: left(test_logs), test_lists: left(test_lists), export_dir: Some(export_dir.to_path_buf()), sizes: BTreeMap::new() };
+        match read_sizes(export_dir) {
+            Ok(sizes) => o.sizes = sizes,
+            Err(e) => return (Some(o), Err(e)),
+        }
         if let Some(e) = o.result.watchdog_ended(&format!("bazel {command}")) {
             let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
             return (Some(o), Err(e));
@@ -330,9 +335,26 @@ impl Workspace {
         };
         o.failed_actions = events.failed.clone();
         o.tests = events.tests.clone();
-        let verdict = o.classify(command, &tests, &events);
+        let verdict = o.classify(command, &tests, &events).map_err(|e| o.result.near_full(e, &self.limits));
         (Some(o), verdict)
     }
+}
+
+/// Where Bazel's outputs lie, by path under /scratch.
+const OUTPUTS: &str = "workspace/bazel-bin";
+
+/// What an export says of the sizes of the outputs, by crate; nothing where it says none, as of a command that passed.
+fn read_sizes(export_dir: &Path) -> Result<BTreeMap<String, u64>> {
+    let data = match std::fs::read(export_dir.join(SIZES)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        data => data.map_err(|e| Error::wrap(Code::Io, e, format!("cannot read the export's {SIZES}")))?,
+    };
+    let folders: BTreeMap<String, u64> = serde_json::from_slice(&data).map_err(|e| Error::wrap(Code::Internal, e, format!("the export's {SIZES} does not parse")))?;
+    let name = |folder: &str| {
+        let module = folder.trim_end_matches('+');
+        can_of_module(module).unwrap_or(module).to_string()
+    };
+    Ok(folders.iter().map(|(folder, bytes)| (name(folder), *bytes)).collect())
 }
 
 /// What a run of Bazel is for: its command, the targets it builds, and those of them that are tests, which
@@ -386,6 +408,9 @@ pub struct Outcome {
     pub test_lists: BTreeMap<String, PathBuf>,
     /// Holds the exported results/ and logs/.
     pub export_dir: Option<PathBuf>,
+    /// Of a command that failed: how many bytes of the scratch the outputs of each crate below the root module take up, by its
+    /// name: a can's, a workspace's member's, or `rattle` for the toolchain's own.
+    pub sizes: BTreeMap<String, u64>,
 }
 
 /// An action that the build event protocol reports failed.
@@ -823,7 +848,7 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         Ok(r) => r,
         Err(e) => return (None, Err(e)),
     };
-    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
+    let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None, sizes: BTreeMap::new() };
     if let Some(e) = o.result.watchdog_ended("bazel mod graph") {
         let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
@@ -960,7 +985,7 @@ mod tests {
         let failed = |kinds: &[(&str, Option<i32>)]| {
             let failed_actions = kinds.iter().map(|(mnemonic, status)| FailedAction { label: "//:a".into(), mnemonic: mnemonic.to_string(), status: *status }).collect();
             let result = RunResult { exit_code: 1, ..RunResult::default() };
-            let o = Outcome { result, failed_actions, tests: BTreeMap::new(), diagnostics: "ERROR: it failed\n".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
+            let o = Outcome { result, failed_actions, tests: BTreeMap::new(), diagnostics: "ERROR: it failed\n".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None, sizes: BTreeMap::new() };
             o.classify("build", &[], &Events::default()).unwrap_err()
         };
         for kind in ["RattleContracts", "RattleTyping", "RattleTheorem", "RattleVerdict", "RattleInterface", "RattleObject"] {
@@ -983,6 +1008,60 @@ mod tests {
         assert!(e.code == Code::ProofFailed && e.message == "a proof does not check: //:a (RattleTheorem)", "{e}");
         let e = failed(&[("RattleTheorem", Some(137)), ("RattleObject", Some(1))]);
         assert!(e.code == Code::BuildFailed && !e.message.contains("RattleTheorem"), "{e}");
+    }
+
+    /// A sandbox whose Bazel ends with this status and least room, says this and leaves these build events.
+    struct Ends(i32, u64, &'static str, &'static str);
+
+    impl Confine for Ends {
+        fn run(&self, _: &Cancel, spec: &Spec) -> Result<RunResult> {
+            assert!(spec.watch_room);
+            spec.stderr.as_ref().unwrap().lock().unwrap().write_all(self.2.as_bytes()).unwrap();
+            if let Some(dir) = &spec.export_dir {
+                std::fs::create_dir_all(dir.join("logs")).unwrap();
+                std::fs::write(dir.join("logs").join(EVENTS_LOG), self.3).unwrap();
+            }
+            Ok(RunResult { exit_code: self.0, least_room: Some(self.1), ..RunResult::default() })
+        }
+    }
+
+    // The room alone tells a full scratch, whatever Bazel's status, a step's own answer or what is left of the build events. With
+    // room left, or in a build that passed, nothing is told of it, and events that were cut are rack's own error.
+    #[test]
+    fn a_failure_is_the_full_scratchs_by_the_room_that_was_left() {
+        const REFUSED_PROOF: &str = concat!(r#"{"action":{"success":false,"label":"//:a","type":"RattleTheorem","failureDetail":{"spawn":{"spawnExitCode":1}}}}"#, "\n");
+        const DONE: &str = "{\"finished\":{}}\n";
+        const CUT: &str = "{\"finished\":{\"exit";
+        const NO_SPACE: &str = "error: cannot write a.theorem: No space left on device\n";
+        let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: false };
+        let dir = std::env::temp_dir().join(format!("rack-bazel-room-{}", std::process::id()));
+        let ran = |ends: &Ends| {
+            let _ = std::fs::remove_dir_all(&dir);
+            build(&Cancel::new(), ends, &w, &["//:a".into()], &[], &dir).1
+        };
+        let bound = crate::spec::BUILD_LIMITS.scratch_bytes as u64;
+        for (status, room, said, events) in [(38, 0, NO_SPACE, CUT), (1, 0, "", REFUSED_PROOF), (1, bound / 1024 - 1, NO_SPACE, REFUSED_PROOF), (135, 0, "", ""), (36, 0, "", "")] {
+            let e = ran(&Ends(status, room, said, events)).unwrap_err();
+            assert!(e.code == Code::Unfinished && e.message.starts_with("bazel build filled its scratch space of 16 GiB, so it did not finish, and that decides nothing"), "{status}: {e}");
+            assert!(e.details["limit"].to_string() == "scratch" && e.details["scratchLeft"].to_string() == room.to_string(), "{e:?}");
+        }
+        for (status, room, said, events, code, says) in [
+            (1, bound / 1024, NO_SPACE, REFUSED_PROOF, Code::ProofFailed, "a proof does not check"),
+            (1, bound / 2, NO_SPACE, REFUSED_PROOF, Code::ProofFailed, "a proof does not check"),
+            (1, bound / 2, NO_SPACE, CUT, Code::BuildFailed, "Bazel's build events do not parse"),
+            (0, 0, "", CUT, Code::BuildFailed, "Bazel's build events do not parse"),
+        ] {
+            let e = ran(&Ends(status, room, said, events)).unwrap_err();
+            assert!(e.code == code && e.message.starts_with(says) && !e.details.contains_key("limit"), "{status} {room}: {e:?}");
+            assert_eq!(e.details.contains_key("scratchLeft"), status == 1 && room < bound / 10, "{e:?}");
+        }
+        assert!(ran(&Ends(0, 0, "", DONE)).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let e = mod_graph(&Cancel::new(), &Ends(37, 0, "", ""), &w).1.unwrap_err();
+        assert!(e.code == Code::Unfinished && e.message.starts_with("bazel mod graph filled its scratch space"), "{e}");
+        assert_eq!(mod_graph(&Cancel::new(), &Ends(37, bound, NO_SPACE, ""), &w).1.unwrap_err().code, Code::Resolution);
     }
 
     #[test]

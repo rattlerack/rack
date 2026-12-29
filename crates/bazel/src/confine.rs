@@ -37,6 +37,16 @@ pub const INIT_COMMAND: &str = "__rack-sandbox-init";
 /// started.
 pub(crate) const STARTED_BYTE: u8 = b'S';
 
+/// The descriptor on which the init says, in digits, what [`RunResult::least_room`] gives. The command has none of the init's
+/// descriptors, so what it says there is its own.
+pub(crate) const ROOM_FD: RawFd = 7;
+
+/// What rack reads of a sandbox's init: what it exports, and the least room of the scratch.
+pub(crate) struct Reads {
+    pub export: PipeReader,
+    pub room: PipeReader,
+}
+
 /// A platform's hold on the processes of one running sandbox. `first` is the process that rack
 /// started, while rack has not yet seen it end; after that its number may be another's.
 pub(crate) trait Hold: Send + Sync {
@@ -140,6 +150,8 @@ pub(crate) struct InitConfig {
     pub trees: Vec<Tree>,
     #[serde(default)]
     pub gather: Option<Gather>,
+    #[serde(default)]
+    pub sizes: Option<String>,
     #[serde(rename = "fileBytes", default)]
     pub file_bytes: i64,
     #[serde(default)]
@@ -152,6 +164,8 @@ pub(crate) struct InitConfig {
     pub copies: BTreeMap<String, String>,
     #[serde(default)]
     pub announce: bool,
+    #[serde(rename = "watchRoom", default)]
+    pub watch_room: bool,
 }
 
 /// A clean path relative to /scratch, without '..'.
@@ -194,7 +208,7 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
             return Err(Error::new(Code::Internal, format!("{from:?} to {to:?} is not a copy into the scratch")));
         }
     }
-    for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)) {
+    for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)).chain(&spec.sizes) {
         check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
     }
     if let Some(dir) = &spec.export_dir
@@ -209,12 +223,14 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
         logs: spec.logs.clone(),
         trees: spec.trees.clone(),
         gather: spec.gather.clone(),
+        sizes: spec.sizes.clone(),
         file_bytes: spec.limits.file_bytes,
         export: spec.export_dir.is_some(),
         probe,
         links: spec.links.clone(),
         copies: spec.copies.clone(),
         announce: spec.announce.is_some(),
+        watch_room: spec.watch_room,
     })
     .map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the sandbox's configuration"))?;
     Ok((cfg, env))
@@ -270,10 +286,10 @@ pub(crate) fn stdin(spec: &Spec) -> Result<Stdio> {
     }
 }
 
-/// Runs a sandbox to its end: `cmd` starts it, with the descriptors `given`, and `export_r` reads what
+/// Runs a sandbox to its end: `cmd` starts it, with the descriptors `given`, and `reads` is what
 /// its init sends. The watchdog ends it at its limits or when `cancel` says so, and whatever is left
 /// of it when it has ended. `by` names what confines it.
-pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Command, given: Given, export_r: PipeReader, hold: Arc<H>, by: &str) -> Result<RunResult> {
+pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Command, given: Given, reads: Reads, hold: Arc<H>, by: &str) -> Result<RunResult> {
     let limits = &spec.limits;
     // The export stream is read while the sandbox runs, into a bounded file.
     let export_file = match &spec.export_dir {
@@ -286,7 +302,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
     };
     let announced = Arc::new(AtomicBool::new(false));
     let scratch_limit = limits.scratch_bytes as u64;
-    let mut export_reader = export_r;
+    let Reads { export: mut export_reader, room: mut room_reader } = reads;
     let export_thread = {
         let sink = export_file.as_ref().map(|(f, _)| f.try_clone()).transpose().map_err(|e| Error::wrap(Code::Io, e, "cannot write the sandbox's exported files"))?;
         let (announced, announce) = (announced.clone(), spec.announce.clone());
@@ -397,6 +413,12 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
         None => status.code().unwrap_or(128 + libc::SIGKILL),
     };
     result.started = announced.load(Ordering::SeqCst);
+    // Every process that could write to it has ended.
+    let mut room = String::new();
+    room_reader.read_to_string(&mut room).map_err(|e| Error::wrap(Code::Io, e, "cannot read what the sandbox says of its scratch"))?;
+    if !room.is_empty() {
+        result.least_room = Some(room.parse().map_err(|e| Error::wrap(Code::Internal, e, format!("the sandbox said {room:?} of the room in its scratch")))?);
+    }
     if let (Some(dir), Some((mut f, _path))) = (&spec.export_dir, export_file)
         && result.ended().is_none() && status.signal().is_none() {
             export_result.map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;

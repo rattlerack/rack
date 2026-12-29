@@ -14,7 +14,8 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::platform::{nothing_left, sandbox};
 
-pub const TESTS: [Test; 9] = [
+pub const TESTS: [Test; 10] = [
+    ("a_full_scratch_is_told_by_its_room_alone", a_full_scratch_is_told_by_its_room_alone),
     ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
     ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
     ("a_started_command_needs_its_input_no_more", a_started_command_needs_its_input_no_more),
@@ -173,6 +174,43 @@ fn a_command_whose_input_does_not_fit_never_starts() -> Outcome {
     let limits = Limits { scratch_bytes: 32 << 20, ..test_limits() };
     let (res, out, err) = run(&s, Spec { input: Some(input), command: cmd("echo ran"), announce: Some(announce), limits, ..Spec::default() });
     assert!(!res.started && res.exit_code != 0 && out.is_empty() && err.contains("cannot stage the input"), "{res:?} {out:?} {err:?}");
+    nothing_left(&s);
+    Ok(())
+}
+
+// Whether a failed command filled its scratch is what the init saw of the room there, though it is back when the command ends and
+// nobody said a word of it. No word of the command's changes it, nor anything that it writes where the init tells rack.
+fn a_full_scratch_is_told_by_its_room_alone() -> Outcome {
+    let s = sandbox()?;
+    let limits = Limits { scratch_bytes: 64 << 20, ..test_limits() };
+    let ran = |spec: Spec| {
+        let (res, out, err) = run(&s, Spec { limits, watch_room: true, ..spec });
+        let told = res.scratch_filled("the command", &limits, &err);
+        (res, told, format!("{out}{err}"))
+    };
+    let of = |script: &str| ran(Spec { command: cmd(script), ..Spec::default() });
+    let full = |(res, told, said): (RunResult, Option<rack_failure::Error>, String)| {
+        let e = told.unwrap_or_else(|| panic!("a full scratch was not told: {res:?} {said}"));
+        assert!(e.code == rack_failure::Code::Unfinished && e.message.starts_with("the command filled its scratch space of 0.0625 GiB, so it did not finish"), "{e}");
+        assert!(e.details["limit"].to_string() == SCRATCH && e.details["scratchLeft"].to_string() == res.least_room.unwrap().to_string(), "{e:?}");
+        said
+    };
+    assert_eq!(full(of("head -c 100000000 /dev/zero 2> /dev/null > /scratch/fill; sleep 0.05; rm /scratch/fill; exit 1")), "");
+    let dir = Scratch::new("no-room-left");
+    let said = full(ran(Spec { input: Some(large_input(&dir, 100 << 20)), command: cmd("echo ran"), ..Spec::default() }));
+    assert!(said.contains("cannot stage the input"), "{said}");
+
+    let (res, told, _) = of("head -c 100000000 /dev/zero > /scratch/fill; exit 0");
+    assert!(told.is_none() && res.exit_code == 0 && res.least_room.is_some_and(|room| room < 64 << 10), "a command that passed: {res:?}");
+    let (res, told, said) = of("echo No space left on device >&2; exit 1");
+    assert!(told.is_none() && said.contains("No space left") && res.least_room.is_some_and(|room| room > 48 << 20), "a scratch with room: {res:?}");
+
+    // One word there, and what the init tells is no number: rack fails.
+    let everywhere = "for n in {3..254}; do eval \"echo x >&$n\"; done; for f in /proc/[0-9]*/fd/{3..9}; do echo x > $f; done; exit 1";
+    let (res, told, said) = of(everywhere);
+    assert!(told.is_none() && res.exit_code == 1 && res.least_room.is_some_and(|room| room > 48 << 20), "{res:?} {said}");
+    let (res, _, _) = run(&s, Spec { command: cmd("exit 1"), limits, ..Spec::default() });
+    assert_eq!(res.least_room, None, "nobody asked");
     nothing_left(&s);
     Ok(())
 }

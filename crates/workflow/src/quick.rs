@@ -578,6 +578,7 @@ impl<'a> Quick<'a> {
             stdout: Some(said.clone() as rack_bazel::Sink),
             stderr: Some(said.clone() as rack_bazel::Sink),
             limits: self.st.limits,
+            watch_room: true,
             ..Spec::default()
         };
         let ended = s.run(cancel, &spec)?;

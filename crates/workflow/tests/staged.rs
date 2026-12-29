@@ -32,7 +32,9 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 17] = [
+    let tests: [Test; 19] = [
+        ("a_build_that_fills_its_scratch_decides_nothing", a_build_that_fills_its_scratch_decides_nothing),
+        ("a_check_that_fills_its_scratch_decides_nothing", a_check_that_fills_its_scratch_decides_nothing),
         ("a_member_is_proved_without_the_tests_below", a_member_is_proved_without_the_tests_below),
         ("a_step_that_a_signal_ended_decides_nothing", a_step_that_a_signal_ended_decides_nothing),
         ("a_name_runs_its_tests_with_every_proof_checked", a_name_runs_its_tests_with_every_proof_checked),
@@ -382,6 +384,95 @@ fn a_limit_that_stops_a_build_or_check_is_named() -> Outcome {
     Ok(())
 }
 
+/// A sandbox that notes how each of its runs ended.
+struct Noting<'a>(&'a Sandbox, std::sync::Mutex<Vec<rack_bazel::RunResult>>);
+
+impl Confine for Noting<'_> {
+    fn root(&self) -> &str {
+        self.0.root()
+    }
+
+    fn run(&self, cancel: &Cancel, spec: &rack_bazel::Spec) -> rack_failure::Result<rack_bazel::RunResult> {
+        let ended = self.0.run(cancel, spec)?;
+        self.1.lock().unwrap().push(ended.clone());
+        Ok(ended)
+    }
+}
+
+/// That a run is not finished since `by` filled its scratch.
+fn is_filled(what: &str, e: &rack_failure::Error, by: &str) {
+    let says = format!("{by} filled its scratch space of ");
+    assert!(e.code == Code::Unfinished && e.message.starts_with(&says) && e.details["limit"].to_string() == rack_bazel::SCRATCH, "{what}: {e:?}");
+}
+
+fn within(st: &Staged, bytes: i64) -> Staged {
+    Staged { limits: Limits { scratch_bytes: bytes, ..st.limits }, ..st.clone() }
+}
+
+// Whatever a full scratch stops, the run is not finished and names the scratch: Bazel as it resolves modules, or a step of a build, a
+// test run or a verify, whose own words are lost with it.
+fn a_build_that_fills_its_scratch_decides_nothing() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("full");
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
+    let whole = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    type Runs = fn(&Cancel, &dyn Confine, &Staged, &Path) -> (Option<StagedRun>, rack_failure::Result<()>);
+    let cases: [(&str, i64, Runs, &str); 4] = [
+        ("resolving", 64 << 20, |c, s, st, out| build_staged(c, s, st, out), "bazel mod graph"),
+        ("build", 700 << 20, |c, s, st, out| build_staged(c, s, st, out), "bazel build"),
+        ("test", 700 << 20, |c, s, st, out| test_staged(c, s, st, out), "bazel test"),
+        ("verify", 700 << 20, |c, s, st, out| check_staged(c, s, st, out), "bazel build"),
+    ];
+    for (what, bytes, runs, by) in cases {
+        let (_, err) = runs(&Cancel::new(), &s, &within(&whole, bytes), &home.path().join(format!("out-{what}")));
+        is_filled(what, &err.expect_err(what), by);
+    }
+    Ok(())
+}
+
+// So is a check whose cache does not fit its scratch, and one that has no cache yet and is refused room as it runs, which its script
+// ends as a refusal of the crate. One that passes with nothing left passes.
+fn a_check_that_fills_its_scratch_decides_nothing() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("full-check");
+    let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
+    let whole = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    let prepared = home.path().join("prepared");
+    assert_eq!(quick(&s, &whole, &prepared, None).0.unwrap(), Trial::Passed);
+    is_filled("a check's cache", &quick(&s, &within(&whole, 1 << 20), &prepared, None).0.unwrap_err(), "the check");
+
+    let least = |n: &Noting| n.1.lock().unwrap().iter().map(|r| r.least_room.unwrap() as i64).min().unwrap();
+    let room = 64 << 20;
+    let noting = Noting(&s, Default::default());
+    assert_eq!(quick(&noting, &within(&whole, room), &prepared, None).0.unwrap(), Trial::Passed);
+    let held = room - least(&noting);
+    let noting = Noting(&s, Default::default());
+    assert_eq!(quick(&noting, &within(&whole, held), &prepared, None).0.unwrap(), Trial::Passed, "a check that needs all of its scratch");
+    assert_eq!(least(&noting), 0);
+
+    for cache in ["cache", "shipped-cache"] {
+        fs::remove_dir_all(whole.state.join("check").join(cache)).unwrap();
+    }
+    let mut refused = false;
+    for kib in (4..12).map(|n| 1 << n) {
+        let noting = Noting(&s, Default::default());
+        let e = match quick(&noting, &within(&whole, kib << 10), &prepared, None).0 {
+            Ok(trial) => {
+                assert_eq!(trial, Trial::Passed, "{kib} KiB");
+                break;
+            }
+            Err(e) => e,
+        };
+        let ended = noting.1.lock().unwrap().last().unwrap().exit_code;
+        println!("a check within {kib} KiB ended with {ended}: {}", e.message);
+        is_filled("a check that runs", &e, "the check");
+        // The init's own status is 125, when the check never ran.
+        refused |= ended != 125;
+    }
+    assert!(refused, "no check ran out of room as it ran");
+    Ok(())
+}
+
 /// Builds every target of the project's BUILD.bazel, as `bazel build //...` in its author's repository does.
 fn build_all(s: &Sandbox, st: &Staged, out: &Path) -> (Option<rack_bazel::Outcome>, rack_failure::Result<()>) {
     rack_bazel::build(&Cancel::new(), s, &workspace(s, st), &["//:all".into()], &[], out)
@@ -692,18 +783,23 @@ fn a_member_is_proved_without_the_tests_below() -> Outcome {
 }
 
 /// Runs the quick check of a staged project as rack check does, with its lines.
-/// Ends the first process of the toolchain's compiler that this process has below it, that runs `step` of the crate `name`, with
-/// `signal`. It says whether there was one before `done`.
-fn end_step(step: &'static str, name: &'static str, signal: i32, done: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<bool> {
+/// Whether a process is this one or below it: another's sandbox may run the same on this machine.
+fn is_ours(pid: u32) -> bool {
     let parent = |pid: u32| -> Option<u32> {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse().ok()
     };
+    std::iter::successors(Some(pid), |p| parent(*p)).take_while(|p| *p > 1).any(|p| p == std::process::id())
+}
+
+/// Ends the first process of the toolchain's compiler that this process has below it, that runs `step` of the crate `name`, with
+/// `signal`. It says whether there was one before `done`.
+fn end_step(step: &'static str, name: &'static str, signal: i32, done: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<bool> {
     let runs_it = move |pid: u32| {
         let line = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
         let words: Vec<String> = line.split(|b| *b == 0).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
         words[0].rsplit('/').next() == Some("rattle") && words.get(1).is_some_and(|w| w == step) && words.iter().any(|w| w.contains(name))
-            && std::iter::successors(Some(pid), |p| parent(*p)).take_while(|p| *p > 1).any(|p| p == std::process::id())
+            && is_ours(pid)
     };
     std::thread::spawn(move || {
         while !done.load(std::sync::atomic::Ordering::Relaxed) {
@@ -770,7 +866,7 @@ fn a_step_that_a_signal_ended_decides_nothing() -> Outcome {
     Ok(())
 }
 
-fn quick(s: &Sandbox, st: &Staged, prepared: &Path, only: Option<&str>) -> (Result<Trial, rack_failure::Error>, Vec<String>) {
+fn quick(s: &dyn Confine, st: &Staged, prepared: &Path, only: Option<&str>) -> (Result<Trial, rack_failure::Error>, Vec<String>) {
     let inventory = rack_toolchain::parse_inventory(&fs::read(st.toolchain_dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).unwrap()).unwrap();
     let said = std::cell::RefCell::new(Vec::new());
     let say = |line: &str| said.borrow_mut().push(line.to_string());

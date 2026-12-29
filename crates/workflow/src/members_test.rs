@@ -289,7 +289,7 @@ fn each_member_has_its_own_test_log() {
     let out = home.path().join("exports");
     std::fs::create_dir_all(&out).unwrap();
     let run = |members: &[(&str, &str)]| {
-        let mut o = rack_bazel::Outcome { result: Default::default(), failed_actions: vec![], tests: BTreeMap::new(), diagnostics: "all that Bazel wrote".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None };
+        let mut o = rack_bazel::Outcome { result: Default::default(), failed_actions: vec![], tests: BTreeMap::new(), diagnostics: "all that Bazel wrote".into(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None, sizes: BTreeMap::new() };
         for (name, status) in members {
             let (target, log) = (format!("@{name}//:{name}_test"), out.join(name));
             std::fs::write(&log, format!("{name}'s tests")).unwrap();

@@ -19,7 +19,8 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 15] = [
+pub const TESTS: [Test; 16] = [
+    ("a_failed_command_leaves_the_sizes_of_its_folders", a_failed_command_leaves_the_sizes_of_its_folders),
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("unsupported_host_fails_closed", unsupported_host_fails_closed),
     ("sandbox_refuses_bad_specs", sandbox_refuses_bad_specs),
@@ -284,6 +285,23 @@ fn limits_hold() -> Outcome {
         }
         nothing_left(&s);
     }
+    Ok(())
+}
+
+// The export of a command that failed says how much each folder holds; that of one that passed says nothing of it.
+fn a_failed_command_leaves_the_sizes_of_its_folders() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("sizes");
+    let ran = |script: &str, out: &str| {
+        let export = dir.path().join(out);
+        run(&s, Spec { command: cmd(script), sizes: Some("out".into()), export_dir: Some(export.clone()), limits: test_limits(), ..Spec::default() });
+        fs::read(export.join(SIZES)).ok().map(|d| serde_json::from_slice::<BTreeMap<String, u64>>(&d).unwrap())
+    };
+    let folders = "mkdir -p /scratch/out/small/a /scratch/out/large; head -c 2M /dev/zero > /scratch/out/small/a/f; head -c 20M /dev/zero > /scratch/out/large/f";
+    let sizes = ran(&format!("{folders}; exit 1"), "failed").expect("the sizes of what a failed command left");
+    assert_eq!(sizes, BTreeMap::from([("small".to_string(), 2 << 20), ("large".to_string(), 20 << 20)]));
+    assert_eq!(ran("exit 3", "empty"), Some(BTreeMap::new()));
+    assert_eq!(ran(folders, "passed"), None);
     Ok(())
 }
 

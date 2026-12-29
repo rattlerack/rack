@@ -17,7 +17,7 @@ use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
 use crate::cgroup::{Cgroups, Op, delegated};
-use crate::confine::{Given, Hold, INIT_COMMAND, configure, drive, pipe, stdin, take};
+use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, configure, drive, pipe, stdin, take};
 use crate::passage::check_passage;
 use crate::spec::{Confine, HOME_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
 
@@ -67,7 +67,7 @@ const HOST_ROOTS: [&str; 7] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib6
 const HOST_ETC: [&str; 4] = ["/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/alternatives"];
 
 /// The descriptors bubblewrap and the init are given: the export stream, then the data of
-/// /etc/passwd, /etc/group and the seccomp filter.
+/// /etc/passwd, /etc/group and the seccomp filter. [`ROOM_FD`] follows them.
 const EXPORT_FD: RawFd = 3;
 const PASSWD_FD: RawFd = 4;
 const GROUP_FD: RawFd = 5;
@@ -168,11 +168,13 @@ impl Sandbox {
         let pipe_err = |e: io::Error| Error::wrap(Code::Io, e, "cannot make a pipe");
         let (passwd, group) = passwd_for();
         let (export_r, export_w) = pipe()?;
+        let (room_r, room_w) = pipe()?;
         let given = Given::new(vec![
             (export_w.into(), EXPORT_FD),
             (data_pipe(passwd.into_bytes())?, PASSWD_FD),
             (data_pipe(group.into_bytes())?, GROUP_FD),
             (data_pipe(crate::seccomp::user_namespace_filter())?, SECCOMP_FD),
+            (room_w.into(), ROOM_FD),
         ])
         .map_err(pipe_err)?;
         let args = self.args(spec, cfg)?;
@@ -208,7 +210,7 @@ impl Sandbox {
             });
         }
 
-        drive(cancel, spec, cmd, given, export_r, Arc::new(Cgroup { dir: op.dir.clone() }), "bubblewrap")
+        drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, Arc::new(Cgroup { dir: op.dir.clone() }), "bubblewrap")
     }
 }
 

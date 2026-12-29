@@ -249,19 +249,23 @@ A command that you end yourself, with Ctrl-C, is `CANCELLED` (exit 130).
 
 ### A limit that stops a build
 
-A build or check that passes 4 hours, or writes more output than it may, is stopped. Two other limits make a step of it
-fail, and rack then names the limit and not the step:
+A build or check that passes 4 hours, or writes more output than it may, is stopped. Three other limits make a step of it
+fail, or Bazel itself, and rack then names the limit and not the step:
 
 ```text
 error: bazel build reached rack's limit of 1024 processes and threads, so it did not finish, and that decides nothing about the code or its proofs
 error: bazel build ran out of memory, so it did not finish, and that decides nothing about the code or its proofs: ...
+error: bazel build filled its scratch space of 16 GiB, so it did not finish, and that decides nothing about the code or its proofs. ...
 ```
 
 - **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
   that starts many.
 - **Memory**: 32 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
+- **Scratch space**: 16 GiB, for all that one command writes: what it makes of every crate, and the files of its tests. It takes nothing of
+  your disk on Linux, where it is memory, and closing other programs gives no more of it.
+  [Prove less at once](#a-build-that-fills-its-scratch-space).
 
-In both, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four. It takes longer, and gives the same result.
+For the first two, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four. It takes longer, and gives the same result.
 
 If one crate of yours is so large that proving it runs out of memory all the same, say so in its `rack.toml`, above `[dependencies]`:
 
@@ -273,3 +277,12 @@ Then run `rack lock`, which writes `large = True` into `BUILD.bazel`. The crate'
 memory of its own, and no other theorem runs beside it. It takes longer, and proves the same;
 the first build after you set it, or take it out, proves that theorem again. Leave it out of a crate that builds without it:
 it needs rack 0.337 or newer, and [an older rack refuses a published can that has it](../reference/registry.md#a-can-with-a-key-that-an-older-rack-does-not-know).
+
+### A build that fills its scratch space
+
+`scratchLeft` in the message is the fewest bytes that were free. The command may have failed for a reason of its own too, such as a proof
+that does not check: a run with room to spare shows it.
+
+- **In a workspace**, prove the members one at a time, those that others use first: `rack build --member NAME`. The next build takes
+  their proofs, which needs less room than proving them.
+- **In `rack test`**, look for a test that writes large files, and have it write less.

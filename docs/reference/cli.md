@@ -657,6 +657,8 @@ the message; `--json` gives them in `error.details`:
 | `notChecked` | from `check` in a workspace: the members after the one that failed, which it did not get to, with commas between |
 | `logNotKept` | in place of `log`: why the reports could not be written |
 | `signal` | with `UNFINISHED`: the name of the signal that ended the step, such as `SIGTERM`, when one did |
+| `limit` | with `UNFINISHED`: `scratch`, when the command filled its [scratch space](../how-to/troubleshoot.md#a-build-that-fills-its-scratch-space) |
+| `scratchLeft` | a number: the fewest bytes that were free in the scratch space; left out when a tenth of it or more always was |
 
 What was ended before it had an answer (exit 10) names what ended it, and has no `failures`.
 

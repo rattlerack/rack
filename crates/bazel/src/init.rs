@@ -3,17 +3,22 @@
 //! declared files, and exits with the command's status.
 
 use std::collections::BTreeMap;
+use std::ffi::{CStr, CString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::FromRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, MetadataExt, PermissionsExt, symlink};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use crate::confine::{InitConfig, MAX_EXPORTED, STARTED_BYTE};
+use crate::confine::{InitConfig, MAX_EXPORTED, ROOM_FD, STARTED_BYTE};
 use crate::inside::{DESCRIPTORS, guard, in_sandbox, probe};
-use crate::spec::{GATHERED, Gather, HOME_PATH, INPUT_PATH, SCRATCH_PATH, TEMP_PATH, TOOLCHAIN_PATH, WORKSPACE_PATH, valid_link};
+use crate::spec::{GATHERED, Gather, HOME_PATH, INPUT_PATH, SCRATCH_PATH, SIZES, TEMP_PATH, TOOLCHAIN_PATH, WORKSPACE_PATH, valid_link};
 
 /// The init's own status when it, and not the command, fails.
 pub(crate) const FAILED: i32 = 125;
@@ -53,6 +58,26 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
         return probe(&cfg);
     }
     let at = Inside(&cfg.root);
+    if !cfg.watch_room {
+        return carry_out(&cfg, &at, stderr);
+    }
+    let room = match Room::watch(at.path(SCRATCH_PATH)) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = writeln!(stderr, "rack sandbox: cannot tell the room in {SCRATCH_PATH}: {e}");
+            return FAILED;
+        }
+    };
+    let status = carry_out(&cfg, &at, stderr);
+    if let Err(e) = room.tell() {
+        let _ = writeln!(stderr, "rack sandbox: cannot tell the room in {SCRATCH_PATH}: {e}");
+        return FAILED;
+    }
+    status
+}
+
+/// Stages what the command reads, runs it and exports what it left, and gives its status.
+fn carry_out(cfg: &InitConfig, at: &Inside, stderr: &mut dyn Write) -> i32 {
     if let Err(e) = limit_files(cfg.file_bytes) {
         let _ = writeln!(stderr, "rack sandbox: {e}");
         return FAILED;
@@ -75,7 +100,7 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
         }
     }
     for (link, target) in &cfg.links {
-        if let Err(e) = make_link(&at, link, target) {
+        if let Err(e) = make_link(at, link, target) {
             let _ = writeln!(stderr, "rack sandbox: cannot link {link}: {e}");
             return FAILED;
         }
@@ -123,12 +148,59 @@ pub fn init_with(args: &[String], stderr: &mut dyn Write) -> i32 {
     if cfg.export {
         let results: &[String] = if status == 0 { &cfg.results } else { &[] };
         let trees: Vec<&str> = cfg.trees.iter().filter(|t| status == 0 || t.always).map(|t| t.path.as_str()).collect();
-        if let Err(e) = export(&at, results, &cfg.logs, &trees, cfg.gather.as_ref()) {
+        let sizes = cfg.sizes.as_deref().filter(|_| status != 0);
+        if let Err(e) = export(at, results, &cfg.logs, &trees, cfg.gather.as_ref(), sizes) {
             let _ = writeln!(stderr, "rack sandbox: cannot export: {e}");
             return FAILED;
         }
     }
     status
+}
+
+/// How often the init looks at the room in the scratch. A step that filled it was seen to leave it full for 45 ms, until Bazel
+/// removed what the step had written.
+const LOOK_EVERY: Duration = Duration::from_millis(5);
+
+/// A watch over the room in the scratch, in a thread that ends with this process.
+struct Room {
+    scratch: CString,
+    /// The fewest bytes that were free at any look.
+    least: Arc<AtomicU64>,
+}
+
+impl Room {
+    fn watch(scratch: PathBuf) -> io::Result<Room> {
+        let scratch = CString::new(scratch.into_os_string().into_vec())?;
+        let least = Arc::new(AtomicU64::new(free_bytes(&scratch)?));
+        let (path, seen) = (scratch.clone(), least.clone());
+        std::thread::Builder::new().spawn(move || {
+            while let Ok(free) = free_bytes(&path) {
+                seen.fetch_min(free, Ordering::Relaxed);
+                std::thread::sleep(LOOK_EVERY);
+            }
+        })?;
+        Ok(Room { scratch, least })
+    }
+
+    /// Looks once more, and tells rack the least room there was.
+    fn tell(self) -> io::Result<()> {
+        let least = self.least.load(Ordering::Relaxed).min(free_bytes(&self.scratch)?);
+        // SAFETY: the sandbox gives the init this descriptor, which nothing else here owns.
+        unsafe { File::from_raw_fd(ROOM_FD) }.write_all(least.to_string().as_bytes())
+    }
+}
+
+/// The bytes that a process may still write to the file system at a path.
+fn free_bytes(path: &CStr) -> io::Result<u64> {
+    // SAFETY: an all-zero statfs is a valid value for the call to fill.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: path is NUL-terminated and st a valid statfs, both alive for the call.
+    if unsafe { libc::statfs(path.as_ptr(), &mut st) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // The types of both differ between systems.
+    #[allow(clippy::unnecessary_cast)]
+    Ok(st.f_bavail as u64 * st.f_bsize as u64)
 }
 
 /// Keeps every inherited descriptor but the standard three from the command the init runs.
@@ -217,7 +289,7 @@ fn stage(from: &Path, to: &Path) -> io::Result<()> {
 /// Writes the results, the logs that exist and the folders as a tar.gz on the export descriptor:
 /// results/PATH, logs/PATH, and trees/PATH with links/PATH.json. A result and a folder must exist;
 /// a log is sent when the command wrote it.
-fn export(at: &Inside, results: &[String], logs: &[String], trees: &[&str], gather: Option<&Gather>) -> io::Result<()> {
+fn export(at: &Inside, results: &[String], logs: &[String], trees: &[&str], gather: Option<&Gather>, sizes: Option<&str>) -> io::Result<()> {
     // SAFETY: the sandbox gives the init descriptor 3, which nothing else here owns.
     let out = unsafe { File::from_raw_fd(EXPORT_FD) };
     // The stream never leaves this host. A folder may hold a gigabyte, which would take longer to
@@ -225,7 +297,7 @@ fn export(at: &Inside, results: &[String], logs: &[String], trees: &[&str], gath
     let level = if trees.is_empty() && gather.is_none() { flate2::Compression::default() } else { flate2::Compression::none() };
     let gz = flate2::write::GzEncoder::new(out, level);
     let mut tw = tar::Builder::new(gz);
-    if let Err(e) = write_exports(at, &mut tw, results, logs, trees, gather) {
+    if let Err(e) = write_exports(at, &mut tw, results, logs, trees, gather, sizes) {
         // Dropped, the writers would end the stream as if it were whole. Left as it is, it is cut
         // short, and the host takes nothing from it.
         std::mem::forget(tw);
@@ -234,7 +306,7 @@ fn export(at: &Inside, results: &[String], logs: &[String], trees: &[&str], gath
     tw.into_inner()?.finish()?.flush()
 }
 
-fn write_exports<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, results: &[String], logs: &[String], trees: &[&str], gather: Option<&Gather>) -> io::Result<()> {
+fn write_exports<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, results: &[String], logs: &[String], trees: &[&str], gather: Option<&Gather>, sizes: Option<&str>) -> io::Result<()> {
     for (prefix, paths, required) in [("results", results, true), ("logs", logs, false)] {
         for p in paths {
             match export_file(at, tw, prefix, p) {
@@ -243,17 +315,16 @@ fn write_exports<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, results: &[Str
             }
         }
     }
+    if let Some(under) = sizes {
+        let data = serde_json::to_vec(&folder_sizes(&at.scratch(under))?)?;
+        append_data(tw, SIZES, &data)?;
+    }
     let mut count = 0;
     for tree in trees {
         let mut links = BTreeMap::new();
         export_folder(at, tw, &format!("trees/{tree}"), &at.scratch(tree), "", &mut links, &mut count)?;
         let data = serde_json::to_vec(&links)?;
-        let mut h = tar::Header::new_gnu();
-        h.set_entry_type(tar::EntryType::Regular);
-        h.set_size(data.len() as u64);
-        h.set_mode(0o644);
-        h.set_mtime(0);
-        tw.append_data(&mut h, format!("links/{tree}.json"), data.as_slice())?;
+        append_data(tw, &format!("links/{tree}.json"), &data)?;
     }
     if let Some(g) = gather {
         match fs::canonicalize(at.scratch(&g.under)) {
@@ -262,6 +333,46 @@ fn write_exports<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, results: &[Str
         }
     }
     Ok(())
+}
+
+fn append_data<W: Write>(tw: &mut tar::Builder<W>, name: &str, data: &[u8]) -> io::Result<()> {
+    let mut h = tar::Header::new_gnu();
+    h.set_entry_type(tar::EntryType::Regular);
+    h.set_size(data.len() as u64);
+    h.set_mode(0o644);
+    h.set_mtime(0);
+    tw.append_data(&mut h, name, data)
+}
+
+/// How many bytes each folder in `under` takes up, by its name, with all below it; none where `under` is not there. What the
+/// command left running may still remove a file, which then takes up nothing.
+fn folder_sizes(under: &Path) -> io::Result<BTreeMap<String, u64>> {
+    fn there<T>(found: io::Result<T>) -> io::Result<Option<T>> {
+        match found {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            found => found.map(Some),
+        }
+    }
+    fn size(dir: &Path) -> io::Result<u64> {
+        let mut bytes = 0;
+        for e in there(fs::read_dir(dir))?.into_iter().flatten() {
+            let e = e?;
+            bytes += match there(e.metadata())? {
+                Some(m) if m.is_dir() => size(&e.path())?,
+                Some(m) => m.blocks() * 512,
+                None => 0,
+            };
+        }
+        Ok(bytes)
+    }
+    let mut sizes = BTreeMap::new();
+    for e in there(fs::read_dir(under))?.into_iter().flatten() {
+        let e = e?;
+        if there(e.file_type())?.is_some_and(|t| t.is_dir()) {
+            sizes.insert(e.file_name().to_string_lossy().into_owned(), size(&e.path())?);
+        }
+    }
+    Ok(sizes)
 }
 
 /// Exports each folder below `dir`, at `rel` in it, whose path ends with one of the suffixes.

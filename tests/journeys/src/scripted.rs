@@ -25,6 +25,8 @@ pub enum Build {
     Crowded,
     /// The kernel ends a proof step for want of memory.
     Starved,
+    /// A proof step fails of a full scratch.
+    Filled,
     /// A proof step ends with this status, and no answer.
     Ended(i32),
     /// It cannot start a thread at first, and passes all the same.
@@ -64,6 +66,7 @@ impl Scripted {
             Ok("refuted") => Build::Refuted,
             Ok("crowded") => Build::Crowded,
             Ok("starved") => Build::Starved,
+            Ok("filled") => Build::Filled,
             Ok("squeezed") => Build::Squeezed,
             Ok("terminated") => Build::Ended(143),
             Ok("killed") => Build::Ended(137),
@@ -200,7 +203,8 @@ impl Scripted {
             Build::Starved => (0, 1),
             _ => (0, 0),
         };
-        RunResult { exit_code, pids_denied, oom_kills, ..RunResult::default() }
+        let least_room = (self.build == Build::Filled).then_some(0);
+        RunResult { exit_code, pids_denied, oom_kills, least_room, ..RunResult::default() }
     }
 
     /// Plays a build's lines, and says whether it was cancelled.
@@ -310,7 +314,7 @@ impl Confine for Scripted {
             // rack check's own build has passed by now, so a script of one that fails is this trial's.
             say(&spec.stdout, &passes(spec));
             return Ok(self.ended(match self.build {
-                Build::Crowded | Build::Starved => 4,
+                Build::Crowded | Build::Starved | Build::Filled => 4,
                 Build::Ended(status) => status,
                 _ => 0,
             }));
@@ -333,7 +337,7 @@ impl Confine for Scripted {
             Build::Ended(status) if !prepares => status,
             _ => 1,
         };
-        let refuted = self.build == Build::Refuted || !prepares && matches!(self.build, Build::Crowded | Build::Starved | Build::Ended(_));
+        let refuted = self.build == Build::Refuted || !prepares && matches!(self.build, Build::Crowded | Build::Starved | Build::Filled | Build::Ended(_));
         if status != 1 {
             say(&spec.stderr, "ERROR: /scratch/workspace/BUILD.bazel:9:15: Checking the theorem of //:app failed: (a signal): bash failed\nTarget //:app failed to build\n");
         } else if refuted {

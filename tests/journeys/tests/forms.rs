@@ -271,6 +271,25 @@ fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
     }
 }
 
+// Nor does one that a full scratch stopped, which every command names with its size and with what to do. Build events that were cut
+// with room left are rack's own error.
+#[test]
+fn a_full_scratch_is_what_the_failure_names() {
+    let w = world("filled");
+    for command in ["build", "test", "verify", "check"] {
+        let e = w.rack("app", &[command]).build("filled").terminals(false, false, false).run();
+        for says in ["filled its scratch space of 16 GiB, so it did not finish, and that decides nothing about the code or its proofs", "hint: prove less at once", "limit: scratch", "scratchLeft: 0"] {
+            assert!(e.stderr.contains(says), "{command}: {says}: {e:?}");
+        }
+        assert!(e.code == 10 && !e.stderr.contains("does not check"), "{command}: {e:?}");
+    }
+    let cut = |script: &str| w.rack("app", &["build"]).build(script).env("RACK_WORLD_EVENTS", Some("cut")).terminals(false, false, false).run();
+    let e = cut("filled");
+    assert!(e.code == 10 && e.stderr.contains("filled its scratch space") && !e.stderr.contains("do not parse"), "{e:?}");
+    let e = cut("refuted");
+    assert!(e.code == 6 && e.stderr.contains("Bazel's build events do not parse") && !e.stderr.contains("scratch space"), "{e:?}");
+}
+
 // Nor does one that a signal ended, whoever sent it: the failure names the step and the signal, for a person and for a program.
 #[test]
 fn a_step_that_a_signal_ended_is_not_finished() {

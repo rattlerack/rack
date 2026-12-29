@@ -139,6 +139,9 @@ pub struct Spec {
     pub trees: Vec<Tree>,
     /// Folders exported wherever they lie.
     pub gather: Option<Gather>,
+    /// A folder, by path under /scratch, which may be a link or not be there: when the command fails, the export says how much
+    /// each folder in it holds, in [`SIZES`].
+    pub sizes: Option<String>,
     /// Receives results under results/, logs under logs/, a folder's files under trees/PATH with its
     /// links in links/PATH.json, and what was gathered under gathered/; it must not exist. `None` when nothing is exported.
     pub export_dir: Option<PathBuf>,
@@ -151,6 +154,8 @@ pub struct Spec {
     /// Links the init makes in the workspace after staging the input, by path relative to it, to
     /// absolute paths inside the sandbox, such as the staged project's .rack/toolchain to /toolchain.
     pub links: BTreeMap<String, String>,
+    /// Has the init watch how much room the scratch has left, which [`RunResult::least_room`] gives.
+    pub watch_room: bool,
     /// Asks the init to say when the command has started, which [`RunResult::started`] reports, and is
     /// called then, once. By then the input and the copies are in the scratch, so a command that is given no
     /// other folder needs none of the host's any more: `input` may be removed. It cannot be set with `export_dir`.
@@ -197,6 +202,21 @@ pub struct Gather {
 /// Where an export holds what was gathered.
 pub const GATHERED: &str = "gathered";
 
+/// A scratch was full when at some look less than one part in this many was left of it: 16 MiB of 16 GiB. It is not nothing at
+/// all, since the init looks only now and then, and a Mac's disk may keep a little to itself. Two kinds of full scratch are missed,
+/// and end as the failure that came of them: one that has room again before the next look, 5 ms later, and one that refuses a
+/// single large reservation (fallocate) with room left.
+const FULL: u64 = 1024;
+
+/// A failure tells the room that was left when it was less than one part in this many, so that one near the bound can be judged.
+const NEAR: u64 = 10;
+
+/// What the detail `limit` of a failure names when the scratch was full.
+pub const SCRATCH: &str = "scratch";
+
+/// The file of an export that says how many bytes each folder of [`Spec::sizes`] holds, by its name.
+pub const SIZES: &str = "sizes.json";
+
 /// How a sandboxed command ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunResult {
@@ -210,6 +230,9 @@ pub struct RunResult {
     /// The limit that it was found over, where rack watches what the system does not limit: the
     /// watchdog ended it.
     pub over: Option<Over>,
+    /// The fewest bytes that were free in the scratch at any look of the init's, from before the input was staged until the
+    /// command ended, when the spec asked to watch it and the init lived to tell.
+    pub least_room: Option<u64>,
     /// What the cgroup's limits refused.
     pub oom_kills: i64,
     pub pids_denied: i64,
@@ -262,6 +285,21 @@ pub fn unfinished(how: &str, status: Option<i32>) -> Error {
 }
 
 impl RunResult {
+    /// The failure of `what`, when it filled its scratch: whatever a step said then may have come of that, and decides nothing.
+    /// The room that was left decides, and no words do: Bazel keeps what a step says in the scratch, so a full one loses
+    /// it, and a program may say of itself that a disk is full. A command that passed did not need more room.
+    /// A failure that has another cause, in a run that came so near to its bound, is told as this one too: with more room it shows.
+    pub fn scratch_filled(&self, what: &str, limits: &Limits, said: &str) -> Option<Error> {
+        let full = self.least_room.is_some_and(|room| room < limits.scratch_bytes as u64 / FULL);
+        (self.exit_code != 0 && full).then(|| {
+            let e = Error::new(Code::Unfinished, format!("{what} filled its scratch space of {} GiB, {UNDECIDED}. It may have failed for a reason of its own too, which a run with room to spare shows", limits.scratch_bytes as f64 / (1u64 << 30) as f64));
+            self.near_full(e, limits)
+                .hint("prove less at once: with `--member NAME`, first those members of the workspace that others use, whose proofs a later build takes. Look too for a test that writes large files")
+                .with("limit", SCRATCH)
+                .with("diagnostics", crate::report::plain(&crate::bazel::last_lines(said, 20)))
+        })
+    }
+
     /// The failure of `what`, when a signal ended it or it could not start, with the end of all that it `said`.
     pub fn without_answer(&self, what: &str, said: &str) -> Option<Error> {
         let how = no_answer(self.exit_code)?;
@@ -273,11 +311,23 @@ impl RunResult {
         self.ended().map(|why| Error::new(Code::Unfinished, format!("{what} was ended: {why}, {UNDECIDED}")))
     }
 
-    /// The failure of `what`, when a limit of its cgroup stopped it: what a compiler or a prover said
+    /// A failure with the bytes that were left in the scratch, when they were few.
+    pub(crate) fn near_full(&self, e: Error, limits: &Limits) -> Error {
+        match self.least_room.filter(|room| *room < limits.scratch_bytes as u64 / NEAR) {
+            Some(room) => e.with("scratchLeft", room as i64),
+            None => e,
+        }
+    }
+
+    /// The failure of `what`, when its scratch or a limit of its cgroup stopped it: what a compiler or a prover said
     /// then came of that, such as a step that could not start a thread, and decides nothing. A command
     /// that got by with fewer processes than it asked for did not fail. The end of all that it `said`
     /// goes with it, which may show what started too many.
     pub fn limit_reached(&self, what: &str, limits: &Limits, said: &str) -> Option<Error> {
+        // First, since a process may be refused in a run that gets by without it.
+        if let Some(e) = self.scratch_filled(what, limits, said) {
+            return Some(e);
+        }
         let said = || crate::report::plain(&crate::bazel::last_lines(said, 20));
         if self.exit_code != 0 && self.pids_denied > 0 {
             let e = Error::new(Code::Unfinished, format!("{what} reached rack's limit of {} processes and threads, {UNDECIDED}", limits.pids));
@@ -353,7 +403,7 @@ mod tests {
         for (page, says) in [
             (include_str!("../../../docs/reference/cli.md"), &["with these limits: 32 GiB of memory,", "16 GiB of output."][..]),
             (include_str!("../../../docs/reference/release.md"), &["| Sandbox | 32 GiB of memory,", "16 GiB of output and scratch;"]),
-            (include_str!("../../../docs/how-to/troubleshoot.md"), &["- **Memory**: 32 GiB,"]),
+            (include_str!("../../../docs/how-to/troubleshoot.md"), &["- **Memory**: 32 GiB,", "- **Scratch space**: 16 GiB,"]),
         ] {
             for says in says {
                 assert!(page.contains(says), "{says}");
