@@ -523,8 +523,16 @@ fn a_release_has_its_own_steps_alone_and_the_same_bytes_each_time() {
     want.sort();
     want.insert(0, "index.json".into());
     assert_eq!(names, want, "the can below it has results of its own");
-    // A checked build proves everything: one that took a result publishes none.
+    // The proof of the crate with its tests is among them: whoever uses the can proves no test of it.
     let run = home.path().join("run");
+    let tests = run.join("gathered/wire.tests.theorem.record");
+    fs::create_dir_all(&tests).unwrap();
+    fs::write(tests.join(format!("{}.tar", key(4))), record_of(&key(4), &["wire.tests.theorem"])).unwrap();
+    let out = home.path().join("with-tests.tar.gz");
+    assert!(pack_release(&toolchain(), &run, &out, &Default::default()).unwrap());
+    let entries = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&out).unwrap())).entries().unwrap().map(|e| e.unwrap().path().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    assert!(entries.len() == 4 && entries.contains(&format!("{}.tar", key(4))), "{entries:?}");
+    // A checked build proves everything: one that took a result publishes none.
     fs::remove_file(run.join(format!("gathered/wire.theorem.record/{}.tar", key(2)))).unwrap();
     fs::write(run.join(format!("gathered/wire.theorem.record/{}.taken", key(2))), "/given/own\n").unwrap();
     let e = pack_release(&toolchain(), &run, &home.path().join("other.tar.gz"), &Default::default()).unwrap_err();

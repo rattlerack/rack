@@ -273,15 +273,17 @@ error: bazel build filled its scratch space of 16 GiB, so it did not finish, and
   [Prove less at once](#a-build-that-fills-its-scratch-space).
 
 For the first two, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four, and `taskset -c 0-1 rack build` on two. It takes longer, and gives the same result.
+What it saves is mostly that fewer proofs run side by side. On one CPU each runs alone, and if that is still too much, only more memory helps.
 
-If one crate of yours is so large that proving it runs out of memory all the same, say so in its `rack.toml`, above `[dependencies]`:
+If a crate of yours is so large that its proof has no room for another beside it, say so in its `rack.toml`, above `[dependencies]`. Then nobody
+has to choose the CPUs for it. As a rough guide, think of it from about 12,000 lines of code and proofs:
 
 ```toml
 large = true
 ```
 
-Then run `rack lock`, which writes `large = True` into `BUILD.bazel`. The crate's theorem is proved with 4 threads in place of 12, since each takes
-memory of its own, and no other theorem runs beside it. In a workspace the crate also has [a build of its own](../reference/cli.md#large-members).
+Then run `rack lock`, which writes `large = True` into `BUILD.bazel`. No other theorem runs beside the crate's own, which is proved with 4 threads
+in place of 12, since each takes some memory too. In a workspace the crate also has [a build of its own](../reference/cli.md#large-members).
 It takes longer, and proves the same;
 the first build after you set it, or take it out, proves that theorem again. Leave it out of a crate that builds without it:
 it needs rack 0.337 or newer, and [an older rack refuses a published can that has it](../reference/registry.md#a-can-with-a-key-that-an-older-rack-does-not-know).
