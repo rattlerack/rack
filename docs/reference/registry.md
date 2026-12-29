@@ -283,6 +283,17 @@ other can as before, and of a can whose newest version it cannot use it takes th
 
 The can is there: [update rack](../how-to/install-rack.md#update-and-remove), and it is found. The lock stays as it is.
 
+### A registry without that list
+
+A rack newer than 0.344 takes a catalog only with the list that stands beside it, also when the list is empty. Otherwise somebody could leave the list out and hide that a can in it
+was withdrawn. A mirror that serves the catalog alone is refused with `INTEGRITY` (exit 4), and rack goes on trusting the catalog that it had:
+
+```text
+error: catalog refused: the registry serves catalog 12 without the list of cans that stands beside it, https://HOST/catalog/cans/12.json, and rack takes all of them or none
+```
+
+A mirror has to serve `/catalog/cans/` as it does `/catalog/platforms/`. With `--offline` rack uses the catalog that it has.
+
 ## Licences
 
 A can may be under any licence of the [SPDX licence list](https://spdx.org/licenses/) 3.29.0 that the Open Source Initiative has approved, that the
