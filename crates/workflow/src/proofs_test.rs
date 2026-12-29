@@ -104,7 +104,7 @@ impl Fixture {
     }
 
     fn at(&self, origin: Origin, n: u32) -> PathBuf {
-        self.home.path().join("proofs").join(toolchain()).join(match origin { Origin::Own => "own", Origin::Imported => "imported", Origin::Published => "published" }).join(format!("{}.tar", key(n)))
+        self.home.path().join("proofs").join(toolchain()).join(origin.folder()).join(format!("{}.tar", key(n)))
     }
 
     fn give(&self) -> rack_failure::Result<Vec<PathBuf>> {
@@ -414,7 +414,7 @@ fn left(home: &Home, files: &[(String, Vec<u8>)]) -> rack_failure::Result<(Vec<S
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, data).unwrap();
     }
-    left_by_steps(&dir)
+    left_by_steps(&dir, true)
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn what_steps_leave_is_read_by_step() {
     // A build with no proof step left nothing, and a step that failed an empty folder.
     assert_eq!(left(&home, &[]).unwrap(), (vec![], vec![]));
     fs::create_dir_all(home.path().join("gathered/app.theorem.record")).unwrap();
-    assert_eq!(left_by_steps(&home.path().join("gathered")).unwrap(), (vec![], vec![]));
+    assert_eq!(left_by_steps(&home.path().join("gathered"), true).unwrap(), (vec![], vec![]));
 }
 
 // Whatever wrote into a step's folder, a record goes no further unless it holds that step's own

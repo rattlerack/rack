@@ -551,7 +551,7 @@ fn removing_an_imported_result_takes_back_what_was_built_on_it() {
         fs::create_dir_all(&left).unwrap();
         fs::write(left.join(format!("{}.taken", key(n))), format!("/given/{origin}\n")).unwrap();
     }
-    let (_, took) = reusing.finish(&export).unwrap().unwrap();
+    let (_, took) = reusing.finish(&export, true).unwrap().unwrap();
     assert_eq!(took, BTreeMap::from([(key(1), digest)]));
 
     let on_it = || change_record(&f, |r| r.imported = took.clone());

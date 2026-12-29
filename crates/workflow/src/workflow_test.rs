@@ -60,11 +60,16 @@ pub(crate) fn told(out: &Arc<Mutex<Vec<u8>>>) -> rack_progress::Progress {
 
 impl Fixture {
     pub fn new() -> Fixture {
-        Fixture::issued(Time::now().add(-60))
+        Fixture::issued(Time::now().add(-60), &[])
     }
 
-    /// The fixture with a catalog issued at this time.
-    fn issued(issued: Time) -> Fixture {
+    /// The fixture with a toolchain 0.1.0 whose rules can take proof results.
+    pub fn that_takes_results() -> Fixture {
+        Fixture::issued(Time::now().add(-60), &["--define=reuse=off"])
+    }
+
+    /// The fixture with a catalog issued at this time, whose toolchain 0.1.0 has these flags too.
+    fn issued(issued: Time, flags: &[&str]) -> Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
         let progress = Arc::new(Mutex::new(Vec::new()));
@@ -74,6 +79,9 @@ impl Fixture {
             if id == "0.9.0" {
                 // Its rules are from before they could leave a crate's tests out.
                 syn.entries.insert("rattle/bazel/rules.bzl".into(), Entry::file("\ndef rattle_library(name, deps = [], test_deps = [], **kwargs):\n    pass\n"));
+            }
+            if id == "0.1.0" {
+                syn.manifest.bazel.build_flags.extend(flags.iter().map(|f| f.to_string()));
             }
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
@@ -861,7 +869,7 @@ fn test_a_new_library_is_a_can_at_its_root() {
 fn test_an_old_catalog_warns_and_stops_nothing() {
     const DAY: i64 = 24 * 60 * 60;
     for (days, warns) in [(89, false), (365, true)] {
-        let f = Fixture::issued(Time::now().add(-days * DAY - 60));
+        let f = Fixture::issued(Time::now().add(-days * DAY - 60), &[]);
         let e = f.env();
         let (lib, bin) = (f.project("demo_lib", "lib"), f.project("app", "bin"));
         lock_by_hand(&f, &lib);
@@ -1060,6 +1068,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         without: Default::default(),
         without_tests: false,
         without_tests_below: false,
+        proofs_alone: false,
         proof_files: false,
     };
     let staged = st.stage("").unwrap();
