@@ -1,6 +1,6 @@
 ---
 title: Publish a Rattle crate
-description: Name a Rattle library or program, prepare it, and open a pull request to have it in the registry of crates.
+description: Have a Rattle library or program added to the registry of crates, by a form or by preparing it and opening a pull request.
 order: 13
 ---
 
@@ -8,6 +8,10 @@ This guide is for the author of a Rattle library or program: naming it, preparin
 Published there, the crate is a **can**: its source, specifications and proofs, in one
 archive that never changes. Anyone adds a library to a project with `rack add NAME`, and installs a program with `rack install NAME`. The can of a program is its source too, never
 a program already built.
+
+If you would rather not prepare the crate yourself, [fill in the form](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml):
+you say where the crate is, and someone from the community prepares it and opens the pull request. Your repository needs no new files. The
+rest of this guide is for preparing it yourself, which is faster.
 
 You need rack with its toolchain, on [a host that has what a build needs](../reference/release.md#supported-platform):
 [Install Rattle and rack](install-rack.md). `rack search` and `rack can list` work elsewhere too;
@@ -235,6 +239,8 @@ GitHub can check the crate on each push and in each pull request, as `rack can p
 [Check Rattle proofs in GitHub Actions](check-in-github-actions.md) has the file to add.
 
 ## Submit it
+
+This is for a crate you prepared. For one you did not, [fill in the form](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml) instead.
 
 Open a pull request on [github.com/rattlerack/cans](https://github.com/rattlerack/cans), using its template. It adds or changes
 one file, `cans/NAME.toml`. Your source stays in your own repository.
