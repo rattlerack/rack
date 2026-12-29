@@ -32,7 +32,8 @@ Rattle is a research preview: read [what a proof means](explanation/trust-and-pr
 - [Work on several projects in one repository](how-to/use-a-workspace.md): a workspace, whose members use each other from
   source
 - [Build offline and on another host](how-to/build-offline.md)
-- [Publish a Rattle crate](how-to/publish-a-can.md)
+- [Publish a Rattle crate](how-to/publish-a-can.md): prepare it yourself and open a pull request
+- [Submit a crate](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml): say in a form on GitHub where it is, and someone from the community prepares it
 - [Check Rattle proofs in GitHub Actions](how-to/check-in-github-actions.md): on each push and in each pull request
 - [Set up VS Code or Neovim for Rattle](how-to/use-an-editor.md)
 - [Write Rattle with Claude Code, Codex or Cursor](how-to/work-with-an-ai-agent.md)
