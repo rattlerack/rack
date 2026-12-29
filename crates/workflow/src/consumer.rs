@@ -250,8 +250,12 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String], table: Table) -> Result
     let mut brought = std::collections::BTreeMap::new();
     let stale = edit_manifests(e, dir, false, &mut |o, m| {
         let mut catalog = None;
-        // What only the tests have is no part of a program: a can that they had is new to the crate itself.
-        let own = |m: &Manifest| m.dependencies.clone().into_iter().chain(if tests { m.test_dependencies.clone() } else { Default::default() }).filter(|(name, _)| o.w.by_name(name).is_none()).collect::<Vec<_>>();
+        // A can that only a table beside the crate's own had is new to the crate itself.
+        let own = |m: &Manifest| m.dependencies.clone().into_iter().chain(match table {
+            Table::Crate => Default::default(),
+            Table::Build => m.build_dependencies.clone(),
+            Table::Tests => m.test_dependencies.clone(),
+        }).filter(|(name, _)| o.w.by_name(name).is_none()).collect::<Vec<_>>();
         let before = own(m);
         let mut changed = false;
         for (name, minimum) in &cans {

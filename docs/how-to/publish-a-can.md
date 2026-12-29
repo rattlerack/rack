@@ -38,8 +38,7 @@ A library or a program can be published when:
 
 - its name is free: not [already taken](../reference/cli.md#names-already-taken) by Rattle, the toolchain or rack, and
   nobody else owns it; and a program is not named like a standard command, such as `ls` or `test`;
-- it uses one of the licences Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause,
-  ISC or Zlib, and its `LICENSE` file is that licence's text;
+- it is under [an open-source licence](#choose-its-licence), and has the text of it;
 - its Bazel files are the ones rack generates: no hand-written rule, hook,
   unproved module or axiom;
 - it calls no crate of Rust. It may [call C](../reference/cli.md#foreign-code) and bring a [build script](write-a-build-script.md): whoever uses the crate then needs
@@ -75,7 +74,7 @@ refuses one that Rattle, the toolchain or rack has, and says whose it is.
 ## Describe it
 
 In `rack.toml`, fill in a description of one to 256 characters, the
-crate's HTTPS homepage and its licence's SPDX identifier:
+crate's HTTPS homepage and [its licence](#choose-its-licence):
 
 ```toml
 description = "Hexadecimal encoding and decoding of bytes"
@@ -101,10 +100,32 @@ A program that does not run on every computer says what it needs, such as a kern
 A crate whose root has the line `#![targets("x86_64-linux")]` is [for Linux alone](limit-a-crate-to-a-system.md), and does not build on a Mac. If its code needs nothing of
 Linux, add `"aarch64-macos"` to that line. The registry checks its proofs on Linux before it publishes it.
 
-Make sure `LICENSE` is the full text of that licence, and add `NOTICE` if the
-licence requires one, or if the can holds something made from another's work, such as tables made from Unicode's
+Add `NOTICE` if the licence requires one, or if the can holds something made from another's work, such as tables made from Unicode's
 files. It goes beside `rack.toml`: one at the root of a repository that holds the can in a subfolder is not in
 the can, and rack reminds you of it.
+
+## Choose its licence
+
+A crate can be under any [open-source licence](../reference/registry.md#licences), the GPL, the LGPL and the MPL among them. Give its
+[SPDX identifier](https://spdx.org/licenses/) in `rack.toml`, and put its full text beside it in `LICENSE`:
+
+```toml
+license = "GPL-3.0-or-later"
+```
+
+- For a GNU licence, say whether later versions hold too: `GPL-3.0-only` or `GPL-3.0-or-later`. The text is the same, so only you can say it.
+- When you offer a choice, name each licence, as in `license = "MIT OR Apache-2.0"`, and add the text of each. They can stand one after another
+  in `LICENSE`, or in files of their own, such as `LICENSE-MIT` and `LICENSE-APACHE`.
+- Under the LGPL 3, add the text of the GPL 3 too, which it builds on, for example as `COPYING.LESSER` and `COPYING`.
+
+The files hold the licences' texts with your copyright lines, and nothing else. rack refuses a licence file with a sentence that is not the
+licence's, since whoever adds the crate goes by the licence's name.
+
+Two things are worth knowing before you choose:
+
+- Whoever adds the crate sees its licence, and `rack add` says when it asks something of those who pass on a program made with it, as the GPL does.
+- Under Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib alone, with its text in `LICENSE`, the crate can be used with every rack. Under
+  any other licence, or when it needs a crate that is, it takes [a rack newer than 0.409](../reference/registry.md#a-can-that-an-older-rack-does-not-list).
 
 ## Write its README
 
@@ -126,7 +147,8 @@ is the can's:
 
 | In the can | |
 |---|---|
-| `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, `LICENSE` | always |
+| `rack.toml`, `MODULE.bazel`, `BUILD.bazel` | always |
+| `LICENSE`, or files such as `LICENSE-MIT` and `COPYING` | the text of [each licence that it names](#choose-its-licence) |
 | `README.md`, `NOTICE` | if they are there |
 | `src/` | Rattle source: only `.rt` and `.rs` files |
 | `specs/`, `proofs/`, `lemmas/` | AnTT: only `.antt` files |
@@ -323,7 +345,7 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
 
    Give the version that the author gave the release, or `0.1.0` if the author numbers none. The toolchain is the one to build the crate with:
    `rack toolchain list` shows those there are. The description and the homepage say what the author says of the library, and the licence is
-   the one whose text is in the author's `LICENSE`.
+   the one whose text is in the author's repository. Of two that the author offers you may take one, or give both, as in `MIT OR Apache-2.0`.
    If the crate has C that its author compiles with Bazel, write [a build script](write-a-build-script.md) that compiles it, as `recipes/NAME/VERSION.build.rt` beside that file. The can then has it as
    its `build.rt`, and the author's C files too. This needs rack 0.404 or newer.
 4. In the crate's folder of the author's clone, see what the can holds, then prepare it:
@@ -333,7 +355,9 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared
    ```
 
-   `LICENSE` and `NOTICE` are taken from the root of the repository when the crate's folder has none, and `rack can list` says so of each.
+   The licence files and `NOTICE` are taken from the root of the repository when the crate's folder has none, and `rack can list` says so of each.
+   rack finds the licence files by what they hold, whatever their names. One that is no licence's text refuses the can: read it, and
+   [leave it out by name](../reference/registry.md#licence-files) only if the can is right without it.
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
 5. Make `cans/NAME.toml` and add the category as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
    author, whoever opens the pull request.

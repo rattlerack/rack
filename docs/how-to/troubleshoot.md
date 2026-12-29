@@ -82,7 +82,7 @@ Check the connection and try again; nothing partial was kept.
 ## SIGNATURE, INTEGRITY (exit 4)
 
 What rack fetched or found cached is not what the registry published: a catalog that is not the
-registry's, one that rolls back or rewrites an earlier one, one without the platform list signed with it, an archive with another
+registry's, one that rolls back or rewrites an earlier one, one without the two lists signed with it, an archive with another
 SHA-256, an archive with a link or a path outside its folder, or an installed toolchain whose files changed.
 rack used none of it. Do not work around it: if it persists, report it to the registry's maintainers
 with the command's `--json` output.

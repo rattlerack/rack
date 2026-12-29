@@ -174,6 +174,9 @@ rack add NAME@MINIMUM
 rack lock
 ```
 
+`rack add` names the licence of the can. When it, or a can that it needs, is under a licence that asks something of whoever passes on a program
+made with it, such as the GPL, rack says so in a line: read that licence before you pass the program on. `rack info NAME` shows the licence of any can.
+
 Commit `rack.toml`, `rack.lock` and the generated `MODULE.bazel` and `BUILD.bazel` together. After you edit
 anything but `version` in `rack.toml` by hand, run `rack lock` too: until then every command that uses the lock fails
 with `STALE_LOCK`.
