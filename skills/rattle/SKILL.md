@@ -17,7 +17,7 @@ Read [references/guide.md](references/guide.md) once (5,000 tokens). This page a
 ## The loop
 
 1. Write the spec, the code and its contracts. Put the default tactic's line in `proofs/Lib.antt`.
-2. In the project's folder, run `rack check`, or `rack check PREFIX` for the functions whose names start with PREFIX. A project's first check takes a minute or so and the next ones less, so run it after each edit.
+2. In the project's folder, run `rack check`, or `rack check PREFIX` for the functions whose names start with PREFIX. On Linux a project's first check takes a minute or so, and the next ones seconds. On a Mac the first takes four to five minutes, or about eleven if it is the first with its toolchain, and the next ones about one. Don't take a long first check for a hang. Run it after each edit.
 3. The output names each open goal, the facts that it may use, and the text to paste. Never guess a name: copy it. rack cuts long output, and the log that it names has all of it: `rack path log` prints its path. `rack --json --progress none check` gives the same goals as data.
 4. Give every loop its invariant first. Then see what the tactic leaves.
 5. For each goal that is left, ask whether it is true from the printed facts. If not, strengthen an invariant or a callee's `ensures`, since a caller never sees a body. If so, add a lemma to the tactic's rule set, or answer that one goal.

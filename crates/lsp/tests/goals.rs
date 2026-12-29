@@ -93,6 +93,9 @@ fn the_panel_follows_each_check() {
     e.changed();
     let p = e.panel("p/src/lib.rt", 5);
     assert_eq!((text(&p["state"]), &p["checking"]), ("notCheckedYet", &json!(true)));
+    // Whoever waits for a first check reads how long it takes on this system: on a Mac that is many times as long as on Linux.
+    let takes = if cfg!(target_os = "macos") { "about eleven minutes" } else { "a minute or so" };
+    assert!(text(&p["message"]).contains(takes), "{p}");
     fs::remove_file(e.dir.join("hold")).unwrap();
     e.changed();
     let p = e.panel("p/src/lib.rt", 5);

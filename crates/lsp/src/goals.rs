@@ -45,6 +45,13 @@ pub type Texts = BTreeMap<PathBuf, Rc<str>>;
 /// The folders of a crate that hold its sources.
 const TREES: [&str; 4] = ["src", "specs", "lemmas", PROOFS];
 
+/// How long the first check takes, which on a Mac is many times as long as on Linux.
+const FIRST_CHECK: &str = if cfg!(target_os = "macos") {
+    "The first check with a toolchain takes about eleven minutes, and the first with a new rack.lock four to five."
+} else {
+    "The first check with a toolchain or a new rack.lock takes a minute or so."
+};
+
 /// Calls `each` with every file of the members' sources on disk.
 fn walk(members: &[Member], each: &mut impl FnMut(PathBuf, &fs::DirEntry)) {
     fn within(dir: &Path, each: &mut impl FnMut(PathBuf, &fs::DirEntry)) {
@@ -541,7 +548,7 @@ impl Goals {
         let place = |x: &Failure| x.file.as_ref().map(|p| format!("{}:{}", p.strip_prefix(&m.dir).unwrap_or(p).display(), x.line));
         let elsewhere_failed = || first.map(|(_, x)| format!("{}: {}", place(x).unwrap_or_else(|| "The check failed".into()), x.message)).unwrap_or_default();
         text.push(match says {
-            Says::NotCheckedYet => "Not checked yet. The first check with a toolchain or a new rack.lock takes a minute or so.".into(),
+            Says::NotCheckedYet => format!("Not checked yet. {FIRST_CHECK}"),
             Says::NotChecked => format!("Not checked: {}", checked.map_or("", |c| &c.notice)),
             Says::NotReached => {
                 let of = first.and_then(|(c, x)| c.members.iter().filter(|o| x.file.as_ref().is_some_and(|p| p.starts_with(&o.dir))).max_by_key(|o| o.dir.components().count()));
