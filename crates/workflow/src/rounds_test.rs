@@ -67,6 +67,8 @@ struct Played {
     lies: bool,
     /// How many steps' results the scratch has room for, if it is small: one that finds none fails, as its last words say.
     room: Option<usize>,
+    /// The name that a run of the tests is for: the one test of each member is NAME::t.
+    only: Option<&'static str>,
 }
 
 /// The key that a step's result has here: the step's own name.
@@ -97,7 +99,7 @@ impl Confine for Played {
         let (mut events, mut code) = (String::new(), 0);
         for (name, ..) in MEMBERS.iter().filter(|(name, ..)| words[1..].iter().any(|t| below(t[1..].split("//").next().unwrap()).contains(name))) {
             let build = fs::read_to_string(input.join(format!(".rack/members/{name}/BUILD.bazel"))).unwrap();
-            let own = ["contracts", "theorem", "typing"].into_iter().filter(|_| *name != "app").chain(if build.contains("has_tests = False") { None } else { Some("tests.theorem") });
+            let own = ["contracts", "theorem", "typing"].into_iter().filter(|step| *name != "app" || *step == "theorem").chain(if build.contains("has_tests = False") { None } else { Some("tests.theorem") });
             for step in own {
                 let (output, folder) = (format!("{name}.{step}"), format!("gathered/external/can.{name}+"));
                 let taken = spec.given.iter().find(|(_, dir)| dir.join(format!("{}.tar", key(&output))).exists()).map(|(given, _)| given.clone());
@@ -127,10 +129,12 @@ impl Confine for Played {
         if has("test") && code == 0 {
             for target in words[1..].iter().filter(|t| t.ends_with("_test")) {
                 let name = target[1..].split("//").next().unwrap();
+                write(&format!("logs/workspace/bazel-bin/external/can.{name}+/{name}.tests.test-list"), format!("0 {name}::t \n").as_bytes());
                 let fails = self.failing_tests.contains(&name);
+                let runs = self.only.is_none_or(|only| format!("{name}::t").contains(only));
                 let status = if fails { "FAILED" } else { "PASSED" };
                 events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"@@can.{name}+//:{name}_test\"}}}},\"testSummary\":{{\"overallStatus\":\"{status}\"}}}}\n"));
-                let log = if fails { format!("FAILED  {name}::t: panicked\n0 passed, 1 failed\n") } else { format!("ok      {name}::t\n1 passed, 0 failed\n") };
+                let log = if !runs { "no test here has the name\n0 passed, 0 failed\n".to_string() } else if fails { format!("FAILED  {name}::t: panicked\n0 passed, 1 failed\n") } else { format!("ok      {name}::t\n1 passed, 0 failed\n") };
                 write(&format!("logs/workspace/bazel-testlogs/external/can.{name}+/{name}_test/test.log"), log.as_bytes());
                 code = if fails { 3 } else { code };
             }
@@ -164,8 +168,8 @@ fn proved(ran: &[Ran]) -> Vec<&str> {
     all
 }
 
-const EVERY: [&str; 17] = [
-    "app.tests.theorem", "base.contracts", "base.tests.theorem", "base.theorem", "base.typing", "floor.contracts", "floor.tests.theorem", "floor.theorem", "floor.typing", "mid.contracts",
+const EVERY: [&str; 18] = [
+    "app.tests.theorem", "app.theorem", "base.contracts", "base.tests.theorem", "base.theorem", "base.typing", "floor.contracts", "floor.tests.theorem", "floor.theorem", "floor.typing", "mid.contracts",
     "mid.tests.theorem", "mid.theorem", "mid.typing", "top.contracts", "top.tests.theorem", "top.theorem", "top.typing",
 ];
 
@@ -192,7 +196,7 @@ fn a_large_member_has_a_build_of_its_own() {
     assert_eq!(lines(&ran), ["build @app//:app"]);
 }
 
-// The five of them have 17 steps, and none has more than 14 with those of what it uses: they do not fit a scratch for 15 together, and
+// The five of them have 18 steps, and none has more than 14 with those of what it uses: they do not fit a scratch for 15 together, and
 // one after another they do, whichever command takes them.
 #[test]
 fn a_workspace_larger_than_one_scratch_is_proved() {
@@ -302,6 +306,38 @@ fn tests_run_after_what_others_need_is_proved() {
     let (e, ran) = on(&f, Played { failing_tests: vec!["base", "top"], ..Played::default() }, |e| test(e, &top, &Pick::All, false, None, true).unwrap_err());
     assert!(e.code == Code::TestFailed && e.to_string().contains("tests failed: @base//:base_test failed, @top//:top_test failed"), "{e}");
     assert_eq!((e.failures.len(), ran.len()), (2, 5), "{e:?}");
+}
+
+// What is said of the tests by a name does not depend on how many builds there were: a member none of whose tests has it is told
+// with those that did not run, and a name that no test has at all is refused with every test there is.
+#[test]
+fn a_name_is_matched_against_the_tests_of_every_build() {
+    let answers = |large: bool| {
+        let f = Fixture::that_takes_results();
+        let top = workspace(&f);
+        if !large {
+            none_large(&f, &top);
+        }
+        let by = |name: &'static str| on(&f, Played { only: Some(name), ..Played::default() }, |e| test(e, &top, &Pick::All, false, Some(name), false)).0;
+        let found = by("mid::t").unwrap().tested.into_iter().map(|t| (t.name, t.target.is_some(), t.tests, t.left_out)).collect::<Vec<_>>();
+        let refused = by("nowhere").unwrap_err();
+        (found, refused.code, refused.to_string())
+    };
+    let (found, code, refused) = answers(true);
+    assert_eq!(found.iter().map(|(name, _, tests, left_out)| (name.as_str(), tests.len(), *left_out)).collect::<Vec<_>>(), [("base", 0, 1), ("floor", 0, 1), ("mid", 1, 0), ("top", 0, 1), ("app", 0, 1)]);
+    assert!(code == Code::InvalidArgument && refused.contains("no test of base, floor, mid, top, app has nowhere in its name; there are: ") && refused.contains("app::t"), "{refused}");
+    assert_eq!((found, code, refused), answers(false), "in one build");
+}
+
+// Tests that failed in an earlier build are told with the proof that is false in a later one, whose failure it is.
+#[test]
+fn a_false_proof_does_not_hide_the_tests_that_failed_before_it() {
+    let f = Fixture::that_takes_results();
+    let top = workspace(&f);
+    // app's own proofs are first needed by its own build, after the tests of the others.
+    let (e, _) = on(&f, Played { failing_tests: vec!["base"], false_proof: Some("app"), ..Played::default() }, |e| test(e, &top, &Pick::All, false, None, false).unwrap_err());
+    assert!(e.code == Code::ProofFailed && e.to_string().contains("@app//:app") && e.to_string().contains("@base//:base_test failed"), "{e}");
+    assert!(e.failures.iter().any(|f| matches!(f, rack_failure::Failure::Test { name, .. } if name == "base::t")), "{e:?}");
 }
 
 // Where no member is large, or the toolchain cannot take results, one build takes them all, as ever.

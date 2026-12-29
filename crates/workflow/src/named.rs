@@ -63,9 +63,14 @@ pub(crate) fn check(name: &str, members: &[String], run: &Outcome, ended: Result
     if targets.values().any(|c| c.ran > 0) {
         return Ok(targets.into_iter().map(|(target, c)| (target, c.left_out)).collect());
     }
-    let ignored: Vec<&str> = targets.values().flat_map(|c| &c.ignored).map(String::as_str).collect();
-    let all: Vec<&str> = targets.values().flat_map(|c| &c.all).map(|t| t.name.as_str()).collect();
-    Err(refused(name, members, &ignored, all))
+    Err(refused_by(name, members, &targets.into_values().collect::<Vec<_>>()))
+}
+
+/// Why a name for which no test ran in any of these runs, which are all there are of these members, is refused.
+pub(crate) fn refused_by(name: &str, members: &[String], runs: &[rack_bazel::Chosen]) -> Error {
+    let ignored: Vec<&str> = runs.iter().flat_map(|c| &c.ignored).map(String::as_str).collect();
+    let all: Vec<&str> = runs.iter().flat_map(|c| &c.all).map(|t| t.name.as_str()).collect();
+    refused(name, members, &ignored, all)
 }
 
 /// Why a name for which no test ran is refused: `ignored` are those that it names and that are ignored, and `all` every test
@@ -79,6 +84,8 @@ pub(crate) fn refused(name: &str, members: &[String], ignored: &[&str], mut all:
     if all.is_empty() {
         return refused(format!("no test is named {name}: {whose} {} no tests", if members.len() == 1 { "has" } else { "have" }));
     }
+    // Those that are as close by their names.
+    all.sort();
     all.sort_by_cached_key(|test| distance(name, test));
     refused(format!("no test of {whose} has {name} in its name; there {}: {}", if all.len() == 1 { "is" } else { "are" }, listed(&all)))
 }
