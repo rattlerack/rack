@@ -111,8 +111,19 @@ fn beyond(text: &str) -> Option<&'static str> {
     None
 }
 
-/// The words that a type's text may have, in a crate without a mark of its own, for what it derives to be sure to end: none of them leads back
-/// to the type, or to code of another crate.
+/// Whether the compiler proves what a type derives of a trait to end and never to panic, with no mark on the type or the crate: a drop, a clone and a
+/// `Debug`, if the type's fields allow it. `Copy` and `Eq` have no function. A comparison, a hash and all else take a mark, however plain the fields.
+fn needs_no_mark(derived: &str) -> bool {
+    let name = match derived.split("::").collect::<Vec<_>>()[..] {
+        [name] => name,
+        ["std" | "core", .., name] => name,
+        _ => return false,
+    };
+    matches!(name, "Clone" | "Copy" | "Debug" | "Drop" | "Eq")
+}
+
+/// The words that a type's text may have, in a crate without a mark of its own, for its drop, clone and `Debug` to be sure to end: none of them leads
+/// back to the type, or to code of another crate.
 const PLAIN: [&str; 24] =
     ["Box", "Option", "Result", "String", "Vec", "bool", "char", "i128", "i16", "i32", "i64", "i8", "isize", "str", "u128", "u16", "u32", "u64", "u8", "usize", "mut", "pub", "crate", "super"];
 
@@ -258,7 +269,7 @@ struct Around<'a> {
     endless: bool,
 }
 
-/// The crate's own types whose derived functions are sure to end, by their names: a type leads to none but plain ones and others of them, so that
+/// The crate's own types whose drop, clone and `Debug` are sure to end, by their names: a type leads to none but plain ones and others of them, so that
 /// none leads back to itself, and no impl of a trait for one has a function that may not end. A name that two types have is none.
 fn settled<'a>(types: &[&'a Item], loose: &BTreeSet<Declaration>) -> BTreeSet<&'a str> {
     let alone = |i: &&&Item| types.iter().filter(|o| o.name == i.name).count() == 1;
@@ -312,11 +323,18 @@ impl Crate {
                         if keeps_a_promise(i) {
                             out.promises.push((path.clone(), i.place.clone()));
                         }
-                        let derives = i.impls.iter().any(|x| x.header.is_empty());
-                        match i.marked {
-                            Some(false) if derives => out.partial_types.push((path, i.place.clone())),
-                            None if derives && !self.total => unmarked.push((i, path)),
-                            _ => {}
+                        let derived: Vec<&str> = i.impls.iter().filter(|x| x.header.is_empty()).map(|x| x.of.as_str()).collect();
+                        let unproved = match i.marked {
+                            Some(is_total) => !is_total,
+                            None => !self.derives_total && !derived.iter().all(|d| needs_no_mark(d)),
+                        };
+                        if derived.is_empty() {
+                            continue;
+                        }
+                        if unproved {
+                            out.partial_types.push((path, i.place.clone()));
+                        } else if i.marked.is_none() && !self.derives_total {
+                            unmarked.push((i, path));
                         }
                     }
                     _ => {}

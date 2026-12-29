@@ -756,8 +756,9 @@ impl<'a> Parser<'a> {
             _ if self.is("#") && self.at(1, "!") => {
                 let a = self.attribute()?;
                 let m = &mut c.modules[here].module;
-                if here == 0 && a.name == "total" && a.rest.is_empty() {
-                    c.total = true;
+                if here == 0 && a.name == "total" {
+                    c.derives_total = true;
+                    c.total |= a.rest.is_empty();
                 } else if a.name == "cfg" {
                     m.conditions.push(a.text.clone());
                 }

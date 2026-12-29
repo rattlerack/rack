@@ -57,6 +57,7 @@ impl Can {
 }
 
 const TOTAL: &str = "Every function gives a result for every input. None runs forever, or stops the program with an error. None reads or writes outside an array.";
+const BUT: &str = "Every function but those named below gives a result for every input. None of them runs forever, or stops the program with an error. No function at all reads or writes outside an array.";
 const MEMORY: &str = "The functions may use memory, and do nothing else: they reach no file, network or clock.";
 const NO_UNSAFE: &str = "There is no `unsafe` code.";
 
@@ -79,8 +80,11 @@ fn what_is_derived_is_what_was_read_by_hand() {
     for (name, version, functions, public, contracts, promises, relies) in cases {
         let d = Can::read(name).derived();
         assert_eq!((d.name.as_str(), d.version.as_str(), d.toolchain.as_str(), d.checked.as_str()), (name, version, "0.27.376", "2026-12-28"));
-        assert_eq!(d.proved, [TOTAL, MEMORY, NO_UNSAFE], "{name}");
-        assert!(d.not_proved.is_empty() && d.held.unsettled.is_empty(), "{name}: {:?} {:?}", d.not_proved, d.held.unsettled);
+        // hexbite marks its functions and not the crate, so nothing holds the comparison that its error derives.
+        let (all, not): (&str, &[&str]) = if name == "hexbite" { (BUT, &["That what `HexError` derives, such as a comparison, ends and never panics."]) } else { (TOTAL, &[]) };
+        assert_eq!(d.proved, [all, MEMORY, NO_UNSAFE], "{name}");
+        assert_eq!(d.not_proved, not, "{name}");
+        assert!(d.held.unsettled.is_empty(), "{name}: {:?}", d.held.unsettled);
         assert_eq!(d.relies_on().as_deref(), relies);
         assert_eq!(d.checked_by(), "Proofs checked by the registry on 28 December 2026, with Rattle toolchain 0.27.376.");
         let own = |f: &&rack_source::HeldFunction| f.public && f.of_trait.is_none();
@@ -139,12 +143,11 @@ fn what_is_not_proved_is_said() {
         let d = can.derived();
         (d.proved, d.not_proved)
     };
-    let but = "Every function but those named below gives a result for every input. None of them runs forever, or stops the program with an error. No function at all reads or writes outside an array.";
     let (proved, not) = d(Can::read("shed").with("src/lib.rt", "/// The SHA-224 digest of `data`.", "#[partial]").with("src/words32.rt", "    /// Adds a byte", "    #[partial]\n    /// Adds a byte"));
-    assert_eq!(proved, [but, MEMORY, NO_UNSAFE]);
+    assert_eq!(proved, [BUT, MEMORY, NO_UNSAFE]);
     assert_eq!(not, ["That `sha224` ends and never panics.", "That 1 of the crate's inner functions ends and never panics."]);
     let (proved, not) = d(Can::read("crumbs").with("src/jar.rt", "impl Debug for Jar {", "impl Debug for Jar {\n    #[partial]"));
-    assert_eq!((proved[0].as_str(), not), (but, vec!["That writing a value as text, by `Debug`, for `<Jar as Debug>::fmt`, ends and never panics.".to_string()]));
+    assert_eq!((proved[0].as_str(), not), (BUT, vec!["That writing a value as text, by `Debug`, for `<Jar as Debug>::fmt`, ends and never panics.".to_string()]));
     let (_, not) = d(Can::read("shed").with("specs/Allows.antt", "(\"\", allocations)", "(\"words32\", allocations)"));
     assert_eq!(not, ["What the functions do beside giving their results: the crate sets them no limit."]);
     let (proved, _) = d(Can::read("shed").with("src/lib.rt", "pub fn sha224(data: &[u8]) -> [u8; 28] {", "pub fn sha224(data: &[u8]) -> [u8; 28] requires { ⊤ } {\n    unsafe {}"));

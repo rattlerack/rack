@@ -143,7 +143,7 @@ fn what_the_source_does_not_settle_is_named_with_its_line() {
 #[test]
 fn what_a_type_derives_is_sure_only_by_a_mark_or_plain_fields() {
     let of = |mark: &str, text: &str| root(&format!("{mark}\n{text}"));
-    assert!(of("", "#[derive(Clone, PartialEq)]\npub enum E { A, B(u8), C { n: Vec<u8> } }").unsettled.is_empty());
+    assert!(of("", "#[derive(Clone, Copy, Debug)]\npub enum E { A, B(u8), C { n: Vec<u8> } }").unsettled.is_empty());
     assert!(of("", "#[derive(Clone)]\npub struct S { pub n: Option<u8>, crate_n: [u16; 4] }").unsettled.is_empty());
     assert!(of("", "#[derive(Clone)]\npub struct S<'a, 'b: 'a> { pub n: &'a [Option<&'b str>] }").unsettled.is_empty());
     for loose in ["pub struct L { next: Option<Box<L>> }", "pub enum L { A, B(Other) }", "pub struct L<T> { t: T }", "pub struct L { f: Box<dyn F> }"] {
@@ -157,6 +157,28 @@ fn what_a_type_derives_is_sure_only_by_a_mark_or_plain_fields() {
     assert_eq!(why(&of("", "#[derive(Clone)]\nstruct A { b: Vec<B> }\n#[derive(Clone)]\nstruct B { a: Vec<A> }")).len(), 2);
     let partial = of("#![total]", "#[derive(Drop)]\n#[partial]\nstruct P;");
     assert_eq!(partial.partial_types.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["P"]);
+}
+
+#[test]
+fn what_a_type_derives_beyond_a_drop_a_clone_and_a_debug_is_proved_only_by_a_mark() {
+    let of = |mark: &str, derives: &str| root(&format!("{mark}\n#[derive({derives})]\npub enum E {{ A, B(u8) }}"));
+    let partial = |h: Held| h.partial_types.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+    for derives in ["PartialEq", "Clone, Copy, PartialEq, Eq", "Debug, PartialOrd", "Ord", "std::hash::Hash", "Default", "their::Debug"] {
+        let h = of("", derives);
+        assert!(h.unsettled.is_empty(), "{derives}");
+        assert_eq!(partial(h), ["E"], "{derives}");
+        for mark in ["#![total]", "#![total(derives)]"] {
+            let h = of(mark, derives);
+            assert!(h.unsettled.is_empty() && h.partial_types.is_empty(), "{mark} {derives}");
+        }
+    }
+    // `Copy` and `Eq` have no function.
+    for derives in ["Drop", "Clone, Copy", "Debug, Eq", "std::fmt::Debug"] {
+        let h = of("", derives);
+        assert!(h.unsettled.is_empty() && h.partial_types.is_empty(), "{derives}");
+    }
+    let marked = root("#[derive(PartialEq)]\n#[total]\npub struct S;");
+    assert!(marked.unsettled.is_empty() && marked.partial_types.is_empty());
 }
 
 #[test]

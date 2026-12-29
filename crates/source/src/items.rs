@@ -192,6 +192,8 @@ pub struct Crate {
     pub(crate) modules: Vec<Declared>,
     /// The crate's own mark says that its functions are total.
     pub(crate) total: bool,
+    /// The crate's own mark says that what its types derive is total: `#![total]`, or `#![total(derives)]` for that alone.
+    pub(crate) derives_total: bool,
     /// What is there for its tests alone is read too.
     pub(crate) tests: bool,
     /// How many bytes its modules' and imports' paths have, as they are read.
@@ -290,7 +292,7 @@ pub(crate) fn declared(source: Source, lenient: bool) -> Result<Crate, Unread> {
         [] => return Err(Unread { place: Place { file: format!("{base}.rt"), line: 1 }, why: format!("the crate has neither {base}.rt nor {base}.rs") }),
         _ => return Err(Unread { place: Place { file: roots[0].clone(), line: 1 }, why: format!("the crate has both {base}.rt and {base}.rs") }),
     };
-    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), choices: vec![], lenient, left: Left::default(), brought: vec![] };
+    let mut c = Crate { modules: vec![], total: false, derives_total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), choices: vec![], lenient, left: Left::default(), brought: vec![] };
     c.modules.push(Declared {
         module: Module {
             index: 0,
