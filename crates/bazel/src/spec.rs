@@ -245,6 +245,8 @@ pub struct RunResult {
     /// What the cgroup's limits refused.
     pub oom_kills: i64,
     pub pids_denied: i64,
+    /// The most that the scratch was seen to hold, in bytes, where it is held in memory: on Linux, and not on a Mac.
+    pub scratch_held: Option<i64>,
     /// The command started, when the spec asked to announce it: its exit status is then its own,
     /// not the sandbox's.
     pub started: bool,
@@ -331,8 +333,8 @@ impl RunResult {
     /// The failure of `what`, when its scratch or a limit of its cgroup stopped it: what a compiler or a prover said
     /// then came of that, such as a step that could not start a thread, and decides nothing. A command
     /// that got by with fewer processes than it asked for did not fail. The end of all that it `said`
-    /// goes with it, which may show what started too many.
-    pub fn limit_reached(&self, what: &str, limits: &Limits, said: &str) -> Option<Error> {
+    /// goes with it, which may show what started too many. `jobs` is how many CPUs it ran on.
+    pub fn limit_reached(&self, what: &str, limits: &Limits, jobs: i32, said: &str) -> Option<Error> {
         // First, since a process may be refused in a run that gets by without it.
         if let Some(e) = self.scratch_filled(what, limits, said) {
             return Some(e);
@@ -340,12 +342,19 @@ impl RunResult {
         let said = || crate::report::plain(&crate::bazel::last_lines(said, 20));
         if self.exit_code != 0 && self.pids_denied > 0 {
             let e = Error::new(Code::Unfinished, format!("{what} reached rack's limit of {} processes and threads, {UNDECIDED}", limits.pids));
-            return Some(e.hint("run it on fewer CPUs, which starts fewer at once: put `taskset -c 0-3` before the command").with("diagnostics", said()));
+            let e = match fewer(jobs) {
+                Some(cpus) => e.hint(format!("run it on fewer CPUs, which starts fewer at once: put `taskset -c {cpus}` before the command")),
+                None => e,
+            };
+            return Some(e.with("diagnostics", said()));
         }
         if self.oom_kills > 0 {
             // The kernel counts here what it ends for want of the machine's memory too.
-            let e = Error::new(Code::Unfinished, format!("{what} ran out of memory, {UNDECIDED}: the kernel ended one of its processes. Its limit is {} GiB, and this machine may have had less to give", limits.memory_bytes as f64 / (1u64 << 30) as f64));
-            return Some(e.hint("close what else uses memory, another rack among them, or run it on fewer CPUs, which takes less: put `taskset -c 0-3` before the command").with("diagnostics", said()));
+            let gib = |bytes: i64| bytes as f64 / (1u64 << 30) as f64;
+            let scratch = self.scratch_held.map(|held| format!(". The files that it wrote are kept in memory until it ends, and took up to {:.1} GiB", gib(held))).unwrap_or_default();
+            let e = Error::new(Code::Unfinished, format!("{what} ran out of memory, {UNDECIDED}: the kernel ended one of its processes. Its limit is {} GiB, and this machine may have had less to give{scratch}", gib(limits.memory_bytes)));
+            let fewer = fewer(jobs).map(|cpus| format!(", or run it on fewer CPUs, which takes less: put `taskset -c {cpus}` before the command")).unwrap_or_default();
+            return Some(e.hint(format!("close what else uses memory, another rack among them{fewer}")).with("diagnostics", said()));
         }
         None
     }
@@ -364,6 +373,15 @@ impl RunResult {
                 Over::Processes => "it had more processes and threads than its limit",
             })
         }
+    }
+}
+
+/// Fewer CPUs than `jobs`, as taskset lists them: four, or half of so few; none when there is only one.
+fn fewer(jobs: i32) -> Option<String> {
+    match if jobs > 4 { 4 } else { jobs / 2 } {
+        ..=0 => None,
+        1 => Some("0".into()),
+        n => Some(format!("0-{}", n - 1)),
     }
 }
 
@@ -417,6 +435,34 @@ mod tests {
             for says in says {
                 assert!(page.contains(says), "{says}");
             }
+        }
+    }
+
+    /// A build that ran out of memory says how much of it the scratch took, where that is memory, and names fewer
+    /// CPUs than it ran on.
+    #[test]
+    fn a_build_out_of_memory_names_what_its_scratch_took() {
+        let said = |scratch_held, jobs| {
+            let ran = RunResult { exit_code: 1, oom_kills: 1, scratch_held, ..RunResult::default() };
+            let e = ran.limit_reached("bazel test", &BUILD_LIMITS, jobs, "").unwrap();
+            (e.to_string(), e.hinted().unwrap().to_string())
+        };
+        let (message, hint) = said(Some(5681 << 20), 12);
+        assert!(message.ends_with("Its limit is 32 GiB, and this machine may have had less to give. The files that it wrote are kept in memory until it ends, and took up to 5.5 GiB"), "{message}");
+        assert!(hint.contains("`taskset -c 0-3`"), "{hint}");
+        for (jobs, cpus) in [(5, "0-3"), (4, "0-1"), (3, "0"), (2, "0")] {
+            assert!(said(None, jobs).1.contains(&format!("`taskset -c {cpus}`")), "{jobs}");
+        }
+        let (message, hint) = said(None, 1);
+        assert!(!message.contains("kept in memory") && !hint.contains("taskset"), "{message} {hint}");
+    }
+
+    /// The pages that say how much memory a build takes give the scratch's bound as rack holds to it.
+    #[test]
+    fn the_documentation_gives_the_memory_that_the_scratch_takes() {
+        let says = format!("up to {} GiB", BUILD_LIMITS.scratch_bytes >> 30);
+        for page in [include_str!("../../../docs/reference/cli.md"), include_str!("../../../docs/how-to/install-rack.md"), include_str!("../../../docs/how-to/troubleshoot.md")] {
+            assert!(page.lines().any(|line| line.contains("kept in memory") && line.contains(&says)), "{says}");
         }
     }
 

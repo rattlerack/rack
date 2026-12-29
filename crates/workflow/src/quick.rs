@@ -682,7 +682,7 @@ impl<'a> Quick<'a> {
         };
         let ended = s.run(cancel, &spec)?;
         let said = String::from_utf8_lossy(&said.lock().expect("the check's output is never poisoned")).into_owned();
-        if let Some(e) = ended.watchdog_ended("the check").or_else(|| ended.limit_reached("the check", &self.st.limits, &said)).or_else(|| ended.without_answer("the check", &said)) {
+        if let Some(e) = ended.watchdog_ended("the check").or_else(|| ended.limit_reached("the check", &self.st.limits, self.st.jobs, &said)).or_else(|| ended.without_answer("the check", &said)) {
             return Err(e);
         }
         let Some(answer) = answer(&self.st.targets[0], ended.exit_code, &said, only) else {

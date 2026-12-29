@@ -59,7 +59,8 @@ System Settings, under Privacy & Security.
 ## What Linux needs
 
 - Linux on x86-64 with AVX2. rack is tested on Ubuntu 24.04, Debian 12 and Debian 13;
-- 12 GiB of memory, and 10 GiB of free disk;
+- 12 GiB of memory, and 10 GiB of free disk. What a build writes is kept in memory until it ends, up to 16 GiB, beside what its proofs take:
+  [a large crate needs more](troubleshoot.md#a-limit-that-stops-a-build);
 - a systemd user session: you have one when you log in on the console, over SSH or in a desktop session, as root too, but not through `su` or `sudo`;
 - bubblewrap, GCC, the C library's headers and the systemd user session's bus. apt installs them with rack. For the download, install them yourself:
 

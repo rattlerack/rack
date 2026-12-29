@@ -58,6 +58,8 @@ pub(crate) trait Hold: Send + Sync {
     fn freeze(&self, first: libc::pid_t, frozen: bool);
     /// The limit that the sandbox is found over, where rack watches limits that the system does not hold.
     fn over(&self, first: libc::pid_t, limits: &Limits) -> Result<Option<Over>>;
+    /// Looks at what can be seen only while the sandbox is there. It is called again and again until it has ended.
+    fn look(&self) {}
 }
 
 /// A sandbox under way, as signals of the terminal reach it.
@@ -373,6 +375,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
                 return Err(Error::wrap(Code::Io, e, "cannot wait for the sandbox"));
             }
         }
+        hold.look();
         if !result.timed_out && ran().is_some_and(|t| t >= limits.timeout) {
             result.timed_out = true;
             hold.kill(Some(first))?;

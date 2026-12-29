@@ -11,12 +11,13 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
-use crate::cgroup::{Cgroups, Op, delegated};
+use crate::cgroup::{Cgroups, Op, delegated, oom_kills, scratch_held};
 use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, configure, drive, pipe, stdin, take};
 use crate::passage::check_passage;
 use crate::spec::{Confine, HOME_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
@@ -210,13 +211,35 @@ impl Sandbox {
             });
         }
 
-        drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, Arc::new(Cgroup { dir: op.dir.clone() }), "bubblewrap")
+        let hold = Arc::new(Cgroup { dir: op.dir.clone(), scratch: Mutex::default() });
+        let mut result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, hold.clone(), "bubblewrap")?;
+        result.scratch_held = Some(hold.scratch().most);
+        Ok(result)
     }
 }
 
 /// The hold on a sandbox by its cgroup, which holds its every process and, by itself, its limits.
 struct Cgroup {
     dir: PathBuf,
+    scratch: Mutex<Scratch>,
+}
+
+/// How often the scratch is measured, but for the moment when the kernel ends a process for want of memory.
+const EVERY: Duration = Duration::from_millis(100);
+
+/// What was seen of the scratch, which goes with the sandbox's mounts when it ends.
+#[derive(Default)]
+struct Scratch {
+    /// The most that it held, in bytes.
+    most: i64,
+    measured: Option<Instant>,
+    oom_kills: i64,
+}
+
+impl Cgroup {
+    fn scratch(&self) -> std::sync::MutexGuard<'_, Scratch> {
+        self.scratch.lock().expect("a measure never panics")
+    }
 }
 
 impl Hold for Cgroup {
@@ -244,6 +267,14 @@ impl Hold for Cgroup {
 
     fn over(&self, _: libc::pid_t, _: &Limits) -> Result<Option<Over>> {
         Ok(None)
+    }
+
+    fn look(&self) {
+        let mut seen = self.scratch();
+        let kills = oom_kills(&self.dir);
+        if kills > seen.oom_kills || seen.measured.is_none_or(|at| at.elapsed() >= EVERY) {
+            (seen.most, seen.measured, seen.oom_kills) = (seen.most.max(scratch_held(&self.dir)), Some(Instant::now()), kills);
+        }
     }
 }
 

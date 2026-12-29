@@ -249,7 +249,7 @@ fn limits_hold() -> Outcome {
     let s = sandbox()?;
     type Check = fn(&RunResult, &str, &str) -> Option<&'static str>;
     type Case = (&'static str, fn(&mut Limits), &'static str, Check);
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         (
             "memory",
             |l| {
@@ -258,6 +258,12 @@ fn limits_hold() -> Outcome {
             },
             "head -c 400M /dev/zero > /scratch/fill; echo wrote",
             |r, out, _| (r.oom_kills == 0 || out.contains("wrote")).then_some("filling memory past memory.max was not stopped by the OOM killer"),
+        ),
+        (
+            "the scratch's share",
+            |l| l.memory_bytes = 256 << 20,
+            "head -c 100M /dev/zero > /scratch/fill; sleep 0.3; rm /scratch/fill; sleep 0.3",
+            |r, _, _| (!r.scratch_held.is_some_and(|held| (100 << 20..110 << 20).contains(&held))).then_some("a scratch that held 100 MiB was not seen to"),
         ),
         ("processes", |l| l.pids = 32, "(seq 64 | xargs -n 1 -P 64 sleep 30 &); sleep 2", |r, _, _| (r.pids_denied == 0).then_some("starting 64 processes under pids.max 32 was not refused")),
         (

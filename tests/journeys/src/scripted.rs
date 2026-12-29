@@ -195,6 +195,9 @@ fn rack_schema_newer(a: &str, b: &str) -> bool {
     parts(a) > parts(b)
 }
 
+/// What the scratch of a build that runs out of memory held: 5.4 GiB.
+const SCRATCH_HELD: i64 = 5_798_205_850;
+
 impl Scripted {
     /// What the sandbox's cgroup counts, of a command that ends with this status.
     fn ended(&self, exit_code: i32) -> RunResult {
@@ -204,7 +207,7 @@ impl Scripted {
             _ => (0, 0),
         };
         let least_room = (self.build == Build::Filled).then_some(0);
-        RunResult { exit_code, pids_denied, oom_kills, least_room, ..RunResult::default() }
+        RunResult { exit_code, pids_denied, oom_kills, least_room, scratch_held: (oom_kills > 0).then_some(SCRATCH_HELD), ..RunResult::default() }
     }
 
     /// Plays a build's lines, and says whether it was cancelled.

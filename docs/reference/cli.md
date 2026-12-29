@@ -169,7 +169,8 @@ Every command that runs Bazel, the compiler, a proof check or a program runs it 
 on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)),
 with these limits: 32 GiB of memory, 1024 processes and threads, 12 cores,
 4 hours a build, 60 seconds a run, 16 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
-the limit is there to stop a program that starts others without end. A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). On a Mac rack measures memory and processes, and Bazel is told how many cores to use while nothing holds it to that.
+the limit is there to stop a program that starts others without end. On Linux what a build or a check writes is kept in memory until it ends, up to 16 GiB, and counts among the 32:
+[a large crate needs more memory for it](../how-to/troubleshoot.md#a-limit-that-stops-a-build). A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). On a Mac rack measures memory and processes, and Bazel is told how many cores to use while nothing holds it to that.
 
 For the cgroup on Linux rack starts itself in a scope of its own, which your systemd
 user session gives it. You have that session when you log in on the console, over SSH or in a desktop session.

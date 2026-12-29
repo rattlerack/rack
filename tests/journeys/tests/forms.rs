@@ -251,10 +251,13 @@ fn a_failure_shows_what_and_where_and_what_next() {
 fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
     let w = world("limits");
     let number = rack_bazel::BUILD_LIMITS.pids;
+    // rack names fewer CPUs than it has, and none where it has one.
+    let hint = std::thread::available_parallelism().unwrap().get() > 1;
     for (script, says) in [("crowded", format!("reached rack's limit of {number} processes and threads, so it did not finish, and that decides nothing")), ("starved", "ran out of memory, so it did not finish, and that decides nothing".into())] {
         for command in ["build", "test", "verify", "check"] {
             let e = w.rack("app", &[command]).build(script).terminals(false, false, false).run();
-            assert!(e.code == 10 && e.stderr.contains(&says) && e.stderr.contains("taskset -c 0-3"), "{command}: {e:?}");
+            assert!(e.code == 10 && e.stderr.contains(&says) && e.stderr.contains("taskset -c 0") == hint, "{command}: {e:?}");
+            assert!(e.stderr.contains("kept in memory until it ends, and took up to 5.4 GiB") == (script == "starved"), "{command}: {e:?}");
             // The end of what the build said goes with it.
             assert!(!e.stderr.contains("a proof does not check") && e.stderr.contains("diagnostics: "), "{command}: {e:?}");
         }

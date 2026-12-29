@@ -284,6 +284,17 @@ fn set(path: &Path, value: &str) -> Result<()> {
     }
 }
 
+/// The number of processes that the memory limit of the cgroup at `dir` killed.
+pub(crate) fn oom_kills(dir: &Path) -> i64 {
+    event_count(&dir.join("memory.events"), "oom_kill")
+}
+
+/// What the scratch of the operation at `dir` holds, in bytes. The kernel counts it with the memory that the sandbox's processes
+/// share between them, which is little.
+pub(crate) fn scratch_held(dir: &Path) -> i64 {
+    event_count(&dir.join("memory.stat"), "shmem")
+}
+
 fn event_count(path: &Path, name: &str) -> i64 {
     let Ok(data) = fs::read_to_string(path) else { return 0 };
     data.lines().find_map(|l| l.strip_prefix(&format!("{name} ")).map(|v| v.trim().parse().unwrap_or(0))).unwrap_or(0)
@@ -305,7 +316,7 @@ impl Op {
 
     /// The number of processes the memory limit killed.
     pub fn oom_kills(&self) -> i64 {
-        event_count(&self.dir.join("memory.events"), "oom_kill")
+        oom_kills(&self.dir)
     }
 
     /// The number of forks the pids limit refused.

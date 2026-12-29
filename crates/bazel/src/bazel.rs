@@ -358,7 +358,7 @@ impl Workspace {
         }
         // Before the build events, which Bazel may have left half written, and before any action's own
         // failure: a proof step that a limit stopped refutes no proof, and Bazel ended by a signal says nothing of any.
-        if let Some(e) = o.result.limit_reached(&format!("bazel {command}"), &self.limits, &o.diagnostics).or_else(|| o.result.without_answer(&format!("bazel {command}"), &o.diagnostics)) {
+        if let Some(e) = o.result.limit_reached(&format!("bazel {command}"), &self.limits, self.jobs, &o.diagnostics).or_else(|| o.result.without_answer(&format!("bazel {command}"), &o.diagnostics)) {
             let e = e.with("exitCode", i64::from(o.result.exit_code));
             return (Some(o), Err(e));
         }
@@ -886,7 +886,7 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
     }
-    if let Some(e) = o.result.limit_reached("bazel mod graph", &w.limits, &o.diagnostics).or_else(|| o.result.without_answer("bazel mod graph", &o.diagnostics)) {
+    if let Some(e) = o.result.limit_reached("bazel mod graph", &w.limits, w.jobs, &o.diagnostics).or_else(|| o.result.without_answer("bazel mod graph", &o.diagnostics)) {
         return (Some(o), Err(e));
     }
     let g = graph.lock().unwrap();
