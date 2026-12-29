@@ -14,6 +14,8 @@ import RackFormal.Check
 import RackFormal.CheckLaws
 import RackFormal.Workspace
 import RackFormal.WorkspaceLaws
+import RackFormal.Builds
+import RackFormal.BuildsLaws
 import RackFormal.Terminal
 import RackFormal.TerminalLaws
 import RackFormal.Index
