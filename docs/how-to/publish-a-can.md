@@ -1,21 +1,38 @@
 ---
 title: Publish a Rattle crate
-description: Have a Rattle library or program added to the registry of crates, by a form or by preparing it and opening a pull request.
+description: Have a Rattle library or program added to the registry of crates by filling in a form, or prepare it yourself and open a pull request.
 order: 13
 ---
 
-This guide is for the author of a Rattle library or program: naming it, preparing it, having it added to the registry by a pull request, and withdrawing a version.
-Published there, the crate is a **can**: its source, specifications and proofs, in one
-archive that never changes. Anyone adds a library to a project with `rack add NAME`, and installs a program with `rack install NAME`. The can of a program is its source too, never
-a program already built.
+The easiest way to have your Rattle library or program in the registry is to
+[fill in the form](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml): you say where the crate is, and someone from
+the community prepares it and opens the pull request. Your repository needs no new files.
 
-If you would rather not prepare the crate yourself, [fill in the form](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml):
-you say where the crate is, and someone from the community prepares it and opens the pull request. Your repository needs no new files. The
-rest of this guide is for preparing it yourself, which is faster.
+You can also [prepare it yourself](#prepare-it-yourself), which has it there sooner.
 
-You need rack with its toolchain, on [a host that has what a build needs](../reference/release.md#supported-platform):
-[Install Rattle and rack](install-rack.md). `rack search` and `rack can list` work elsewhere too;
-`rack lock` and `rack can prepare` do not.
+## What you get
+
+- **Your users add it with one command**: `rack add NAME` for a library, `rack install NAME` for a program.
+- **Your name on it**: the crate's page and the list of crates name you, and link to you and your repository on GitHub.
+- **A page of its own** on [rattlerack.com](https://rattlerack.com/cans), with your README, your source, and for a library a reference made from
+  its source, with each function's contract.
+- **Its proofs checked**: the registry checks every proof before it publishes a version, and shows the report.
+- **An archive that never changes**: published, the crate is a **can**: its source, specifications and proofs. The can of a program is its source
+  too, never a program already built.
+- **A badge**, if you would like one.
+
+### Show the badge
+
+The badge says that the proofs of your crate's newest version are checked, and which version that is. It leads to the crate's page.
+Put this line into your README, with your crate's name in place of `snakebyte`:
+
+```markdown
+[![rack: proofs checked](https://rattlerack.com/cans/snakebyte/badge.svg)](https://rattlerack.com/cans/snakebyte)
+```
+
+It follows each new version by itself.
+
+## What a crate needs
 
 A library or a program can be published when:
 
@@ -31,6 +48,14 @@ A library or a program can be published when:
   one regular, not executable, not hidden and text;
 - every dependency's minimum version is published and checked with the toolchain
   the crate selects, those of its tests among them.
+
+## Prepare it yourself
+
+The rest of this guide is for preparing a crate: naming it, describing it, submitting it by a pull request, and withdrawing a version.
+
+You need rack with its toolchain, on [a host that has what a build needs](../reference/release.md#supported-platform):
+[Install Rattle and rack](install-rack.md). `rack search` and `rack can list` work elsewhere too;
+`rack lock` and `rack can prepare` do not.
 
 ## Name it
 
