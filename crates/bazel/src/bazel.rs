@@ -53,6 +53,9 @@ pub struct Workspace {
     /// Whether every step's proof files are gathered: all that AnTT checked in it, by which another program can check it again; and
     /// then where the toolchain's logic and library have their proofs from, since the toolchain comes without those files.
     pub proof_files: Option<LibraryProofs>,
+    /// Whether the library is compiled here, all of it. Otherwise a build takes the interfaces that the toolchain comes with, where it has them.
+    /// Where proof files are kept, [`LibraryProofs`] says it.
+    pub compiles_library: bool,
 }
 
 /// Where a run that keeps the proof files has the proofs of the toolchain's logic and library from, and the interfaces of the
@@ -262,6 +265,11 @@ impl Workspace {
         if self.results.as_ref().is_some_and(|r| !r.gather) {
             // Each step would leave its results a second time, for nobody.
             argv.push("--define=record=off".into());
+        }
+        if self.compiles_library {
+            // After the toolchain's flags too, one of which has the library's interfaces taken; and before what says how the builds of a
+            // run that keeps proof files share the library that the first of them compiled.
+            argv.push("--define=compiled=off".into());
         }
         if let Some(library) = &self.proof_files {
             // After the toolchain's flags, by which the logic's and the library's results are taken, and the library's interfaces.
@@ -959,7 +967,7 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
@@ -987,6 +995,7 @@ mod tests {
             run_under: None,
             validations: true,
             proof_files: None,
+            compiles_library: false,
         };
         let last = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
         assert_eq!(last(&w).unwrap(), "--define=reuse=off");
@@ -1000,6 +1009,13 @@ mod tests {
         assert!(!packs(&w));
         w.results.as_mut().unwrap().gather = true;
 
+        // The toolchain's interfaces of the library are taken, unless the run compiles it: the last flag counts.
+        let interfaces = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=compiled=")).unwrap();
+        w.manifest.bazel.build_flags.push("--define=compiled=take".into());
+        assert_eq!(interfaces(&w), "--define=compiled=take");
+        w.compiles_library = true;
+        assert_eq!(interfaces(&w), "--define=compiled=off");
+
         // The library is proved here only for its proof files.
         w.manifest.bazel.build_flags.push("--define=checked=take".into());
         let library = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=checked="));
@@ -1007,9 +1023,8 @@ mod tests {
         w.proof_files = Some(LibraryProofs::Here);
         assert_eq!(library(&w).unwrap(), "--define=checked=off");
         // Nor does it then rest on the library's interfaces as the toolchain brings them.
-        w.manifest.bazel.build_flags.push("--define=compiled=take".into());
-        let interfaces = w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=compiled="));
-        assert_eq!(interfaces.unwrap(), "--define=compiled=off");
+        assert_eq!(interfaces(&w), "--define=compiled=off");
+        // Of several builds the first compiles the library, and the others take it from there, as they do its proofs.
         for (from, options) in [(LibraryProofs::Recorded, &["checked=record", "compiled=record"][..]), (LibraryProofs::Given("/r".into()), &["checked=take", "compiled=take", "caches=keep"])] {
             let argv = Workspace { proof_files: Some(from), ..w.clone() }.argv("", "build", &["//:a".into()]);
             for option in options {
@@ -1089,7 +1104,7 @@ mod tests {
         const CUT: &str = "{\"finished\":{\"exit";
         const NO_SPACE: &str = "error: cannot write a.theorem: No space left on device\n";
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
         let dir = std::env::temp_dir().join(format!("rack-bazel-room-{}", std::process::id()));
         let ran = |ends: &Ends| {
             let _ = std::fs::remove_dir_all(&dir);

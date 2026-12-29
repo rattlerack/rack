@@ -133,6 +133,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         without_tests_below: false,
         proofs_alone: false,
         proof_files: None,
+        compiles_library: false,
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
@@ -499,6 +500,7 @@ fn workspace(s: &Sandbox, st: &Staged) -> rack_bazel::Workspace {
         run_under: st.only.as_ref().map(|_| format!("{}/.rack/named/run.sh", rack_bazel::WORKSPACE_PATH)),
         validations: true,
         proof_files: None,
+        compiles_library: false,
     }
 }
 

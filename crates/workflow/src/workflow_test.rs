@@ -973,6 +973,38 @@ fn test_only_the_quick_check_goes_on_past_a_changed_toolchain_file() {
     want_code("check", check(&e, &dir, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox in this test");
 }
 
+// A build takes the library's compiled interfaces from the toolchain, so one that was changed is refused, by its name,
+// before anything is built; also one of the same size, and one that lies beside them and is no part of the toolchain.
+#[test]
+fn a_changed_interface_of_the_library_is_refused_by_name() {
+    use rack_registrytest::LIBRARY_INTERFACE;
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("demo_can", "lib");
+    lock_by_hand(&f, &dir);
+    let file = f.manager.dirs.toolchain("0.1.0").join(LIBRARY_INTERFACE);
+    let refused = |name: &str| {
+        want_code("build", build(&e, &dir, &Pick::Here, false), Code::Integrity, name);
+        want_code("test", test(&e, &dir, &Pick::Here, false, None, false), Code::Integrity, name);
+        want_code("verify", verify(&e, &dir, &Pick::Here, false, None), Code::Integrity, name);
+    };
+    want_code("as it was installed", build(&e, &dir, &Pick::Here, false), Code::UnsupportedHost, "no sandbox in this test");
+
+    let own = std::fs::read(&file).unwrap();
+    let mut other = own.clone();
+    other[0] ^= 1;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(&file, other).unwrap();
+    refused(LIBRARY_INTERFACE);
+
+    std::fs::write(&file, own).unwrap();
+    let folder = file.parent().unwrap();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(folder.join("another.rti"), "an interface\n").unwrap();
+    refused("another.rti");
+}
+
 // A quick check uses the frozen inputs as a build does.
 #[test]
 fn test_quick_check_needs_a_fresh_lock() {
@@ -1102,6 +1134,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         without_tests_below: false,
         proofs_alone: false,
         proof_files: None,
+        compiles_library: false,
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),

@@ -1181,7 +1181,7 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
 
 /// Checks every proof of the graph, the root and its tests again from scratch (rack verify): a
 /// fresh, private Bazel output base, no proof result kept or imported for reuse, and none but the
-/// toolchain's own for its standard library and logic, which its proof report states. It writes the trust report.
+/// toolchain's own for its standard library and logic, which its proof report states. It compiles that library itself. It writes the trust report.
 ///
 /// With `proof_files`, a folder that is new or empty, it proves that library and logic too, and leaves there every step's
 /// proof files; when it fails, the folder is as it was.
@@ -1215,7 +1215,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
             if let Some(kept_files) = kept_files.as_mut().filter(|_| library_first) {
                 e.progress.note(format!("build 1 of {builds}: the toolchain's logic and library"));
                 let (out, results) = (parent.join("out-library"), parent.join("library"));
-                let st = Staged { proof_files: Some(LibraryProofs::Recorded), ..frozen_staged(e, pr) };
+                let st = Staged { proof_files: Some(LibraryProofs::Recorded), compiles_library: true, ..frozen_staged(e, pr) };
                 let (run, err) = st.prove_library(e.cancel, &*s, &out);
                 let laid_out = if err.is_ok() { kept_files.take_in(&st, &out).and_then(|()| proof_files::lay_library(&out, &results)) } else { Ok(()) };
                 let passed = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
@@ -1227,7 +1227,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
                 let n_of_all = n + usize::from(library_first);
                 say(e, round, (n_of_all, builds));
                 let out = parent.join(format!("out-{n}"));
-                let mut st = Staged { proof_files: library.clone(), ..round.staged(e, pr) };
+                let mut st = Staged { proof_files: library.clone(), compiles_library: true, ..round.staged(e, pr) };
                 e.progress.working_on(round.members.join(", "));
                 // It takes no result but those of the builds before it, and what it proves is there for later commands.
                 let order = Order { round, purpose: Purpose::Verify, n, out: &out };
@@ -1303,7 +1303,7 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
         .map(|n| if untested.contains(n) { format!("`{}`", label(n, n)) } else { format!("`{}` and `{}`", label(n, n), label(n, &rack_project::test_target(n))) })
         .collect();
     b.push_str(&format!(
-        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the toolchain's compiler and AnTT. {}\n\n",
+        "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the toolchain's compiler and AnTT. {} It compiled the standard library itself, from the toolchain's source.\n\n",
         built.join(", "),
         if pr.w.listed { "these members, of those they depend on" } else { "the project" },
         if library_too {

@@ -94,6 +94,8 @@ pub struct Staged {
     /// Every step's proof files are exported, with the crates of each member asked for: [`crate::proof_files`]. The toolchain's
     /// logic and library are proved in the run too.
     pub proof_files: Option<LibraryProofs>,
+    /// The run compiles the toolchain's library itself, and takes none of its interfaces from the toolchain.
+    pub compiles_library: bool,
     /// The members whose build scripts ran, by name, with what those left. A build takes that in place of the script; of a member that
     /// is not among them, only the script itself can be built.
     pub scripts: crate::scripts::Ran,
@@ -626,6 +628,7 @@ impl Staged {
             // They reach every library below, and the tests' proofs are asked for by name where one is left out.
             validations: !self.leaves_out(),
             proof_files: self.proof_files.clone(),
+            compiles_library: self.compiles_library,
         }
     }
 

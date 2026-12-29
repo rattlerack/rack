@@ -67,6 +67,7 @@ impl Env<'_> {
             without_tests_below: false,
             proofs_alone: false,
             proof_files: None,
+            compiles_library: false,
             scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),

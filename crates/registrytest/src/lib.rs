@@ -307,6 +307,9 @@ pub fn inventory(entries: &BTreeMap<String, Entry>) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// The synthetic toolchain's compiled interface of its library, where the real one has its own: under the key of its step.
+pub const LIBRARY_INTERFACE: &str = "rattle/build/checked/6f3b1c0d6f3b1c0d6f3b1c0d6f3b1c0d6f3b1c0d6f3b1c0d6f3b1c0d6f3b1c0d/library/json/json.rti";
+
 /// A small toolchain with the real layout, for testing the installer: its tools are scripts that
 /// answer the smoke check as the real ones do. It compiles nothing; builds are tested with the
 /// real toolchain.
@@ -325,6 +328,7 @@ impl SyntheticToolchain {
             ("bin/antt", Entry::exe("#!/bin/sh\necho 'antt 0.0.0 (fixture)'\n")),
             ("rattle/MODULE.bazel", Entry::file("module(name = \"rattle\")\n")),
             ("rattle/library/json/BUILD.bazel", Entry::file("")),
+            (LIBRARY_INTERFACE, Entry::file("the interface of json\n")),
             ("rattle/bazel/rules.bzl", Entry::file("\ndef rattle_library(name, deps = [], test_deps = [], has_tests = True, **kwargs):\n    pass\n\ndef rattle_build_script(name, **kwargs):\n    pass\n")),
             ("bootstrap-registry/modules/zlib/1.3.1/MODULE.bazel", Entry::file("module(name = \"zlib\")\n")),
             ("bootstrap-registry/bazel_registry.json", Entry::file("{\"module_base_path\": \"..\"}\n")),
