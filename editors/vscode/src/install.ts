@@ -38,6 +38,14 @@ export interface System {
  */
 export type Way = { line: string; shell?: string } | { missing: string; page: string };
 
+/**
+ * What is said while the line runs. Homebrew asks since 7.0.21, until rack is trusted, and again after rack was uninstalled. It
+ * takes the one key, without Enter.
+ */
+export const installingOn = (platform: string) => platform === 'darwin'
+	? 'rack is being installed in the terminal. Homebrew may ask there whether to trust and load rattlerack/tap/rack, since it is not one of its own formulas: press y to go on.'
+	: 'rack is being installed in the terminal, which may ask you something.';
+
 /** One line: a line break that is typed into a terminal runs what is before it. */
 const line = (commands: string[]) => commands.join(' && ');
 

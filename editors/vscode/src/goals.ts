@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { Disposable, LanguageStatusItem, LanguageStatusSeverity, Memento, Range, Uri, ViewColumn, WebviewView, WebviewViewProvider, commands, env, languages, window } from 'vscode';
 import { LanguageClient, StaticFeature } from 'vscode-languageclient/node';
+import { installingOn } from './install';
 import { rest } from './panel/rest';
 import { type Act, type Answer, type Location, INSTALLING, NO_RACK, placeOf } from './panel/view';
 
@@ -68,7 +69,7 @@ export class Goals implements WebviewViewProvider, Disposable {
 
 	/** Says that the command which installs rack runs in its terminal. */
 	installing(): void {
-		this.warn(said('rack is being installed in the terminal, which may ask you something.', INSTALLING));
+		this.warn(said(installingOn(process.platform), INSTALLING));
 	}
 
 	/** Shows an answer without a rack, and says it in the status of the languages too. */

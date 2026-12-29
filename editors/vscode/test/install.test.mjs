@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { APT, MAC, PAGE, wayFor } from '../src/install.ts';
+import { APT, installingOn, MAC, PAGE, wayFor } from '../src/install.ts';
 
 const system = more => ({ platform: 'linux', arch: 'x64', release: '', root: false, brew: undefined, ...more });
 const release = (id, version, name) => `PRETTY_NAME="${name}"\nID=${id}\nVERSION_ID="${version}"\nID_LIKE=debian\n`;
@@ -17,6 +17,13 @@ test('a Mac is given the commands of the install page', () => {
 	assert.deepEqual(wayFor(system({ platform: 'darwin', arch: 'arm64', brew: '' })), { line: 'brew install rattlerack/tap/rack && rack setup' });
 	// Where the PATH lacks Homebrew's folder, it lacks the new rack too.
 	assert.deepEqual(wayFor(system({ platform: 'darwin', arch: 'arm64', brew: '/opt/homebrew/bin/' })), { line: '/opt/homebrew/bin/brew install rattlerack/tap/rack && /opt/homebrew/bin/rack setup' });
+});
+
+test('on a Mac, the page and the panel say what Homebrew may ask, and which key goes on', () => {
+	const page = readFileSync(new URL('../../../docs/how-to/install-rack.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+	assert.match(page, /Homebrew may ask whether to trust and load `rattlerack\/tap\/rack`, .*?: press `y` to go on\./);
+	assert.match(installingOn('darwin'), /Homebrew may ask there whether to trust and load rattlerack\/tap\/rack, .*: press y to go on\.$/);
+	assert.equal(installingOn('linux'), 'rack is being installed in the terminal, which may ask you something.');
 });
 
 test('Ubuntu and Debian are given the apt commands, and root those without sudo', () => {

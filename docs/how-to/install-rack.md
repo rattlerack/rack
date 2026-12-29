@@ -18,6 +18,8 @@ On a Mac with Apple silicon and macOS 27 or later, install rack with [Homebrew](
 brew install rattlerack/tap/rack
 ```
 
+Homebrew may ask whether to trust and load `rattlerack/tap/rack`, since it is not one of Homebrew's own formulas: press `y` to go on.
+
 Then have rack install the Rattle toolchain, and open a new shell:
 
 ```sh

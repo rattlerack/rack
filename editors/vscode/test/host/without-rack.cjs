@@ -42,11 +42,14 @@ exports.run = async () => {
 	assert.deepEqual(window.terminals.filter(t => t.name === 'Install rack'), [terminal]);
 	// In place of the line, which is never run here, a command that names rack and ends when it is told to.
 	const end = join(dirname(process.env.XDG_DATA_HOME), 'end');
+	const installing = process.platform === 'darwin'
+		? 'rack is being installed in the terminal. Homebrew may ask there whether to trust and load rattlerack/tap/rack, since it is not one of its own formulas: press y to go on.'
+		: 'rack is being installed in the terminal, which may ask you something.';
 	const runs = async status => {
 		rmSync(end, { force: true });
 		terminal.sendText('\x15', false);
 		terminal.sendText(`: rack; until [ -e '${end}' ]; do /bin/sleep 0.1; done; (exit ${status})`);
-		await warns('rack is being installed in the terminal, which may ask you something.');
+		await warns(installing);
 	};
 	const warns = async text => {
 		for (const late = Date.now() + 20_000; panel.warning() !== text;) {
