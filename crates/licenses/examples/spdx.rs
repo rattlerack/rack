@@ -11,6 +11,9 @@
 //! content, documentation, fonts or firmware alone is not taken for that. [`BY_NAME`] has the few that none of the three
 //! has. `asks.txt` names those of them that ask
 //! something of whoever passes on a program, one on each line, which SPDX does not say.
+//!
+//! The registry's site reads the table too, for which licences ask something: gzip of lines, each of words parted by a
+//! space, of which `L ID asks|free TEXTS` is a licence that is taken. A change of that form is a change of the site.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;

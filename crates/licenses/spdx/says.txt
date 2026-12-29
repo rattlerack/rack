@@ -1,0 +1,2 @@
+{can} is under {licence}, which asks something of whoever passes on a program made with it: read its licence before you do
+{can} is under {licence}, and this rack does not know what {unknown} asks: read it before you pass on a program made with it

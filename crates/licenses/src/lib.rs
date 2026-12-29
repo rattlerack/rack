@@ -105,10 +105,15 @@ impl Asks {
 
     /// What a person who takes a can under `licence` is told, or none when it asks nothing.
     pub fn remark(&self, can: &str, licence: &str) -> Option<String> {
-        if !self.asking.is_empty() {
-            return Some(format!("{can} is under {licence}, which asks something of whoever passes on a program made with it: read its licence before you do"));
-        }
-        (!self.unknown.is_empty()).then(|| format!("{can} is under {licence}, and this rack does not know what {} asks: read it before you pass on a program made with it", self.unknown.join(" and ")))
+        let [asks, unknown] = says();
+        let line = if !self.asking.is_empty() {
+            asks
+        } else if !self.unknown.is_empty() {
+            unknown
+        } else {
+            return None;
+        };
+        Some(line.replace("{can}", can).replace("{licence}", licence).replace("{unknown}", &self.unknown.join(" and ")))
     }
 
     pub fn is_nothing(&self) -> bool {
@@ -133,7 +138,16 @@ pub struct Table {
     templates: BTreeMap<String, Vec<Part>>,
 }
 
-/// The table that this rack carries.
+/// What is said of a can whose licence asks something, and of one whose licence this rack does not know, with `{can}`,
+/// `{licence}` and `{unknown}` where the values go. The registry's site reads the file too, to say the same: a change of it
+/// is a change of the site.
+fn says() -> [&'static str; 2] {
+    let mut lines = include_str!("../spdx/says.txt").lines();
+    [lines.next().expect("says.txt has a line for a licence that asks something"), lines.next().expect("says.txt has a line for a licence that is not known")]
+}
+
+/// The table that this rack carries. The registry's site reads `spdx/table.gz` too, for which licences ask something: the form
+/// that `examples/spdx.rs` writes is the site's to follow.
 pub fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {

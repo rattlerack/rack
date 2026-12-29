@@ -170,8 +170,15 @@ fn what_a_licence_asks_is_said_unless_a_choice_asks_nothing() {
         assert_eq!(asks(&format!("MIT AND {id}")).asking, [id]);
     }
     assert_eq!(asks("Later-1.0"), Asks { asking: vec![], unknown: vec!["Later-1.0".into()] });
+    // The two lines of says.txt, which the registry's site reads too: each has its places and no other.
+    let lines: Vec<&str> = include_str!("../spdx/says.txt").split_terminator('\n').collect();
+    let places = |line: &str| line.split('{').skip(1).map(|p| p.split_once('}').map(|(name, _)| name.to_string())).collect::<Vec<_>>();
+    let of = |names: &[&str]| names.iter().map(|n| Some(n.to_string())).collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2);
+    assert_eq!((places(lines[0]), places(lines[1])), (of(&["can", "licence"]), of(&["can", "licence", "unknown"])));
+    assert!(lines.iter().all(|l| l.matches('{').count() == l.matches('}').count() && l.trim() == *l), "{lines:?}");
     let remark = |licence: &str| Asks::of(licence).remark("gnu 1.0.0", licence);
     assert_eq!(remark("MIT OR GPL-3.0-only"), None);
-    assert!(remark("GPL-3.0-only").unwrap().starts_with("gnu 1.0.0 is under GPL-3.0-only, which asks something of whoever passes on a program"));
-    assert!(remark("Later-1.0 AND MIT").unwrap().contains("this rack does not know what Later-1.0 asks"));
+    assert_eq!(remark("GPL-3.0-only").unwrap(), "gnu 1.0.0 is under GPL-3.0-only, which asks something of whoever passes on a program made with it: read its licence before you do");
+    assert_eq!(remark("Later-1.0 AND Next-2.0").unwrap(), "gnu 1.0.0 is under Later-1.0 AND Next-2.0, and this rack does not know what Later-1.0 and Next-2.0 asks: read it before you pass on a program made with it");
 }

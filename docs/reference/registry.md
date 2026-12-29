@@ -285,7 +285,7 @@ The can is there: [update rack](../how-to/install-rack.md#update-and-remove), an
 
 ### A registry without that list
 
-A rack newer than 0.344 takes a catalog only with the list that stands beside it, also when the list is empty. Otherwise somebody could leave the list out and hide that a can in it
+A rack newer than 0.409 takes a catalog only with the list that stands beside it, also when the list is empty. Otherwise somebody could leave the list out and hide that a can in it
 was withdrawn. A mirror that serves the catalog alone is refused with `INTEGRITY` (exit 4), and rack goes on trusting the catalog that it had:
 
 ```text
