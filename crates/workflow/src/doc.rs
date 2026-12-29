@@ -10,7 +10,8 @@ pub use rack_doc::Part;
 use rack_doc::{Local, Page, Place, Shelf, Subject, Unshown, local_pages};
 use rack_failure::{Code, Error, Failure, Result};
 use rack_project::{Label, MANIFEST_FILE, SOURCE_FOLDERS, label, member_path};
-use rack_schema::{CanRecord, Payload, ReadFrom};
+use rack_publish::Derived;
+use rack_schema::{CanRecord, Payload, ProofReport, ReadFrom};
 
 use crate::archive::{temp_dir, temp_path};
 use crate::consumer::{Env, count_of, record_of};
@@ -65,10 +66,10 @@ fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
 }
 
 /// A published can's files, from its archive, unpacked in a folder of its own in `scratch`.
-fn can_texts(archive: impl std::io::Read, r: &CanRecord, scratch: &Path) -> Result<BTreeMap<String, String>> {
-    let key = rack_registry::key(&r.name, &r.version);
+fn can_texts(archive: impl std::io::Read, name: &str, version: &str, scratch: &Path) -> Result<BTreeMap<String, String>> {
+    let key = rack_registry::key(name, version);
     let dest = temp_path(scratch, "doc-can-")?;
-    let read = rack_transport::extract_unsynced(archive, &dest, rack_transport::CAN_LIMITS, &format!("{}-{}", r.name, r.version)).and_then(|_| texts(&dest, "."));
+    let read = rack_transport::extract_unsynced(archive, &dest, rack_transport::CAN_LIMITS, &format!("{name}-{version}")).and_then(|_| texts(&dest, "."));
     let removed = rack_project::remove_tree(&dest).map_err(io_err("cannot remove an unpacked can"));
     let texts = read.map_err(|e| Error::wrap(e.code, e, format!("can {key} cannot be read")).with("can", key))?;
     removed?;
@@ -158,7 +159,7 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
             let r = versions.get(name.as_str()).and_then(|v| record_of(snapshot, &name, v)).ok_or_else(|| Error::new(Code::Internal, format!("rack.lock has no can {name}, which the project uses")))?;
             e.progress.working_on(format!("{} {}", r.name, r.version));
             let archive = fs::File::open(held.dir.join("sha256").join(&r.archive.sha256)).map_err(io_err(format!("cannot open the archive of {}", r.name)))?;
-            cans.push(Local { subject: can_subject(r, can_texts(archive, r, &pr.p.state(""))?, locked(&r.dependencies)), description: r.description.clone(), part: if label(&pr.l.cans, &at_hand, &name) == Label::Test { Part::TestCan } else { Part::Can } });
+            cans.push(Local { subject: can_subject(r, can_texts(archive, &r.name, &r.version, &pr.p.state(""))?, locked(&r.dependencies)), description: r.description.clone(), part: if label(&pr.l.cans, &at_hand, &name) == Label::Test { Part::TestCan } else { Part::Can } });
             r.dependencies.keys().cloned().collect()
         };
         wanted.extend(uses.into_iter().filter(|d| seen.insert(d.clone())));
@@ -248,7 +249,7 @@ pub fn registry_reference(payload: &Payload, archives: &Path, out: &Path, scratc
         if rack_project::sha256(&data) != r.archive.sha256 {
             return Err(Error::new(Code::Integrity, format!("{} is not the archive of {key} that the catalog names", at.display())).with("can", key));
         }
-        subjects.push(can_subject(r, can_texts(&data[..], r, scratch)?, r.dependencies.clone()));
+        subjects.push(can_subject(r, can_texts(&data[..], &r.name, &r.version, scratch)?, r.dependencies.clone()));
     }
     let shelf = Shelf::new(Place::Site, subjects).map_err(|u| unread(&u, None))?;
     rack_publish::prepare_out(out)?;
@@ -257,4 +258,15 @@ pub fn registry_reference(payload: &Payload, archives: &Path, out: &Path, scratc
     }
     put(&out.join(REFERENCE_STYLE), rack_doc::STYLE)?;
     Ok(payload.cans.len())
+}
+
+/// Derives what is proved of a release, from its archive and its proof report, which says what release it is. The archive may be anybody's: it is held to the
+/// report's digest, unpacked within a can's limits, and only read.
+pub fn registry_proved(archive: &[u8], report: &ProofReport, scratch: &Path) -> Result<Derived> {
+    let digest = rack_project::sha256(archive);
+    if digest != report.archive_sha256 {
+        let key = rack_registry::key(&report.name, &report.version);
+        return Err(Error::new(Code::Integrity, format!("the proof report is of {key}, whose archive has the SHA-256 {}, and this one has {digest}", report.archive_sha256)).with("can", key));
+    }
+    rack_publish::derive(&can_texts(archive, &report.name, &report.version, scratch)?, report)
 }

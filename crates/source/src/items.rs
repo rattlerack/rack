@@ -131,6 +131,8 @@ pub struct Item {
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
     pub total: bool,
+    /// Its own mark, `#[total]` or `#[partial]`; of a type it is for what the type derives.
+    pub marked: Option<bool>,
     pub members: Vec<Member>,
     pub impls: Vec<Impl>,
     pub generics: Generics,
@@ -195,6 +197,8 @@ pub struct Crate {
     /// How many bytes its modules' and imports' paths have, as they are read.
     pub(crate) paths: Cell<usize>,
     pub(crate) index: Index,
+    /// The conditions, such as `#[cfg(feature = "wide")]`, that items are under, with the place of each: which of them hold is not known here.
+    pub(crate) choices: Vec<(Place, String)>,
     /// For an editor: what does not read is left out, and [`Crate::left`] says what that was.
     pub(crate) lenient: bool,
     pub(crate) left: Left,
@@ -246,6 +250,8 @@ pub(crate) struct Declared {
     pub parent: Option<usize>,
     pub uses: Vec<Use>,
     pub impls: Vec<Impled>,
+    /// Those that are left out of the documentation, when the crate's tests are not read.
+    pub hidden: Vec<Impled>,
 }
 
 /// Where a crate's submodules are looked for.
@@ -284,7 +290,7 @@ pub(crate) fn declared(source: Source, lenient: bool) -> Result<Crate, Unread> {
         [] => return Err(Unread { place: Place { file: format!("{base}.rt"), line: 1 }, why: format!("the crate has neither {base}.rt nor {base}.rs") }),
         _ => return Err(Unread { place: Place { file: roots[0].clone(), line: 1 }, why: format!("the crate has both {base}.rt and {base}.rs") }),
     };
-    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), lenient, left: Left::default(), brought: vec![] };
+    let mut c = Crate { modules: vec![], total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), choices: vec![], lenient, left: Left::default(), brought: vec![] };
     c.modules.push(Declared {
         module: Module {
             index: 0,
@@ -301,14 +307,20 @@ pub(crate) fn declared(source: Source, lenient: bool) -> Result<Crate, Unread> {
         parent: None,
         uses: vec![],
         impls: vec![],
+        hidden: vec![],
     });
     parse_file(&mut c, source.files, &root, Around { module: 0, folder: "src".into(), start: "src".into() })?;
     Ok(c)
 }
 
 impl Crate {
+    /// The file of its root.
+    pub(crate) fn root(&self) -> &str {
+        &self.modules[0].module.place.file
+    }
+
     /// Fails once the crate's names cannot be followed, at the place that was read then.
-    fn followed(&self, place: &Place) -> Result<(), Unread> {
+    pub(crate) fn followed(&self, place: &Place) -> Result<(), Unread> {
         self.index.trouble().map_or(Ok(()), |why| Err(Unread { place: place.clone(), why }))
     }
 
@@ -339,6 +351,14 @@ impl Crate {
             }
         }
         Ok(())
+    }
+
+    /// The type of the crate that a path in a module leads to.
+    pub(crate) fn type_of(&self, module: usize, path: &[String]) -> Option<Declaration> {
+        self.resolve(module, path).into_iter().find_map(|f| match f {
+            Found::Item(m, i) if self.modules[m].module.items[i].kind.is_type() => Some(self.modules[m].module.items[i].declared),
+            _ => None,
+        })
     }
 
     /// Finds what each import brings that others may see. What that makes the pages hold is part of the work.

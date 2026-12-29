@@ -44,12 +44,14 @@ policy governs, written and proved in Lean, with lungo's Lean library.
 | `RackFormal/BuiltLaws.lean` | Their laws, proved and registered as lungo claims: what is there is used exactly when there is a record of it, every input is the one it was made from, no proof that it left out is there by now, the imported proof results that it took are still kept, it is as it was made, and the record is of what is needed; what rack test built is never taken for a build, nor some tests for others; a check from scratch uses no record; the reason given for the work is true; no failure is recorded, and one on the same inputs takes the record back, but for a build's when only the tests of rack test fail; and unfinished work changes nothing. |
 | `RackFormal/Programs.lean` | What `rack install` decides about programs, of sections 7.6 and 8.2: `pick`, which version it takes and with which toolchain; `act`, whether it builds or what is there stays; `goes`, when a version's folder is removed; `revoked`, whether an installed program is to be used no more; and `tell`, when a command says so. |
 | `RackFormal/ProgramsLaws.lean` | Their laws, proved and registered as lungo claims: only an active release is taken, the one asked for or the newest, with the newest active toolchain that it was checked with and that is there for this computer, and a refusal says truly why; a file that rack did not put there is never replaced, and nothing else holds an install back; what is there stays only if it is what is asked for, and is then not built again; a folder goes exactly when no command leads to it and nothing uses it; and a program that was revoked is told of only to a person, at most once a day, for as long as it is so. |
+| `RackFormal/Proved.lean` | What is said to be proved of a can: `total`, whether a function's marks have it proved to end and never to panic; and `decide`, whether what a person wrote of a release may be shown. |
+| `RackFormal/ProvedLaws.lean` | Their laws, proved and registered as lungo claims: a function is said to end only by a mark that holds for it, and by every such mark; a statement is shown exactly when it is of this very archive, the source settles everything, and the functions that it names are those with a contract on their result, all of them and no other; and what a refusal says is so. |
 
 rack follows the model by hand, definition by definition, in the same order of
 checks: `crates/trust` mirrors `decide`, `step`, `usable` and `old`, and the platform list's `decide` and `fileUse`, `crates/publish`'s
 `step` the ledger's `apply`, its `step_platforms` the platform list's, its `plan` the index's and its `take` and `next` the recipe's, `crates/toolchain` the store's steps, `crates/schema` the dependencies' `asks`, `crates/project` their `label`,
 `decideFresh`, `decideGenerated`, the check's `decide`, `goesOn` and `say`, the decisions about proof results, the workspace's `decide` and `unpublished` and those about an agent's skills, `crates/registry` `wanted` and `reads`, and `crates/release` `start`, `tell` and
-`decideUpdate`, `crates/terminal` the decisions about showing a command, `crates/programs` those about installed programs, `crates/lsp` the language server's, and `crates/source` those about names. A defect is
+`decideUpdate`, `crates/terminal` the decisions about showing a command, `crates/programs` those about installed programs, `crates/lsp` the language server's, `crates/source` those about names and `total`, and `crates/publish` the `decide` about a statement of what is proved. A defect is
 fixed in the model first, then in the Rust that follows it. The `rack` executable
 links no Lean code and no lungo runtime.
 
@@ -67,8 +69,9 @@ combination of a lock's facts with two members', of the generated files' states,
 and on 6,000 random lists of members, and on every list of up to three files of an agent's skills,
 `crates/registry` and the model on 3,000 random lists of requested versions, and
 `crates/release` and the model under every setting on 300 random states, times and
-versions each, `crates/programs` and the model on 10,000 random lists of releases and on every combination of what is installed, asked for and told, `crates/terminal` and the model on every combination of flags and of what a stream is, `crates/lsp` and the model on every state, event, answer and what is known of a file, and
-`crates/source` and the model on every two finds of a name.
+versions each, `crates/programs` and the model on 10,000 random lists of releases and on every combination of what is installed, asked for and told, `crates/terminal` and the model on every combination of flags and of what a stream is, `crates/lsp` and the model on every state, event, answer and what is known of a file,
+`crates/source` and the model on every two finds of a name and on every combination of a function's marks, and `crates/publish` and the model on every statement of up to three
+names about every release of up to three functions.
 
 ## Building
 

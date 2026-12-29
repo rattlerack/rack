@@ -1192,3 +1192,25 @@ fn test_the_catalog_and_the_cans_come_from_the_registrys_host_and_the_toolchains
     let e = made("").err().expect("a rack that says no toolchain host is refused");
     assert!(e.code == Code::Signature && e.to_string().contains("toolchain origin"), "{e}");
 }
+
+// rack registry proved gives whoever writes a statement what there is to put in words, and the site the whole of it, or the reason why there is none.
+#[test]
+fn what_is_proved_is_shown_with_a_statement_that_holds_and_no_other() {
+    let at = |name: &str| testdata().join("proved").join(name).to_str().unwrap().to_string();
+    let run = |statement: Option<&str>, json: bool| {
+        let (archive, report) = (at("crumbs.tar.gz"), at("crumbs.json"));
+        let mut args = vec!["registry", "proved", "--archive", &archive, "--report", &report];
+        args.extend(statement.iter().flat_map(|s| ["--statement", s]));
+        args.extend(json.then_some("--json"));
+        invoke(&args)
+    };
+    let alone = run(None, false);
+    assert!(alone.code == 0 && alone.stdout.contains("To put in words: these have a contract on their result\n- Options::max_cookies (src/jar.rt:33)\n") && alone.stdout.contains("- Jar (src/jar.rt:103)"), "{} {}", alone.stdout, alone.stderr);
+    let with = run(Some(&at("crumbs.toml")), false);
+    assert!(with.code == 0 && with.stdout.starts_with("crumbs 0.4.91\n\nIn short\n- Every function of crumbs 0.4.91 ends") && !with.stdout.contains("To put in words"), "{} {}", with.stdout, with.stderr);
+    let json = run(Some(&at("crumbs.toml")), true);
+    assert!(json.stdout.contains("\"statement\":{\"summary\":\"Every function of crumbs") && json.stdout.contains("\"unsettled\":[]"), "{}", json.stdout);
+    // The statement of another can is of another archive.
+    let other = run(Some(&at("hexbite.toml")), false);
+    assert!(other.code == 8 && other.stdout.is_empty() && other.stderr.contains("the statement is of the archive 46b71bd6"), "{} {}", other.code, other.stderr);
+}

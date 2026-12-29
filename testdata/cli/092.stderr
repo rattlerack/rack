@@ -1,2 +1,2 @@
 error: unknown command "registry frobnicate"
-hint: registry has init, plan, news, validate, build, test, publish, update, add-toolchain, add-platform, prove, add-proof, snapshot, reference, sign, yank-toolchain, unyank-toolchain, revoke-toolchain
+hint: registry has init, plan, news, validate, build, test, publish, update, add-toolchain, add-platform, prove, add-proof, snapshot, reference, proved, sign, yank-toolchain, unyank-toolchain, revoke-toolchain

@@ -1,0 +1,2 @@
+error: registry proved needs --report
+hint: usage: rack registry proved --archive FILE --report FILE [--statement FILE]

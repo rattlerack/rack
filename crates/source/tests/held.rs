@@ -1,0 +1,126 @@
+//! What a crate's source says is proved of it, and what the source alone does not settle.
+
+use std::collections::BTreeMap;
+
+use rack_source::{Allowance, Held, HeldFunction, Source, read_allowances, read_held};
+
+fn held(of: &[(&str, &str)]) -> Held {
+    let files: BTreeMap<String, String> = of.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect();
+    read_held(Source { name: "x", files: &files, program: false, tests: false }).unwrap()
+}
+
+fn root(text: &str) -> Held {
+    held(&[("src/lib.rt", text)])
+}
+
+fn function<'a>(h: &'a Held, name: &str) -> &'a HeldFunction {
+    h.functions.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no {name} in {:?}", h.functions.iter().map(|f| &f.name).collect::<Vec<_>>()))
+}
+
+fn why(h: &Held) -> Vec<(usize, &str)> {
+    h.unsettled.iter().map(|u| (u.place.line, u.why.as_str())).collect()
+}
+
+#[test]
+fn a_function_is_total_by_a_mark_that_holds_for_it() {
+    let of = |crate_mark: &str, marks: &str, clause: &str| function(&root(&format!("{crate_mark}\n{marks}\npub fn f(n: u8) -> u8 {clause} {{ n }}")), "f").total;
+    assert!(of("#![total]", "", "") && of("", "#[total]", "") && of("#![total]", "", "ensures { result ≡ n }"));
+    assert!(!of("", "", "") && !of("#![total]", "#[partial]", "") && !of("#![total(derives)]", "", ""));
+    // A clause of its own takes the place of the crate's mark, and a parameter of that name does not.
+    assert!(!of("#![total]", "", "total_if { n ≡ 0 }") && !of("#![total]", "", "panics_only_if { n ≡ 0 }"));
+    assert!(function(&root("#![total]\npub fn f(spec: u8) -> u8 { spec }"), "f").total);
+}
+
+#[test]
+fn a_function_has_the_path_that_users_have_for_it() {
+    let h = held(&[
+        ("src/lib.rt", "#![total]\nmod jar;\npub mod open;\npub use jar::Jar;\nfn own() {}"),
+        ("src/jar.rt", "pub struct Jar { n: u8, ghost small: { n < 9 } }\nimpl Jar {\n    pub fn load(&self) ensures { ⊤ } {}\n    fn put(&self) {}\n}\nimpl Show for Jar { fn show(&self) requires { ⊤ } {} }\npub struct Lost;\nimpl Lost { pub fn lost() {} }\ntrait Within { fn f(&self); }\nimpl Within for Jar { fn f(&self) ensures { ⊤ } {} }"),
+        ("src/open.rt", "pub fn wide() {}"),
+    ]);
+    let public: Vec<&str> = h.functions.iter().filter(|f| f.public).map(|f| f.name.as_str()).collect();
+    assert_eq!(public, ["Jar::load", "<Jar as Show>::show", "open::wide"]);
+    assert!(function(&h, "Jar::load").ensures && !function(&h, "Jar::load").requires && function(&h, "<Jar as Show>::show").requires);
+    assert_eq!(h.functions.len(), 8);
+    assert_eq!(h.promises.iter().map(|(n, p)| (n.as_str(), p.line)).collect::<Vec<_>>(), [("Jar", 1)]);
+    assert!(h.unsettled.is_empty() && h.unsafe_code.is_empty());
+}
+
+#[test]
+fn an_impls_ghosts_are_a_contract_on_what_it_gives() {
+    let h = root("#![total]\npub struct W;\nimpl Iterator for W {\n    ghost next_gives = { specs.words };\n    fn next(&mut self) -> Option<u8> { None }\n}\nimpl fmt::Display for W {\n    ghost shows = { specs.any };\n    fn fmt(&self) {}\n}\nimpl Default for W { fn default() -> W { W } }");
+    assert_eq!(h.functions.iter().map(|f| (f.name.as_str(), f.ensures)).collect::<Vec<_>>(), [("<W as Iterator>::next", true), ("<W as fmt::Display>::fmt", false), ("<W as Default>::default", false)]);
+}
+
+#[test]
+fn tests_do_not_count_and_what_is_hidden_does() {
+    let h = root("#![total]\n#[cfg(test)]\nmod tests { fn a() {} make!(); }\n#[test]\nfn b() { panic!() }\n#[cfg(not(test))]\nfn c() {}\nstruct S;\n#[doc(hidden)]\nimpl S {\n    #[partial]\n    pub fn d() {}\n}");
+    assert_eq!(h.functions.iter().map(|f| (f.name.as_str(), f.total, f.public)).collect::<Vec<_>>(), [("c", true, false), ("S::d", false, false)]);
+    assert!(h.unsettled.is_empty(), "{:?}", h.unsettled);
+}
+
+#[test]
+fn what_the_source_does_not_settle_is_named_with_its_line() {
+    let macros = root("#![total]\nmake!(u8);\nstruct S;\nimpl S {\n    make! { u16 }\n}\ntrait T {\n    make!();\n}");
+    let written = "the macro `make!` is called, and what it writes is not known here";
+    assert_eq!(why(&macros), [(2, written), (5, written), (8, written)]);
+    assert_eq!(why(&root("#![total]\n#[cfg(feature = \"wide\")]\nfn a() {}\n#[cfg_attr(windows, partial)]\nfn b() {}")).iter().map(|w| w.0).collect::<Vec<_>>(), [3, 5]);
+    assert_eq!(why(&root("async fn a() {}\nfn b() spec { λ run. run } {}\nfn c() ensures io { ⊤ } {}\nextern \"C\" { fn d(); }")).iter().map(|w| w.0).collect::<Vec<_>>(), [1, 2, 3, 4]);
+    // In a text or a proof the same words are none.
+    assert!(why(&root("#![total]\n/// make!(); extern\nfn a() ensures { extern ≡ unsafe } { let s = \"unsafe extern\"; }")).is_empty());
+}
+
+#[test]
+fn what_a_type_derives_is_sure_only_by_a_mark_or_plain_fields() {
+    let of = |mark: &str, text: &str| root(&format!("{mark}\n{text}"));
+    assert!(of("", "#[derive(Clone, PartialEq)]\npub enum E { A, B(u8), C { n: Vec<u8> } }").unsettled.is_empty());
+    assert!(of("", "#[derive(Clone)]\npub struct S { pub n: Option<u8>, crate_n: [u16; 4] }").unsettled.is_empty());
+    assert!(of("", "#[derive(Clone)]\npub struct S<'a, 'b: 'a> { pub n: &'a [Option<&'b str>] }").unsettled.is_empty());
+    for loose in ["pub struct L { next: Option<Box<L>> }", "pub enum L { A, B(Other) }", "pub struct L<T> { t: T }", "pub struct L { f: Box<dyn F> }"] {
+        assert_eq!(of("", &format!("#[derive(Drop)]\n{loose}")).unsettled.len(), 1, "{loose}");
+        assert!(of("#![total]", &format!("#[derive(Drop)]\n{loose}")).unsettled.is_empty() && of("", loose).unsettled.is_empty(), "{loose}");
+    }
+    // A type of the crate's own is as sure as its fields are, and as the impls that somebody wrote for it.
+    let pair = "#[derive(Clone)]\npub struct A { b: B }\n#[derive(Clone)]\nstruct B { n: u8 }\n";
+    assert!(of("", pair).unsettled.is_empty());
+    assert_eq!(why(&of("", &format!("{pair}impl Drop for B {{ fn drop(&mut self) {{}} }}"))).len(), 1);
+    assert_eq!(why(&of("", "#[derive(Clone)]\nstruct A { b: Vec<B> }\n#[derive(Clone)]\nstruct B { a: Vec<A> }")).len(), 2);
+    let partial = of("#![total]", "#[derive(Drop)]\n#[partial]\nstruct P;");
+    assert_eq!(partial.partial_types.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["P"]);
+}
+
+#[test]
+fn a_function_that_runs_its_callers_code_is_told() {
+    let of = |text: &str| root(text).functions.pop().unwrap().takes_code;
+    for text in ["fn f<T: Ord>(t: T) {}", "fn f(t: impl Fn()) {}", "fn f(t: &dyn Fn()) {}", "fn f<T>(t: T) where T: Ord {}", "fn f(t: fn(u8) -> u8) {}", "impl<T: Ord> S<T> { fn f() {} }", "trait T { fn f(&self); }", "fn f<const N: usize, T: Ord>(t: T) {}"] {
+        assert!(of(text), "{text}");
+    }
+    for text in ["fn f(n: u8) {}", "fn f<'a, 'b: 'a>(t: &'a u8) {}", "fn f<const N: usize>(t: [u8; N]) {}", "fn f<T>(t: &T) {}", "impl Show for S { fn f() {} }", "impl<'a> S<'a> { fn f() {} }"] {
+        assert!(!of(text), "{text}");
+    }
+}
+
+#[test]
+fn unsafe_code_is_found_in_code_alone() {
+    let h = held(&[("src/lib.rt", "mod a;\n// unsafe\nfn unsafe_eval() ensures { unsafe ≡ 1 } {}"), ("src/a.rt", "fn f() {\n    unsafe { g() }\n}"), ("specs/Lib.antt", "unsafe")]);
+    assert_eq!(h.unsafe_code.iter().map(|p| (p.file.as_str(), p.line)).collect::<Vec<_>>(), [("src/a.rt", 2)]);
+}
+
+const LIST: &str = "abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})\nallowances = ";
+
+#[test]
+fn allowances_are_read_as_they_are_documented() {
+    let head = "-- What they do.\nfrom Prim.Native.String use String\nfrom RattleDescriptions.Mode use Allowance, allocations, no_more\nfrom RattleGenerated.Prelude.Allowed use calls_named\nfrom std.List use List, [], ◌∷◌\n\n";
+    let read = |list: &str| read_allowances(&format!("{head}{LIST}{list}\n")).map(|l| l.into_iter().map(|a| (a.path, a.allowance)).collect::<Vec<_>>());
+    assert_eq!(read("[ (\"\", no_more) ]"), Ok(vec![(String::new(), Allowance::NoMore)]));
+    let two = vec![(String::new(), Allowance::Allocations), ("io::File".to_string(), Allowance::CallsNamed(vec!["openat".into(), "close".into()]))];
+    assert_eq!(read("[\n  (\"\", allocations),\n  (\"io::File\", calls_named [ \"openat\", \"close\" ]),\n]"), Ok(two));
+    // Written in any other way, a word may mean something else.
+    for list in ["more", "[ (\"\", other) ]", "[ (\"\", no_more) ] ++ rest", "[ (\"\", no_more), (\"\", allocations) ]", "[ (\"\", no_more) ]\nno_more = allocations", "[ (\"\", no_more)"] {
+        assert!(read(list).is_err(), "{list}");
+    }
+    for import in ["from RattleDescriptions.Mode use unrestricted as no_more", "from Mine use no_more", "abbrev no_more = unrestricted"] {
+        let (line, _) = read_allowances(&format!("{import}\n{LIST}[ (\"\", no_more) ]")).unwrap_err();
+        assert_eq!(line, 1, "{import}");
+    }
+}

@@ -1,0 +1,9 @@
+schema = 1
+archive = "47a7c779112d68ae42ff6e48a19e32a5f61fd5bd9fc8f3b16405a64217b4a664"
+summary = "Every function of shed 0.3.73 ends and never panics, whatever it is given. That a digest is the right one is tested, not proved."
+not-proved = [
+  "That a digest is the one that the SHA-2 standard defines. A mistake in the calculation would break no proof.",
+  "That hashing in pieces gives the same digest as hashing the whole.",
+  "That `Algorithm::digest` returns as many bytes as `output_len` says. The other functions have the length in their type.",
+  "That the time taken tells nothing about the data.",
+]

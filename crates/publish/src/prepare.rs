@@ -99,7 +99,7 @@ pub fn notice_remark(notice: &Path) -> String {
 
 /// The file in which a crate declares what its functions may do beside giving their results: Rattle's table of
 /// allowances.
-const ALLOWANCES_FILE: &str = "specs/Allows.antt";
+pub(crate) const ALLOWANCES_FILE: &str = "specs/Allows.antt";
 
 /// Who reads what rack says of a can.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

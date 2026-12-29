@@ -1,0 +1,19 @@
+schema = 1
+archive = "46b71bd6c6667c5d05f88cdae5090d29b625fe497a581d26b584a1749e408040"
+summary = "Every function of hexbite 0.6.42 returns exactly what the crate's definition of hexadecimal text says, for every input. By that definition, reading the text of some bytes gives the same bytes."
+not-proved = [
+  "That the definition is the one you want. It is 50 lines, in `specs/Hex.antt`, and the proofs are only as good as it is.",
+  "How long a call takes, and that its time tells nothing about the data.",
+]
+
+[[proved]]
+functions = ["encode"]
+says = "`encode` writes two lowercase digits for each byte, the high one first. For more than 65,536 bytes it returns `TooLarge` instead."
+
+[[proved]]
+functions = ["decode", "decode_digits"]
+says = "`decode` and `decode_digits` return the bytes that the digits spell, in upper or lower case. For an odd number of digits, or any other character, they return `InvalidHex`. For a text longer than 131,072 bytes they return `TooLarge`, whatever is in it."
+
+[[proved]]
+functions = ["encode", "decode"]
+says = "The definition of the text that `encode` writes and the one of how `decode` reads fit together: reading the text of some bytes gives the same bytes."

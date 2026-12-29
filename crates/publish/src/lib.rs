@@ -14,6 +14,7 @@ mod policy;
 mod prepare;
 mod news;
 mod proof;
+mod proved;
 mod recipe;
 mod publication;
 mod review;
@@ -33,6 +34,7 @@ pub use prepare::{Prepared, Reader, Source, VERSION_FILE, allowances_remark, com
 pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_platform_file, add_toolchain, publish, read_built, set_owner, set_platform_file, set_release, set_toolchain, write_built};
 pub use news::{Brought, Can as KnownCan, Followed, Listed as ListedVersion, News, Next, Tag, followed, match_seen, next};
 pub use proof::{PROOF_FILE, add_proof, prove};
+pub use proved::{Contracted, Derived, ProvedFacts, ProvedRefusal, TRUSTED, decide_statement, derive};
 pub use recipe::{Name as CanFile, Origin, Packaged, RecipeRefusal, package_head, take};
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, no_test_dependencies, report_name, results_name, review};
 pub use snapshot::{PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_platforms, snapshot_file, unwritable, write_new};
@@ -52,6 +54,8 @@ mod index_test;
 mod news_test;
 #[cfg(test)]
 mod proof_test;
+#[cfg(test)]
+mod proved_test;
 #[cfg(test)]
 mod recipe_test;
 #[cfg(test)]

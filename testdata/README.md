@@ -26,6 +26,12 @@ does not hold, and it is kept as that refusal's case.
 Module graphs of the fixture projects, as the toolchain's Bazel 9.3.1 writes them, each can's module as
 `can.NAME`: diamond asks for left and right, cycle for cycle_a, and major for left and major.
 
+## proved/
+
+Three cans as the registry publishes them, `NAME.tar.gz` with its proof report `NAME.json`, and `NAME.toml`, a statement of what is proved of each:
+shed 0.3.73, whose functions are proved to end and never to panic, and nothing more; crumbs 0.4.91, where some have a contract on their
+result; and hexbite 0.6.42, where all have.
+
 ## release/
 
 The toolchain record of a release candidate, and the trust root of the registry it was made for,

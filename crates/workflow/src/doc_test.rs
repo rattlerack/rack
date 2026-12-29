@@ -236,3 +236,22 @@ fn the_pages_go_to_a_folder_of_the_users_that_is_empty() {
     written.remove("rack-pages.sha256").unwrap();
     assert_eq!(tree(&f.at(&dir, "doc")), written);
 }
+
+// Whoever hands in the archive may be anybody: one that is not the report's is not even unpacked, and what holds no can is refused by the can's name.
+#[test]
+fn what_is_proved_is_read_from_the_very_archive_of_the_report() {
+    let f = Fixture::new();
+    let scratch = f.temp("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/proved");
+    let archive = std::fs::read(data.join("shed.tar.gz")).unwrap();
+    let mut report = rack_schema::ProofReport::parse(&std::fs::read(data.join("shed.json")).unwrap()).unwrap();
+    let d = registry_proved(&archive, &report, &scratch).unwrap();
+    assert_eq!((d.name.as_str(), d.archive.as_str(), d.proved.len()), ("shed", report.archive_sha256.as_str(), 3));
+    want_code("a changed archive", registry_proved(&[&archive[..], b"x"].concat(), &report, &scratch), Code::Integrity, "the proof report is of shed@0.3.73, whose archive");
+    let junk = b"no archive";
+    report.archive_sha256 = rack_project::sha256(junk);
+    let e = registry_proved(junk, &report, &scratch).unwrap_err();
+    assert!(e.to_string().contains("can shed@0.3.73 cannot be read"), "{e}");
+    assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+}

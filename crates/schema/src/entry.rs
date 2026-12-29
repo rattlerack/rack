@@ -58,28 +58,28 @@ pub(crate) fn check_source_folder(s: &str, path: &str) -> Result<(), Error> {
 }
 
 /// The fields of one table of the file.
-struct Fields<'a> {
-    text: &'a str,
-    table: &'a Table,
-    path: String,
+pub(crate) struct Fields<'a> {
+    pub text: &'a str,
+    pub table: &'a Table,
+    pub path: String,
 }
 
 impl Fields<'_> {
     /// An error about a field, with its line, or the table's when the field is not there.
-    fn error(&self, name: &str, msg: impl Into<String>) -> Error {
+    pub(crate) fn error(&self, name: &str, msg: impl Into<String>) -> Error {
         let at = self.table.key(name).and_then(|k| k.span()).or_else(|| self.table.span());
         let line = at.map(|at| 1 + self.text[..at.start].matches('\n').count());
         Error::Field(FieldError { path: join(&self.path, name), msg: msg.into(), line })
     }
 
-    fn known(&self, names: &[&str]) -> Result<(), Error> {
+    pub(crate) fn known(&self, names: &[&str]) -> Result<(), Error> {
         match self.table.iter().find(|(name, _)| !names.contains(name)) {
             Some((name, _)) => Err(self.error(name, UNKNOWN)),
             None => Ok(()),
         }
     }
 
-    fn optional(&self, name: &str, check: Check) -> Result<Option<String>, Error> {
+    pub(crate) fn optional(&self, name: &str, check: Check) -> Result<Option<String>, Error> {
         let Some(item) = self.table.get(name) else { return Ok(None) };
         let s = item.as_str().ok_or_else(|| self.error(name, format!("must be a string, not {}", item.type_name())))?;
         check(s, name).map_err(|e| match e {
@@ -89,14 +89,22 @@ impl Fields<'_> {
         Ok(Some(s.to_string()))
     }
 
-    fn string(&self, name: &str, check: Check) -> Result<String, Error> {
+    pub(crate) fn string(&self, name: &str, check: Check) -> Result<String, Error> {
         self.optional(name, check)?.ok_or_else(|| self.error(name, "is required"))
     }
 
-    fn integer(&self, name: &str) -> Result<i64, Error> {
+    pub(crate) fn integer(&self, name: &str) -> Result<i64, Error> {
         let item = self.table.get(name).ok_or_else(|| self.error(name, "is required"))?;
         item.as_integer().ok_or_else(|| self.error(name, format!("must be an integer, not {}", item.type_name())))
     }
+}
+
+/// The TOML document of a file of the index, and its text.
+pub(crate) fn toml(data: &[u8]) -> Result<(&str, Document<&str>), Error> {
+    let line_at = |offset: usize| 1 + data[..offset.min(data.len())].iter().filter(|b| **b == b'\n').count();
+    let text = std::str::from_utf8(data).map_err(|e| Error::Toml { line: line_at(e.valid_up_to()), msg: "invalid UTF-8".into() })?;
+    let doc = Document::parse(text).map_err(|e| Error::Toml { line: line_at(e.span().map_or(text.len(), |at| at.start)), msg: e.message().to_string() })?;
+    Ok((text, doc))
 }
 
 impl Entry {
@@ -106,9 +114,7 @@ impl Entry {
         if data.len() > MAX_ENTRY_BYTES {
             return Err(Error::TooLarge { size: data.len(), limit: MAX_ENTRY_BYTES });
         }
-        let line_at = |offset: usize| 1 + data[..offset.min(data.len())].iter().filter(|b| **b == b'\n').count();
-        let text = std::str::from_utf8(data).map_err(|e| Error::Toml { line: line_at(e.valid_up_to()), msg: "invalid UTF-8".into() })?;
-        let doc = Document::parse(text).map_err(|e| Error::Toml { line: line_at(e.span().map_or(text.len(), |at| at.start)), msg: e.message().to_string() })?;
+        let (text, doc) = toml(data)?;
         let top = Fields { text, table: doc.as_table(), path: String::new() };
         top.known(&FIELDS)?;
         match top.integer("schema")? {

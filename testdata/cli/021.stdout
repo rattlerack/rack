@@ -20,6 +20,8 @@ The registry maintainer's commands.
   registry snapshot          write the next catalog payload and its platform list
   registry reference         draw the reference and source pages of every release, for
                              the registry's site
+  registry proved            say what is proved of a release, from its source, for its
+                             page
   registry sign              sign a payload or a platform list offline
   registry yank-toolchain    stop new use of a toolchain
   registry unyank-toolchain  restore a yanked toolchain

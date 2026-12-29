@@ -20,6 +20,7 @@ pub mod names;
 mod platforms;
 mod publish;
 mod seen;
+mod statement;
 mod toolchain;
 mod time;
 mod workspace;
@@ -28,6 +29,7 @@ pub use canonical::{canonical, canonical_bytes, format_number};
 pub use documents::*;
 pub use encode::{m, nullable, string_map};
 pub use entry::*;
+pub use statement::*;
 pub use fields::{FieldError, MAX_URL_LENGTH, is_uuid, parse_https_url, parse_release_url};
 pub use host::{FEATURES_X86_64, HostNeeds, LINUX, USER_NAMESPACES, X86_64};
 pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Value, parse};
@@ -98,6 +100,8 @@ mod canonical_test;
 mod documents_test;
 #[cfg(test)]
 mod entry_test;
+#[cfg(test)]
+mod statement_test;
 #[cfg(test)]
 mod manifest_test;
 #[cfg(test)]

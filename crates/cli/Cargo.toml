@@ -22,6 +22,7 @@ rack-progress.workspace = true
 rack-terminal.workspace = true
 rack-schema.workspace = true
 rack-project.workspace = true
+rack-source.workspace = true
 rack-trust.workspace = true
 rack-transport.workspace = true
 rack-registry.workspace = true

@@ -92,6 +92,11 @@ impl Preamble<'_> {
         self.attributes.iter().any(|a| (a.name == "test" && a.rest.is_empty()) || only_tests(a))
     }
 
+    /// It is left out of the documentation.
+    fn hidden(&self) -> bool {
+        self.attributes.iter().any(|a| a.name == "doc" && a.rest == ["(", "hidden", ")"])
+    }
+
     fn conditions(&self) -> Vec<String> {
         self.attributes.iter().filter(|a| a.name == "cfg").map(|a| a.text.clone()).collect()
     }
@@ -199,6 +204,8 @@ struct Parser<'a> {
     spans: Vec<Span>,
     /// The words that do not read, each part's by its module.
     lost: Vec<(usize, HashSet<String>)>,
+    /// See [`Crate::choices`].
+    choices: Vec<(Place, String)>,
 }
 
 /// Reads a file, and the files of the modules that it declares, into the module that `around` names.
@@ -208,6 +215,7 @@ pub(crate) fn parse_file(c: &mut Crate, files: &BTreeMap<String, String>, file: 
     let mut p = Parser::new(code, file, tokens, c.tests, c.lenient);
     p.items(c, files, around, None)?;
     c.left.spans.append(&mut p.spans);
+    c.choices.append(&mut p.choices);
     for (module, words) in p.lost {
         c.left.lost.entry(module).or_default().extend(words);
     }
@@ -268,7 +276,7 @@ impl<'a> Parser<'a> {
         let lines = std::iter::once(0).chain(code.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1)).collect();
         let end = tokens.len();
         let closers = closers(&tokens);
-        Parser { code, file, tokens, closers, indent: 0, ends: None, i: 0, lines, foreign: 0, tests, end, named: 0, lenient, generics: Generics::default(), of: None, spans: vec![], lost: vec![] }
+        Parser { code, file, tokens, closers, indent: 0, ends: None, i: 0, lines, foreign: 0, tests, end, named: 0, lenient, generics: Generics::default(), of: None, spans: vec![], lost: vec![], choices: vec![] }
     }
 
     fn ahead(&self, n: usize) -> Option<&Lexed<'a>> {
@@ -310,6 +318,14 @@ impl<'a> Parser<'a> {
     /// Whether it is there for the crate's tests alone, and those are not read.
     fn left_out(&self, p: &Preamble) -> bool {
         !self.tests && p.for_tests()
+    }
+
+    /// Keeps the conditions that what is read here is under, but for that of the crate as it ships.
+    fn note_choice(&mut self, p: &Preamble) {
+        let ships = |a: &Attribute| a.name == "cfg" && a.rest == ["(", "not", "(", "test", ")", ")"];
+        for a in p.attributes.iter().filter(|a| matches!(a.name.as_str(), "cfg" | "cfg_attr") && !ships(a) && !only_tests(a)) {
+            self.choices.push((self.place(p.line), a.text.clone()));
+        }
     }
 
     fn fail<T>(&self, at: usize, why: impl Into<String>) -> Result<T> {
@@ -743,7 +759,10 @@ impl<'a> Parser<'a> {
                 if here == 0 && a.name == "total" && a.rest.is_empty() {
                     c.total = true;
                 } else if a.name == "cfg" {
-                    m.conditions.push(a.text);
+                    m.conditions.push(a.text.clone());
+                }
+                if matches!(a.name.as_str(), "cfg" | "cfg_attr") {
+                    self.choices.push((self.place(self.line(self.tokens[self.i - 1].at)), a.text));
                 }
                 return Ok(true);
             }
@@ -905,9 +924,14 @@ impl<'a> Parser<'a> {
                     self.of = None;
                 }
                 let impled = impled?;
-                if !tests && (self.tests || p.attributes.iter().all(|a| !(a.name == "doc" && a.rest == ["(", "hidden", ")"]))) {
-                    self.generics = impled.generics.clone();
-                    c.modules[here].impls.push(impled);
+                if !tests {
+                    self.note_choice(&p);
+                    if self.tests || !p.hidden() {
+                        self.generics = impled.generics.clone();
+                        c.modules[here].impls.push(impled);
+                    } else {
+                        c.modules[here].hidden.push(impled);
+                    }
                 }
                 return Ok(());
             }
@@ -918,6 +942,7 @@ impl<'a> Parser<'a> {
                 self.expect(";")?;
                 found.iter_mut().for_each(|u| u.conditional = !p.conditions().is_empty());
                 if !tests {
+                    self.note_choice(&p);
                     c.modules[here].uses.extend(found);
                 }
                 return Ok(());
@@ -951,6 +976,9 @@ impl<'a> Parser<'a> {
         for m in &mut members {
             m.seen = Seen::Public;
         }
+        let total = kind == Kind::Function && total(&p, c.total, &text);
+        self.note_choice(&p);
+        let marked = if p.marked("partial") { Some(false) } else if p.marked("total") { Some(true) } else { None };
         let impls = p.derived().into_iter().map(|of| crate::Impl { of, header: String::new(), members: vec![], place: self.place(p.line), generics: Generics::default(), home: here }).collect();
         // An exported macro is the crate's own, wherever it is written.
         let to = if kind == Kind::Macro && seen == Seen::Public { 0 } else { here };
@@ -968,7 +996,8 @@ impl<'a> Parser<'a> {
             place: self.place(p.line),
             lines: self.lines_from(p.first),
             seen,
-            total: kind == Kind::Function && total(&p, c.total),
+            total,
+            marked,
             docs: p.docs,
             members,
             impls,
@@ -1009,7 +1038,9 @@ impl<'a> Parser<'a> {
             parent: Some(around.module),
             uses: vec![],
             impls: vec![],
+            hidden: vec![],
         };
+        self.note_choice(&p);
         let module = c.modules.len();
         if let Some(open) = self.now().filter(|_| self.is("{")) {
             if self.left_out(&p) {
@@ -1229,7 +1260,9 @@ impl<'a> Parser<'a> {
         if self.left_out(&p) {
             return Ok(true);
         }
-        let hidden = p.attributes.iter().any(|a| a.name == "doc" && a.rest == ["(", "hidden", ")"]);
+        let hidden = p.hidden();
+        self.note_choice(&p);
+        let total = kind == Kind::Function && total(&p, crate_total, &text);
         out.push(Member {
             kind,
             name,
@@ -1239,7 +1272,7 @@ impl<'a> Parser<'a> {
             at,
             lines: self.lines_from(p.first),
             seen: if of_trait && !hidden { Seen::Public } else { p.seen },
-            total: kind == Kind::Function && total(&p, crate_total),
+            total,
             docs: p.docs,
             generics: Generics::within(own, outer),
             home,
@@ -1361,8 +1394,20 @@ impl Attribute {
     }
 }
 
-fn total(p: &Preamble, crate_total: bool) -> bool {
-    !p.marked("partial") && (crate_total || p.marked("total"))
+/// Whether a function is proved to end and never to panic, by its marks: `#[partial]`, `#[total]`, the crate's `#![total]`, and a clause of its own
+/// that takes the place of the crate's mark. It follows the model's `Rack.Proved.total`.
+pub fn is_total(partial: bool, own: bool, crate_total: bool, replaced: bool) -> bool {
+    !partial && (own || (crate_total && !replaced))
+}
+
+fn total(p: &Preamble, crate_total: bool, text: &str) -> bool {
+    is_total(p.marked("partial"), p.marked("total"), crate_total, replaces_the_mark(text))
+}
+
+/// Whether a function's declaration has a clause that says itself when it ends or panics, in place of its crate's mark.
+fn replaces_the_mark(text: &str) -> bool {
+    let tokens: Vec<Lexed> = crate::lex(text).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment)).collect();
+    tokens.windows(2).any(|w| w[0].kind == Lexeme::Word && !w[0].antt && matches!(w[0].text, "panics_only_if" | "spec" | "total_if") && w[1].kind == Lexeme::OpenAntt)
 }
 
 /// The path that a type starts with, without its arguments, and whether the type is a reference to it. A type of another

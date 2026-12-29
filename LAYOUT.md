@@ -6,7 +6,7 @@
 | `crates/progress` | What a command reports while it works: its steps, how far each is, notes and warnings |
 | `crates/terminal` | How rack speaks to a person: the live view, lines, questions, colours and marks, and what Ctrl-C does |
 | `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document that rack and its registry exchange |
-| `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, a crate's items with their contracts and documentation, and which item a name leads to |
+| `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, a crate's items with their contracts and documentation, which item a name leads to, and what the source says is proved |
 | `crates/doc` | The reference pages of crates, drawn from their source: the files of `rack doc`, and what `rack registry reference` writes, with their stylesheet and fonts |
 | `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, the skills of an AI agent that rack skills writes, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
@@ -15,7 +15,7 @@
 | `crates/bazel` | What confines a command: on Linux the bubblewrap sandbox in a delegated cgroup, with its init and probe; on macOS the system's own sandbox, a disk image of a fixed size, and a watch over the sandbox's processes. Bazel's build, test and module graph, run in it |
 | `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
-| `crates/publish` | A can's archive, the index of cans, the publication policy and the registry's catalog |
+| `crates/publish` | A can's archive, the index of cans, the publication policy, the registry's catalog, and what is proved of a release, as its page says it |
 | `crates/workflow` | add, remove, toolchain use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry's build and tests of a can |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/programs` | The programs that `rack install` puts on PATH: which version and toolchain it takes, what it may replace, when an old version goes, and what is said of a revoked one |

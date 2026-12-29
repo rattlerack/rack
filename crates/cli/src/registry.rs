@@ -218,6 +218,7 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
         }
         "sign" => return sign(session, opts, now),
         "reference" => return reference(session.ctx, opts),
+        "proved" => return proved(session.ctx, opts),
         _ => {}
     }
     let mut s = State::open(opts.path("repo"))?;
@@ -410,6 +411,62 @@ fn reference(ctx: &Context, opts: &Opts) -> Result<Answer> {
     let n = rack_workflow::registry_reference(&payload, opts.path("archives"), out, &scratch(ctx))?;
     let result = J::sorted(vec![("releases".into(), J::Int(n as i64)), ("out".into(), J::str(shown(out)))]);
     Ok(Answer::did(result, format!("drew the pages of {n} release{}", if n == 1 { "" } else { "s" })).made(vec![shown(out)]))
+}
+
+/// What is proved of a release. With a statement it is what the release's page says; without one, also what is left to write.
+fn proved(ctx: &Context, opts: &Opts) -> Result<Answer> {
+    let invalid = |flag: &str, what: &str, e| Error::wrap(Code::InvalidArgument, e, format!("{} is not {what}", opts.shown(flag)));
+    let report = rack_schema::ProofReport::parse(&opts.read("report")?).map_err(|e| invalid("report", "a release's proof report", e))?;
+    let read = |data: Vec<u8>| rack_schema::Statement::parse(&data).map_err(|e| invalid("statement", "a statement of what is proved", e));
+    let statement = if opts.paths.contains_key("statement") { Some(read(opts.read("statement")?)?) } else { None };
+    let d = rack_workflow::registry_proved(&opts.read("archive")?, &report, &scratch(ctx))?;
+    if let Some(s) = &statement {
+        d.check(s)?;
+    }
+    let contracts: Vec<_> = d.held.functions.iter().filter(|f| f.public && f.ensures).collect();
+    let place = |p: &rack_source::Place| J::obj([("file", J::str(&p.file)), ("line", J::Int(p.line as i64))]);
+    let named = |n: &str, p: &rack_source::Place| J::obj([("name", J::str(n)), ("place", place(p))]);
+    let written = |s: &rack_schema::Statement| {
+        let points = s.proved.iter().map(|p| J::obj([("functions", J::strs(&p.functions)), ("says", J::str(&p.says))])).collect();
+        let word = s.author.as_ref().map_or(J::Null, |a| J::obj([("agreed", J::str(&a.agreed)), ("link", J::opt(&a.link)), ("adds", J::opt(&a.adds))]));
+        J::obj([("summary", J::str(&s.summary)), ("proved", J::Arr(points)), ("notProved", J::strs(&s.not_proved)), ("author", word)])
+    };
+    let result = J::obj([
+        ("name", J::str(&d.name)),
+        ("version", J::str(&d.version)),
+        ("archive", J::str(&d.archive)),
+        ("toolchain", J::str(&d.toolchain)),
+        ("checked", J::str(&d.checked)),
+        ("proved", J::strs(&d.proved)),
+        ("notProved", J::strs(&d.not_proved)),
+        ("relies", J::opt(&d.relies_on())),
+        ("trusted", J::str(rack_publish::TRUSTED)),
+        ("checkedBy", J::str(d.checked_by())),
+        ("contracts", J::Arr(contracts.iter().map(|f| named(&f.name, &f.place)).collect())),
+        ("promises", J::Arr(d.held.promises.iter().map(|(n, p)| named(n, p)).collect())),
+        ("unsettled", J::Arr(d.held.unsettled.iter().map(|u| J::obj([("place", place(&u.place)), ("why", J::str(&u.why))])).collect())),
+        ("statement", statement.as_ref().map_or(J::Null, written)),
+    ]);
+    let mut text = format!("{} {}\n", d.name, d.version);
+    let mut part = |title: &str, lines: Vec<String>| {
+        if !lines.is_empty() {
+            text.push_str(&format!("\n{title}\n"));
+            lines.iter().for_each(|l| text.push_str(&format!("- {l}\n")));
+        }
+    };
+    let says = |of: fn(&rack_schema::Statement) -> Vec<String>| statement.as_ref().map(of).unwrap_or_default();
+    part("In short", says(|s| vec![s.summary.clone()]));
+    part("Proved", [says(|s| s.proved.iter().map(|p| p.says.clone()).collect()), d.proved.clone()].concat());
+    part("Not proved", [says(|s| s.not_proved.clone()), d.not_proved.clone()].concat());
+    part("What this relies on", d.relies_on().into_iter().chain([rack_publish::TRUSTED.to_string(), d.checked_by()]).collect());
+    part("What its author adds", says(|s| s.author.iter().filter_map(|a| a.adds.clone()).collect()));
+    if statement.is_none() {
+        let line = |n: &str, p: &rack_source::Place| format!("{n} ({}:{})", p.file, p.line);
+        part("To put in words: these have a contract on their result", contracts.iter().map(|f| line(&f.name, &f.place)).collect());
+        part("To read with them: these types keep a promise", d.held.promises.iter().map(|(n, p)| line(n, p)).collect());
+        part("Not settled by the source, so that no statement can be shown", d.held.unsettled.iter().map(|u| line(&u.why, &u.place)).collect());
+    }
+    Ok(Answer::shows(result, text))
 }
 
 fn sign(session: &Session, opts: &Opts, now: Time) -> Result<Answer> {

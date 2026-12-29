@@ -1,0 +1,166 @@
+//! What is proved of three published cans, whose archives and proof reports are in testdata/proved: what rack derives is what a person read in
+//! their source, and a statement that says otherwise is refused.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+
+use rack_failure::Code;
+use rack_schema::{LockedCan, ProofReport, Statement};
+
+use crate::{Derived, derive};
+
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/proved/");
+
+struct Can {
+    files: BTreeMap<String, String>,
+    report: ProofReport,
+    statement: String,
+}
+
+impl Can {
+    fn read(name: &str) -> Can {
+        let read = |ending: &str| std::fs::read(format!("{DATA}{name}{ending}")).unwrap();
+        let mut files = BTreeMap::new();
+        for e in tar::Archive::new(flate2::read::GzDecoder::new(&read(".tar.gz")[..])).entries().unwrap() {
+            let mut e = e.unwrap();
+            let path = e.path().unwrap().to_str().unwrap().split_once('/').unwrap().1.to_string();
+            let mut text = String::new();
+            if e.header().entry_type().is_file() {
+                e.read_to_string(&mut text).unwrap();
+                files.insert(path, text);
+            }
+        }
+        Can { files, report: ProofReport::parse(&read(".json")).unwrap(), statement: String::from_utf8(read(".toml")).unwrap() }
+    }
+
+    fn derived(&self) -> Derived {
+        derive(&self.files, &self.report).unwrap()
+    }
+
+    /// The same can with a piece of a file replaced.
+    fn with(mut self, file: &str, from: &str, to: &str) -> Can {
+        let text = &self.files[file];
+        assert!(text.contains(from), "{file} has no {from:?}");
+        let text = text.replacen(from, to, 1);
+        self.files.insert(file.into(), text);
+        self
+    }
+
+    /// What the can's statement is refused for, once this is replaced in it.
+    fn refused(&self, from: &str, to: &str) -> String {
+        assert!(self.statement.contains(from));
+        let s = Statement::parse(self.statement.replacen(from, to, 1).as_bytes()).unwrap();
+        let e = self.derived().check(&s).unwrap_err();
+        assert_eq!(e.code, Code::Policy);
+        e.to_string()
+    }
+}
+
+const TOTAL: &str = "Every function gives a result for every input. None runs forever, or stops the program with an error. None reads or writes outside an array.";
+const MEMORY: &str = "The functions may use memory, and do nothing else: they reach no file, network or clock.";
+const NO_UNSAFE: &str = "There is no `unsafe` code.";
+
+/// A can: its name, version, how many functions it has and how many of them are public, those with a contract on their result, the types that keep a
+/// promise, and what is said of the cans that it is built on.
+type Reading<'a> = (&'a str, &'a str, usize, usize, &'a [&'a str], &'a [&'a str], Option<&'a str>);
+
+// The functions are those that a person found in the source, by the paths that users have for them.
+#[test]
+fn what_is_derived_is_what_was_read_by_hand() {
+    let crumbs = [
+        "Options::max_cookies", "Options::max_per_domain", "Options::refuse_when_full", "Jar::with", "Jar::options", "Jar::receive", "Jar::header",
+        "Jar::receive_in", "Jar::header_in", "Jar::cookies", "Jar::insert", "Jar::purge", "Jar::end_session", "Jar::clear", "Jar::load",
+    ];
+    let cases: [Reading; 3] = [
+        ("shed", "0.3.73", 36, 26, &[], &["words32::Hasher", "words64::Hasher"], None),
+        ("crumbs", "0.4.91", 93, 48, &crumbs, &["Jar"], Some("The crate almanac 0.3.54. Its proofs were checked together with these.")),
+        ("hexbite", "0.6.42", 5, 3, &["encode", "decode", "decode_digits"], &[], None),
+    ];
+    for (name, version, functions, public, contracts, promises, relies) in cases {
+        let d = Can::read(name).derived();
+        assert_eq!((d.name.as_str(), d.version.as_str(), d.toolchain.as_str(), d.checked.as_str()), (name, version, "0.27.376", "2026-12-28"));
+        assert_eq!(d.proved, [TOTAL, MEMORY, NO_UNSAFE], "{name}");
+        assert!(d.not_proved.is_empty() && d.held.unsettled.is_empty(), "{name}: {:?} {:?}", d.not_proved, d.held.unsettled);
+        assert_eq!(d.relies_on().as_deref(), relies);
+        assert_eq!(d.checked_by(), "Proofs checked by the registry on 28 December 2026, with Rattle toolchain 0.27.376.");
+        let own = |f: &&rack_source::HeldFunction| f.public && f.of_trait.is_none();
+        assert_eq!((d.held.functions.len(), d.held.functions.iter().filter(own).count()), (functions, public), "{name}");
+        assert_eq!(d.held.functions.iter().filter(|f| f.public && f.ensures).map(|f| f.name.as_str()).collect::<Vec<_>>(), contracts);
+        assert_eq!(d.held.promises.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), promises);
+    }
+}
+
+#[test]
+fn a_statement_is_shown_that_names_each_contract_and_nothing_else() {
+    for name in ["shed", "crumbs", "hexbite"] {
+        let can = Can::read(name);
+        can.derived().check(&Statement::parse(can.statement.as_bytes()).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_statement_of_another_archive_is_refused() {
+    // The one that was written of the version before says nothing of this one, whatever it says.
+    let old = "6782778cac68e88cbf154328e517c8c33a8481eda9a7149985b7120dc79dea4c";
+    let e = Can::read("crumbs").refused("51edc5602a23fda8c75b7adba82f0337df1018cbf5a20490d5ff249660dfa4bb", old);
+    assert!(e.contains(&format!("the statement is of the archive {old}, and that of crumbs@0.4.91 is 51edc560")), "{e}");
+}
+
+#[test]
+fn a_statement_that_names_a_function_without_a_contract_is_refused() {
+    let e = Can::read("crumbs").refused("\"Jar::cookies\"", "\"Jar::cookies\", \"Jar::save\"");
+    assert!(e.contains("Jar::save (src/saved.rt:") && e.contains("has no contract on its result"), "{e}");
+    let e = Can::read("crumbs").refused("\"Jar::cookies\"", "\"Jar::cookies\", \"Jar::eat\"");
+    assert!(e.contains("names Jar::eat, and crumbs@0.4.91 has no public function of that path"), "{e}");
+    // An inner function has a contract, and users cannot call it.
+    let e = Can::read("hexbite").refused("[\"encode\"]", "[\"encode\", \"digit\"]");
+    assert!(e.contains("names digit, and hexbite@0.6.42 has no public function"), "{e}");
+}
+
+#[test]
+fn a_statement_that_leaves_out_a_contract_is_refused() {
+    let e = Can::read("crumbs").refused("\"Jar::end_session\", ", "");
+    assert!(e.contains("does not say what is proved of Jar::end_session (src/jar.rt:224)") && !e.contains("Jar::clear"), "{e}");
+}
+
+#[test]
+fn a_source_that_does_not_settle_everything_has_no_statement() {
+    let made = Can::read("hexbite").with("src/lib.rt", "/// Why text", "make_more!(u8);\n\n/// Why text");
+    let e = made.refused("schema", "schema");
+    assert!(e.contains("src/lib.rt:14: the macro `make_more!` is called, and what it writes is not known here"), "{e}");
+    let allows = Can::read("shed").with("specs/Allows.antt", "Allowance, allocations", "Allowance, unrestricted as allocations");
+    let e = allows.refused("schema", "schema");
+    assert!(e.contains("specs/Allows.antt:6: expected a word of RattleDescriptions.Mode, by its own name"), "{e}");
+}
+
+#[test]
+fn what_is_not_proved_is_said() {
+    let d = |can: Can| {
+        let d = can.derived();
+        (d.proved, d.not_proved)
+    };
+    let but = "Every function but those named below gives a result for every input. None of them runs forever, or stops the program with an error. No function at all reads or writes outside an array.";
+    let (proved, not) = d(Can::read("shed").with("src/lib.rt", "/// The SHA-224 digest of `data`.", "#[partial]").with("src/words32.rt", "    /// Adds a byte", "    #[partial]\n    /// Adds a byte"));
+    assert_eq!(proved, [but, MEMORY, NO_UNSAFE]);
+    assert_eq!(not, ["That `sha224` ends and never panics.", "That 1 of the crate's inner functions ends and never panics."]);
+    let (proved, not) = d(Can::read("crumbs").with("src/jar.rt", "impl Debug for Jar {", "impl Debug for Jar {\n    #[partial]"));
+    assert_eq!((proved[0].as_str(), not), (but, vec!["That writing a value as text, by `Debug`, for `<Jar as Debug>::fmt`, ends and never panics.".to_string()]));
+    let (_, not) = d(Can::read("shed").with("specs/Allows.antt", "(\"\", allocations)", "(\"words32\", allocations)"));
+    assert_eq!(not, ["What the functions do beside giving their results: the crate sets them no limit."]);
+    let (proved, _) = d(Can::read("shed").with("src/lib.rt", "pub fn sha224(data: &[u8]) -> [u8; 28] {", "pub fn sha224(data: &[u8]) -> [u8; 28] requires { ⊤ } {\n    unsafe {}"));
+    assert!(proved[0].contains("for every input that its contract allows") && proved[2] == "There is `unsafe` code, in `src/lib.rt`. It is proved as all the other code is.", "{proved:?}");
+}
+
+#[test]
+fn an_archive_and_a_report_that_do_not_belong_together_are_refused() {
+    let mut can = Can::read("shed");
+    can.report.version = "0.3.74".into();
+    let e = derive(&can.files, &can.report).unwrap_err();
+    assert!(e.code == Code::Integrity && e.to_string().contains("the archive is of shed@0.3.73"), "{e}");
+    // What it is built on is what the report's graph has, those of its own dependencies too.
+    let mut can = Can::read("crumbs");
+    can.report.graph[0].dependencies.insert("base".into(), "1.0.0".into());
+    assert!(derive(&can.files, &can.report).unwrap_err().to_string().contains("has no base"));
+    can.report.graph.push(LockedCan { name: "base".into(), version: "1.2.0".into(), archive_sha256: can.report.archive_sha256.clone(), dependencies: BTreeMap::new() });
+    assert_eq!(can.derived().relies_on().unwrap(), "The crates almanac 0.3.54 and base 1.2.0. Their proofs were checked together with these.");
+}

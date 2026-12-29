@@ -38,3 +38,5 @@ import RackFormal.Clearing
 import RackFormal.ClearingLaws
 import RackFormal.Programs
 import RackFormal.ProgramsLaws
+import RackFormal.Proved
+import RackFormal.ProvedLaws

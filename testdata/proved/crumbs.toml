@@ -1,0 +1,25 @@
+schema = 1
+archive = "51edc5602a23fda8c75b7adba82f0337df1018cbf5a20490d5ff249660dfa4bb"
+summary = "Every function of crumbs 0.4.91 ends and never panics, and a jar never holds more cookies than its limit. That it follows the cookie standard is tested, not proved."
+not-proved = [
+  "Which cookies are accepted, and which are sent to which site. A mistake that sent a cookie to the wrong site would break no proof.",
+  "The limit for one domain, and which cookie makes room when a jar is full.",
+  "That `Jar::new` starts with the limit of 3,000.",
+  "That `load` gives back what `save` wrote, and that a failed `load` leaves the cookies as they were.",
+  "Anything about the results of the other public functions, such as `SetCookie::parse` and `Cookie::is_for`.",
+]
+
+[[proved]]
+functions = ["Jar::cookies"]
+says = "A `Jar` never holds more cookies than the `max_cookies` of its options, whatever it receives or loads. `cookies` never returns more than that."
+
+[[proved]]
+functions = ["Options::max_cookies", "Options::max_per_domain", "Options::refuse_when_full"]
+says = "`Options::max_cookies` sets that limit to the number given. `max_per_domain` and `refuse_when_full` leave it as it was."
+
+[[proved]]
+functions = [
+  "Jar::with", "Jar::options", "Jar::receive", "Jar::receive_in", "Jar::header", "Jar::header_in", "Jar::insert", "Jar::load", "Jar::purge",
+  "Jar::end_session", "Jar::clear",
+]
+says = "`Jar::with` makes a jar with exactly the options given, and `options` returns them. Nothing done to the jar afterwards changes them: `receive`, `receive_in`, `header`, `header_in`, `insert`, `load`, `purge`, `end_session` or `clear`."

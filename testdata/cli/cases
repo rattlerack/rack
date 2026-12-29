@@ -191,3 +191,5 @@ install framed left
 install --bogus
 --offline uninstall framed
 registry news --help
+registry proved --help
+registry proved --archive /tmp/x
