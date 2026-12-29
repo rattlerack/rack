@@ -130,7 +130,7 @@ export function draw(a: Answer): Part[] {
 		}
 		out.push({ tag: 'div', look: 'row', parts: row });
 		if (a.installs) {
-			out.push(p('Install rack types the commands into a terminal, and runs nothing: read them there, and press Enter.', 'note'));
+			out.push(p('Install rack types the commands into a terminal and runs nothing. Read them there, then press Enter to run them.', 'note'));
 		}
 	}
 	if (a.function !== null) {
