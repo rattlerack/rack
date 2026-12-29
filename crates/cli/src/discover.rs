@@ -90,6 +90,7 @@ fn search_text(res: &SearchResult, style: Style) -> String {
 }
 
 fn info_json(r: &InfoResult, kind: &Option<String>) -> J {
+    let asks = rack_licenses::Asks::of(&r.license);
     J::obj([
         ("catalogSequence", J::Int(r.catalog_sequence)),
         ("name", J::str(&r.name)),
@@ -100,6 +101,8 @@ fn info_json(r: &InfoResult, kind: &Option<String>) -> J {
         ("description", J::str(&r.description)),
         ("homepage", J::str(&r.homepage)),
         ("license", J::str(&r.license)),
+        ("licenseAsks", J::strs(&asks.asking)),
+        ("licenseUnknown", J::strs(&asks.unknown)),
         ("dependencies", J::map(&r.dependencies)),
         ("supportedToolchains", J::strs(&r.supported_toolchains)),
         ("proofReports", J::Arr(r.proof_reports.iter().map(|p| J::obj([("toolchain", J::str(&p.toolchain)), ("sha256", J::str(&p.sha256)), ("url", J::str(&p.url))])).collect())),
@@ -131,6 +134,12 @@ fn info_text(r: &InfoResult, kind: Option<&str>, style: Style, verbose: bool) ->
     b.push_str(&format!("  owner:        {} (published by {} at {})\n", r.owner, r.publisher, r.published_at));
     b.push_str(&format!("  homepage:     {}\n", r.homepage));
     b.push_str(&format!("  licence:      {}\n", r.license));
+    let asks = rack_licenses::Asks::of(&r.license);
+    if !asks.asking.is_empty() {
+        b.push_str("                it asks something of whoever passes on a program made with the can\n");
+    } else if !asks.unknown.is_empty() {
+        b.push_str(&format!("                this rack does not know what {} asks\n", asks.unknown.join(" and ")));
+    }
     let deps: Vec<String> = r.dependencies.iter().map(|(n, v)| format!("{n} >= {v}")).collect();
     b.push_str(&format!("  dependencies: {}\n", if deps.is_empty() { "none".to_string() } else { deps.join(", ") }));
     if verbose {

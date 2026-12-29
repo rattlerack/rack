@@ -98,6 +98,19 @@ pub struct Asks {
 }
 
 impl Asks {
+    /// What a licence asks that a signed list gives, whose expression has been read before.
+    pub fn of(licence: &str) -> Asks {
+        Expr::parse(licence).map(|e| table().asks(&e)).unwrap_or_else(|_| Asks { asking: vec![], unknown: vec![licence.to_string()] })
+    }
+
+    /// What a person who takes a can under `licence` is told, or none when it asks nothing.
+    pub fn remark(&self, can: &str, licence: &str) -> Option<String> {
+        if !self.asking.is_empty() {
+            return Some(format!("{can} is under {licence}, which asks something of whoever passes on a program made with it: read its licence before you do"));
+        }
+        (!self.unknown.is_empty()).then(|| format!("{can} is under {licence}, and this rack does not know what {} asks: read it before you pass on a program made with it", self.unknown.join(" and ")))
+    }
+
     pub fn is_nothing(&self) -> bool {
         self.asking.is_empty() && self.unknown.is_empty()
     }
