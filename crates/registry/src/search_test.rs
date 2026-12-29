@@ -54,8 +54,8 @@ fn search_lists_newest_active() {
     ]);
     let res = search(&p, "HeX").unwrap();
     let names: Vec<&str> = res.cans.iter().map(|h| h.name.as_str()).collect();
-    assert_eq!(names, ["buzztail", "hexbite"]);
-    assert_eq!((res.cans[1].latest.as_str(), res.cans[1].description.as_str()), ("1.0.10", "Hex encoding and decoding"), "hexbite's latest: want the newest active, by number");
+    assert_eq!(names, ["hexbite", "buzztail"], "the one with the word in its name is first");
+    assert_eq!((res.cans[0].latest.as_str(), res.cans[0].description.as_str()), ("1.0.10", "Hex encoding and decoding"), "hexbite's latest: want the newest active, by number");
     // A can's name need not say what it does: its description does, and is searched too.
     let coils = payload(vec![release("coil", "1.0.0", "Base64 text of bytes", Status::Active)]);
     assert_eq!(search(&coils, "base64").unwrap().cans[0].name, "coil");
@@ -70,6 +70,52 @@ fn search_lists_at_most_100() {
     let releases = (0..120).map(|i| release(&format!("p{i:03}"), "1.0.0", "can", Status::Active)).collect();
     let res = search(&payload(releases), "").unwrap();
     assert!(res.cans.len() == MAX_SEARCH_RESULTS && res.truncated && res.cans[99].name == "p099", "{} listed, truncated {}", res.cans.len(), res.truncated);
+}
+
+/// `registry/search/cases.json`, which the site's search is tested on too.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cases {
+    /// The cans of the registry on 29 December 2026, with their descriptions.
+    crates: BTreeMap<String, String>,
+    /// What people typed that day, and what it finds, in order.
+    words: BTreeMap<String, Vec<String>>,
+    rules: Vec<Rule>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    says: String,
+    crates: Option<BTreeMap<String, String>>,
+    finds: BTreeMap<String, Vec<String>>,
+}
+
+fn cases() -> Cases {
+    serde_json::from_str(include_str!("../../../registry/search/cases.json")).unwrap()
+}
+
+fn wrong(crates: &BTreeMap<String, String>, finds: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    let p = payload(crates.iter().map(|(name, description)| release(name, "1.0.0", description, Status::Active)).collect());
+    let found = |query: &str| search(&p, query).unwrap().cans.into_iter().map(|h| h.name).collect::<Vec<_>>();
+    finds.iter().filter(|(query, want)| found(query) != **want).map(|(query, want)| format!("{query:?} finds {:?}, not {want:?}", found(query))).collect()
+}
+
+#[test]
+fn plain_words_find_their_can() {
+    let c = cases();
+    assert_eq!(c.words.len(), 61);
+    assert_eq!(wrong(&c.crates, &c.words), Vec::<String>::new());
+    let none: Vec<&String> = c.words.iter().filter(|(_, finds)| finds.is_empty()).map(|(query, _)| query).collect();
+    assert_eq!(none, ["utf-8"], "what no can does");
+}
+
+#[test]
+fn search_keeps_each_of_its_rules() {
+    let c = cases();
+    for r in &c.rules {
+        assert_eq!(wrong(r.crates.as_ref().unwrap_or(&c.crates), &r.finds), Vec::<String>::new(), "{}", r.says);
+    }
 }
 
 #[test]

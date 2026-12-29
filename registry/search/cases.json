@@ -1,0 +1,290 @@
+{
+  "crates": {
+    "almanac": "Calendar dates, times of day, moments and UTC offsets, with ISO 8601, HTTP and cookie dates read and written",
+    "ampersnake": "Escapes and unescapes HTML text: character references read as the HTML Standard says, with its table of named references",
+    "basilisk": "Base64 encoding and decoding (RFC 4648), whole or in pieces, and the forgiving decoding of web standards, proved correct",
+    "buzztail": "CRC-32/ISO-HDLC (zlib, PNG, Ethernet) of bytes, proved equal to the bitwise reference model",
+    "canister": "data: URLs: reading them into a MIME type and bytes, and writing them, by the WHATWG Fetch Standard",
+    "copperhead": "HTTP methods, header lists and header values, for clients and servers: names in any case, no line breaks in values, a limit in bytes, and readers for lists, lengths, seconds and byte ranges",
+    "coral": "Colors: convert between sRGB, Display P3, Lab, Oklab, Oklch, HSL and other spaces, mix them, map them into a gamut, and read and write them as CSS text (CSS Color 4)",
+    "crumbs": "HTTP cookies for a client: read Set-Cookie, keep the cookies in a jar with limits, write Cookie, save and load a session",
+    "diamondback": "JavaScript (ECMA-262, 2026 edition) read into a syntax tree: scripts, modules and function bodies, with places in the source and early errors",
+    "forage": "CSS selectors: reads, writes and weighs them by Selectors Level 4, and finds the elements of a nest tree that they match",
+    "forktongue": "International domain names: a name in any script to the ASCII form that DNS takes and back, with the checks of UTS #46, and Punycode (RFC 3492), at Unicode 18.0.0",
+    "garter": "Whole numbers in LEB128, the variable-length form of WebAssembly and DWARF, proved to round-trip",
+    "hatch": "HTML read into a DOM tree by the HTML Standard's parser, whole documents, fragments or pieces, and trees written as HTML",
+    "hexbite": "Lowercase hexadecimal encoding and case-insensitive decoding of up to 65536 bytes, proved to round-trip",
+    "jaws": "JSON (RFC 8259): strict reading into a document, and writing piece by piece",
+    "kera_multipart": "Reads and writes multipart/form-data, the format of web forms with files, whole or in pieces",
+    "kink": "Where text may be cut: into the characters that a reader sees (extended grapheme clusters), into words (UAX #29) and into lines (UAX #14), at Unicode 18.0.0",
+    "larder": "HTTP caching (RFC 9111) for a private cache: what may be stored and served, and a store in memory with a limit in bytes",
+    "mathcan": "Integers of any size, the exact sum of floats, the length of a vector, products by powers of two, and 16-bit floats",
+    "mimic": "MIME types: reading, changing and writing them, by the WHATWG MIME Sniffing Standard",
+    "muzzle": "Content Security Policy Level 3: read policies from headers and meta elements, and ask what they allow a page to load, run, frame and submit",
+    "nest": "The DOM Standard node tree: documents, elements and text, their mutation, events, mutation observers and traversal",
+    "scrawl": "2D drawing in memory: paths filled and stroked with antialiased edges, dashes, transforms, gradients, pictures and clips",
+    "shed": "SHA-2 hashes (FIPS 180-4): SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/224 and SHA-512/256, whole or in pieces",
+    "slither": "URLs by the WHATWG URL Standard: read them alone or against a base, take them apart, change and write them, with hosts, origins, percent-encoding and query strings",
+    "snip": "CSS syntax: reads style sheets and style attributes into tokens, rules and declarations by CSS Syntax Level 3, and writes them back",
+    "squiggle": "The small languages inside SVG attributes: path data, transform lists, viewBox, preserveAspectRatio, points, lengths, angles; and path data written back",
+    "strike": "Regular expressions as JavaScript has them (ECMA-262, 2026 edition): search text, take its parts by name, replace and split, with a limit on the steps that a search takes",
+    "tincan": "Packet frames for byte payloads: lowercase hex, ':' and an eight-digit CRC-32, proved to round-trip and to refuse any other checksum",
+    "tinseal": "Integrity strings such as sha384-...: read, write and check them (W3C Subresource Integrity), with a check that never passes for want of a hash",
+    "unicoil": "Unicode's properties of characters, normalization, case mapping and case folding, at Unicode 18.0.0",
+    "unsatcert": "Checks LRAT certificates: if it accepts one, the formula is proved to have no satisfying assignment",
+    "vertebra": "XML 1.0 documents with namespaces, read into a small read-only tree or refused with the line and column of the error; nothing outside the text is ever read",
+    "wire": "Reads and writes Ethernet, ARP, IPv4, IPv6, ICMP, UDP and TCP headers in place, proved against its own specifications of them. Not ready for production, or for networks that you don't trust, its authors say"
+  },
+  "words": {
+    "json": ["jaws"],
+    "json parser": ["jaws"],
+    "parse json": ["jaws"],
+    "xml": ["vertebra"],
+    "html parser": ["hatch", "ampersnake"],
+    "css parser": ["snip", "forage", "coral"],
+    "css selectors": ["forage"],
+    "javascript parser": ["diamondback"],
+    "regex": ["strike"],
+    "regexp": ["strike"],
+    "regular expressions": ["strike"],
+    "base64": ["basilisk"],
+    "hex": ["hexbite", "tincan"],
+    "hexadecimal": ["hexbite"],
+    "sha256": ["shed"],
+    "sha-256": ["shed"],
+    "sha2": ["shed"],
+    "hash": ["shed", "tinseal"],
+    "hashing": ["shed"],
+    "crc32": ["buzztail", "tincan"],
+    "crc-32": ["buzztail", "tincan"],
+    "checksum": ["buzztail", "tincan"],
+    "url": ["slither", "canister"],
+    "url parser": ["slither", "canister"],
+    "uri": ["slither", "canister"],
+    "http": ["copperhead", "crumbs", "larder", "almanac"],
+    "http headers": ["copperhead"],
+    "http client": ["crumbs", "copperhead"],
+    "http server": ["copperhead"],
+    "cookies": ["crumbs", "almanac"],
+    "mime": ["mimic", "canister"],
+    "date": ["almanac"],
+    "datetime": ["almanac"],
+    "time": ["almanac"],
+    "unicode": ["unicoil", "kink", "forktongue"],
+    "utf-8": [],
+    "normalization": ["unicoil"],
+    "bigint": ["mathcan"],
+    "big integer": ["mathcan"],
+    "math": ["mathcan"],
+    "graphics": ["scrawl"],
+    "2d": ["scrawl"],
+    "canvas": ["scrawl"],
+    "color": ["coral"],
+    "colour": ["coral"],
+    "svg": ["squiggle"],
+    "punycode": ["forktongue"],
+    "idna": ["forktongue"],
+    "varint": ["garter"],
+    "leb128": ["garter"],
+    "sat": ["unsatcert"],
+    "sat solver": ["unsatcert"],
+    "csp": ["muzzle"],
+    "sri": ["tinseal"],
+    "dom": ["nest", "hatch", "forktongue"],
+    "multipart": ["kera_multipart"],
+    "tcp": ["wire"],
+    "ipv4": ["wire"],
+    "cache": ["larder"],
+    "data url": ["canister"],
+    "xml parser": ["vertebra"]
+  },
+  "rules": [
+    {
+      "says": "A number written on to a word, after a hyphen or after a space is the same",
+      "finds": {
+        "sha 256": ["shed"],
+        "SHA256": ["shed"],
+        "crc 32": ["buzztail", "tincan"],
+        "base 64": ["basilisk"]
+      }
+    },
+    {
+      "says": "A number is the whole number, but for the last one, which may not be typed to its end",
+      "finds": {
+        "sha2": ["shed"],
+        "sha25": ["shed"],
+        "sha25 hashes": [],
+        "crc3": ["buzztail", "tincan"],
+        "ipv4": ["wire"],
+        "utf8": [],
+        "http2": [],
+        "md5": []
+      }
+    },
+    {
+      "says": "A number goes with the word before it",
+      "finds": {
+        "unicode 18": ["unicoil", "kink", "forktongue"],
+        "unicode 14": [],
+        "selectors level 4": ["forage"]
+      }
+    },
+    {
+      "says": "Each word is met, in any order",
+      "finds": {
+        "parser json": ["jaws"],
+        "cookies http": ["crumbs", "almanac"],
+        "json cookies": []
+      }
+    },
+    {
+      "says": "A word is met by the beginning of one, and by no other piece of it",
+      "finds": {
+        "normaliz": ["unicoil"],
+        "code": [],
+        "ethernet arp": ["wire"]
+      }
+    },
+    {
+      "says": "A word is met by any part of a name",
+      "finds": {
+        "bite": ["hexbite"],
+        "HEXBITE": ["hexbite"],
+        "multi": ["kera_multipart"]
+      }
+    },
+    {
+      "says": "A plural finds the word",
+      "finds": {
+        "parsers": ["kera_multipart", "wire", "hatch", "snip", "forage", "crumbs", "diamondback", "muzzle", "slither", "tinseal", "vertebra", "ampersnake", "almanac", "coral", "canister", "mimic", "jaws", "kink", "copperhead"],
+        "selectors css": ["forage"],
+        "css": ["forage", "snip", "coral"]
+      }
+    },
+    {
+      "says": "A name is found however it is written",
+      "finds": {
+        "kera multipart": ["kera_multipart"],
+        "kera-multipart": ["kera_multipart"],
+        "kera_multipart": ["kera_multipart"],
+        "keramultipart": ["kera_multipart"]
+      }
+    },
+    {
+      "says": "A name with a number in it is found however it is written",
+      "crates": {
+        "lz4_block": "Compressed blocks",
+        "sha256": "One digest",
+        "sha512": "Another digest"
+      },
+      "finds": {
+        "sha256": ["sha256"],
+        "SHA-256": ["sha256"],
+        "sha 256": ["sha256"],
+        "lz4block": ["lz4_block"],
+        "lz4-block": ["lz4_block"],
+        "lz4_block": ["lz4_block"],
+        "lz4 block": ["lz4_block"],
+        "lz 4 block": ["lz4_block"]
+      }
+    },
+    {
+      "says": "Words that say nothing here are passed over, unless there is no other",
+      "finds": {
+        "json library": ["jaws"],
+        "a crate for json": ["jaws"],
+        "library": []
+      }
+    },
+    {
+      "says": "Another name is met by its beginning, from three letters on, in the last word alone",
+      "finds": {
+        "re": ["wire", "kera_multipart", "strike", "hatch", "canister", "forage", "mimic", "snip", "jaws", "crumbs", "diamondback", "muzzle", "ampersnake", "slither", "tinseal", "vertebra", "kink", "buzztail", "almanac", "tincan", "coral", "copperhead"],
+        "reg": ["strike"],
+        "rege": ["strike"],
+        "regex": ["strike"],
+        "regexps": ["strike"],
+        "dat": ["almanac", "canister", "kera_multipart", "squiggle"],
+        "biginte": [],
+        "bign": ["mathcan"],
+        "bign floats": [],
+        "cs": ["forage", "snip", "coral"]
+      }
+    },
+    {
+      "says": "Another name",
+      "finds": {
+        "base64url": ["basilisk"],
+        "packet": ["tincan", "wire"],
+        "date-time": ["almanac"],
+        "html5": ["hatch", "ampersnake"],
+        "encoder": ["basilisk", "hexbite", "slither"],
+        "timezone": ["almanac"]
+      }
+    },
+    {
+      "says": "A crate met in its name comes first, then one that has the whole word, then one that has it earlier",
+      "finds": {
+        "hex": ["hexbite", "tincan"],
+        "dom": ["nest", "hatch", "forktongue"],
+        "url": ["slither", "canister"],
+        "css parser": ["snip", "forage", "coral"],
+        "wire headers": ["wire"]
+      }
+    },
+    {
+      "says": "A word of three letters is no plural",
+      "crates": {
+        "style": "CSS",
+        "table": "CSV"
+      },
+      "finds": {
+        "css": ["style"]
+      }
+    },
+    {
+      "says": "A word that says nothing here is searched when it is alone",
+      "crates": {
+        "shelf": "A library of books",
+        "stand": "Books"
+      },
+      "finds": {
+        "library": ["shelf"],
+        "library of books": ["stand", "shelf"]
+      }
+    },
+    {
+      "says": "A plural in -es is the whole word",
+      "crates": {
+        "one": "Boxed text",
+        "two": "Text and boxes"
+      },
+      "finds": {
+        "box": ["two", "one"]
+      }
+    },
+    {
+      "says": "Of several words, the one that a crate has first counts before how near they stand",
+      "crates": {
+        "far": "Paths, and after some other words clips",
+        "near": "Of paths, clips"
+      },
+      "finds": {
+        "paths clips": ["far", "near"]
+      }
+    },
+    {
+      "says": "Nothing typed finds all, by name, and signs alone find nothing",
+      "crates": {
+        "lz4_block": "Compressed blocks",
+        "sha256": "One digest",
+        "sha512": "Another digest"
+      },
+      "finds": {
+        "": ["lz4_block", "sha256", "sha512"],
+        "  ": ["lz4_block", "sha256", "sha512"],
+        "!!": []
+      }
+    }
+  ]
+}

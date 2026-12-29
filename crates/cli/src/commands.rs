@@ -312,13 +312,15 @@ the pages with --out, in a folder of your home whose name does not start with a 
     },
     Command {
         name: "search",
-        params: &[Param { field: "query", shown: "QUERY", many: Many::Optional, what: "what a can's name or description has, in any case; every can without it" }],
+        params: &[Param { field: "query", shown: "QUERY", many: Many::Optional, what: "words of a can's name or description, or usual names for it; all without it" }],
         offline: true,
         what: "search the catalog's cans by name and description",
-        more: "Lists each can by its newest active release, sorted by name, at most 100. A can, short
-for rattle can, is a Rattle crate published in rack's registry: its source, specifications
-and proofs in one archive that never changes, every proof checked before it is published.
-A build takes the results of that check; rack verify checks all again.",
+        more: "Lists each can that has every word of QUERY, by its newest active release, at most 100:
+those with a word in their name first. A word's beginning is enough, sha256 is SHA-256,
+and rack knows other names, such as regex for regular expressions. A can, short for rattle
+can, is a Rattle crate published in rack's registry: its source, specifications and proofs
+in one archive that never changes, every proof checked before it is published. A build
+takes the results of that check; rack verify checks all again.",
         result: "{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}",
         ..PLAIN
     },

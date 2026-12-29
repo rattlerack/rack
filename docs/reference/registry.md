@@ -10,12 +10,24 @@ How to search [the registry of Rattle crates](https://rattlerack.com/cans), how 
 
 | Command | `result` with `--json` |
 |---|---|
-| `rack search [QUERY]` | `{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}`: each can by its newest active release, whose name or description contains QUERY ignoring case; every can when QUERY is absent; sorted by name; at most 100. A can with no active release is not listed. |
+| `rack search [QUERY]` | `{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}`: each can by its newest active release, whose name or description has [every word of QUERY](#how-a-search-reads-words); every can when QUERY is absent, by name; at most 100. A can with no active release is not listed. |
 | `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, dependencies, supportedToolchains, proofReports: [{toolchain, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], proofScope}`. `kind` is `lib` for a library and `bin` for a program. Only the source says which, so rack fetches it into its cache; it is null where that cannot be had. |
 
 Both refresh the catalog first. With `--offline` they read the cached
 catalog, and say that later yanks and revocations are unknown. An unknown can or version, or a can with no
 active release when `--version` is absent, fails with `RESOLUTION` (exit 5).
+
+### How a search reads words
+
+A can is found when its name or its description has every word of the query, in any order.
+
+- **Letters and digits make words.** Case, spaces, hyphens and other signs do not matter: `sha256`, `SHA-256` and `sha 256` are the same.
+- **The beginning of a word is enough**, and any part of a name: `normaliz` finds normalization, and `bite` finds hexbite. A number is the whole number, unless it is the last thing typed.
+- **A plural finds the word**: `cookies` finds cookie.
+- **Usual names are known** where a description has another: `regex` finds regular expressions, `datetime` dates and times, and `bigint` integers of any size.
+- **Words such as `crate`, `library`, `a` and `for` are passed over**, unless there is no other.
+
+Cans with a word in their name come first, then those with a whole word of the query, and of these the ones that have it earlier in their description.
 
 ## Author commands
 
@@ -224,7 +236,7 @@ Each can has a page on [rattlerack.com](https://rattlerack.com):
 
 | Address | Contents |
 |---|---|
-| `/cans` | every can by its newest active version, with its description, licence, toolchains and status, and a search of names and descriptions |
+| `/cans` | every can by its newest active version, with its description, licence, toolchains and status, and a search that [reads words](#how-a-search-reads-words) as `rack search` does |
 | `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, a link to its source at the published commit, versions, status and reason, licence, dependencies, dependents, toolchains, archive and proof reports; and, for a version that a [recipe](#recipes) packages, that the registry adds the packaging, with a link to the recipe |
 | `/cans/NAME/VERSION/docs` | the can's reference: its public interface with its contracts, read from its source |
 | `/cans/NAME/VERSION/source` | the files of its archive |

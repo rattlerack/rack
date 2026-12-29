@@ -26,7 +26,7 @@
 | `skills/` | The skills that rack skills writes into a project for an AI agent, and how they follow a new toolchain |
 | `docs/` | The documentation: a file is a page of rattlerack.com, with its title, description and place in the list at its top |
 | `examples/demo` | A program that uses the seed cans, with the files rack generated for it |
-| `registry/` | The seed cans |
+| `registry/` | The seed cans, and in `search/` the other names of things that a search knows, with the cases that it is tested on |
 | `formal/` | The Lean model of rack's decisions; its README describes it |
 | `editors/vscode` | The VS Code extension, `BahramJoharshamshiri.rattlerack` on the Marketplace: colors, the client of `rack lsp` and its goal panel. `npm ci`, then `npm test` for the grammars and the panel's page, `npm run test:host` for the extension in a real VS Code, and `npm run package` for its one file, `rack.vsix`: the same bytes each time from one commit, with the version that `version.txt` holds |
 | `tests/model` | rack's decisions checked against that model, through the Rust package lungo generates from it |

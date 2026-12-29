@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use rack_failure::{Code, Error, Result};
 use rack_schema::{CanRecord, Payload, Status};
 
+use crate::words::Query;
+
 /// The most cans rack search lists.
 pub const MAX_SEARCH_RESULTS: usize = 100;
 
@@ -58,24 +60,19 @@ pub fn check_query(query: &str) -> Result<()> {
     Ok(())
 }
 
-/// Lists the cans whose name or description contains the query, as a literal ignoring
-/// case; an empty query lists every can. Each is listed by its newest active release, by
-/// name, at most 100; a can with no active release is not listed.
+/// Lists the cans whose name and description have every word of the query, as `words` reads
+/// them; an empty query lists every can. Each is listed by its newest active release, at most
+/// 100: those with a word in their name first, then those with a whole word, and of them those
+/// that have it earlier; else by name. A can with no active release is not listed.
 pub fn search(p: &Payload, query: &str) -> Result<SearchResult> {
     check_query(query)?;
-    let q = query.to_lowercase();
-    let mut res = SearchResult { catalog_sequence: p.sequence, cans: Vec::new(), truncated: false };
-    for (_, r) in latest_active(p) {
-        if !r.name.to_lowercase().contains(&q) && !r.description.to_lowercase().contains(&q) {
-            continue;
-        }
-        if res.cans.len() == MAX_SEARCH_RESULTS {
-            res.truncated = true;
-            break;
-        }
-        res.cans.push(Hit { name: r.name.clone(), description: r.description.clone(), latest: r.version.clone(), supported_toolchains: r.supported_toolchains.clone() });
-    }
-    Ok(res)
+    let query = Query::read(query);
+    let mut found: Vec<_> = latest_active(p).into_values().filter_map(|r| Some((query.place(&r.name, &r.description)?, r))).collect();
+    // The sort keeps the order by name.
+    found.sort_by_key(|(place, _)| *place);
+    let truncated = found.len() > MAX_SEARCH_RESULTS;
+    let hit = |(_, r): (_, &CanRecord)| Hit { name: r.name.clone(), description: r.description.clone(), latest: r.version.clone(), supported_toolchains: r.supported_toolchains.clone() };
+    Ok(SearchResult { catalog_sequence: p.sequence, cans: found.into_iter().take(MAX_SEARCH_RESULTS).map(hit).collect(), truncated })
 }
 
 /// One toolchain's proof report of a release.

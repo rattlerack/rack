@@ -60,7 +60,7 @@ license = "Apache-2.0"
 `rack init` writes a description and a homepage that only hold their places: `rack can prepare` refuses them until you write your own.
 
 Say plainly in the description what the can does, in the words someone would search for. `rack search` looks in
-names and descriptions, so `rack search hexadecimal` finds this one, whatever it is called.
+names and descriptions for [each word typed](../reference/registry.md#how-a-search-reads-words), so `rack search hexadecimal` finds this one, whatever it is called.
 
 A project that is not published may leave the three out. They are part of the
 manifest the lock names, so run `rack lock` after you change one.

@@ -17,6 +17,7 @@ use rack_schema::{CanRecord, ToolchainManifest, Value, m};
 mod discover;
 mod graph;
 mod search;
+mod words;
 
 pub use discover::{Catalogs, Discovery, MAX_DISCOVERED, Mode, ROOT_REQUESTER, Request, RootMember, Roots, discover, walk, wanted_of};
 pub use graph::{Graph, ROOT_KEY, Upstream, bundled_upstream, check_graph, parse_graph};

@@ -2,11 +2,13 @@ Usage: rack search [QUERY]
 
 Search the catalog's cans by name and description.
 
-Lists each can by its newest active release, sorted by name, at most 100. A can, short
-for rattle can, is a Rattle crate published in rack's registry: its source, specifications
-and proofs in one archive that never changes, every proof checked before it is published.
-A build takes the results of that check; rack verify checks all again.
+Lists each can that has every word of QUERY, by its newest active release, at most 100:
+those with a word in their name first. A word's beginning is enough, sha256 is SHA-256,
+and rack knows other names, such as regex for regular expressions. A can, short for rattle
+can, is a Rattle crate published in rack's registry: its source, specifications and proofs
+in one archive that never changes, every proof checked before it is published. A build
+takes the results of that check; rack verify checks all again.
 
-  QUERY  what a can's name or description has, in any case; every can without it
+  QUERY  words of a can's name or description, or usual names for it; all without it
 
 Every command also takes the flags that `rack --help` lists.
