@@ -579,7 +579,7 @@ fn an_export_that_lacks_a_result_has_the_next_build_made() {
     let (file, one, two) = (f.temp("results"), record(&key(1), b"one"), record(&key(2), b"two"));
     bundle(&file, &[index(&toolchain, &[(key(1), &one), (key(2), &two)]), (format!("{}.tar", key(1)), one.clone()), (format!("{}.tar", key(2)), two.clone())]);
     proofs_import(&e, &file, None).unwrap();
-    let report = |n| Report { schema: 1, toolchain_archive_sha256: toolchain.clone(), steps: vec![Step { step: format!("//:{n}.theorem"), key: key(n), taken: None }], not_proved: vec![] };
+    let report = |n| Report { schema: 1, toolchain_archive_sha256: toolchain.clone(), steps: vec![Step { step: format!("//:{n}.theorem"), key: key(n), taken: None }], not_proved: vec![], tests_not_proved: vec![] };
     let last = |n| fs::write(f.at(&dir, "reports").join(REPORT), serde_json::to_vec(&report(n)).unwrap()).unwrap();
     // The last build was of one part, and an earlier one, still in use, of the other.
     last(1);

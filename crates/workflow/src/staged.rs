@@ -85,6 +85,9 @@ pub struct Staged {
     /// The tests of the project's own crate are no part of the run, neither built nor proved: of a program that is installed
     /// from its can.
     pub without_tests: bool,
+    /// The tests of the members below those asked for are no part of the run either, neither built nor proved, nor is what only
+    /// they need: nothing above a library rests on its tests. The toolchain has to be able to leave them out.
+    pub without_tests_below: bool,
     /// Every step's proof files are exported, with the crates of each member asked for: [`crate::proof_files`]. The toolchain's
     /// logic and library are proved in the run too.
     pub proof_files: bool,
@@ -200,6 +203,11 @@ impl Staged {
                     continue;
                 }
                 let from = member_path(&m.folder, name);
+                if name == BUILD_FILE && self.leaves_tests_of(m) {
+                    let build = rack_project::generate_build_without_tests(&m.manifest)?;
+                    fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
+                    continue;
+                }
                 if name == BUILD_FILE && self.tests_lack_proofs(&m.manifest.name) {
                     let has_tests = rack_project::project_shows_tests(&self.top.join(&m.folder))?;
                     let without = if self.lacks_proofs(&m.manifest.name) { NoVerdict::Crate } else { NoVerdict::Tests };
@@ -271,11 +279,12 @@ impl Staged {
         Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown))
     }
 
-    /// The cans that a member or its tests use, those that members below it use so and those below them.
+    /// The cans that a member or its tests use, those that members below it use themselves, and those below them.
     fn cans_below(&self, name: &str) -> BTreeSet<&str> {
         let graph = self.expect.as_deref().unwrap_or_default();
         let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
-        members.iter().flat_map(|m| without::reached_from(m.manifest.asks(ReadFrom::Folder).keys(), graph)).collect()
+        let of = |m: &&Member| m.manifest.asks(if m.manifest.name == name { ReadFrom::Folder } else { ReadFrom::Registry });
+        members.iter().flat_map(|m| without::reached_from(of(m).keys(), graph)).collect()
     }
 
     /// Those of them that the member is made of itself: a can that the tests alone use is not among them.
@@ -327,17 +336,33 @@ impl Staged {
         self.targets.iter().filter(|n| self.tests_lack_proofs(n)).flat_map(|n| self.cans_below(n)).map(String::from).collect()
     }
 
+    /// Whether the tests of this member are left out, as those of a library that is not asked for itself.
+    fn leaves_tests_of(&self, m: &Member) -> bool {
+        self.without_tests_below && m.manifest.kind == "lib" && !self.targets.contains(&m.manifest.name)
+    }
+
+    /// The members below those asked for that have tests which are no part of the run, by name.
+    pub(crate) fn tests_not_proved(&self) -> Result<Vec<String>> {
+        let mut left_out = vec![];
+        for m in self.workspace.closure(&self.targets).into_iter().filter(|m| self.leaves_tests_of(m)) {
+            if rack_project::project_shows_tests(&self.top.join(&m.folder))? {
+                left_out.push(m.manifest.name.clone());
+            }
+        }
+        Ok(left_out)
+    }
+
     /// Whether this run leaves out the proofs of any library, or the project's own tests.
     fn leaves_out(&self) -> bool {
         self.without_tests || self.targets.iter().any(|n| self.tests_lack_proofs(n))
     }
 
     /// The crates whose proofs are part of the run for this member: its own and those of the members below it, each with its
-    /// tests' unless those are left out, and those of the cans that are not left out.
+    /// tests' unless those are left out ([`Staged::without_tests`], [`Staged::without_tests_below`]), and those of the cans that are not left out.
     fn crates_to_prove(&self, name: &str) -> Vec<String> {
         let members = self.workspace.closure(std::slice::from_ref(&name.to_string()));
         let of = |m: &&Member| {
-            let tests = (!self.without_tests).then(|| self.label(&m.manifest.name, &format!("{}.tests", m.manifest.name)));
+            let tests = (!self.without_tests && !self.leaves_tests_of(m)).then(|| self.label(&m.manifest.name, &format!("{}.tests", m.manifest.name)));
             [self.label(&m.manifest.name, &m.manifest.name)].into_iter().chain(tests)
         };
         let cans = self.cans_below(name).into_iter().filter(|can| !self.without.contains(*can)).map(without::can_crate);
@@ -446,12 +471,12 @@ impl Staged {
 
     /// Of each member asked for, the digest of every staged file that its build reads, by path from the top: all that is
     /// staged but the registry, which rack.lock decides, and the sources of members that it does not use. What rack stages of
-    /// its own to leave out proofs is no file of the project: a member's BUILD.bazel stands for itself.
+    /// its own to leave out proofs or tests is no file of the project: a member's BUILD.bazel stands for itself.
     fn target_files(&self, input: &Path) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
         all.retain(|(at, _)| ![without::PACKAGE, proof_files::PACKAGE].iter().any(|package| Path::new(at).parent() == Some(Path::new(package))));
-        for m in self.workspace.members.iter().filter(|m| self.tests_lack_proofs(&m.manifest.name)) {
+        for m in self.workspace.members.iter().filter(|m| self.leaves_tests_of(m) || self.tests_lack_proofs(&m.manifest.name)) {
             let staged = if self.workspace.listed { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
             let own = member_path(&m.folder, BUILD_FILE);
             let data = match self.overrides.get(&own) {

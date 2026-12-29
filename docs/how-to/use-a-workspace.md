@@ -66,6 +66,9 @@ proof step, whether an earlier build was of one member or of all. After an edit 
 proved again; after an edit to its contracts, those that use it are too. `rack verify` proves every member it is asked for, and all
 below them, from scratch.
 
+A command for one member leaves out [the tests of the members below it](../reference/cli.md#whose-tests-are-proved): they are neither proved nor
+run. rack says so at the end. Before you rely on the whole workspace, run `rack test --all`.
+
 ## Publish a member
 
 A member that you do not publish needs nothing: it builds, tests and verifies as the others do.

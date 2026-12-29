@@ -88,7 +88,10 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     let tested = cli(&top, 0, &["test"]);
     assert!(tested["passed"] == true && tested["members"][0]["tests"][0] == "ws_floor::is_seven" && tested["members"][2]["tests"][0] == "ws_app::is_mids", "{tested}");
     assert!(a.kept(&top, "reports/test.ws_mid.log").exists());
-    assert_eq!(names(&cli(&mid, 0, &["test"])), ["ws_mid"]);
+    assert_eq!(tested["testsNotProved"], serde_json::json!([]), "{tested}");
+    // For one, the tests of the member below are no part of it.
+    let one = cli(&mid, 0, &["test"]);
+    assert!(names(&one) == ["ws_mid"] && one["testsNotProved"] == serde_json::json!(["ws_floor"]), "{one}");
     let ran = a.raw(&rack, &top, &["run", "--member", "ws_app"]);
     assert_eq!(ran.code, 7, "{ran:?}");
     let verified = cli(&mid, 0, &["verify", "--all"]);
@@ -97,6 +100,11 @@ pub fn a_workspace_builds_from_one_lock() -> Outcome {
     for part in ["ws_floor 0.1.0, from `crates/floor`", "ws_app 0.1.0, from `app`", "left@1.0.0"] {
         assert!(report.contains(part), "the trust report has no {part}:\n{report}");
     }
+    assert!(!report.contains("without its tests"), "{report}");
+    let verified = cli(&mid, 0, &["verify"]);
+    assert_eq!(verified["testsNotProved"], serde_json::json!(["ws_floor"]), "{verified}");
+    let report = fs::read_to_string(text(&verified["trustReportPath"])).unwrap();
+    assert!(report.contains("- ws_floor 0.1.0, from `crates/floor`, without its tests\n") && report.contains("- ws_mid 0.1.0, from `crates/mid`\n"), "{report}");
     assert_eq!(names(&cli(&top, 0, &["check"])), ["ws_floor", "ws_mid", "ws_app"]);
 
     // An edit of one member reaches those that use it, with no new lock, and an error is named by

@@ -18,7 +18,7 @@ use rack_registry::Roots;
 use rack_registrytest::{Home, Library, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, ToolchainManifest, Time};
 use rack_transport::Cancel;
-use rack_workflow::{Quick, Staged, Trial, StagedRun, build_staged, library_outputs, test_staged};
+use rack_workflow::{Quick, Staged, Trial, StagedRun, build_staged, check_staged, library_outputs, test_staged};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -32,7 +32,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 16] = [
+    let tests: [Test; 17] = [
+        ("a_member_is_proved_without_the_tests_below", a_member_is_proved_without_the_tests_below),
         ("a_step_that_a_signal_ended_decides_nothing", a_step_that_a_signal_ended_decides_nothing),
         ("a_name_runs_its_tests_with_every_proof_checked", a_name_runs_its_tests_with_every_proof_checked),
         ("a_name_changes_nothing_that_is_built", a_name_changes_nothing_that_is_built),
@@ -127,6 +128,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         only: None,
         without: Default::default(),
         without_tests: false,
+        without_tests_below: false,
         proof_files: false,
     }
 }
@@ -594,6 +596,98 @@ fn a_library_without_tests_is_built_as_one() -> Outcome {
     let (run, err) = test_staged(&cancel, &s, &staged(&dir, &m, &toolchain_dir, &toolchain, releases, Some(cas)), &home.path().join("out-hidden"));
     let e = err.expect_err("a test that a can's macro writes");
     assert!(e.code == Code::TestFailed && e.to_string().contains("hides has code for its tests"), "{e}\n{}", diagnostics(&run));
+    Ok(())
+}
+
+/// The proof steps that a run left under its export folder, each with the file that its record holds: KEY.tar of one that ran, or
+/// KEY.taken of one whose result was taken.
+fn gathered(export: &Path) -> BTreeMap<String, PathBuf> {
+    fn into(dir: &Path, out: &mut BTreeMap<String, PathBuf>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            let name = e.file_name().into_string().unwrap();
+            match name.strip_suffix(rack_bazel::RECORD_SUFFIX) {
+                Some(step) => {
+                    let files: Vec<PathBuf> = fs::read_dir(e.path()).unwrap().flatten().map(|e| e.path()).collect();
+                    let [file] = &files[..] else { panic!("{name} holds {files:?}") };
+                    assert!(out.insert(step.to_string(), file.clone()).is_none(), "{step} ran twice");
+                }
+                None if e.path().is_dir() => into(&e.path(), out),
+                None => {}
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    into(&export.join(rack_bazel::GATHERED), &mut out);
+    out
+}
+
+// Three members: mid uses floor, whose tests alone use gauge. A build and a test of mid prove floor and nothing of its tests, which do
+// not even compile here, nor gauge; the test takes all that the build proved; a false contract of floor is refused through mid; and
+// a run for all of them proves the tests of each.
+fn a_member_is_proved_without_the_tests_below() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("below");
+    let cancel = Cancel::new();
+    let level = |body: &str, test: &str| format!("//! A level.\n\n/// Its level.\n#[total]\npub fn level() -> u8\n    ensures {{ result ≡ 7 }}\n{{\n    {body}\n}}\n\n#[test]\nfn is_seven() {{\n    assert!({test} == 7);\n}}\n");
+    let top = home.path().join("ws");
+    fs::create_dir_all(&top).unwrap();
+    for (name, deps, test_deps, source) in [("gauge", vec![], vec![], level("7", "level()")), ("floor", vec![], vec!["gauge"], level("7", "gauge::missing()")), ("mid", vec!["floor"], vec![], level("floor::level()", "level()"))] {
+        let of = |names: Vec<&str>| names.into_iter().map(|n| (n.to_string(), "0.1.0".to_string())).collect::<BTreeMap<_, _>>();
+        let (made, mut m) = new_project(&home, &toolchain, name, "lib", &of(deps), &source);
+        fs::remove_dir_all(made.join("specs")).unwrap();
+        m.test_dependencies = of(test_deps);
+        fs::write(made.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+        fs::write(made.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &toolchain).unwrap()).unwrap();
+        write_build(&made, &m);
+        fs::rename(made, top.join(name)).unwrap();
+    }
+    fs::write(top.join(rack_project::WORKSPACE_FILE), "schema = 1\nmembers = [\"floor\", \"gauge\", \"mid\"]\n").unwrap();
+    let workspace = rack_project::locate(&top).unwrap().read().unwrap();
+    let floor = workspace.by_name("floor").unwrap().manifest.clone();
+    let run = |targets: &[&str], given: &Path| Staged {
+        workspace: workspace.clone(),
+        targets: targets.iter().map(|t| t.to_string()).collect(),
+        without_tests_below: true,
+        results: Some(rack_bazel::KeptResults { folders: vec![("own".into(), given.to_path_buf())], gather: true }),
+        ..staged(&top, &floor, &toolchain_dir, &toolchain, vec![], None)
+    };
+    let (none, own) = (home.path().join("none"), home.path().join("own"));
+    fs::create_dir_all(&none).unwrap();
+    fs::create_dir_all(&own).unwrap();
+    let names = |steps: &BTreeMap<String, PathBuf>, ending: &str| steps.iter().filter(|(_, file)| file.to_string_lossy().ends_with(ending)).map(|(step, _)| step.clone()).collect::<Vec<_>>();
+
+    let out = home.path().join("built");
+    let (r, err) = build_staged(&cancel, &s, &run(&["mid"], &none), &out);
+    err.unwrap_or_else(|e| panic!("a build of mid: {e}\n{}", diagnostics(&r)));
+    let built = gathered(&out);
+    let proved = ["floor.contracts", "floor.theorem", "floor.typing", "mid.contracts", "mid.tests.theorem", "mid.theorem", "mid.typing"];
+    assert_eq!(names(&built, ".tar"), proved);
+    for file in built.values() {
+        fs::copy(file, own.join(file.file_name().unwrap())).unwrap();
+    }
+
+    let out = home.path().join("tested");
+    let (r, err) = test_staged(&cancel, &s, &run(&["mid"], &own), &out);
+    err.unwrap_or_else(|e| panic!("a test of mid: {e}\n{}", diagnostics(&r)));
+    let tested = gathered(&out);
+    assert_eq!(names(&tested, ".taken"), proved);
+    let ran = names(&tested, ".tar");
+    assert!(ran.contains(&"mid.tests.linked-theorem".to_string()) && ran.iter().all(|step| step.starts_with("mid.tests.") || step.starts_with("mid_test_")), "what the harness adds: {ran:?}");
+
+    // All of them, with a test of floor's that compiles.
+    let source = top.join("floor/src/lib.rt");
+    fs::write(&source, level("7", "gauge::level()")).unwrap();
+    let out = home.path().join("all");
+    let (r, err) = check_staged(&cancel, &s, &run(&["gauge", "floor", "mid"], &none), &out);
+    err.unwrap_or_else(|e| panic!("all of them: {e}\n{}", diagnostics(&r)));
+    let all = names(&gathered(&out), ".tar");
+    for step in ["gauge.tests.theorem", "floor.tests.theorem", "mid.tests.theorem"] {
+        assert!(all.contains(&step.to_string()), "{all:?}");
+    }
+
+    fs::write(&source, level("8", "level()")).unwrap();
+    let e = build_staged(&cancel, &s, &run(&["mid"], &none), &home.path().join("false")).1.expect_err("a build above a false contract");
+    assert!(e.code == Code::ProofFailed && format!("{e:?}").contains("floor/src/lib.rt"), "{e:?}");
     Ok(())
 }
 

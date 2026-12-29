@@ -198,6 +198,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         only: None,
         without: Default::default(),
         without_tests: false,
+        without_tests_below: false,
         proof_files: false,
     }
 }
@@ -216,6 +217,49 @@ fn a_stage_holds_the_sources_of_a_member_and_those_below() {
         assert!(!has(p), "the stage has {p}");
     }
     assert!(!top.join("crates/b/.rack").exists() && !top.join("MODULE.bazel").exists(), "staging wrote into the workspace");
+}
+
+// Nothing above a library rests on its tests: a run for the members above leaves them out of the stage, and says whose they were.
+// What it was made from is the project's own files all the same, so that a build of one member and of all compare alike.
+#[test]
+fn a_run_leaves_out_the_tests_below_the_members_asked_for() {
+    let home = Home::new("tests-below");
+    let top = workspace(home.path());
+    // The template has a test, which is taken from one member.
+    let lib = top.join("crates/a/src/lib.rt");
+    assert!(rack_project::project_shows_tests(&top.join("crates/a")).unwrap());
+    let run = |targets: &[&str], able| Staged { without_tests_below: able, ..staged(&top, targets) };
+    let build_of = |st: &Staged, member: &str| {
+        let stage = st.stage("").unwrap();
+        std::fs::read_to_string(stage.join(st.staged_folder(member)).join("BUILD.bazel")).unwrap()
+    };
+    let has_tests = |st: &Staged, member: &str| {
+        let build = build_of(st, member);
+        assert_eq!(build.contains("rattle_test("), !build.contains("has_tests = False"), "{build}");
+        build.contains("rattle_test(")
+    };
+    let of = |targets: &[&str], able| {
+        let st = run(targets, able);
+        (["floor", "mid", "app"].map(|m| has_tests(&st, m)), st.tests_not_proved().unwrap())
+    };
+    assert_eq!(of(&["app"], true), ([false, false, true], vec!["floor".to_string(), "mid".to_string()]));
+    assert_eq!(of(&["app", "floor"], true), ([true, false, true], vec!["mid".to_string()]));
+    assert_eq!(of(&["floor", "mid", "app"], true), ([true; 3], vec![]));
+    assert_eq!(of(&["app"], false), ([true; 3], vec![]), "a toolchain that cannot leave them out");
+    let read = |targets: &[&str]| run(targets, true).target_files_now().unwrap().remove("app").unwrap();
+    assert_eq!(read(&["app"]), read(&["floor", "mid", "app"]));
+
+    // With the proofs of a can left out, those of each crate are asked for by name.
+    let st = Staged { without: ["wire".to_string()].into(), expect: Some(vec![rack_schema::LockedCan { name: "wire".into(), version: "1.0.0".into(), archive_sha256: String::new(), dependencies: BTreeMap::new() }]), ..run(&["mid"], true) };
+    let mut st = st;
+    st.workspace.members.iter_mut().find(|m| m.manifest.name == "mid").unwrap().manifest.dependencies.insert("wire".into(), "1.0.0".into());
+    let own = std::fs::read_to_string(st.stage("").unwrap().join(".rack/own/BUILD.bazel")).unwrap();
+    assert!(own.contains("//:mid.tests\"") && own.contains("//:floor\"") && !own.contains("floor.tests"), "{own}");
+
+    // A member without tests is not told.
+    let source = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, source.replace("#[test]\n", "")).unwrap();
+    assert_eq!(run(&["app"], true).tests_not_proved().unwrap(), ["mid"]);
 }
 
 #[test]
@@ -301,7 +345,8 @@ fn a_members_tests_may_use_another_member() {
     std::fs::write(top.join(rack_project::WORKSPACE_FILE), "schema = 1\nmembers = [\"app\", \"crates/a\", \"crates/b\", \"crates/c\"]\n").unwrap();
     add(&e, &floor, &["extra@0.1.0".into()], true).unwrap();
     let closure = |name: &str| rack_project::locate(&top).unwrap().read().unwrap().closure(&[name.to_string()]).iter().map(|m| m.manifest.name.clone()).collect::<Vec<_>>();
-    assert_eq!(closure("mid"), ["extra", "floor", "mid"]);
+    assert_eq!(closure("floor"), ["extra", "floor"]);
+    assert_eq!(closure("mid"), ["floor", "mid"], "what only the tests of a member below need");
     assert_eq!(closure("extra"), ["extra"]);
     want_code("a version it has not", add(&e, &top.join("crates/b"), &["extra@0.2.0".into()], true), Code::InvalidManifest, "mid asks for extra 0.2.0, and crates/c is 0.1.0");
     want_code("a cycle through the tests", add(&e, &extra, &["mid@0.1.0".into()], false), Code::InvalidManifest, "in a cycle: ");

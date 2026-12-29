@@ -350,10 +350,10 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             let files = line.one("proof-files").map(|out| s.path("proof-files", out)).transpose()?.map(|out| rack_publish::clean_path(&out.to_string_lossy()));
             let r = rack_workflow::verify(&e, &dir, &pick, offline, files.as_deref().map(Path::new))?;
             let path = r.trust_report_path.to_string_lossy().into_owned();
-            let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("trustReportPath", J::str(&path)), ("proofFilesPath", files.as_ref().map_or(J::Null, J::str))];
+            let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("testsNotProved", J::strs(&r.tests_not_proved)), ("trustReportPath", J::str(&path)), ("proofFilesPath", files.as_ref().map_or(J::Null, J::str))];
             let result = results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest);
             let made = [Some(path), files].into_iter().flatten().collect();
-            Ok(Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}", r.verified.join(", "), r.toolchain)).made(made))
+            Ok(Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}{}", r.verified.join(", "), r.toolchain, rack_workflow::without_tests_of(&r.tests_not_proved))).made(made))
         }
     }
 }
@@ -370,13 +370,14 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
         }));
         members
     };
-    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts_json(r.results)), ("notProved", not_proved_json(&r.not_proved))]);
+    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts_json(r.results)), ("notProved", not_proved_json(&r.not_proved)), ("testsNotProved", J::strs(&r.tests_not_proved))]);
     let taken = r.results.as_ref().and_then(|c| taken(c, "rack verify"));
     let names = r.built.iter().filter(|b| b.unchanged_since.is_none()).map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
+    let without = rack_workflow::without_tests_of(&r.tests_not_proved);
     let made = (!names.is_empty()).then(|| match (r.not_proved.is_empty(), taken.is_some()) {
-        (false, _) => format!("built {names}: your own proofs are checked, not those of {}", libraries(&r.not_proved)),
-        (true, true) => format!("built {names}"),
-        (true, false) => format!("built {names}, every proof checked"),
+        (false, _) => format!("built {names}: your own proofs are checked, not those of {}{without}", libraries(&r.not_proved)),
+        (true, true) => format!("built {names}{without}"),
+        (true, false) => format!("built {names}, every proof checked{without}"),
     });
     let unchanged = r.built.iter().filter_map(|b| Some(format!("{} has not changed since the build at {}", b.name, rack_workflow::clock(b.unchanged_since?))));
     let a = Answer::did(result, made.into_iter().chain(unchanged).collect::<Vec<_>>().join("; ")).made(r.built.iter().map(path).collect());
@@ -413,7 +414,7 @@ pub(crate) fn counts_json(c: Option<rack_workflow::Counts>) -> J {
 fn tested(r: &rack_workflow::TestResult) -> Answer {
     let count = |n: usize| J::Int(n as i64);
     let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests)), ("notRun", count(t.left_out)), ("unchangedSince", t.unchanged_since.map_or(J::Null, |at| J::str(rack_schema::format_time(at))))];
-    let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only)), ("notProved", not_proved_json(&r.not_proved))]);
+    let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only)), ("notProved", not_proved_json(&r.not_proved)), ("testsNotProved", J::strs(&r.tests_not_proved))]);
     let of_one = |t: &rack_workflow::Tested| {
         let (ran, all) = (t.tests.len(), t.tests.len() + t.left_out);
         let count = if r.only.is_some() { format!("{ran} of {all}") } else { ran.to_string() };
@@ -428,6 +429,7 @@ fn tested(r: &rack_workflow::TestResult) -> Answer {
     let now: Vec<_> = r.tested.iter().filter(|t| t.unchanged_since.is_none()).collect();
     let ran_now = !now.is_empty();
     let how = if r.not_proved.is_empty() { "every proof checked".to_string() } else { format!("your own proofs checked, not those of {}", libraries(&r.not_proved)) };
+    let how = how + &rack_workflow::without_tests_of(&r.tests_not_proved);
     let mut said = if ran_now { vec![format!("{}, {how}", say(now, "passed"))] } else { vec![] };
     for t in &r.tested {
         let Some(at) = t.unchanged_since.map(rack_workflow::clock) else { continue };
@@ -796,11 +798,11 @@ mod tests {
     #[test]
     fn a_test_by_name_says_what_ran_and_that_not_every_test_did() {
         let of = |name: &str, tests: &[&str], left_out| rack_workflow::Tested { name: name.into(), target: Some(format!("//:{name}_test")), tests: tests.iter().map(|t| t.to_string()).collect(), left_out, unchanged_since: None };
-        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), not_proved: vec![] });
+        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), not_proved: vec![], tests_not_proved: vec![] });
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds"], 4)], Some("adds"));
         assert_eq!(did, "wire: 1 of 5 tests passed, every proof checked");
         assert_eq!(more, ["ran wire::adds", "4 other tests did not run: `rack test` runs them all"]);
-        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"unchangedSince\":null,\"passed\":true,\"only\":\"adds\",\"notProved\":[]}\n");
+        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"unchangedSince\":null,\"passed\":true,\"only\":\"adds\",\"notProved\":[],\"testsNotProved\":[]}\n");
         let (did, more, _) = result(true, vec![of("wire", &["wire::adds"], 0), of("site", &[], 1)], Some("adds"));
         assert_eq!((did.as_str(), more.len()), ("wire: 1 of 1 test, site: 0 of 1 test passed, every proof checked", 2));
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds", "wire::ends"], 0)], None);
@@ -814,7 +816,7 @@ mod tests {
         let at = rack_schema::Time::from_unix(1_700_000_000);
         let clock = rack_workflow::clock(at);
         let of = |name: &str, tests: &[&str], left_out, unchanged_since| rack_workflow::Tested { name: name.into(), target: (!tests.is_empty()).then(|| format!("//:{name}_test")), tests: tests.iter().map(|t| t.to_string()).collect(), left_out, unchanged_since };
-        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), not_proved: vec![] });
+        let result = |workspace, tested, only: Option<&str>| tested_text(&rack_workflow::TestResult { workspace, tested, passed: true, only: only.map(str::to_string), not_proved: vec![], tests_not_proved: vec![] });
         let again = "`rack test --again` runs them again";
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds", "wire::ends"], 0, Some(at))], None);
         assert_eq!((did, more), (format!("wire: 2 tests passed at {clock}, and nothing has changed since"), vec![again.to_string()]));
@@ -828,6 +830,22 @@ mod tests {
         assert_eq!((did, more.len()), (format!("wire had no tests at {clock}, and nothing has changed since"), 0));
     }
 
+    // The tests of the members below those asked for are no part of the run, and each command says so.
+    #[test]
+    fn a_run_says_whose_tests_it_left_out() {
+        let tests_not_proved = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let wire = || rack_workflow::Tested { name: "wire".into(), target: Some("//:wire_test".into()), tests: vec!["wire::adds".into()], left_out: 0, unchanged_since: None };
+        let test = |names| tested_text(&rack_workflow::TestResult { workspace: true, tested: vec![wire()], passed: true, only: None, not_proved: vec![], tests_not_proved: tests_not_proved(names) });
+        let (did, _, json) = test(&["base"]);
+        assert_eq!(did, "wire: 1 test passed, every proof checked, without the tests of 1 member below");
+        assert!(json.contains("\"testsNotProved\":[\"base\"]"), "{json}");
+        assert_eq!(test(&["base", "frames"]).0, "wire: 1 test passed, every proof checked, without the tests of 2 members below");
+        let of = || rack_workflow::Built { name: "wire".into(), target: "//:wire".into(), artifact_path: "/h/out/wire.rti".into(), unchanged_since: None, reach: None, verdict: None };
+        let a = built(&rack_workflow::BuildResult { workspace: true, built: vec![of()], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], tests_not_proved: tests_not_proved(&["base"]), results: None });
+        assert_eq!(a.did.as_deref(), Some("built wire, every proof checked, without the tests of 1 member below"));
+        assert!(String::from_utf8(a.result.encode()).unwrap().contains("\"testsNotProved\":[\"base\"]"));
+    }
+
     fn tested_text(r: &rack_workflow::TestResult) -> (String, Vec<String>, String) {
         let a = tested(r);
         (a.did.unwrap(), a.more, String::from_utf8(a.result.encode()).unwrap())
@@ -839,13 +857,13 @@ mod tests {
         let of = |verdict, unchanged_since: Option<rack_schema::Time>| {
             let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since, reach: None, verdict };
             let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false };
-            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: false, not_proved: vec![wire], results: None });
+            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: false, not_proved: vec![wire], tests_not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref() == Some("built app: your own proofs are checked, not those of wire"), unchanged_since.is_none());
             (a.more, String::from_utf8(a.result.encode()).unwrap())
         };
         let (more, json) = of(Some(false), None);
         assert_eq!(more, ["app as a whole is not proved, since those libraries are not: `rack verify` proves them here, and then `rack build` proves the whole"]);
-        assert!(json.contains("\"verdict\":false") && json.ends_with("\"proofsChecked\":false,\"proofResults\":null,\"notProved\":[{\"name\":\"wire\",\"version\":\"1.0.0\",\"provedOn\":[\"linux-x86_64\"]}]}\n"), "{json}");
+        assert!(json.contains("\"verdict\":false") && json.ends_with("\"proofsChecked\":false,\"proofResults\":null,\"notProved\":[{\"name\":\"wire\",\"version\":\"1.0.0\",\"provedOn\":[\"linux-x86_64\"]}],\"testsNotProved\":[]}\n"), "{json}");
         // A build that does nothing has no line above that names them.
         let (more, _) = of(Some(false), Some(rack_schema::Time::from_unix(1_700_000_000)));
         assert_eq!(more, ["app as a whole is not proved, since wire is not: `rack verify` proves everything here, and then `rack build` proves the whole"]);
@@ -859,15 +877,15 @@ mod tests {
         let json = |reach: Option<&str>| {
             let reach = reach.map(|text| serde_json::from_str(text).unwrap());
             let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since: None, reach, verdict: Some(true) };
-            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], results: None });
+            let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref(), Some("built app, every proof checked"));
             String::from_utf8(a.result.encode()).unwrap()
         };
-        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n");
+        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[],\"testsNotProved\":[]}\n");
         assert!(json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"#)).contains("\"startsThreads\":false,\"notes\":[\"whole\"]},"));
         assert_eq!(
             json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole"], "thread_notes": ["threads"]}"#)),
-            "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[]}\n"
+            "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[],\"testsNotProved\":[]}\n"
         );
     }
 
@@ -876,7 +894,7 @@ mod tests {
     fn a_build_says_what_it_used_again() {
         let at = rack_schema::Time::from_unix(1_700_000_000);
         let of = |name: &str, unchanged_since| rack_workflow::Built { name: name.into(), target: format!("//:{name}"), artifact_path: format!("/p/{name}").into(), unchanged_since, reach: None, verdict: Some(true) };
-        let answer = |workspace, all| built(&rack_workflow::BuildResult { workspace, built: all, toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], results: None });
+        let answer = |workspace, all| built(&rack_workflow::BuildResult { workspace, built: all, toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None });
         let since = format!("has not changed since the build at {}", rack_workflow::clock(at));
         let a = answer(false, vec![of("app", Some(at))]);
         assert_eq!((a.did.unwrap(), a.made), (format!("app {since}"), vec!["/p/app".to_string()]));

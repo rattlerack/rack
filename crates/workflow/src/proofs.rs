@@ -883,6 +883,9 @@ pub struct Report {
     /// The cans whose proofs were not part of the build, each NAME@VERSION; left out when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_proved: Vec<String>,
+    /// The members below those built whose tests were not, by name; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests_not_proved: Vec<String>,
 }
 
 /// One proof step of a build: what it proved, its key, and where its result came from when it was
@@ -979,7 +982,7 @@ impl<'a> Reusing<'a> {
         let took: Vec<(Origin, String)> = steps.iter().filter_map(|s| Some((s.taken?, s.key.clone()))).collect();
         store.took(&self.toolchain, &took)?;
         store.add(&self.toolchain, &made, &|| room(self.e), &self.e.progress)?;
-        Ok(Some((Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps, not_proved: vec![] }, imported)))
+        Ok(Some((Report { schema: 1, toolchain_archive_sha256: self.toolchain, steps, not_proved: vec![], tests_not_proved: vec![] }, imported)))
     }
 }
 

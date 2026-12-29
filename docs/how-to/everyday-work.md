@@ -260,7 +260,7 @@ rack --json --progress none check
 In the answer, `error.details.failures` has the `file`, `line`, `column` and `message` of each error, and the `goals` it
 leaves open, each with its `line` and `text`. [Failure reports](../reference/cli.md#failure-reports) lists every field. A
 pass of `check` has `"proofsChecked":false`; `verify` gives `true`, and so does `build`, unless it left out
-the proofs of a can: `notProved` names it. A build's `proofResults` counts the proof
+the proofs of a can: `notProved` names it. In a workspace, `testsNotProved` names the members below [whose tests were left out](../reference/cli.md#whose-tests-are-proved). A build's `proofResults` counts the proof
 steps that ran and those whose [result was taken](../explanation/trust-and-proofs.md#whose-checks-you-take); `verify` takes none.
 
 `rack --json COMMAND --help` describes a command's arguments, flags and result. To give those as JSON too, instead of a

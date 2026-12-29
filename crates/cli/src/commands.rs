@@ -185,7 +185,7 @@ only now and then, because of time or threads, goes on passing so: --again runs 
 NAME is as rack prints it, such as wire::tests::adds, or a part of that. The same is built
 and proved as without it. rack says which tests ran and how many did not, and fails when
 no test has the name.",
-        result: "{target, tests, notRun, unchangedSince, passed, only, notProved: [{name, version, provedOn}]}, unchangedSince null for tests that ran; in a workspace, members: [{name, target, tests, notRun, unchangedSince}]",
+        result: "{target, tests, notRun, unchangedSince, passed, only, notProved: [{name, version, provedOn}], testsNotProved}, unchangedSince null for tests that ran; in a workspace, members: [{name, target, tests, notRun, unchangedSince}]",
         ..PLAIN
     },
     Command {
@@ -207,7 +207,7 @@ rack prints the path of the program, or of a library crate's compiled interface,
 in rack's cache; `rack path` prints it again. Where the files, the lock, the toolchain,
 the build's options and rack are the same as for the last build, that one is used, and
 rack says so. rack never locks again on its own: a stale lock fails with status 5.",
-        result: "{target, artifactPath, unchangedSince, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}]}, unchangedSince null for a new build, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, unchangedSince, verdict, reach}]",
+        result: "{target, artifactPath, unchangedSince, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}], testsNotProved}, unchangedSince null for a new build, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, unchangedSince, verdict, reach}]",
         ..PLAIN
     },
     Command {
@@ -289,7 +289,7 @@ path, and so does `rack path report`.
 With --proof-files it proves the toolchain's own library and logic too, and leaves in DIR
 all that AnTT checked, for a program that checks it again, such as Rattle's recheck. On
 Linux alone. That takes more time, memory and disk; the command reference says how much.",
-        result: "{toolchain, lockSha256, proofsChecked, trustReportPath, proofFilesPath}; in a workspace, members: [{name}]",
+        result: "{toolchain, lockSha256, proofsChecked, testsNotProved, trustReportPath, proofFilesPath}; in a workspace, members: [{name}]",
         ..PLAIN
     },
     Command {

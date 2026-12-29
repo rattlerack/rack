@@ -187,7 +187,14 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// of its module, which the registry's module file has and the generated one has not. A program is used by no other crate:
 /// rack leaves its tests out itself where it installs one from the registry.
 pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
-    build_file(m, has_tests, None)
+    build_file(m, has_tests, None, for_readers(m))
+}
+
+/// The BUILD.bazel that rack stages in place of a library's for a build of what uses it alone: the crate as in
+/// [`generate_build`], with the same proofs, and nothing of its tests, whose cans need not be there. The toolchain has to be
+/// able to leave them out ([`rack_schema::names::can_leave_tests_out`]).
+pub fn generate_build_without_tests(m: &Manifest) -> Result<Vec<u8>> {
+    build_file(&Manifest { test_dependencies: Default::default(), ..m.clone() }, false, None, Some("False"))
 }
 
 /// What ends the name of the target of a program that is built with no proof.
@@ -207,10 +214,16 @@ pub enum NoVerdict {
 /// libraries are not all proved, nor to the harness of such a crate's tests: so the harness is built with no verdict, and
 /// where the crate itself uses the library, the program is NAME.unproved beside it.
 pub fn generate_build_without_verdict(m: &Manifest, has_tests: bool, without: NoVerdict) -> Result<Vec<u8>> {
-    build_file(m, has_tests, Some(without))
+    build_file(m, has_tests, Some(without), for_readers(m))
 }
 
-fn build_file(m: &Manifest, has_tests: bool, no_verdict: Option<NoVerdict>) -> Result<Vec<u8>> {
+/// What says whether a library that names cans of its tests alone has its tests, by who reads the file.
+fn for_readers(m: &Manifest) -> Option<&'static str> {
+    (m.kind == "lib" && !m.test_dependencies.is_empty()).then_some("module_version() == \"\"")
+}
+
+/// `tests_when` is the condition on which the library has its tests, where the file says one.
+fn build_file(m: &Manifest, has_tests: bool, no_verdict: Option<NoVerdict>, tests_when: Option<&str>) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
@@ -231,9 +244,9 @@ fn build_file(m: &Manifest, has_tests: bool, no_verdict: Option<NoVerdict>) -> R
                 b.push_str(&format!("        {},\n", starlark(&can_label(name))));
             }
             b.push_str("    ],\n");
-            if m.kind == "lib" {
-                b.push_str(&format!("    {HAS_TESTS} = module_version() == \"\",\n"));
-            }
+        }
+        if let Some(when) = tests_when {
+            b.push_str(&format!("    {HAS_TESTS} = {when},\n"));
         }
         if m.const_eval {
             b.push_str("    const_eval = True,\n");

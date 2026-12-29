@@ -1059,6 +1059,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         only: None,
         without: Default::default(),
         without_tests: false,
+        without_tests_below: false,
         proof_files: false,
     };
     let staged = st.stage("").unwrap();

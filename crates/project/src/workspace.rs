@@ -245,7 +245,8 @@ impl Workspace {
         self.order.iter().map(|n| self.by_name(n).expect("the order holds the members' names"))
     }
 
-    /// These members and those they depend on, their tests too, however far below, dependencies first.
+    /// These members with what they and their tests depend on, however far below, dependencies first. What only the tests of
+    /// a member below need is not among them.
     pub fn closure(&self, names: &[String]) -> Vec<&Member> {
         self.closure_of(names, ReadFrom::Folder)
     }
@@ -255,11 +256,13 @@ impl Workspace {
         self.closure_of(names, ReadFrom::Registry)
     }
 
-    fn closure_of(&self, names: &[String], place: ReadFrom) -> Vec<&Member> {
+    /// `asked` is what is read of the members named; of those below them, what a reader of their cans is given.
+    fn closure_of(&self, names: &[String], asked: ReadFrom) -> Vec<&Member> {
         let mut wanted: std::collections::BTreeSet<&str> = names.iter().map(String::as_str).collect();
         for name in self.order.iter().rev().filter(|n| self.by_name(n).is_some()) {
             if wanted.contains(name.as_str()) {
                 let m = self.by_name(name).expect("a name of the order");
+                let place = if names.contains(name) { asked } else { ReadFrom::Registry };
                 wanted.extend(m.manifest.asks(place).keys().filter_map(|n| self.by_name(n)).map(|m| m.manifest.name.as_str()));
             }
         }
