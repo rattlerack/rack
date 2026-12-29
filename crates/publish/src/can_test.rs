@@ -33,13 +33,13 @@ fn test_prepare_is_deterministic() {
     let home = Home::new("prepare");
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: "a".repeat(40), pushed: true, recipe: None };
+    let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), left_out: vec![], commit: "a".repeat(40), pushed: true, recipe: None };
     let mut results = Vec::new();
     let mut versions = Vec::new();
     for (i, (mode, mtime)) in [(0o644, T0), (0o600, T0.add(1000 * 3600))].into_iter().enumerate() {
         let dir = home.path().join("place").join(format!("{}", (b'a' + i as u8) as char)).join("hexbite");
         write_project(&dir, &tree, mode, mtime);
-        let read = read_project(&dir).unwrap();
+        let read = read_project(&dir, &[]).unwrap();
         let res = prepare(&read, &toolchain.manifest, Some(&source), &home.path().join(format!("out-{i}"))).unwrap();
         let (file, text) = res.version.clone().unwrap();
         assert_eq!(std::fs::read_to_string(file).unwrap(), text);
@@ -324,7 +324,7 @@ fn test_read_project_refuses_links_and_executables() {
         let dir = home.path().join("hexbite");
         write_project(&dir, &tree, 0o644, T0);
         setup(&dir);
-        let res = read_project(&dir);
+        let res = read_project(&dir, &[]);
         assert_eq!(res.as_ref().err().map(rule_of), Some(RULE_FILES.to_string()), "{name}");
     }
 }
@@ -371,10 +371,10 @@ fn test_files_beside_the_can_are_left_out_and_named() {
     let dir = home.path().join("hexbite");
     write_project(&dir, &tree, 0o644, T0);
     write_beside(&dir);
-    let read = read_project(&dir).unwrap();
+    let read = read_project(&dir, &[]).unwrap();
     assert_eq!(read, tree, "the can is not its own files alone");
     check_can(&read, &toolchain.manifest).unwrap();
-    assert_eq!(left_out(&dir).unwrap(), [".agents/", ".claude/", ".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
+    assert_eq!(left_out(&dir, &read_project(&dir, &[]).unwrap()).unwrap(), [".agents/", ".claude/", ".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
 }
 
 // A root entry that a filesystem without case would take for one of the can's is refused, not
@@ -395,7 +395,7 @@ fn test_read_project_refuses_a_root_name_in_another_case() {
             std::fs::remove_file(&own).unwrap();
         }
         write_file(&dir.join(path), b"x\n");
-        let err = read_project(&dir).unwrap_err();
+        let err = read_project(&dir, &[]).unwrap_err();
         assert_eq!((rule_of(&err).as_str(), err.text("file")), (RULE_FILES, Some(name)), "{path}: {err}");
     }
 }
@@ -478,7 +478,7 @@ fn test_can_files_must_be_the_commits() {
             let home = Home::new("committed");
             let dir = committed_can(&home, at, &tree);
             setup(&dir);
-            let compared = compare_with_commit(&dir, &read_project(&dir).unwrap()).unwrap();
+            let compared = compare_with_commit(&dir, &read_project(&dir, &[]).unwrap()).unwrap();
             let Compared::Commit { commit, differences } = &compared else { panic!("{name}: {compared:?}") };
             assert_eq!(*commit, git(&dir, &["rev-parse", "HEAD"]));
             let got: Vec<_> = differences.iter().map(|d| (d.path.as_str(), d.state)).collect();
@@ -535,9 +535,9 @@ fn test_a_can_in_a_subfolder_is_left_out_of_the_outer_can() {
     let dir = home.path().join("js");
     write_project(&dir, &outer, 0o644, T0);
     write_project(&dir.join("lexer"), &inner, 0o644, T0);
-    assert_eq!(read_project(&dir).unwrap(), outer);
-    assert_eq!(left_out(&dir).unwrap(), [".gitignore", "lexer/", "rack.lock"]);
-    assert_eq!(read_project(&dir.join("lexer")).unwrap(), inner);
+    assert_eq!(read_project(&dir, &[]).unwrap(), outer);
+    assert_eq!(left_out(&dir, &read_project(&dir, &[]).unwrap()).unwrap(), [".gitignore", "lexer/", "rack.lock"]);
+    assert_eq!(read_project(&dir.join("lexer"), &[]).unwrap(), inner);
 }
 
 // A can without a NOTICE, in a repository that has one at its root, is said to lack it. The
@@ -551,7 +551,7 @@ fn test_a_notice_outside_the_can_is_named() {
     let root = std::fs::canonicalize(home.path().join("repo")).unwrap();
     assert_eq!(notice_outside(&dir, &tree).unwrap(), None, "no NOTICE anywhere");
     write_file(&root.join("NOTICE"), b"Unicode\n");
-    let read = read_project(&dir).unwrap();
+    let read = read_project(&dir, &[]).unwrap();
     assert_eq!(read, tree, "the repository's NOTICE is in the can");
     assert_eq!(notice_outside(&dir, &read).unwrap(), Some(root.join("NOTICE")));
     assert_eq!(notice_outside(&dir, &tree.set("NOTICE", b"Unicode\n")).unwrap(), None, "the can has its own");
@@ -570,7 +570,7 @@ fn test_source_of_a_project() {
     for f in &tree.files {
         write_file(&dir.join(&f.path), &f.data);
     }
-    let find = || source_of(&dir, &compare_with_commit(&dir, &tree).unwrap()).unwrap();
+    let find = || source_of(&dir, &compare_with_commit(&dir, &tree).unwrap(), &[]).unwrap();
     assert_eq!(find(), None, "a project in no repository");
     git(&top, &["init", "-q", "-b", "main"]);
     assert_eq!(find(), None, "a repository with no commit");
@@ -582,8 +582,86 @@ fn test_source_of_a_project() {
     let commit = git(&top, &["rev-parse", "HEAD"]);
     for url in ["https://github.com/alice/tools", "https://github.com/alice/tools.git", "git@github.com:alice/tools.git", "ssh://git@github.com/alice/tools.git"] {
         git(&top, &["remote", "set-url", "origin", url]);
-        assert_eq!(find(), Some(Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: commit.clone(), pushed: false, recipe: None }), "{url}");
+        assert_eq!(find(), Some(Source { left_out: vec![], repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: commit.clone(), pushed: false, recipe: None }), "{url}");
     }
     git(&top, &["update-ref", "refs/remotes/origin/main", &commit]);
     assert!(find().unwrap().pushed);
+}
+
+fn under(t: &Tree, licence: &str) -> Tree {
+    let mut m = Manifest::parse(t.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+    m.license = Some(licence.into());
+    t.set(rack_project::MANIFEST_FILE, m.text().as_bytes())
+}
+
+/// A licence as its maker publishes it.
+fn published(id: &str) -> Vec<u8> {
+    let path = format!("{}/../licenses/testdata/published/{id}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+// A can may be under any open-source licence, alone or in an expression, and holds the text of each that it names.
+#[test]
+fn test_check_can_takes_every_open_licence() {
+    let toolchain = new_toolchain("0.1.0");
+    let apache = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let bare = apache.without(LICENSE_FILE);
+    let of = |licence: &str, files: &[(&str, &str)]| files.iter().fold(under(&bare, licence), |t, (name, id)| t.set(name, &if *id == "Apache-2.0" { rack_licenses::apache2().to_vec() } else { published(id) }));
+    for (licence, files) in [
+        ("GPL-3.0-or-later", &[("LICENSE", "GPL-3.0-only")][..]),
+        ("GPL-2.0-only", &[("COPYING", "GPL-2.0-only")]),
+        ("LGPL-3.0-only", &[("COPYING", "GPL-3.0-only"), ("COPYING.LESSER", "LGPL-3.0-only")]),
+        ("LGPL-2.1-or-later", &[("LICENSE", "LGPL-2.1-only")]),
+        ("AGPL-3.0-only", &[("LICENSE", "AGPL-3.0-only")]),
+        ("MPL-2.0", &[("LICENSE", "MPL-2.0")]),
+        ("MIT OR Apache-2.0", &[("LICENSE-MIT", "MIT"), ("LICENSE-APACHE", "Apache-2.0")]),
+    ] {
+        let can = check_can(&of(licence, files), &toolchain.manifest).unwrap_or_else(|e| panic!("{licence}: {e}"));
+        assert_eq!(can.metadata.license, licence);
+    }
+    for (licence, files, rule, says) in [
+        ("GPL-3.0", &[("LICENSE", "GPL-3.0-only")][..], RULE_LICENSE, "say GPL-3.0-only or GPL-3.0-or-later"),
+        ("BUSL-1.1", &[("LICENSE", "MIT")], RULE_LICENSE, "BUSL-1.1 is not an open-source licence"),
+        ("Mine-1.0", &[("LICENSE", "MIT")], RULE_LICENSE, "Mine-1.0 is no licence of the SPDX list"),
+        ("GPL-3.0-only", &[("LICENSE", "GPL-2.0-only")], RULE_LICENSE, "LICENSE is not the text of GPL-3.0-only"),
+        ("LGPL-3.0-only", &[("LICENSE", "LGPL-3.0-only")], RULE_LICENSE, "lacks the text of GPL-3.0"),
+        ("MIT OR Apache-2.0", &[("LICENSE-MIT", "MIT")], RULE_LICENSE, "may be declared alone: license = \"MIT\", with its text in LICENSE"),
+        // An older rack refuses a can of the catalog that has any other licence file.
+        ("MIT", &[("LICENSE-MIT", "MIT")], RULE_LICENSE, "LICENSE-MIT is not LICENSE"),
+        ("MPL-2.0", &[], RULE_FILES, "no LICENSE"),
+    ] {
+        let e = check_can(&of(licence, files), &toolchain.manifest).expect_err(licence);
+        assert!(rule_of(&e) == rule && e.to_string().contains(says), "{licence}: {e}");
+    }
+    let mut none = Manifest::parse(apache.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+    none.license = None;
+    let e = check_can(&apache.set(rack_project::MANIFEST_FILE, none.text().as_bytes()), &toolchain.manifest).unwrap_err();
+    assert!(rule_of(&e) == RULE_MANIFEST && e.to_string().contains("license"), "{e}");
+}
+
+// A licence file beside rack.toml that rack does not know may hold a condition of the author's: it is not left out unseen.
+#[test]
+fn test_an_unknown_licence_file_is_not_dropped_unseen() {
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let home = Home::new("licences");
+    let dir = &home.path().join("project");
+    std::fs::create_dir_all(dir).unwrap();
+    for f in &tree.files {
+        write_file(&dir.join(&f.path), &f.data);
+    }
+    // A known text that rack.toml does not declare is the author's choice.
+    write_file(&dir.join("LICENSE-MIT"), &published("MIT"));
+    assert_eq!(read_project(dir, &[]).unwrap(), tree);
+    assert_eq!(left_out(dir, &tree).unwrap(), ["LICENSE-MIT"]);
+    write_file(&dir.join("LICENSE-EXTRA"), b"Additional terms\n\nNot for commercial use.\n");
+    let e = read_project(dir, &[]).unwrap_err();
+    assert!(rule_of(&e) == RULE_LICENSE && e.to_string().contains("LICENSE-EXTRA is no licence's text that rack knows from line 3 on: \"Not for commercial use.\""), "{e}");
+    assert_eq!(read_project(dir, &["LICENSE-EXTRA".into()]).unwrap(), tree);
+    let e = read_project(dir, &["LICENSE-EXTRA".into(), "LICENSE-MIT".into()]).unwrap_err();
+    assert!(e.to_string().contains("LICENSE-MIT is named as left out, and there is no such licence file, or its text is known"), "{e}");
+    std::fs::remove_file(dir.join("LICENSE-EXTRA")).unwrap();
+    std::fs::create_dir(dir.join("LICENSES")).unwrap();
+    let e = read_project(dir, &[]).unwrap_err();
+    assert!(e.to_string().contains("LICENSES is a folder"), "{e}");
 }

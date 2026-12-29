@@ -1,6 +1,6 @@
 //! What rack makes a can of by a recipe (`rack_publish::take`) against the Lean model it follows
 //! (`formal/RackFormal/Recipe.lean`), run through the Rust package lungo generates from it: on every
-//! combination of the files that a library's folder and the root of its repository may have. And which
+//! combination of the files that a library's folder and the root of its repository may have, their licence files among them. And which
 //! new version of its can is to be brought (`rack_publish::next`), on 50,000 random cans.
 
 use std::collections::BTreeMap;
@@ -8,17 +8,20 @@ use std::collections::BTreeMap;
 use lungo::Nat;
 use rack_model::project::Version as ModelVersion;
 use rack_model::recipe as formal;
-use rack_publish::{CanFile, KnownCan, ListedVersion, Next, Origin, RecipeRefusal, Tag, next, take};
+use rack_publish::{CanFile, KnownCan, ListedVersion, Next, Origin, RecipeRefusal, Tag, next, packed, take};
+use rack_licenses::File;
+use rack_schema::Expr;
 
 mod go_rand;
 use go_rand::Pcg;
+mod licence;
+use licence::{model_expr, model_file, model_table, table};
 
 fn model_name(n: &CanFile) -> formal::Name {
     match n {
         CanFile::Manifest => formal::Name::Manifest,
         CanFile::Module => formal::Name::Module,
         CanFile::Build => formal::Name::Build,
-        CanFile::License => formal::Name::License,
         CanFile::Notice => formal::Name::Notice,
         CanFile::Readme => formal::Name::Readme,
         CanFile::Source(path) => formal::Name::Source { path: path.clone() },
@@ -34,21 +37,78 @@ fn model_origin(o: Origin) -> formal::Origin {
     }
 }
 
+fn model_refusal(r: &RecipeRefusal) -> formal::Refusal {
+    match r {
+        RecipeRefusal::PackagedByAuthor => formal::Refusal::PackagedByAuthor,
+        RecipeRefusal::NoLicense => formal::Refusal::NoLicense,
+        RecipeRefusal::UnknownTerms(o, name) => formal::Refusal::UnknownTerms { origin: model_origin(*o), name: name.clone() },
+        RecipeRefusal::NothingToLeave(o, name) => formal::Refusal::NothingToLeave { origin: model_origin(*o), name: name.clone() },
+        RecipeRefusal::Lacking(texts) => formal::Refusal::Lacking { texts: texts.iter().cloned().collect() },
+    }
+}
+
+fn answer(r: &Result<rack_publish::Taken, RecipeRefusal>) -> formal::Verdict {
+    match r {
+        Ok((files, terms)) => formal::Verdict::Taken {
+            files: files.iter().map(|(n, o)| (model_name(n), model_origin(*o))).collect(),
+            terms: terms.iter().map(|x| formal::Terms { name: x.name.clone(), file: model_file(&x.file), origin: model_origin(x.origin) }).collect(),
+        },
+        Err(why) => formal::Verdict::Refused { why: model_refusal(why) },
+    }
+}
+
 #[test]
 fn recipe_take_agrees_with_model() {
-    let names = [CanFile::Manifest, CanFile::Module, CanFile::Build, CanFile::License, CanFile::Notice, CanFile::Readme, CanFile::Source("src/lib.rt".into()), CanFile::Source("specs/Lib.antt".into())];
+    let names = [CanFile::Manifest, CanFile::Module, CanFile::Build, CanFile::Notice, CanFile::Readme, CanFile::Source("src/lib.rt".into()), CanFile::Source("specs/Lib.antt".into())];
     let some = |set: usize| names.iter().enumerate().filter(|(i, _)| set & (1 << i) != 0).map(|(_, n)| n.clone()).collect::<Vec<_>>();
     let model = |l: &[CanFile]| l.iter().map(model_name).collect::<lungo::List<_>>();
+    let (t, e) = (table(), Expr::parse("MIT").unwrap());
+    let licence = [File { name: "LICENSE".into(), holds: vec!["mit".into()] }];
     for folder in (0..1 << names.len()).map(some) {
         for top in (0..1 << names.len()).map(some) {
-            let want = match take(&folder, &top) {
-                Ok(files) => formal::Verdict::Taken { files: files.iter().map(|(n, o)| (model_name(n), model_origin(*o))).collect() },
-                Err(RecipeRefusal::PackagedByAuthor) => formal::Verdict::Refused { why: formal::Refusal::PackagedByAuthor },
-                Err(RecipeRefusal::NoLicense) => formal::Verdict::Refused { why: formal::Refusal::NoLicense },
-            };
-            assert_eq!(formal::take(model(&folder), model(&top)), want, "folder {folder:?}, root {top:?}");
+            let got = take(&t, &e, &[], &folder, &top, &licence, &[]);
+            let want = formal::take(model_table(&t), model_expr(&e), lungo::List::new(), model(&folder), model(&top), licence.iter().map(model_file).collect(), lungo::List::new());
+            assert_eq!(answer(&got), want, "folder {folder:?}, root {top:?}");
         }
     }
+}
+
+// Which licence files a can has, on every pair of a folder's and a root's of up to two files, and every way to leave one out.
+#[test]
+fn recipe_licence_files_agree_with_model() {
+    let t = table();
+    let holds: [&[&str]; 5] = [&[], &["mit"], &["apache"], &["mit", "apache"], &["gpl"]];
+    let files: Vec<File> = ["LICENSE", "COPYING"].iter().flat_map(|n| holds.iter().map(|h| File { name: n.to_string(), holds: h.iter().map(|s| s.to_string()).collect() })).collect();
+    let mut sets: Vec<Vec<File>> = vec![vec![]];
+    sets.extend(files.iter().map(|f| vec![f.clone()]));
+    sets.extend(files[..5].iter().flat_map(|a| files[5..].iter().flat_map(|b| [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]])));
+    let leaves: Vec<Vec<(Origin, String)>> = vec![vec![], vec![(Origin::Folder, "LICENSE".into())], vec![(Origin::Top, "LICENSE".into())], vec![(Origin::Top, "COPYING".into()), (Origin::Folder, "COPYING".into())]];
+    let mut seen = std::collections::BTreeSet::new();
+    let list = |l: &[File]| l.iter().map(model_file).collect::<lungo::List<_>>();
+    for e in ["MIT", "MIT OR Apache-2.0", "GPL-3.0-only AND MIT"].map(|e| Expr::parse(e).unwrap()) {
+        for leave in &leaves {
+            let left = || leave.iter().map(|(o, n)| (model_origin(*o), n.clone())).collect::<lungo::List<_>>();
+            for folder in &sets {
+                let got = packed(&t, &e, leave, folder);
+                let want = formal::packed(model_table(&t), model_expr(&e), left(), list(folder));
+                assert_eq!(got.as_ref().map(|f| list(f)).map_err(model_refusal), want, "{e}, {folder:?}, leaving {leave:?}");
+                for top in &sets {
+                    let got = take(&t, &e, leave, &[], &[], folder, top);
+                    let want = formal::take(model_table(&t), model_expr(&e), left(), lungo::List::new(), lungo::List::new(), list(folder), list(top));
+                    assert_eq!(answer(&got), want, "{e}, folder {folder:?}, root {top:?}, leaving {leave:?}");
+                    seen.insert(match got {
+                        Ok(_) => "taken",
+                        Err(RecipeRefusal::NoLicense) => "no licence",
+                        Err(RecipeRefusal::UnknownTerms(..)) => "unknown",
+                        Err(RecipeRefusal::NothingToLeave(..)) => "nothing to leave",
+                        Err(RecipeRefusal::Lacking(_)) => "lacking",
+                        Err(RecipeRefusal::PackagedByAuthor) => unreachable!("no rack.toml is there"),
+                    });
+                }
+            }
+        }
+    }
+    assert_eq!(seen.len(), 5, "not every answer was met: {seen:?}");
 }
 
 fn model_version(v: &str) -> ModelVersion {

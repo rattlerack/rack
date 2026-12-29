@@ -7,6 +7,7 @@ use crate::canonical::canonical;
 use crate::encode::{m, nullable, string_map, strings};
 use crate::entry::check_source_folder;
 use crate::fields::*;
+use crate::licence::FIRST_LICENCES;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
 use crate::publish::check_repo;
 use crate::time::{Time, format_time};
@@ -27,9 +28,6 @@ pub const MAX_TOOLCHAIN_ARCHIVE_BYTES: i64 = 3 << 29;
 pub const MAX_CAN_ARCHIVE: i64 = 16 << 20;
 pub const MAX_TOOLCHAIN_NOTES_BYTES: usize = 2 << 10;
 pub const MAX_REASON_CHARACTERS: usize = 512;
-
-/// Licences a can may use (specification section 5).
-pub const LICENSES: &[&str] = &["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib"];
 
 /// The one target a toolchain record may name.
 pub const TOOLCHAIN_TARGET: &str = "linux-x86_64-avx2";
@@ -226,7 +224,7 @@ impl CanRecord {
         let owner = o.string("owner", &check_login)?;
         let description = o.string("description", &bounded_text(1, 256))?;
         let homepage = o.string("homepage", &check_https_url)?;
-        let license = o.string("license", &one_of(LICENSES))?;
+        let license = o.string("license", &one_of(FIRST_LICENCES))?;
         let dependencies = o.string_map("dependencies", None, &check_can_name, &check_version)?;
         if dependencies.contains_key(&name) {
             return Err(field_error(&join(path, "dependencies"), "names the can itself"));

@@ -1,212 +1,251 @@
-//! The texts of the licences a can may use (specification section 5), and whether
-//! a LICENSE file is one of them.
+//! The licences a can may be under (specification section 5): every one of the SPDX licence list that the OSI has
+//! approved or the FSF calls free, alone or in an expression; the texts that a can under it holds, and whether its
+//! licence files are those; and what it asks of whoever passes on a program made with the can.
 //!
-//! Each identifier of `rack_schema::LICENSES` has its text, from the SPDX licence list. In a
-//! template, `<<copyright>>` and `<<holder>>` stand for the copyright lines and the holder's name,
-//! which differ from library to library. Apache-2.0's is the licence's own text, whose appendix's
-//! copyright line is the field.
+//! The decisions are the Lean model's (`formal/RackFormal/Licences.lean`), definition by definition: [`Table::refuse`],
+//! [`Table::texts`], [`fault`], [`Table::offers`] and [`Table::asks`]. A defect is fixed in the model first. What the
+//! model takes as given is here: the table, which `examples/spdx.rs` makes from SPDX's list, and
+//! which texts a file is made of ([`Table::made_of`]).
 
+use std::collections::BTreeMap;
+use std::io::Read;
 use std::sync::OnceLock;
 
-/// The copyright line of Apache-2.0's appendix.
-pub const APACHE_COPYRIGHT: &str = "Copyright [yyyy] [name of copyright owner]";
+use rack_schema::{Expr, Term};
 
-/// The end of Apache-2.0's terms, before the appendix that shows how to apply it.
-const APACHE_END: &str = "END OF TERMS AND CONDITIONS";
+mod text;
+use text::{Letters, Part};
 
-/// The most a field may hold, in characters.
-const WILDCARD_MAX: usize = 1000;
+/// The one licence file that every released rack takes in a can.
+pub const LICENSE_FILE: &str = "LICENSE";
 
-const TEXTS: &[(&str, &str)] = &[
-    ("Apache-2.0", include_str!("../texts/Apache-2.0.txt")),
-    ("MIT", include_str!("../texts/MIT.txt")),
-    ("BSD-2-Clause", include_str!("../texts/BSD-2-Clause.txt")),
-    ("BSD-3-Clause", include_str!("../texts/BSD-3-Clause.txt")),
-    ("ISC", include_str!("../texts/ISC.txt")),
-    ("Zlib", include_str!("../texts/Zlib.txt")),
-];
+/// Whether a file of a crate's folder, or of its repository's root, has a licence's name.
+pub fn is_licence_file(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    !name.contains('/') && ["LICENSE", "LICENCE", "COPYING", "UNLICENSE"].iter().any(|l| name.starts_with(l))
+}
 
 /// The text of the Apache License 2.0, as the Apache Software Foundation publishes it.
 pub fn apache2() -> &'static [u8] {
     include_bytes!("../texts/Apache-2.0.txt")
 }
 
-/// Why rack's licence texts cannot be read.
+/// The letters and digits of a text, as the table's templates have them.
+#[doc(hidden)]
+pub fn letters(s: &str) -> String {
+    text::letters(s)
+}
+
+/// What the table says of a licence's identifier: the model's `Standing`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(pub String);
+pub enum Standing {
+    /// It is an open-source licence, with the keys of the texts that a can under it holds.
+    Taken { texts: Vec<String>, asks: bool },
+    /// SPDX has withdrawn it, since it does not say which of these is meant.
+    Unclear { choices: Vec<String> },
+    /// Neither the OSI has approved it nor the FSF calls it free.
+    NotOpen,
+}
 
-impl std::fmt::Display for Error {
+/// Why no can is taken under an expression: the model's `Refusal`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    UnknownLicence(String),
+    UnclearLicence(String, Vec<String>),
+    NotOpen(String),
+    UnknownException(String),
+}
+
+impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Error {}
-
-/// The template of a licence: its text with the fields marked, or `None` for an identifier rack
-/// has no text of.
-pub fn template(id: &str) -> Result<Option<String>, Error> {
-    let Some((_, text)) = TEXTS.iter().find(|(i, _)| *i == id) else {
-        return Ok(None);
-    };
-    if id != "Apache-2.0" {
-        return Ok(Some(text.to_string()));
-    }
-    if !text.contains(APACHE_COPYRIGHT) {
-        return Err(Error("the Apache-2.0 text has no appendix copyright line".into()));
-    }
-    Ok(Some(text.replacen(APACHE_COPYRIGHT, "<<copyright>>", 1)))
-}
-
-/// Folds case and collapses every run of white space to one space, so that a licence's line
-/// breaks and indentation do not matter.
-fn normalize(s: &str) -> String {
-    let lower: String = s.chars().flat_map(char::to_lowercase).collect();
-    lower.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A licence template over normalized text: literal pieces, each field between two of them
-/// standing for 1 to 1000 characters.
-struct Pattern {
-    pieces: Vec<String>,
-}
-
-/// The fields of a normalized template: `<<` then one or more of a-z then `>>`.
-fn split_fields(norm: &str) -> Vec<String> {
-    let b = norm.as_bytes();
-    let mut pieces = Vec::new();
-    let mut last = 0;
-    let mut i = 0;
-    while i + 1 < b.len() {
-        if b[i] == b'<' && b[i + 1] == b'<' {
-            let mut j = i + 2;
-            while j < b.len() && b[j].is_ascii_lowercase() {
-                j += 1;
-            }
-            if j > i + 2 && j + 1 < b.len() && b[j] == b'>' && b[j + 1] == b'>' {
-                pieces.push(norm[last..i].to_string());
-                last = j + 2;
-                i = j + 2;
-                continue;
-            }
+        match self {
+            Refusal::UnknownLicence(id) => write!(f, "{id} is no licence of the SPDX list {}: https://spdx.org/licenses has them", table().version),
+            Refusal::UnclearLicence(id, choices) => write!(f, "{id} does not say which licence is meant: say {}", choices.join(" or ")),
+            Refusal::NotOpen(id) => write!(f, "{id} is not an open-source licence: neither the OSI has approved it nor the FSF calls it free"),
+            Refusal::UnknownException(id) => write!(f, "{id} is no exception of the SPDX list {}: https://spdx.org/licenses/exceptions-index.html has them", table().version),
         }
-        i += 1;
-    }
-    pieces.push(norm[last..].to_string());
-    pieces
-}
-
-impl Pattern {
-    fn compile(text: &str) -> Pattern {
-        Pattern { pieces: split_fields(&normalize(text)) }
-    }
-
-    /// Whether the normalized text is the template, whole.
-    fn matches(&self, norm: &str) -> bool {
-        let Some(rest) = norm.strip_prefix(self.pieces[0].as_str()) else {
-            return false;
-        };
-        let mut reachable = vec![norm.len() - rest.len()];
-        for piece in &self.pieces[1..] {
-            let mut next = Vec::new();
-            for &start in &reachable {
-                // Each end of a field of 1 to 1000 characters, followed by the piece.
-                for (count, (offset, c)) in norm[start..].char_indices().enumerate() {
-                    if count == WILDCARD_MAX {
-                        break;
-                    }
-                    let end = start + offset + c.len_utf8();
-                    if norm[end..].starts_with(piece.as_str()) {
-                        next.push(end + piece.len());
-                    }
-                }
-            }
-            next.sort_unstable();
-            next.dedup();
-            if next.is_empty() {
-                return false;
-            }
-            reachable = next;
-        }
-        reachable.contains(&norm.len())
     }
 }
 
-fn patterns() -> &'static Result<Vec<(&'static str, Vec<Pattern>)>, Error> {
-    static PATTERNS: OnceLock<Result<Vec<(&'static str, Vec<Pattern>)>, Error>> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        let mut out = Vec::new();
-        for &id in rack_schema::LICENSES {
-            let text = template(id)?.ok_or_else(|| Error(format!("rack has no text of {id}")))?;
-            let mut texts = vec![text.clone()];
-            // Apache-2.0 is often distributed without its appendix, which only shows how to
-            // apply the licence.
-            if id == "Apache-2.0" {
-                let i = text.find(APACHE_END).ok_or_else(|| Error("the Apache-2.0 template has no END OF TERMS AND CONDITIONS".into()))?;
-                texts.push(text[..i + APACHE_END.len()].to_string());
-            }
-            out.push((id, texts.iter().map(|t| Pattern::compile(t)).collect()));
-        }
-        Ok(out)
+impl std::error::Error for Refusal {}
+
+/// A can's licence file, with the keys of the texts it is made of, one after another, or none when it is not made of
+/// licence texts alone: the model's `File`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File {
+    pub name: String,
+    pub holds: Vec<String>,
+}
+
+/// What is wrong with a can's licence files: the model's `Fault`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    /// The can's licence is one of the first by itself, so its text stands in LICENSE alone.
+    NotInLicense(String),
+    /// A file is something else than texts of the licences that rack.toml declares.
+    OtherText(String),
+    /// No file has these texts.
+    Missing(Vec<String>),
+}
+
+/// What a licence asks of whoever passes on a program made with a can under it: the licences that ask something, and
+/// those that this rack does not know. Both are empty when it asks nothing. The model's `Asks`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asks {
+    pub asking: Vec<String>,
+    pub unknown: Vec<String>,
+}
+
+impl Asks {
+    pub fn is_nothing(&self) -> bool {
+        self.asking.is_empty() && self.unknown.is_empty()
+    }
+
+    fn and(self, other: Asks) -> Asks {
+        Asks { asking: [self.asking, other.asking].concat(), unknown: [self.unknown, other.unknown].concat() }
+    }
+}
+
+/// What this rack knows of the SPDX licence list.
+#[derive(Debug, Clone)]
+pub struct Table {
+    /// The version of the list.
+    pub version: String,
+    pub licences: BTreeMap<String, Standing>,
+    /// The key of each exception's text.
+    pub exceptions: BTreeMap<String, String>,
+    templates: BTreeMap<String, Vec<Part>>,
+}
+
+/// The table that this rack carries.
+pub fn table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut data = String::new();
+        flate2::read::GzDecoder::new(&include_bytes!("../spdx/table.gz")[..]).read_to_string(&mut data).expect("rack's table of licences is whole");
+        Table::read(&data)
     })
 }
 
-/// Whether a LICENSE file's text is the licence with SPDX identifier `id`: its text, apart from
-/// case, white space and the copyright lines.
-pub fn matches(id: &str, text: &[u8]) -> Result<bool, Error> {
-    let all = patterns().as_ref().map_err(Clone::clone)?;
-    let Some((_, patterns)) = all.iter().find(|(i, _)| *i == id) else {
-        return Ok(false);
-    };
-    let norm = normalize(&String::from_utf8_lossy(text));
-    Ok(patterns.iter().any(|p| p.matches(&norm)))
+impl Table {
+    /// Reads the table as `examples/spdx.rs` writes it.
+    #[doc(hidden)]
+    pub fn read(data: &str) -> Table {
+        let mut t = Table { version: String::new(), licences: BTreeMap::new(), exceptions: BTreeMap::new(), templates: BTreeMap::new() };
+        let split = |s: &str| s.split(',').map(str::to_string).collect::<Vec<_>>();
+        for line in data.lines() {
+            let words: Vec<&str> = line.split(' ').collect();
+            match words[..] {
+                ["V", version] => t.version = version.into(),
+                ["L", id, asks, texts] => drop(t.licences.insert(id.into(), Standing::Taken { texts: split(texts), asks: asks == "asks" })),
+                ["U", id, choices] => drop(t.licences.insert(id.into(), Standing::Unclear { choices: split(choices) })),
+                ["N", id] => drop(t.licences.insert(id.into(), Standing::NotOpen)),
+                ["X", id, key] => drop(t.exceptions.insert(id.into(), key.into())),
+                ["T", key, template] => drop(t.templates.insert(key.into(), text::read(template))),
+                _ => panic!("rack's table of licences has a line it cannot read: {line:.60}"),
+            }
+        }
+        t
+    }
+
+    fn refuse_term(&self, x: &Term) -> Option<Refusal> {
+        match self.licences.get(&x.licence) {
+            None => Some(Refusal::UnknownLicence(x.licence.clone())),
+            Some(Standing::Unclear { choices }) => Some(Refusal::UnclearLicence(x.licence.clone(), choices.clone())),
+            Some(Standing::NotOpen) => Some(Refusal::NotOpen(x.licence.clone())),
+            Some(Standing::Taken { .. }) => x.exception.as_ref().filter(|e| !self.exceptions.contains_key(*e)).map(|e| Refusal::UnknownException(e.clone())),
+        }
+    }
+
+    /// Why no can is taken under an expression, by its first licence that is refused.
+    pub fn refuse(&self, e: &Expr) -> Option<Refusal> {
+        match e {
+            Expr::Term(x) => self.refuse_term(x),
+            Expr::Both(a, b) | Expr::Either(a, b) => self.refuse(a).or_else(|| self.refuse(b)),
+        }
+    }
+
+    /// The keys of the texts that a can under an expression holds: that of every licence it names, also of one that is
+    /// offered as a choice, since the choice is its user's.
+    pub fn texts(&self, e: &Expr) -> Vec<String> {
+        match e {
+            Expr::Term(x) => {
+                let mut texts = match self.licences.get(&x.licence) {
+                    Some(Standing::Taken { texts, .. }) => texts.clone(),
+                    _ => vec![],
+                };
+                texts.extend(x.exception.as_ref().and_then(|e| self.exceptions.get(e)).cloned());
+                texts
+            }
+            Expr::Both(a, b) | Expr::Either(a, b) => [self.texts(a), self.texts(b)].concat(),
+        }
+    }
+
+    /// The choices that an expression gives and whose texts are all there: when another text is missing, each of these may
+    /// be declared alone.
+    pub fn offers(&self, there: &[String], e: &Expr) -> Vec<Expr> {
+        let Expr::Either(a, b) = e else { return vec![] };
+        let of = |x: &Expr| if self.texts(x).iter().all(|t| there.contains(t)) { vec![x.clone()] } else { self.offers(there, x) };
+        [of(a), of(b)].concat()
+    }
+
+    /// What an expression asks. Its choice is free, so it asks nothing if one of its choices does.
+    pub fn asks(&self, e: &Expr) -> Asks {
+        match e {
+            Expr::Term(x) => match self.licences.get(&x.licence) {
+                Some(Standing::Taken { asks: true, .. }) => Asks { asking: vec![x.licence.clone()], unknown: vec![] },
+                Some(Standing::Taken { asks: false, .. }) => Asks::default(),
+                _ => Asks { asking: vec![], unknown: vec![x.licence.clone()] },
+            },
+            Expr::Both(a, b) => self.asks(a).and(self.asks(b)),
+            Expr::Either(a, b) => {
+                let (a, b) = (self.asks(a), self.asks(b));
+                if a.is_nothing() || b.is_nothing() { Asks::default() } else { a.and(b) }
+            }
+        }
+    }
+
+    /// The keys of the known texts that a file is made of, one after another: of those `needed` if it is made of them
+    /// alone, since some licences have one text. Otherwise the line of the file, from 1, from which on it is no known text.
+    pub fn made_of(&self, needed: &[String], data: &[u8]) -> Result<Vec<String>, usize> {
+        let file = String::from_utf8_lossy(data);
+        let letters = Letters::of(&file);
+        if letters.is_empty() {
+            return Err(1);
+        }
+        let of = |keep: &dyn Fn(&str) -> bool| {
+            let texts: Vec<(&str, &[Part])> = self.templates.iter().filter(|(key, _)| keep(key)).map(|(key, parts)| (key.as_str(), &parts[..])).collect();
+            letters.made_of(&texts).map(|keys| keys.into_iter().map(str::to_string).collect::<Vec<_>>())
+        };
+        of(&|key| needed.iter().any(|n| n == key)).or_else(|_| of(&|_| true)).map_err(|far| {
+            let at = letters.origin(far.min(letters.len() - 1)).unwrap_or(0);
+            file[..at].matches('\n').count() + 1
+        })
+    }
+}
+
+/// Whether a file is made of the texts needed and of nothing else.
+pub fn fits(needed: &[String], f: &File) -> bool {
+    !f.holds.is_empty() && f.holds.iter().all(|t| needed.contains(t))
+}
+
+/// The texts needed that no file has.
+pub fn lacking(needed: &[String], files: &[File]) -> Vec<String> {
+    needed.iter().filter(|t| !files.iter().any(|f| f.holds.contains(t))).cloned().collect()
+}
+
+/// What is wrong with the licence files of a can under `e`, if anything is.
+pub fn fault(t: &Table, e: &Expr, files: &[File]) -> Option<Fault> {
+    if let Some(f) = files.iter().find(|f| e.is_first() && f.name != LICENSE_FILE) {
+        return Some(Fault::NotInLicense(f.name.clone()));
+    }
+    let needed = t.texts(e);
+    if let Some(f) = files.iter().find(|f| !fits(&needed, f)) {
+        return Some(Fault::OtherText(f.name.clone()));
+    }
+    let missing = lacking(&needed, files);
+    (!missing.is_empty()).then_some(Fault::Missing(missing))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rack_schema::LICENSES;
-
-    fn filled(id: &str) -> String {
-        if id == "Apache-2.0" {
-            return String::from_utf8(apache2().to_vec()).unwrap();
-        }
-        template(id).unwrap().unwrap().replace("<<copyright>>", "Copyright (c) 2026 Example Authors").replace("<<holder>>", "Example Authors")
-    }
-
-    // Each licence's LICENSE matches its own identifier, with any copyright lines, and no other.
-    #[test]
-    fn test_matches() {
-        for id in LICENSES {
-            for other in LICENSES {
-                let ok = matches(other, filled(id).as_bytes()).unwrap();
-                assert_eq!(ok, id == other, "{id}'s text matches {other}: {ok}");
-            }
-        }
-        // Reflowed and with the appendix filled in, Apache-2.0 still matches; its terms alone do
-        // too.
-        let apache = filled("Apache-2.0").replace(APACHE_COPYRIGHT, "Copyright 2026 Example Authors");
-        let reflowed = apache.split_whitespace().collect::<Vec<_>>().join("\n");
-        assert!(matches("Apache-2.0", reflowed.as_bytes()).unwrap(), "a filled-in, reflowed Apache-2.0 does not match");
-        let full = filled("Apache-2.0");
-        let terms = &full[..full.find(APACHE_END).unwrap() + APACHE_END.len()];
-        assert!(matches("Apache-2.0", terms.as_bytes()).unwrap(), "Apache-2.0's terms without the appendix do not match");
-        let evil = filled("MIT") + "\nAlso, you may not use this for evil.\n";
-        assert!(!matches("MIT", evil.as_bytes()).unwrap(), "MIT with an added condition matches");
-    }
-
-    // A copyright field holds at most 1000 characters.
-    #[test]
-    fn test_field_is_bounded() {
-        let text = |n: usize| template("MIT").unwrap().unwrap().replace("<<copyright>>", &"c".repeat(n));
-        assert!(matches("MIT", text(1000).as_bytes()).unwrap());
-        assert!(!matches("MIT", text(1001).as_bytes()).unwrap());
-    }
-
-    // The embedded Apache-2.0 text is the repository's own LICENSE.
-    #[test]
-    fn test_apache2_is_the_repositorys_license() {
-        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE")).unwrap();
-        assert!(data == apache2(), "the embedded Apache-2.0 text differs from LICENSE");
-    }
-}
+mod tests;

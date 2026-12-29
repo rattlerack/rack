@@ -9,15 +9,15 @@ use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
 use rack_schema::{Manifest, CanRecord, ReadFrom, ToolchainBazel, ToolchainManifest, ToolchainTools};
 
-/// The files a can may hold at its root (section 8.4).
-const CAN_TOP_FILES: [&str; 6] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
+/// The files a can may hold at its root beside its licence files (section 8.4).
+const CAN_TOP_FILES: [&str; 5] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "NOTICE", "README.md"];
 
 /// Whether a can may hold a file at `p`: one of its root files, Rattle or Rust source under
 /// src/, or AnTT under specs/, proofs/ or lemmas/. A BUILD or .bzl file anywhere else, a build
 /// script or any other file is refused: a can brings no rules of its own.
 fn allowed_can_path(p: &str) -> bool {
     let Some((top, _)) = p.split_once('/') else {
-        return CAN_TOP_FILES.contains(&p);
+        return CAN_TOP_FILES.contains(&p) || rack_publish::is_licence_file(p);
     };
     let ext = extension(p);
     match top {

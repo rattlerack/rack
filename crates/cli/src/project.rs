@@ -703,14 +703,19 @@ fn recipe(s: &Session) -> Result<Option<PathBuf>> {
     s.line.one("recipe").map(|file| s.path("recipe", file)).transpose()
 }
 
+/// The licence files that the line names as left out of the can.
+fn leave_out(s: &Session) -> Vec<String> {
+    s.line.one("leave-out").map(|paths| paths.split(',').map(str::to_string).collect()).unwrap_or_default()
+}
+
 pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
     let out = s.path("out", &out)?;
     let m = s.manager()?;
     let (e, dir) = (workflow_env(s.ctx, m), s.ctx.cwd()?);
     let r = match recipe(s)? {
-        None => rack_workflow::can_prepare(&e, &dir, &out)?,
-        Some(recipe) => rack_workflow::can_prepare_by_recipe(&e, &dir, &recipe, &out)?,
+        None => rack_workflow::can_prepare(&e, &dir, &leave_out(s), &out)?,
+        Some(recipe) => rack_workflow::can_prepare_by_recipe(&e, &dir, &recipe, &leave_out(s), &out)?,
     };
     let archive = r.archive_path.to_string_lossy().into_owned();
     let version = r.version.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
@@ -725,8 +730,8 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
 pub(crate) fn can_list(s: &Session) -> Result<Answer> {
     let dir = s.ctx.cwd()?;
     let list = match recipe(s)? {
-        None => rack_workflow::can_list(&dir)?,
-        Some(recipe) => rack_workflow::can_list_by_recipe(&dir, &recipe)?,
+        None => rack_workflow::can_list(&dir, &leave_out(s))?,
+        Some(recipe) => rack_workflow::can_list_by_recipe(&dir, &recipe, &leave_out(s))?,
     };
     let (repository, commit, differences) = match &list.compared {
         Compared::NoRepository => (false, J::Null, &[][..]),

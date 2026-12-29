@@ -60,8 +60,10 @@ Rattle's NOTICE says: "This product includes software developed at Anthropic PBC
 skills/LICENSE and skills/NOTICE go into the project with them.
 docs/reference/rattle-errors.md is adapted from the same skills/, under the same licence.
 
-crates/licenses/texts/ holds the texts of the licences a can may
-use, from the SPDX License List.
+crates/licenses/spdx/table.gz holds the licences a can may be under and
+templates of their texts, made from the SPDX License List 3.29.0,
+github.com/spdx/license-list-data; crates/licenses/texts/ has the text of the
+Apache License, and crates/licenses/testdata/ licences as their makers publish them.
 
 crates/registrytest/src/https.rs: its test server's reading of requests is
 adapted from QuickRust's test server (src/net.rs, module testserver),

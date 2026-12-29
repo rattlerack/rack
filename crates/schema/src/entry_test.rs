@@ -98,3 +98,24 @@ fn refuses_by_field_and_line() {
     assert!(Entry::parse("Hex", entry().as_bytes()).is_err(), "a name that is no can's");
     assert!(matches!(parse(&format!("{}#{}", entry(), "x".repeat(MAX_ENTRY_BYTES))), Err(Error::TooLarge { .. })));
 }
+
+// The licence files that a version leaves out are named, each once, and read back.
+#[test]
+fn reads_the_licence_files_that_are_left_out() {
+    let with = |line: &str| parse(&entry().replace("yanked = ", &format!("{line}yanked = ")));
+    assert!(with("").unwrap().versions[0].left_out.is_empty());
+    let e = with("licences-left-out = [\"LICENSE\", \"crates/hexbite/COPYING\"]\n").unwrap();
+    assert_eq!(e.versions[0].left_out, ["LICENSE", "crates/hexbite/COPYING"]);
+    let text = format!("schema = 1\nowner = \"alice\"\nowner-id = 583231\n\n{}\n{}", e.versions[0].text(), e.versions[1].text());
+    assert_eq!(parse(&text).unwrap(), e);
+    for (line, why) in [
+        ("licences-left-out = []\n", "must name 1 to 32"),
+        ("licences-left-out = \"LICENSE\"\n", "must be a list of strings"),
+        ("licences-left-out = [1]\n", "must be a list of strings"),
+        ("licences-left-out = [\"LICENSE\", \"LICENSE\"]\n", "names \"LICENSE\" twice"),
+        ("licences-left-out = [\"../LICENSE\"]\n", "licences-left-out"),
+    ] {
+        let e = with(line).unwrap_err().to_string();
+        assert!(e.contains(why), "{line}: {e}");
+    }
+}

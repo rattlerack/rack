@@ -191,7 +191,11 @@ pub struct Git {
     program: OsString,
 }
 
+/// A file with a licence's name: its bytes, or what it is instead of a file.
+pub(crate) type LicenceFile = (String, std::result::Result<Vec<u8>, String>);
+
 /// One entry of a commit's tree, by its path under the folder listed.
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub path: String,
     mode: String,
@@ -350,11 +354,31 @@ impl Git {
                 return Err(policy_error(RULE_FILES, top, format!("{top} differs only in case from {want}, a can's own")));
             }
         }
-        let files = self.read_files(entries.into_iter().filter(|e| in_can(&e.path)).collect(), "")?;
+        let manifest = entries.iter().find(|e| e.path == rack_project::MANIFEST_FILE && e.kind == "blob").map(|e| self.run(&["cat-file", "blob", &e.object])).transpose()?;
+        let beside = self.entries(&v.commit, &prefix, false)?;
+        let terms = crate::recipe::author_terms(manifest.as_deref(), &v.folder, &v.left_out, &self.licence_files(&beside)?)?;
+        let ours = |p: &str| if rack_licenses::is_licence_file(p) { terms.iter().any(|t| t == p) } else { in_can(p) };
+        let files = self.read_files(entries.into_iter().filter(|e| ours(&e.path)).collect(), "")?;
         if files.is_empty() {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
         }
         Ok(Tree::new(files))
+    }
+
+    /// Those of a folder's entries that have a licence's name, each with its bytes, or what it is instead of a file.
+    pub(crate) fn licence_files(&self, entries: &[Entry]) -> Result<Vec<LicenceFile>> {
+        let named = entries.iter().filter(|e| rack_licenses::is_licence_file(&e.path));
+        named
+            .map(|e| {
+                let data = match (e.kind.as_str(), e.mode.as_str()) {
+                    ("blob", "120000") => Err("is a link: a can holds regular files only".to_string()),
+                    ("blob", _) => Ok(self.run(&["cat-file", "blob", &e.object])?),
+                    ("tree", _) => Err("is a folder, not a file".to_string()),
+                    (kind, _) => Err(format!("is a {kind}, not a file")),
+                };
+                Ok((e.path.clone(), data))
+            })
+            .collect()
     }
 
     /// Checks that this is a clone of the repository that a version names, and that its commit is on a

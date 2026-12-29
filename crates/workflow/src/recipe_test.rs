@@ -66,11 +66,11 @@ fn a_library_is_prepared_by_a_recipe() {
     let (clone, recipe) = authors(&f);
     let (dir, before, out) = (clone.join("lib"), files(&clone), f.temp("prepared"));
 
-    let list = can_list_by_recipe(&dir, &recipe).unwrap();
+    let list = can_list_by_recipe(&dir, &recipe, &[]).unwrap();
     assert_eq!((&list.from_root[..], &list.left_out[..]), (&["LICENSE".to_string(), "NOTICE".to_string()][..], &["BUILD.bazel".to_string()][..]));
     assert_eq!(list.tree.get("NOTICE"), Some(NOTICE.as_bytes()));
 
-    let (made, ran) = with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &out).unwrap());
+    let (made, ran) = with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &[], &out).unwrap());
     assert_eq!(ran, ["build //:wire"]);
     let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
     assert!(said.contains("NOTICE is the one at the root of the author's repository") && said.contains("not in the can: BUILD.bazel"), "{said}");
@@ -93,12 +93,12 @@ fn a_recipe_for_a_library_whose_allowances_are_not_declared_says_so() {
     let f = Fixture::new();
     let (clone, recipe) = authors(&f);
     let dir = clone.join("lib");
-    with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &f.temp("declared")).unwrap());
+    with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &[], &f.temp("declared")).unwrap());
     assert!(!f.said().contains("Allows.antt"), "{}", f.said());
 
     git(&clone, &["rm", "-q", "lib/specs/Allows.antt"]);
     git(&clone, &["commit", "-q", "-m", "no allowances"]);
-    with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &f.temp("undeclared")).unwrap());
+    with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &[], &f.temp("undeclared")).unwrap());
     let said = f.said();
     let warned: Vec<&str> = said.lines().filter(|l| l.contains("specs/Allows.antt")).collect();
     let [warned] = warned[..] else { panic!("{said}") };
@@ -112,7 +112,7 @@ fn a_recipe_that_fails_leaves_its_log_and_no_table() {
     let f = Fixture::new();
     let (clone, recipe) = authors(&f);
     let (dir, before, out) = (clone.join("lib"), files(&clone), f.temp("prepared"));
-    let prepare = |out: &Path| with(&f, "the theorem of a test", |e| can_prepare_by_recipe(e, &dir, &recipe, out)).0;
+    let prepare = |out: &Path| with(&f, "the theorem of a test", |e| can_prepare_by_recipe(e, &dir, &recipe, &[], out)).0;
     want_code("--out in the clone, beside the library", prepare(&clone.join("prepared")), Code::InvalidArgument, "inside the author's repository");
     let link = f.temp("link");
     std::os::unix::fs::symlink(&clone, &link).unwrap();

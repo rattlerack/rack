@@ -723,7 +723,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     git(&clone, &["remote", "add", "origin", "https://github.com/alice/hexbite"]);
     git(&clone, &["add", "-A"]);
     git(&clone, &["commit", "-q", "-m", "hexbite 1.0.0"]);
-    let source = rack_publish::source_of(&clone, &rack_publish::compare_with_commit(&clone, &tree).unwrap()).unwrap().unwrap();
+    let source = rack_publish::source_of(&clone, &rack_publish::compare_with_commit(&clone, &tree).unwrap(), &[]).unwrap().unwrap();
     let prepared = rack_publish::prepare(&tree, &syn.manifest, Some(&source), &f.home.path().join("prepared")).unwrap();
     let index = f.home.path().join("index");
     std::fs::create_dir_all(index.join(rack_publish::CANS_DIR)).unwrap();

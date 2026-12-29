@@ -168,7 +168,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
         None => From::Author(git.read_version(v)?),
         Some((recipe, file)) => {
             git.check_source(v)?;
-            From::Recipe(Box::new(git.package(&v.commit, &v.folder, recipe, &file)?))
+            From::Recipe(Box::new(git.package(&v.commit, &v.folder, recipe, &file, &v.left_out)?))
         }
     };
     let selected = match &from {

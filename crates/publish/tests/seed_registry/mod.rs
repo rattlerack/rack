@@ -151,7 +151,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         git(&clone, step, &["commit", "-q", "-m", &format!("{name} 1.0.0")]);
         let repository = format!("https://github.com/{owner}/{name}");
         git(&clone, step, &["remote", "add", "origin", &repository]);
-        let archive = pack(name, "1.0.0", &read_project(&clone).unwrap()).unwrap();
+        let archive = pack(name, "1.0.0", &read_project(&clone, &[]).unwrap()).unwrap();
         let v = EntryVersion {
             version: "1.0.0".into(),
             repository,
@@ -159,6 +159,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             commit: git(&clone, step, &["rev-parse", "HEAD"]),
             sha256: rack_project::sha256(&archive),
             recipe: None,
+            left_out: vec![],
             state: Status::Active,
             reason: None,
         };
