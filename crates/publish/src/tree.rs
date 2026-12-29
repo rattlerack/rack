@@ -100,7 +100,7 @@ fn walk(root: &Path, dir: &Path, skip: &dyn Fn(&str) -> bool, files: &mut Vec<Fi
             return Err(policy_error(RULE_FILES, &rel, format!("{rel} is not a regular file")));
         }
         // What only a build script reads may be a program of its own, such as a configure. The archive has it as any other file.
-        if meta.permissions().mode() & 0o111 != 0 && in_can(&rel) {
+        if meta.permissions().mode() & 0o111 != 0 && plain(&rel) {
             return Err(policy_error(RULE_FILES, &rel, format!("{rel} is executable: a can holds no executable file")));
         }
         if meta.len() > MAX_FILE_BYTES as u64 {
@@ -197,12 +197,21 @@ pub struct Git {
     program: OsString,
 }
 
+/// A file with a licence's name: its bytes, or what it is instead of a file.
+pub(crate) type LicenceFile = (String, std::result::Result<Vec<u8>, String>);
+
 /// One entry of a commit's tree, by its path under the folder listed.
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub path: String,
     mode: String,
     pub kind: String,
     object: String,
+}
+
+/// Whether a file is one that no can has executable: only what a build script reads may be.
+fn plain(p: &str) -> bool {
+    in_can(p) || rack_licenses::is_licence_file(p)
 }
 
 impl Git {
@@ -293,7 +302,7 @@ impl Git {
     /// How the can files `t`, read from this repository's folder `self.dir`, differ from the
     /// ones that HEAD has there: their bytes and modes, whatever git's index, filters and
     /// configuration say of them.
-    pub fn compare(&self, t: &Tree) -> Result<Compared> {
+    pub fn compare(&self, t: &Tree, licence: &dyn Fn(&str) -> bool) -> Result<Compared> {
         let prefix = self.run(&["rev-parse", "--show-prefix"])?;
         let prefix = String::from_utf8_lossy(prefix.strip_suffix(b"\n").unwrap_or(&prefix)).into_owned();
         let commit = match self.run(&["rev-parse", "--verify", "HEAD^{commit}"]) {
@@ -304,12 +313,12 @@ impl Git {
         let entries = self.entries(&commit, &prefix, true)?;
         // The files here say whether there is a build script: where the commit lacks it, that is the difference to tell.
         let extent = Extent::of(entries.iter().map(|e| e.path.as_str()).chain(t.files.iter().map(|f| f.path.as_str())));
-        let mut entries: BTreeMap<String, Entry> = entries.into_iter().filter(|e| extent.has(&e.path)).map(|e| (e.path.clone(), e)).collect();
+        let mut entries: BTreeMap<String, Entry> = entries.into_iter().filter(|e| if rack_licenses::is_licence_file(&e.path) { licence(&e.path) } else { extent.has(&e.path) }).map(|e| (e.path.clone(), e)).collect();
         let mut differences = Vec::new();
         for f in &t.files {
             let state = match entries.remove(&f.path) {
                 None => FileState::NotCommitted,
-                Some(e) if e.kind != "blob" || !(e.mode == "100644" || (e.mode == "100755" && !in_can(&e.path))) => FileState::Mode,
+                Some(e) if e.kind != "blob" || !(e.mode == "100644" || (e.mode == "100755" && !plain(&e.path))) => FileState::Mode,
                 Some(e) if self.run(&["cat-file", "blob", &e.object])? != f.data => FileState::Changed,
                 Some(_) => continue,
             };
@@ -365,11 +374,31 @@ impl Git {
             }
         }
         let extent = Extent::of(entries.iter().map(|e| e.path.as_str()));
-        let files = self.read_files(entries.into_iter().filter(|e| extent.has(&e.path)).collect(), "")?;
+        let manifest = entries.iter().find(|e| e.path == rack_project::MANIFEST_FILE && e.kind == "blob").map(|e| self.run(&["cat-file", "blob", &e.object])).transpose()?;
+        let beside = self.entries(&v.commit, &prefix, false)?;
+        let terms = crate::recipe::author_terms(manifest.as_deref(), &v.folder, &v.left_out, &self.licence_files(&beside)?)?;
+        let ours = |p: &str| if rack_licenses::is_licence_file(p) { terms.iter().any(|t| t == p) } else { extent.has(p) };
+        let files = self.read_files(entries.into_iter().filter(|e| ours(&e.path)).collect(), "")?;
         if files.is_empty() {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
         }
         Ok(Tree::new(files))
+    }
+
+    /// Those of a folder's entries that have a licence's name, each with its bytes, or what it is instead of a file.
+    pub(crate) fn licence_files(&self, entries: &[Entry]) -> Result<Vec<LicenceFile>> {
+        let named = entries.iter().filter(|e| rack_licenses::is_licence_file(&e.path));
+        named
+            .map(|e| {
+                let data = match (e.kind.as_str(), e.mode.as_str()) {
+                    ("blob", "120000") => Err("is a link: a can holds regular files only".to_string()),
+                    ("blob", _) => Ok(self.run(&["cat-file", "blob", &e.object])?),
+                    ("tree", _) => Err("is a folder, not a file".to_string()),
+                    (kind, _) => Err(format!("is a {kind}, not a file")),
+                };
+                Ok((e.path.clone(), data))
+            })
+            .collect()
     }
 
     /// Checks that this is a clone of the repository that a version names, and that its commit is on a
@@ -404,7 +433,7 @@ impl Git {
             }
             match mode.as_str() {
                 "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is a link: a can holds regular files only"))),
-                "100755" if in_can(&p) => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is executable: a can holds no executable file"))),
+                "100755" if plain(&p) => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is executable: a can holds no executable file"))),
                 "100644" | "100755" => {}
                 _ => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} has git mode {mode}, not a regular file's"))),
             }

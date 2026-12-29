@@ -4,26 +4,47 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
+use rack_licenses::is_licence_file;
 use rack_schema::{EntryVersion, Manifest, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
 use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, Extent, check_can, in_can, miscased, policy_error};
+use crate::recipe::author_terms;
 use crate::snapshot::{prepare_out, unwritable};
 use crate::state::create_file;
-use crate::tree::{Compared, Git, Tree, read_dir};
+use crate::tree::{Compared, Git, Tree, read_dir, read_regular};
 
 /// Reads a library project's can tree: the root files a can may have and everything in its
 /// folders ([`in_can`]), and beside a build script every other file that git has or would add ([`Extent`]). What else the project has is not the can's: [`left_out`] names it. A
 /// root entry whose name is a can's but for its case is refused, since a filesystem that ignores
-/// case would take it for the can's own.
-pub fn read_project(dir: &Path) -> Result<Tree> {
+/// case would take it for the can's own. `licences_left_out` are the licence files, by their paths from the repository's
+/// root, that are not known texts and that the author leaves out knowingly.
+pub fn read_project(dir: &Path, licences_left_out: &[String]) -> Result<Tree> {
+    let mut licences = Vec::new();
     for (name, _) in root_entries(dir)? {
         if let Some(want) = miscased(&name) {
             return Err(policy_error(RULE_FILES, &name, format!("{name} differs only in case from {want}, a can's own: rename one of them")));
         }
+        if is_licence_file(&name) {
+            let path = dir.join(&name);
+            let meta = fs::symlink_metadata(&path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot inspect {}", path.display())))?;
+            let data = match meta.file_type() {
+                t if t.is_file() => Ok(read_regular(&path, meta.len())?),
+                t if t.is_dir() => Err("is a folder, not a file".to_string()),
+                t if t.is_symlink() => Err("is a link: a can holds regular files only".to_string()),
+                _ => Err("is no regular file".to_string()),
+            };
+            licences.push((name, data));
+        }
     }
+    licences.sort();
+    let manifest = rack_project::read_bounded(&dir.join(rack_project::MANIFEST_FILE), rack_schema::MAX_MANIFEST_BYTES as u64)?;
+    let terms = author_terms(manifest.as_deref(), &folder_of(dir)?, licences_left_out, &licences)?;
+    // Which licence files the can has is the licence's to say, whatever a build script may read.
+    let unlicensed = |rel: &str| is_licence_file(rel) && !terms.iter().any(|t| t == rel);
+    let licence = |rel: &str| is_licence_file(rel) && terms.iter().any(|t| t == rel);
     if !rack_project::project_has_script(dir)? {
-        return read_dir(dir, &|rel: &str| !in_can(rel));
+        return read_dir(dir, &|rel: &str| unlicensed(rel) || !(licence(rel) || in_can(rel)));
     }
     let paths = match repository(dir)? {
         (dir, Some(_)) => Git::new(dir).listed()?,
@@ -35,7 +56,14 @@ pub fn read_project(dir: &Path) -> Result<Tree> {
         // With each folder on the way, which is read for them.
         taken.extend(p.match_indices('/').map(|(i, _)| p[..i].to_string()).chain([p.clone()]));
     }
-    read_dir(dir, &|rel: &str| !in_can(rel) && !taken.contains(rel))
+    read_dir(dir, &|rel: &str| unlicensed(rel) || !(licence(rel) || in_can(rel) || taken.contains(rel)))
+}
+
+/// A project's folder from the root of its repository, or the root itself, also for a project in none.
+fn folder_of(dir: &Path) -> Result<String> {
+    let (dir, root) = repository(dir)?;
+    let below = root.as_ref().and_then(|root| dir.strip_prefix(root).ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(if below.is_empty() { rack_schema::ROOT_FOLDER.to_string() } else { below })
 }
 
 /// The files below a folder, by their paths from it, but for what is hidden.
@@ -58,7 +86,8 @@ pub fn left_out(dir: &Path, t: &Tree) -> Result<Vec<String>> {
     let packed: std::collections::BTreeSet<&str> = t.files.iter().filter_map(|f| f.path.split('/').next()).collect();
     let mut names: Vec<String> = root_entries(dir)?
         .into_iter()
-        .filter(|(name, _)| !in_can(name) && !packed.contains(name.as_str()) && name != ".git" && name != rack_project::STATE_DIR)
+        .filter(|(name, _)| if is_licence_file(name) { t.get(name).is_none() } else { !in_can(name) && !packed.contains(name.as_str()) })
+        .filter(|(name, _)| name != ".git" && name != rack_project::STATE_DIR)
         .map(|(name, folder)| if folder { format!("{name}/") } else { name })
         .collect();
     names.sort();
@@ -107,7 +136,11 @@ pub fn repository_root(dir: &Path) -> Result<PathBuf> {
 /// Compares a project's can tree, read from `dir`, with the commit its repository is at.
 pub fn compare_with_commit(dir: &Path, t: &Tree) -> Result<Compared> {
     match repository(dir)? {
-        (dir, Some(_)) => Git::new(dir).compare(t),
+        (dir, Some(_)) => {
+            // A licence file that the can leaves out is there; one that the commit has and the folder lacks is missing.
+            let licence = |p: &str| t.get(p).is_some() || !dir.join(p).exists();
+            Git::new(dir.clone()).compare(t, &licence)
+        }
         (_, None) => Ok(Compared::NoRepository),
     }
 }
@@ -184,14 +217,16 @@ pub struct Source {
     pub recipe: Option<String>,
     /// The cans below it that call C, where a recipe packages it.
     pub foreign: Vec<String>,
+    /// The author's licence files that are not known texts and are left out knowingly.
+    pub left_out: Vec<String>,
 }
 
 /// Where the can of the project at `dir` is, when that is a commit of a GitHub repository.
-pub fn source_of(dir: &Path, c: &Compared) -> Result<Option<Source>> {
+pub fn source_of(dir: &Path, c: &Compared, licences_left_out: &[String]) -> Result<Option<Source>> {
     let Compared::Commit { commit, .. } = c else { return Ok(None) };
     let git = Git::new(dir);
     let Some(repository) = git.origin() else { return Ok(None) };
-    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None, foreign: vec![] }))
+    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None, foreign: vec![], left_out: licences_left_out.to_vec() }))
 }
 
 /// The version's table for the can's entry in the index, in a prepared can's folder.
@@ -238,6 +273,7 @@ pub fn write_prepared(t: &Tree, toolchain: &ToolchainManifest, source: Option<&S
                 foreign: s.foreign.clone(),
                 // Whoever submits it knows what its script looks for.
                 packages: vec![],
+                left_out: s.left_out.clone(),
                 state: Status::Active,
                 reason: None,
             };

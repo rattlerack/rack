@@ -163,8 +163,8 @@ fn false_proof_is_never_published(rack: &Path, a: &Place, registry: &mut Registr
     let refused = a.cli(rack, &bad, 6, &["can", "prepare", "--out", work.join("bad-prepared").to_str().unwrap()]);
     assert_eq!(refused["code"], "PROOF_FAILED", "prepare of a false proof: {refused}");
     let unchecked = work.join("bad-unchecked");
-    let tree = read_project(&bad).unwrap();
-    let source = source_of(&bad, &compare_with_commit(&bad, &tree).unwrap()).unwrap();
+    let tree = read_project(&bad, &[]).unwrap();
+    let source = source_of(&bad, &compare_with_commit(&bad, &tree).unwrap(), &[]).unwrap();
     let (_, table) = prepare(&tree, toolchain, source.as_ref(), &unchecked).unwrap().version.unwrap();
     let listed = registry.list(a, &bad, INITIAL_VERSION, &table);
     let refused = a.cli(rack, site.path(), 6, &registry.build_args(&listed, &toolchain.id, &site.path().join("bad-build")));

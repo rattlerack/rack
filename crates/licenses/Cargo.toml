@@ -1,6 +1,6 @@
 [package]
 name = "rack-licenses"
-description = "The texts of the licences a can may use, and whether a LICENSE file is one of them"
+description = "The licences a can may be under, their texts, and whether its licence files are those"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,4 +9,5 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+flate2.workspace = true
 rack-schema.workspace = true

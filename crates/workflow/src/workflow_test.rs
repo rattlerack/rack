@@ -755,20 +755,20 @@ fn test_can_prepare_checks_before_the_build() {
     let e = f.env();
     let dir = f.project("demo_can", "lib");
     let out = f.temp("prepared");
-    want_code("no lock", can_prepare(&e, &dir, &out), Code::StaleLock, "rack lock");
+    want_code("no lock", can_prepare(&e, &dir, &[], &out), Code::StaleLock, "rack lock");
     lock_by_hand(&f, &dir);
-    want_code("--out in the project", can_prepare(&e, &dir, &dir.join("prepared")), Code::InvalidArgument, "inside the project");
-    want_code("--out the project itself", can_prepare(&e, &dir, &dir), Code::InvalidArgument, "inside the project");
+    want_code("--out in the project", can_prepare(&e, &dir, &[], &dir.join("prepared")), Code::InvalidArgument, "inside the project");
+    want_code("--out the project itself", can_prepare(&e, &dir, &[], &dir), Code::InvalidArgument, "inside the project");
 
     let license = dir.join(rack_publish::LICENSE_FILE);
     let original = std::fs::read(&license).unwrap();
     std::fs::write(&license, "All rights reserved.\n").unwrap();
-    let err = can_prepare(&e, &dir, &out).unwrap_err();
+    let err = can_prepare(&e, &dir, &[], &out).unwrap_err();
     assert_eq!(err.text("rule"), Some(rack_publish::RULE_LICENSE), "the refusal names no licence rule: {err}");
     want_code::<()>("a licence rack.toml does not declare", Err(err), Code::Policy, "LICENSE");
     std::fs::write(&license, original).unwrap();
 
-    want_code("a can that passes every check, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "no sandbox");
+    want_code("a can that passes every check, with no sandbox", can_prepare(&e, &dir, &[], &out), Code::UnsupportedHost, "no sandbox");
     let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
     assert!(said.contains("in no git repository") && said.contains("not in the can: .gitignore, rack.lock"), "{said}");
     assert!(!said.contains("Allows.antt"), "a new library declares its allowances: {said}");
@@ -786,24 +786,24 @@ fn test_can_prepare_checks_before_the_build() {
         assert!(run.expect("git runs").success(), "git {args:?}");
     };
     git(&["init", "-q"]);
-    want_code("a repository with no commit", can_prepare(&e, &dir, &out), Code::Policy, "no commit yet");
+    want_code("a repository with no commit", can_prepare(&e, &dir, &[], &out), Code::Policy, "no commit yet");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "can"]);
-    want_code("a committed can, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "no sandbox");
+    want_code("a committed can, with no sandbox", can_prepare(&e, &dir, &[], &out), Code::UnsupportedHost, "no sandbox");
     std::fs::write(dir.join("src/more.rt"), "// more\n").unwrap();
-    want_code("a file not committed", can_prepare(&e, &dir, &out), Code::Policy, "src/more.rt is not committed");
-    let listed = can_list(&dir).expect("can list marks what is not committed, and refuses nothing for it");
+    want_code("a file not committed", can_prepare(&e, &dir, &[], &out), Code::Policy, "src/more.rt is not committed");
+    let listed = can_list(&dir, &[]).expect("can list marks what is not committed, and refuses nothing for it");
     assert!(matches!(&listed.compared, rack_publish::Compared::Commit { differences, .. } if differences.len() == 1), "{listed:?}");
     assert!(!out.exists(), "prepare wrote {} before the checked build passed", out.display());
 
     let zlib = f.project("zlib", "lib");
     lock_by_hand(&f, &zlib);
-    want_code("a name the toolchain has for a module", can_prepare(&e, &zlib, &out), Code::Policy, "zlib is a Bazel module bundled in toolchain 0.1.0");
+    want_code("a name the toolchain has for a module", can_prepare(&e, &zlib, &[], &out), Code::Policy, "zlib is a Bazel module bundled in toolchain 0.1.0");
 
     let bin = f.project("app", "bin");
     lock_by_hand(&f, &bin);
-    want_code("a program without a licence", can_prepare(&e, &bin, &out), Code::Policy, "no LICENSE");
-    want_code("its can", can_list(&bin), Code::Policy, "no LICENSE");
+    want_code("a program without a licence", can_prepare(&e, &bin, &[], &out), Code::Policy, "no LICENSE");
+    want_code("its can", can_list(&bin, &[]), Code::Policy, "no LICENSE");
 }
 
 // A program is prepared as a library is, once it has what publishing needs, and only where it can run.
@@ -822,12 +822,12 @@ fn test_can_prepare_takes_a_program_that_can_run_here() {
         lock_by_hand(&f, &dir);
     };
     write("6.8");
-    let list = can_list(&dir).unwrap();
+    let list = can_list(&dir, &[]).unwrap();
     assert!(list.tree.get("src/main.rt").is_some() && list.left_out == [".gitignore", "rack.lock"], "{list:?}");
-    want_code("a program that every check passes, with no sandbox", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "no sandbox");
+    want_code("a program that every check passes, with no sandbox", can_prepare(&e, &dir, &[], &out), Code::UnsupportedHost, "no sandbox");
     assert!(!f.said().contains("Allows.antt"), "{}", f.said());
     write("6.9");
-    want_code("a program that needs a newer Linux", can_prepare(&e, &dir, &out), Code::UnsupportedHost, "framed needs Linux 6.9 or newer, and this is 6.8.0-45-generic");
+    want_code("a program that needs a newer Linux", can_prepare(&e, &dir, &[], &out), Code::UnsupportedHost, "framed needs Linux 6.9 or newer, and this is 6.8.0-45-generic");
 }
 
 // What rack init wrote for the author to replace is not published: the refusal names each field that still has it, and what to
@@ -845,7 +845,7 @@ fn test_can_prepare_refuses_what_init_wrote() {
         change(&mut m);
         std::fs::write(dir.join("rack.toml"), m.text()).unwrap();
         lock_by_hand(&f, &dir);
-        can_prepare(&e, &dir, &out).unwrap_err()
+        can_prepare(&e, &dir, &[], &out).unwrap_err()
     };
     let (description, homepage) = ("in `description`, what the can does", "in `homepage`, the can's own https address");
     let described = |m: &mut rack_schema::Manifest| m.description = Some("Describe a shape in words".into());
@@ -877,20 +877,20 @@ fn test_a_new_library_is_a_can_at_its_root() {
     let toolchain = generation_toolchain("0.1.0");
     let dir = rack_project::init(home.path(), "example", "lib", &toolchain).unwrap().path;
     fill_in(&dir);
-    let new = can_list(&dir).unwrap();
+    let new = can_list(&dir, &[]).unwrap();
     rack_publish::check_can(&new.tree, &toolchain).unwrap();
     for p in ["conformance/run.sh", "examples/demo/rack.toml", "tools/bazel.sh"] {
         let p = dir.join(p);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, "not the can's\n").unwrap();
     }
-    let list = can_list(&dir).unwrap();
+    let list = can_list(&dir, &[]).unwrap();
     assert_eq!(list.tree, new.tree);
     assert_eq!(list.left_out, [".gitignore", "conformance/", "examples/", "tools/"]);
     for (path, mention) in [("src/lib.rt", "src/lib.rt"), ("LICENSE", "no LICENSE"), ("BUILD.bazel", "no BUILD.bazel")] {
         let data = std::fs::read(dir.join(path)).unwrap();
         std::fs::remove_file(dir.join(path)).unwrap();
-        want_code(path, can_list(&dir), Code::Policy, mention);
+        want_code(path, can_list(&dir, &[]), Code::Policy, mention);
         std::fs::write(dir.join(path), data).unwrap();
     }
 }
@@ -934,7 +934,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
             });
             if !offline {
                 run("lock", &|| lock(&e, &bin, &LockOptions::default()).map(drop));
-                run("can prepare", &|| can_prepare(&e, &lib, &out).map(drop));
+                run("can prepare", &|| can_prepare(&e, &lib, &[], &out).map(drop));
             }
         }
         let fresh = || f.manager.told_old.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -970,7 +970,7 @@ fn test_only_the_quick_check_goes_on_past_a_changed_toolchain_file() {
     want_code("build", build(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged");
     want_code("test", test(&e, &dir, &Pick::Here, false, None, false), Code::Integrity, "damaged");
     want_code("verify", verify(&e, &dir, &Pick::Here, false, None), Code::Integrity, "damaged");
-    want_code("can prepare", can_prepare(&e, &dir, &f.temp("prepared")), Code::Integrity, "damaged");
+    want_code("can prepare", can_prepare(&e, &dir, &[], &f.temp("prepared")), Code::Integrity, "damaged");
     want_code("check", check(&e, &dir, &Pick::Here, false, None), Code::UnsupportedHost, "no sandbox in this test");
 }
 

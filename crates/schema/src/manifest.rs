@@ -7,7 +7,8 @@ use std::ops::Range;
 
 use toml_edit::{Document, Item, Key, TableLike, Value as Toml};
 
-use crate::documents::{LICENSES, MAX_MANIFEST_BYTES};
+use crate::documents::MAX_MANIFEST_BYTES;
+use crate::licence::check_licence;
 use crate::encode::{m, string_map};
 use crate::fields::*;
 use crate::host::{HOST, HostNeeds};
@@ -144,7 +145,7 @@ impl Manifest {
             check_https_url(s, "homepage")?;
         }
         if let Some(s) = &self.license {
-            one_of(LICENSES)(s, "license")?;
+            check_licence(s, "license")?;
         }
         if let Some(links) = &self.links {
             let is_name = (1..=MAX_LINKS).contains(&links.len()) && links.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));

@@ -14,7 +14,7 @@
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
 | `crates/bazel` | What confines a command: on Linux the bubblewrap sandbox in a delegated cgroup, with its init and probe; on macOS the system's own sandbox, a disk image of a fixed size, and a watch over the sandbox's processes. Bazel's build, test and module graph, run in it |
 | `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
-| `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
+| `crates/licenses` | The licences a can may be under, whether its licence files are their texts, and what a licence asks; `examples/spdx.rs` makes its table from SPDX's list |
 | `crates/publish` | A can's archive, the index of cans, the publication policy, the registry's catalog, and what is proved of a release, as its page says it |
 | `crates/workflow` | add, remove, toolchain use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; the build scripts, which run outside it; cache prune; the quick check and the state it keeps; can prepare; and the registry's build and tests of a can |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |

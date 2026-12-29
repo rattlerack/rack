@@ -169,12 +169,12 @@ fn a_publication_waits_for_the_members_it_uses() {
     let e = f.env();
     let top = workspace(&f.temp("ws"));
     let out = f.temp("prepared");
-    let refused = can_prepare(&e, &top.join("crates/b"), &out).unwrap_err();
+    let refused = can_prepare(&e, &top.join("crates/b"), &[], &out).unwrap_err();
     assert_eq!((refused.text("rule").unwrap(), refused.text("members").unwrap()), (rack_publish::RULE_UNPUBLISHED, "floor"));
     want_code::<()>("a member not published", Err(refused), Code::Policy, "mid depends on floor 0.1.0, a member of this workspace that is not published: publish it first");
     // floor waits for none: it goes on to its resolution, which needs a sandbox.
-    want_code("a member that uses none", can_prepare(&e, &top.join("crates/a"), &out), Code::UnsupportedHost, "no sandbox");
-    want_code("no member here", can_prepare(&e, &top, &out), Code::InvalidArgument, "in a member's folder");
+    want_code("a member that uses none", can_prepare(&e, &top.join("crates/a"), &[], &out), Code::UnsupportedHost, "no sandbox");
+    want_code("no member here", can_prepare(&e, &top, &[], &out), Code::InvalidArgument, "in a member's folder");
 }
 
 pub(crate) fn staged(top: &Path, targets: &[&str]) -> Staged {
@@ -370,6 +370,6 @@ fn a_members_tests_may_use_another_member() {
     assert_eq!(closure("extra"), ["extra"]);
     want_code("a version it has not", add(&e, &top.join("crates/b"), &["extra@0.2.0".into()], Table::Tests), Code::InvalidManifest, "mid asks for extra 0.2.0, and crates/c is 0.1.0");
     want_code("a cycle through the tests", add(&e, &extra, &["mid@0.1.0".into()], Table::Crate), Code::InvalidManifest, "in a cycle: ");
-    let refused = can_prepare(&e, &floor, &f.temp("prepared")).unwrap_err();
+    let refused = can_prepare(&e, &floor, &[], &f.temp("prepared")).unwrap_err();
     assert_eq!((refused.text("rule").unwrap(), refused.text("members").unwrap()), (rack_publish::RULE_UNPUBLISHED, "extra"), "{refused}");
 }

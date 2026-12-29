@@ -186,7 +186,7 @@ fn refusals_name_the_field_and_its_line() {
         ("dependency version", demo("\"1.0.0\"", "\"1.0\""), "line 8: dependencies.tincan: \"1.0\" is not"),
         ("empty description", demo("\n[dep", "description = \"\"\n[dep"), "line 6: description: has 0 characters"),
         ("homepage over http", demo("\n[dep", "homepage = \"http://example.test\"\n[dep"), "line 6: homepage: "),
-        ("unknown licence", demo("\n[dep", "license = \"GPL-3.0\"\n[dep"), "line 6: license: \"GPL-3.0\" is not one of"),
+        ("no licence expression", demo("\n[dep", "license = \"MIT/Apache-2.0\"\n[dep"), "line 6: license: \"MIT/Apache-2.0\" has \"MIT/Apache-2.0\", which is not an SPDX identifier"),
         ("string for a Boolean", demo("\n[dep", "const-eval = \"true\"\n[dep"), "line 6: const-eval: must be a boolean, not string"),
         ("a number for large", demo("\n[dep", "large = 4\n[dep"), "line 6: large: must be a boolean, not integer"),
         ("the rule's own spelling", demo("\n[dep", "const_eval = true\n[dep"), "line 6: const_eval: is not a known field"),

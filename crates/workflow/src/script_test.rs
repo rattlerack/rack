@@ -558,7 +558,7 @@ fn a_crate_with_c_and_a_script_is_prepared_with_its_files() {
     fs::write(dir.join("BUILD.bazel"), rack_project::generate_build(&m, rack_project::project_shows(&dir).unwrap()).unwrap()).unwrap();
     lock_by_hand(&s.f, &dir);
     let out = s.f.temp("prepared");
-    let made = s.on(|e, _| can_prepare(e, &dir, &out)).0.unwrap();
+    let made = s.on(|e, _| can_prepare(e, &dir, &[], &out)).0.unwrap();
     assert_eq!(ran_in_order(&s), "crc");
     assert_eq!(s.read(".rack/ran/out/libcrc.a").unwrap(), "int crc;\n");
     let mut names = vec![];
@@ -743,7 +743,7 @@ fn a_recipe_over_a_can_with_c_names_it_in_the_versions_table() {
     for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "-m", "app"], &["remote", "add", "origin", "https://github.com/alice/app.git"]] {
         crate::recipe_test::git(&clone, args);
     }
-    let made = s.on(|e, _| can_prepare_by_recipe(e, &clone.join("app"), &recipe, &s.f.temp("prepared"))).0.unwrap();
+    let made = s.on(|e, _| can_prepare_by_recipe(e, &clone.join("app"), &recipe, &[], &s.f.temp("prepared"))).0.unwrap();
     let (_, table) = made.version.unwrap();
     assert!(table.contains("\nforeign = [\"crc\"]\n"), "{table}");
     let packed = rack_transport::read_member(fs::File::open(&made.archive_path).unwrap(), "app-0.1.0/BUILD.bazel", 1 << 20).unwrap().unwrap();

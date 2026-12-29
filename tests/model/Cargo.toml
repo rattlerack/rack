@@ -21,6 +21,7 @@ rack-toolchain.workspace = true
 rack-project.workspace = true
 rack-registry.workspace = true
 rack-publish.workspace = true
+rack-licenses.workspace = true
 rack-release.workspace = true
 rack-programs.workspace = true
 rack-terminal.workspace = true

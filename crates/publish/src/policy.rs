@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use rack_failure::{Code, Error, Result};
+use rack_licenses::{Fault, fault, is_licence_file, table};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SCRIPT_FILE};
-use rack_schema::{AuthorMetadata, Manifest, ToolchainManifest};
+use rack_schema::{AuthorMetadata, Expr, Manifest, ToolchainManifest};
 
 use crate::tree::{File, Tree};
 
@@ -67,7 +68,7 @@ pub fn policy_wrap(rule: &str, file: &str, err: impl Into<Box<dyn std::error::Er
 const ROOT_FILES: [&str; 6] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE, NOTICE_FILE, README_FILE];
 
 /// The files every can has.
-const REQUIRED_FILES: [&str; 4] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE];
+const REQUIRED_FILES: [&str; 3] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE];
 
 /// The folders a can may have, which hold its sources, specifications, proofs and lemmas. With
 /// the root files they are all that a can holds and all that a build of it reads.
@@ -147,11 +148,11 @@ pub fn check_path(p: &str, script: bool) -> Result<()> {
         return Ok(());
     }
     if segments.len() == 1 {
-        if !ROOT_FILES.contains(&p) {
+        if !ROOT_FILES.contains(&p) && !is_licence_file(p) {
             return Err(policy_error(
                 RULE_FILES,
                 p,
-                format!("{p} is not a file a can may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE, NOTICE, README.md, build.rt) unless it has a build.rt, which could read it"),
+                format!("{p} is not a file a can may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE and its other licence files, NOTICE, README.md, build.rt) unless it has a build.rt, which could read it"),
             ));
         }
         return Ok(());
@@ -273,6 +274,9 @@ pub fn check_files(t: &Tree) -> Result<()> {
             return Err(policy_error(RULE_FILES, name, format!("the can has no {name}")));
         }
     }
+    if !t.files.iter().any(|f| is_licence_file(&f.path)) {
+        return Err(policy_error(RULE_FILES, LICENSE_FILE, format!("the can has no {LICENSE_FILE}")));
+    }
     Ok(())
 }
 
@@ -319,11 +323,7 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
 
     let meta = m.author_metadata().map_err(|e| Error::wrap(Code::Policy, e, "rack.toml lacks what publishing needs").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
     check_filled_in(&m)?;
-    let license = t.get(LICENSE_FILE).unwrap_or_default();
-    let ok = rack_licenses::matches(&meta.license, license).map_err(|e| Error::wrap(Code::Internal, e, "cannot read rack's licence texts"))?;
-    if !ok {
-        return Err(policy_error(RULE_LICENSE, LICENSE_FILE, format!("LICENSE is not the text of {}, the licence rack.toml declares", meta.license)).with("license", meta.license.clone()));
-    }
+    check_licence(t, &meta.license)?;
 
     for f in t.files.iter().filter(|f| f.path.starts_with("src/")) {
         if let Some(line) = rack_source::foreign_code(&f.data).rust {
@@ -352,6 +352,53 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
 
     check_readable(t, &m)?;
     Ok(Can { tree: t.clone(), manifest: m, metadata: meta })
+}
+
+/// Holds a can's licence files to the licence that its rack.toml declares, which has to be one that a can may be under.
+fn check_licence(t: &Tree, licence: &str) -> Result<()> {
+    let e = licence_of(licence)?;
+    let needed = table().texts(&e);
+    let files: Vec<_> = t.files.iter().filter(|f| is_licence_file(&f.path)).map(|f| terms_of(&needed, &f.path, Some(&f.data))).collect();
+    let refused = |file: &str, why: String| Err(policy_error(RULE_LICENSE, file, why).with("license", licence));
+    match fault(table(), &e, &files) {
+        None => Ok(()),
+        Some(Fault::NotInLicense(file)) => refused(&file, format!("{file} is not {LICENSE_FILE}: a can under {e} alone has its text in {LICENSE_FILE}, and no other licence file")),
+        Some(Fault::OtherText(file)) => {
+            let line = table().made_of(&needed, t.get(&file).unwrap_or_default()).err();
+            let from = line.map_or_else(|| "it has the text of another licence too".to_string(), |line| format!("from line {line} on it is another"));
+            refused(&file, format!("{file} is not the text of {e}, the licence rack.toml declares: {from}"))
+        }
+        Some(Fault::Missing(texts)) => {
+            let there: Vec<String> = files.into_iter().flat_map(|f| f.holds).collect();
+            refused(LICENSE_FILE, lacking_text(&e, &texts, &there))
+        }
+    }
+}
+
+/// Reads the licence that a rack.toml declares, which has to be one that a can may be under.
+pub(crate) fn licence_of(licence: &str) -> Result<Expr> {
+    let refused = |why: String| policy_error(RULE_LICENSE, MANIFEST_FILE, format!("rack.toml's license {licence:?} is refused: {why}")).with("license", licence);
+    let e = Expr::parse(licence).map_err(|why| refused(format!("it {why}")))?;
+    match table().refuse(&e) {
+        Some(why) => Err(refused(why.to_string())),
+        None => Ok(e),
+    }
+}
+
+/// A licence file, with the known texts that it is made of. `data` is none for what is no file, such as a folder.
+pub(crate) fn terms_of(needed: &[String], name: &str, data: Option<&[u8]>) -> rack_licenses::File {
+    rack_licenses::File { name: name.to_string(), holds: data.and_then(|d| table().made_of(needed, d).ok()).unwrap_or_default() }
+}
+
+/// What is said of a can that lacks texts of its licence, when it has those in `there`: also which of the choices that
+/// the author gives may be declared alone, since its text is there.
+pub(crate) fn lacking_text(e: &Expr, texts: &[String], there: &[String]) -> String {
+    let mut why = format!("the can is under {e} and lacks the text of {}: it has the text of every licence that rack.toml declares", texts.join(" and "));
+    let offers: Vec<String> = table().offers(there, e).iter().map(|x| if x.is_first() { format!("license = \"{x}\", with its text in {LICENSE_FILE}") } else { format!("license = \"{x}\"") }).collect();
+    if !offers.is_empty() {
+        why.push_str(&format!(". The licence whose text is there may be declared alone: {}", offers.join(", or ")));
+    }
+    why
 }
 
 /// Refuses a can whose rack.toml still says what `rack init` wrote for its author to replace.
