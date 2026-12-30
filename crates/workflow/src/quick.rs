@@ -236,6 +236,12 @@ fn interface_paths(script: &str) -> Result<Vec<String>> {
     paths.collect()
 }
 
+/// The path from the toolchain's folder that a link of a prepared part leads to.
+fn in_toolchain(target: &str) -> Result<&str> {
+    let rel = target.strip_prefix(rack_bazel::TOOLCHAIN_PATH).and_then(|rest| rest.strip_prefix('/'));
+    rel.ok_or_else(|| Error::new(Code::Integrity, format!("a quick check's file leads to {target}, outside the toolchain")))
+}
+
 /// What Bazel built for a project's trials.
 struct Prepared {
     /// The scripts it wrote, of the trial with the crate's tests and of the crate as it ships.
@@ -411,7 +417,7 @@ impl<'a> Quick<'a> {
 
     /// The interfaces that the crate is compiled with, in the order that the compiler is given them, each by its crate's name: those that a
     /// check has prepared for this very lock and toolchain, or nothing where none has since. The caller holds the shared part.
-    pub fn interfaces(&self) -> Result<Option<Vec<(String, std::path::PathBuf)>>> {
+    pub fn interfaces(&self) -> Result<Option<Vec<(String, Vec<u8>)>>> {
         let f = self.facts();
         if decide_part(f.shared) != PartAction::Use || decide_part(f.project) != PartAction::Use {
             return Ok(None);
@@ -419,11 +425,25 @@ impl<'a> Quick<'a> {
         let [_, script] = script_names(Of::WithTests);
         let at = self.project.files().join(script);
         let script = fs::read_to_string(&at).map_err(io_err(format!("cannot read {}", at.display())))?;
-        let modules = [self.project.files().join(MODULES), self.shared.files()];
+        let kept = [(&self.project, format!("{MODULES}/")), (&self.shared, String::new())];
+        let links = [self.project.links()?, self.shared.links()?];
+        let read = |path: &str| {
+            for ((part, below), links) in kept.iter().zip(&links) {
+                let at = format!("{below}{path}");
+                // A link names the sandbox's path of a file that the toolchain brings.
+                if let Some(target) = links.get(&at) {
+                    return self.of_toolchain(in_toolchain(target)?);
+                }
+                let host = part.files().join(at);
+                if host.is_file() {
+                    return fs::read(&host).map_err(io_err(format!("cannot read {}", host.display())));
+                }
+            }
+            Err(unknown(&format!("nothing was prepared at {path}")))
+        };
         interface_paths(&script)?.into_iter().map(|path| {
-            let host = modules.iter().map(|m| m.join(&path)).find(|p| p.is_file()).ok_or_else(|| unknown(&format!("nothing was prepared at {path}")))?;
             let name = path.rsplit('/').next().and_then(|f| f.strip_suffix(".rti")).ok_or_else(|| unknown(&format!("{path} is no interface")))?;
-            Ok((name.to_string(), host))
+            Ok((name.to_string(), read(&path)?))
         }).collect::<Result<Vec<_>>>().map(Some)
     }
 
@@ -518,9 +538,7 @@ impl<'a> Quick<'a> {
     /// was checked is what the sandbox is given.
     fn copy_toolchain(&self, cancel: &Cancel, to: &Path) -> Result<()> {
         for target in self.shared.links()?.values().chain(self.project.links()?.values()) {
-            let Some(rel) = target.strip_prefix(&format!("{}/", rack_bazel::TOOLCHAIN_PATH)) else {
-                return Err(Error::new(Code::Integrity, format!("a quick check's file leads to {target}, outside the toolchain")));
-            };
+            let rel = in_toolchain(target)?;
             let file = to.join(rel);
             if file.exists() {
                 continue;
@@ -528,15 +546,20 @@ impl<'a> Quick<'a> {
             if cancel.is_cancelled() {
                 return Err(rack_toolchain::cancelled());
             }
-            let from = self.st.toolchain_dir.join(rel);
-            let data = fs::read(&from).map_err(|e| self.damaged(rel, &e.to_string()))?;
-            if self.inventory.get(rel) != Some(&rack_project::sha256(&data)) {
-                return Err(self.damaged(rel, "it no longer matches files.sha256"));
-            }
+            let data = self.of_toolchain(rel)?;
             let parent = file.parent().expect("a file lies in a folder");
             fs::create_dir_all(parent).and_then(|()| fs::write(&file, data)).map_err(io_err(format!("cannot stage the toolchain's {rel}")))?;
         }
         Ok(())
+    }
+
+    /// A file of the installed toolchain, which has to be as it was installed.
+    fn of_toolchain(&self, rel: &str) -> Result<Vec<u8>> {
+        let data = fs::read(self.st.toolchain_dir.join(rel)).map_err(|e| self.damaged(rel, &e.to_string()))?;
+        if self.inventory.get(rel) != Some(&rack_project::sha256(&data)) {
+            return Err(self.damaged(rel, "it no longer matches files.sha256"));
+        }
+        Ok(data)
     }
 
     fn damaged(&self, rel: &str, why: &str) -> Error {
@@ -889,6 +912,39 @@ mod tests {
         fs::write(bare.join("demo.build_script.options"), "").unwrap();
         keep_script(&bare, "demo", &kept).unwrap();
         assert_eq!(written(&kept, "demo").unwrap(), Written::default());
+    }
+
+    // Some toolchains bring the library's interfaces, and then what Bazel made of them is links into the toolchain, by its path in the sandbox.
+    #[test]
+    fn an_interface_that_the_toolchain_brings_is_read_from_there() {
+        let home = rack_registrytest::Home::new("quick-interfaces");
+        let tools = home.path().join("toolchain");
+        fs::create_dir_all(tools.join("rattle")).unwrap();
+        fs::write(tools.join("rattle/core.rti"), "core's").unwrap();
+        let toolchain = crate::generation_toolchain("0.1.0");
+        let top = rack_project::init(home.path(), "app", "bin", &toolchain).unwrap().path;
+        let st = Staged { toolchain_dir: tools.clone(), ..crate::members_test::staged(&top, &["app"]) };
+        let inventory = Inventory::from([("rattle/core.rti".to_string(), rack_project::sha256(b"core's"))]);
+        let q = Quick::new(&st, &inventory, &|| Ok(()), &home.path().join("prepared"), "a toolchain", b"a lock", &|_| {}).unwrap();
+        let part = |name: &str, files: &[(&str, &str)], link: &str| {
+            let dir = home.path().join(name);
+            for (path, text) in files {
+                fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+                fs::write(dir.join(path), text).unwrap();
+            }
+            fs::create_dir_all(dir.join(link).parent().unwrap()).unwrap();
+            (dir, BTreeMap::from([(link.to_string(), "/toolchain/rattle/core.rti".to_string())]))
+        };
+        let (shared, links) = part("shared", &[("rattle+/std.rti", "std's")], "rattle+/core.rti");
+        q.shared.put(&shared, &links).unwrap();
+        let script = "rattle '--interface' '../rattle+/core.rti' '--interface' '../rattle+/std.rti' '--interface' '../other+/other.rti'\n";
+        let (own, links) = part("own", &[("tests-source.sh", script)], "modules/other+/other.rti");
+        q.project.put(&own, &links).unwrap();
+        let read = |q: &Quick| q.interfaces().map(|all| all.unwrap().into_iter().map(|(name, data)| format!("{name}: {}", String::from_utf8(data).unwrap())).collect::<Vec<_>>());
+        assert_eq!(read(&q).unwrap(), ["core: core's", "std: std's", "other: core's"]);
+        // One that is not as it was installed is not read.
+        fs::write(tools.join("rattle/core.rti"), "another's").unwrap();
+        assert!(read(&q).unwrap_err().to_string().contains("no longer matches files.sha256"));
     }
 
     #[test]

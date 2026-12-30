@@ -1133,15 +1133,12 @@ pub fn compiled(e: &Env, dir: &Path) -> Result<Option<Compiled>> {
         let prepared = e.manager.dirs.prepared();
         let q = Quick::new(&st, &inventory, &|| Ok(()), &prepared, &pr.inst().record.archive_sha256, &pr.lock_bytes, &|_| {})?;
         let Some(_held) = q.hold(&prepared)? else { return Ok(None) };
-        let Some(paths) = q.interfaces()? else { return Ok(None) };
-        let interfaces = paths.into_iter().map(|(name, path)| {
-            fs::read(&path).map(|data| (name, data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", path.display())))
-        });
+        let Some(interfaces) = q.interfaces()? else { return Ok(None) };
         let m = st.member(&pr.picked[0]);
         let base = if m.manifest.kind == "bin" { "src/main" } else { "src/lib" };
         let is_rs = !dir.join(format!("{base}.rt")).exists() && dir.join(format!("{base}.rs")).exists();
         let root = format!("{base}.{}", if is_rs { "rs" } else { "rt" });
-        Ok(Some(Compiled { name: pr.picked[0].clone(), root, interfaces: interfaces.collect::<Result<_>>()?, written: q.written()? }))
+        Ok(Some(Compiled { name: pr.picked[0].clone(), root, interfaces, written: q.written()? }))
     })();
     pr.close()?;
     read
