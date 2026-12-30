@@ -238,8 +238,8 @@ impl Workspace {
             argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| format!("{root}{}", KeptResults::inside(name))).collect::<Vec<_>>().join(":")));
         }
         if self.proof_files {
-            // After the toolchain's flags, one of which has the logic's and the library's results taken.
-            argv.push("--define=checked=off".into());
+            // After the toolchain's flags, by which the logic's and the library's results are taken, and the library's interfaces.
+            argv.extend(["checked", "compiled"].map(|option| format!("--define={option}=off")));
         }
         if !self.validations {
             argv.push("--norun_validations".into());
@@ -963,6 +963,10 @@ mod tests {
         assert_eq!(library(&w).unwrap(), "--define=checked=take");
         w.proof_files = true;
         assert_eq!(library(&w).unwrap(), "--define=checked=off");
+        // Nor does it then rest on the library's interfaces as the toolchain brings them.
+        w.manifest.bazel.build_flags.push("--define=compiled=take".into());
+        let interfaces = w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=compiled="));
+        assert_eq!(interfaces.unwrap(), "--define=compiled=off");
 
         // Under a sandbox's root, each path that Bazel is told lies there, and nothing else changes.
         w.registries = vec!["/scratch/workspace/.rack/registry".into()];
