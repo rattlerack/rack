@@ -501,6 +501,12 @@ impl Script {
         fs::write(&said, self.said()?).map_err(io_err("cannot write", &said))
     }
 
+    /// The first line by which it has something linked.
+    pub(crate) fn links(&self) -> Result<Option<String>> {
+        let said = self.said()?;
+        Ok(said.lines().find(|line| word(line).is_some_and(|(key, _)| matches!(key, "rustc-link-lib" | "rustc-link-arg" | "rustc-link-arg-bins"))).map(String::from))
+    }
+
     /// The warnings that its last run gave.
     pub(crate) fn warnings(&self) -> Result<Vec<String>> {
         Ok(values(&self.said()?, "warning").map(String::from).collect())

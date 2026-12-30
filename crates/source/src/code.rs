@@ -1,4 +1,5 @@
-//! The words of Rattle and Rust-dialect source outside its comments and literals, and from them whether a crate shows a test.
+//! The words of Rattle and Rust-dialect source outside its comments and literals, and from them whether a crate shows a test, and
+//! whether it calls foreign code or is called by it.
 //!
 //! Rattle's compiler alone knows a crate's tests, since a macro may write one. So this reading decides only whether
 //! BUILD.bazel has a test target, and a build of a crate without one has the compiler confirm that there is no test
@@ -35,6 +36,59 @@ fn tokens(source: &[u8]) -> impl Iterator<Item = (usize, Token<'_>)> {
         }
         None
     })
+}
+
+/// What a source has of foreign code, which Rattle links with a program's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ForeignCode {
+    /// It declares C functions in an `extern` block, or names a type of theirs.
+    pub calls: bool,
+    /// It has a function that C can call. Rattle proves no program as a whole that has one.
+    pub called: bool,
+    /// The line of the first `extern "Rust"` block, whose functions only rustc links.
+    pub rust: Option<usize>,
+}
+
+/// What `source` has of foreign code, in a macro's rules too. Each starts with `extern`: before `{` it begins a block, before `fn` and a
+/// name a function, and before `fn(` a type. An `extern "Rattle"` block declares Rattle's own functions, and `extern crate` a crate.
+pub fn foreign_code(source: &[u8]) -> ForeignCode {
+    let (mut found, mut i, mut line, mut unclosed) = (ForeignCode::default(), 0, 1, Unclosed::default());
+    let mut next = || {
+        while i < source.len() {
+            let (kind, len) = rattle_token(source, i, &mut unclosed);
+            let (text, at) = (&source[i..i + len], line);
+            i += len;
+            line += text.iter().filter(|b| **b == b'\n').count();
+            if !matches!(kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc) {
+                return Some((kind, text, at));
+            }
+        }
+        None
+    };
+    let mut now = next();
+    while let Some((kind, text, at)) = now {
+        now = next();
+        if kind != Lexeme::Word || text != b"extern" {
+            continue;
+        }
+        let mut abi: &[u8] = b"\"C\"";
+        if let Some((Lexeme::Quoted, text, _)) = now {
+            abi = text;
+            now = next();
+        }
+        let names = |abi: &[u8], name: &[u8]| abi.windows(name.len()).any(|w| w == name);
+        match now {
+            Some((Lexeme::Mark, b"{", _)) if names(abi, b"\"Rattle\"") => {}
+            Some((Lexeme::Mark, b"{", _)) if names(abi, b"\"Rust\"") => found.rust = found.rust.or(Some(at)),
+            Some((Lexeme::Mark, b"{", _)) => found.calls = true,
+            Some((Lexeme::Word, b"fn", _)) if !names(abi, b"\"Rattle\"") => {
+                now = next();
+                if matches!(now, Some((Lexeme::Mark, b"(", _))) { found.calls = true } else { found.called = true }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Whether `source` shows a test, or anything that may be one: an attribute `test`, or a `cfg` or `cfg_attr` that names
@@ -103,6 +157,29 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(of(source), want.map(|(line, targets)| (line, targets.to_string())), "{source}");
+        }
+    }
+
+    #[test]
+    fn foreign_code_is_told_from_what_only_names_it() {
+        const NONE: ForeignCode = ForeignCode { calls: false, called: false, rust: None };
+        let (calls, called) = (ForeignCode { calls: true, ..NONE }, ForeignCode { called: true, ..NONE });
+        for (source, want) in [
+            ("unsafe extern \"C\" {\n    safe fn crc32(bytes: &[u8]) -> u32;\n}", calls),
+            ("unsafe extern /* C's */ {}", calls),
+            ("unsafe extern r\"C\" { fn f(); }", calls),
+            ("fn by(f: extern \"C\" fn(u8) -> u8) {}", calls),
+            ("macro_rules! c { ($n:ident) => { unsafe extern \"C\" { fn $n(); } }; }", calls),
+            ("pub extern \"C\" fn area(x: u8) -> u8 { x }", called),
+            ("macro_rules! c { ($n:ident) => { extern \"C\" fn $n() {} }; }", called),
+            ("unsafe extern \"C\" { fn f(); }\nextern \"C\" fn g() {}", ForeignCode { calls: true, called: true, rust: None }),
+            ("//! Text.\n#[rust_path = \"std\"]\nextern \"Rust\" { type String; }", ForeignCode { rust: Some(3), ..NONE }),
+            ("unsafe extern \"Rattle\" { fn allocate(); }", NONE),
+            ("extern crate alloc;", NONE),
+            ("// extern \"C\" {}\n/// extern \"C\" fn a() {}\nconst S: &str = \"extern \\\"C\\\" {\";", NONE),
+            ("fn external() {} struct r#extern;", NONE),
+        ] {
+            assert_eq!(foreign_code(source.as_bytes()), want, "{source}");
         }
     }
 

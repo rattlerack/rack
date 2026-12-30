@@ -6,7 +6,7 @@
 use rack_failure::{Code, Error, Result};
 use rack_schema::{Lock, ToolchainManifest};
 
-use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, generate_build, generate_module};
+use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, generate_build_over, generate_module};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, manifest_sha256, sha256};
 use crate::txn::Project;
 use crate::workspace::{WORKSPACE_FILE, Workspace, member_path};
@@ -131,13 +131,15 @@ impl Project {
     /// Reads each member's generated files and generates their expected bytes, in the members'
     /// order.
     pub fn read_generated(&self, w: &Workspace, toolchain: &ToolchainManifest) -> Result<Vec<Generated>> {
+        let code = w.code(&self.dir)?;
         w.members
             .iter()
             .map(|m| {
+                let (shown, linked) = &code[&m.manifest.name];
                 Ok(Generated {
                     folder: m.folder.clone(),
                     want_module: generate_module(&m.manifest, toolchain)?,
-                    want_build: generate_build(&m.manifest, crate::project_shows(&self.dir.join(&m.folder))?)?,
+                    want_build: generate_build_over(&m.manifest, *shown, linked)?,
                     module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
                     build: self.read_file(&member_path(&m.folder, BUILD_FILE))?,
                 })

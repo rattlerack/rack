@@ -1028,7 +1028,7 @@ fn test_check_can_archive() {
     let mut m = Manifest::parse(&good["rack.toml"].body).unwrap();
     m.large = true;
     let mut large = with("rack.toml", &m.text());
-    large.insert("BUILD.bazel".into(), Entry::file(rack_project::generate_build(&m, rack_project::Shown { tests: rack_source::shows_tests(&good["src/lib.rt"].body), script: false }).unwrap()));
+    large.insert("BUILD.bazel".into(), Entry::file(rack_project::generate_build(&m, rack_project::Shown { tests: rack_source::shows_tests(&good["src/lib.rt"].body), ..rack_project::Shown::default() }).unwrap()));
     check_can_archive(open(&large, "left-1.0.0").as_slice(), &r, &scratch).expect("a large can");
     // A key that this rack does not know may be a newer one's, and the refusal says so. Any other fault gets no such hint.
     let hint = "a newer rack may know that key: update rack with apt or Homebrew if one of them installed it, and otherwise with `rack self update`";
@@ -1061,7 +1061,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &toolchain).unwrap()).unwrap();
     std::fs::write(dir.join("src/main.rt"), DIAMOND_APP).unwrap();
-    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::Shown { tests: true, script: false }).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::Shown { tests: true, ..rack_project::Shown::default() }).unwrap()).unwrap();
     std::fs::create_dir_all(dir.join(".rack/out")).unwrap();
     std::fs::write(dir.join(".rack/out/app"), "old").unwrap();
     std::fs::write(dir.join("notes.txt"), "mine").unwrap();
@@ -1091,6 +1091,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         proofs_alone: false,
         proof_files: false,
         scripts: Default::default(),
+            code: Default::default(),
     };
     let staged = st.stage("").unwrap();
     let mut files = Vec::new();

@@ -1,10 +1,10 @@
 ---
 title: Write a build script for a Rattle crate
-description: Write Rattle source before a crate is built, with a build.rt that works as Cargo's build.rs does.
+description: Write Rattle source or compile C before a crate is built, with a build.rt that works as Cargo's build.rs does.
 order: 18
 ---
 
-This guide is for a crate that needs something done before it is compiled, such as a table to be computed. It assumes
+This guide is for a crate that needs something done before it is compiled, such as a table to be computed or a C library to be compiled. It assumes
 [rack and its toolchain](install-rack.md). [The reference](../reference/cli.md#build-scripts) has every variable and line, and when a script runs again.
 
 ## Write a table before the crate is built
@@ -36,6 +36,56 @@ This guide is for a crate that needs something done before it is compiled, such 
 
 What the script writes is compiled and proved as the rest of the crate is, contracts included. The script itself is not proved.
 
+## Compile C and call it
+
+1. Declare the functions in the crate, in `src/lib.rt`. A contract there is taken on trust: no proof looks at the C code, and one false contract
+   voids all that is proved of the program.
+
+   ```rust
+   mod ffi {
+       unsafe extern "C" {
+           #[total]
+           pub safe fn crc32(data: &[u8]) -> u32;
+       }
+   }
+
+   #[total]
+   pub fn checksum(data: &[u8]) -> u32 {
+       ffi::crc32(data)
+   }
+   ```
+
+   A slice is two arguments in C: `uint32_t crc32(const uint8_t *data, size_t length)`.
+
+2. Have `build.rt` compile the C file, `c/crc.c` here, with the computer's own tools:
+
+   ```rust
+   #![dialect(Rust)]
+   use process::Command;
+   use std::env;
+
+   fn run(command: &mut Command) {
+       assert!(command.status().unwrap().success());
+   }
+
+   fn main() {
+       let out = env::var("OUT_DIR").unwrap();
+       let compiler = env::var("CC").unwrap_or(String::from("cc"));
+       let object = format!("{out}/crc.o");
+       run(Command::new(compiler.as_str()).args(["-O2", "-c", "c/crc.c", "-o", object.as_str()]));
+       run(Command::new("ar").args(["crs", format!("{out}/libcrc.a").as_str(), object.as_str()]));
+       println!("cargo::rustc-link-search=native={out}");
+       println!("cargo::rustc-link-lib=static=crc");
+       println!("cargo::rerun-if-changed=c/crc.c");
+       println!("cargo::rerun-if-env-changed=CC");
+   }
+   ```
+
+   `process` comes with the toolchain and needs no line.
+
+3. Run `rack lock`, and then `rack build`. `rack verify` lists the contracts that the proofs take on trust. [What is proved](../reference/cli.md#foreign-code) is
+   less where C calls back into the program, and on a Mac.
+
 ## Say when it has to run again
 
 Print a line for each file, folder and variable that the script reads:
@@ -50,7 +100,7 @@ If it prints none, it runs again when any file of the crate changes.
 ## Use a can in it
 
 `rack add --build NAME@VERSION` puts the can in `[build-dependencies]`. The script can use it, and the crate itself cannot, unless `[dependencies]` names it
-too. To start another program, such as a generator, write `use process::Command;`. That crate comes with the toolchain and needs no line.
+too.
 
 ## When it fails
 

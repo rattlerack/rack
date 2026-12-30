@@ -282,6 +282,15 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
         return Err(policy_error(RULE_LICENSE, LICENSE_FILE, format!("LICENSE is not the text of {}, the licence rack.toml declares", meta.license)).with("license", meta.license.clone()));
     }
 
+    // Before the generated files, which are others for a crate with foreign code.
+    for f in &t.files {
+        if f.path.starts_with("src/")
+            && let Some(line) = find_extern(&f.data)
+        {
+            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} has the word extern at line {line}: a can holds no foreign code, and its source may not say the word, in a comment, a string or a proof text either", f.path)).with("line", line as i64));
+        }
+    }
+
     let module = rack_project::generate_module(&m, toolchain)?;
     let build = rack_project::generate_build(&m, t.shows())?;
     for (name, want) in [(MODULE_FILE, &module), (BUILD_FILE, &build)] {
@@ -294,13 +303,6 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
         }
     }
 
-    for f in &t.files {
-        if f.path.starts_with("src/")
-            && let Some(line) = find_extern(&f.data)
-        {
-            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} has the word extern at line {line}: a can holds no foreign code, and its source may not say the word, in a comment, a string or a proof text either", f.path)).with("line", line as i64));
-        }
-    }
     check_readable(t, &m)?;
     Ok(Can { tree: t.clone(), manifest: m, metadata: meta })
 }

@@ -17,16 +17,18 @@ use crate::*;
 
 /// Bazel, which compiles a build.rt to itself.
 #[derive(Clone)]
-struct Machine {
-    bazel: Played,
+pub(crate) struct Machine {
+    pub bazel: Played,
     /// The scripts that each run of Bazel compiled.
     compiled: Arc<Mutex<Vec<String>>>,
     /// The files of the stage that the last build of a crate read, by path.
     read: Arc<Mutex<BTreeMap<String, String>>>,
+    /// The names of the files that the last program was started among.
+    pub started: Arc<Mutex<Vec<String>>>,
 }
 
-fn machine() -> Machine {
-    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default() }
+pub(crate) fn machine() -> Machine {
+    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default(), started: Default::default() }
 }
 
 fn files(dir: &Path, rel: &str, out: &mut BTreeMap<String, String>) {
@@ -41,6 +43,9 @@ impl Confine for Machine {
         let programs: Vec<&String> = spec.results.iter().filter(|r| r.ends_with(".build_script.program")).collect();
         let stage = spec.input.as_ref().unwrap();
         if let Some(announce) = &spec.announce {
+            let mut names: Vec<String> = fs::read_dir(stage).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            *self.started.lock().unwrap() = names;
             announce();
             return Ok(RunResult { started: true, ..RunResult::default() });
         }
@@ -74,6 +79,10 @@ impl Confine for Machine {
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::copy(folder.join("build.rt"), to).unwrap();
         }
+        // On a Mac, the library beside each program.
+        for library in spec.results.iter().filter(|r| r.ends_with(".dylib")) {
+            fs::write(out.join("results").join(library), "a library").unwrap();
+        }
         fs::create_dir_all(out.join("logs")).unwrap();
         fs::write(out.join("logs").join(rack_bazel::EVENTS_LOG), "{\"id\":{},\"finished\":{}}\n").unwrap();
         Ok(RunResult::default())
@@ -81,16 +90,16 @@ impl Confine for Machine {
 }
 
 /// A project with a build script, the machine that it is built on, and a file with a line for each run of the script.
-struct Scripted {
-    f: Fixture,
-    m: Machine,
-    dir: PathBuf,
+pub(crate) struct Scripted {
+    pub f: Fixture,
+    pub m: Machine,
+    pub dir: PathBuf,
     runs: PathBuf,
 }
 
 impl Scripted {
     /// `script` is what it does after it has told that it runs.
-    fn new(script: &str) -> Scripted {
+    pub fn new(script: &str) -> Scripted {
         let f = Fixture::new();
         let dir = f.project("app", "bin");
         let s = Scripted { m: machine(), runs: dir.join("../runs"), dir, f };
@@ -99,24 +108,24 @@ impl Scripted {
         s
     }
 
-    fn write(&self, file: &str, text: &str) {
+    pub fn write(&self, file: &str, text: &str) {
         fs::create_dir_all(self.dir.join(file).parent().unwrap()).unwrap();
         fs::write(self.dir.join(file), text).unwrap();
     }
 
-    fn script(&self, script: &str) {
+    pub fn script(&self, script: &str) {
         self.write("build.rt", &format!("#!/bin/sh\nset -eu\necho run >> '{}'\n{script}\n", self.runs.display()));
         self.lock();
     }
 
-    fn lock(&self) {
+    pub fn lock(&self) {
         let m = rack_project::read_manifest(&self.dir).unwrap();
         self.write("BUILD.bazel", std::str::from_utf8(&rack_project::generate_build(&m, rack_project::project_shows(&self.dir).unwrap()).unwrap()).unwrap());
         lock_by_hand(&self.f, &self.dir);
     }
 
     /// Runs a command, and gives what it returned and how often the script ran.
-    fn on<T>(&self, go: impl FnOnce(&Env, &Path) -> Result<T>) -> (Result<T>, usize) {
+    pub fn on<T>(&self, go: impl FnOnce(&Env, &Path) -> Result<T>) -> (Result<T>, usize) {
         let _ = fs::remove_file(&self.runs);
         self.f.progress.lock().unwrap().clear();
         let sandbox = || Ok(Box::new(self.m.clone()) as Box<dyn Confine>);
@@ -134,7 +143,7 @@ impl Scripted {
     }
 
     /// What the last build of the crate read of this file.
-    fn read(&self, file: &str) -> Option<String> {
+    pub fn read(&self, file: &str) -> Option<String> {
         self.m.read.lock().unwrap().get(file).cloned()
     }
 
@@ -284,6 +293,7 @@ fn a_library_found_elsewhere_is_copied_in() {
     fs::create_dir_all(&elsewhere).unwrap();
     fs::write(elsewhere.join("libz.a"), "an archive").unwrap();
     fs::write(elsewhere.join("libother.a"), "not asked for").unwrap();
+    s.write("src/ffi.rt", "unsafe extern \"C\" { fn deflate(); }\n");
     s.script(&format!("echo cargo::rustc-link-search=native={0}; echo cargo::rustc-link-search=/usr/lib; echo cargo::rustc-link-lib=static:+whole-archive=z", elsewhere.display()));
     assert_eq!(s.build(), 1);
     assert_eq!(s.read(".rack/ran/said").unwrap(), "cargo::rustc-link-search=native=@OUT_DIR@/.rack-libraries/0\ncargo::rustc-link-search=/usr/lib\ncargo::rustc-link-lib=static:+whole-archive=z\n");

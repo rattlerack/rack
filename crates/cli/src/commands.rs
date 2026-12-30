@@ -289,7 +289,7 @@ path, and so does `rack path report`.
 With --proof-files it proves the toolchain's own library and logic too, and leaves in DIR
 all that AnTT checked, for a program that checks it again, such as Rattle's recheck. On
 Linux alone. That takes more time, memory and disk; the command reference says how much.",
-        result: "{toolchain, lockSha256, proofsChecked, testsNotProved, trustReportPath, proofFilesPath}; in a workspace, members: [{name}]",
+        result: "{toolchain, lockSha256, proofsChecked, testsNotProved, assumed: [{by, crate, function, symbol, declaration}], notWhole, buildScripts, trustReportPath, proofFilesPath}; in a workspace, members: [{name}]",
         ..PLAIN
     },
     Command {

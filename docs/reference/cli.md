@@ -202,7 +202,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
 | `build` | Builds the project from its lock, or uses the last build [if nothing has changed since](#when-rack-builds), and prints the path of the result: a program's executable, or a library's compiled interface. It is in [the project's folder in rack's cache](#where-things-are), and `rack path` prints it again. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. A workspace with [large members](#large-members) is built in several builds, one after another. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out, with a warning. It fails with `RESOLUTION` (exit 5), before it builds anything, when that leaves a can to be built without proofs whose own `#![targets(…)]` does not name this platform. For a program that was proved as a whole on a Mac, rack also says what holds for its threads, when it can start any, and `verify` writes into the trust report all that [a verdict does not cover there](../explanation/trust-and-proofs.md#on-a-mac). | `{target, artifactPath, unchangedSince, verdict, toolchain, proofsChecked, proofResults, notProved, testsNotProved}`. `verdict` is whether a program was proved as a whole, or null for a library. A Mac's program that was proved as a whole also has `reach`, the compiler's own words on what its verdict does not cover: `{target, startsThreads, notes, threadNotes}`, with `threadNotes` only of a program that can start threads. `proofsChecked` is `false` when the proofs of a can were left out, and `notProved` lists each such can, `{name, version, provedOn}`, with the platforms that have its proofs. `testsNotProved` lists, in a workspace, the members [whose tests were left out](#whose-tests-are-proved), by name. `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results and where nothing was built. `unchangedSince` is the time of the build that was used, such as `2026-12-27T14:02:11Z`, or null for a new one; in a workspace each of the `members` has its own |
 | `test [NAME] [--again]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. Where [nothing has changed](#when-rack-builds) since they passed, it runs nothing and says when that was; `--again` runs them all the same. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It leaves out the proofs that `build` does. It keeps no result of a build in which tests run, and does keep what it proves of [large members](#large-members) before that. | `{target, tests, notRun, unchangedSince, passed, only, notProved, testsNotProved}`: `tests` names each that ran, `notRun` counts those that NAME left out, `unchangedSince` is when they passed if they did not run again, or null, `only` is NAME or null, and `notProved` and `testsNotProved` are as for `build`; for a project without tests, `target` is null and `tests` empty |
-| `verify [--proof-files DIR]` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, writes the trust report, and prints its path. It keeps what it proved for later builds. Of a workspace with [large members](#large-members) it takes what it has itself just proved, and no other result. With `--proof-files` it also leaves [every step's proof files](#proof-files) in DIR. | `{toolchain, lockSha256, proofsChecked, testsNotProved, trustReportPath, proofFilesPath}`; `testsNotProved` is as for `build`, and `proofFilesPath` is DIR, or null without the option |
+| `verify [--proof-files DIR]` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, writes the trust report, and prints its path. It keeps what it proved for later builds. Of a workspace with [large members](#large-members) it takes what it has itself just proved, and no other result. With `--proof-files` it also leaves [every step's proof files](#proof-files) in DIR. It names each [foreign function](#foreign-code) whose contract the proofs take on trust, and each [build script](#build-scripts) that ran. | `{toolchain, lockSha256, proofsChecked, testsNotProved, assumed: [{by, crate, function, symbol, declaration}], notWhole, buildScripts, trustReportPath, proofFilesPath}`; `testsNotProved` is as for `build`, and `proofFilesPath` is DIR, or null without the option. `assumed` has each foreign function on trust, `by` the member whose proofs rest on it; `notWhole` the programs that are not proved as a whole, for their foreign code; and `buildScripts` the crates whose scripts ran |
 | `run [-- ARGS...]` | Runs the program in the sandbox with ARGS. It starts the one that the last build made if nothing has changed since, and [builds it first](#when-rack-builds) otherwise. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
 | `doc [--private] [--open] [--out DIR]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to its folder in rack's cache, in place of those there, and prints the path of the first. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. `--out` writes them to DIR and leaves those in the cache as they are. DIR is a new or empty folder, or one that `rack doc --out` wrote, whose pages are then replaced. rack knows them by `rack-pages.sha256` there, and touches nothing if the folder has any other file, or a page that was changed. | `{path, crates: [{name, version, own, tests, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can, and `tests` true for one that only the tests use |
 | `path [WHAT] [--member NAME]` | Prints [where something is](#where-things-are): what was built, or `log`, `report`, `docs` or `toolchain`. | `{path, builtAt}`: `builtAt` is when it was built, such as `2026-12-27T14:02:11Z`, and null for all but what was built |
@@ -802,7 +802,8 @@ It waits for no other command, so it answers while a build runs, and it makes an
 
 | In the project's folder | What it holds |
 |---|---|
-| `out/` | what was built: `NAME`, or `NAME.EXT` for each file of a library. Beside a program that was proved as a whole on a Mac, `NAME.verdict.reach.json` has what its verdict does not cover |
+| `out/` | what was built: `NAME`, or `NAME.EXT` for each file of a library. Beside a program that was proved as a whole on a Mac, `NAME.verdict.reach.json` has what its verdict does not cover, and beside one with foreign code there, `libNAME_image.dylib` has that code |
+| `scripts/` | what the last run of each [build script](#build-scripts) left, and the compiled script |
 | `reports/` | [the logs](#where-the-reports-are) and the trust report |
 | `check/` | what the quick check keeps for the next one |
 | `doc/` | the reference pages |
@@ -969,6 +970,9 @@ below run too, and first.
 |---|---|
 | `cargo::rustc-env=NAME=VALUE` | gives the crate the variable, for `env!`. It cannot pass on the path of `OUT_DIR` |
 | `cargo::rustc-cfg=NAME` or `NAME="VALUE"` | sets the condition, in `.rs` files alone |
+| `cargo::rustc-link-lib=KIND=NAME` | links the library: `static`, `dylib` or, on a Mac, `framework`. Without a kind, the linker chooses |
+| `cargo::rustc-link-search=PATH` | looks for libraries in the folder |
+| `cargo::rustc-link-arg=TEXT` | gives the linker the option, for the crate's own program |
 | `cargo::warning=TEXT` | shows the text, each time that the crate is built |
 | `cargo::error=TEXT` | shows the text, and the build fails |
 | `cargo::metadata=NAME=VALUE` | nothing: no crate is told of it |
@@ -977,6 +981,25 @@ A line that starts with `cargo::` and that rack does not know is an error. When 
 
 **What it leaves.** Its files are in `OUT_DIR`, a folder in [rack's cache](#files). A link there may not lead out of the folder, and a name there may have
 no colon, backslash or control character. The next run finds the files again, unless they were changed meanwhile.
+
+**Libraries.** A static library that the script made lies in `OUT_DIR`. One that it found elsewhere on the computer is copied in, since the build does not see
+your files. C++'s library is linked only if a line asks for it: `cargo::rustc-link-lib=stdc++`. A script that links something needs [an `extern "C"` block](#foreign-code)
+in its crate.
+
+### Foreign code
+
+A crate may declare functions of C in an `unsafe extern "C"` block, and call them. rack sees that in `src/`, and `rack lock` writes a `BUILD.bazel` that has the program
+linked by the C compiler; `rack.toml` needs no line for it. Functions of the C library need no more. Others come from [a build script](#build-scripts). It needs
+rack 0.361 or newer, and a toolchain that can run a build script. `extern "Rust"` is refused, since only rustc links that.
+
+| The program | What is proved |
+|---|---|
+| calls C | the program as a whole, with the contract of each foreign function taken on trust. `rack verify` lists them |
+| has an `extern "C" fn`, which C can call | each of its crates by itself, and not that they fit together. rack says so each time |
+| is built on a Mac, with any foreign code | the same as the row above. One that C can call does not build there |
+
+On a Mac the foreign code is in a library beside the program, `libNAME_image.dylib`. `rack run` and `rack install` keep the two together. Do so too if you copy
+the program.
 
 ### Cans for the tests alone
 

@@ -124,6 +124,10 @@ fn base_env(root: &str) -> BTreeMap<String, String> {
         ("TERM", "dumb"),
         #[cfg(target_os = "linux")]
         ("DBUS_SESSION_BUS_ADDRESS", "disabled:"),
+        // What Bazel's C toolchain links with every program, needed or not. By itself it names C++'s library too, which a computer with a C
+        // compiler alone has not: a build script asks for that where it is used.
+        #[cfg(target_os = "linux")]
+        ("BAZEL_LINKLIBS", "-lm"),
         #[cfg(target_os = "macos")]
         ("SDKROOT", crate::macos::SDK),
     ]

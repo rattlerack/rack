@@ -4,6 +4,8 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 
+use rack_source::ForeignCode;
+
 use crate::generate::SCRIPT_FILE;
 
 /// What a crate's own files show of it, beside its rack.toml.
@@ -13,11 +15,53 @@ pub struct Shown {
     pub tests: bool,
     /// It has a build.rt.
     pub script: bool,
+    /// What its sources have of foreign code.
+    pub foreign: ForeignCode,
+}
+
+impl Shown {
+    /// What a crate shows whose sources, each by its path from the crate's folder, are these.
+    pub fn of<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Shown {
+        let mut shown = Shown::default();
+        for (path, data) in files {
+            shown.script |= path == SCRIPT_FILE;
+            if path.starts_with("src/") {
+                shown.add(data);
+            }
+        }
+        shown
+    }
+
+    fn add(&mut self, source: &[u8]) {
+        self.tests |= rack_source::shows_tests(source);
+        let found = rack_source::foreign_code(source);
+        self.foreign = ForeignCode { calls: self.foreign.calls || found.calls, called: self.foreign.called || found.called, rust: self.foreign.rust.or(found.rust) };
+    }
+
+    /// Whether the crate has foreign code, for which it is linked by the C compiler.
+    pub fn calls_foreign(&self) -> bool {
+        self.foreign.calls || self.foreign.called
+    }
 }
 
 /// What the project in `dir` shows.
 pub fn project_shows(dir: &Path) -> Result<Shown> {
-    Ok(Shown { tests: project_shows_tests(dir)?, script: project_has_script(dir)? })
+    let mut shown = Shown { script: project_has_script(dir)?, ..Shown::default() };
+    each_source(dir, &mut |source| {
+        shown.add(source);
+        true
+    })?;
+    Ok(shown)
+}
+
+/// The first `extern "Rust"` block of the project in `dir`, by its file and line.
+pub fn project_calls_rust(dir: &Path) -> Result<Option<(String, usize)>> {
+    let mut found = None;
+    walk_sources(dir, &mut |file, source| {
+        found = rack_source::foreign_code(source).rust.map(|line| (file.to_string(), line));
+        found.is_none()
+    })?;
+    Ok(found)
 }
 
 /// Whether the project in `dir` has a build script. What has its name and is no file is an error, and never a crate without one.
@@ -35,27 +79,42 @@ pub fn project_has_script(dir: &Path) -> Result<bool> {
 /// src/, whatever its name, since a module's path may give any. One that cannot be read is an
 /// error, and never a crate without tests.
 pub fn project_shows_tests(dir: &Path) -> Result<bool> {
-    fn walk(path: &Path, shown: &str) -> Result<bool> {
-        let cannot = |e| Error::wrap(Code::Io, e, format!("cannot read {shown}, to see whether the crate has tests")).with("file", shown);
+    let mut shows = false;
+    each_source(dir, &mut |source| {
+        shows = rack_source::shows_tests(source);
+        !shows
+    })?;
+    Ok(shows)
+}
+
+fn each_source(dir: &Path, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
+    walk_sources(dir, &mut |_, source| each(source))
+}
+
+/// Calls `each` with every file of the project's src/, by its path from the project's folder, for as long as that gives true.
+fn walk_sources(dir: &Path, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
+    fn walk(path: &Path, shown: &str, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<bool> {
+        let cannot = |e| Error::wrap(Code::Io, e, format!("cannot read {shown}, to see what the crate has")).with("file", shown);
         let meta = std::fs::symlink_metadata(path).map_err(cannot)?;
         if meta.is_dir() {
-            for e in std::fs::read_dir(path).map_err(cannot)? {
-                let e = e.map_err(cannot)?;
-                if walk(&e.path(), &format!("{shown}/{}", e.file_name().to_string_lossy()))? {
-                    return Ok(true);
+            let mut entries: Vec<_> = std::fs::read_dir(path).and_then(|d| d.collect::<std::io::Result<_>>()).map_err(cannot)?;
+            entries.sort_by_key(|e: &std::fs::DirEntry| e.file_name());
+            for e in entries {
+                if !walk(&e.path(), &format!("{shown}/{}", e.file_name().to_string_lossy()), each)? {
+                    return Ok(false);
                 }
             }
-            return Ok(false);
+            return Ok(true);
         }
         if !meta.is_file() {
             return Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown));
         }
-        Ok(rack_source::shows_tests(&std::fs::read(path).map_err(cannot)?))
+        Ok(each(shown, &std::fs::read(path).map_err(cannot)?))
     }
     let src = dir.join("src");
     match std::fs::symlink_metadata(&src) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        _ => walk(&src, "src"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => walk(&src, "src", each).map(drop),
     }
 }
 
@@ -91,7 +150,7 @@ mod tests {
         std::fs::write(dir.join("src/build.rt"), "").unwrap();
         assert_eq!(project_shows(&dir).unwrap(), Shown::default());
         std::fs::write(dir.join(SCRIPT_FILE), "fn main() {}").unwrap();
-        assert_eq!(project_shows(&dir).unwrap(), Shown { tests: false, script: true });
+        assert_eq!(project_shows(&dir).unwrap(), Shown { script: true, ..Shown::default() });
         std::fs::remove_file(dir.join(SCRIPT_FILE)).unwrap();
         std::os::unix::fs::symlink("src/build.rt", dir.join(SCRIPT_FILE)).unwrap();
         let e = project_shows(&dir).unwrap_err();

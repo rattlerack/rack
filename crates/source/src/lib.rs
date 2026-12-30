@@ -17,7 +17,7 @@ mod parse;
 pub mod settle;
 
 pub use allowances::{Allowance, Allowed, read_allowances};
-pub use code::{shows_tests, written_targets};
+pub use code::{ForeignCode, foreign_code, shows_tests, written_targets};
 pub use functions::{Function, read_functions};
 pub use held::{Held, HeldFunction, Unsettled, read_held, shows_a_value};
 pub use items::{Call, Crate, Declaration, Impl, Item, Kind, Lines, Member, Module, Place, Reexport, Seen, Source, Unread, read_crate};

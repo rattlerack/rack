@@ -167,10 +167,10 @@ pub fn init_with_skills(parent: &Path, name: &str, kind: &str, toolchain: &Toolc
     let made = (|| {
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot make the project in {}", parent.display())))?;
         let mut files = template_files(kind, name, &toolchain.id)?;
-        let has_tests = files.iter().any(|(rel, data)| rel.starts_with("src/") && rack_source::shows_tests(data));
+        let shown = crate::Shown::of(files.iter().map(|(rel, data)| (rel.as_str(), data.as_slice())));
         files.insert(MANIFEST_FILE.to_string(), m.text().into_bytes());
         files.insert(MODULE_FILE.to_string(), module);
-        files.insert(BUILD_FILE.to_string(), generate_build(&m, crate::Shown { tests: has_tests, script: false })?);
+        files.insert(BUILD_FILE.to_string(), generate_build(&m, shown)?);
         files.extend(skills.map(Skills::all).unwrap_or_default());
         for (rel, data) in &files {
             write_new(&temp.join(rel), data)?;

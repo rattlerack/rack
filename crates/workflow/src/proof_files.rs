@@ -154,43 +154,47 @@ pub(crate) fn lay_out(st: &Staged, export_dir: &Path, to: &Path) -> Result<()> {
     for name in &st.targets {
         let crates = export_dir.join("results").join(listed(name));
         let crates = fs::read_to_string(&crates).map_err(io_err("cannot read", &crates))?;
-        let list = order(name, st.member(name).manifest.kind == "bin", &crates, project, |at| to.join(at).is_dir())?;
+        let list = order(name, (st.member(name).manifest.kind == "bin", !st.no_verdict_over_foreign(name)), &crates, project, |at| to.join(at).is_dir())?;
         let file = to.join(format!("{name}{LIST}"));
         fs::write(&file, list).map_err(io_err("cannot write", &file))?;
     }
     Ok(())
 }
 
-/// A member's list, a folder on each line, from the lines of its crates.
-fn order(name: &str, program: bool, crates: &str, project: &str, there: impl Fn(&Path) -> bool) -> Result<String> {
+/// A member's list, a folder on each line, from the lines of its crates. A program may have no `verdict`, for its foreign code.
+fn order(name: &str, (program, verdict): (bool, bool), crates: &str, project: &str, there: impl Fn(&Path) -> bool) -> Result<String> {
     let missing = |what: &str| Error::new(Code::Internal, format!("the run left no proof files of {what}, so those of {name} are not whole"));
     let logic = place(&format!("external/{RATTLE}/{LINUX_LOGIC}"), project);
     if !there(&logic) {
         return Err(missing("the logic"));
     }
     let mut list = vec![logic];
+    let mut last_line = None;
     for line in crates.lines() {
         let [repo, package, name] = line.split('\t').collect::<Vec<_>>()[..] else {
             return Err(Error::new(Code::Internal, format!("{line:?} names no crate")));
         };
         let folder = [if repo.is_empty() { String::new() } else { format!("external/{repo}/") }, if package.is_empty() { String::new() } else { format!("{package}/") }].concat();
         let library = repo == RATTLE;
+        // A program with foreign code is made of a crate beside it, which has its theorem.
+        let beside_its_crate = last_line == Some(format!("{repo}\t{package}\t{name}.crate"));
+        last_line = Some(line.to_string());
         let last = list.len();
         for step in if library { &LIBRARY_STEPS[..] } else { &STEPS[..] } {
             let at = place(&format!("{folder}{name}.{step}{PROOF_FILES_SUFFIX}"), project);
             if there(&at) {
                 list.push(at);
-            } else if *step == "theorem" || (library && *step == "contracts") {
+            } else if (*step == "theorem" && !beside_its_crate) || (library && *step == "contracts") {
                 return Err(missing(&format!("the {step} of {name}")));
             }
         }
         // Whoever uses a crate reads its contracts and its types; a program has neither step, and a verdict.
-        let whole = library || list[last..].iter().any(|at| at.to_string_lossy().ends_with(&format!(".verdict{PROOF_FILES_SUFFIX}"))) || list.len() - last == 3;
+        let whole = library || list[last..].iter().any(|at| at.to_string_lossy().ends_with(&format!(".verdict{PROOF_FILES_SUFFIX}"))) || list.len() - last == 3 || (beside_its_crate && !verdict);
         if !whole {
             return Err(missing(&format!("a step of {name}")));
         }
     }
-    if program && !list.last().is_some_and(|at| at.to_string_lossy().ends_with(&format!(".verdict{PROOF_FILES_SUFFIX}"))) {
+    if program && verdict && !list.last().is_some_and(|at| at.to_string_lossy().ends_with(&format!(".verdict{PROOF_FILES_SUFFIX}"))) {
         return Err(missing(&format!("the verdict of {name}")));
     }
     Ok(list.iter().map(|at| format!("{}\n", at.display())).collect())
@@ -211,7 +215,7 @@ mod tests {
     const LINES: &str = "rattle+\tlibrary/core\tcore\ncan.wire+\t\twire\n\t\tapp\n";
 
     fn list(program: bool, gone: &str) -> Result<String> {
-        order("app", program, LINES, "app", |at| {
+        order("app", (program, true), LINES, "app", |at| {
             let at = at.to_string_lossy();
             let made = if at.starts_with("app/") { at.ends_with("app.theorem.cache") || at.ends_with("app.verdict.cache") } else { !at.contains(".verdict.") };
             made && at != gone
@@ -223,6 +227,25 @@ mod tests {
     fn a_list_has_each_step_after_those_it_uses() {
         let want = "rattle/bazel/checked_linux_logic rattle/library/core/core.contracts.cache rattle/library/core/core.theorem.cache wire/wire.contracts.cache wire/wire.theorem.cache wire/wire.typing.cache app/app.theorem.cache app/app.verdict.cache";
         assert_eq!(list(true, "").unwrap().lines().collect::<Vec<_>>().join(" "), want);
+    }
+
+    // A program with foreign code: its crate has the theorem, and the program itself the verdict, or nothing where it gets none.
+    #[test]
+    fn a_program_with_foreign_code_is_listed_after_its_crate() {
+        let lines = LINES.replace("\t\tapp\n", "\t\tapp.crate\n\t\tapp\n");
+        let list = |verdict: bool, gone: &str| {
+            order("app", (true, verdict), &lines, "app", |at| {
+                let at = at.to_string_lossy();
+                let made = if at.starts_with("app/app.crate.") { !at.contains(".verdict.") } else if at.starts_with("app/") { verdict && at.ends_with("app.verdict.cache") } else { !at.contains(".verdict.") };
+                made && at != gone
+            })
+        };
+        let of_app = |list: Result<String>| list.unwrap().lines().filter(|l| l.starts_with("app/")).collect::<Vec<_>>().join(" ");
+        assert_eq!(of_app(list(true, "")), "app/app.crate.contracts.cache app/app.crate.theorem.cache app/app.crate.typing.cache app/app.verdict.cache");
+        assert_eq!(of_app(list(false, "")), "app/app.crate.contracts.cache app/app.crate.theorem.cache app/app.crate.typing.cache");
+        for gone in ["app/app.crate.theorem.cache", "app/app.verdict.cache"] {
+            assert!(list(true, gone).is_err(), "{gone}");
+        }
     }
 
     #[test]

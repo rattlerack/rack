@@ -134,6 +134,7 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
             proofs_alone: false,
             proof_files: false,
             scripts: Default::default(),
+            code: Default::default(),
         };
         fs::create_dir_all(&st.state).map_err(io("cannot make the shared code's project"))?;
         let export = work.join("export");
@@ -187,6 +188,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         proofs_alone: false,
         proof_files: false,
         scripts: Default::default(),
+            code: Default::default(),
     };
     Ok((st, exports))
 }

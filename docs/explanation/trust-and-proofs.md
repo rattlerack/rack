@@ -108,6 +108,15 @@ save `rack build` work, but do not end the warning: rack cannot tell from them t
 
 With a toolchain whose rules cannot take results, nothing is left out: every build proves the cans too.
 
+## Programs that call C
+
+A program may call [functions of C](../reference/cli.md#foreign-code). No proof looks at that code. Rattle proves the program as if each function kept the contract that its `extern`
+block declares, and **one false contract voids the whole proof**. `rack verify` names each of them, and its trust report has them in full, as the compiler read them.
+Trusted too are the C library, the C compiler and linker, and whatever else the libraries do: C code can write anywhere in the program's memory.
+
+Where C can call the program, and on a Mac with any foreign code, Rattle proves each crate by itself and nothing of the whole. rack builds such a program, and says each time that nobody has
+checked that its crates fit together.
+
 ## Why builds are confined
 
 Building a project runs code: Bazel rules, the compiler, and in tests and `rack run` the program

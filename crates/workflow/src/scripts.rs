@@ -104,7 +104,9 @@ pub(crate) fn ready(e: &Env, pr: &Prepared, anew: bool, check_toolchain: &dyn Fn
         }
         left = later;
     }
+    let st = frozen_staged(e, pr);
     for script in ran.values() {
+        check_links(&st, script)?;
         script.warnings()?.into_iter().for_each(|warning| e.progress.warning(format!("{}: {warning}", script.name)));
     }
     step.done(match (runs, ran.len()) {
@@ -113,6 +115,15 @@ pub(crate) fn ready(e: &Env, pr: &Prepared, anew: bool, check_toolchain: &dyn Fn
         (runs, all) => format!("{runs} of {all} run"),
     });
     Ok(ran)
+}
+
+/// Refuses a script that links a library of which no source of its crate declares a function: Rattle would link nothing of it.
+fn check_links(st: &Staged, script: &Script) -> Result<()> {
+    let calls = st.code.get(&script.name).is_some_and(|(shown, _)| shown.calls_foreign());
+    match script.links()? {
+        Some(line) if !calls => Err(Error::new(Code::BuildFailed, format!("the build script of {} links foreign code ({line}), and no source of the crate declares a function of it: write an `unsafe extern \"C\" {{ .. }}` block with those that the crate calls", script.name)).with("file", file_of(st, &script.name))),
+        _ => Ok(()),
+    }
 }
 
 fn file_of(st: &Staged, name: &str) -> String {

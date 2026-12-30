@@ -68,6 +68,7 @@ impl Env<'_> {
             proofs_alone: false,
             proof_files: false,
             scripts: Default::default(),
+            code: Default::default(),
         }
     }
 }
@@ -437,6 +438,12 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
         }
     }
     crate::scripts::check_toolchain(&p.dir, w, inst)?;
+    for m in &w.members {
+        if let Some((file, line)) = rack_project::project_calls_rust(&p.dir.join(&m.folder))? {
+            let file = member_path(&m.folder, &file);
+            return Err(Error::new(Code::InvalidManifest, format!("{file}:{line}: `extern \"Rust\"` calls a crate of Rust, which only rustc links, and rack has none: it links C, by `extern \"C\"`")).with("file", file).with("line", line as i64));
+        }
+    }
     let generated = p.read_generated(w, &inst.manifest)?;
     let states: Vec<_> = generated.iter().flat_map(|g| <[_; 2]>::from(g.states())).collect();
     let modified = rack_project::modified_files(&generated);

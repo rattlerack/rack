@@ -7,6 +7,7 @@
 //! generates it is only out of date, and rack lock replaces it. A file whose seal does not hold
 //! was edited by hand, and rack replaces it only when told to (rack lock --regenerate, F07).
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
@@ -208,37 +209,81 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// of its module, which the registry's module file has and the generated one has not. A program is used by no other crate:
 /// rack leaves its tests out itself where it installs one from the registry.
 pub fn generate_build(m: &Manifest, shown: Shown) -> Result<Vec<u8>> {
-    build_file(m, shown.tests, script_to_run(shown), None, for_readers(m))
+    generate_build_over(m, shown, &Linked::alone(&m.name, shown))
 }
 
-/// The BUILD.bazel that rack stages in place of a library's for a build of what uses it alone: the crate as in
-/// [`generate_build`], with the same proofs, and nothing of its tests, whose cans need not be there. The toolchain has to be
-/// able to leave them out ([`rack_schema::names::can_leave_tests_out`]).
-pub fn generate_build_without_tests(m: &Manifest, script: Option<Script>) -> Result<Vec<u8>> {
-    build_file(&Manifest { test_dependencies: Default::default(), ..m.clone() }, false, script, None, Some("False"))
+/// [`generate_build`], of a crate that is linked with this foreign code, its own and that of the crates below it.
+pub fn generate_build_over(m: &Manifest, shown: Shown, linked: &Linked) -> Result<Vec<u8>> {
+    build_file(m, &Staging { shown, linked: linked.clone(), script_ran: false, tests_left_out: false, no_verdict: None, loads_foreign_code: false })
 }
 
-/// The BUILD.bazel that rack stages in place of a crate's whose build script it ran itself: the crate as in [`generate_build`],
-/// which takes what the script left.
-pub fn generate_build_after_script(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
-    build_file(m, has_tests, Some(Script::Ran), None, for_readers(m))
+/// The foreign code that a crate is linked with: the crates that have any, by name, and whether C can call one of them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Foreign {
+    pub crates: BTreeSet<String>,
+    pub called: bool,
 }
 
-/// How a crate's build script stands in its BUILD.bazel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Script {
-    /// Bazel compiles it and, where the crate is built, runs it.
-    ToRun,
-    /// It ran, and its results lie at [`RAN_OUT`] and [`RAN_SAID`].
-    Ran,
+impl Foreign {
+    /// Adds what the crate of this name shows of its own.
+    pub fn add(&mut self, name: &str, shown: Shown) {
+        if shown.calls_foreign() {
+            self.crates.insert(name.into());
+            self.called |= shown.foreign.called;
+        }
+    }
 }
 
-fn script_to_run(shown: Shown) -> Option<Script> {
-    shown.script.then_some(Script::ToRun)
+/// The foreign code that a program is linked with, and that the harness of a crate's tests is, which has what the tests use too.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Linked {
+    pub program: Foreign,
+    pub tests: Foreign,
+}
+
+impl Linked {
+    /// That of a crate below which there is none.
+    pub fn alone(name: &str, shown: Shown) -> Linked {
+        let mut own = Foreign::default();
+        own.add(name, shown);
+        Linked { program: own.clone(), tests: own }
+    }
+}
+
+/// How a crate stands in the stage of a build, where rack writes a BUILD.bazel in place of its own: the crate as in
+/// [`generate_build`], with the same proofs, but for these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Staging {
+    pub shown: Shown,
+    pub linked: Linked,
+    /// rack ran its build script, whose results lie at [`RAN_OUT`] and [`RAN_SAID`].
+    pub script_ran: bool,
+    /// The crate is a library, built for what uses it alone: it has nothing of its tests, whose cans need not be there. The toolchain has
+    /// to be able to leave them out ([`rack_schema::names::can_leave_tests_out`]).
+    pub tests_left_out: bool,
+    /// The proofs of a library below it are missing. Rattle gives no verdict to a program whose libraries are not all proved, nor to the
+    /// harness of such a crate's tests: so the harness is built with no verdict, and where the crate itself uses the library, the program
+    /// is NAME.unproved beside it.
+    pub no_verdict: Option<NoVerdict>,
+    /// The program is for a system where it loads its foreign code as it starts, and gets no verdict with any: macOS.
+    pub loads_foreign_code: bool,
+}
+
+/// The BUILD.bazel that rack stages for a crate.
+pub fn generate_build_staged(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
+    if staging.tests_left_out {
+        return build_file(&Manifest { test_dependencies: Default::default(), ..m.clone() }, staging);
+    }
+    build_file(m, staging)
 }
 
 /// What ends the name of the target of a program that is built with no proof.
 pub const UNPROVED_SUFFIX: &str = ".unproved";
+
+/// The target with the crate of a program, whose theorem that has: a program with foreign code is made of a crate beside it.
+pub fn crate_target(m: &Manifest, linked: &Linked) -> String {
+    if m.kind == "bin" && !linked.program.crates.is_empty() { format!("{}.crate", m.name) } else { m.name.clone() }
+}
 
 /// What gets no verdict in a build in which the proofs of a library are missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,44 +294,52 @@ pub enum NoVerdict {
     Crate,
 }
 
-/// The BUILD.bazel that rack stages in place of the project's for a build in which the proofs of a library below it are
-/// missing. The crate itself is as in [`generate_build`], and so are its proofs. Rattle gives no verdict to a program whose
-/// libraries are not all proved, nor to the harness of such a crate's tests: so the harness is built with no verdict, and
-/// where the crate itself uses the library, the program is NAME.unproved beside it.
-pub fn generate_build_without_verdict(m: &Manifest, has_tests: bool, script: Option<Script>, without: NoVerdict) -> Result<Vec<u8>> {
-    build_file(m, has_tests, script, Some(without), for_readers(m))
+/// What says how a program over foreign code is proved: with a verdict that takes the contracts of each crate's functions on trust; with
+/// none where Rattle can give none, each crate's proofs being checked all the same; or not at all.
+fn proved_over(foreign: &Foreign, loads: bool, proved: bool) -> String {
+    if !proved {
+        return "    proved = False,\n".into();
+    }
+    if foreign.called || loads {
+        return "    verdict = False,\n".into();
+    }
+    let crates: String = foreign.crates.iter().map(|name| format!("        {},\n", starlark(name))).collect();
+    format!("    axioms = [\n{crates}    ],\n")
 }
 
-/// What says whether a library that names cans of its tests alone has its tests, by who reads the file.
-fn for_readers(m: &Manifest) -> Option<&'static str> {
-    (m.kind == "lib" && !m.test_dependencies.is_empty()).then_some("module_version() == \"\"")
-}
-
-/// `tests_when` is the condition on which the library has its tests, where the file says one.
-fn build_file(m: &Manifest, has_tests: bool, script: Option<Script>, no_verdict: Option<NoVerdict>, tests_when: Option<&str>) -> Result<Vec<u8>> {
+fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
+    let Staging { shown, linked, no_verdict, .. } = staging;
+    let has_tests = shown.tests && !staging.tests_left_out;
+    // Whether the library has its tests, where the file says it: a library that names cans of its tests alone tells by who reads it.
+    let tests_when = match staging.tests_left_out {
+        true => Some("False"),
+        false => (m.kind == "lib" && !m.test_dependencies.is_empty()).then_some("module_version() == \"\""),
+    };
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
     deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
-    let rules = [Some(rule), script.map(|_| "rattle_build_script"), has_tests.then_some("rattle_test")];
+    let rules = [Some(rule), shown.script.then_some("rattle_build_script"), has_tests.then_some("rattle_test")];
     b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {})\n", rules.into_iter().flatten().map(starlark).collect::<Vec<_>>().join(", ")));
-    if let Some(script) = script {
+    let script = format!(":{}", script_target(&m.name));
+    if shown.script {
         // The version is the module's, which a crate in its own folder has none of: rack itself tells the script its version there.
         b.push_str(&format!("\nrattle_build_script(\n    name = {},\n    crate = {},\n    version = module_version(),\n", starlark(&script_target(&m.name)), starlark(&m.name)));
-        match script {
-            Script::ToRun => {
-                b.push_str(&format!("    deps = [\n        {},\n", starlark(PROCESS_LABEL)));
-                for name in m.build_dependencies.keys() {
-                    b.push_str(&format!("        {},\n", starlark(&can_label(name))));
-                }
-                b.push_str("    ],\n");
+        if staging.script_ran {
+            b.push_str(&format!("    ran_in = {},\n    said = {},\n", starlark(RAN_OUT), starlark(RAN_SAID)));
+        } else {
+            b.push_str(&format!("    deps = [\n        {},\n", starlark(PROCESS_LABEL)));
+            for name in m.build_dependencies.keys() {
+                b.push_str(&format!("        {},\n", starlark(&can_label(name))));
             }
-            Script::Ran => b.push_str(&format!("    ran_in = {},\n    said = {},\n", starlark(RAN_OUT), starlark(RAN_SAID))),
+            b.push_str("    ],\n");
         }
         b.push_str(")\n");
     }
-    let unproved = (no_verdict == Some(NoVerdict::Crate) && m.kind == "bin").then(|| format!("{}{UNPROVED_SUFFIX}", m.name));
+    // A library names its own foreign code alone, and a program that there is any below it.
+    let over = if m.kind == "bin" { !linked.program.crates.is_empty() } else { shown.calls_foreign() };
+    let unproved = (*no_verdict == Some(NoVerdict::Crate) && m.kind == "bin").then(|| format!("{}{UNPROVED_SUFFIX}", m.name));
     for (name, proved) in [(&m.name, true)].into_iter().chain(unproved.as_ref().map(|name| (name, false))) {
         b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(name)));
         for d in &deps {
@@ -301,8 +354,11 @@ fn build_file(m: &Manifest, has_tests: bool, script: Option<Script>, no_verdict:
             }
             b.push_str("    ],\n");
         }
-        if script.is_some() {
-            b.push_str(&format!("    build_script = {},\n", starlark(&format!(":{}", script_target(&m.name)))));
+        if shown.script {
+            b.push_str(&format!("    build_script = {},\n", starlark(&script)));
+        }
+        if over {
+            b.push_str(&format!("    cc_deps = [{}],\n", if shown.script { starlark(&script) } else { String::new() }));
         }
         if let Some(when) = tests_when {
             b.push_str(&format!("    {HAS_TESTS} = {when},\n"));
@@ -316,13 +372,19 @@ fn build_file(m: &Manifest, has_tests: bool, script: Option<Script>, no_verdict:
         if m.kind == "bin" {
             b.push_str("    o3 = True,\n");
         }
-        if !proved {
+        if m.kind == "bin" && over {
+            b.push_str(&proved_over(&linked.program, staging.loads_foreign_code, proved));
+        } else if !proved {
             b.push_str("    proved = False,\n");
         }
         b.push_str(")\n");
     }
     if has_tests {
-        let proved = if no_verdict.is_some() { "    proved = False,\n" } else { "" };
+        let proved = match (linked.tests.crates.is_empty(), no_verdict) {
+            (true, None) => String::new(),
+            (true, Some(_)) => "    proved = False,\n".into(),
+            (false, _) => format!("    cc_deps = [],\n{}", proved_over(&linked.tests, staging.loads_foreign_code, no_verdict.is_none())),
+        };
         b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n{proved})\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
     }
     Ok(seal(b))

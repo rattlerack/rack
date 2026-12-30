@@ -357,12 +357,36 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             let files = line.one("proof-files").map(|out| s.path("proof-files", out)).transpose()?.map(|out| rack_publish::clean_path(&out.to_string_lossy()));
             let r = rack_workflow::verify(&e, &dir, &pick, offline, files.as_deref().map(Path::new))?;
             let path = r.trust_report_path.to_string_lossy().into_owned();
-            let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("testsNotProved", J::strs(&r.tests_not_proved)), ("trustReportPath", J::str(&path)), ("proofFilesPath", files.as_ref().map_or(J::Null, J::str))];
+            let rest = vec![("toolchain", J::str(&r.toolchain)), ("lockSha256", J::str(&r.lock_sha256)), ("proofsChecked", J::Bool(r.proofs_checked)), ("testsNotProved", J::strs(&r.tests_not_proved)), ("assumed", assumed_json(&r)), ("notWhole", J::strs(&r.over_foreign)), ("buildScripts", J::strs(&r.scripts)), ("trustReportPath", J::str(&path)), ("proofFilesPath", files.as_ref().map_or(J::Null, J::str))];
             let result = results(r.workspace, r.verified.iter().map(|name| (name, vec![])), rest);
             let made = [Some(path), files].into_iter().flatten().collect();
-            Ok(Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}{}", r.verified.join(", "), r.toolchain, rack_workflow::without_tests_of(&r.tests_not_proved))).made(made))
+            let a = Answer::did(result, format!("checked every proof of {} from scratch with toolchain {}{}", r.verified.join(", "), r.toolchain, rack_workflow::without_tests_of(&r.tests_not_proved))).made(made);
+            let a = verified_over(&r).into_iter().fold(a, Answer::more);
+            Ok(a)
         }
     }
+}
+
+/// The foreign contracts that the proofs of each member take on trust.
+fn assumed_json(r: &rack_workflow::VerifyResult) -> J {
+    let of = |(name, a): (&String, &rack_workflow::Assumed)| J::obj([("by", J::str(name)), ("crate", J::str(&a.krate)), ("function", J::str(&a.function)), ("symbol", J::str(&a.symbol)), ("declaration", J::str(&a.declared))]);
+    J::Arr(r.assumed.iter().flat_map(|(name, all)| all.iter().map(move |a| (name, a))).map(of).collect())
+}
+
+/// What rack verify says beside its result: on what the proofs rest that nothing here checks.
+fn verified_over(r: &rack_workflow::VerifyResult) -> Vec<String> {
+    let mut said = vec![];
+    for (name, all) in r.assumed.iter().filter(|(_, all)| !all.is_empty()) {
+        let mut crates: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+        all.iter().for_each(|a| crates.entry(&a.krate).or_default().push(&a.function));
+        let functions: Vec<String> = crates.into_values().map(|functions| functions.join(", ")).collect();
+        said.push(format!("the proofs of {name} take the contract{} of {} on trust, which {} foreign code: the trust report has {}", if all.len() == 1 { "" } else { "s" }, functions.join("; "), if all.len() == 1 { "is" } else { "are" }, if all.len() == 1 { "it" } else { "them" }));
+    }
+    said.extend(r.over_foreign.iter().map(|name| rack_workflow::not_whole_over_foreign(name)));
+    if !r.scripts.is_empty() {
+        said.push(format!("the build script{} of {} ran outside the sandbox", if r.scripts.len() == 1 { "" } else { "s" }, r.scripts.join(", ")));
+    }
+    said
 }
 
 /// What rack build says of what it built.
@@ -389,7 +413,8 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
     let unchanged = r.built.iter().filter_map(|b| Some(format!("{} has not changed since the build at {}", b.name, rack_workflow::clock(b.unchanged_since?))));
     let a = Answer::did(result, made.into_iter().chain(unchanged).collect::<Vec<_>>().join("; ")).made(r.built.iter().map(path).collect());
     let a = taken.into_iter().fold(a, Answer::more);
-    let partly: Vec<&str> = r.built.iter().filter(|b| b.verdict == Some(false)).map(|b| b.name.as_str()).collect();
+    let partly: Vec<&str> = r.built.iter().filter(|b| b.verdict == Some(false) && !b.over_foreign).map(|b| b.name.as_str()).collect();
+    let a = r.built.iter().filter(|b| b.over_foreign).fold(a, |a, b| a.more(rack_workflow::not_whole_over_foreign(&b.name)));
     if partly.is_empty() {
         return a;
     }
@@ -847,7 +872,7 @@ mod tests {
         assert_eq!(did, "wire: 1 test passed, every proof checked, without the tests of 1 member below");
         assert!(json.contains("\"testsNotProved\":[\"base\"]"), "{json}");
         assert_eq!(test(&["base", "frames"]).0, "wire: 1 test passed, every proof checked, without the tests of 2 members below");
-        let of = || rack_workflow::Built { name: "wire".into(), target: "//:wire".into(), artifact_path: "/h/out/wire.rti".into(), unchanged_since: None, reach: None, verdict: None };
+        let of = || rack_workflow::Built { name: "wire".into(), target: "//:wire".into(), artifact_path: "/h/out/wire.rti".into(), unchanged_since: None, reach: None, verdict: None, over_foreign: false };
         let a = built(&rack_workflow::BuildResult { workspace: true, built: vec![of()], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], tests_not_proved: tests_not_proved(&["base"]), results: None });
         assert_eq!(a.did.as_deref(), Some("built wire, every proof checked, without the tests of 1 member below"));
         assert!(String::from_utf8(a.result.encode()).unwrap().contains("\"testsNotProved\":[\"base\"]"));
@@ -862,7 +887,7 @@ mod tests {
     #[test]
     fn a_build_without_a_librarys_proofs_says_so_and_what_to_do() {
         let of = |verdict, unchanged_since: Option<rack_schema::Time>| {
-            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since, reach: None, verdict };
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since, reach: None, verdict, over_foreign: false };
             let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false };
             let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: false, not_proved: vec![wire], tests_not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref() == Some("built app: your own proofs are checked, not those of wire"), unchanged_since.is_none());
@@ -880,10 +905,43 @@ mod tests {
 
     // A Mac's program has its reach in --json, and a build for Linux has no such member.
     #[test]
+    fn a_program_over_foreign_code_is_said_to_be_unchecked_as_a_whole_each_time() {
+        for unchanged_since in [None, Some(rack_schema::Time::from_unix(1_700_000_000))] {
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since, reach: None, verdict: Some(false), over_foreign: true };
+            let r = rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None };
+            let a = built(&r);
+            assert!(a.more.len() == 1 && a.more[0].starts_with("app as a whole is not proved, and nothing here can prove it") && !a.more[0].contains("rack verify"), "{:?}", a.more);
+        }
+    }
+
+    #[test]
+    fn a_verification_says_on_what_its_proofs_rest() {
+        let assumed = |krate: &str, function: &str| rack_workflow::Assumed { krate: krate.into(), function: function.into(), symbol: "f".into(), declared: "safe fn f();\n".into() };
+        let r = rack_workflow::VerifyResult {
+            workspace: false,
+            verified: vec!["app".into()],
+            toolchain: "0.1.0".into(),
+            lock_sha256: String::new(),
+            proofs_checked: true,
+            tests_not_proved: vec![],
+            trust_report_path: "/r".into(),
+            assumed: [("app".to_string(), vec![assumed("crc", "crc::ffi::crc32"), assumed("crc", "crc::ffi::crc64"), assumed("zlib", "zlib::deflate")])].into(),
+            over_foreign: vec!["other".into()],
+            scripts: vec!["crc".into()],
+        };
+        let said = verified_over(&r);
+        assert_eq!(said[0], "the proofs of app take the contracts of crc::ffi::crc32, crc::ffi::crc64; zlib::deflate on trust, which are foreign code: the trust report has them");
+        assert!(said[1].starts_with("other as a whole is not proved"), "{said:?}");
+        assert_eq!(said[2], "the build script of crc ran outside the sandbox");
+        let json = String::from_utf8(assumed_json(&r).encode()).unwrap();
+        assert!(json.contains("{\"by\":\"app\",\"crate\":\"zlib\",\"function\":\"zlib::deflate\",\"symbol\":\"f\",\"declaration\":\"safe fn f();\\n\"}"), "{json}");
+    }
+
+    #[test]
     fn a_build_gives_a_reach_only_where_the_verdict_has_one() {
         let json = |reach: Option<&str>| {
             let reach = reach.map(|text| serde_json::from_str(text).unwrap());
-            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since: None, reach, verdict: Some(true) };
+            let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since: None, reach, verdict: Some(true), over_foreign: false };
             let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref(), Some("built app, every proof checked"));
             String::from_utf8(a.result.encode()).unwrap()
@@ -900,7 +958,7 @@ mod tests {
     #[test]
     fn a_build_says_what_it_used_again() {
         let at = rack_schema::Time::from_unix(1_700_000_000);
-        let of = |name: &str, unchanged_since| rack_workflow::Built { name: name.into(), target: format!("//:{name}"), artifact_path: format!("/p/{name}").into(), unchanged_since, reach: None, verdict: Some(true) };
+        let of = |name: &str, unchanged_since| rack_workflow::Built { name: name.into(), target: format!("//:{name}"), artifact_path: format!("/p/{name}").into(), unchanged_since, reach: None, verdict: Some(true), over_foreign: false };
         let answer = |workspace, all| built(&rack_workflow::BuildResult { workspace, built: all, toolchain: "0.1.0".into(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None });
         let since = format!("has not changed since the build at {}", rack_workflow::clock(at));
         let a = answer(false, vec![of("app", Some(at))]);

@@ -202,6 +202,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         proofs_alone: false,
         proof_files: false,
         scripts: Default::default(),
+            code: Default::default(),
     }
 }
 
@@ -298,7 +299,7 @@ fn each_member_has_its_own_test_log() {
             o.tests.insert(target.clone(), status.to_string());
             o.test_logs.insert(target, log);
         }
-        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }
+        StagedRun { graph: vec![], outcome: Some(o), events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }
     };
     let keep = |r: &StagedRun, result| crate::frozen::TEST_REPORTS.keep(&p, Some(r), result);
     let read = |name: &str| std::fs::read_to_string(home.path().join(".rack/reports").join(name)).ok();

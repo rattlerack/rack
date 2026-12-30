@@ -2,6 +2,7 @@
 //! its members, read from their manifests and decided on as a whole. A project in no workspace is
 //! read as a workspace of itself alone, in folder `.`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,9 +13,14 @@ use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ReadFrom, ToolchainManifest, Wor
 use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
+use crate::generate::{Foreign, Linked};
+use crate::source::{Shown, project_shows};
 use crate::{Homes, Wait};
 use crate::skills::Skills;
 use crate::members::{MemberInfo, Refusal, decide_workspace};
+
+/// What the files of each crate show, by its name, and the foreign code that it is linked with.
+pub type CrateCode = BTreeMap<String, (Shown, Linked)>;
 
 /// The workspace's file, at its top.
 pub const WORKSPACE_FILE: &str = "rack-workspace.toml";
@@ -254,6 +260,29 @@ impl Workspace {
     /// These members and those that they themselves depend on, whatever their tests need.
     pub fn closure_without_tests(&self, names: &[String]) -> Vec<&Member> {
         self.closure_of(names, ReadFrom::Registry)
+    }
+
+    /// The foreign code that this member is linked with, and the harness of its tests: its own, and that of the members that it is made of.
+    /// `shown` says what each member shows. A build script is a program apart, and what it is made of is no part of either.
+    fn linked(&self, name: &str, shown: &BTreeMap<String, Shown>) -> Linked {
+        let reach = |place: ReadFrom| {
+            let (mut found, mut met, mut next) = (Foreign::default(), std::collections::BTreeSet::new(), vec![name.to_string()]);
+            while let Some(m) = next.pop().and_then(|n| self.by_name(&n)) {
+                if met.insert(m.manifest.name.clone()) {
+                    found.add(&m.manifest.name, shown[&m.manifest.name]);
+                    let place = if m.manifest.name == name { place } else { ReadFrom::Registry };
+                    next.extend(m.manifest.is_made_of(place).filter(|n| self.by_name(n).is_some()).cloned());
+                }
+            }
+            found
+        };
+        Linked { program: reach(ReadFrom::Registry), tests: reach(ReadFrom::Folder) }
+    }
+
+    /// What the files of each member show, by its name, and the foreign code that it is linked with. `top` is the workspace's folder.
+    pub fn code(&self, top: &Path) -> Result<CrateCode> {
+        let shown: BTreeMap<String, Shown> = self.members.iter().map(|m| Ok((m.manifest.name.clone(), project_shows(&top.join(&m.folder))?))).collect::<Result<_>>()?;
+        Ok(shown.iter().map(|(name, s)| (name.clone(), (*s, self.linked(name, &shown)))).collect())
     }
 
     /// `asked` is what is read of the members named; of those below them, what a reader of their cans is given.

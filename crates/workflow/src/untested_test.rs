@@ -15,6 +15,9 @@ use crate::*;
 pub(crate) const PLAIN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8\n    ensures { result ≡ 7 }\n{\n    7\n}\n";
 const TESTED: &str = "\n#[test]\nfn is_seven() {\n    assert!(seven() == 7);\n}\n";
 
+/// What the compiler lists of the foreign contracts that a program takes on trust.
+const LISTED: &str = "this verdict is conditional: it holds if these do\n\naxiom app::ffi::crc32, of the symbol `crc32`\n    #[total]\n    pub safe fn crc32(bytes: &[u8]) -> u32;\n\nNo theorem covers the executable.\n";
+
 /// How a run of the played Bazel fails.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Fails {
@@ -98,6 +101,7 @@ impl Confine for Played {
             match (r.ends_with(".verdict.reach.json"), self.reach) {
                 (true, None) => {}
                 (true, Some(reach)) => write(format!("results/{r}"), reach),
+                _ if r.ends_with(".verdict.axioms") => write(format!("results/{r}"), LISTED),
                 _ => write(format!("results/{r}"), if r.ends_with(".tests.theorem") { self.theorem } else { "built" }),
             }
         }

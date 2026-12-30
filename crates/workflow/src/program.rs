@@ -19,7 +19,7 @@ use rack_trust::{Catalog, Status, Use, locked_state};
 use crate::archive::{kind_of, unpack_can};
 use crate::can::{keep_logs, relocated};
 use crate::consumer::{Env, count_of, fetch_and_check, frozen_releases, lockable_toolchain, record_of, toolchain_record_of};
-use crate::frozen::{BUILD_REPORTS, build_program, keep_proved, leaves_out, proved, proved_by, say_reach, tell_left_out};
+use crate::frozen::{BUILD_REPORTS, Files, build_program, keep_proved, leaves_out, proved, proved_by, say_reach, tell_left_out};
 use crate::pick::Pick;
 use crate::proofs::{Counts, Reusing};
 use crate::staged::{Staged, build_staged};
@@ -208,7 +208,8 @@ fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
 
 /// What a build gave to install.
 struct Made {
-    program: Vec<u8>,
+    /// The program, and on macOS the library beside it with its foreign code, by name.
+    files: Files,
     toolchain: String,
     cans: Vec<LockedCan>,
     proved: bool,
@@ -269,7 +270,7 @@ impl<'a> Held<'a> {
             installed_at: rack_schema::format_time(Time::now()),
         };
         let (toolchain, proved, results) = (record.toolchain.clone(), record.proved, made.results);
-        self.programs.put(record, &[(m.name.clone(), File { data: made.program, executable: true })].into())?;
+        self.programs.put(record, &made.files.into_iter().map(|(name, data)| (name, File { data, executable: true })).collect())?;
         let command = self.programs.command(&m.name);
         // The program is installed by now: what is left of another is no reason to say that it is not.
         if let Err(why) = self.programs.clear(&m.name).and_then(|()| self.programs.sweep(&m.name)) {
@@ -427,11 +428,12 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
     let counts: Option<Counts> = report.map(|report| report.counts());
     step.done(proved(counts.as_ref(), &not_proved));
     let run = run.expect("a finished build has its run");
-    let (name, at) = run.artifacts.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?;
-    let program = fs::read(at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {name}")))?;
+    let (name, _) = run.artifacts.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?;
+    let read = |at: &std::path::PathBuf| fs::read(at).map(|data| (at.file_name().unwrap_or_default().to_string_lossy().into_owned(), data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read what was built of {name}")));
+    let files = run.artifacts.iter().map(|(_, at)| read(at)).collect::<Result<Files>>()?;
     say_reach(e, name, run.reach.get(name));
     let every = not_proved.is_empty() && counts.is_none_or(|c| c.taken == 0);
-    Ok(Made { program, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
+    Ok(Made { files, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
 }
 
 /// Installs the program of a project, from its lock (rack install --path DIR).
@@ -444,12 +446,15 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
     check_host(e, &m)?;
     let held = Held::new(e, &name)?;
     held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
-    let (mut r, program, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;
+    let (mut r, files, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;
+    if r.built[0].over_foreign {
+        e.progress.note(crate::foreign::not_whole_over_foreign(&name));
+    }
     // The program does not have the cans of its tests, whatever is known of them.
     r.not_proved.retain(|c| !c.tests_alone);
     // Where nothing was built, how the last build came to its proofs is not known here.
     let proved = opts.verify || (r.not_proved.is_empty() && r.built[0].unchanged_since.is_none() && r.results.is_none_or(|c| c.taken == 0));
-    held.put(&m, Made { program, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
+    held.put(&m, Made { files, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
 }
 
 /// Uninstalls a program (rack uninstall NAME).

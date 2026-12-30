@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rack_bazel::{Confine, Limits, Outcome, can_repo};
 use rack_progress::Progress;
 use rack_failure::{Code, Detail, Error, Failure, Place, Result};
-use rack_project::{BUILD_FILE, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, RAN_OUT, RAN_SAID, SCRIPT_FILE, Member, NoVerdict, STATE_DIR, Script, Workspace, member_path};
+use rack_project::{BUILD_FILE, CrateCode, Foreign, Linked, Shown, Staging, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, RAN_OUT, RAN_SAID, SCRIPT_FILE, Member, NoVerdict, STATE_DIR, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
 use rack_schema::{LockedCan, ReadFrom, ToolchainManifest};
 use rack_transport::Cancel;
@@ -97,6 +97,9 @@ pub struct Staged {
     /// The members whose build scripts ran, by name, with what those left. A build takes that in place of the script; of a member that
     /// is not among them, only the script itself can be built.
     pub scripts: crate::scripts::Ran,
+    /// What the files of each member show, and the foreign code that it is linked with. A crate that is not among them is taken to be linked
+    /// with its own alone.
+    pub code: CrateCode,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -217,20 +220,8 @@ impl Staged {
                     continue;
                 }
                 let from = member_path(&m.folder, name);
-                if name == BUILD_FILE && self.leaves_tests_of(m) {
-                    let build = rack_project::generate_build_without_tests(&m.manifest, self.script_of(m)?)?;
-                    fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
-                    continue;
-                }
-                if name == BUILD_FILE && self.tests_lack_proofs(&m.manifest.name) {
-                    let has_tests = rack_project::project_shows_tests(&self.top.join(&m.folder))?;
-                    let without = if self.lacks_proofs(&m.manifest.name) { NoVerdict::Crate } else { NoVerdict::Tests };
-                    let build = rack_project::generate_build_without_verdict(&m.manifest, has_tests, self.script_of(m)?, without)?;
-                    fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
-                    continue;
-                }
-                if name == BUILD_FILE && self.scripts.contains_key(&m.manifest.name) {
-                    let build = rack_project::generate_build_after_script(&m.manifest, rack_project::project_shows_tests(&self.top.join(&m.folder))?)?;
+                if name == BUILD_FILE && self.written_anew(m)? {
+                    let build = rack_project::generate_build_staged(&m.manifest, &self.staging(m)?)?;
                     fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
                     continue;
                 }
@@ -356,7 +347,7 @@ impl Staged {
 
     /// Whether a build proves this member as a whole, if it is a program.
     pub(crate) fn verdict(&self, name: &str) -> Option<bool> {
-        (self.member(name).manifest.kind == "bin").then(|| !self.lacks_proofs(name))
+        (self.member(name).manifest.kind == "bin").then(|| !self.lacks_proofs(name) && !self.no_verdict_over_foreign(name))
     }
 
     /// The cans that must build with no proof: those below a member or a harness that gets no verdict, proved or not, since
@@ -365,12 +356,61 @@ impl Staged {
         self.targets.iter().filter(|n| self.tests_lack_proofs(n)).flat_map(|n| self.cans_below(n)).map(String::from).collect()
     }
 
-    /// How the build script of this member stands in the build, if it has one.
-    fn script_of(&self, m: &Member) -> Result<Option<Script>> {
-        if self.scripts.contains_key(&m.manifest.name) {
-            return Ok(Some(Script::Ran));
+    /// What this member's files show, and the foreign code that it is linked with.
+    fn code_of(&self, m: &Member) -> Result<(Shown, Linked)> {
+        if let Some(code) = self.code.get(&m.manifest.name) {
+            return Ok(code.clone());
         }
-        Ok(rack_project::project_has_script(&self.top.join(&m.folder))?.then_some(Script::ToRun))
+        let shown = rack_project::project_shows(&self.top.join(&m.folder))?;
+        Ok((shown, Linked::alone(&m.manifest.name, shown)))
+    }
+
+    /// The foreign code that the program of this member is linked with, or the library itself.
+    fn foreign_code(&self, name: &str) -> Foreign {
+        self.code.get(name).map(|(_, linked)| linked.program.clone()).unwrap_or_default()
+    }
+
+    fn on_macos(&self) -> bool {
+        self.toolchain.target == rack_schema::MACOS_ARM64
+    }
+
+    /// Whether Rattle can give this program no verdict, for its foreign code.
+    pub(crate) fn no_verdict_over_foreign(&self, name: &str) -> bool {
+        let foreign = self.foreign_code(name);
+        self.member(name).manifest.kind == "bin" && !foreign.crates.is_empty() && (foreign.called || self.on_macos())
+    }
+
+    /// Whether rack stages another BUILD.bazel for this member than its own.
+    fn written_anew(&self, m: &Member) -> Result<bool> {
+        let name = &m.manifest.name;
+        if self.leaves_tests_of(m) || self.tests_lack_proofs(name) || self.scripts.contains_key(name) {
+            return Ok(true);
+        }
+        // A project has one file for all systems, and it is Linux's.
+        Ok(self.on_macos() && !self.code_of(m)?.1.tests.crates.is_empty())
+    }
+
+    /// How this member stands in the stage.
+    fn staging(&self, m: &Member) -> Result<Staging> {
+        let name = &m.manifest.name;
+        let (shown, linked) = self.code_of(m)?;
+        let left_out = self.leaves_tests_of(m);
+        let no_verdict = (!left_out && self.tests_lack_proofs(name)).then(|| if self.lacks_proofs(name) { NoVerdict::Crate } else { NoVerdict::Tests });
+        Ok(Staging { shown, linked, script_ran: self.scripts.contains_key(name), tests_left_out: left_out, no_verdict, loads_foreign_code: self.on_macos() })
+    }
+
+    /// Refuses a run that links by the computer's C compiler where there is none: a build script's program, or one with foreign code.
+    pub(crate) fn check_c_compiler(&self, find: impl Fn(&str) -> bool) -> Result<()> {
+        let needs = |m: &Member| self.scripts.contains_key(&m.manifest.name) || self.top.join(&m.folder).join(SCRIPT_FILE).exists() || self.code.get(&m.manifest.name).is_some_and(|(_, linked)| !linked.tests.crates.is_empty());
+        // macOS's compiler is looked for by the sandbox itself, which has none without it.
+        let Some(m) = self.made_of(&self.targets).into_iter().find(|m| needs(m)).filter(|_| !self.on_macos() && !find("gcc")) else { return Ok(()) };
+        Err(Error::new(Code::UnsupportedHost, format!("{} is linked by the C compiler, and there is no gcc in {}, where a build finds it: install the gcc package", m.manifest.name, rack_bazel::PROGRAMS_PATH.replace(':', " or "))).with("program", "gcc").hint("`rack doctor` says all that a build needs of this computer"))
+    }
+
+    /// Refuses a program for macOS whose C code calls back into it: Rattle has no way there for that, and would say so late.
+    fn check_callbacks(&self) -> Result<()> {
+        let Some(name) = self.targets.iter().find(|n| self.on_macos() && self.code.get(*n).is_some_and(|(_, linked)| linked.program.called || linked.tests.called)) else { return Ok(()) };
+        Err(Error::new(Code::BuildFailed, format!("{name} has a function that C can call, `extern \"C\" fn`, and on macOS Rattle cannot build that: C cannot call into a Rattle program there. This is a limit of Rattle on macOS and no mistake in your code; on Linux it builds")).with("program", name))
     }
 
     /// The members that the build script of this one is compiled with, dependencies first.
@@ -406,10 +446,27 @@ impl Staged {
         Ok(rack_project::sha256(text.as_bytes()))
     }
 
+    /// Whether the program of this member loads its foreign code from a library beside it, as on macOS.
+    fn loads_foreign_code(&self, name: &str) -> bool {
+        self.on_macos() && self.member(name).manifest.kind == "bin" && !self.foreign_code(name).crates.is_empty()
+    }
+
+    /// The members asked for whose proofs take foreign contracts on trust, each with the file in which the compiler lists them: that of a program,
+    /// or that of the harness of a library's tests, which `tested` have.
+    fn assuming<'a>(&'a self, tested: &'a [&String]) -> impl Iterator<Item = (&'a String, String)> {
+        self.targets.iter().filter(|n| !self.lacks_proofs(n)).filter_map(move |n| {
+            let (_, linked) = self.code.get(n)?;
+            let program = self.member(n).manifest.kind == "bin";
+            let (foreign, target) = if program { (&linked.program, n.clone()) } else { (&linked.tests, format!("{}_harness", rack_project::test_target(n))) };
+            let listed = !foreign.crates.is_empty() && !foreign.called && !self.on_macos() && (program || tested.contains(&n));
+            listed.then(|| (n, format!("{}/{}", self.built(n), crate::foreign::file_name(&target))))
+        })
+    }
+
     /// The files, under /scratch, of the program of a member's build script: on a Mac it loads a library beside it.
     pub(crate) fn script_results(&self, name: &str) -> Vec<String> {
         let program = format!("{}{}", rack_project::script_target(name), rack_project::SCRIPT_PROGRAM);
-        let library = (self.toolchain.target == rack_schema::MACOS_ARM64).then(|| format!("lib{}_image.dylib", program.replace('.', "_")));
+        let library = self.on_macos().then(|| foreign_library(&program));
         [Some(program), library].into_iter().flatten().map(|file| format!("{}/{file}", self.built(name))).collect()
     }
 
@@ -446,7 +503,8 @@ impl Staged {
         let members = self.made_of(std::slice::from_ref(&name.to_string()));
         let of = |m: &&Member| {
             let tests = (!self.without_tests && !self.leaves_tests_of(m)).then(|| self.label(&m.manifest.name, &format!("{}.tests", m.manifest.name)));
-            [self.label(&m.manifest.name, &m.manifest.name)].into_iter().chain(tests)
+            let linked = Linked { program: self.foreign_code(&m.manifest.name), ..Linked::default() };
+            [self.label(&m.manifest.name, &rack_project::crate_target(&m.manifest, &linked))].into_iter().chain(tests)
         };
         let cans = self.cans_below(name).into_iter().filter(|can| !self.without.contains(*can)).map(without::can_crate);
         members.iter().flat_map(of).chain(cans).collect()
@@ -520,6 +578,10 @@ impl Staged {
         if let Err(e) = self.validate() {
             return (None, Err(e));
         }
+        let host = if matches!(kind, RunKind::Scripts) { self.check_c_compiler(find_program) } else { self.check_callbacks().and_then(|()| self.check_c_compiler(find_program)) };
+        if let Err(e) = host {
+            return (None, Err(e));
+        }
         if self.cas_dir.is_none() && !self.releases.is_empty() {
             return (None, Err(Error::new(Code::Internal, "a build of cans needs the folder of their archives")));
         }
@@ -584,7 +646,10 @@ impl Staged {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
         all.retain(|(at, _)| ![without::PACKAGE, proof_files::PACKAGE].iter().any(|package| Path::new(at).parent() == Some(Path::new(package))));
-        for m in self.workspace.members.iter().filter(|m| self.leaves_tests_of(m) || self.tests_lack_proofs(&m.manifest.name) || self.scripts.contains_key(&m.manifest.name)) {
+        for m in &self.workspace.members {
+            if !self.written_anew(m)? {
+                continue;
+            }
             let staged = if self.workspace.listed { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
             let own = member_path(&m.folder, BUILD_FILE);
             let data = match self.overrides.get(&own) {
@@ -635,9 +700,9 @@ impl Staged {
                 Code::StaleLock,
                 format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&res.graph), graph_text(expect)),
             );
-            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }), Err(err));
+            return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }), Err(err));
         }
-        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() };
+        let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() };
         let w = self.bazel_workspace(input);
         if matches!(kind, RunKind::Scripts) {
             let w = rack_bazel::Workspace { validations: false, results: None, ..w };
@@ -661,6 +726,7 @@ impl Staged {
         let theorems: Vec<String> = r.untested.iter().map(|n| self.tests_theorem(n)).collect();
         // What says how far a verdict reaches comes with every run that makes one for its own sake.
         let reaches: Vec<String> = if matches!(kind, RunKind::Test) { vec![] } else { self.reaching().map(|n| self.reach_file(n)).collect() };
+        let assumed: Vec<(String, String)> = if matches!(kind, RunKind::Check) { self.assuming(&tested).map(|(n, file)| (n.clone(), file)).collect() } else { vec![] };
         let beside = [theorems.as_slice(), &reaches].concat();
         let (outcome, err) = match kind {
             // Bazel's test command refuses to run no test.
@@ -670,7 +736,7 @@ impl Staged {
             RunKind::Check => {
                 let of = |f: fn(&str) -> String| self.targets.iter().filter(|_| self.proof_files).map(|n| f(n)).collect::<Vec<_>>();
                 let (lists, listed) = (of(proof_files::target), of(proof_files::listed));
-                rack_bazel::build(cancel, s, &w, &[crates, tests, lists].concat(), &[beside, listed].concat(), export_dir)
+                rack_bazel::build(cancel, s, &w, &[crates, tests, lists].concat(), &[beside, listed, assumed.iter().map(|(_, file)| file.clone()).collect()].concat(), export_dir)
             }
             RunKind::Build => {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
@@ -689,6 +755,13 @@ impl Staged {
                 return Ok(());
             }
             self.reaching().try_for_each(|n| Reach::read(n, &export_dir.join("results").join(self.reach_file(n))).map(|reach| { r.reach.insert(n.into(), reach); }))
+        });
+        let err = err.and_then(|()| {
+            assumed.iter().try_for_each(|(n, file)| {
+                let list = crate::foreign::read(n, &export_dir.join("results").join(file))?;
+                r.assumed.insert(n.clone(), list);
+                Ok(())
+            })
         });
         let err = match (&self.only, &outcome) {
             (Some(only), Some(o)) if matches!(kind, RunKind::Test) => crate::named::check(only, &self.targets, o, err).map(|left| {
@@ -749,13 +822,19 @@ impl Staged {
 
     /// The members whose verdict says how far it reaches: a macOS toolchain's programs.
     fn reaching(&self) -> impl Iterator<Item = &str> {
-        let macos = self.toolchain.target == rack_schema::MACOS_ARM64;
-        self.targets.iter().map(String::as_str).filter(move |n| macos && self.member(n).manifest.kind == "bin" && !self.lacks_proofs(n))
+        let macos = self.on_macos();
+        self.targets.iter().map(String::as_str).filter(move |n| macos && self.verdict(n) == Some(true))
     }
 
     /// The file, under /scratch, in which the compiler says how far the verdict of a program reaches.
     fn reach_file(&self, name: &str) -> String {
         format!("{}/{}", self.built(name), Reach::file_name(name))
+    }
+
+    /// The names, where they are kept, of the files that the program of a member needs to start.
+    pub(crate) fn program_files(&self, name: &str) -> Vec<String> {
+        let library = self.loads_foreign_code(name).then(|| foreign_library(&self.program_target(name)));
+        [Some(name.to_string()), library].into_iter().flatten().collect()
     }
 
     /// The name of the first file that a build of a member leaves: the program, or the library's interface.
@@ -767,11 +846,23 @@ impl Staged {
     /// compiled crate.
     fn results(&self, name: &str) -> Vec<String> {
         if self.member(name).manifest.kind == "bin" {
-            return vec![format!("{}/{}", self.built(name), self.program_target(name))];
+            let program = self.program_target(name);
+            let library = self.loads_foreign_code(name).then(|| foreign_library(&program));
+            return [Some(program), library].into_iter().flatten().map(|file| format!("{}/{file}", self.built(name))).collect();
         }
         let bin = format!("{}/{name}", self.built(name));
         library_outputs(&self.toolchain.target).iter().map(|ext| format!("{bin}{ext}")).collect()
     }
+}
+
+/// Whether a build in the sandbox finds a program of this name.
+fn find_program(name: &str) -> bool {
+    rack_bazel::look_path(name, rack_bazel::PROGRAMS_PATH.as_ref()).is_some()
+}
+
+/// The library, on macOS, with the foreign code of the program of this target. The program finds it beside itself, by this name.
+fn foreign_library(target: &str) -> String {
+    format!("lib{}_image.dylib", target.replace('.', "_"))
 }
 
 /// Gives an exported program that was built with no verdict the name that it has with one, and returns its path.
@@ -890,6 +981,8 @@ pub struct StagedRun {
     pub left_out: BTreeMap<String, usize>,
     /// How far the verdict of each program reaches, by its member's name, where the toolchain's verdicts say so.
     pub reach: BTreeMap<String, Reach>,
+    /// Of a check, the foreign contracts that the proofs of each member take on trust, by its name, where the compiler lists them.
+    pub assumed: BTreeMap<String, Vec<crate::foreign::Assumed>>,
     /// What each member was made from of the project's files, by its name: [`Staged::target_files`].
     pub read: BTreeMap<String, BTreeMap<String, String>>,
     /// What stands for all that each member's own proofs were made from, by its name.

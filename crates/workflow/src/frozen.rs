@@ -48,6 +48,8 @@ pub(crate) struct Prepared {
     pub asked: std::cell::Cell<bool>,
     /// What the build scripts left, once a command has had them run.
     pub scripts: crate::scripts::Ran,
+    /// What the files of each member show, and the foreign code that it is linked with.
+    pub code: rack_project::CrateCode,
 }
 
 impl Prepared {
@@ -98,9 +100,9 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
         let picked = pick(&o)?;
         let lock = rack_project::read_lock(&o.p.dir)?;
         o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
-        Ok((picked, lock.expect("a fresh project has a lock")))
+        Ok((picked, lock.expect("a fresh project has a lock"), o.w.code(&o.p.dir)?))
     })();
-    let (picked, (l, lock_bytes)) = match checked {
+    let (picked, (l, lock_bytes), code) = match checked {
         Ok(checked) => {
             e.progress.about(vec![checked.0.join(", "), format!("toolchain {}", checked.1.0.toolchain_id)]);
             checked
@@ -110,7 +112,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
             return Err(err);
         }
     };
-    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default() };
+    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default(), code };
     match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
             let toolchain = if pr.inst.is_some() { format!(", toolchain {}", pr.l.toolchain_id) } else { String::new() };
@@ -200,6 +202,7 @@ pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
     st.expect = Some(pr.l.cans.clone());
     st.without_tests_below = pr.leaves_tests;
     st.scripts = pr.scripts.clone();
+    st.code = pr.code.clone();
     st
 }
 
@@ -224,6 +227,8 @@ pub struct Built {
     /// Whether a program was proved as a whole, which gives it its verdict; none for a library. It is not where the proofs
     /// of a library below it were not part of the build.
     pub verdict: Option<bool>,
+    /// It has none because of its foreign code, whatever is proved of the libraries.
+    pub over_foreign: bool,
 }
 
 /// rack build's result.
@@ -284,6 +289,12 @@ pub struct VerifyResult {
     /// The members below those asked for whose tests were not part of the run, by name.
     pub tests_not_proved: Vec<String>,
     pub trust_report_path: PathBuf,
+    /// The foreign contracts that the proofs of each member take on trust, by its name.
+    pub assumed: BTreeMap<String, Vec<crate::foreign::Assumed>>,
+    /// The programs that Rattle can prove no more of than each of their crates, for their foreign code.
+    pub over_foreign: Vec<String>,
+    /// The crates whose build scripts ran.
+    pub scripts: Vec<String>,
 }
 
 /// Runs `f` on a prepared project and closes it, whatever `f` gives.
@@ -601,7 +612,7 @@ fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     let none = || BuildResult { workspace: pr.w.listed, built: vec![], toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None };
     let mut r = if changed.is_empty() { none() } else { build_prepared(e, pr, changed, Purpose::Build)? };
     for (name, (at, reach, whole)) in there {
-        r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name).map(|_| whole), name });
+        r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name).map(|_| whole && !st.no_verdict_over_foreign(&name)), over_foreign: st.no_verdict_over_foreign(&name), name });
     }
     not_proved.retain(|can| left_out.contains(&can.name));
     (r.proofs_checked, r.not_proved) = (not_proved.is_empty(), not_proved);
@@ -611,15 +622,26 @@ fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
     Ok(r)
 }
 
+/// The files that a program needs to start, by name, the program itself among them: on macOS its foreign code is in another.
+pub(crate) type Files = BTreeMap<String, Vec<u8>>;
+
+/// Those that the last build left of the program of this member.
+fn program_files(st: &Staged, p: &Project, name: &str) -> Result<Files> {
+    st.program_files(name).into_iter().map(|file| {
+        let at = p.state(OUT).join(&file);
+        fs::read(&at).map(|data| (file, data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))
+    }).collect()
+}
+
 /// Builds the one member picked for [`crate::install`], and gives what was built of it and the project's lock. It uses what
 /// the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
-pub(crate) fn build_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, Vec<u8>, Lock)> {
+pub(crate) fn build_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, Files, Lock)> {
     with_scripts(e, dir, pick, offline, prove, |pr| {
         let r = if prove { build_prepared(e, pr, pr.picked.clone(), Purpose::Verify)? } else { build_in(e, pr)? };
-        let at = &r.built.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?.artifact_path;
+        let name = &r.built.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?.name;
         // While the project is held, so that no other build replaces it.
-        let data = fs::read(at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))?;
-        Ok((r, data, pr.l.clone()))
+        let files = program_files(&frozen_staged(e, pr), &pr.p, name)?;
+        Ok((r, files, pr.l.clone()))
     })
 }
 
@@ -793,7 +815,7 @@ fn build_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order
                     rack_project::write_file_atomic(&dest.join(&file), &said, 0o644)?;
                     files.insert(file, rack_project::sha256(&said));
                 }
-                built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, unchanged_since: None, reach, verdict: st.verdict(name) })
+                built.push(Built { name: name.clone(), target: st.label(name, name), artifact_path: target, unchanged_since: None, reach, verdict: st.verdict(name), over_foreign: st.no_verdict_over_foreign(name) })
             }
             Some(b) if base.ends_with(".rti") => b.artifact_path = target,
             Some(_) => {}
@@ -1168,7 +1190,8 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
             // A build that takes what another proved has no proof files of it, and each would prove the library again.
             let rounds = if all.proof_files { at_once(&pr.picked) } else { rounds(e, pr, &pr.picked, Purpose::Verify)? };
             let mut so_far = SoFar::new(&parent)?;
-            let (mut untested, mut reach) = (vec![], BTreeMap::new());
+            let (mut untested, mut reach, mut foreign) = (vec![], BTreeMap::new(), OverForeign::default());
+            foreign.no_verdict = pr.picked.iter().filter(|n| all.no_verdict_over_foreign(n)).cloned().collect();
             let step = e.progress.begin("proofs");
             for (n, round) in rounds.iter().enumerate() {
                 say(e, round, (n, rounds.len()));
@@ -1188,6 +1211,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
                 let run = run.expect("a finished build has its run");
                 untested.extend(run.untested);
                 reach.extend(run.reach);
+                foreign.assumed.extend(run.assumed);
             }
             if takes_results(&pr.inst().manifest) {
                 crate::proofs::note_proved(e, &pr.inst().record.archive_sha256, &so_far.steps, &pr.l.cans)?;
@@ -1197,7 +1221,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
             let report = pr.p.reports(TRUST_REPORT);
             let reports = report.parent().expect("the reports folder");
             fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
-            rack_project::write_file_atomic(&report, trust_report(pr, rounds.len(), (&untested, &tests_not_proved), &reach, proof_files.is_some()).as_bytes(), 0o644)?;
+            rack_project::write_file_atomic(&report, trust_report(pr, rounds.len(), (&untested, &tests_not_proved), &reach, &foreign, proof_files.is_some()).as_bytes(), 0o644)?;
             if let Some(to) = proof_files {
                 if e.cancel.is_cancelled() {
                     return Err(Error::new(Code::Cancelled, "cancelled before the proof files were kept"));
@@ -1205,23 +1229,32 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
                 proof_files::put(&files, to)?;
             }
             step.done("");
-            Ok((report, tests_not_proved))
+            Ok((report, tests_not_proved, foreign))
         })();
         let _ = rack_project::remove_tree(&parent);
-        let (report, tests_not_proved) = verified?;
+        let (report, tests_not_proved, foreign) = verified?;
         e.progress.note(format!(
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
             report.display()
         ));
-        Ok(VerifyResult { workspace: pr.w.listed, verified: pr.picked.clone(), toolchain: pr.l.toolchain_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, tests_not_proved, trust_report_path: report })
+        Ok(VerifyResult { workspace: pr.w.listed, verified: pr.picked.clone(), toolchain: pr.l.toolchain_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, tests_not_proved, trust_report_path: report, assumed: foreign.assumed, over_foreign: foreign.no_verdict, scripts: pr.scripts.keys().cloned().collect() })
     })
+}
+
+/// What a check has to say of the programs that have foreign code.
+#[derive(Default)]
+struct OverForeign {
+    /// The contracts that the proofs of each member take on trust, by its name.
+    assumed: BTreeMap<String, Vec<crate::foreign::Assumed>>,
+    /// The programs that get no verdict.
+    no_verdict: Vec<String>,
 }
 
 /// What was checked and what it trusts. It holds no time or path, so the same inputs give the
 /// same report. `builds` says in how many builds it was proved. `untested` are the members picked that have no tests, `tests_not_proved` those below them whose tests were no part of
 /// the run, and `reach` says how far the verdicts
 /// of its programs reach, where they do not cover the whole. `library_too` says that the library and logic were proved too.
-fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[String], &[String]), reach: &BTreeMap<String, Reach>, library_too: bool) -> String {
+fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[String], &[String]), reach: &BTreeMap<String, Reach>, foreign: &OverForeign, library_too: bool) -> String {
     let (l, toolchain) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
     let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
@@ -1286,6 +1319,31 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
             r.all_notes().for_each(|note| b.push_str(&format!("- `{name}`, for {}: {note}.\n", r.target)));
         }
     }
+    if !pr.scripts.is_empty() {
+        b.push_str("\n## Build scripts\n\n");
+        for name in pr.scripts.keys() {
+            let file = rack_project::member_path(&pr.w.by_name(name).expect("a script is a member's").folder, rack_project::SCRIPT_FILE);
+            b.push_str(&format!("- rack ran the build script of {}, `{file}`, for this build outside the sandbox, with the rights of whoever ran rack. The source that it wrote and the libraries that it named are here on its word: that source is proved as the crate's own is, and neither the script nor the libraries are.\n", of(name)));
+        }
+    }
+    let linked: Vec<&String> = pr.picked.iter().filter(|n| pr.code.get(*n).is_some_and(|(_, linked)| !linked.tests.crates.is_empty())).collect();
+    if !linked.is_empty() {
+        b.push_str("\n## Foreign code\n\nNo proof says anything of foreign code, of the C library, or of how they are linked with the program.\n");
+        for name in linked {
+            let crates = |of: &rack_project::Foreign| of.crates.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
+            let foreign_code = &pr.code[name].1;
+            if foreign.no_verdict.contains(name) {
+                b.push_str(&format!("\n{}: it is linked with the foreign code of {}. Each of its crates has its own proofs, which hold if every contract in their `extern` blocks does.\n", crate::foreign::not_whole_over_foreign(&format!("`{name}`")), crates(&foreign_code.program)));
+            } else if let Some(assumed) = foreign.assumed.get(name) {
+                b.push_str(&format!("\nThe proofs of `{name}` take these contracts of {} on trust. If one of them is false, nothing that is proved of `{name}` holds.\n", crates(&foreign_code.tests)));
+                for a in assumed {
+                    b.push_str(&format!("\n- `{}`, of the symbol `{}`:\n\n  ```rattle\n{}  ```\n", a.function, a.symbol, a.declared.lines().map(|line| format!("  {line}\n")).collect::<String>()));
+                }
+            } else {
+                b.push_str(&format!("\nThe proofs of `{name}` take the contracts in the `extern` blocks of {} on trust. The compiler lists them only for a program and for a crate with tests that it can prove as a whole.\n", crates(&foreign_code.tests)));
+            }
+        }
+    }
     b.push_str("\n## Assumptions\n\n");
     let models = if toolchain.target == rack_schema::MACOS_ARM64 { "the models of Apple's processors and of macOS" } else { "the x86-64 and Linux models" };
     b.push_str(&format!("A proof here holds under the trust assumptions the toolchain's proof report states: the compiler, AnTT and their logic, {models}, and the axioms the standard library declares. Rattle is experimental research software, from a research preview that its maintainers caution against using in production or with untrusted code. This report is not a production-safety guarantee, and rack has not audited Rattle.\n"));
@@ -1312,7 +1370,7 @@ impl UntilStarted {
 
 /// The program that a run starts: the one that the last build left where a build now would be made from the same, and
 /// else the one that it builds.
-fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Vec<u8>> {
+fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Files> {
     let mut st = frozen_staged(e, pr);
     let not_proved = without_here(e, pr, &mut st, Purpose::Build);
     let say_not_whole = |cans: Vec<NotProved>| {
@@ -1320,32 +1378,35 @@ fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Vec<u8>> {
             e.progress.note(crate::without::not_whole(name, &cans, crate::without::PROVE_WHOLE));
         }
     };
+    if st.no_verdict_over_foreign(name) {
+        e.progress.note(crate::foreign::not_whole_over_foreign(name));
+    }
     let (_, found) = built_already(e, pr, &st)?.remove(0);
     match found {
         Found::Built { data, at, reach, without } => {
             e.progress.note(format!("uses the program built at {}", clock(at)));
             say_reach(e, name, reach.as_ref());
             say_not_whole(not_proved.into_iter().filter(|can| without.contains(&can.name)).collect());
-            Ok(data)
+            Ok(data.into_iter().filter(|(file, _)| st.program_files(name).contains(file)).collect())
         }
         Found::Build { why } => {
             why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
             let made = build_prepared(e, pr, vec![name.to_string()], Purpose::Build);
             crate::clear::tidy(e);
-            let made = made?;
-            let built = &made.built[0].artifact_path;
-            say_not_whole(made.not_proved);
-            fs::read(built).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", built.display())))
+            say_not_whole(made?.not_proved);
+            program_files(&st, &pr.p, name)
         }
     }
 }
 
-/// Puts the program in a new folder of the project's state, which is returned.
-fn stage_program(p: &Project, name: &str, program: &[u8]) -> Result<PathBuf> {
+/// Puts the program's files in a new folder of the project's state, which is returned.
+fn stage_program(p: &Project, program: &Files) -> Result<PathBuf> {
     let input = temp_dir(&p.state(""), "run-").map_err(|err| Error::wrap(Code::Io, err, "cannot stage the program"))?;
-    let staged = input.join(name);
     use std::os::unix::fs::PermissionsExt;
-    let written = fs::write(&staged, program).and_then(|()| fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)));
+    let written = program.iter().try_for_each(|(file, data)| {
+        let staged = input.join(file);
+        fs::write(&staged, data).and_then(|()| fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)))
+    });
     written.map(|()| input.clone()).map_err(|err| {
         let _ = rack_project::remove_tree(&input);
         Error::wrap(Code::Io, err, "cannot stage the program")
@@ -1372,7 +1433,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         // The bytes that were compared with what was built, or read after the build: not read again.
         let program = program_to_run(e, &pr, &name)?;
         let s = (e.sandbox)()?;
-        Ok((s, stage_program(&pr.p, &name, &program)?))
+        Ok((s, stage_program(&pr.p, &program)?))
     })();
     let (s, input) = match ready {
         Ok(ready) => ready,

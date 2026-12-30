@@ -1116,7 +1116,7 @@ fn test_a_can_with_cans_of_its_tests() {
     let tree = lib_tree(&f.toolchain.manifest, "tincan", "1.0.0", &[])
         .set(rack_project::MANIFEST_FILE, m.text().as_bytes())
         .set(rack_project::MODULE_FILE, &rack_project::generate_module(&m, &f.toolchain.manifest).unwrap())
-        .set(rack_project::BUILD_FILE, &rack_project::generate_build(&m, rack_project::Shown { tests: true, script: false }).unwrap());
+        .set(rack_project::BUILD_FILE, &rack_project::generate_build(&m, rack_project::Shown { tests: true, ..rack_project::Shown::default() }).unwrap());
     let rel = f.submit(&tree, "bob", None);
     want_rule(f.review(&rel, &id), RULE_DEPENDENCY);
     let first = f.submit_tree("hexbite", "1.0.0", &[], "alice");

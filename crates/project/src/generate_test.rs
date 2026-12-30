@@ -39,7 +39,12 @@ pub(crate) fn demo() -> Manifest {
 }
 
 /// A crate with tests and no build script.
-const TESTED: Shown = Shown { tests: true, script: false };
+const TESTED: Shown = Shown { tests: true, script: false, foreign: rack_source::ForeignCode { calls: false, called: false, rust: None } };
+
+/// The crate demo as it is in its own folder, showing this.
+fn staging(shown: Shown) -> Staging {
+    Staging { shown, linked: Linked::alone("demo", shown), script_ran: false, tests_left_out: false, no_verdict: None, loads_foreign_code: false }
+}
 
 /// Checks that `data` ends with a valid seal and returns the rest.
 pub(crate) fn without_seal(data: &[u8]) -> String {
@@ -260,12 +265,12 @@ fn test_dependencies_are_given_to_the_tests() {
         // Where the proofs of a can of the tests alone are missing, the harness alone gets no verdict; where those of another are,
         // the program does not either, and what is built beside it has no tests.
         let unproved_harness = want.replacen("    crate = \":example\",\n", "    crate = \":example\",\n    proved = False,\n", 1);
-        assert_eq!(without_seal(&generate_build_without_verdict(&m, true, None, NoVerdict::Tests).unwrap()), unproved_harness);
-        let neither = without_seal(&generate_build_without_verdict(&m, true, None, NoVerdict::Crate).unwrap());
+        assert_eq!(without_seal(&generate_build_staged(&m, &Staging { no_verdict: Some(NoVerdict::Tests), ..staging(TESTED) }).unwrap()), unproved_harness);
+        let neither = without_seal(&generate_build_staged(&m, &Staging { no_verdict: Some(NoVerdict::Crate), ..staging(TESTED) }).unwrap());
         assert_eq!((neither.matches("test_deps").count(), neither.matches("proved = False").count()), (1, if kind == "bin" { 2 } else { 1 }), "{neither}");
         // A build of what uses the library alone has the same crate, and nothing of its tests or of their cans.
         if kind == "lib" {
-            let without = without_seal(&generate_build_without_tests(&m, None).unwrap());
+            let without = without_seal(&generate_build_staged(&m, &Staging { tests_left_out: true, ..staging(TESTED) }).unwrap());
             assert_eq!(without.matches("    has_tests = False,\n").count(), 1, "{without}");
             let harness = before.find("\nrattle_test(").unwrap();
             assert_eq!(without.replacen("    has_tests = False,\n", "", 1), before[..harness].replacen(", \"rattle_test\"", "", 1));
@@ -299,7 +304,7 @@ rattle_build_script(
     let used = "    build_script = \":demo.build_script\",\n";
     assert!(own.contains("load(\"@rattle//bazel:rules.bzl\", \"rattle_binary\", \"rattle_build_script\", \"rattle_test\")\n"), "{own}");
     assert_eq!((own.matches(script).count(), own.matches(used).count()), (1, 1), "{own}");
-    assert_eq!(without_seal(&generate_build_after_script(&m, true).unwrap()), own.replace(script, results));
+    assert_eq!(without_seal(&generate_build_staged(&m, &Staging { script_ran: true, ..staging(shown) }).unwrap()), own.replace(script, results));
     // The crate itself is not given the script's cans, and without the file nothing says that there are any but MODULE.bazel.
     let without = own.replace(script, "").replace(used, "").replace(" \"rattle_build_script\",", "");
     assert_eq!(without_seal(&generate_build(&m, TESTED).unwrap()), without);
@@ -308,6 +313,44 @@ rattle_build_script(
     assert!(module.contains("bazel_dep(name = \"can.cc\", version = \"0.1.0\", repo_name = \"cc\")\n"), "{module}");
 
     // A program that is built without a verdict too, beside the proved one, takes the same results.
-    let both = without_seal(&generate_build_without_verdict(&m, true, Some(Script::Ran), NoVerdict::Crate).unwrap());
+    let both = without_seal(&generate_build_staged(&m, &Staging { script_ran: true, no_verdict: Some(NoVerdict::Crate), ..staging(shown) }).unwrap());
     assert_eq!((both.matches(results).count(), both.matches(used).count()), (1, 2), "{both}");
+}
+
+// Rattle links a program with foreign code by the C compiler, and proves it with the contracts of that code on trust: BUILD.bazel names
+// each crate that has any, wherever below the program it is, and a library names none but says that it has some itself.
+#[test]
+fn a_program_names_the_crates_whose_foreign_code_it_is_linked_with() {
+    let calls = Shown { foreign: rack_source::ForeignCode { calls: true, ..Default::default() }, ..TESTED };
+    let own = |m: &Manifest, shown: Shown, linked: &Linked| without_seal(&generate_build_over(m, shown, linked).unwrap());
+    let foreign = |crates: &[&str], called: bool| Foreign { crates: crates.iter().map(|c| c.to_string()).collect(), called };
+
+    // One below the program, and one that its tests alone use.
+    let linked = Linked { program: foreign(&["tincan"], false), tests: foreign(&["gauge", "tincan"], false) };
+    let program = own(&demo(), TESTED, &linked);
+    assert!(program.contains("    cc_deps = [],\n    o3 = True,\n    axioms = [\n        \"tincan\",\n    ],\n)\n"), "{program}");
+    assert!(program.contains("    crate = \":demo\",\n    cc_deps = [],\n    axioms = [\n        \"gauge\",\n        \"tincan\",\n    ],\n)\n"), "{program}");
+    assert_eq!((crate_target(&demo(), &linked), crate_target(&demo(), &Linked::default())), ("demo.crate".into(), "demo".into()));
+
+    // With a build script, the libraries come from that.
+    let scripted = Shown { script: true, ..calls };
+    let lib = manifest("crc", "lib", "0.1.0", "0.1.0", &[]);
+    for (shown, libraries) in [(calls, ""), (scripted, "\":crc.build_script\"")] {
+        let library = own(&lib, shown, &Linked::alone("crc", shown));
+        assert!(library.contains(&format!("    cc_deps = [{libraries}],\n)\n")) && library.contains("    cc_deps = [],\n    axioms = [\n        \"crc\",\n    ],\n"), "{library}");
+        assert_eq!(library.matches("axioms").count(), 1, "a library's own proofs take nothing on trust that has to be named: {library}");
+    }
+    // A library that has none itself says nothing of what is below it, but for its tests.
+    let above = own(&lib, TESTED, &linked);
+    assert!(!above.split("rattle_test(").next().unwrap().contains("cc_deps") && above.contains("\"gauge\""), "{above}");
+
+    // No verdict: where C calls in, on a Mac, and where the proofs of a library are missing, which leaves the program unproved.
+    let called = Linked { program: foreign(&["tincan"], true), tests: foreign(&["tincan"], true) };
+    let over = Staging { shown: TESTED, linked: linked.clone(), ..staging(TESTED) };
+    for text in [own(&demo(), TESTED, &called), without_seal(&generate_build_staged(&demo(), &Staging { loads_foreign_code: true, ..over.clone() }).unwrap())] {
+        assert_eq!((text.matches("    verdict = False,\n").count(), text.matches("axioms").count()), (2, 0), "{text}");
+    }
+    let unproved = without_seal(&generate_build_staged(&demo(), &Staging { no_verdict: Some(NoVerdict::Crate), ..over }).unwrap());
+    let beside = unproved.split("name = \"demo.unproved\"").nth(1).unwrap();
+    assert!(beside.contains("    cc_deps = [],\n    o3 = True,\n    proved = False,\n)\n") && !beside.contains("axioms"), "{unproved}");
 }

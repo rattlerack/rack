@@ -60,9 +60,8 @@ results, compare the executables' SHA-256 (`sha256sum "$(rack path)"` on each ho
 Only hosts of one platform can give the same executable: a Mac's is another program than Linux's, from the same lock.
 
 On Linux the two are the same bytes though the hosts have different distributions, versions of GCC and C libraries:
-Rattle's own compiler links a program that has no foreign code, and rack builds no other, since the build it
-generates declares no C or Rust library. Were a program to call foreign code, the host's GCC would link it, with the
-host's C library, and its bytes would differ from host to host.
+Rattle's own compiler links a program that has no foreign code. One that [calls C](../reference/cli.md#foreign-code) is linked by the host's GCC, with the host's C library, so two
+hosts give it the same bytes only if they have the same of both.
 
 ## Check that nothing reached the network
 
