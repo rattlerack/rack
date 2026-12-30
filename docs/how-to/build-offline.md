@@ -10,7 +10,7 @@ another machine or in another folder. It assumes [rack and its toolchain](instal
 ## Keep what a build needs under version control
 
 Commit `rack.toml`, `rack.lock`, `MODULE.bazel`, `BUILD.bazel` and the project's `src/`, `specs/`,
-`proofs/` and `lemmas/`. rack puts nothing else into the project. The lock pins the
+`proofs/` and `lemmas/`, and a [`build.rt`](write-a-build-script.md) with all that it reads. rack puts nothing else into the project. The lock pins the
 catalog, the toolchain and every can of the graph by SHA-256, so the same files build the same
 graph anywhere.
 

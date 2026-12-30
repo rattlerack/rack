@@ -66,9 +66,9 @@ trusted to have checked the proof.** Who that is depends on where the result cam
 build whose results came from elsewhere. With [`--proof-files`](../reference/cli.md#proof-files) it takes not even those, and keeps
 what AnTT checked, so that a program that does not trust the compiler can check it again.
 
-**Your own results** are for your account alone, and one project of yours cannot make a false one for another. A
-result is added only by a run in which no code of a project runs, such as `rack build` and `rack verify`. `rack test` runs such code, so it may take results and
-adds none. A defect in the compiler that let a source run code would break this, as it would break the build itself; the difference
+**Your own results** are for your account alone, and nothing that runs in the sandbox can make a false one. A
+result is added only by a run in which the sandbox runs no code of a project, such as `rack build` and `rack verify`. `rack test` runs such code there, so it may take results and
+adds none. A [build script](#why-builds-are-confined) runs outside the sandbox, with your rights: one that means harm can write a false result, for your other projects too. A defect in the compiler that let a source run code would break this, as it would break the build itself; the difference
 is that the false result could then reach your other projects. `rack verify` would still find it.
 
 **Published results** mean that your first build of a can does not prove it: you take the registry's word that it did.

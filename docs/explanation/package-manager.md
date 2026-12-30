@@ -29,7 +29,8 @@ gives the same build on another computer, and [offline](../how-to/build-offline.
 it builds.
 
 A crate in the registry is called a **can**. It holds source, specifications and proofs, and never changes. The registry checks every
-proof before it publishes one, and `rack verify` checks them all again on your machine.
+proof before it publishes one, and `rack verify` checks them all again on your machine. A can may bring [a build script](../reference/cli.md#build-scripts), which runs on your machine with your
+rights as one of a Cargo crate does, and no proof covers what it does.
 
 ## Cargo and rack
 
@@ -45,6 +46,7 @@ proof before it publishes one, and `rack verify` checks them all again on your m
 | Install a program | `cargo install NAME` | [`rack install NAME`](../how-to/install-a-program.md) |
 | Publish | `cargo publish` | [A form or a pull request](../how-to/publish-a-can.md) |
 | Manifest and lock | `Cargo.toml`, `Cargo.lock` | `rack.toml`, `rack.lock` |
+| Run a program before the crate is built | `build.rs` | [`build.rt`](../how-to/write-a-build-script.md) |
 
 Three things work otherwise:
 

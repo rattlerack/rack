@@ -164,7 +164,7 @@ with their name in `details.field`.
 
 ### Confinement
 
-Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox
+Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox, but for a [build script](#build-scripts)
 (on Linux bubblewrap with fresh namespaces, read-only inputs and bounded scratch, inside a cgroup v2 of its own;
 on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)),
 with these limits: 32 GiB of memory, 1024 processes and threads, 12 cores,

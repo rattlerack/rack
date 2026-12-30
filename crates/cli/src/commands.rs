@@ -413,7 +413,8 @@ computer, in the sandbox, with the versions of its cans that it was published wi
 command is a link in rack's bin folder, which rack setup puts on PATH; it runs as any
 program of yours, in no sandbox. Where the version is installed already, nothing is
 built. The same command installs a newer version once there is one. If the build fails,
-what was installed stays.
+what was installed stays. A build script, the program's own or a can's, runs outside the
+sandbox with your rights.
 
 The registry's signed proof results are taken where they are of the very same source.
 What this computer lacks of what the program needs is told before anything is built.

@@ -46,7 +46,8 @@ An agent of another kind finds them if it reads Agent Skills in one of these fol
 `.agents/skills/rack/SKILL.md` first.
 
 If your agent runs commands in a sandbox, let it run `rack` outside that. rack makes a sandbox of its own for all that it builds, and
-cannot make one inside another.
+cannot make one inside another. A [build script](write-a-build-script.md) is the exception: rack runs a project's `build.rt`, and those of its cans, with your rights and the network. So read a
+`build.rt` that an agent wrote, and what is new in `[dependencies]` and `[build-dependencies]`, before `rack` runs outside your agent's sandbox.
 
 A proof that an agent wrote is checked like any other. Read the contracts, for they are what was proved: `rack build` says that the
 code meets them, not that they say what you meant.

@@ -35,7 +35,7 @@ If the shell does not find it, run `rack setup` and open a new shell.
 - **What the program needs of your computer**, such as a newer Linux, rack compares before it fetches or builds more than the source, and names
   what is missing.
 
-The program is built in [rack's sandbox](../explanation/trust-and-proofs.md#why-builds-are-confined). Once installed, it runs as any other
+The program is built in [rack's sandbox](../explanation/trust-and-proofs.md#why-builds-are-confined), but for a build script, its own or a can's: that runs with your rights while you install it. Once installed, it runs as any other
 program of yours does, with your rights and outside the sandbox.
 
 ## See what is installed, and update it
