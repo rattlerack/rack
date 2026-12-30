@@ -27,7 +27,7 @@ struct Person {
 }
 
 /// The variables that the person's rack is given of root's. The rest are root's own affair.
-const PASSED: [&str; 14] = ["PATH", "TERM", "COLORTERM", "NO_COLOR", "LANG", "LC_ALL", "LC_CTYPE", "CI", "http_proxy", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY", "ALL_PROXY"];
+const PASSED: [&str; 16] = ["SSL_CERT_FILE", "SSL_CERT_DIR", "PATH", "TERM", "COLORTERM", "NO_COLOR", "LANG", "LC_ALL", "LC_CTYPE", "CI", "http_proxy", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY", "ALL_PROXY"];
 
 fn euid() -> u32 {
     // SAFETY: geteuid has no preconditions and cannot fail.

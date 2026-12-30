@@ -146,3 +146,104 @@ pub fn a_program_starts_those_that_it_is_installed_with() -> Outcome {
     assert!(files(&programs).is_empty() && fs::symlink_metadata(&command).is_err(), "{:?}", files(&programs));
     Ok(())
 }
+
+/// Leaves the number of the user that it runs as, and compiles the command.
+const BOXES: &str = r#"#![dialect(Rust)]
+use process::Command;
+use std::env;
+
+fn main() {
+    let out = env::var("OUT_DIR").unwrap();
+    assert!(Command::new("sh").args(["-c", "id -u > \"$OUT_DIR/who\""]).status().unwrap().success());
+    assert!(Command::new("cc").args(["-O2", "c/boxed.c", "-o", format!("{out}/boxed").as_str()]).status().unwrap().success());
+    println!("cargo::rerun-if-changed=c");
+}
+"#;
+
+/// Makes a user namespace and uses the rights that it has there, as a browser does to isolate a page. Ubuntu lets everybody make one, and
+/// takes those rights from a program that no profile names.
+const BOXED: &str = r#"#define _GNU_SOURCE
+#include <sched.h>
+#include <stdio.h>
+#include <sys/mount.h>
+int main(void) {
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNS)) { perror("unshare"); return 2; }
+    if (mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL)) { perror("mount"); return 3; }
+    return 0;
+}
+"#;
+
+pub fn a_program_for_the_whole_computer_makes_user_namespaces() -> Outcome {
+    if std::env::var_os("RACK_E2E_SUDO").is_none() {
+        return Err("needs RACK_E2E_SUDO, on a machine to be thrown away: it installs a program for all of it, by sudo".into());
+    }
+    let restricts = fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").unwrap_or_default();
+    if restricts.trim() != "1" {
+        return Err("needs a Linux whose AppArmor keeps user namespaces from programs, as Ubuntu 24.04 does".into());
+    }
+    let (rack, a, _site) = with_toolchain("e2e-system", |_| vec![])?;
+    let app = a.work().join("boxed");
+    a.cli(&rack, &a.work(), 0, &["init", "boxed", "--kind", "bin"]);
+    fs::create_dir(app.join("c")).unwrap();
+    for (file, text) in [("build.rt", BOXES), ("c/boxed.c", BOXED), ("src/main.rt", &helper(20))] {
+        fs::write(app.join(file), text).unwrap();
+    }
+    let plain = fs::read_to_string(app.join("rack.toml")).unwrap();
+    let write = |version: &str| {
+        let several = "\n[host]\nsystem = \"linux\"\nallows = [\"user-namespaces\"]\n\n[files]\n\"boxed\" = \"script:boxed\"\n\"libexec/helper\" = \"program:boxed\"\n\"who\" = \"script:who\"\n";
+        fs::write(app.join("rack.toml"), plain.replace("version = \"0.1.0\"", &format!("version = \"{version}\"")) + several).unwrap();
+        a.cli(&rack, &app, 0, &["lock"]);
+    };
+    write("0.1.0");
+    // In the user's own place it would not run.
+    let e = a.cli(&rack, &app, 3, &["install", "--path", "."]);
+    assert!(e["code"] == "UNSUPPORTED_HOST" && e.to_string().contains("sudo rack install --system"), "{e}");
+
+    let certificates = a.getenv("SSL_CERT_FILE").expect("the origin's certificate");
+    let sudo = |args: &[&str]| {
+        let out = Command::new("sudo").arg("-n").args(args).current_dir(&app).output().expect("sudo");
+        println!("sudo {}: {}\n{}", args.join(" "), out.status, last_lines(&String::from_utf8_lossy(&out.stderr), 30));
+        (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap())
+    };
+    let own = "/usr/local/bin/rack-e2e";
+    let by_root = |rack: &str, want: i32, args: &[&str]| {
+        let trust = format!("SSL_CERT_FILE={}", certificates.to_str().unwrap());
+        let (code, out) = sudo(&[&["env", trust.as_str(), rack, "--json"], args].concat());
+        let answer: serde_json::Value = serde_json::from_str(out.lines().last().unwrap_or_default()).unwrap_or_else(|e| panic!("{args:?}: {e}: {out}"));
+        assert_eq!(code, want, "{args:?}: {answer}");
+        if want == 0 { answer["result"].clone() } else { answer["error"].clone() }
+    };
+    // A rack that its user could have changed is none for root.
+    let loose = a.work().join("rack");
+    fs::copy(&rack, &loose).unwrap();
+    let e = by_root(loose.to_str().unwrap(), 2, &["install", "--system", "--path", "."]);
+    assert!(text(&e["message"]).contains("others could change it"), "{e}");
+    assert_eq!(sudo(&["install", "-m", "755", rack.to_str().unwrap(), own]).0, 0);
+
+    let there = Path::new("/opt/rattlerack/programs/boxed");
+    let boxed = || Command::new("/usr/local/bin/boxed").status().unwrap().code();
+    let user = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
+    assert_ne!(user.trim(), "0");
+    for (version, before) in [("0.1.0", None), ("0.2.0", Some("0.1.0"))] {
+        write(version);
+        let r = by_root(own, 0, &["install", "--system", "--path", "."]);
+        assert_eq!((r["replaced"].as_str(), text(&r["profile"])), (before, "/etc/apparmor.d/rack-boxed"), "{r}");
+        // The user built it, with their own rights, and it is root's now.
+        assert_eq!(fs::read_to_string(there.join(version).join("who")).unwrap(), user);
+        let owner = std::os::unix::fs::MetadataExt::uid(&fs::metadata(there.join(version).join("boxed")).unwrap());
+        assert_eq!((owner, boxed()), (0, Some(0)), "{version}");
+        assert_eq!(fs::read_dir(there).unwrap().count(), 2, "a folder and its record");
+    }
+    // It is the place that gives it leave: a copy elsewhere has none.
+    let copy = a.work().join("boxed-copy");
+    fs::copy("/usr/local/bin/boxed", &copy).unwrap();
+    assert_eq!(Command::new(&copy).status().unwrap().code(), Some(3));
+    let listed = a.cli(&rack, &app, 0, &["install", "--list"]);
+    assert!(listed["programs"][0]["name"] == "boxed" && listed["programs"][0]["system"] == true && listed["programs"][0]["state"] == "installed", "{listed}");
+
+    by_root(own, 0, &["uninstall", "--system", "boxed"]);
+    let (_, profiles) = sudo(&["cat", "/sys/kernel/security/apparmor/profiles"]);
+    assert!(!there.exists() && !Path::new("/etc/apparmor.d/rack-boxed").exists() && !profiles.contains("rack-boxed"), "{profiles}");
+    assert!(fs::symlink_metadata("/usr/local/bin/boxed").is_err());
+    Ok(())
+}
