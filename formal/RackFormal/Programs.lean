@@ -187,6 +187,42 @@ structure Folder where
 /-- Whether an install or an uninstall removes it. -/
 def goes (f : Folder) : Bool := !f.current && f.used == .idle
 
+/-- Who runs `rack install --system`. -/
+structure Caller where
+  /-- It is root, who alone can put a program in the system's place. -/
+  root : Bool
+  /-- sudo says that another person started it, who is not root. -/
+  behind : Bool
+  deriving DecidableEq, Repr
+
+inductive Builder where
+  /-- Nothing is built. -/
+  | nobody
+  /-- The person behind sudo, with their own rights. -/
+  | person
+  /-- root, who is alone there. -/
+  | root
+  deriving DecidableEq, Repr
+
+/-- Who builds a program for the system's place: root only where there is nobody
+else, since a build may run a build script. -/
+def builder (c : Caller) : Builder :=
+  if !c.root then .nobody else if c.behind then .person else .root
+
+/-- What there is to know of the leave that AppArmor gives. -/
+structure Leave where
+  /-- The program says that it needs user namespaces. -/
+  needs : Bool
+  /-- This Linux can keep them from programs that no profile names. -/
+  restricts : Bool
+  /-- It is put where root alone can write, and so is every folder above. -/
+  closed : Bool
+  deriving DecidableEq, Repr
+
+/-- Whether rack gives a program a profile: only one that needs it, where it
+matters, and where nobody else can put another program in its place. -/
+def profiled (l : Leave) : Bool := l.needs && l.restricts && l.closed
+
 /-- Whether something of an installed program was revoked. The parts are the
 program itself, its cans and its toolchain, with the states that the catalog
 gives them: none for what it does not list, as a project of one's own. -/

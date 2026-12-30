@@ -7,7 +7,7 @@ use lungo::{List, Nat};
 use rack_model::catalog::Status as ModelStatus;
 use rack_model::programs as formal;
 use rack_model::project::Version as ModelVersion;
-use rack_programs::{Act, Asked, At, Choice, Folder, Release, Signs, Standing, Toolchain, Used, Why, act, goes, pick, revoked, tell, used};
+use rack_programs::{Act, Asked, At, Builder, Caller, Choice, Folder, Leave, Release, Signs, Standing, Toolchain, Used, Why, act, builder, goes, pick, profiled, revoked, tell, used};
 use rack_release::{INTERVAL, Version};
 use rack_trust::Status;
 
@@ -100,6 +100,21 @@ fn programs_model_agrees_on_what_is_done() {
         };
         assert_eq!(used(signs), want, "{signs:?}");
         assert_eq!(goes(Folder { current: on(4), used: want }), formal::goes(formal::Folder { current: on(4), used: is }), "{} {signs:?}", on(4));
+    }
+}
+
+/// Every caller, and all that there is to know of a profile.
+#[test]
+fn programs_model_agrees_on_the_systems_place() {
+    for bits in 0..1u8 << 3 {
+        let on = |n: u8| bits & (1 << n) != 0;
+        let want = match formal::builder(formal::Caller { root: on(0), behind: on(1) }) {
+            formal::Builder::Nobody => Builder::Nobody,
+            formal::Builder::Person => Builder::Person,
+            formal::Builder::Root => Builder::Root,
+        };
+        assert_eq!(builder(Caller { root: on(0), behind: on(1) }), want, "{bits:b}");
+        assert_eq!(profiled(Leave { needs: on(0), restricts: on(1), closed: on(2) }), formal::profiled(formal::Leave { needs: on(0), restricts: on(1), closed: on(2) }), "{bits:b}");
     }
 }
 

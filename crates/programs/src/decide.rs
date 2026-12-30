@@ -170,6 +170,49 @@ pub fn goes(f: Folder) -> bool {
     !f.current && f.used == Used::Idle
 }
 
+/// Who runs `rack install --system`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caller {
+    /// It is root, who alone can put a program in the system's place.
+    pub root: bool,
+    /// sudo says that another person started it, who is not root.
+    pub behind: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builder {
+    Nobody,
+    /// The person behind sudo, with their own rights.
+    Person,
+    /// root, who is alone there.
+    Root,
+}
+
+/// The model's builder: who builds a program for the system's place. A build may run a build script.
+pub fn builder(c: Caller) -> Builder {
+    match (c.root, c.behind) {
+        (false, _) => Builder::Nobody,
+        (true, true) => Builder::Person,
+        (true, false) => Builder::Root,
+    }
+}
+
+/// What there is to know of the leave that AppArmor gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Leave {
+    /// The program says that it needs user namespaces.
+    pub needs: bool,
+    /// This Linux can keep them from programs that no profile names.
+    pub restricts: bool,
+    /// It is put where root alone can write, and so is every folder above.
+    pub closed: bool,
+}
+
+/// The model's profiled: whether rack gives a program a profile.
+pub fn profiled(l: Leave) -> bool {
+    l.needs && l.restricts && l.closed
+}
+
 /// The model's revoked: whether something of an installed program was revoked. The parts are the
 /// program itself, its cans and its toolchain, with the states that the catalog gives them: `None` for
 /// what it does not list, as a project of one's own.

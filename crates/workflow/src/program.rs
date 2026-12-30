@@ -21,6 +21,7 @@ use crate::can::{keep_logs, relocated};
 use crate::consumer::{Env, count_of, fetch_and_check, frozen_releases, lockable_toolchain, record_of, toolchain_record_of};
 use crate::frozen::{BUILD_REPORTS, build_program, keep_proved, leaves_out, proved, proved_by, say_reach, tell_left_out};
 use crate::laid::Laid;
+use crate::parcel::Parcel;
 use crate::pick::Pick;
 use crate::proofs::{Counts, Reusing};
 use crate::staged::{Staged, build_staged};
@@ -34,6 +35,9 @@ pub struct InstallOptions {
     /// It is built whatever is there.
     pub force: bool,
     pub offline: bool,
+    /// It is built for the whole computer, by the person whom root has do it: what was built is handed over ([`InstallResult::parcel`]) and
+    /// not put in place.
+    pub hand_over: bool,
 }
 
 /// What rack install did.
@@ -57,6 +61,8 @@ pub struct InstallResult {
     pub notice: Option<String>,
     /// How many proof steps ran and how many results were taken; none where nothing was built, or none could be taken.
     pub results: Option<Counts>,
+    /// What was built, for root to put in place, where it is to be handed over.
+    pub parcel: Option<Parcel>,
 }
 
 /// What rack uninstall did.
@@ -107,6 +113,8 @@ pub struct ListedProgram {
     pub toolchain: Option<String>,
     pub taken: Option<Taken>,
     pub command: PathBuf,
+    /// It is the whole computer's, and not this user's.
+    pub system: bool,
     pub state: State,
     pub proved: bool,
     /// The cans whose proofs were no part of its build, each NAME@VERSION.
@@ -198,14 +206,19 @@ fn standing(programs: &Programs, name: &str, cat: Option<&Catalog>, installed: &
 }
 
 /// Refuses a program that cannot run here, before anything is fetched or built for it.
-fn check_host(e: &Env, m: &Manifest) -> Result<()> {
+fn check_host(e: &Env, m: &Manifest, for_system: bool) -> Result<()> {
     let Some(needs) = &m.host else { return Ok(()) };
-    let mut lacks = e.manager.host.lacks(needs)?;
-    lacks.extend(e.manager.host.withholds(needs));
+    let host = &e.manager.host;
+    let mut lacks = host.lacks(needs)?;
+    // What a profile gives an installed program leave for is no reason where rack is to write one.
+    let withheld: Vec<_> = host.withholds(needs).into_iter().filter(|w| !for_system || !w.by_profile).collect();
+    let helps = !withheld.is_empty() && lacks.is_empty() && withheld.iter().all(|w| w.by_profile);
+    lacks.extend(withheld.into_iter().map(|w| w.what));
     if lacks.is_empty() {
         return Ok(());
     }
-    Err(Error::new(Code::UnsupportedHost, format!("{} needs {}", m.name, lacks.join("; "))).with("check", "host"))
+    let refused = Error::new(Code::UnsupportedHost, format!("{} needs {}", m.name, lacks.join("; "))).with("check", "host");
+    Err(if helps { refused.hint("this system gives a program leave by its place, where root alone can write: `sudo rack install --system` installs it there for everybody") } else { refused })
 }
 
 fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
@@ -230,13 +243,14 @@ struct Held<'a> {
     e: &'a Env<'a>,
     programs: Programs,
     before: Program,
-    _lock: rack_project::Lock,
+    /// None where it is handed over: root holds it then.
+    _lock: Option<rack_project::Lock>,
 }
 
 impl<'a> Held<'a> {
-    fn new(e: &'a Env<'a>, name: &str) -> Result<Held<'a>> {
-        let programs = Programs::new(&e.manager.dirs);
-        let lock = programs.hold(name, Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
+    fn new(e: &'a Env<'a>, name: &str, hand_over: bool) -> Result<Held<'a>> {
+        let programs = if hand_over { system(e) } else { Programs::new(&e.manager.dirs) };
+        let lock = if hand_over { None } else { Some(programs.hold(name, Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?) };
         Ok(Held { e, before: programs.look(name)?, programs, _lock: lock })
     }
 
@@ -258,7 +272,7 @@ impl<'a> Held<'a> {
         let r = self.record().expect("what is there and stays has its record");
         let platforms = |c: &RecordedCan| cat.proved(&c.name, &c.version, &r.toolchain, &self.e.manager.host.platform()).platforms.iter().map(|p| p.to_string()).collect();
         let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c), tests_alone: false }).collect();
-        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, not_proved, foreign: r.foreign.clone(), notice: None, results: None }
+        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, not_proved, foreign: r.foreign.clone(), notice: None, results: None, parcel: None }
     }
 
     /// Puts what was built in place of what was there.
@@ -280,18 +294,34 @@ impl<'a> Held<'a> {
             installed_at: rack_schema::format_time(Time::now()),
         };
         let (toolchain, proved, results) = (record.toolchain.clone(), record.proved, made.results);
-        self.programs.put(record, &made.laid.files)?;
-        let command = self.programs.command(&m.name);
-        // The program is installed by now: what is left of another is no reason to say that it is not.
-        match self.programs.clear(&m.name).and_then(|untold| self.programs.sweep(&m.name).map(|()| untold)) {
-            Ok(untold) if untold.is_empty() => {}
-            Ok(untold) => self.e.progress.note(format!("the files of {} {} stay: a program that hides may run from them, which this Linux cannot tell. They go with a later install or uninstall", m.name, untold.join(", "))),
-            Err(why) => self.e.progress.warning(format!("what is left of an earlier version is not cleared: {why}")),
-        }
-        step.done(command.display().to_string());
         let replaced = self.record().map(|r| r.version.clone()).filter(|v| *v != m.version);
-        Ok(InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved, not_proved: made.not_proved, foreign: made.laid.foreign, notice: m.several.notice.clone(), results })
+        let command = self.programs.command(&m.name);
+        let done = InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved, not_proved: made.not_proved, foreign: made.laid.foreign, notice: m.several.notice.clone(), results, parcel: None };
+        if self.programs.is_system() {
+            step.done("handed over");
+            return Ok(InstallResult { parcel: Some(Parcel { record, files: made.laid.files, namespaces: needs_namespaces(m) }), ..done });
+        }
+        place(self.e, &self.programs, record, &made.laid.files, || Ok(()))?;
+        step.done(done.command.display().to_string());
+        Ok(done)
     }
+}
+
+fn needs_namespaces(m: &Manifest) -> bool {
+    m.host.as_ref().is_some_and(|h| h.allows.iter().any(|a| a == rack_schema::USER_NAMESPACES))
+}
+
+/// Puts a program in its place, and clears what is left of others. `before` is done once its files are there, before its command leads to them.
+pub(crate) fn place(e: &Env, programs: &Programs, record: Record, files: &BTreeMap<String, File>, before: impl FnOnce() -> Result<()>) -> Result<()> {
+    let name = record.name.clone();
+    programs.put_after(record, files, before)?;
+    // The program is installed by now: what is left of another is no reason to say that it is not.
+    match programs.clear(&name).and_then(|untold| programs.sweep(&name).map(|()| untold)) {
+        Ok(untold) if untold.is_empty() => {}
+        Ok(untold) => e.progress.note(format!("the files of {name} {} stay: a program that hides may run from them, which this Linux cannot tell. They go with a later install or uninstall", untold.join(", "))),
+        Err(why) => e.progress.warning(format!("what is left of an earlier version is not cleared: {why}")),
+    }
+    Ok(())
 }
 
 /// Installs a program of the registry, the version asked for or the newest (rack install NAME).
@@ -299,7 +329,7 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
     let cat = e.manager.catalog(e.cancel, opts.offline)?;
     let (chosen, toolchain) = choose(e, &cat, name, asked)?;
     let record = record_of(&cat, name, &chosen).ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no {}", key(name, &chosen))))?;
-    let held = Held::new(e, name)?;
+    let held = Held::new(e, name, opts.hand_over)?;
     if !held.builds(Some(&cat), Asked { version: version(&chosen)?, project: false, prove: opts.verify, anew: opts.force })? {
         return Ok(held.there(&cat));
     }
@@ -330,7 +360,7 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
     if let Some(field) = m.several.first() {
         return Err(Error::new(Code::InvalidManifest, format!("{} has {field} in its rack.toml, and a program of several programs and files is installed from its project alone, by `rack install --path`", m.name)));
     }
-    check_host(e, &m)?;
+    check_host(e, &m, opts.hand_over)?;
     crate::without::check_program(&m.name, &m.version, dir, &e.manager.host.platform())?;
     step.done(format!("{key} is as the signed catalog has it"));
 
@@ -471,8 +501,8 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
     let name = crate::pick::picked_one(&place, &w, &Pick::Here, "rack install --path")?;
     let m = w.by_name(&name).expect("a picked member").manifest.clone();
     check_program(&m, || "`rack can prepare` makes a library's can".into())?;
-    check_host(e, &m)?;
-    let held = Held::new(e, &name)?;
+    check_host(e, &m, opts.hand_over)?;
+    let held = Held::new(e, &name, opts.hand_over)?;
     held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
     let (mut r, laid, lock): (_, _, Lock) = build_program(e, dir, &m, opts.offline, opts.verify)?;
     for b in r.built.iter().filter(|b| b.over_foreign) {
@@ -487,24 +517,56 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
 
 /// Uninstalls a program (rack uninstall NAME).
 pub fn uninstall(e: &Env, name: &str) -> Result<UninstallResult> {
-    if !rack_schema::names::is_name(name) {
-        return Err(Error::new(Code::InvalidArgument, format!("{} is not a program's name", rack_publish::go_quote(name))));
+    let programs = Programs::new(&e.manager.dirs);
+    let _held = programs.hold(checked_name(name)?, Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
+    let r = uninstall_from(e, &programs, name);
+    let elsewhere = r.is_err() && system(e).is_there(name);
+    r.map_err(|err| if elsewhere { err.hint(format!("{name} is installed for the whole computer: `sudo rack uninstall --system {name}` removes it")) } else { err })
+}
+
+fn checked_name(name: &str) -> Result<&str> {
+    if rack_schema::names::is_name(name) {
+        return Ok(name);
     }
-    let held = Held::new(e, name)?;
-    if held.before.at != At::Ours && held.before.folders.is_empty() {
+    Err(Error::new(Code::InvalidArgument, format!("{} is not a program's name", rack_publish::go_quote(name))))
+}
+
+/// Removes a program that is held.
+pub(crate) fn uninstall_from(e: &Env, programs: &Programs, name: &str) -> Result<UninstallResult> {
+    let before = programs.look(checked_name(name)?)?;
+    if before.at != At::Ours && before.folders.is_empty() {
         return Err(Error::new(Code::InvalidArgument, format!("rack has installed no program {name}")).with("name", name).hint("`rack install --list` shows those there are"));
     }
-    let r = held.programs.remove(name)?;
-    if let Err(why) = held.programs.sweep(name) {
+    let r = programs.remove(name)?;
+    if let Err(why) = programs.sweep(name) {
         e.progress.warning(format!("what is left of other programs is not cleared: {why}"));
     }
     Ok(UninstallResult { name: name.into(), version: r.version, runs: r.runs, untold: r.untold, other: r.other })
 }
 
+/// The programs of the whole computer.
+pub(crate) fn system(e: &Env) -> Programs {
+    Programs::system(&e.manager.host.root)
+}
+
+/// The places that programs are installed in: this user's, and the whole computer's where there is one.
+pub(crate) fn places(e: &Env) -> Vec<Programs> {
+    let system = (!e.manager.host.is_mac()).then(|| system(e));
+    std::iter::once(Programs::new(&e.manager.dirs)).chain(system).collect()
+}
+
+/// An installed program in which something was revoked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokedProgram {
+    pub name: String,
+    pub version: String,
+    pub system: bool,
+    pub what: Withdrawn,
+}
+
 /// Every installed program (rack install --list), with what `cat`, the catalog at hand, says of it.
 pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram>> {
-    let programs = Programs::new(&e.manager.dirs);
-    let of = |p: Program| {
+    let of = |programs: &Programs, p: Program| {
         let record = p.installed.as_ref().and_then(|i| i.record.clone());
         let published = record.as_ref().is_some_and(|r| r.archive_sha256.is_some());
         let newest = match cat.filter(|_| published).map(|cat| choose(e, cat, &p.name, None)) {
@@ -519,6 +581,7 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
         let newer = |r: &Record| newest.filter(|n| rack_registry::compare_versions(n, &r.version).is_gt());
         ListedProgram {
             command: programs.command(&p.name),
+            system: programs.is_system(),
             state,
             proved: record.as_ref().is_some_and(|r| r.proved),
             not_proved: record.iter().flat_map(|r| &r.not_proved).map(|c| key(&c.name, &c.version)).collect(),
@@ -531,17 +594,25 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
             name: p.name,
         }
     };
-    Ok(programs.all()?.into_iter().map(of).collect())
+    let mut all = vec![];
+    for programs in places(e) {
+        all.extend(programs.all()?.into_iter().map(|p| of(&programs, p)));
+    }
+    Ok(all)
 }
 
 /// The installed programs in which something was revoked, by the catalog at hand, each with the first thing that was.
-pub fn programs_revoked(e: &Env, cat: &Catalog) -> Result<Vec<(String, String, Withdrawn)>> {
-    let revoked = |p: Program| {
+pub fn programs_revoked(e: &Env, cat: &Catalog) -> Result<Vec<RevokedProgram>> {
+    let revoked = |system: bool, p: Program| {
         let r = p.installed?.record?;
         let found = withdrawn(cat, &r).into_iter().find(|w| w.revoked)?;
-        Some((r.name, r.version, found))
+        Some(RevokedProgram { name: r.name, version: r.version, system, what: found })
     };
-    Ok(Programs::new(&e.manager.dirs).all()?.into_iter().filter_map(revoked).collect())
+    let mut all = vec![];
+    for programs in places(e) {
+        all.extend(programs.all()?.into_iter().filter_map(|p| revoked(programs.is_system(), p)));
+    }
+    Ok(all)
 }
 
 /// Clears what installs that failed left in the cache, where none is at work, and returns how many bytes that were.

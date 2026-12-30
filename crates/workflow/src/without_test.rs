@@ -338,7 +338,7 @@ fn an_installed_program_is_spared_the_cans_of_its_tests() {
     let wire = &p.catalog.cans.iter().find(|c| c.name == "wire").unwrap().archive;
     p.f.origin.remove(&wire.url);
     for (offline, verify) in [(false, false), (false, true), (true, false), (true, true)] {
-        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions { verify, force: true, offline }).unwrap());
+        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions { verify, force: true, offline, ..Default::default() }).unwrap());
         assert!(r.installed && r.not_proved.is_empty() && !said.contains("wire"), "{r:?} {said}");
         assert_eq!(ran.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["build --norun_validations //.rack/own:framed //:framed"]);
         let own = ran[0].own.as_ref().unwrap();

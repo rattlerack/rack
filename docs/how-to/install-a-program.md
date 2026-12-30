@@ -55,6 +55,23 @@ rack install NAME
 
 If the build fails, the version that you have stays.
 
+## Install it for everybody on the computer
+
+On Linux, with `sudo`:
+
+```sh
+sudo rack install --system NAME
+```
+
+You build the program, with your own rights, and root only puts it in place: in `/opt/rattlerack`, with its command in `/usr/local/bin`. root runs
+nothing of it. `rack install --list` shows it to every user, and `sudo rack uninstall --system NAME` removes it.
+
+**Some programs run on Ubuntu only when they are installed so.** Ubuntu lets a program make user namespaces, by which a browser isolates its pages, only if a profile of
+AppArmor names it, and that is safe only where root alone can write. rack writes the profile, and shows where. Without `--system`, rack refuses such
+a program before it builds, and says what to type.
+
+root has to run a rack that nobody else can change. The one from apt is. If yours is in your home folder, rack says how to give root a copy.
+
 ## Install your own program
 
 In a project's folder, or with the path of one:
@@ -63,7 +80,7 @@ In a project's folder, or with the path of one:
 rack install --path .
 ```
 
-This builds the program from the project's `rack.lock`, and replaces the installed one whatever its version.
+This builds the program from the project's `rack.lock`, and replaces the installed one whatever its version. `--system` goes with it too.
 
 ## Remove it
 

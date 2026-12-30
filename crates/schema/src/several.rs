@@ -79,7 +79,7 @@ pub struct Several {
 
 /// Whether every part of a relative path is a plain name: ASCII letters, digits, `.`, `_`, `-` and `+`, and no `.` first, so that none leads out of
 /// its folder, is hidden, or is rack's own.
-fn is_plain_path(s: &str) -> bool {
+pub fn is_plain_path(s: &str) -> bool {
     let part = |p: &str| !p.is_empty() && !p.starts_with('.') && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'));
     s.len() <= 240 && s.split('/').all(part)
 }

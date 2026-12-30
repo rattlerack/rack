@@ -724,13 +724,13 @@ fn test_what_a_host_lacks_of_a_programs_needs() {
         fs::create_dir_all(home.path().join(setting).parent().unwrap()).unwrap();
         fs::write(home.path().join(setting), value).unwrap();
     };
-    assert_eq!(h.withholds_from(&all, false), list(&[]));
+    assert_eq!(h.withholds_from(&all, false), []);
     set("proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1\n");
     set("proc/sys/user/max_user_namespaces", "0\n");
-    let withheld = |setting: &str| format!("leave to make user namespaces, which this system withholds: {setting}");
+    let withheld = |setting: &str| crate::Withheld { what: format!("leave to make user namespaces, which this system withholds: {setting}"), by_profile: setting.contains("apparmor") };
     assert_eq!(h.withholds_from(&all, false), [withheld("user.max_user_namespaces is 0"), withheld("kernel.apparmor_restrict_unprivileged_userns is 1")]);
     assert_eq!(h.withholds_from(&all, true), [withheld("user.max_user_namespaces is 0")]);
-    assert_eq!(h.withholds_from(&HostNeeds::default(), false), list(&[]));
+    assert_eq!(h.withholds_from(&HostNeeds::default(), false), []);
     fs::write(home.path().join("proc/sys/kernel/osrelease"), "mine\n").unwrap();
     assert!(h.lacks(&all).unwrap_err().to_string().contains("cannot tell which Linux runs here"));
     (h.os, h.arch) = ("macos".into(), "arm64".into());

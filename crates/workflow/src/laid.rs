@@ -17,8 +17,8 @@ use crate::kept::io_err;
 use crate::script::Script;
 
 /// The most that is installed of one program.
-const MAX_BYTES: u64 = 2 << 30;
-const MAX_FILES: usize = 20_000;
+pub(crate) const MAX_BYTES: u64 = 2 << 30;
+pub(crate) const MAX_FILES: usize = 20_000;
 
 /// What a program is put together from.
 pub(crate) struct From<'a> {

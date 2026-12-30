@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What installing programs guarantees, proved, and registered with lungo as claims
-about `pick`, `act`, `used`, `goes`, `revoked` and `tell`.
+about `pick`, `act`, `used`, `goes`, `builder`, `profiled`, `revoked` and `tell`.
 -/
 import Lungo
 import RackFormal.Programs
@@ -387,6 +387,30 @@ theorem used_untold_only_where_it_is : UntoldOnlyWhereItIs used := by
   intro s
   obtain ⟨seen, busy, refuses, hidden⟩ := s
   cases seen <;> cases busy <;> cases refuses <;> cases hidden <;> simp [used]
+
+abbrev Building := Caller → Builder
+
+/-- root builds nothing while a person is there to do it, and who is not root
+puts nothing in the system's place. -/
+@[lungo_spec "lungo.state"]
+def RootBuildsOnlyAlone (d : Building) : Prop :=
+  (∀ c, d c = .root ↔ c.root = true ∧ c.behind = false) ∧ (∀ c, d c = .nobody ↔ c.root = false)
+
+@[lungo_claim "lungo.law" subject builder spec RootBuildsOnlyAlone]
+theorem builder_root_builds_only_alone : RootBuildsOnlyAlone builder := by
+  constructor <;> intro c <;> obtain ⟨root, behind⟩ := c <;> cases root <;> cases behind <;> simp [builder]
+
+abbrev Leaving := Leave → Bool
+
+/-- A profile is given exactly to a program that needs it on a system that keeps
+it from others, and never where somebody other than root can write. -/
+@[lungo_spec "lungo.state"]
+def GivesLeaveOnlyWhereClosed (d : Leaving) : Prop :=
+  ∀ l, d l = true ↔ l.needs = true ∧ l.restricts = true ∧ l.closed = true
+
+@[lungo_claim "lungo.law" subject profiled spec GivesLeaveOnlyWhereClosed]
+theorem profiled_only_where_closed : GivesLeaveOnlyWhereClosed profiled := by
+  intro l; simp [profiled, and_assoc]
 
 abbrev Finding := List (Option Status) → Bool
 

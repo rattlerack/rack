@@ -40,7 +40,7 @@ pub use ledger::*;
 pub use manifest::{Manifest, ReadFrom, with_tests};
 pub use platforms::*;
 pub use seen::*;
-pub use several::{ARCHIVES, Download, FileSource, Several};
+pub use several::{ARCHIVES, Download, FileSource, Several, is_plain_path};
 pub use publish::*;
 pub use toolchain::*;
 pub use workspace::*;

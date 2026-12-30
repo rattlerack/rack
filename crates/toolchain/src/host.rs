@@ -109,6 +109,14 @@ fn go_arch(arch: &str) -> &str {
     }
 }
 
+/// Something that the system does not let a program do, which it needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Withheld {
+    pub what: String,
+    /// AppArmor withholds it, and gives leave to a program that a profile names.
+    pub by_profile: bool,
+}
+
 impl Host {
     /// The machine rack runs on.
     pub fn system() -> Host {
@@ -161,7 +169,7 @@ impl Host {
     }
 
     /// Whether this host is a Mac.
-    pub(crate) fn is_mac(&self) -> bool {
+    pub fn is_mac(&self) -> bool {
         self.os == "macos"
     }
 
@@ -246,13 +254,13 @@ impl Host {
     }
 
     /// What the system does not let this user's programs do, of what a program needs, each as it is told.
-    pub fn withholds(&self, needs: &HostNeeds) -> Vec<String> {
+    pub fn withholds(&self, needs: &HostNeeds) -> Vec<Withheld> {
         // SAFETY: geteuid has no preconditions and cannot fail.
         let root = unsafe { libc::geteuid() } == 0;
         self.withholds_from(needs, root)
     }
 
-    pub(crate) fn withholds_from(&self, needs: &HostNeeds, root: bool) -> Vec<String> {
+    pub(crate) fn withholds_from(&self, needs: &HostNeeds, root: bool) -> Vec<Withheld> {
         if !needs.allows.iter().any(|a| a == USER_NAMESPACES) {
             return vec![];
         }
@@ -260,7 +268,7 @@ impl Host {
         // The last two bind everybody but root.
         let settings = [("user.max_user_namespaces", "0", true), ("kernel.unprivileged_userns_clone", "0", !root), ("kernel.apparmor_restrict_unprivileged_userns", "1", !root)];
         let found = settings.iter().filter(|(setting, value, binds)| *binds && is(setting, value));
-        found.map(|(setting, value, _)| format!("leave to make user namespaces, which this system withholds: {setting} is {value}")).collect()
+        found.map(|(setting, value, _)| Withheld { what: format!("leave to make user namespaces, which this system withholds: {setting} is {value}"), by_profile: setting.contains("apparmor") }).collect()
     }
 
     pub(crate) fn mem_total(&self) -> io::Result<u64> {

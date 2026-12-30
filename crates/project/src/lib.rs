@@ -98,6 +98,53 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Makes `dir` and those above it that are not there, mode 0755 whatever the umask is.
+pub fn make_shared_dir(dir: &Path) -> Result<()> {
+    let failed = |e| Error::wrap(Code::Io, e, format!("cannot make {}", dir.display()));
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent() {
+        make_shared_dir(parent)?;
+    }
+    match fs::DirBuilder::new().mode(0o755).create(dir) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        made => made.and_then(|()| fs::set_permissions(dir, fs::Permissions::from_mode(0o755))).map_err(failed),
+    }
+}
+
+/// [`make_shared_dir`], for a folder of which nobody but its user may change anything: it refuses it where it, or one above it, is a link, or
+/// can be written by another than this user and root.
+pub fn ensure_shared_dir(dir: &Path) -> Result<()> {
+    make_shared_dir(dir)?;
+    match written_by_others(dir)? {
+        Some(open) => Err(Error::new(Code::Io, format!("{} is not this user's alone to change: {open}", dir.display()))),
+        None => Ok(()),
+    }
+}
+
+/// Why another than this user and root could change what lies at `path`, by it or a folder above it; none where nobody could.
+pub fn written_by_others(path: &Path) -> Result<Option<String>> {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let own = unsafe { libc::getuid() };
+    for at in path.ancestors() {
+        let info = fs::symlink_metadata(at).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", at.display())))?;
+        let shown = at.display();
+        if info.file_type().is_symlink() {
+            return Ok(Some(format!("{shown} is a link")));
+        }
+        if info.uid() != own && info.uid() != 0 {
+            return Ok(Some(format!("{shown} belongs to {}", user_name(info.uid()))));
+        }
+        // In a folder with the sticky bit, such as /tmp, nobody replaces what is another's.
+        let mode = info.permissions().mode();
+        if mode & 0o022 != 0 && !(info.is_dir() && mode & 0o1000 != 0) {
+            return Ok(Some(format!("{shown} can be written by others (mode {:o})", mode & 0o777)));
+        }
+    }
+    Ok(None)
+}
+
 /// A user as a person is told of them: by the name that /etc/passwd has for the id, where it has one.
 pub fn user_name(uid: u32) -> String {
     let users = fs::read_to_string("/etc/passwd").unwrap_or_default();

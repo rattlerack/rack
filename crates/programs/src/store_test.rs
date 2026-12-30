@@ -24,7 +24,7 @@ fn fixture(name: &str) -> Fixture {
     Fixture { programs: Programs::new(&dirs), home, dirs }
 }
 
-fn record(name: &str, version: &str) -> Record {
+pub(crate) fn record(name: &str, version: &str) -> Record {
     Record {
         schema: 1,
         name: name.into(),
@@ -43,7 +43,7 @@ fn record(name: &str, version: &str) -> Record {
 }
 
 /// The files of a program that says its version, with a file that it reads.
-fn files(name: &str, version: &str) -> BTreeMap<String, File> {
+pub(crate) fn files(name: &str, version: &str) -> BTreeMap<String, File> {
     let script = format!("#!/bin/sh\necho {version} \"$1\"\n");
     [(name.to_string(), File { data: script.into(), executable: true }), ("data/words.txt".to_string(), File { data: b"words\n".to_vec(), executable: false })].into()
 }

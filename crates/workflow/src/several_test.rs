@@ -165,3 +165,110 @@ fn a_line_that_names_nothing_installs_nothing() {
     want_code("no build script", s.install(), Code::InvalidManifest, "script:launcher is what a build script leaves, and app has no build.rt");
     assert_eq!(s.there(), before);
 }
+
+/// Makes the fixture's computer one with an Ubuntu's AppArmor, which writes down what it is told; or gives it no such setting.
+fn with_apparmor(s: &Several, restricts: bool) -> PathBuf {
+    let root = s.f.manager.host.root.clone();
+    for dir in root.ancestors().take(2) {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for dir in ["etc/apparmor.d", "usr/sbin", "usr/local/bin"] {
+        rack_project::make_shared_dir(&root.join(dir)).unwrap();
+    }
+    let parser = root.join("usr/sbin/apparmor_parser");
+    fs::write(&parser, format!("#!/bin/sh\necho \"$1 ${{2##*/}}\" >> {}\n", root.join("told").display())).unwrap();
+    fs::set_permissions(&parser, fs::Permissions::from_mode(0o755)).unwrap();
+    let setting = root.join("proc/sys/kernel/apparmor_restrict_unprivileged_userns");
+    if restricts { fs::write(setting, "1\n").unwrap() } else { let _ = fs::remove_file(setting); }
+    root
+}
+
+/// What the person's rack writes, and what root makes of it.
+fn install_for_everybody(s: &Several) -> Result<(InstallResult, Option<rack_programs::Profile>)> {
+    let built = s.on(|e, dir| install_project(e, dir, InstallOptions { hand_over: true, ..Default::default() }))?;
+    let mut data = vec![];
+    hand_over(&mut data, &built)?;
+    let taken = take_over(&mut &data[..])?;
+    s.on(|e, _| install_for_all(e, taken))
+}
+
+// On a system that keeps user namespaces from programs by their place, one that needs them is refused in the user's own, with what to
+// do; built for everybody, it gets a profile before its command leads to it, and both go together.
+#[test]
+fn a_program_is_installed_for_the_whole_computer() {
+    let s = several();
+    let root = with_apparmor(&s, true);
+    s.app(|m| m.host = Some(rack_schema::HostNeeds { system: Some("linux".into()), allows: vec!["user-namespaces".into()], ..Default::default() }));
+    let e = s.install().unwrap_err();
+    assert!(e.code == Code::UnsupportedHost && e.hinted().unwrap().contains("sudo rack install --system"), "{e} {:?}", e.hinted());
+
+    let (r, profile) = install_for_everybody(&s).unwrap();
+    assert_eq!((r.command.clone(), r.installed, r.replaced.clone(), r.foreign.join(" ")), (root.join("usr/local/bin/app"), true, None, "app".into()));
+    assert_eq!(says(&r.command), "builtabc\nplain\n");
+    let profile = profile.unwrap();
+    assert!(fs::read_to_string(&profile.file).unwrap() == profile.text && profile.text.contains("/opt/rattlerack/programs/app/*/app flags"), "{profile:?}");
+    // Nothing of it is in the user's own place, and the list has it.
+    assert!(s.there().is_empty());
+    let listed = s.on(|e, _| programs_list(e, None)).unwrap();
+    assert_eq!(listed.iter().map(|p| (p.name.as_str(), p.system, p.state)).collect::<Vec<_>>(), [("app", true, State::Whole)]);
+    let e = s.on(|e, _| uninstall(e, "app")).unwrap_err();
+    assert!(e.hinted().unwrap().contains("sudo rack uninstall --system app"), "{e}");
+
+    s.app(|m| m.version = "0.2.0".into());
+    let (r, _) = install_for_everybody(&s).unwrap();
+    assert_eq!(r.replaced.as_deref(), Some("0.1.0"));
+    assert!(!root.join("opt/rattlerack/programs/app/0.1.0").exists() && profile.file.exists());
+    s.on(|e, _| uninstall_for_all(e, "app")).unwrap();
+    assert!(!root.join("opt/rattlerack/programs/app").exists() && fs::symlink_metadata(&r.command).is_err() && !profile.file.exists());
+    assert_eq!(fs::read_to_string(root.join("told")).unwrap(), "--replace rack-app\n--replace rack-app\n--remove rack-app\n");
+}
+
+// No profile is written where none is needed: for a program that says nothing of namespaces, and on a Linux that keeps them from nobody.
+#[test]
+fn a_program_that_needs_no_leave_gets_no_profile() {
+    let s = several();
+    let root = with_apparmor(&s, true);
+    assert_eq!(install_for_everybody(&s).unwrap().1, None);
+    with_apparmor(&s, false);
+    s.app(|m| m.host = Some(rack_schema::HostNeeds { system: Some("linux".into()), allows: vec!["user-namespaces".into()], ..Default::default() }));
+    assert_eq!(install_for_everybody(&s).unwrap().1, None);
+    assert!(!root.join("told").exists() && fs::read_dir(root.join("etc/apparmor.d")).unwrap().next().is_none());
+}
+
+// What root is given is held to what an installed program may be, whoever wrote it: nothing is put anywhere else than in its folder.
+#[test]
+fn what_is_handed_over_is_held_to_its_folder() {
+    let s = several();
+    let built = s.on(|e, dir| install_project(e, dir, InstallOptions { hand_over: true, ..Default::default() })).unwrap();
+    let mut good = vec![];
+    hand_over(&mut good, &built).unwrap();
+    assert_eq!(take_over(&mut &good[..]).unwrap().parcel.unwrap().files, built.parcel.unwrap().files);
+    let with = |old: &str, new: &str| {
+        let size = u64::from_le_bytes(good[..8].try_into().unwrap()) as usize;
+        let head = String::from_utf8(good[8..8 + size].to_vec()).unwrap();
+        assert!(head.contains(old), "{old}: {head}");
+        let head = head.replacen(old, new, 1);
+        [&(head.len() as u64).to_le_bytes()[..], head.as_bytes(), &good[8 + size..]].concat()
+    };
+    for (what, data) in [
+        ("a path that leads out", with("\"path\":\"share/letters.txt\"", "\"path\":\"../../../etc/cron.d/x\"")),
+        ("a whole path", with("\"path\":\"share/letters.txt\"", "\"path\":\"/etc/passwd\"")),
+        ("a name that leads out", with("\"name\":\"app\"", "\"name\":\"../app\"")),
+        ("a standard command", with("\"name\":\"app\"", "\"name\":\"sudo\"")),
+        ("another record", with("\"version\":\"0.1.0\"", "\"version\":\"0.1.1\"")),
+        ("no command", with("\"path\":\"app\"", "\"path\":\"apq\"")),
+        ("another rack", with("\"rack\":\"", "\"rack\":\"9")),
+        ("cut off", good[..good.len() - 1].to_vec()),
+        ("something more", [&good[..], b"x"].concat()),
+        ("nothing", vec![]),
+        ("no program", vec![0xff; 64]),
+    ] {
+        let e = take_over(&mut &data[..]).expect_err(what);
+        assert_eq!(e.code, Code::Integrity, "{what}: {e}");
+    }
+    // Why nothing was built is told as it was.
+    let mut data = vec![];
+    hand_over_failure(&mut data, &rack_failure::Error::new(Code::ProofFailed, "a proof fails").hint("mend it")).unwrap();
+    let e = take_over(&mut &data[..]).unwrap_err();
+    assert_eq!((e.code, e.to_string().as_str(), e.hinted()), (Code::ProofFailed, "a proof fails", Some("mend it")));
+}

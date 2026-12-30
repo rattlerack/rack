@@ -25,6 +25,7 @@ mod project;
 mod registry;
 pub mod signals;
 mod speak;
+mod system;
 mod updates;
 
 use json::J;
@@ -239,6 +240,10 @@ fn dispatch(s: &Session) -> Result<Ended> {
     match s.line.command.name {
         "lsp" => lsp(s).map(Ended::Program),
         "run" => project::run(s).map(Ended::Program),
+        "install" => programs::install(s).map(|came| match came {
+            programs::Came::To(answer) => Ended::from(*answer),
+            programs::Came::Told(status) => Ended::Program(status),
+        }),
         name => match name.split_once(' ') {
             Some(("toolchain", sub)) => toolchain_command(s, sub),
             Some(("registry", sub)) => registry::registry_command(s, sub),
@@ -251,7 +256,6 @@ fn dispatch(s: &Session) -> Result<Ended> {
             None => match name {
                 "init" => project::init(s),
                 "skills" => project::skills(s),
-                "install" => programs::install(s),
                 "uninstall" => programs::uninstall(s),
                 "setup" => updates::setup_command(s),
                 "doctor" => doctor(s),
