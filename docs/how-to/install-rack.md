@@ -99,6 +99,9 @@ rack looks for a newer release about once a day and tells you of it. It installs
 `sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. With Homebrew it is
 `brew update && brew upgrade rack`. Your toolchains and projects stay as they are.
 
+Update rack too when you take a newer toolchain. An older rack builds, tests and verifies with one, but may lack what is new in it: an editor can then
+[show no types](use-an-editor.md#when-nothing-is-shown).
+
 To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run
 `sudo apt remove rack` after it, or `sudo apt purge rack` to leave no entry of rack among apt's packages either. With Homebrew, run
 `brew uninstall rack`. Your projects stay, and so do copies of files in them that you edited by hand and rack replaced: rack says where those

@@ -189,6 +189,9 @@ The program that finds the types is not proved, and neither a check nor a build 
 If types or [names to choose from](#choose-a-name-as-you-type) are missing, look in the log of the editor's language server: it says why, once. After the program has ended too often on a text, it is left alone until you save a
 file.
 
+If the log says that *this toolchain's quick check is not one rack knows: nothing was prepared at …*, rack is older than the project's toolchain: checks go on,
+and only types and the names after a dot are missing. [Update rack](install-rack.md#update-and-remove), and start the editor again.
+
 If the names of a can show nothing, run `rack fetch` in the project's folder: the server downloads nothing. A can's file opens read-only.
 
 ## Choose a name as you type
