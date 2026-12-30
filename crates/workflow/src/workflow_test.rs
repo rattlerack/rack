@@ -68,6 +68,11 @@ impl Fixture {
         Fixture::issued(Time::now().add(-60), &["--define=reuse=off"])
     }
 
+    /// The fixture with a toolchain 0.1.0 whose rules can take the library's results too and keep the proof files of what a build proves.
+    pub fn that_keeps_proof_files() -> Fixture {
+        Fixture::issued(Time::now().add(-60), &["--define=reuse=off", rack_bazel::KEEPS_PROOF_FILES])
+    }
+
     /// The fixture with a catalog issued at this time, whose toolchain 0.1.0 has these flags too.
     fn issued(issued: Time, flags: &[&str]) -> Fixture {
         let origin = Origin::new();
@@ -1096,7 +1101,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         without_tests: false,
         without_tests_below: false,
         proofs_alone: false,
-        proof_files: false,
+        proof_files: None,
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),

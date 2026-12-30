@@ -120,6 +120,9 @@ pub struct Spec {
     pub toolchain: Option<PathBuf>,
     pub input: Option<PathBuf>,
     pub cas: Option<PathBuf>,
+    /// A host folder bound read-only in place of one of the toolchain's, which has to be there: by its path from the toolchain's folder. On
+    /// Linux alone.
+    pub over_toolchain: Option<(String, PathBuf)>,
     /// More host folders, by name, each bound read-only at /given/NAME.
     pub given: BTreeMap<String, PathBuf>,
     /// Folders of regular files the init copies into the scratch, where the command may write:
@@ -168,8 +171,10 @@ impl Spec {
     pub fn folders(&self) -> Result<Vec<(&Path, String)>> {
         let own = [(&self.toolchain, TOOLCHAIN_PATH), (&self.input, INPUT_PATH), (&self.cas, CAS_PATH)];
         let own = own.into_iter().filter_map(|(host, inside)| Some((host.as_deref()?, inside.to_string())));
+        // After the toolchain, over which it lies.
+        let over = self.over_toolchain.iter().map(|(at, host)| (host.as_path(), format!("{TOOLCHAIN_PATH}/{at}")));
         let given = self.given.iter().map(|(name, host)| (host.as_path(), format!("{GIVEN_PATH}/{name}")));
-        let folders: Vec<_> = own.chain(given).collect();
+        let folders: Vec<_> = own.chain(over).chain(given).collect();
         match folders.iter().find(|(host, _)| !host.is_absolute() || !fs::metadata(host).is_ok_and(|m| m.is_dir())) {
             Some((host, _)) => Err(Error::new(Code::Internal, format!("sandbox input {} is not an absolute folder", host.display()))),
             None => Ok(folders),

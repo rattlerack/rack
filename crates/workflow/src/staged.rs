@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::{Confine, Limits, Outcome, can_repo};
+use rack_bazel::{Confine, LibraryProofs, Limits, Outcome, can_repo};
 use rack_progress::Progress;
 use rack_failure::{Code, Detail, Error, Failure, Place, Result};
 use rack_project::{BUILD_FILE, CrateCode, Foreign, Linked, Shown, Staging, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, RAN_OUT, RAN_SAID, SCRIPT_FILE, Member, NoVerdict, STATE_DIR, Workspace, member_path};
@@ -93,7 +93,7 @@ pub struct Staged {
     pub proofs_alone: bool,
     /// Every step's proof files are exported, with the crates of each member asked for: [`crate::proof_files`]. The toolchain's
     /// logic and library are proved in the run too.
-    pub proof_files: bool,
+    pub proof_files: Option<LibraryProofs>,
     /// The members whose build scripts ran, by name, with what those left. A build takes that in place of the script; of a member that
     /// is not among them, only the script itself can be built.
     pub scripts: crate::scripts::Ran,
@@ -255,7 +255,7 @@ impl Staged {
                 fs::write(package.join(name), text).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the project's proofs"))?;
             }
         }
-        if self.proof_files {
+        if self.proof_files.is_some() {
             let package = dir.join(proof_files::PACKAGE);
             fs::create_dir_all(&package).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the list of the crates"))?;
             let crates: Vec<_> = self.targets.iter().map(|n| (n.clone(), self.label(n, n))).collect();
@@ -617,7 +617,7 @@ impl Staged {
             registries: vec![registry_in()],
             jobs: self.jobs,
             memory_mb: self.memory_mb,
-            limits: Limits { scratch_bytes: self.limits.scratch_bytes + if self.proof_files { proof_files::SCRATCH } else { 0 }, ..self.limits },
+            limits: Limits { scratch_bytes: self.scratch_bytes(), ..self.limits },
             links: [(rack_project::TOOLCHAIN_LINK.to_string(), rack_bazel::TOOLCHAIN_PATH.to_string())].into(),
             progress: self.progress.clone(),
             results: self.results.clone(),
@@ -625,7 +625,7 @@ impl Staged {
             run_under: self.only.as_ref().map(|_| crate::named::script()),
             // They reach every library below, and the tests' proofs are asked for by name where one is left out.
             validations: !self.leaves_out(),
-            proof_files: self.proof_files,
+            proof_files: self.proof_files.clone(),
         }
     }
 
@@ -812,7 +812,7 @@ impl Staged {
             RunKind::Test if tests.is_empty() => rack_bazel::build(cancel, s, &w, &crates, &theorems, export_dir),
             RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, &theorems, export_dir),
             RunKind::Check => {
-                let of = |f: fn(&str) -> String| self.targets.iter().filter(|_| self.proof_files).map(|n| f(n)).collect::<Vec<_>>();
+                let of = |f: fn(&str) -> String| self.targets.iter().filter(|_| self.proof_files.is_some()).map(|n| f(n)).collect::<Vec<_>>();
                 let (lists, listed) = (of(proof_files::target), of(proof_files::listed));
                 rack_bazel::build(cancel, s, &w, &[crates, tests, lists].concat(), &[beside, listed, assumed.iter().map(|(_, file)| file.clone()).collect()].concat(), export_dir)
             }
@@ -865,20 +865,50 @@ impl Staged {
         (Some(r), err)
     }
 
-    /// What to do about a scratch that a build filled, where the outputs of the crates take most of it and a member is to blame: the
-    /// one whose outputs take the most of them.
+    /// What fills a scratch that a build filled, where the outputs of the crates take most of it: the toolchain's library, the cans together or one
+    /// member, whichever takes the most. Only of a member is there something to do about it.
     fn what_fills_the_scratch(&self, sizes: &BTreeMap<String, u64>) -> Option<String> {
         let of = |m: &&Member| sizes.get(&m.manifest.name).copied().unwrap_or(0);
-        if !self.workspace.listed || sizes.values().sum::<u64>() < self.limits.scratch_bytes as u64 / 2 {
+        if !self.workspace.listed || sizes.values().sum::<u64>() < self.scratch_bytes() as u64 / 2 {
             return None;
         }
-        let m = self.workspace.members.iter().max_by_key(of).filter(|m| of(m) > 0)?;
-        let takes = format!("of your members, {} takes most of it, {:.1} GiB", m.manifest.name, of(&m) as f64 / (1u64 << 30) as f64);
+        let m = self.workspace.members.iter().max_by_key(of)?;
+        let library = sizes.get(&self.toolchain.bazel.module).copied().unwrap_or(0);
+        let members: u64 = self.workspace.members.iter().map(|m| of(&m)).sum();
+        let cans = sizes.values().sum::<u64>() - library - members;
+        let gib = |bytes: u64| format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64);
+        if of(&m) < library.max(cans) {
+            return Some(if library > cans { format!("the toolchain's library takes most of it, {}", gib(library)) } else { format!("the cans take most of it, {} together", gib(cans)) });
+        }
+        let takes = format!("of your members, {} takes most of it, {}", m.manifest.name, gib(of(&m)));
         Some(if m.manifest.large {
             format!("{takes}. It is large by its rack.toml and has a build of its own already, so it is too large for one: split it, or its tests, into crates")
         } else {
             format!("{takes}. Put `large = true` in {}, above [dependencies], and run `rack lock`: it then has a build of its own", member_path(&m.folder, MANIFEST_FILE))
         })
+    }
+
+    /// The scratch that a build of this has: more where the toolchain's logic and library are proved in it for their proof files.
+    fn scratch_bytes(&self) -> i64 {
+        let proves_library = matches!(self.proof_files, Some(LibraryProofs::Here | LibraryProofs::Recorded));
+        self.limits.scratch_bytes + if proves_library { proof_files::SCRATCH } else { 0 }
+    }
+
+    /// Proves the toolchain's logic and library alone, for the builds of a command that keeps proof files, and records the results.
+    pub(crate) fn prove_library(&self, cancel: &Cancel, s: &dyn Confine, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+        let run = || -> Result<(StagedRun, Result<()>)> {
+            self.validate()?;
+            let input = self.stage(s.root())?;
+            // The standard library's top crate has all the others below it.
+            let (outcome, err) = rack_bazel::build(cancel, s, &self.bazel_workspace(&input), &[rack_project::STD_LABEL.into()], &[], export_dir);
+            let _ = rack_project::remove_tree(&input);
+            let events_log = Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)).filter(|p| p.exists());
+            Ok((StagedRun { graph: vec![], outcome, events_log, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }, err))
+        };
+        match run() {
+            Ok((run, err)) => (Some(run), err),
+            Err(err) => (None, Err(err)),
+        }
     }
 
     /// The theorem, under /scratch, of a member's crate with its tests, which every build of the crate

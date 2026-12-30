@@ -352,6 +352,21 @@ since it holds the files twice for a moment, and refuses to start with less.
 
 On a Mac the option is refused with `INVALID_ARGUMENT` (exit 2): Rattle's recheck reads proofs for x86-64 Linux alone.
 
+#### Proof files of a large program
+
+A program with [large members](#large-members) is proved in several builds, one after another. DIR holds the same files as from one build:
+
+1. The first build proves the toolchain's logic and library alone.
+2. Each build after it takes the results of the builds before it, those of the library too, and never the toolchain's own. So each step runs
+   once in the command.
+3. DIR gets its name once every build has passed and each folder in the lists is there with its files.
+
+A build that proves the logic and the library has 22 GiB of scratch space, and any other 16 GiB. On the disk of DIR rack then asks for 12 GiB of free
+space, since the library's results stay beside the files until the last build ends.
+
+The toolchain has to be able to keep the files of such builds. Rattle toolchain 0.27.376 and older cannot: with them one build proves everything,
+and a program that does not fit it leaves no DIR.
+
 ### Which commands wait for each other
 
 One command at a time has a project, or a workspace with all its members. These take it, and wait for the one that has it:
@@ -573,7 +588,8 @@ Say that `js` and `webapi` are large, `html` is used by `webapi`, and `worker` u
 - **`rack verify`** gives a build only what the same command has proved before it. No kept, imported or published result is taken, and the
   trust report says in how many builds everything was proved.
 - **`rack test`** first proves what other members need of a large one, in builds that run no test, and keeps those results. Then it runs the tests.
-- **`rack verify --proof-files`** makes one build of all, so there the whole has to fit.
+- **`rack verify --proof-files`** makes the same builds, after one more that proves the toolchain's logic and library alone
+  ([how](#proof-files-of-a-large-program)). With Rattle toolchain 0.27.376 or older it makes one build of all, so there the whole has to fit.
 
 When a proof is false or a member does not compile, rack stops at that build. The members of the builds before it are built, and the next
 command does not build them again; `notBuilt` in [the failure](#failure-reports) names those that rack did not get to. A test that fails does not

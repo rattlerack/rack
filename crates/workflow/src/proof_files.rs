@@ -2,12 +2,14 @@
 //! does not trust the compiler can check it again. They are laid out by crate, under the names that Rattle's rules give
 //! them, and beside them a list for each member says in which order Rattle's own recheck takes them.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::{GATHERED, LINUX_LOGIC, PROOF_FILES_SUFFIX};
+use rack_bazel::{GATHERED, LINUX_LOGIC, LibraryProofs, PROOF_FILES_SUFFIX};
 use rack_failure::{Code, Error, Result};
+use rack_schema::ToolchainManifest;
 use rack_schema::names::can_of_module;
 
 use crate::consumer::Env;
@@ -54,7 +56,10 @@ crate_list = rule(implementation = _crate_list_impl, attrs = {"of": attr.label(m
 /// toolchain 0.27.376, since the sandbox sends them as one file, which goes once they are unpacked.
 const LEAST_ROOM: u64 = 8 << 30;
 
-/// What a run that keeps them has in its scratch beside a build's: the logic's and the library's proof files are 4.4 GB with
+/// The same where several builds make them: the results of the library, 3.2 GB, stay beside them until the last build has taken them.
+const LEAST_ROOM_OF_SEVERAL: u64 = 12 << 30;
+
+/// What a run that proves the logic and the library for their proof files has in its scratch beside a build's: those files are 4.4 GB with
 /// toolchain 0.27.376. So a project has the room there that it has in any other run.
 pub(crate) const SCRATCH: i64 = 6 << 30;
 
@@ -96,10 +101,16 @@ pub(crate) fn check(e: &Env, out: &Path) -> Result<()> {
     if !parent.is_dir() {
         return bad(format!("is to be made in {}, which is no folder", parent.display()));
     }
+    check_room(e, out, false)
+}
+
+/// Checks that the disk of `out` has the room for the files while one build makes them, or `several`.
+pub(crate) fn check_room(e: &Env, out: &Path, several: bool) -> Result<()> {
+    let (parent, least) = (beside(out)?, if several { LEAST_ROOM_OF_SEVERAL } else { LEAST_ROOM });
     let free = (e.manager.host.free_bytes)(parent).map_err(io_err("cannot measure the free space at", parent))?;
-    if free < LEAST_ROOM {
+    if free < least {
         let gib = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
-        return Err(Error::new(Code::Io, format!("--proof-files {} needs at least {:.0} GiB while it is written, and {:.1} GiB are free there", out.display(), gib(LEAST_ROOM), gib(free))));
+        return Err(Error::new(Code::Io, format!("--proof-files {} needs at least {:.0} GiB while it is written, and {:.1} GiB are free there", out.display(), gib(least), gib(free))));
     }
     Ok(())
 }
@@ -121,42 +132,153 @@ fn place(at: &str, project: &str) -> PathBuf {
     Path::new(owner).join(rest)
 }
 
-/// Moves the proof files that a run of `st` left under its export folder to the new folder `to`, on the same disk, and
-/// writes the members' lists there. A step that a list needs and that left no file is an error.
-pub(crate) fn lay_out(st: &Staged, export_dir: &Path, to: &Path) -> Result<()> {
-    fn folders(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
+/// The proof files of a command, as its builds leave them, in a folder that gets its name once they are whole.
+pub(crate) struct Kept {
+    to: PathBuf,
+    /// The project whose crate Bazel has in no module of its own. A workspace's own root module has no crate.
+    project: String,
+    /// What each member is made of, by its name, in the lines of its list's rule.
+    crates: BTreeMap<String, String>,
+}
+
+/// Whether a folder is there and holds a file, however deep. A step whose result was taken leaves an empty one.
+fn holds_a_file(dir: &Path) -> io::Result<bool> {
+    let entries = match fs::read_dir(dir) {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(false),
+        entries => entries?,
+    };
+    for e in entries {
+        let e = e?;
+        if !e.file_type()?.is_dir() || holds_a_file(&e.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+impl Kept {
+    /// None yet, for the new folder `to`, which has to be on the disk of the builds' export folders.
+    pub fn new(st: &Staged, to: PathBuf) -> Result<Kept> {
+        fs::create_dir(&to).map_err(io_err("cannot make", &to))?;
+        Ok(Kept { to, project: st.workspace.members[0].manifest.name.clone(), crates: BTreeMap::new() })
+    }
+
+    /// Moves in the proof files of the steps that a build which passed ran itself, from its export folder. A step that an earlier build ran too is an error: nothing says then whose files the others rest on.
+    pub fn take_in(&mut self, st: &Staged, export_dir: &Path) -> Result<()> {
+        fn folders(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
+            for e in fs::read_dir(dir)? {
+                let e = e?;
+                let name = e.file_name().to_string_lossy().into_owned();
+                let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+                if at.ends_with(PROOF_FILES_SUFFIX) || at.ends_with(LINUX_LOGIC) {
+                    out.push(at);
+                } else if !at.ends_with(rack_bazel::RECORD_SUFFIX) {
+                    folders(&e.path(), &at, out)?;
+                }
+            }
+            Ok(())
+        }
+        let gathered = export_dir.join(GATHERED);
+        let mut found = Vec::new();
+        if gathered.exists() {
+            folders(&gathered, "", &mut found).map_err(io_err("cannot read", &gathered))?;
+        }
+        let others = matches!(st.proof_files, Some(LibraryProofs::Given(_)));
+        for at in &found {
+            let from = gathered.join(at);
+            if others && !holds_a_file(&from).map_err(io_err("cannot read", &from))? {
+                continue;
+            }
+            let there = self.to.join(place(at, &self.project));
+            if there.exists() {
+                return Err(Error::new(Code::Internal, format!("two builds left proof files of the step {at}")));
+            }
+            let parent = there.parent().expect("a folder of a crate");
+            fs::create_dir_all(parent).map_err(io_err("cannot make", parent))?;
+            fs::rename(&from, &there).map_err(io_err("cannot write", &there))?;
+        }
+        Ok(())
+    }
+
+    /// Reads what each member that a build which passed was for is made of.
+    pub fn read_crates(&mut self, st: &Staged, export_dir: &Path) -> Result<()> {
+        for name in &st.targets {
+            let crates = export_dir.join("results").join(listed(name));
+            self.crates.insert(name.clone(), fs::read_to_string(&crates).map_err(io_err("cannot read", &crates))?);
+        }
+        Ok(())
+    }
+
+    /// Writes the lists of the members that `st` is for, once every build has passed. A step that a list needs and of which there are
+    /// no files is an error.
+    pub fn finish(&self, st: &Staged) -> Result<()> {
+        for name in &st.targets {
+            let crates = self.crates.get(name).ok_or_else(|| Error::new(Code::Internal, format!("no build said what {name} is made of")))?;
+            let there = |at: &Path| holds_a_file(&self.to.join(at)).unwrap_or(false);
+            let list = order(name, (st.member(name).manifest.kind == "bin", !st.no_verdict_over_foreign(name)), crates, &self.project, there)?;
+            let file = self.to.join(format!("{name}{LIST}"));
+            fs::write(&file, list).map_err(io_err("cannot write", &file))?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether a toolchain's rules let a build take the library's results and keep the proof files of its own steps: then its build flags
+/// have the option, as a build that asks for none has it. With another, one build proves all.
+pub(crate) fn takes_several_builds(toolchain: &ToolchainManifest) -> bool {
+    toolchain.bazel.build_flags.iter().any(|f| f == rack_bazel::KEEPS_PROOF_FILES)
+}
+
+/// The results of the toolchain's logic and library that a build recorded, from its export folder, laid out in the new folder `to` as the
+/// toolchain has its own: those of each step in a folder named by its key.
+pub(crate) fn lay_library(export_dir: &Path, to: &Path) -> Result<()> {
+    fn records(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
         for e in fs::read_dir(dir)? {
             let e = e?;
-            let name = e.file_name().to_string_lossy().into_owned();
-            let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            if at.ends_with(PROOF_FILES_SUFFIX) || at.ends_with(LINUX_LOGIC) {
-                out.push(at);
-            } else if !at.ends_with(rack_bazel::RECORD_SUFFIX) {
-                folders(&e.path(), &at, out)?;
+            if !e.file_type()?.is_dir() {
+                continue;
+            }
+            if e.file_name().to_string_lossy().ends_with(rack_bazel::RECORD_SUFFIX) {
+                for file in fs::read_dir(e.path())? {
+                    out.push(file?.path());
+                }
+            } else {
+                records(&e.path(), out)?;
             }
         }
         Ok(())
     }
-    // A workspace's own root module has no crate.
-    let project = &st.workspace.members[0].manifest.name;
-    let gathered = export_dir.join(GATHERED);
+    let from = export_dir.join(GATHERED);
+    let bad = |file: &Path, why: &str| Error::new(Code::Integrity, format!("a proof step of the toolchain's library left {}, {why}", file.file_name().unwrap_or_default().to_string_lossy()));
     let mut found = Vec::new();
-    if gathered.exists() {
-        folders(&gathered, "", &mut found).map_err(io_err("cannot read", &gathered))?;
-    }
+    records(&from, &mut found).map_err(io_err("cannot read", &from))?;
     fs::create_dir(to).map_err(io_err("cannot make", to))?;
-    for at in &found {
-        let there = to.join(place(at, project));
-        let parent = there.parent().expect("a folder of a crate");
-        fs::create_dir_all(parent).map_err(io_err("cannot make", parent))?;
-        fs::rename(gathered.join(at), &there).map_err(io_err("cannot write", &there))?;
+    if found.is_empty() {
+        return Err(Error::new(Code::Internal, "the build of the toolchain's library recorded no result"));
     }
-    for name in &st.targets {
-        let crates = export_dir.join("results").join(listed(name));
-        let crates = fs::read_to_string(&crates).map_err(io_err("cannot read", &crates))?;
-        let list = order(name, (st.member(name).manifest.kind == "bin", !st.no_verdict_over_foreign(name)), &crates, project, |at| to.join(at).is_dir())?;
-        let file = to.join(format!("{name}{LIST}"));
-        fs::write(&file, list).map_err(io_err("cannot write", &file))?;
+    for file in found {
+        let key = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        if !rack_transport::is_digest(&key) || file.extension().is_none_or(|e| e != "tar") {
+            return Err(bad(&file, "which is no result"));
+        }
+        let open = || fs::File::open(&file).map(io::BufReader::new).map_err(io_err("cannot read", &file));
+        // This refuses links, special files and names that leave their folder.
+        let (held, _) = rack_transport::read_plain_tar(open()?, "key", 128)?;
+        if held.as_deref() != Some(format!("{key}\n").as_bytes()) {
+            return Err(bad(&file, "which does not end with its own key"));
+        }
+        let into = to.join(&key);
+        fs::create_dir(&into).map_err(io_err("cannot make", &into))?;
+        for entry in tar::Archive::new(open()?).entries().map_err(io_err("cannot read", &file))? {
+            let mut entry = entry.map_err(io_err("cannot read", &file))?;
+            let at = into.join(entry.path().map_err(io_err("cannot read", &file))?);
+            let folder = if entry.header().entry_type().is_dir() { &at } else { at.parent().expect("a file of a record lies in a folder") };
+            fs::create_dir_all(folder).map_err(io_err("cannot make", folder))?;
+            if !entry.header().entry_type().is_dir() {
+                fs::File::create_new(&at).and_then(|mut f| io::copy(&mut entry, &mut f)).map_err(io_err("cannot write", &at))?;
+            }
+        }
+        fs::remove_file(&file).map_err(io_err("cannot remove", &file))?;
     }
     Ok(())
 }

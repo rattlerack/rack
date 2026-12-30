@@ -200,7 +200,7 @@ pub(crate) fn staged(top: &Path, targets: &[&str]) -> Staged {
         without_tests: false,
         without_tests_below: false,
         proofs_alone: false,
-        proof_files: false,
+        proof_files: None,
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),

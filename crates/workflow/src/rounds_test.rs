@@ -49,6 +49,11 @@ struct Ran {
     line: String,
     given: Vec<String>,
     steps: BTreeMap<String, bool>,
+    /// The options of the rules that it was given, the last of each.
+    options: BTreeMap<String, String>,
+    /// The names in the folder that lay over the toolchain's own results, where one did.
+    library: Option<Vec<String>>,
+    scratch: i64,
 }
 
 impl Ran {
@@ -67,9 +72,18 @@ struct Played {
     lies: bool,
     /// How many steps' results the scratch has room for, if it is small: the run ends with none left. mid's take the most of it.
     room: Option<usize>,
+    /// What the outputs of the library, of the cans vertebra and nest and of mid take then, in GiB, where it is not 3, 0, 0 and 6.
+    sizes: Option<[u64; 4]>,
+    /// A step whose folder of proof files it leaves empty though it ran.
+    empties: &'static str,
+    /// The library's record is cut short.
+    cuts: bool,
     /// The name that a run of the tests is for: the one test of each member is NAME::t.
     only: Option<&'static str>,
 }
+
+/// The folders of proof files of the logic and the library, by path from the toolchain's module.
+const LIBRARY: [&str; 3] = ["bazel/checked_linux_logic", "library/std/std.contracts.cache", "library/std/std.theorem.cache"];
 
 /// The key that a step's result has here: the step's own name.
 fn key(step: &str) -> String {
@@ -95,9 +109,40 @@ impl Confine for Played {
             fs::write(out.join(rel), body).unwrap();
         };
         let words: Vec<&String> = spec.command.iter().skip_while(|w| !["build", "test"].contains(&w.as_str())).filter(|w| !w.starts_with("--")).collect();
-        let mut ran = Ran { line: words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" "), given: spec.given.keys().cloned().collect(), steps: BTreeMap::new() };
+        let options = spec.command.iter().filter_map(|w| w.strip_prefix("--define=")?.split_once('=')).map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        let library = spec.over_toolchain.as_ref().map(|(at, folder)| {
+            assert_eq!(at, "rattle/build/checked");
+            let mut names: Vec<String> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        });
+        let mut ran = Ran { options, library, scratch: spec.limits.scratch_bytes, line: words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" "), given: spec.given.keys().cloned().collect(), steps: BTreeMap::new() };
+        let keeps = spec.gather.as_ref().is_some_and(|g| g.suffixes.iter().any(|s| s == rack_bazel::PROOF_FILES_SUFFIX));
+        // A step whose result is taken declares its folder too, which Bazel leaves empty.
+        let leave = |folder: &str, holds: bool| {
+            fs::create_dir_all(out.join("gathered").join(folder).join("deep")).unwrap();
+            if holds && folder != self.empties {
+                write(&format!("gathered/{folder}/deep/A.oantt"), folder.as_bytes());
+            }
+        };
+        if keeps {
+            let makes = ran.options["checked"] != "take";
+            for step in LIBRARY {
+                leave(&format!("external/rattle+/{step}"), makes);
+                if ran.options["checked"] == "record" {
+                    let output = step.trim_end_matches(".cache");
+                    let record = record_of(&key(output), &[output, &format!("{output}.more/x")]);
+                    write(&format!("gathered/external/rattle+/{output}.record/{}.tar", key(output)), if self.cuts { &record[..record.len() / 2] } else { &record });
+                }
+            }
+        }
+        if words[1..] == ["@rattle//library/std"] {
+            write(&format!("logs/{}", rack_bazel::EVENTS_LOG), b"{\"id\":{},\"finished\":{}}\n");
+            self.ran.lock().unwrap().push(ran);
+            return Ok(RunResult::default());
+        }
         let (mut events, mut code, mut full) = (String::new(), 0, false);
-        for (name, ..) in MEMBERS.iter().filter(|(name, ..)| words[1..].iter().any(|t| below(t[1..].split("//").next().unwrap()).contains(name))) {
+        for (name, ..) in MEMBERS.iter().filter(|(name, ..)| words[1..].iter().any(|t| t.starts_with('@') && below(t[1..].split("//").next().unwrap()).contains(name))) {
             let build = fs::read_to_string(input.join(format!(".rack/members/{name}/BUILD.bazel"))).unwrap();
             let own = ["contracts", "theorem", "typing"].into_iter().filter(|step| *name != "app" || *step == "theorem").chain(if build.contains("has_tests = False") { None } else { Some("tests.theorem") });
             for step in own {
@@ -106,7 +151,9 @@ impl Confine for Played {
                 let taken = if self.lies && ran.steps.is_empty() { Some("now".to_string()) } else { taken };
                 ran.steps.insert(output.clone(), taken.is_none());
                 if self.room.is_some_and(|room| ran.steps.len() > room) {
-                    write(rack_bazel::SIZES, format!(r#"{{"rattle+":{},"can.base+":{},"can.mid+":{}}}"#, 3u64 << 30, 2u64 << 30, 6u64 << 30).as_bytes());
+                    let [library, vertebra, nest, mid] = self.sizes.unwrap_or([3, 0, 0, 6]).map(|gib| gib << 30);
+                    let sizes = format!(r#"{{"rattle+":{library},"can.vertebra+":{vertebra},"can.nest+":{nest},"can.base+":{},"can.mid+":{mid}}}"#, 2u64 << 30);
+                    write(rack_bazel::SIZES, sizes.as_bytes());
                     (code, full) = (1, true);
                     break;
                 }
@@ -114,6 +161,9 @@ impl Confine for Played {
                     events.push_str(&format!("{{\"id\":{{\"actionCompleted\":{{}}}},\"action\":{{\"success\":false,\"label\":\"@@can.{name}+//:{name}\",\"type\":\"RattleTheorem\",\"exitCode\":1,\"failureDetail\":{{\"message\":\"no\",\"spawn\":{{\"code\":\"NON_ZERO_EXIT\",\"spawnExitCode\":1}}}}}}}}\n"));
                     code = 1;
                     break;
+                }
+                if keeps {
+                    leave(&format!("external/can.{name}+/{output}.cache"), taken.is_none());
                 }
                 if spec.gather.is_some() {
                     match taken {
@@ -124,6 +174,9 @@ impl Confine for Played {
             }
             if code != 0 {
                 break;
+            }
+            if keeps && *name == "app" {
+                leave("external/can.app+/app.verdict.cache", true);
             }
         }
         if has("test") && code == 0 {
@@ -142,7 +195,9 @@ impl Confine for Played {
         events.push_str("{\"id\":{},\"finished\":{}}\n");
         write(&format!("logs/{}", rack_bazel::EVENTS_LOG), events.as_bytes());
         for r in spec.results.iter().filter(|_| code == 0) {
-            write(&format!("results/{r}"), r.as_bytes());
+            let list = r.rsplit('/').next().unwrap().strip_suffix(".order");
+            let crates = |name: &str| ["rattle+\tlibrary/std\tstd\n".to_string()].into_iter().chain(below(name).into_iter().map(|n| format!("can.{n}+\t\t{n}\n"))).collect::<String>();
+            write(&format!("results/{r}"), list.map_or(r.clone(), crates).as_bytes());
         }
         self.ran.lock().unwrap().push(ran);
         Ok(RunResult { exit_code: code, least_room: full.then_some(0), ..RunResult::default() })
@@ -218,6 +273,22 @@ fn a_workspace_larger_than_one_scratch_is_proved() {
         let e = result.unwrap_err();
         assert_eq!((e.code, e.text("limit")), (Code::Unfinished, Some(rack_bazel::SCRATCH)), "{e}");
         assert_eq!(e.hinted(), Some("of your members, mid takes most of it, 6.0 GiB. Put `large = true` in mid/rack.toml, above [dependencies], and run `rack lock`: it then has a build of its own"));
+    }
+}
+
+// The hint names what takes the most, and says what to do only of a member: nothing makes the library or the cans smaller.
+#[test]
+fn a_full_scratch_is_blamed_on_what_fills_it() {
+    let f = Fixture::that_takes_results();
+    let top = workspace(&f);
+    none_large(&f, &top);
+    for (sizes, says) in [
+        ([7, 3, 3, 2], Some("the toolchain's library takes most of it, 7.0 GiB")),
+        ([3, 4, 3, 5], Some("the cans take most of it, 7.0 GiB together")),
+        ([3, 4, 1, 6], Some("of your members, mid takes most of it, 6.0 GiB. Put `large = true` in mid/rack.toml, above [dependencies], and run `rack lock`: it then has a build of its own")),
+    ] {
+        let (e, _) = on(&f, Played { room: Some(15), sizes: Some(sizes), ..Played::default() }, |e| verify(e, &top, &Pick::All, false, None).unwrap_err());
+        assert_eq!(e.hinted(), says, "{sizes:?}");
     }
 }
 
@@ -359,4 +430,102 @@ fn a_workspace_with_no_large_member_is_built_at_once() {
     };
     at_once(&Fixture::that_takes_results(), false);
     at_once(&Fixture::new(), true);
+}
+
+/// Every folder of proof files below one, by its path there with what its file holds.
+fn proof_files(dir: &std::path::Path) -> BTreeMap<String, String> {
+    fn walk(dir: &std::path::Path, rel: &str, out: &mut BTreeMap<String, String>) {
+        for e in fs::read_dir(dir).unwrap().map(|e| e.unwrap()).filter(|e| e.path().is_dir()) {
+            let at = format!("{rel}{}", e.file_name().into_string().unwrap());
+            if at.ends_with(".cache") || at.ends_with("checked_linux_logic") {
+                out.insert(at, fs::read_to_string(e.path().join("deep/A.oantt")).unwrap_or_default());
+            } else {
+                walk(&e.path(), &format!("{at}/"), out);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, "", &mut out);
+    out
+}
+
+/// A folder for proof files that is not there yet, in one that has nothing else.
+fn new_folder(f: &Fixture) -> PathBuf {
+    let parent = f.temp("kept");
+    fs::create_dir_all(&parent).unwrap();
+    parent.join("files")
+}
+
+// Proved in several builds, a program leaves the proof files that one build leaves: each step's from the one build that ran it, the library's
+// from a build of its own, whose results the others are given in place of the toolchain's.
+#[test]
+fn several_builds_leave_the_proof_files_of_one() {
+    let f = Fixture::that_keeps_proof_files();
+    let (top, out) = (workspace(&f), new_folder(&f));
+    let app = Pick::Member("app".into());
+    let (verified, ran) = on(&f, Played::default(), |e| verify(e, &top, &app, false, Some(&out)).unwrap());
+    assert_eq!(lines(&ran), ["build @rattle//library/std", "build @floor//:floor //.rack/proof-files:floor.order", "build @top//:top //.rack/proof-files:top.order", "build @app//:app @app//:app_test //.rack/proof-files:app.order"]);
+    let steps: Vec<&str> = EVERY.into_iter().filter(|s| !s.contains(".tests.") || s.starts_with("app.")).collect();
+    assert_eq!(proved(&ran), steps, "a step ran twice, or not at all");
+
+    let options = |r: &Ran| ["checked", "compiled", "caches"].map(|name| r.options.get(name).cloned().unwrap_or_default());
+    assert_eq!(options(&ran[0]), ["record", "record", "drop"]);
+    let mut keys = LIBRARY.map(|step| key(step.trim_end_matches(".cache")));
+    keys.sort();
+    let bound = rack_bazel::BUILD_LIMITS.scratch_bytes;
+    assert!(ran[0].library.is_none() && ran[0].scratch > bound);
+    for r in &ran[1..] {
+        assert_eq!(options(r), ["take", "take", "keep"]);
+        assert_eq!((r.library.as_deref(), r.scratch), (Some(&keys[..]), bound));
+    }
+
+    let mut want: BTreeMap<String, String> = LIBRARY.iter().map(|step| (format!("rattle/{step}"), format!("external/rattle+/{step}"))).collect();
+    for step in steps.iter().chain(&["app.verdict"]) {
+        let name = step.split('.').next().unwrap();
+        want.insert(format!("{name}/{step}.cache"), format!("external/can.{name}+/{step}.cache"));
+    }
+    assert_eq!(proof_files(&out), want);
+    let list = fs::read_to_string(out.join("app.order")).unwrap();
+    let of = |name: &str| ["contracts", "theorem", "typing"].map(|step| format!("{name}/{name}.{step}.cache"));
+    let listed: Vec<String> = LIBRARY.iter().map(|step| format!("rattle/{step}")).chain(["base", "floor", "mid", "top"].into_iter().flat_map(of)).chain(["app/app.theorem.cache".into(), "app/app.verdict.cache".into()]).collect();
+    assert_eq!(list.lines().collect::<Vec<_>>(), listed);
+    let names: Vec<_> = fs::read_dir(out.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["files"], "something is left beside them");
+    assert!(!out.join("floor.order").exists(), "a list of a member that was not asked for");
+    let report = fs::read_to_string(&verified.trust_report_path).unwrap();
+    assert!(report.contains("It was proved in 4 builds, one after another. The first proved the standard library and logic. ") && f.said().contains("build 1 of 4: the toolchain's logic and library"), "{report}\n{}", f.said());
+
+    // A later build is given nothing of the library that this command proved.
+    let (built, ran) = on(&f, Played::default(), |e| build(e, &top, &app, false).unwrap());
+    assert!(ran.iter().all(|r| r.library.is_none()) && built.results.is_some());
+
+    // In one build, by a toolchain whose rules cannot do that, they are the same files and lists.
+    let old = Fixture::that_takes_results();
+    let (top, one) = (workspace(&old), new_folder(&old));
+    let (_, ran) = on(&old, Played::default(), |e| verify(e, &top, &app, false, Some(&one)).unwrap());
+    assert_eq!((ran.len(), options(&ran[0])), (1, ["off".to_string(), "off".into(), String::new()]));
+    assert!(ran[0].scratch > bound);
+    assert_eq!((proof_files(&one), fs::read_to_string(one.join("app.order")).unwrap()), (want, list));
+}
+
+// The folder gets its name only once every build has passed and every step has its files: else it is as it was, and nothing lies beside it.
+#[test]
+fn builds_that_do_not_all_end_well_leave_no_proof_files() {
+    let f = Fixture::that_keeps_proof_files();
+    let (top, out) = (workspace(&f), new_folder(&f));
+    for (played, builds, code, says) in [
+        (Played { false_proof: Some("top"), ..Played::default() }, 3, Code::ProofFailed, "a proof does not check"),
+        (Played { empties: "external/can.floor+/floor.theorem.cache", ..Played::default() }, 4, Code::Internal, "no proof files of the theorem of floor"),
+        (Played { empties: "external/rattle+/library/std/std.theorem.cache", ..Played::default() }, 4, Code::Internal, "no proof files of the theorem of std"),
+        (Played { cuts: true, ..Played::default() }, 1, Code::Integrity, ""),
+    ] {
+        let (e, ran) = on(&f, played, |e| verify(e, &top, &Pick::Member("app".into()), false, Some(&out)).unwrap_err());
+        assert_eq!((e.code, ran.len()), (code, builds), "{says}: {e}");
+        assert!(e.to_string().contains(says), "{says}: {e}");
+        assert_eq!(fs::read_dir(out.parent().unwrap()).unwrap().count(), 0, "{says}");
+    }
+    let mut f = f;
+    f.manager.host.free_bytes = Box::new(|_| Ok(10 << 30));
+    let (e, ran) = on(&f, Played::default(), |e| verify(e, &top, &Pick::Member("app".into()), false, Some(&out)).unwrap_err());
+    assert!(e.to_string().contains("needs at least 12 GiB") && ran.is_empty(), "{e}");
 }

@@ -20,6 +20,7 @@ use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, froz
 use crate::quick::{Quick, Trial, Written};
 use crate::pick::{Open, Pick};
 use crate::proof_files;
+use rack_bazel::LibraryProofs;
 use crate::proofs::{Counts, Report, Reusing, counts_of, takes_results};
 use crate::reach::Reach;
 use crate::rounds::{Round, SoFar, at_once, not_built, rounds, rounds_of_tests, say};
@@ -1195,18 +1196,38 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
         };
         let files = parent.join("files");
         let verified = (|| {
-            let all = Staged { proof_files: proof_files.is_some(), ..frozen_staged(e, pr) };
+            let all = frozen_staged(e, pr);
             let tests_not_proved = all.tests_not_proved()?;
-            // A build that takes what another proved has no proof files of it, and each would prove the library again.
-            let rounds = if all.proof_files { at_once(&pr.picked) } else { rounds(e, pr, &pr.picked, Purpose::Verify)? };
+            // Builds that keep proof files take the library from the first of them, which not every toolchain lets them.
+            let one = proof_files.is_some() && !proof_files::takes_several_builds(&pr.inst().manifest);
+            let rounds = if one { at_once(&pr.picked) } else { rounds(e, pr, &pr.picked, Purpose::Verify)? };
+            let library_first = proof_files.is_some() && rounds.len() > 1;
+            let builds = rounds.len() + usize::from(library_first);
+            if let Some(out) = proof_files.filter(|_| library_first) {
+                proof_files::check_room(e, out, true)?;
+            }
+            let mut kept_files = proof_files.map(|_| proof_files::Kept::new(&all, files.clone())).transpose()?;
             let mut so_far = SoFar::new(&parent)?;
             let (mut untested, mut reach, mut foreign) = (vec![], BTreeMap::new(), OverForeign::default());
             foreign.no_verdict = pr.picked.iter().filter(|n| all.no_verdict_over_foreign(n)).cloned().collect();
             let step = e.progress.begin("proofs");
+            let mut library = proof_files.map(|_| LibraryProofs::Here);
+            if let Some(kept_files) = kept_files.as_mut().filter(|_| library_first) {
+                e.progress.note(format!("build 1 of {builds}: the toolchain's logic and library"));
+                let (out, results) = (parent.join("out-library"), parent.join("library"));
+                let st = Staged { proof_files: Some(LibraryProofs::Recorded), ..frozen_staged(e, pr) };
+                let (run, err) = st.prove_library(e.cancel, &*s, &out);
+                let laid_out = if err.is_ok() { kept_files.take_in(&st, &out).and_then(|()| proof_files::lay_library(&out, &results)) } else { Ok(()) };
+                let passed = VERIFY_REPORTS.keep(&pr.p, run.as_ref(), err);
+                let _ = rack_project::remove_tree(&out);
+                passed.and(laid_out).map_err(|err| not_built(err, &rounds))?;
+                library = Some(LibraryProofs::Given(results));
+            }
             for (n, round) in rounds.iter().enumerate() {
-                say(e, round, (n, rounds.len()));
+                let n_of_all = n + usize::from(library_first);
+                say(e, round, (n_of_all, builds));
                 let out = parent.join(format!("out-{n}"));
-                let mut st = Staged { proof_files: all.proof_files, ..round.staged(e, pr) };
+                let mut st = Staged { proof_files: library.clone(), ..round.staged(e, pr) };
                 e.progress.working_on(round.members.join(", "));
                 // It takes no result but those of the builds before it, and what it proves is there for later commands.
                 let order = Order { round, purpose: Purpose::Verify, n, out: &out };
@@ -1214,14 +1235,20 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
                 if let (Some(run), Err(err)) = (&run, &err) {
                     take_back(e, &pr.p, &st, (&pr.inst().record.archive_sha256, &pr.lock_bytes), &run.read, &Work::FromScratch, run.ended_with(err, &st));
                 }
-                let laid_out = if err.is_ok() && all.proof_files { proof_files::lay_out(&st, &out, &files) } else { Ok(()) };
-                let passed = VERIFY_REPORTS.keep_nth(&pr.p, run.as_ref(), err, n);
+                let laid_out = match &mut kept_files {
+                    Some(kept_files) if err.is_ok() => kept_files.take_in(&st, &out).and_then(|()| kept_files.read_crates(&st, &out)),
+                    _ => Ok(()),
+                };
+                let passed = VERIFY_REPORTS.keep_nth(&pr.p, run.as_ref(), err, n_of_all);
                 let _ = rack_project::remove_tree(&out);
                 passed.and(kept).and(laid_out).map_err(|err| not_built(err, &rounds[n + 1..]))?;
                 let run = run.expect("a finished build has its run");
                 untested.extend(run.untested);
                 reach.extend(run.reach);
                 foreign.assumed.extend(run.assumed);
+            }
+            if let Some(kept_files) = &kept_files {
+                kept_files.finish(&all)?;
             }
             if takes_results(&pr.inst().manifest) {
                 crate::proofs::note_proved(e, &pr.inst().record.archive_sha256, &so_far.steps, &pr.l.cans)?;
@@ -1231,7 +1258,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
             let report = pr.p.reports(TRUST_REPORT);
             let reports = report.parent().expect("the reports folder");
             fs::create_dir_all(reports).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", reports.display())))?;
-            rack_project::write_file_atomic(&report, trust_report(pr, rounds.len(), (&untested, &tests_not_proved), &reach, &foreign, proof_files.is_some()).as_bytes(), 0o644)?;
+            rack_project::write_file_atomic(&report, trust_report(pr, builds, (&untested, &tests_not_proved), &reach, &foreign, proof_files.is_some()).as_bytes(), 0o644)?;
             if let Some(to) = proof_files {
                 if e.cancel.is_cancelled() {
                     return Err(Error::new(Code::Cancelled, "cancelled before the proof files were kept"));
@@ -1280,13 +1307,14 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
         built.join(", "),
         if pr.w.listed { "these members, of those they depend on" } else { "the project" },
         if library_too {
-            "Its standard library and logic were proved here too. No proof result was taken, neither the toolchain's own nor one kept from an earlier build or imported."
+            "Its standard library and logic were proved here too. No proof result from elsewhere was taken, neither the toolchain's own nor one kept from an earlier build or imported."
         } else {
             "No proof result was taken, kept from an earlier build or imported, but the toolchain's own recorded results for its standard library and logic."
         }
     ));
     if builds > 1 {
-        b.push_str(&format!("It was proved in {builds} builds, one after another. A build took from those before it what they had proved, and no result of an earlier command, imported or published.\n\n"));
+        let first = if library_too { " The first proved the standard library and logic." } else { "" };
+        b.push_str(&format!("It was proved in {builds} builds, one after another.{first} A build took from those before it what they had proved, and no result of an earlier command, imported or published.\n\n"));
     }
     if !untested.is_empty() {
         let whose = untested.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");

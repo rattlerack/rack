@@ -19,7 +19,8 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 16] = [
+pub const TESTS: [Test; 17] = [
+    ("a_folder_lies_over_one_of_the_toolchains", a_folder_lies_over_one_of_the_toolchains),
     ("a_failed_command_leaves_the_sizes_of_its_folders", a_failed_command_leaves_the_sizes_of_its_folders),
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("unsupported_host_fails_closed", unsupported_host_fails_closed),
@@ -288,6 +289,23 @@ fn limits_hold() -> Outcome {
     Ok(())
 }
 
+// A command sees the folder given in place of the toolchain's own, and nothing of that, and can write in neither. One over a folder that the
+// toolchain has not is refused.
+fn a_folder_lies_over_one_of_the_toolchains() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("over");
+    let toolchain = input(&dir, "toolchain", &[("rattle/build/checked/own/key", "the toolchain's"), ("rattle/build/tool", "a tool")]);
+    let given = input(&dir, "given", &[("made/key", "this command's")]);
+    let over = |at: &str| Spec { toolchain: Some(toolchain.clone()), over_toolchain: Some((at.into(), given.clone())), limits: test_limits(), ..Spec::default() };
+    let script = "cd /toolchain/rattle/build; ls checked; cat checked/made/key tool; touch checked/x 2> /dev/null || echo read-only";
+    let (res, out, err) = run(&s, Spec { command: cmd(script), ..over("rattle/build/checked") });
+    assert_eq!((res.exit_code, out.as_str()), (0, "made\nthis command'sa toolread-only\n"), "{err}");
+    let (res, out, _) = run(&s, Spec { command: cmd("echo ran"), ..over("rattle/build/none") });
+    assert!(res.exit_code != 0 && out.is_empty(), "{res:?} {out}");
+    assert!(!toolchain.join("rattle/build/none").exists());
+    Ok(())
+}
+
 // The export of a command that failed says how much each folder holds; that of one that passed says nothing of it.
 fn a_failed_command_leaves_the_sizes_of_its_folders() -> Outcome {
     let s = sandbox()?;
@@ -340,7 +358,7 @@ fn build_limits() -> Limits {
 }
 
 fn workspace(toolchain: &Path, m: &rack_schema::ToolchainManifest, input: &Path) -> Workspace {
-    Workspace { toolchain: toolchain.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: false }
+    Workspace { toolchain: toolchain.into(), manifest: m.clone(), input: input.into(), cas: None, registries: vec![], jobs: 3, memory_mb: 8000, limits: build_limits(), links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None }
 }
 
 /// Copies a fixture folder.

@@ -50,10 +50,29 @@ pub struct Workspace {
     /// Whether what a target has checked beside its files is part of a build: the tests' proofs of a program, and with them
     /// those of every library below it.
     pub validations: bool,
-    /// Whether every step's proof files are gathered: all that AnTT checked in it, by which another program can check it again.
-    /// The toolchain comes with the results of its logic and library and not with those files, so these are proved here too.
-    pub proof_files: bool,
+    /// Whether every step's proof files are gathered: all that AnTT checked in it, by which another program can check it again; and
+    /// then where the toolchain's logic and library have their proofs from, since the toolchain comes without those files.
+    pub proof_files: Option<LibraryProofs>,
 }
+
+/// Where a run that keeps the proof files has the proofs of the toolchain's logic and library from, and the interfaces of the
+/// library: never from the toolchain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LibraryProofs {
+    /// They are made in the run.
+    Here,
+    /// They are made in the run, and each step's results are gathered, for later runs.
+    Recorded,
+    /// They are taken from this folder, which has what a run before this one recorded, each step's in a folder named by its key.
+    Given(PathBuf),
+}
+
+/// The option of a toolchain's rules, as its build flags turn it off, by which a build that takes the library's results keeps the
+/// proof files of the steps that it runs itself.
+pub const KEEPS_PROOF_FILES: &str = "--define=caches=drop";
+
+/// Where a toolchain keeps the recorded results of its logic and library, by path from its folder.
+const RECORDED: &str = "rattle/build/checked";
 
 /// Proof results kept from earlier builds, for a build to take.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,9 +256,14 @@ impl Workspace {
             // After the toolchain's flags, which turn it off: the last one counts.
             argv.push(format!("--define=reuse={}", r.folders.iter().map(|(name, _)| format!("{root}{}", KeptResults::inside(name))).collect::<Vec<_>>().join(":")));
         }
-        if self.proof_files {
+        if let Some(library) = &self.proof_files {
             // After the toolchain's flags, by which the logic's and the library's results are taken, and the library's interfaces.
-            argv.extend(["checked", "compiled"].map(|option| format!("--define={option}=off")));
+            let options = match library {
+                LibraryProofs::Here => &["checked=off", "compiled=off"][..],
+                LibraryProofs::Recorded => &["checked=record", "compiled=record"],
+                LibraryProofs::Given(_) => &["checked=take", "compiled=take", "caches=keep"],
+            };
+            argv.extend(options.iter().map(|option| format!("--define={option}")));
         }
         if !self.validations {
             argv.push("--norun_validations".into());
@@ -291,11 +315,14 @@ impl Workspace {
         if let Some(r) = &self.results {
             spec.given = r.folders.iter().cloned().collect();
         }
-        let records = self.results.as_ref().is_some_and(|r| r.gather).then_some(RECORD_SUFFIX);
-        let files = self.proof_files.then_some([PROOF_FILES_SUFFIX, LINUX_LOGIC]);
+        let records = (self.results.as_ref().is_some_and(|r| r.gather) || self.proof_files == Some(LibraryProofs::Recorded)).then_some(RECORD_SUFFIX);
+        let files = self.proof_files.is_some().then_some([PROOF_FILES_SUFFIX, LINUX_LOGIC]);
         let suffixes: Vec<String> = records.into_iter().chain(files.into_iter().flatten()).map(String::from).collect();
         if !suffixes.is_empty() {
-            spec.gather = Some(Gather { under: OUTPUTS.into(), suffixes, most: if self.proof_files { MAX_PROOF_FILES } else { MAX_EXPORTED } });
+            spec.gather = Some(Gather { under: OUTPUTS.into(), suffixes, most: if self.proof_files.is_some() { MAX_PROOF_FILES } else { MAX_EXPORTED } });
+        }
+        if let Some(LibraryProofs::Given(folder)) = &self.proof_files {
+            spec.over_toolchain = Some((RECORDED.into(), folder.clone()));
         }
         match &self.shared {
             None => {}
@@ -923,7 +950,7 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: false };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
@@ -950,7 +977,7 @@ mod tests {
             shared: None,
             run_under: None,
             validations: true,
-            proof_files: false,
+            proof_files: None,
         };
         let last = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=reuse="));
         assert_eq!(last(&w).unwrap(), "--define=reuse=off");
@@ -961,12 +988,19 @@ mod tests {
         w.manifest.bazel.build_flags.push("--define=checked=take".into());
         let library = |w: &Workspace| w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=checked="));
         assert_eq!(library(&w).unwrap(), "--define=checked=take");
-        w.proof_files = true;
+        w.proof_files = Some(LibraryProofs::Here);
         assert_eq!(library(&w).unwrap(), "--define=checked=off");
         // Nor does it then rest on the library's interfaces as the toolchain brings them.
         w.manifest.bazel.build_flags.push("--define=compiled=take".into());
         let interfaces = w.argv("", "build", &["//:a".into()]).into_iter().rfind(|a| a.starts_with("--define=compiled="));
         assert_eq!(interfaces.unwrap(), "--define=compiled=off");
+        for (from, options) in [(LibraryProofs::Recorded, &["checked=record", "compiled=record"][..]), (LibraryProofs::Given("/r".into()), &["checked=take", "compiled=take", "caches=keep"])] {
+            let argv = Workspace { proof_files: Some(from), ..w.clone() }.argv("", "build", &["//:a".into()]);
+            for option in options {
+                let name = format!("--define={}=", option.split_once('=').unwrap().0);
+                assert_eq!(argv.iter().rfind(|a| a.starts_with(&name)), Some(&format!("--define={option}")));
+            }
+        }
 
         // Under a sandbox's root, each path that Bazel is told lies there, and nothing else changes.
         w.registries = vec!["/scratch/workspace/.rack/registry".into()];
@@ -1039,7 +1073,7 @@ mod tests {
         const CUT: &str = "{\"finished\":{\"exit";
         const NO_SPACE: &str = "error: cannot write a.theorem: No space left on device\n";
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: false };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None };
         let dir = std::env::temp_dir().join(format!("rack-bazel-room-{}", std::process::id()));
         let ran = |ends: &Ends| {
             let _ = std::fs::remove_dir_all(&dir);

@@ -149,6 +149,10 @@ impl Sandbox {
 
     fn run_as(&self, cancel: &Cancel, spec: &Spec, probe: bool) -> Result<RunResult> {
         let (cfg, env) = configure(self.root(), spec, probe)?;
+        // A Mac links to each folder, and a link in the toolchain's would lie in the installed toolchain itself.
+        if spec.over_toolchain.is_some() {
+            return Err(Error::new(Code::Internal, "no folder can lie over the toolchain's on a Mac"));
+        }
         let folders = spec.folders()?;
         let args = self.args(&folders, &cfg)?;
         let _one = self.running.lock().unwrap_or_else(|e| e.into_inner());

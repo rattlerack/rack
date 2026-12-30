@@ -261,7 +261,8 @@ error: bazel build filled its scratch space of 16 GiB, so it did not finish, and
 - **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
   that starts many.
 - **Memory**: 32 GiB, or what the machine has left when that is less. Close what else uses memory, another rack among them.
-- **Scratch space**: 16 GiB, for all that one command writes: what it makes of every crate, and the files of its tests. It takes nothing of
+- **Scratch space**: 16 GiB, for all that one build writes: what it makes of every crate, and the files of its tests. A build of
+  [`rack verify --proof-files`](../reference/cli.md#proof-files) that proves the toolchain's library has 22 GiB. It takes nothing of
   your disk on Linux, where it is memory, and closing other programs gives no more of it.
   [Prove less at once](#a-build-that-fills-its-scratch-space).
 
@@ -289,6 +290,8 @@ nothing can use. The command may have failed for a reason of its own too, such a
 - **When a member that is large already fills a build by itself**, the bound stays the same, so give the build less. If only `rack test` or
   `rack verify` fills it, move tests of what the crate makes public into a library of their own that uses it: they are then proved in another build.
   If `rack build` fills it too, split the crate into several.
-- **Where rack names no member**, prove less at once: `rack build --member NAME`, those that others use first. The next build takes their
+- **Where rack names the toolchain's library or the cans**, no member is to blame. Give the build less of your own: put `large = true` in the members that
+  prove the most, so that they are proved in others.
+- **Where rack names nothing**, prove less at once: `rack build --member NAME`, those that others use first. The next build takes their
   proofs, which needs less room than proving them.
 - **In `rack test`**, look for a test that writes large files, and have it write less.
