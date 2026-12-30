@@ -19,15 +19,6 @@ use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_ba
 use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, graph_text, same_graph, test_staged};
 
-/// Refuses a program that this computer cannot run, before it is built: nothing here could test it.
-fn check_host(e: &Env, m: &Manifest) -> Result<()> {
-    let lacks = m.host.as_ref().map(|needs| e.manager.host.lacks(needs)).transpose()?.unwrap_or_default();
-    if lacks.is_empty() {
-        return Ok(());
-    }
-    Err(Error::new(Code::UnsupportedHost, format!("{} needs {}: a program's can is checked where the program can run", m.name, lacks.join("; "))).with("check", "host"))
-}
-
 /// What the step of the tests comes to for a crate without any.
 const NO_TESTS: &str = "it has none";
 
@@ -158,7 +149,6 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         return Err(Error::new(Code::Internal, format!("the check is for toolchain {}, but toolchain {} is held", req.toolchain.id, inst.id)));
     }
     let m = rack_project::read_manifest(&req.dir)?;
-    check_host(e, &m)?;
     let state = req.dir.join(rack_project::STATE_DIR);
     fs::create_dir_all(&state).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", state.display())))?;
     let cas = Cas::new(&req.cas);
@@ -474,7 +464,6 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, licences_left_o
     let abs = outside(&resolved(out)?, &rack_publish::repository_root(dir)?, "the author's repository")?;
     let (packaged, _, source) = rack_publish::package_head(dir, &recipe, &file, licences_left_out)?;
     let m = &packaged.manifest;
-    check_host(e, m)?;
     let cat = e.manager.catalog(e.cancel, false)?;
     let (record, inst) = lockable_toolchain(e, &cat, &m.toolchain, false)?;
     step.done(format!("toolchain {} checked", inst.id));
@@ -621,7 +610,6 @@ fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed
 #[allow(clippy::too_many_arguments)]
 fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, licences_left_out: &[String], out: &Path, keep_lock: bool, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Prepared> {
     let (name, dir) = (&m.manifest.name, if m.folder == "." { p.dir.clone() } else { p.dir.join(&m.folder) });
-    check_host(e, &m.manifest)?;
     let abs = outside(out, &dir, "the project")?;
     let step = e.progress.begin("files");
     let tree = rack_publish::read_project(&dir, licences_left_out)?;

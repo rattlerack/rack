@@ -135,9 +135,6 @@ fn test_check_can_takes_a_program() {
     let toolchain = new_toolchain("0.1.0");
     let good = program_tree(&toolchain.manifest, "framed");
     assert_eq!(check_can(&good, &toolchain.manifest).unwrap().manifest.kind, "bin");
-    let needs = [good.get(rack_project::MANIFEST_FILE).unwrap(), b"\n[host]\nsystem = \"linux\"\nkernel = \"6.8\"\n"].concat();
-    let can = check_can(&good.set(rack_project::MANIFEST_FILE, &needs), &toolchain.manifest).unwrap();
-    assert_eq!(can.manifest.host.unwrap().kernel, Some((6, 8)));
     for (what, tree, rule, says) in [
         ("the name of a command", program_tree(&toolchain.manifest, "ls"), RULE_NAME, "ls is the name of a standard command"),
         ("no root", good.without("src/main.rt"), RULE_FILES, "a program has exactly one root"),
@@ -218,7 +215,6 @@ fn test_check_can_refuses() {
         ("two library roots", good.set("src/lib.rs", b"x\n"), RULE_FILES),
         ("rack.toml with an unknown field", good.set(rack_project::MANIFEST_FILE, b"schema = 1\nproved = true\n"), RULE_MANIFEST),
         ("a program without a program's root", manifest(&|m| m.kind = "bin".into()), RULE_FILES),
-        ("a library that names what it needs of a host", good.set(rack_project::MANIFEST_FILE, &[good.get(rack_project::MANIFEST_FILE).unwrap(), b"\n[host]\nsystem = \"linux\"\n"].concat()), RULE_MANIFEST),
         ("a library's name with no build script", manifest(&|m| m.links = Some("z".into())), RULE_MANIFEST),
         ("a file no can has", good.set("notes.txt", b"mine\n"), RULE_FILES),
     ];

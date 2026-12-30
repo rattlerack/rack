@@ -193,17 +193,6 @@ fn standing(programs: &Programs, name: &str, cat: Option<&Catalog>, installed: &
     })
 }
 
-/// Refuses a program that cannot run here, before anything is fetched or built for it.
-fn check_host(e: &Env, m: &Manifest) -> Result<()> {
-    let Some(needs) = &m.host else { return Ok(()) };
-    let mut lacks = e.manager.host.lacks(needs)?;
-    lacks.extend(e.manager.host.withholds(needs));
-    if lacks.is_empty() {
-        return Ok(());
-    }
-    Err(Error::new(Code::UnsupportedHost, format!("{} needs {}", m.name, lacks.join("; "))).with("check", "host"))
-}
-
 fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
     if m.kind == "bin" {
         return Ok(());
@@ -320,7 +309,6 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
     let step = e.progress.begin("source");
     let m = unpack_can(fetch(e, record, opts.offline)?, record, dir)?.manifest;
     check_program(&m, || format!("add it to a project: `rack add {key}`"))?;
-    check_host(e, &m)?;
     crate::without::check_program(&m.name, &m.version, dir, &e.manager.host.platform())?;
     step.done(format!("{key} is as the signed catalog has it"));
 
@@ -460,7 +448,6 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
     let name = crate::pick::picked_one(&place, &w, &Pick::Here, "rack install --path")?;
     let m = w.by_name(&name).expect("a picked member").manifest.clone();
     check_program(&m, || "`rack can prepare` makes a library's can".into())?;
-    check_host(e, &m)?;
     let held = Held::new(e, &name)?;
     held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
     let (mut r, files, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;

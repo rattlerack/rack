@@ -47,8 +47,8 @@ do](../reference/registry.md#what-a-cans-functions-may-do) is more than nothing.
 rack builds a crate for the computer that it runs on. On a Mac, `rack build` and `rack test` refuse this one: "this crate doesn't support `aarch64-macos`". `rack check` does not
 say so.
 
-A program for one system can also say in `rack.toml` [what it needs of the computer](../reference/cli.md#what-a-program-needs-of-the-computer), such as the oldest Linux that will do. That table is no
-substitute for the line: `rack build` does not read it.
+What else a program needs of the computer, such as a newer Linux, it says itself when it starts. If it cannot be built without that, its
+[build script](write-a-build-script.md#when-it-fails) says so.
 
 ## When a crate that you use names one
 

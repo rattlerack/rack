@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use rack_bazel::{Limits, PROBE_LIMITS, PROGRAMS_PATH, Sandbox};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{FEATURES_X86_64, HostNeeds, USER_NAMESPACES};
 use rack_transport::Cancel;
 
 /// The distributions rack is tested on (section 1.3): ID and VERSION_ID of /etc/os-release, and the
@@ -195,13 +194,6 @@ impl Host {
         version.map(|(v, _)| v.trim().to_string()).ok_or_else(|| io::Error::other("SystemVersion.plist names no version"))
     }
 
-    /// What the processor has, as Linux names it.
-    fn cpu_flags(&self) -> Result<Vec<String>> {
-        let data = fs::read_to_string(self.file("proc/cpuinfo")).map_err(|e| Error::wrap(Code::UnsupportedHost, e, "cannot read /proc/cpuinfo").with("check", "cpu"))?;
-        let flags = data.lines().filter_map(|line| line.split_once(':')).find(|(k, _)| k.trim() == "flags");
-        Ok(flags.map(|(_, v)| v.split_whitespace().map(str::to_string).collect()).unwrap_or_default())
-    }
-
     /// Checks that toolchains can run here: on Linux on x86-64 with AVX2, or on a Mac with Apple silicon.
     /// Whether one is out for this platform is the platform list's to say.
     pub fn check_cpu(&self) -> Result<()> {
@@ -210,76 +202,12 @@ impl Host {
             rack_schema::LINUX_X86_64 => {}
             _ => return Err(Error::new(Code::UnsupportedHost, format!("this host is {}/{}; toolchains run on Linux on x86-64 with AVX2 and on a Mac with Apple silicon", self.os, self.arch)).with("check", "cpu")),
         }
-        if self.cpu_flags()?.iter().any(|f| f == "avx2") {
+        let data = fs::read_to_string(self.file("proc/cpuinfo")).map_err(|e| Error::wrap(Code::UnsupportedHost, e, "cannot read /proc/cpuinfo").with("check", "cpu"))?;
+        let flags = data.lines().filter_map(|line| line.split_once(':')).find(|(k, _)| k.trim() == "flags");
+        if flags.is_some_and(|(_, v)| v.split_whitespace().any(|f| f == "avx2")) {
             return Ok(());
         }
         Err(Error::new(Code::UnsupportedHost, "this CPU lacks AVX2, which the toolchain for Linux needs").with("check", "cpu"))
-    }
-
-    /// The Linux that runs here: its major and minor version, and its whole name.
-    fn kernel(&self) -> Result<((u64, u64), String)> {
-        let unknown = |why: String| Error::new(Code::UnsupportedHost, format!("cannot tell which Linux runs here: {why}")).with("check", "kernel");
-        let text = fs::read_to_string(self.file("proc/sys/kernel/osrelease")).map_err(|e| unknown(e.to_string()))?;
-        let mut numbers = text.trim().split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<u64>().ok());
-        match (numbers.next().flatten(), numbers.next().flatten()) {
-            (Some(major), Some(minor)) => Ok(((major, minor), text.trim().to_string())),
-            _ => Err(unknown(format!("it calls itself {:?}", text.trim()))),
-        }
-    }
-
-    /// What a program needs and this host does not have, each as it is told: nothing where the program can run. Whether
-    /// the system lets the program do what it asks to is another question.
-    pub fn lacks(&self, needs: &HostNeeds) -> Result<Vec<String>> {
-        let platform = self.platform();
-        let (system, processor) = platform.split_once('-').expect("a platform names its system and its processor");
-        let shown = |system: &str| match system {
-            "linux" => "Linux".to_string(),
-            "macos" => "macOS".to_string(),
-            other => other.to_string(),
-        };
-        let mut lacks = vec![];
-        if let Some(want) = needs.system.as_deref().filter(|want| *want != system) {
-            lacks.push(format!("{}, and this is {}", shown(want), shown(system)));
-        }
-        if let Some(want) = needs.processor.as_deref().filter(|want| *want != processor) {
-            lacks.push(format!("an {want} processor, and this one is {processor}"));
-        }
-        // A feature or a version of another system's is not looked for.
-        if !lacks.is_empty() {
-            return Ok(lacks);
-        }
-        if !needs.features.is_empty() {
-            let has = self.cpu_flags()?;
-            let missing: Vec<&str> = FEATURES_X86_64.iter().filter(|(name, flag)| needs.features.iter().any(|f| f == name) && !has.iter().any(|h| h == flag)).map(|(name, _)| *name).collect();
-            if !missing.is_empty() {
-                lacks.push(format!("a processor with {}, which this one is without", missing.join(", ")));
-            }
-        }
-        if let Some((major, minor)) = needs.kernel {
-            let (here, name) = self.kernel()?;
-            if here < (major, minor) {
-                lacks.push(format!("Linux {major}.{minor} or newer, and this is {name}"));
-            }
-        }
-        Ok(lacks)
-    }
-
-    /// What the system does not let this user's programs do, of what a program needs, each as it is told.
-    pub fn withholds(&self, needs: &HostNeeds) -> Vec<String> {
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let root = unsafe { libc::geteuid() } == 0;
-        self.withholds_from(needs, root)
-    }
-
-    pub(crate) fn withholds_from(&self, needs: &HostNeeds, root: bool) -> Vec<String> {
-        if !needs.allows.iter().any(|a| a == USER_NAMESPACES) {
-            return vec![];
-        }
-        let is = |setting: &str, value: &str| fs::read_to_string(self.file(&format!("proc/sys/{}", setting.replace('.', "/")))).is_ok_and(|v| v.trim() == value);
-        // The last two bind everybody but root.
-        let settings = [("user.max_user_namespaces", "0", true), ("kernel.unprivileged_userns_clone", "0", !root), ("kernel.apparmor_restrict_unprivileged_userns", "1", !root)];
-        let found = settings.iter().filter(|(setting, value, binds)| *binds && is(setting, value));
-        found.map(|(setting, value, _)| format!("leave to make user namespaces, which this system withholds: {setting} is {value}")).collect()
     }
 
     /// How much memory, in MiB, Bazel is to plan its steps for: what this machine has, or what rack's cgroup lets it have

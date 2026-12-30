@@ -11,7 +11,6 @@ use crate::documents::MAX_MANIFEST_BYTES;
 use crate::licence::check_licence;
 use crate::encode::{m, string_map};
 use crate::fields::*;
-use crate::host::{HOST, HostNeeds};
 use crate::json::Value;
 use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
 use crate::version::compare_versions;
@@ -28,7 +27,7 @@ pub const LINKS: &str = "links";
 const MAX_LINKS: usize = 64;
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 15] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, LINKS, HOST, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
+const FIELDS: [&str; 14] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, LINKS, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
 
 /// Where a build reads a crate from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,9 +66,6 @@ pub struct Manifest {
     /// The C library that the crate alone brings, as Cargo's `links`: no other crate of a graph says the same, and what its build script says of
     /// the library reaches the scripts of the crates that use this one. A crate without a build script has none.
     pub links: Option<String>,
-    /// What a program needs of the computer it runs on. A library has none: a rack that is older than the table refuses
-    /// a rack.toml with it, a dependency's too, and no project depends on a program.
-    pub host: Option<HostNeeds>,
     /// The cans that the crate itself uses, each with its minimum version.
     pub dependencies: BTreeMap<String, String>,
     /// Those that its build script uses. The crate itself has none of them unless its own table names it too.
@@ -92,7 +88,6 @@ impl Manifest {
             const_eval: false,
             large: false,
             links: None,
-            host: None,
             dependencies: BTreeMap::new(),
             build_dependencies: BTreeMap::new(),
             test_dependencies: BTreeMap::new(),
@@ -154,12 +149,6 @@ impl Manifest {
                 return Err(field_error(LINKS, format!("must be the name of a library as the linker knows it, 1 to {MAX_LINKS} of a-z, A-Z, 0-9, _ and -, such as \"z\" for libz, not {links:?}")));
             }
         }
-        if let Some(host) = &self.host {
-            if self.kind != "bin" {
-                return Err(field_error(HOST, "is for a program alone: a library is used by programs, and they say what they need"));
-            }
-            host.check()?;
-        }
         for (table, cans) in self.tables() {
             for (name, version) in cans {
                 let path = join(table, name);
@@ -201,9 +190,6 @@ impl Manifest {
         }
         if let Some(links) = &self.links {
             members.push(m(LINKS, Value::str(links)));
-        }
-        if let Some(host) = &self.host {
-            members.push(m(HOST, host.value()));
         }
         for (table, cans) in self.tables() {
             if table != DEPENDENCIES && !cans.is_empty() {
@@ -247,9 +233,6 @@ impl Manifest {
         }
         if let Some(links) = &self.links {
             out.push_str(&format!("{LINKS} = {}\n", quoted(links)));
-        }
-        if let Some(host) = &self.host {
-            out.push_str(&format!("\n{}", host.text()));
         }
         for (table, cans) in self.tables() {
             if table != DEPENDENCIES && cans.is_empty() {
@@ -398,7 +381,6 @@ impl<'a> File<'a> {
             }
             Ok::<_, Error>(cans)
         };
-        let host = self.item(HOST).map(|item| HostNeeds::read(self, item)).transpose()?;
         Ok(Manifest {
             name: required("name")?,
             kind: required("kind")?,
@@ -410,7 +392,6 @@ impl<'a> File<'a> {
             const_eval: flag(CONST_EVAL)?,
             large: flag(LARGE)?,
             links: optional(LINKS)?,
-            host,
             dependencies: cans(DEPENDENCIES)?,
             build_dependencies: cans(BUILD_DEPENDENCIES)?,
             test_dependencies: cans(TEST_DEPENDENCIES)?,

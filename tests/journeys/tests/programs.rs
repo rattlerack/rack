@@ -146,8 +146,7 @@ fn a_build_that_fails_leaves_what_was_installed() {
 fn what_cannot_be_installed_is_told_before_anything_is_built() {
     let w = world("install-refused");
     for (args, code, says) in [
-        (&["install", "demanding"][..], 3, "demanding needs Linux 99.0 or newer, and this is 6.8.0-45-generic"),
-        (&["install", "left"], 2, "left is a library, and only a program is installed"),
+        (&["install", "left"][..], 2, "left is a library, and only a program is installed"),
         (&["install", "nothing"], 5, "the catalog lists no nothing"),
         (&["install", "framed@9.0.0"], 5, "the catalog lists no framed@9.0.0"),
         (&["install", "framed@1"], 2, "is not NAME or NAME@VERSION"),
@@ -267,7 +266,7 @@ fn other_commands_know_a_program() {
     assert_eq!(result(&good(at(&w, 2, &["--json", "info", "framed"])))["kind"], "bin");
     assert_eq!(result(&good(at(&w, 2, &["--json", "--offline", "info", "left"])))["kind"], "lib");
     // Offline, and with no source cached, rack says that it does not know.
-    let e = good(at(&w, 2, &["--offline", "info", "demanding"]));
+    let e = good(at(&w, 2, &["--offline", "info", "unseen"]));
     assert!(e.stderr.contains("is not known here") && !e.stdout.contains("a program") && !e.stdout.contains("a library"), "{e:?}");
 
     let doctor = |catalog| at(&w, catalog, &["doctor"]).run().stdout.lines().find(|l| l.starts_with("programs ")).unwrap().split_whitespace().skip(1).collect::<Vec<_>>().join(" ");

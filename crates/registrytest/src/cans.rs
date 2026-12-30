@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rack_schema::{Archive, HostNeeds, Manifest, CanRecord, ToolchainBazel, ToolchainManifest, ToolchainTools, Status, Time};
+use rack_schema::{Archive, Manifest, CanRecord, ToolchainBazel, ToolchainManifest, ToolchainTools, Status, Time};
 
 use crate::{Entry, Origin, RELEASES, digest, pack};
 
@@ -20,8 +20,8 @@ pub struct Library {
     pub const_eval: bool,
     /// The library that its rack.toml says is its own, if it says any.
     pub links: Option<String>,
-    /// It is a program, and no library, with what it needs of the computer.
-    pub program: Option<HostNeeds>,
+    /// It is a program, and no library.
+    pub program: bool,
     /// src/lib.rt, or src/main.rt.
     pub source: String,
     /// The cans of its build script.
@@ -82,13 +82,13 @@ impl Library {
             toolchains: toolchains.iter().map(|s| s.to_string()).collect(),
             state: Status::Active,
             reason: String::new(),
-            program: None,
+            program: false,
         }
     }
 
-    /// The program whose src/main.rt is this source, and which needs this of the computer.
-    pub fn as_program(mut self, needs: HostNeeds) -> Library {
-        self.program = Some(needs);
+    /// The program whose src/main.rt is this source.
+    pub fn as_program(mut self) -> Library {
+        self.program = true;
         self
     }
 
@@ -101,7 +101,7 @@ impl Library {
     /// The library's can files, as rack can prepare lays them out: its manifest, the
     /// generated MODULE.bazel and BUILD.bazel, its source, proofs and licence.
     pub fn files(&self) -> rack_failure::Result<BTreeMap<String, Entry>> {
-        let mut m = Manifest::new(&self.name, if self.program.is_some() { "bin" } else { "lib" }, &self.version, &self.toolchains[0]);
+        let mut m = Manifest::new(&self.name, if self.program { "bin" } else { "lib" }, &self.version, &self.toolchains[0]);
         m.description = Some("A fixture library".into());
         m.homepage = Some(format!("https://cans.test/{}", self.name));
         m.license = Some("Apache-2.0".into());
@@ -110,7 +110,6 @@ impl Library {
         m.build_dependencies = self.build_deps.clone();
         m.const_eval = self.const_eval;
         m.links = self.links.clone();
-        m.host = self.program.clone().filter(|needs| *needs != HostNeeds::default());
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
         let build = rack_project::generate_build(&m, rack_project::Shown::of(self.more.iter().map(|(path, text)| (path.as_str(), text.as_bytes())).chain([("src/lib.rt", self.source.as_bytes())])))?;
         Ok([
@@ -118,7 +117,7 @@ impl Library {
             (rack_project::MODULE_FILE, Entry::file(module)),
             (rack_project::BUILD_FILE, Entry::file(build)),
             ("LICENSE", Entry::file(APACHE_2)),
-            (if self.program.is_some() { "src/main.rt" } else { "src/lib.rt" }, Entry::file(self.source.clone())),
+            (if self.program { "src/main.rt" } else { "src/lib.rt" }, Entry::file(self.source.clone())),
             ("proofs/Lib.antt", Entry::file(PROOF)),
         ]
         .into_iter()

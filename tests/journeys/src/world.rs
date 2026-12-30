@@ -66,19 +66,18 @@ impl Registry {
 
     /// Goes on to this catalog of the registry's, each after the one before:
     ///
-    /// 2. the programs framed 0.1.0, which is built from the cans left and base, demanding, which no
-    ///    computer runs, and lone, which needs no can and was checked with both toolchains;
+    /// 2. the programs framed 0.1.0, which is built from the cans left and base, unseen, which nobody
+    ///    installs, and lone, which needs no can and was checked with both toolchains;
     /// 3. framed 0.2.0;
     /// 4. framed 0.2.0 and the can left are yanked;
     /// 5. framed 0.1.0 is revoked.
     pub fn advance(&mut self, to: i64, forged: Option<Forged>) {
-        const NEVER: rack_schema::HostNeeds = rack_schema::HostNeeds { system: None, processor: None, features: vec![], kernel: Some((99, 0)), allows: vec![] };
-        let program = |name: &str, version: &str, needs| Library::new(name, version, &[("left", "1.0.0")], "//! A fixture program.\n\nfn main() {}\n".into(), &["0.1.0"]).as_program(needs);
+        let program = |name: &str, version: &str| Library::new(name, version, &[("left", "1.0.0")], "//! A fixture program.\n\nfn main() {}\n".into(), &["0.1.0"]).as_program();
         while self.catalog.sequence < to {
             let mut next = self.catalog.next();
             let new = match next.sequence {
-                2 => vec![program("framed", "0.1.0", Default::default()), program("demanding", "1.0.0", rack_schema::HostNeeds { system: Some("linux".into()), ..NEVER }), Library { deps: Default::default(), toolchains: vec!["0.1.0".into(), "0.2.0".into()], ..program("lone", "1.0.0", Default::default()) }],
-                3 => vec![program("framed", "0.2.0", Default::default())],
+                2 => vec![program("framed", "0.1.0"), program("unseen", "1.0.0"), Library { deps: Default::default(), toolchains: vec!["0.1.0".into(), "0.2.0".into()], ..program("lone", "1.0.0") }],
+                3 => vec![program("framed", "0.2.0")],
                 _ => vec![],
             };
             next.cans.extend(rack_registrytest::publish(Some(&self.origin), &new, next.issued).unwrap());
@@ -144,7 +143,6 @@ pub fn host(at: &Path) -> Host {
     };
     write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n");
     write("proc/meminfo", "MemTotal:       32809472 kB\n");
-    write("proc/sys/kernel/osrelease", "6.8.0-45-generic\n");
     write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
     let mut h = Host::system();
     h.root = at.into();

@@ -35,7 +35,7 @@ pub fn cans_of_the_tests_are_spared_to_a_user() -> Outcome {
     let gauge = Library::new("gauge", "1.0.0", &[], GAUGE.into(), &on);
     let mut tested = Library::new("tested", "1.0.0", &[], TESTED.into(), &on);
     tested.test_deps.insert("gauge".into(), "1.0.0".into());
-    let mut runner = Library::new("runner", "1.0.0", &[("tested", "1.0.0")], RUNNER.into(), &on).as_program(Default::default());
+    let mut runner = Library::new("runner", "1.0.0", &[("tested", "1.0.0")], RUNNER.into(), &on).as_program();
     runner.test_deps.insert("gauge".into(), "1.0.0".into());
     let records = publish(Some(&origin), &[gauge, tested, runner], issued).unwrap();
     let of_gauge = records[0].archive.url.clone();

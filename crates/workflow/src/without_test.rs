@@ -234,7 +234,7 @@ fn a_can_that_names_this_platform_too_is_built_and_warned_of() {
 
 /// The program framed, which uses wire, with this source, among the cans of a Mac's registry.
 fn framed(wire: &str, source: &str) -> MacProject {
-    MacProject::of(wire, &[rack_registrytest::Library::new("framed", "1.0.0", &[("wire", "1.0.0")], source.into(), &["0.1.0"]).as_program(Default::default())])
+    MacProject::of(wire, &[rack_registrytest::Library::new("framed", "1.0.0", &[("wire", "1.0.0")], source.into(), &["0.1.0"]).as_program()])
 }
 
 const MAIN: &str = "fn main() {}\n";
@@ -334,7 +334,7 @@ fn an_installed_program_is_spared_the_cans_of_its_tests() {
     let source = format!("{MAIN}\n#[test]\nfn is_wired() {{\n    wire::f();\n}}\n");
     let mut program = rack_registrytest::Library::new("framed", "1.0.0", &[], source, &["0.1.0"]);
     program.test_deps.insert("wire".into(), "1.0.0".into());
-    let p = MacProject::of(LINUX_ALONE, &[program.as_program(Default::default())]);
+    let p = MacProject::of(LINUX_ALONE, &[program.as_program()]);
     let wire = &p.catalog.cans.iter().find(|c| c.name == "wire").unwrap().archive;
     p.f.origin.remove(&wire.url);
     for (offline, verify) in [(false, false), (false, true), (true, false), (true, true)] {

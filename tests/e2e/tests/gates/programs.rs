@@ -104,7 +104,7 @@ pub fn a_program_is_published_and_installed() -> Outcome {
     edit(
         &framed.join("rack.toml"),
         "\n[dependencies]\n",
-        "description = \"Ends with a status\"\nhomepage = \"https://cans.test/framed\"\nlicense = \"Apache-2.0\"\n\n[host]\nsystem = \"linux\"\nprocessor = \"x86_64\"\nfeatures = [\"avx2\"]\nkernel = \"5.14\"\n\n[dependencies]\n",
+        "description = \"Ends with a status\"\nhomepage = \"https://cans.test/framed\"\nlicense = \"Apache-2.0\"\n\n[dependencies]\n",
     );
     maker.a.cli(&rack, &framed, 0, &["add", "ranges@0.1.0"]);
     maker.a.cli(&rack, &framed, 0, &["lock"]);

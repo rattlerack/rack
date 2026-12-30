@@ -929,7 +929,6 @@ packets = "1.0.0"
 | `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false`. It needs rack 0.118 or newer: `rack --version` says which you have. |
 | `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it, and in a workspace the crate has [a build of its own](#large-members). It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
 | `links` | for a crate with a [build script](#build-scripts): [the C library that it alone brings](#one-crate-for-each-c-library), such as `"z"` for libz, of letters, digits, `_` and `-`; may be left out |
-| `host` | for a program alone: [what it needs of the computer](#what-a-program-needs-of-the-computer); may be left out |
 | `dependencies` | each direct dependency's minimum [version](#versions), by name, in any number; may be left out |
 | `build-dependencies` | the same for the cans that [the build script](#build-scripts) uses. One of them may be in either of the other tables too |
 | `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is here or in `dependencies`, not in both. It needs rack 0.320 or newer |
@@ -960,32 +959,6 @@ No two versions of a can differ only in what follows the `+`, or only in upper a
 published for it have it in their names. The id of a toolchain is three numbers alone.
 
 rack 0.409 and older take three numbers alone, of nine digits at most, [and do not find a can with another version](registry.md#a-can-that-an-older-rack-does-not-list).
-
-### What a program needs of the computer
-
-A program that does not run on every computer says so in the table `host` of its `rack.toml`:
-
-```toml
-[host]
-system = "linux"
-processor = "x86_64"
-features = ["avx2"]
-kernel = "6.8"
-allows = ["user-namespaces"]
-```
-
-| Field | Value |
-|---|---|
-| `system` | `"linux"` or `"macos"` |
-| `processor` | `"x86_64"` or `"arm64"`, which is Apple silicon on a Mac |
-| `features` | what the processor must have, of `aes`, `avx`, `avx2`, `avx512bw`, `avx512f`, `avx512vl`, `bmi1`, `bmi2`, `fma`, `pclmulqdq`, `popcnt`, `sha` and `sse4.2`; needs `processor = "x86_64"` |
-| `kernel` | the oldest Linux that will do, `MAJOR.MINOR`; needs `system = "linux"` |
-| `allows` | what the system must let the program do though it may forbid it to others: `user-namespaces`; needs `system = "linux"` |
-
-Each may be left out, and so may the table: what it does not name, the program does not need. `rack can prepare` refuses a program
-that this computer cannot run, and names all that is missing; it does not look at `allows`. `rack build`, `test` and `run` do not read
-the table. It is refused in a library, since a rack that is older than the table refuses
-a project that uses a can with it.
 
 ### Build scripts
 

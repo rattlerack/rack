@@ -24,7 +24,6 @@ fn fake_host(root: &Path) -> Host {
     };
     write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n");
     write("proc/meminfo", "MemTotal:       32809472 kB\n");
-    write("proc/sys/kernel/osrelease", "6.8.0-45-generic\n");
     write("etc/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n");
     let mut h = Host::system();
     h.root = root.into();
@@ -848,28 +847,21 @@ fn test_can_prepare_checks_before_the_build() {
     want_code("its can", can_list(&bin, &[]), Code::Policy, "no LICENSE");
 }
 
-// A program is prepared as a library is, once it has what publishing needs, and only where it can run.
+// A program is prepared as a library is, once it has what publishing needs.
 #[test]
-fn test_can_prepare_takes_a_program_that_can_run_here() {
+fn test_can_prepare_takes_a_program() {
     let f = Fixture::new();
     let e = f.env();
     let (dir, out) = (f.project("framed", "bin"), f.temp("prepared"));
     std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE"), dir.join("LICENSE")).unwrap();
-    let write = |kernel: &str| {
-        let mut m = rack_project::read_manifest(&dir).unwrap();
-        (m.description, m.homepage, m.license) = (Some("Frames".into()), Some("https://cans.test/framed".into()), Some("Apache-2.0".into()));
-        let (major, minor) = kernel.split_once('.').unwrap();
-        m.host = Some(rack_schema::HostNeeds { system: Some("linux".into()), kernel: Some((major.parse().unwrap(), minor.parse().unwrap())), ..Default::default() });
-        std::fs::write(dir.join("rack.toml"), m.text()).unwrap();
-        lock_by_hand(&f, &dir);
-    };
-    write("6.8");
+    let mut m = rack_project::read_manifest(&dir).unwrap();
+    (m.description, m.homepage, m.license) = (Some("Frames".into()), Some("https://cans.test/framed".into()), Some("Apache-2.0".into()));
+    std::fs::write(dir.join("rack.toml"), m.text()).unwrap();
+    lock_by_hand(&f, &dir);
     let list = can_list(&dir, &[]).unwrap();
     assert!(list.tree.get("src/main.rt").is_some() && list.left_out == [".gitignore", "rack.lock"], "{list:?}");
     want_code("a program that every check passes, with no sandbox", can_prepare(&e, &dir, &[], &out), Code::UnsupportedHost, "no sandbox");
     assert!(!f.said().contains("Allows.antt"), "{}", f.said());
-    write("6.9");
-    want_code("a program that needs a newer Linux", can_prepare(&e, &dir, &[], &out), Code::UnsupportedHost, "framed needs Linux 6.9 or newer, and this is 6.8.0-45-generic");
 }
 
 // What rack init wrote for the author to replace is not published: the refusal names each field that still has it, and what to
@@ -1102,7 +1094,7 @@ fn test_check_can_archive() {
         assert!(code_of(&err) == Code::Integrity && err.to_string().contains(mention), "{name}: {err}");
     }
     // A program is a can as good as any other, but no dependency.
-    let program = rack_registrytest::Library::new("left", "1.0.0", &[("base", "1.0.0")], "fn main() {}\n".into(), &["0.1.0"]).as_program(Default::default());
+    let program = rack_registrytest::Library::new("left", "1.0.0", &[("base", "1.0.0")], "fn main() {}\n".into(), &["0.1.0"]).as_program();
     let err = check_can_archive(open(&program.files().unwrap(), "left-1.0.0").as_slice(), &r, &scratch).unwrap_err();
     assert!(code_of(&err) == Code::Resolution && err.to_string().contains("left@1.0.0 is a program") && err.hinted() == Some("`rack install left` installs it"), "{err}");
     // Its record says nothing of what its tests need, and a can that says so in its rack.toml is a good one.

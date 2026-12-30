@@ -94,8 +94,8 @@ If computing the crate's constants takes another crate's code or layout, its `ra
 [Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant). The crate carries the setting,
 and a project that depends on it declares nothing.
 
-A program that does not run on every computer says what it needs, such as a kernel or a processor, in the table `host`:
-[What a program needs of the computer](../reference/cli.md#what-a-program-needs-of-the-computer).
+A program that does not run on every computer says so itself: its build script ends with what is missing where it cannot be
+built, and the program says at its start what it lacks. Name it in `README.md` too, which people read before they install.
 
 A crate whose root has the line `#![targets("x86_64-linux")]` is [for Linux alone](limit-a-crate-to-a-system.md), and does not build on a Mac. If its code needs nothing of
 Linux, add `"aarch64-macos"` to that line. The registry checks its proofs on Linux before it publishes it.
