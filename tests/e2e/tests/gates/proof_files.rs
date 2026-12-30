@@ -43,8 +43,26 @@ struct User {
     _origin: Origin,
 }
 
+/// The memory that a host needs for the proofs of the toolchain's library, whose largest steps take over 8 GB each beside what the run writes.
+const LEAST_MEMORY: u64 = 20 << 30;
+
+/// Why a host of this much memory proves no library here, if it is too small.
+fn too_small(memory: u64) -> Option<String> {
+    let gib = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    (memory < LEAST_MEMORY).then(|| format!("needs a host with {:.0} GiB of memory for the proofs of the toolchain's library: this one has {:.1}", gib(LEAST_MEMORY), gib(memory)))
+}
+
+fn host_memory() -> u64 {
+    let info = fs::read_to_string("/proc/meminfo").expect("Linux tells its memory");
+    let kib = info.lines().find_map(|l| l.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")).expect("the memory of the host");
+    kib.parse::<u64>().expect("a number of KiB") << 10
+}
+
 impl User {
     fn new(name: &str) -> Result<User, String> {
+        if let Some(why) = too_small(host_memory()) {
+            return Err(why);
+        }
         let (rack, archive) = real_toolchain()?;
         let origin = public_origin()?;
         let (manifest, issued) = (manifest_of(&archive), a_minute_ago());
@@ -92,7 +110,7 @@ impl User {
     }
 }
 
-/// rack verify keeps the proof files of a small program with the real toolchain. It proves the library, for which it needs 20 GB of memory.
+/// rack verify keeps the proof files of a small program with the real toolchain.
 pub fn verify_keeps_the_proof_files() -> Outcome {
     let user = User::new("e2e-keeps-proof-files")?;
     user.verify("echo", &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/echo"));

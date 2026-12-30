@@ -7,7 +7,7 @@
 //! - `embeds_the_fixture_root` runs anywhere, with `RACK_E2E_RACK`;
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
 //! - `published_cans_take_another_toolchain` needs a second real toolchain too, in `RACK_E2E_ARCHIVE_BEFORE`;
-//! - `verify_keeps_the_proof_files` needs 20 GB of memory;
+//! - `verify_keeps_the_proof_files` needs a host with 20 GiB of memory, and is skipped on a smaller one;
 //! - `rattle_checks_the_kept_proof_files_again` needs that and Rattle's source and the antt-core built from it too;
 //! - the others build with the real toolchain on a supported host, and are skipped elsewhere.
 
