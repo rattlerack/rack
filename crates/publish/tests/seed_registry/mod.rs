@@ -110,7 +110,7 @@ fn ran(req: &CheckRequest) -> (String, Vec<LockedCan>, PathBuf) {
 /// What a build of the release found: every proof checked.
 fn proves(req: &CheckRequest) -> rack_failure::Result<Proved> {
     let (name, graph, events) = ran(req);
-    Ok(Proved { build: ProofReportStep { targets: vec![format!("//:{name}")], exit_code: 0, events_sha256: rack_project::sha256(format!("build {name}").as_bytes()) }, graph, events, results: None })
+    Ok(Proved { build: ProofReportStep { targets: vec![format!("//:{name}")], exit_code: 0, events_sha256: rack_project::sha256(format!("build {name}").as_bytes()) }, graph, events, installs: false, results: None })
 }
 
 /// What the run of its tests found: every one passing.

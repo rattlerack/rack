@@ -32,6 +32,7 @@ fn record(name: &str, version: &str, license: &str, dependencies: BTreeMap<Strin
         homepage: "https://example.test/x".into(),
         license: license.into(),
         dependencies,
+        kinds: Default::default(),
         archive: Archive { url: String::new(), sha256: String::new(), size_bytes: 1 },
         source_repo: String::new(),
         source_commit: String::new(),
@@ -54,7 +55,7 @@ fn model_release(r: &CanRecord) -> formal::Release {
         crate_: dependencies::Crate { name: r.name.clone(), version: model_of(&r.version), dependencies, build_dependencies: List(vec![]), test_dependencies: List(vec![]) },
         licence: model_expr(&Expr::parse(&r.license).unwrap()),
         needs: model_of(rack_schema::rack_for(r)),
-        readable: r.dependencies.values().chain([&r.version]).all(plain),
+        readable: r.kinds.is_empty() && r.dependencies.values().chain([&r.version]).all(plain),
     }
 }
 
@@ -68,7 +69,9 @@ fn split_agrees_with_model() {
             let license = r.pick(&["MIT", "MIT", "MIT", "Apache-2.0", "GPL-3.0-only", "MIT OR Apache-2.0", "MIT WITH X", "0BSD"]);
             let deps = (0..r.int_n(3)).map(|_| if all.is_empty() || r.int_n(12) == 0 { (r.pick(&NAMES).to_string(), "9.0.0".to_string()) } else { let d = &all[r.int_n(all.len())]; (d.name.clone(), d.version.clone()) }).collect();
             let (name, version) = (r.pick(&NAMES), format!("1.{}.0{}", all.len(), r.pick(&["", "", "", "", "-rc.1", "+a", "-20231215120000"])));
-            all.push(record(name, &version, license, deps));
+            let mut one = record(name, &version, license, deps);
+            one.kinds.extend(rack_schema::CanKind::ALL.into_iter().filter(|_| r.int_n(12) == 0));
+            all.push(one);
         }
         let got = split(&all);
         let want = formal::split(all.iter().map(model_release).collect());

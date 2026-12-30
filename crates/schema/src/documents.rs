@@ -199,6 +199,8 @@ pub struct CanRecord {
     pub homepage: String,
     pub license: String,
     pub dependencies: BTreeMap<String, String>,
+    /// What it has that racks learned to take after the list of cans came; the record names none where there is none.
+    pub kinds: BTreeSet<CanKind>,
     pub archive: Archive,
     /// The can's own repository, `https://github.com/OWNER/REPO`.
     pub source_repo: String,
@@ -215,6 +217,30 @@ pub struct CanRecord {
     pub state: Status,
     pub reason: Option<String>,
     pub published_at: Time,
+}
+
+/// What a can may have that a rack from before it cannot take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CanKind {
+    /// Its build script leaves files that are installed beside its programs.
+    InstalledFiles,
+    /// It has programs in `src/bin/`.
+    Programs,
+}
+
+/// The field of a record that names them.
+const KINDS: &str = "kinds";
+
+impl CanKind {
+    pub const ALL: [CanKind; 2] = [CanKind::InstalledFiles, CanKind::Programs];
+
+    /// Its name in a record.
+    pub fn word(self) -> &'static str {
+        match self {
+            CanKind::InstalledFiles => "installed-files",
+            CanKind::Programs => "programs",
+        }
+    }
 }
 
 impl CanRecord {
@@ -238,6 +264,17 @@ impl CanRecord {
         let dependencies = o.string_map("dependencies", None, &check_can_name, &check_can_version)?;
         if dependencies.contains_key(&name) {
             return Err(field_error(&join(path, "dependencies"), "names the can itself"));
+        }
+        let mut kinds = BTreeSet::new();
+        if o.has(KINDS) {
+            let (words, words_path) = o.array(KINDS, CanKind::ALL.len())?;
+            for (i, word) in words.iter().enumerate() {
+                let word = as_string(word, &index(&words_path, i), &one_of(&CanKind::ALL.map(CanKind::word)))?;
+                kinds.insert(*CanKind::ALL.iter().find(|k| k.word() == word).expect("one of them"));
+            }
+            if kinds.is_empty() || kinds.len() != words.len() {
+                return Err(field_error(&words_path, "must name each kind once, and is left out where there is none"));
+            }
         }
         let (archive, archive_path) = o.field("archive")?;
         let archive = Archive::read(archive, &archive_path, MAX_CAN_ARCHIVE)?;
@@ -297,6 +334,7 @@ impl CanRecord {
             homepage,
             license,
             dependencies,
+            kinds,
             archive,
             source_repo,
             source_commit,
@@ -339,6 +377,9 @@ impl CanRecord {
         ];
         if !self.reviewed {
             members.push(m("reviewed", Value::Bool(false)));
+        }
+        if !self.kinds.is_empty() {
+            members.push(m(KINDS, strings(&self.kinds.iter().map(|k| k.word().to_string()).collect::<Vec<_>>())));
         }
         members.extend(more);
         Value::obj(members)
@@ -459,6 +500,10 @@ impl Payload {
         let mut cans = Vec::new();
         for (i, s) in can_values.iter().enumerate() {
             let r = CanRecord::read(s, &index(&cans_path, i), &one_of(FIRST_LICENCES))?;
+            // Whoever reads the catalog alone knows of none, and would refuse all of it.
+            if !r.kinds.is_empty() {
+                return Err(field_error(&join(&index(&cans_path, i), KINDS), "is a field of the list of cans alone"));
+            }
             if !seen_release.insert((r.name.clone(), slot(&r.version))) {
                 return Err(field_error(&index(&cans_path, i), format!("repeats release {}@{}, or one that differs from it only after a + or in the case of letters", r.name, r.version)));
             }

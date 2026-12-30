@@ -16,6 +16,7 @@ fn release(name: &str, version: &str, description: &str, state: Status) -> CanRe
         homepage: format!("https://example.test/{name}"),
         license: "MIT".into(),
         dependencies: BTreeMap::new(),
+        kinds: Default::default(),
         archive: Archive { url: format!("https://registry.rattlerack.test/releases/{name}/release/{version}/{name}-{version}.tar.gz"), sha256: "a".repeat(64), size_bytes: 10 },
         source_repo: format!("https://github.com/alice/{name}"),
         source_commit: "b".repeat(40),

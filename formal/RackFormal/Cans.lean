@@ -28,6 +28,7 @@ open Rack.Platforms (Proof isFile)
 /-- A release, by what decides its place: what it asks for, its licence, and whether a rack from before the list
 reads every version in its record, its own and those that it asks for. Such a rack takes three numbers of nine
 digits at the most, and refuses a whole catalog in which one is a pre-release, has build metadata or is longer.
+Nor does it read a record that names a kind of can that came later, such as one of several programs.
 `needs` is the oldest rack that can use what the release itself has. None of these ever changes. -/
 structure Release where
   crate : Crate

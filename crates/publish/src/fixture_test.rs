@@ -50,7 +50,7 @@ pub(crate) fn lib_tree(toolchain: &ToolchainManifest, name: &str, version: &str,
     tree_of(&lib)
 }
 
-fn tree_of(can: &Library) -> Tree {
+pub(crate) fn tree_of(can: &Library) -> Tree {
     let files = can.files().expect("the fixture can's files");
     Tree::new(files.into_iter().map(|(path, e)| File { path, data: e.body }).collect())
 }

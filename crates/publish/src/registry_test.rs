@@ -253,6 +253,55 @@ fn test_a_pre_release_is_published_beside_the_catalog() {
     assert_eq!(rack_project::sha256(&downloaded), listed.archive.sha256);
 }
 
+// A rack from before cans of several programs would install one of them and say nothing, so such a release stands beside the catalog, and its record says
+// what it has: the programs by its source, and the files that its script leaves by its build. No build can say more of it.
+#[test]
+fn test_a_can_of_several_programs_is_published_beside_the_catalog() {
+    use rack_schema::CanKind::{InstalledFiles, Programs};
+    let mut f = Fixture::new();
+    f.publish(&f.submit_tree("buzztail", "1.0.0", &[], "alice"));
+    let program = |name: &str, more: &[(&str, &str)]| {
+        let mut can = rack_registrytest::Library::new(name, "1.0.0", &[], "//! Says yes.\n\nfn main() {}\n\n#[test]\nfn holds() {}\n".into(), &["0.1.0"]).as_program();
+        can.more.extend(more.iter().map(|(path, text)| (path.to_string(), text.to_string())));
+        crate::fixture_test::tree_of(&can)
+    };
+    let of = |rec: &CanRecord| rec.kinds.iter().copied().collect::<Vec<_>>();
+    let s = f.submit(&program("several", &[("src/bin/helper.rt", "fn main() {}\n"), ("build.rt", "fn main() {}\n")]), "alice", Some(&|project: &Path| std::fs::remove_dir_all(project.join("conformance")).unwrap()));
+    let (out, rec, _) = f.build(&s, None);
+    assert_eq!(of(&rec), [Programs]);
+    // What the build found is in the release that it gives, and is published. A word that the source belies is not.
+    let told = |kinds: &[rack_schema::CanKind]| {
+        let rec = CanRecord { kinds: kinds.iter().copied().collect(), ..rec.clone() };
+        write_file(&out.join("release.json"), &rack_schema::canonical(&rec.value()).unwrap());
+        rec
+    };
+    f.upload(&rec, &f.archive_of(&out, &rec), &read_built(&out).unwrap().report);
+    told(&[InstalledFiles]);
+    let e = f.publish_build(&s, &out).unwrap_err();
+    assert!(rule_of(&e) == RULE_REVIEW && e.to_string().contains("not of the kinds that its source is"), "{e}");
+    told(&[InstalledFiles, Programs]);
+    f.publish_build(&s, &out).unwrap();
+
+    let s = f.submit(&program("one", &[]), "alice", None);
+    let (out, plain, report) = f.build(&s, None);
+    assert!(plain.kinds.is_empty());
+    let false_word = CanRecord { kinds: [InstalledFiles].into(), ..plain.clone() };
+    write_file(&out.join("release.json"), &rack_schema::canonical(&false_word.value()).unwrap());
+    f.upload(&plain, &f.archive_of(&out, &plain), &report);
+    assert_eq!(rule_of(&f.publish_build(&s, &out).unwrap_err()), RULE_REVIEW, "it has no build script");
+    write_file(&out.join("release.json"), &rack_schema::canonical(&plain.value()).unwrap());
+    f.publish_build(&s, &out).unwrap();
+
+    f.reopen();
+    let envelope = f.snapshot();
+    let catalog = Payload::parse(&Envelope::parse(&envelope).unwrap().payload).unwrap();
+    assert_eq!(catalog.cans.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["buzztail", "one"]);
+    let list = f.state.ledger.cans("", 1, String::new(), None);
+    assert_eq!(list.needs.iter().map(|n| (n.name.as_str(), n.rack.as_str())).collect::<Vec<_>>(), [("several", rack_schema::KINDS_RACK)]);
+    let cat = f.taken(&f.client(), &envelope).unwrap();
+    assert_eq!(of(cat.parsed.cans.iter().find(|r| r.name == "several").unwrap()), [InstalledFiles, Programs]);
+}
+
 // Whoever asks for a version could not say which of two is meant that differ after the plus sign alone, as crates.io has it too, and a file system
 // may take two that differ in case for one.
 #[test]
@@ -922,6 +971,7 @@ fn test_release_capacity() {
             homepage: "https://example.test".into(),
             license: "MIT".into(),
             dependencies: Default::default(),
+            kinds: Default::default(),
             archive: rack_schema::Archive { url: "https://registry.rattlerack.test/releases/a/release/1.0.0/a.tar.gz".into(), sha256: rack_project::sha256(i.to_string().as_bytes()), size_bytes: 1 },
             source_repo: "https://github.com/alice/bulk".into(),
             source_commit: "a".repeat(40),

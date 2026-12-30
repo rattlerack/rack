@@ -275,7 +275,8 @@ Where it selects another, each rack says so before it fetches anything.
 Some cans are of a kind that a rack from before it does not know. They stand in a list beside the catalog, and so does each can that needs such a can. They are:
 
 - a can under another licence than Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC and Zlib, or under an expression such as `MIT OR Apache-2.0`;
-- a can whose version has more than three numbers of nine digits, such as `0.1.0-preview.23` or `2.0.9+zstd.1.5.5`.
+- a can whose version has more than three numbers of nine digits, such as `0.1.0-preview.23` or `2.0.9+zstd.1.5.5`;
+- a can with [programs in `src/bin/`](cli.md#several-programs-in-one-package), or whose build script leaves [files beside them](cli.md#files-beside-an-installed-program). It needs rack 0.429 or newer.
 
 rack 0.409 and older never read that list. They use every other can as before, and of a can whose newest version they cannot use they take the newest that they can. Of the others they say:
 

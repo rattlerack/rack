@@ -28,7 +28,7 @@ pub mod version;
 mod workspace;
 
 pub use canonical::{canonical, canonical_bytes, format_number};
-pub use cans::{Cans, FIRST_RACK, Need, THIS_RACK, rack_for};
+pub use cans::{Cans, FIRST_RACK, KINDS_RACK, Need, THIS_RACK, rack_for};
 pub use documents::*;
 pub use encode::{m, nullable, string_map};
 pub use entry::*;

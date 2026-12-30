@@ -177,6 +177,7 @@ pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, rev
     check_review(&c, reviewed)?;
     let toolchain = &c.toolchain;
     check_same(&b, &c)?;
+    let c = c.with_kinds(rec.kinds.clone())?;
     let want = release_of(&c.change(
         reviewed,
         rec.proof_report_sha256_by_toolchain.get(&toolchain.id).map(String::as_str).unwrap_or(""),

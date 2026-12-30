@@ -286,6 +286,7 @@ fn a_can_may_have_several_programs() {
         Ok(r)
     }).0.unwrap();
     assert_eq!((proved.build.targets, tested.test.targets), (vec!["@helper//:helper".to_string(), "@inner//:inner".into()], vec!["@helper//:helper_test".to_string(), "@inner//:inner_test".into()]));
+    assert!(proved.installs, "its build script leaves files");
     assert_eq!(tested.tests.into_iter().collect::<Vec<_>>(), [("@helper//:helper_test".to_string(), "PASSED".to_string()), ("@inner//:inner_test".into(), "PASSED".into())]);
 
     let mut can = rack_registrytest::Library::new("app", "1.0.0", &[], String::new(), &["0.1.0"]).as_program();

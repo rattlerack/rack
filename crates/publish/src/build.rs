@@ -36,6 +36,8 @@ pub struct Proved {
     pub graph: Vec<LockedCan>,
     pub events: PathBuf,
     pub results: Option<PathBuf>,
+    /// Whether its build script left files that are installed beside its programs.
+    pub installs: bool,
 }
 
 /// What a run of the tests found: its command, every test target's result, the graph Bazel selected, and
@@ -132,8 +134,14 @@ pub fn select_toolchain(dir: &Path, toolchain: &ToolchainManifest) -> Result<Man
 pub fn build(s: &State, c: &Candidate, prove: Prover, cas: &Cas, cancel: &Cancel, policy: &Policy, out: &Path, now: Time) -> Result<CanRecord> {
     prepare_out(out)?;
     let of = candidate(s, c)?;
-    let report = staged(s, &of, cas, cancel, policy, out, now, &|req| proved(s, &of, prove(req)?, out, now))?;
-    write_built(s, c, &encoded(&report)?, out)
+    let (report, installs) = staged(s, &of, cas, cancel, policy, out, now, &|req| {
+        let p = prove(req)?;
+        let installs = p.installs;
+        Ok((proved(s, &of, p, out, now)?, installs))
+    })?;
+    let mut kinds = c.record.kinds.clone();
+    kinds.extend(installs.then_some(rack_schema::CanKind::InstalledFiles));
+    write_built(s, &c.with_kinds(kinds)?, &encoded(&report)?, out)
 }
 
 /// Runs the tests of the candidate that [`build`] wrote to `dir`, and adds their run to it: the report with the run in it takes the place of

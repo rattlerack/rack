@@ -48,6 +48,7 @@ fn sample_can(name: &str, version: &str) -> CanRecord {
         homepage: "https://example.org/lib".into(),
         license: "MIT".into(),
         dependencies: BTreeMap::new(),
+        kinds: Default::default(),
         archive: Archive {
             url: format!("https://registry.rattlerack.test/releases/{name}/release/{version}/{DIGEST_A}.tar.gz"),
             sha256: DIGEST_A.into(),

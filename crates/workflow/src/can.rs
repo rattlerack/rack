@@ -81,6 +81,11 @@ fn as_built(alone: &Workspace, top: &Path) -> Result<(Workspace, Vec<String>)> {
     Ok((w, targets))
 }
 
+/// The name of the package that `st` stages alone.
+fn package_of(st: &Staged) -> String {
+    st.member(&st.targets[0]).package().into()
+}
+
 /// A run's command as a proof report records it: its targets, its exit status and the digest of
 /// its build events.
 fn step(targets: Vec<String>, r: &StagedRun) -> Result<ProofReportStep> {
@@ -247,11 +252,13 @@ pub fn registry_prove(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Ch
         None => false,
     };
     // What cannot be installed is no release: a file of the script in a program's place, or a command that every system has.
+    let mut installs = false;
     if st.member(&st.targets[0]).manifest.kind == "bin" {
         crate::laid::laid_of(&st, &b)?;
+        installs = st.scripts.get(package_of(&st).as_str()).map(|script| script.installs()).transpose()?.is_some_and(|files| !files.is_empty());
     }
     let build = step(st.targets.iter().map(|n| st.label(n, n)).collect(), &b)?;
-    Ok(Proved { build, graph: b.graph, events: b.events_log.expect("the events of a build"), results: results.then_some(packed) })
+    Ok(Proved { build, graph: b.graph, events: b.events_log.expect("the events of a build"), results: results.then_some(packed), installs })
 }
 
 /// The run of the tests that rack registry test runs ([`rack_publish::Tester`]), in the sandbox and from the same staged crate. It runs

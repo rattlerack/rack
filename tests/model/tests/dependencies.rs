@@ -40,6 +40,7 @@ fn record(m: &Manifest) -> CanRecord {
         homepage: String::new(),
         license: String::new(),
         dependencies: m.asks(ReadFrom::Registry),
+        kinds: Default::default(),
         archive: Archive { url: String::new(), sha256: String::new(), size_bytes: 1 },
         source_repo: String::new(),
         source_commit: String::new(),

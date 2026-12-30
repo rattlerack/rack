@@ -60,7 +60,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
             build: ProofReportStep { targets: vec!["//:tincan".into()], exit_code: 0, events_sha256: rack_project::sha256(b"b") },
             graph: graph.clone(),
             events: log_file.clone(),
-            results: results.borrow().then(|| results_file.clone()),
+            installs: false, results: results.borrow().then(|| results_file.clone()),
         })
     };
     let run_of = |graph: Vec<LockedCan>| Tested {

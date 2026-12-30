@@ -150,6 +150,7 @@ impl Library {
             homepage: format!("https://cans.test/{}", self.name),
             license: "Apache-2.0".into(),
             dependencies: self.deps.iter().chain(&self.build_deps).map(|(n, v)| (n.clone(), v.clone())).collect(),
+            kinds: Default::default(),
             archive: Archive { url: can_asset_url(&self.name, &self.version, &d), sha256: d, size_bytes: archive.len() as i64 },
             source_repo: format!("https://github.com/{}/{}", OWNER, self.name),
             source_commit: digest(format!("{}{}", self.name, self.version).as_bytes())[..40].to_string(),

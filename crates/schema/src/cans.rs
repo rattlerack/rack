@@ -25,15 +25,18 @@ const KIND: &str = "cans";
 pub const THIS_RACK: &str = env!("CARGO_PKG_VERSION");
 
 /// The first rack that reads the list, and with it cans under other licences than the first and in versions of more than three
-/// numbers. A later kind of can has a version of its own.
+/// numbers. A later kind of can has a version of its own, such as [`KINDS_RACK`].
 pub const FIRST_RACK: &str = "0.419.0";
+
+/// The first rack that takes a can of each [`CanKind`](crate::CanKind).
+pub const KINDS_RACK: &str = "0.429.0";
 
 /// The field of a record that says which rack it needs.
 const RACK: &str = "rack";
 
 /// The oldest rack that can use what a release itself has. It never changes for a release that is published.
-pub fn rack_for(_: &CanRecord) -> &'static str {
-    FIRST_RACK
+pub fn rack_for(r: &CanRecord) -> &'static str {
+    if r.kinds.is_empty() { FIRST_RACK } else { KINDS_RACK }
 }
 
 /// What a record says before all else: which release it is, and the oldest rack that can use it.
@@ -162,6 +165,7 @@ impl Payload {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CanKind;
 
     fn list(records: &str, owners: &str, proofs: &str) -> Vec<u8> {
         let text = format!(r#"{{"schema":1,"kind":"cans","registryId":"3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42","sequence":1,"catalogPayloadSha256":"{}","cans":[{records}],"owners":{{{owners}}},"proofs":[{proofs}],"previousPayloadSha256":null}}"#, "a".repeat(64));
@@ -191,9 +195,37 @@ mod tests {
         }
     }
 
+    // A record names the kinds of its can. A rack from before the kind passes the release over by the rack that it needs, whatever the word, and uses
+    // the rest; the first that knows the kind reads it, and refuses a word that it does not know.
+    #[test]
+    fn a_record_that_names_kinds_is_read_by_the_racks_that_know_them() {
+        let digest = "b".repeat(64);
+        let record = |name: &str, rack: &str, kinds: &str| {
+            format!(
+                r#"{{"name":"{name}","version":"1.0.0","rack":"{rack}",{kinds}"owner":"alice","description":"d","homepage":"https://example.test/x","license":"MIT","dependencies":{{}},"archive":{{"url":"https://cans.test/{name}/release/1.0.0/{name}.tar.gz","sha256":"{digest}","sizeBytes":1}},"sourceRepo":"https://github.com/alice/x","sourceCommit":"{}","sourcePath":".","supportedToolchains":["0.1.0"],"proofReportSha256ByToolchain":{{"0.1.0":"{digest}"}},"proofReportUrlByToolchain":{{"0.1.0":"https://cans.test/{name}/release/1.0.0/r.json"}},"state":"active","reason":null,"publishedAt":"2026-12-31T00:00:00Z"}}"#,
+                "c".repeat(40)
+            )
+        };
+        let read = |kinds: &str, own: &str| Cans::read(&list(&[record("gnu", FIRST_RACK, ""), record("several", KINDS_RACK, kinds)].join(","), r#""gnu":"alice","several":"alice""#, ""), &Version::of(own));
+        let both = r#""kinds":["installed-files","programs"],"#;
+        for kinds in [both, r#""kinds":["wings"],"#] {
+            let older = read(kinds, "0.419.12296").unwrap();
+            assert_eq!((older.cans.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), older.later().map(Need::told).collect::<Vec<_>>()), (vec!["gnu"], vec![format!("several 1.0.0 needs rack {KINDS_RACK} or newer: update rack")]));
+        }
+        let l = read(both, KINDS_RACK).unwrap();
+        assert_eq!(l.cans[1].kinds.iter().copied().collect::<Vec<_>>(), CanKind::ALL);
+        assert_eq!((rack_for(&l.cans[0]), rack_for(&l.cans[1])), (FIRST_RACK, KINDS_RACK));
+        assert!(!format!("{:?}", l.cans[0].value()).contains("kinds"), "a record of no kind is as it ever was");
+        for (kinds, why) in [(r#""kinds":["wings"],"#, "cans[1].kinds[0]"), (r#""kinds":[],"#, "cans[1].kinds: must name each kind once"), (r#""kinds":["programs","programs"],"#, "must name each kind once")] {
+            let e = read(kinds, KINDS_RACK).unwrap_err().to_string();
+            assert!(e.contains(why), "{kinds}: {e}");
+        }
+    }
+
     // The rack that writes a list reads all of it, and no rack from before the list says that it does.
     #[test]
     fn the_first_rack_is_no_later_than_this_one() {
         assert!(Version::of(FIRST_RACK) <= Version::of(THIS_RACK) && Version::of(FIRST_RACK) > Version::of("0.409.11952"));
+        assert!(Version::of(KINDS_RACK) <= Version::of(THIS_RACK) && Version::of(KINDS_RACK) > Version::of(FIRST_RACK));
     }
 }

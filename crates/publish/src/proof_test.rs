@@ -47,7 +47,7 @@ fn proved(f: &mut Fixture, version: &str, platform: &str, archive: &str, tests: 
             assert!(req.dir.join(name).exists(), "the staged project lacks {name}");
         }
         std::fs::copy(files.join("results.tar.gz"), req.dir.join("results.tar.gz")).unwrap();
-        Ok(Proved { build: step("//:hexbite"), graph: vec![], events: files.join("events.json"), results: Some(req.dir.join("results.tar.gz")) })
+        Ok(Proved { build: step("//:hexbite"), graph: vec![], events: files.join("events.json"), installs: false, results: Some(req.dir.join("results.tar.gz")) })
     };
     // What the build gave is taken before the can's code runs, which is in the tests alone.
     let test_it = |req: &CheckRequest| -> rack_failure::Result<Option<Tested>> {

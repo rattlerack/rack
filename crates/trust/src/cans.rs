@@ -24,7 +24,7 @@ pub struct Places {
 }
 
 /// The place of every release, in the order in which they were published. The catalog lists one that a rack that reads
-/// the catalog alone can use: it reads each version in the record, the licence is one of the first by itself, and the catalog has each release that it asks for.
+/// the catalog alone can use: it reads each version in the record, which names no kind that came later, the licence is one of the first by itself, and the catalog has each release that it asks for.
 /// One in the list needs the newest of the racks that it and the releases that it asks for need.
 pub fn split(releases: &[CanRecord]) -> Places {
     let mut p = Places::default();
@@ -32,7 +32,7 @@ pub fn split(releases: &[CanRecord]) -> Places {
         let first = Expr::parse(&r.license).is_ok_and(|e| e.is_first());
         // A rack from before the list takes three numbers of nine digits at the most, as a toolchain's version is, and refuses a whole
         // catalog for any other.
-        let readable = r.dependencies.values().chain([&r.version]).all(|v| schema::check_version_string(v).is_ok());
+        let readable = r.kinds.is_empty() && r.dependencies.values().chain([&r.version]).all(|v| schema::check_version_string(v).is_ok());
         let found = |(name, version): (&String, &String)| p.catalog.iter().any(|c| &c.name == name && names_release(version, &c.version));
         if first && readable && r.dependencies.iter().all(found) {
             p.catalog.push(r.clone());

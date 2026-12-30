@@ -7,7 +7,7 @@ use rack_failure::{Code, Error, Result};
 use rack_project::MANIFEST_FILE;
 use rack_registry::{Catalogs, Mode, Release, Roots};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Archive, CanRecord, Change, Manifest, ReadFrom, Review, ToolchainManifest, Status, Time, address_part};
+use rack_schema::{CanKind, Archive, CanRecord, Change, Manifest, ReadFrom, Review, ToolchainManifest, Status, Time, address_part};
 use rack_trust::Catalog;
 
 use crate::archive::{archive_name, pack};
@@ -76,6 +76,16 @@ impl Candidate {
     /// The change publication would make, as the ledger names it.
     pub fn kind(&self) -> &'static str {
         if self.attest { rack_schema::CHANGE_ATTEST } else { rack_schema::CHANGE_PUBLISH }
+    }
+
+    /// The same of these kinds, as its build has them: those that its source shows, and with a build script [`CanKind::InstalledFiles`].
+    pub(crate) fn with_kinds(&self, kinds: std::collections::BTreeSet<CanKind>) -> Result<Candidate> {
+        let told: Vec<&CanKind> = kinds.symmetric_difference(&self.record.kinds).collect();
+        let script = self.can.tree.get(rack_project::SCRIPT_FILE).is_some();
+        if told.iter().any(|k| **k != CanKind::InstalledFiles || !script) {
+            return Err(policy_error(RULE_REVIEW, "", format!("the record of {}@{} is not of the kinds that its source is", self.record.name, self.record.version)).with("field", "kinds"));
+        }
+        Ok(Candidate { record: CanRecord { kinds, ..self.record.clone() }, ..self.clone() })
     }
 
     /// The candidate's change with its review and a proof report.
@@ -208,6 +218,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
         homepage: can.metadata.homepage.clone(),
         license: can.metadata.license.clone(),
         dependencies: m.asks(ReadFrom::Registry),
+        kinds: shown_kinds(&can),
         archive: Archive {
             url: asset_url(&s.config.release_registry, &m.name, &m.version, &archive_name(&m.name, &m.version, &digest)),
             sha256: digest.clone(),
@@ -226,9 +237,16 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     };
     let c = Candidate { entry: indexed.data.clone(), can, recipe: v.recipe.clone(), archive, attest: published.is_some(), toolchain: target_toolchain, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
-    // checked build has yet to write.
-    s.ledger.apply(&c.change(&c.review_to_come(published), "", ""))?;
+    // checked build has yet to write, nor on what that build says of a published release, whose kinds are known.
+    let known = c.with_kinds(published.map_or(c.record.kinds.clone(), |p| p.kinds.clone()))?;
+    s.ledger.apply(&known.change(&known.review_to_come(published), "", ""))?;
     Ok(c)
+}
+
+/// The kinds that a can is of by its source. Whether its build script leaves files to install is told by the build.
+fn shown_kinds(can: &crate::policy::Can) -> std::collections::BTreeSet<CanKind> {
+    let programs = can.manifest.kind == "bin" && can.tree.files.iter().any(|f| f.path.starts_with(&format!("{}/", rack_project::BINS)));
+    programs.then_some(CanKind::Programs).into_iter().collect()
 }
 
 /// A version's can as its author has it, or as a recipe packages it.
