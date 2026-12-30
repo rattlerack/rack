@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rack_bazel::{BUILD_LIMITS, Confine, Limits, Sandbox};
+use rack_bazel::{REGISTRY_LIMITS, Confine, Limits, Sandbox};
 use rack_failure::{Code, Failure};
 use rack_project::Workspace;
 use rack_registry::Roots;
@@ -80,7 +80,7 @@ fn real_toolchain() -> Result<(Sandbox, PathBuf, ToolchainManifest), String> {
 
 /// Section 11's build limits, scaled to a test host.
 fn test_limits() -> Limits {
-    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..BUILD_LIMITS }
+    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..REGISTRY_LIMITS }
 }
 
 /// The fixture libraries' archives in a cache folder, with their releases.
@@ -1296,9 +1296,8 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
         manager: &manager,
         sandbox: &sandbox,
         jobs: 4,
-        memory_mb: manager.host.memory_to_plan().unwrap(),
-        limits: manager.host.bounds(BUILD_LIMITS).unwrap(),
-        run_limits: manager.host.bounds(rack_bazel::RUN_LIMITS).unwrap(),
+        memory_mb: manager.host.memory_to_plan(&rack_bazel::NO_LIMITS, None).unwrap(),
+        limits: manager.host.bounds(rack_bazel::NO_LIMITS).unwrap(),
         progress: Default::default(),
         lock_wait: Duration::from_secs(10),
         downloads: None,
@@ -1460,8 +1459,7 @@ fn at_the_registry(script: &dyn Fn(&Path, &Path, &Path) -> String) -> Result<Vec
         jobs: 2,
         memory_mb: 2048,
         // The scratch has room for more than a script may leave.
-        limits: Limits { memory_bytes: Some(4 << 30), scratch_bytes: Some(2 << 30), timeout: Some(Duration::from_secs(60)), ..BUILD_LIMITS },
-        run_limits: rack_bazel::RUN_LIMITS,
+        limits: Limits { memory_bytes: Some(4 << 30), scratch_bytes: Some(2 << 30), timeout: Some(Duration::from_secs(60)), ..REGISTRY_LIMITS },
         progress: Default::default(),
         lock_wait: Duration::from_secs(10),
         downloads: None,

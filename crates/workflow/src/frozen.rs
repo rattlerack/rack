@@ -1547,7 +1547,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         command,
         stdout: Some(stdout),
         stderr: Some(stderr),
-        limits: e.run_limits,
+        limits: e.limits,
         announce: Some(Arc::new(move || started.lock().expect("letting go never panics").let_go())),
         ..Default::default()
     };

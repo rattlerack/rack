@@ -9,6 +9,7 @@ use std::fs;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rack_bazel::{Confine, GIVEN_PATH, KEPT_PATH, Limits, RunResult, Sink, Spec, WORKSPACE_PATH};
 use rack_failure::{Code, Error, Result};
@@ -26,6 +27,8 @@ pub const TRACER: &str = "bin/rattle-trace";
 
 /// The largest trace, some 67 million timed calls: its report takes about as much memory, and ten seconds.
 const TRACE_BYTES: i64 = 1 << 30;
+/// How long a program runs with probes: a trace grows with each call, and a minute of a busy program fills one.
+const LONGEST: Duration = Duration::from_secs(60);
 /// The largest file for a viewer.
 const VIEWER_BYTES: i64 = 256 << 20;
 
@@ -287,7 +290,7 @@ fn run_copy(e: &Env, s: &dyn Confine, name: &str, input: PathBuf, trace: &Path, 
     let mut command = vec![format!("{}{WORKSPACE_PATH}/{name}", s.root())];
     command.extend(args.iter().cloned());
     let tail = Arc::new(Mutex::new(Tail { to: stderr, end: vec![] }));
-    let limits = Limits { file_bytes: Some(TRACE_BYTES), ..e.run_limits };
+    let limits = Limits { file_bytes: Some(TRACE_BYTES), timeout: Some(LONGEST), ..e.limits };
     let spec = Spec { input: Some(input), kept: Some(trace.to_path_buf()), command, stdout: Some(stdout), stderr: Some(tail.clone()), limits, announce: Some(Arc::new(|| ())), ..Spec::default() };
     let res = s.run(e.cancel, &spec)?;
     if res.cancelled {

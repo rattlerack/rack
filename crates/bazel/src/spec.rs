@@ -49,7 +49,7 @@ impl Default for Limits {
 /// What a sandbox's memory is bounded by, which an error tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MemoryBy {
-    /// The most that rack gives anywhere.
+    /// A number of rack's own.
     #[default]
     Rack,
     /// What the machine has.
@@ -73,7 +73,8 @@ const BESIDE_THE_SCRATCH: i64 = 2 << 30;
 const PIDS_PER_GIB: i64 = 1024;
 /// The most that Linux takes for a limit of processes and threads.
 const MOST_PIDS: i64 = 4 << 20;
-/// The least memory with which anything is run confined: some of it has to be left for the scratch.
+/// The least memory with which anything is run confined: Bazel and one step need about as much, and a scratch in memory
+/// needs some of it.
 const LEAST_MEMORY: i64 = BESIDE_THE_SCRATCH + (512 << 20);
 
 fn gib(bytes: i64) -> String {
@@ -134,15 +135,19 @@ impl Limits {
     fn memory_said(&self) -> String {
         let Some(bytes) = self.memory_bytes else { return "It has no limit of its own, and other programs may have left it little".into() };
         format!("Its limit is {} GiB, ", gib(bytes)) + &match self.memory_by {
-            MemoryBy::Rack => "the most that rack gives a build".to_string(),
+            MemoryBy::Rack => "the most that the registry gives a build".to_string(),
             MemoryBy::Machine => format!("this machine's memory less the {} GiB that rack leaves to the rest", gib(LEFT_TO_THE_MACHINE)),
             MemoryBy::Cgroup => "what the cgroup that rack runs in may have, less a little for rack itself".to_string(),
         } + ", and other programs may have left it less"
     }
 }
 
-/// A build's or a test's limits: 32 GiB of memory, 1024 processes and threads, 12 CPUs, a 16 GiB
-/// scratch tmpfs and 4 hours (N10). On Linux a smaller machine or cgroup gives less memory ([`Limits::within`]).
+/// The limits of a build, a test or a check on a person's own computer: none, as Cargo has none. What the computer has is still one, so that
+/// what runs away ends before the computer does ([`Limits::within`], [`Limits::within_mac`]).
+pub const NO_LIMITS: Limits = Limits { memory_bytes: None, memory_by: MemoryBy::Rack, pids: None, cpus: None, scratch_bytes: None, file_bytes: None, output_bytes: None, timeout: None };
+
+/// The limits of the registry's builds and tests of a can, whose code nobody there knows: 32 GiB of memory, 1024 processes and threads, 12 CPUs,
+/// 16 GiB of scratch and 4 hours (N10). On Linux a smaller machine or cgroup gives less memory ([`Limits::within`]).
 ///
 /// The processes and threads are about twice what 12 jobs can ask for at once, by thread counts sampled
 /// on 2026-12-25 with toolchain 0.3.58, which may lie a little below the true peaks: 12 proof
@@ -157,7 +162,7 @@ impl Limits {
 ///
 /// The time is for a large program with every proof checked from nothing: about two hours are expected of
 /// one of 40 crates on 4 processors, and its longest single step does not get shorter with more of them.
-pub const BUILD_LIMITS: Limits = Limits {
+pub const REGISTRY_LIMITS: Limits = Limits {
     memory_bytes: Some(32 << 30),
     memory_by: MemoryBy::Rack,
     pids: Some(1024),
@@ -168,12 +173,12 @@ pub const BUILD_LIMITS: Limits = Limits {
     timeout: Some(Duration::from_secs(4 * 60 * 60)),
 };
 
-/// A program run's limits: the same bounds, for 60 seconds (N10).
-pub const RUN_LIMITS: Limits = Limits { timeout: Some(Duration::from_secs(60)), ..BUILD_LIMITS };
+/// The most memory that Bazel plans the steps of the registry's builds for.
+pub const REGISTRY_PLANNED_MEMORY: u64 = 12 << 30;
 
-/// The limits of the sandbox the probe makes: the build's, for ten seconds, so that a probe
+/// The limits of the sandbox the probe makes: a person's build's, for ten seconds, so that a probe
 /// establishes exactly the limits a build gets.
-pub const PROBE_LIMITS: Limits = Limits { timeout: Some(Duration::from_secs(10)), ..BUILD_LIMITS };
+pub const PROBE_LIMITS: Limits = Limits { timeout: Some(Duration::from_secs(10)), ..NO_LIMITS };
 
 // Paths inside the sandbox. On Linux they are fixed, so that builds are reproducible wherever the
 // toolchain and the project lie on the host (S05). A Mac cannot give a process a file system of its own:
@@ -579,28 +584,46 @@ pub fn read_links(export_dir: &Path, tree: &str) -> Result<BTreeMap<String, Stri
 mod tests {
     use super::*;
 
-    /// A build, a run and rack doctor's probe have the same memory and scratch, and the pages give both.
+    const REFERENCE: &str = include_str!("../../../docs/reference/cli.md");
+    const REGISTRY: &str = include_str!("../../../docs/reference/registry.md");
+    const TROUBLE: &str = include_str!("../../../docs/how-to/troubleshoot.md");
+
+    /// The registry's limits are on its own page, as rack holds to them, and no page gives a person's build one of them.
     #[test]
-    fn the_documentation_gives_the_memory_and_the_scratch() {
-        for limits in [BUILD_LIMITS, RUN_LIMITS, PROBE_LIMITS] {
-            assert_eq!((limits.memory_bytes, limits.scratch_bytes), (Some(32 << 30), Some(16 << 30)));
-        }
-        for (page, says) in [
-            (include_str!("../../../docs/reference/cli.md"), &["with these limits: 32 GiB of memory,", "16 GiB of output."][..]),
-            (include_str!("../../../docs/reference/release.md"), &["| Sandbox | 32 GiB of memory,", "16 GiB of output and scratch;"]),
-            (include_str!("../../../docs/how-to/troubleshoot.md"), &["- **Memory**: 32 GiB,", "- **Scratch space**: 16 GiB,"]),
+    fn the_documentation_gives_the_registrys_limits() {
+        let l = REGISTRY_LIMITS;
+        let whole = |bytes: Option<i64>| bytes.unwrap() >> 30;
+        let (cpus, pids, output) = (l.cpus.unwrap(), l.pids.unwrap(), l.output_bytes.unwrap() >> 20);
+        for says in [
+            format!("| Time | {} hours |", l.timeout.unwrap().as_secs() / 3600),
+            format!("| Memory | {} GiB |", whole(l.memory_bytes)),
+            format!("| Processors | {cpus} |"),
+            format!("| Processes and threads | {pids} at once |"),
+            format!("| Files that it writes | {} GiB in all, {} GiB in one |", whole(l.scratch_bytes), whole(l.file_bytes)),
+            format!("| Output | {output} MiB |"),
         ] {
-            for says in says {
-                assert!(page.contains(says), "{says}");
+            assert!(REGISTRY.contains(&says), "{says}");
+        }
+        for page in [REFERENCE, TROUBLE, include_str!("../../../docs/reference/release.md"), include_str!("../../../docs/how-to/install-rack.md"), include_str!("../../../docs/how-to/use-a-workspace.md")] {
+            for gone in [format!("{} GiB of memory", whole(l.memory_bytes)), format!("{pids} processes"), format!("{} hours a build", l.timeout.unwrap().as_secs() / 3600), "seconds a run".into(), format!("{} GiB of scratch", whole(l.scratch_bytes)), "kept in memory until".into()] {
+                assert!(!page.contains(&gone), "{gone}");
             }
         }
-        // What a smaller computer gives, by the example of the reference.
-        let small = BUILD_LIMITS.within(11980 << 20, None);
-        let says = format!("a build gets {} GiB, and may write {}. Where\nless than {} GiB is left for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(small.memory_bytes.unwrap()), gib(small.scratch_bytes.unwrap()), gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE));
-        let left = format!("the computer's memory less {} GiB, or the limit of the cgroup that rack runs in, such as a container's, less {} MiB", gib(LEFT_TO_THE_MACHINE), LEFT_TO_RACK >> 20);
-        for says in [says, left, format!("all of that but {} GiB", gib(BESIDE_THE_SCRATCH))] {
-            assert!(include_str!("../../../docs/reference/cli.md").contains(&says), "{says}");
+    }
+
+    /// The reference gives what holds a build on a person's computer: what the computer has.
+    #[test]
+    fn the_documentation_gives_what_the_computer_bounds() {
+        let on = |gib: u64| NO_LIMITS.within(gib << 30, None);
+        for says in [
+            format!("the computer's memory less {} GiB, or the limit of the cgroup that rack runs in, such as a container's, less {} MiB", gib(LEFT_TO_THE_MACHINE), LEFT_TO_RACK >> 20),
+            format!("less than {} GiB for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE)),
+            format!("1,{:03} for each GiB of that memory", PIDS_PER_GIB - 1000),
+        ] {
+            assert!(REFERENCE.contains(&says), "{says}");
         }
+        assert_eq!((on(8).pids, on(16).pids, on(8192).pids), (Some(7 << 10), Some(15 << 10), Some(MOST_PIDS)));
+        assert_eq!(on(16), Limits { memory_bytes: Some(15 << 30), memory_by: MemoryBy::Machine, pids: Some(15 << 10), ..NO_LIMITS });
     }
 
     /// A build that ran out of memory says how much of it the scratch took, where that is memory, and names fewer
@@ -609,11 +632,11 @@ mod tests {
     fn a_build_out_of_memory_names_what_its_scratch_took() {
         let said = |scratch_held, jobs| {
             let ran = RunResult { exit_code: 1, oom_kills: 1, scratch_held, ..RunResult::default() };
-            let e = ran.limit_reached("bazel test", &BUILD_LIMITS, jobs, "").unwrap();
+            let e = ran.limit_reached("bazel test", &REGISTRY_LIMITS, jobs, "").unwrap();
             (e.to_string(), e.hinted().unwrap().to_string())
         };
         let (message, hint) = said(Some(5681 << 20), 12);
-        assert!(message.ends_with("Its limit is 32 GiB, the most that rack gives a build, and other programs may have left it less. The files that it wrote are kept in memory until it ends, and took up to 5.5 GiB"), "{message}");
+        assert!(message.ends_with("Its limit is 32 GiB, the most that the registry gives a build, and other programs may have left it less. The files that it wrote are kept in memory until it ends, and took up to 5.5 GiB"), "{message}");
         assert!(hint.contains("`taskset -c 0-3`"), "{hint}");
         for (jobs, cpus) in [(5, "0-3"), (4, "0-1"), (3, "0"), (2, "0")] {
             assert!(said(None, jobs).1.contains(&format!("`taskset -c {cpus}`")), "{jobs}");
@@ -626,7 +649,7 @@ mod tests {
     /// room is the remedy, and no larger bound.
     #[test]
     fn a_full_disk_is_named() {
-        let none = Limits { scratch_bytes: None, ..BUILD_LIMITS };
+        let none = Limits { scratch_bytes: None, ..REGISTRY_LIMITS };
         let ran = |least| RunResult { exit_code: 1, least_room: Some(least), scratch_disk: Some("/home/u/.cache/rattlerack/scratch".into()), ..RunResult::default() };
         let e = ran(1 << 20).limit_reached("bazel build", &none, 4, "").unwrap();
         assert!(e.code == Code::Unfinished && e.message.starts_with("bazel build had no room left for its files: the disk that holds rack's folder for them, /home/u/.cache/rattlerack/scratch, is full, so it did not finish, and that decides nothing"), "{e}");
@@ -641,10 +664,10 @@ mod tests {
         const GIB: u64 = 1 << 30;
         let said = |machine, cap| {
             let ran = RunResult { exit_code: 1, oom_kills: 1, ..RunResult::default() };
-            ran.limit_reached("bazel build", &BUILD_LIMITS.within(machine, cap), 1, "").unwrap().to_string()
+            ran.limit_reached("bazel build", &REGISTRY_LIMITS.within(machine, cap), 1, "").unwrap().to_string()
         };
         for (machine, cap, says) in [
-            (64 * GIB, None, "Its limit is 32 GiB, the most that rack gives a build,"),
+            (64 * GIB, None, "Its limit is 32 GiB, the most that the registry gives a build,"),
             (12 * GIB, Some(64 * GIB), "Its limit is 11 GiB, this machine's memory less the 1 GiB that rack leaves to the rest,"),
             (64 * GIB, Some(10 * GIB), "Its limit is 9.8 GiB, what the cgroup that rack runs in may have, less a little for rack itself,"),
         ] {
@@ -656,47 +679,23 @@ mod tests {
             (64 * GIB, Some(2 * GIB), "the cgroup that rack runs in has 2 GiB of memory for rack, and nothing is run confined with less than 2.8 GiB"),
             (64 * GIB, Some(0), "the cgroup that rack runs in has 0 GiB"),
         ] {
-            let e = BUILD_LIMITS.within(machine, cap).validate().unwrap_err();
+            let e = REGISTRY_LIMITS.within(machine, cap).validate().unwrap_err();
             assert!(e.code == Code::UnsupportedHost && e.to_string().contains(says), "{e}");
         }
         for (machine, cap) in [(7 * GIB / 2, None), (64 * GIB, Some(11 * GIB / 4))] {
-            let least = BUILD_LIMITS.within(machine, cap);
+            let least = REGISTRY_LIMITS.within(machine, cap);
             assert!(least.validate().is_ok() && least.scratch_bytes == Some(512 << 20), "{least:?}");
-        }
-    }
-
-    /// The pages that say how much memory a build takes give the scratch's bound as rack holds to it.
-    #[test]
-    fn the_documentation_gives_the_memory_that_the_scratch_takes() {
-        let says = format!("up to {} GiB", BUILD_LIMITS.scratch_bytes.unwrap() >> 30);
-        for page in [include_str!("../../../docs/reference/cli.md"), include_str!("../../../docs/how-to/install-rack.md"), include_str!("../../../docs/how-to/troubleshoot.md")] {
-            assert!(page.lines().any(|line| line.contains("kept in memory") && line.contains(&says)), "{says}");
         }
     }
 
     /// The failure says how long the run could take, and one that ended for something else says that.
     #[test]
     fn a_run_past_its_time_names_the_limit() {
+        let minute = Limits { timeout: Some(Duration::from_secs(60)), ..NO_LIMITS };
         let ended = |timed_out, limits| RunResult { exit_code: 137, timed_out, output_exceeded: !timed_out, ..Default::default() }.watchdog_ended("bazel test", limits).unwrap().to_string();
-        assert!(ended(true, &BUILD_LIMITS).contains("bazel test was ended: it ran past rack's limit of 4 hours, "), "{}", ended(true, &BUILD_LIMITS));
-        assert!(ended(true, &RUN_LIMITS).contains("it ran past rack's limit of 60 seconds, "));
-        assert!(ended(false, &BUILD_LIMITS).contains("bazel test was ended: it wrote more output than its limit, "));
-        assert!(RunResult::default().watchdog_ended("bazel test", &BUILD_LIMITS).is_none());
-    }
-
-    /// The pages that a person looks the limits up in give the ones that rack holds to.
-    #[test]
-    fn the_documentation_gives_the_time_limits() {
-        let (build, run) = (BUILD_LIMITS.timeout.unwrap(), RUN_LIMITS.timeout.unwrap());
-        let hours = build.as_secs() / 3600;
-        let limits = format!("{hours} hours a build, {} seconds a run", run.as_secs());
-        assert_eq!(Duration::from_secs(hours * 3600), build);
-        for (page, says) in [
-            (include_str!("../../../docs/reference/cli.md"), &limits),
-            (include_str!("../../../docs/reference/release.md"), &limits),
-            (include_str!("../../../docs/how-to/troubleshoot.md"), &format!("A build or check that passes {hours} hours")),
-        ] {
-            assert!(page.contains(says.as_str()), "{says}");
-        }
+        assert!(ended(true, &REGISTRY_LIMITS).contains("bazel test was ended: it ran past rack's limit of 4 hours, "), "{}", ended(true, &REGISTRY_LIMITS));
+        assert!(ended(true, &minute).contains("it ran past rack's limit of 60 seconds, "));
+        assert!(ended(false, &REGISTRY_LIMITS).contains("bazel test was ended: it wrote more output than its limit, "));
+        assert!(RunResult::default().watchdog_ended("bazel test", &REGISTRY_LIMITS).is_none());
     }
 }

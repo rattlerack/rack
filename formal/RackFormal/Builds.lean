@@ -6,9 +6,10 @@ In which builds rack takes the members of a workspace, of sections 8.2 and 8.3
 (F22). rack's crates/project follows these definitions; a defect is fixed here
 first.
 
-One build has one scratch, and a large workspace does not fit it. So a member
-that is large by its rack.toml has a build of its own, after all that it uses,
-and those that are not share one wherever they can. What a build proved is
+A build counts for its members only when all of it passed. So a member that is
+large by its rack.toml, whose proofs take long, has a build of its own, after
+all that it uses, and a failure elsewhere loses none of them; those that are
+not large share one wherever they can. What a build proved is
 given to those after it. Which members there are, their order and what each
 uses are read outside the model (`Rack.Workspace.decide` gives the order).
 -/

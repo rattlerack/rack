@@ -36,15 +36,24 @@ fn cpus() -> i32 {
     1
 }
 
-/// What the project commands run with on this host.
+/// What the project commands run with on this host: as much as it has.
 pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Result<Env<'a>> {
+    env_within(ctx, m, rack_bazel::NO_LIMITS, None)
+}
+
+/// What the registry's builds and tests of a can run with, and `rack can prepare` before them: the registry's limits.
+pub(crate) fn registry_env<'a>(ctx: &'a Context, m: &'a Manager) -> Result<Env<'a>> {
+    env_within(ctx, m, rack_bazel::REGISTRY_LIMITS, Some(rack_bazel::REGISTRY_PLANNED_MEMORY))
+}
+
+/// What a command runs with within `limits`, its steps planned for no more than `planned` bytes of memory.
+fn env_within<'a>(ctx: &'a Context, m: &'a Manager, limits: rack_bazel::Limits, planned: Option<u64>) -> Result<Env<'a>> {
     Ok(Env {
         manager: m,
         sandbox: ctx.sandbox,
-        jobs: rack_bazel::BUILD_LIMITS.cpus.map_or(cpus(), |most| cpus().min(most)),
-        memory_mb: m.host.memory_to_plan()?,
-        limits: m.host.bounds(rack_bazel::BUILD_LIMITS)?,
-        run_limits: m.host.bounds(rack_bazel::RUN_LIMITS)?,
+        jobs: limits.cpus.map_or(cpus(), |most| cpus().min(most)),
+        memory_mb: m.host.memory_to_plan(&limits, planned)?,
+        limits: m.host.bounds(limits)?,
         progress: m.progress.clone(),
         lock_wait: m.lock_wait,
         downloads: None,
@@ -938,7 +947,8 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     let out = s.path("out", &out)?;
     let m = s.manager()?;
     let downloads = s.line.one("downloads").map(|dir| s.path("downloads", dir)).transpose()?;
-    let (e, dir) = (Env { downloads: downloads.as_deref(), ..workflow_env(s.ctx, m)? }, s.ctx.cwd()?);
+    // It shows what the registry will see, so it has the registry's limits.
+    let (e, dir) = (Env { downloads: downloads.as_deref(), ..registry_env(s.ctx, m)? }, s.ctx.cwd()?);
     if let Some(which) = which {
         return prepare_together(s, &e, &dir, &which, &out);
     }

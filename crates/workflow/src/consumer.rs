@@ -25,12 +25,10 @@ pub struct Env<'a> {
     pub manager: &'a Manager,
     /// Makes the sandbox; it fails closed on an unsupported host.
     pub sandbox: &'a dyn Fn() -> Result<Box<dyn Confine>>,
-    /// Bazel's sizing; `limits` bound a build or test, and `run_limits` a program's run
-    /// (section 11, N10).
+    /// Bazel's sizing, and the limits of a build, a test or a program's run (section 11, N10).
     pub jobs: i32,
     pub memory_mb: i64,
     pub limits: Limits,
-    pub run_limits: Limits,
     /// Where a command reports what it does.
     pub progress: Progress,
     /// Bounds the wait for another operation on the project.

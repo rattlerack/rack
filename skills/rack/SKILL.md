@@ -89,7 +89,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 | `STALE_LOCK` | Run `rack lock`. It is needed after a change of `rack.toml`, and after the first test is written or the last one removed. |
 | `STALE_LOCK`, and a generated file was edited by hand | Put what you wanted into `rack.toml`, then run `rack lock --regenerate`, which keeps a copy of the edit |
 | `PROOF_FAILED`, `BUILD_FAILED`, `TEST_FAILED` | Read `error.details.failures` |
-| `UNFINISHED` | Something ended it before it had an answer, which says nothing of the code or its proofs: change neither. The message names what. Free memory, and run it again; for a full scratch space, build the members it uses first, with `--member`. |
+| `UNFINISHED` | Something ended it before it had an answer, which says nothing of the code or its proofs: change neither. The message names what. Free memory, or room on the disk where it says that this is full, and run it again. |
 | `INVALID_MANIFEST`, `INVALID_ARGUMENT` | The message names the field or the flag |
 | `UNSUPPORTED_HOST` | rack can't make its sandbox. If your tool runs commands in a sandbox too, ask the person to let `rack` run outside it. |
 | `NETWORK` | `rack lock`, `rack add` and a first `rack fetch` need the network. After that, `rack --offline check` and `rack --offline build` need none. |

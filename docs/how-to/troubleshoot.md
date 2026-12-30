@@ -40,7 +40,7 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
 - **os**: a warning, not a failure: rack is not tested on this distribution. The other checks say whether it has
   what a build needs.
 - **cpu, memory, disk**: on Linux, rack needs x86-64 with AVX2, with 12 GiB of memory
-  for complete checked builds and 10 GiB of disk for rack: free, or already holding its toolchains and cache.
+  for complete checked builds and 15 GiB of disk for rack: free, or already holding its toolchains and cache.
   `doctor` reports what this host has. Its memory check fails below 11 GiB, since a machine with 12 GiB
   reports somewhat less.
 - **"nothing is run confined with less than"**: the computer, or the cgroup or container that rack runs in, has too little memory for any build. The
@@ -284,26 +284,21 @@ A command that you end yourself, with Ctrl-C, is `CANCELLED` (exit 130).
 
 ### A limit that stops a build
 
-A build or check that passes 4 hours, or writes more output than it may, is stopped. Three other limits make a step of it
-fail, or Bazel itself, and rack then names the limit and not the step:
+Two bounds and a full disk make a step of a build fail, or Bazel itself, and rack then names that and not the step:
 
 ```text
-error: bazel build reached rack's limit of 1024 processes and threads, so it did not finish, and that decides nothing about the code or its proofs
+error: bazel build reached rack's limit of 15360 processes and threads, so it did not finish, and that decides nothing about the code or its proofs
 error: bazel build ran out of memory, so it did not finish, and that decides nothing about the code or its proofs: ...
-error: bazel build filled its scratch space of 16 GiB, so it did not finish, and that decides nothing about the code or its proofs. ...
+error: bazel build had no room left for its files: the disk that holds rack's folder for them, ..., is full, so it did not finish, and that decides nothing about the code or its proofs. ...
 ```
 
-- **Processes and threads**: 1024 at once. rack's own builds need about half of that at most, so look first for a test of yours
+- **Processes and threads**: 1,024 for each GiB of memory that the build may have. rack's own builds need far fewer, so look first for a test of yours
   that starts many.
-- **Memory**: 32 GiB, or [on Linux what the computer or its cgroup can give](../reference/cli.md#confinement) if that is less: the error says which it was. Other programs
-  may leave it less still, so close what else uses memory, another rack among them. In a container or a cgroup, raise its limit.
-  On Linux, what a build writes is kept in memory until it ends, up to 16 GiB, and the error says how much that was. The rest is
-  what the proofs took: the largest theorem of a large crate can take more than 5 GiB. rack checks fewer proofs at once where there is
+- **Memory**: [what the computer or its cgroup can give](../reference/cli.md#confinement): the error says which it was. Other programs
+  may leave it less, so close what else uses memory, another rack among them. In a container or a cgroup, raise its limit.
+  The largest theorem of a large crate can take more than 5 GiB. rack checks fewer proofs at once where there is
   less memory, by what the computer has, or by the limit of the cgroup that rack runs in, such as a container's. It does not know what other programs take.
-- **Scratch space**: 16 GiB, for all that one build writes: what it makes of every crate, and the files of its tests. A build of
-  [`rack verify --proof-files`](../reference/cli.md#proof-files) that proves the toolchain's library has 22 GiB. It takes nothing of
-  your disk on Linux, where it is memory: a computer with less than that has less of it, and closing other programs gives no more.
-  [Prove less at once](#a-build-that-fills-its-scratch-space).
+- **The disk**: see [below](#a-full-disk).
 
 For the first two, fewer CPUs need less at once: `taskset -c 0-3 rack build` builds on four, and `taskset -c 0-1 rack build` on two. It takes longer, and gives the same result.
 What it saves is mostly that fewer proofs run side by side. On one CPU each runs alone, and if that is still too much, only more memory helps.
@@ -321,18 +316,13 @@ It takes longer, and proves the same;
 the first build after you set it, or take it out, proves that theorem again. Leave it out of a crate that builds without it:
 it needs rack 0.337 or newer, and [an older rack refuses a published can that has it](../reference/registry.md#a-can-with-a-key-that-an-older-rack-does-not-know).
 
-### A build that fills its scratch space
+### A full disk
 
-`scratchLeft` in the message is the fewest bytes that were free. On a Mac a full scratch space still shows some, about 32 MiB of the 16 GiB, which
-nothing can use. The command may have failed for a reason of its own too, such as a proof that does not check: a run with room to spare shows it.
+While it runs, a build writes what it makes of every crate, and the files of its tests, on the disk that the message names. For the smallest crate, proved from nothing, that
+is about 4.5 GB, and for a large one 10 GB or more. All of it goes when the build ends. `scratchLeft` in the message is the fewest bytes that were free.
 
-- **In a workspace**, look at the member that rack names, whose proofs take the most of it. Put `large = true` in its `rack.toml`, above
-  `[dependencies]`, and run `rack lock`: rack then proves it in [a build of its own](../reference/cli.md#large-members).
-- **When a member that is large already fills a build by itself**, the bound stays the same, so give the build less. If only `rack test` or
-  `rack verify` fills it, move tests of what the crate makes public into a library of their own that uses it: they are then proved in another build.
-  If `rack build` fills it too, split the crate into several.
-- **Where rack names the toolchain's library or the cans**, no member is to blame. Give the build less of your own: put `large = true` in the members that
-  prove the most, so that they are proved in others.
-- **Where rack names nothing**, prove less at once: `rack build --member NAME`, those that others use first. The next build takes their
-  proofs, which needs less room than proving them.
-- **In `rack test`**, look for a test that writes large files, and have it write less.
+- Free some room on that disk, and run the command again. [`rack cache prune`](../reference/cli.md#what-rack-keeps-and-clears) removes what rack no longer needs.
+- On Linux, set `XDG_CACHE_HOME` to a folder on a larger disk: all of rack's cache is then there.
+- In `rack test`, look for a test that writes without end.
+
+The command may have failed for a reason of its own too, such as a proof that does not check: a run with room to spare shows it.

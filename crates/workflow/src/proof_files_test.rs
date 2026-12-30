@@ -22,6 +22,9 @@ const LEFT: [&str; 6] = [
     "app.verdict.cache",
 ];
 
+/// A command, and the bound of its scratch.
+type Asked = (Vec<String>, Option<i64>);
+
 #[derive(Clone, Default)]
 struct Played {
     /// What it does not leave of them.
@@ -31,7 +34,7 @@ struct Played {
     /// Cancels the command once the run has ended.
     cancels: Option<Cancel>,
     /// The command line of each build, and its scratch.
-    ran: Arc<Mutex<Vec<(Vec<String>, Option<i64>)>>>,
+    ran: Arc<Mutex<Vec<Asked>>>,
 }
 
 impl Confine for Played {
@@ -115,7 +118,7 @@ fn every_steps_files_are_kept_with_a_list_in_the_order_of_a_recheck() {
         assert!(fs::read_to_string(r.trust_report_path).unwrap().contains("Its standard library and logic were proved here too."));
     }
     assert_eq!(names(&at), ["empty", "new"], "something is left beside them");
-    assert!(played.ran.lock().unwrap().iter().all(|(argv, scratch)| argv.contains(&"--define=checked=off".to_string()) && *scratch > rack_bazel::BUILD_LIMITS.scratch_bytes));
+    assert!(played.ran.lock().unwrap().iter().all(|(argv, scratch)| argv.contains(&"--define=checked=off".to_string()) && *scratch > rack_bazel::REGISTRY_LIMITS.scratch_bytes));
 }
 
 // A toolchain that can take proof results has its steps leave records beside the proof files, and both are read from what the run left.
@@ -135,7 +138,7 @@ fn nothing_is_kept_unasked() {
     let (played, before) = (Played::default(), names(dir.parent().unwrap()));
     let r = run(&f, &played, &dir, None).unwrap();
     let ran = played.ran.lock().unwrap();
-    assert!(ran.len() == 1 && ran[0].1 == rack_bazel::BUILD_LIMITS.scratch_bytes && !ran[0].0.contains(&"--define=checked=off".to_string()) && ran[0].0.contains(&"--define=compiled=off".to_string()) && !ran[0].0.iter().any(|w| w.contains("proof-files")), "{ran:?}");
+    assert!(ran.len() == 1 && ran[0].1 == rack_bazel::REGISTRY_LIMITS.scratch_bytes && !ran[0].0.contains(&"--define=checked=off".to_string()) && ran[0].0.contains(&"--define=compiled=off".to_string()) && !ran[0].0.iter().any(|w| w.contains("proof-files")), "{ran:?}");
     assert_eq!(names(dir.parent().unwrap()), before);
     let left: Vec<String> = names(r.trust_report_path.parent().unwrap().parent().unwrap()).into_iter().filter(|n| n.starts_with(rack_project::TEMP_PREFIX)).collect();
     assert!(left.is_empty(), "{left:?}");

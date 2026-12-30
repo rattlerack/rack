@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use rack_bazel::{BUILD_LIMITS, Limits, Sandbox, Workspace, build, test};
+use rack_bazel::{REGISTRY_LIMITS, Limits, Sandbox, Workspace, build, test};
 use rack_e2e::*;
 use rack_failure::Code;
 use rack_registrytest::{Catalog, Outcome, REGISTRY_HOST, TOOLCHAIN_HOST, root};
@@ -12,7 +12,7 @@ use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::{Cancel, archive_policy, catalog_policy};
 
 fn limits() -> Limits {
-    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..BUILD_LIMITS }
+    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..REGISTRY_LIMITS }
 }
 
 fn targets(t: &[&str]) -> Vec<String> {

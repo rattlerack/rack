@@ -165,20 +165,24 @@ with their name in `details.field`.
 ### Confinement
 
 Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox, but for a [build script](#build-scripts)
-(on Linux bubblewrap with fresh namespaces, read-only inputs, bounded scratch and, for `trace`, one file of at most 1 GiB for the trace, inside a cgroup v2 of its own;
-on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)),
-with these limits: 32 GiB of memory, 1024 processes and threads, 12 cores,
-4 hours a build, 60 seconds a run, 16 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
-the limit is there to stop a program that starts others without end. On Linux what a build or a check writes is kept in memory until it ends, up to 16 GiB, and counts among the 32:
-[a large crate needs more memory for it](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
+(on Linux bubblewrap with fresh namespaces, read-only inputs and, for `trace`, one file of at most 1 GiB for the trace, inside a cgroup v2 of its own;
+on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)).
 
-On Linux the memory is also bounded by what there is: the computer's memory less 1 GiB, or the limit of the cgroup that rack runs in, such as a container's, less 256 MiB.
-What is written may take all of that but 2 GiB. So on a computer of 12 GiB, which reports about 11.7, a build gets 10.7 GiB, and may write 8.7. Where
-less than 2.5 GiB is left for the sandbox, as on a computer with less than 3.5 GiB, nothing is run, and the error is `UNSUPPORTED_HOST`. On a Mac these bounds stay 32 and 16 GiB, since what is written is on the disk, and macOS swaps memory.
+rack sets no limit on how long a build or a program takes, except under [`rack trace`](#a-trace), on the processors it uses, or on how much it writes and says. What it writes
+while it runs lies on the disk, on Linux in [rack's cache](#files) and on a Mac in your folder for temporary files, and goes when it ends. Two bounds follow from
+what the computer has, so that a build that runs away is stopped before the computer is:
 
-A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
-Bazel starts only as many steps at once as fit in 12 GiB of memory, by an estimate of each. Where there is less, it is told less: the memory of the computer,
-or of the cgroup that rack runs in, less 6 GiB for what a build takes besides its steps (1 GiB on a Mac). On a Mac rack measures memory and processes, and Bazel is told how many cores to use while nothing holds it to that.
+- **Memory.** On Linux, the computer's memory less 1 GiB, or the limit of the cgroup that rack runs in, such as a container's, less 256 MiB. With
+  less than 2.5 GiB for the sandbox, as on a computer with less than 3.5 GiB, nothing is run, and the error is `UNSUPPORTED_HOST`. On a Mac, as much as the computer has, compressed and swapped memory included.
+- **Processes and threads.** 1,024 for each GiB of that memory, so about 7,000 on a computer of 8 GiB. A build needs about 35 for each step that it runs at once:
+  the bound is there to stop a program that starts others without end.
+
+A build or check that one of them stops, or a full disk, [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). On a Mac rack measures both ten times a second.
+
+Bazel starts as many steps at once as rack may use processors, which `taskset` lowers on Linux, and no more than fit in memory by an estimate of each. For
+that it is told of the memory of the computer, or of the cgroup that rack runs in, less 2 GiB for what a build takes besides its steps, or 1 GiB on a Mac.
+
+The registry's own builds of a can, and `rack can prepare`, [have limits](registry.md#what-a-cans-build-may-take).
 
 For the cgroup on Linux rack starts itself in a scope of its own, which your systemd
 user session gives it. You have that session when you log in on the console, over SSH or in a desktop session.
@@ -282,7 +286,7 @@ build, when all of these are the same as then:
   and every member's `rack.toml`, `MODULE.bazel` and `BUILD.bazel`;
 - `rack.lock`, byte for byte;
 - the toolchain;
-- the build's options: what is built, and the limits and number of jobs that rack gives Bazel. The jobs follow from the
+- the build's options: what is built, and the number of jobs that rack gives Bazel. The jobs follow from the
   processors that rack may run on, so on Linux `taskset` can change them. The memory that Bazel is told of is not among them, since
   it only orders the steps;
 - rack's version;
@@ -354,9 +358,9 @@ sed "s|^|$PWD/DIR/|" DIR/NAME.order | xargs path/to/rattle/bootstrap/recheck/rec
 It fails when what a file proves has changed. A file also has a section that only serves a reader, which it does not check.
 
 Proving the logic and the library costs the same for every project. With toolchain 0.27.376, on a computer with 8 processors, a
-small program took 7 to 8 minutes, and with 4 processors 18, and up to 17 GB of memory, 7 GB of them for what the run writes until
-it ends. The largest step, the theorem of `core`, takes more than 7 GB by itself. A larger project adds to that what it needs for
-itself, so have 20 GB of memory at the least. Without the option, a small program takes about half a minute.
+small program took 7 to 8 minutes, and with 4 processors 18. It takes about 10 GB of memory, and 7 GB of the disk for what the run writes until
+it ends. The largest step, the theorem of `core`, takes more than 7 GB of memory by itself. A larger project adds to that what it needs for
+itself. Without the option, a small program takes about half a minute.
 
 DIR then has 4.4 GB in about 8,000 files, nearly all of them the library's. rack asks for 8 GiB of free space where DIR is to be,
 since it holds the files twice for a moment, and refuses to start with less.
@@ -372,7 +376,7 @@ A program with [large members](#large-members) is proved in several builds, one 
    once in the command.
 3. DIR gets its name once every build has passed and each folder in the lists is there with its files.
 
-A build that proves the logic and the library has 22 GiB of scratch space, and any other 16 GiB. On the disk of DIR rack then asks for 12 GiB of free
+On the disk of DIR rack then asks for 12 GiB of free
 space, since the library's results stay beside the files until the last build ends.
 
 The toolchain has to be able to keep the files of such builds. Rattle toolchain 0.27.376 and older cannot: with them one build proves everything,
@@ -431,7 +435,7 @@ arguments, from 0, or `result`. A wrong one gives nonsense, or crashes the trace
 
 `--viewer FILE` also writes the trace as Trace Event Format JSON, without what took under 10 microseconds, and replaces FILE.
 
-The program has 60 seconds, as with `rack run`, and is given none of your files. No file that it writes may pass 1 GiB, the trace among them, which is about 67 million
+The program has 60 seconds, so that its trace stays one to read, and is given none of your files. No file that it writes may pass 1 GiB, the trace among them, which is about 67 million
 timed calls. When it reaches either, or you press Ctrl-C, the report covers what ran until then and says why it ended. rack
 exits with 0 once there is a report, whatever the program's own status, which the report names.
 
@@ -620,7 +624,7 @@ A toolchain has to be able to leave a crate's tests out. Rattle toolchain 0.3.58
 
 #### Large members
 
-One build has 16 GiB of scratch space, and a large workspace does not fit. So `build`, `test` and `verify` prove a member with
+What a build proved counts once all of it has passed. So that a large crate's proofs are not lost with a failure in another crate, `build`, `test` and `verify` prove a member with
 `large = true` in its `rack.toml` in a build of its own, after the members that it uses. Members that are not large share a build, so a
 workspace without a large one is built at once.
 
@@ -641,14 +645,11 @@ Say that `js` and `webapi` are large, `html` is used by `webapi`, and `worker` u
   trust report says in how many builds everything was proved.
 - **`rack test`** first proves what other members need of a large one, in builds that run no test, and keeps those results. Then it runs the tests.
 - **`rack verify --proof-files`** makes the same builds, after one more that proves the toolchain's logic and library alone
-  ([how](#proof-files-of-a-large-program)). With Rattle toolchain 0.27.376 or older it makes one build of all, so there the whole has to fit.
+  ([how](#proof-files-of-a-large-program)). With Rattle toolchain 0.27.376 or older it makes one build of all.
 
 When a proof is false or a member does not compile, rack stops at that build. The members of the builds before it are built, and the next
 command does not build them again; `notBuilt` in [the failure](#failure-reports) names those that rack did not get to. A test that fails does not
 keep the tests of the other builds from running.
-
-A large member still has to fit one build by itself, with its tests and the results of what it uses. [What to do when it does
-not](../how-to/troubleshoot.md#a-build-that-fills-its-scratch-space) is to split it, or its tests.
 
 This needs a toolchain that can take proof results. With another, such as 0.3.58, all members are in one build.
 
@@ -675,8 +676,7 @@ the tests have passed and nothing has changed since.
 ### How long tests may take
 
 - **One test** has 60 seconds. The toolchain's runner then ends it, says `timed out` as the reason, and goes on with the next test.
-- **All tests of a crate together** have no limit of their own. They run one after another, and count in the 4 hours that rack gives [a build](#confinement), its proofs included.
-  Past those rack ends the command with `UNFINISHED`, and the message names the limit.
+- **All tests of a crate together** have no limit. They run one after another.
 
 `rack.toml` has no line that changes either. Split a test that needs more than a minute into several.
 
@@ -772,8 +772,8 @@ the message; `--json` gives them in `error.details`:
 | `notChecked` | from `check` in a workspace: the members after the one that failed, which it did not get to, with commas between |
 | `logNotKept` | in place of `log`: why the reports could not be written |
 | `signal` | with `UNFINISHED`: the name of the signal that ended the step, such as `SIGTERM`, when one did |
-| `limit` | with `UNFINISHED`: `scratch`, when the command filled its [scratch space](../how-to/troubleshoot.md#a-build-that-fills-its-scratch-space) |
-| `scratchLeft` | a number: the fewest bytes that were free in the scratch space; left out when a tenth of it or more always was |
+| `limit` | with `UNFINISHED`: `scratch`, when the [disk was full](../how-to/troubleshoot.md#a-full-disk), or a registry's build [wrote more than it may](registry.md#what-a-cans-build-may-take) |
+| `scratchLeft` | a number: the fewest bytes that were free where the command wrote; left out when 1.6 GiB always were |
 
 What was ended before it had an answer (exit 10) names what ended it, and has no `failures`.
 
@@ -888,7 +888,7 @@ What a program needs beside it, such as another program in C, fonts or other dat
 | Path | What it holds |
 |---|---|
 | `$XDG_DATA_HOME/rattlerack/` (default `~/.local/share/rattlerack/`) | `bin/rack`, the installed rack, and the commands of installed programs; `env` and `env.fish`, which put `bin/` on `PATH`; `setup.json`, what `rack setup` did; `toolchains/ID/`, each installed toolchain, read-only; `installs/ID.json`, its install record; `programs/NAME/VERSION/`, each [installed program](#installed-programs), and `VERSION.json` beside it, what it was built from; `replaced/NAME-ID/`, for each project copies of the files that you edited by hand and rack replaced. Nothing clears them, since nobody can make them again |
-| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `projects/NAME-ID/`, [what rack makes for each project](#where-things-are); `installing/NAME/`, where `rack install` builds; `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `cans/SEQUENCE.json`, the list beside each of [the cans that older racks do not know](registry.md#a-can-that-an-older-rack-does-not-list); `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
+| `$XDG_CACHE_HOME/rattlerack/` (default `~/.cache/rattlerack/`) | `cas/sha256/DIGEST`, checked archives; `prepared/DIGEST/`, what quick checks read of a toolchain, about 1.1 GB; `proofs/DIGEST/`, the proof results kept for a toolchain, at most 10 GiB for all: `own/`, `imported/` and `published/`; `projects/NAME-ID/`, [what rack makes for each project](#where-things-are); `scratch/`, on Linux, what a build writes while it runs; `installing/NAME/`, where `rack install` builds; `catalog/SEQUENCE.json`, the catalogs, and `platforms/SEQUENCE.json`, the platform list of each, which gives every toolchain's archive for each platform; `cans/SEQUENCE.json`, the list beside each of [the cans that older racks do not know](registry.md#a-can-that-an-older-rack-does-not-list); `trust-state.json`, the newest catalog's number and digest; `self-update.json`, what the last check for a newer rack found, and `self-update.log`, what it printed |
 | `$XDG_CONFIG_HOME/rattlerack/config.json` (default `~/.config/rattlerack/`) | the default toolchain |
 | `PROJECT/rack.toml` | [the manifest](#the-manifest) |
 | `PROJECT/rack.lock` | the portable lock: catalog sequence and digest, toolchain, the project's manifest and generated files by digest, every selected can and its digest; commit it |

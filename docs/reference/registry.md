@@ -304,6 +304,23 @@ below it, in lexical order of path, folders 0755 and files 0644, uid and gid 0
 with no names, every time 0, and a gzip header with no time or name. rack downloads it from
 `cans.rattlerack.com`, as it does the catalog.
 
+### What a can's build may take
+
+The registry builds and tests a can that it has not seen before, so `rack registry build`, `test` and `prove` hold it to limits. `rack can prepare` has the same, to show
+beforehand what the registry will see. No other command has them, so a can may pass `rack test` and not these:
+
+| | At most |
+|---|---|
+| Time | 4 hours |
+| Memory | 32 GiB |
+| Processors | 12 |
+| Processes and threads | 1024 at once |
+| Files that it writes | 16 GiB in all, 10 GiB in one |
+| Output | 64 MiB |
+
+A build that passes one of them is `UNFINISHED`, and the message names the limit. What it writes is what it makes of the can and of the cans below it, and the files of its tests. When that is
+too much, move tests of what the crate makes public into a library of their own that uses it, or split the crate into several.
+
 ### A can with a key that an older rack does not know
 
 A crate may declare [`large`](cli.md#the-manifest) in its `rack.toml`, and its own `BUILD.bazel` carries that setting too. Whoever

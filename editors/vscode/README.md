@@ -11,7 +11,7 @@ something that has to be proved. This extension shows which goals are still open
 ## What you need
 
 The extension starts [rack](https://rattlerack.com), the package manager and build tool for Rattle, which checks your project. rack runs on
-**Linux on x86-64**, and on a **Mac with Apple silicon** and macOS 27 or later. On either it needs 12 GiB of memory and 10 GiB of free disk.
+**Linux on x86-64**, and on a **Mac with Apple silicon** and macOS 27 or later. On either it needs 12 GiB of memory and 15 GiB of free disk.
 Without rack, files have colors only, and the panel says so. Its button **Install rack** types the commands that install it into a terminal,
 on a Mac with Homebrew and on Ubuntu 24.04, Debian 12 and Debian 13: read them, and press Enter to run them.
 

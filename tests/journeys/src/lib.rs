@@ -17,6 +17,6 @@ pub fn timeless(line: &str) -> &str {
     [" · ", ", "].iter().find_map(|mark| line.rsplit_once(mark).filter(|(_, took)| took.strip_suffix(" s").is_some_and(|n| n.parse::<u32>().is_ok())).map(|(did, _)| did)).unwrap_or(line)
 }
 
-pub use scripted::{Build, Scripted};
+pub use scripted::{Build, LIMITS, Scripted};
 pub use terminal::{Cmd, Ended, Session};
 pub use world::{Forged, Registry, World, host, manager};

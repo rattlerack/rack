@@ -195,19 +195,22 @@ fn rack_schema_newer(a: &str, b: &str) -> bool {
     parts(a) > parts(b)
 }
 
-/// What the scratch of a build that runs out of memory held: 5.4 GiB.
+/// The file of a world with the limits of each command that ran in the sandbox, each a line.
+pub const LIMITS: &str = "limits";
+
+/// What a scratch in memory held when the build ran out of that: 5.4 GiB.
 const SCRATCH_HELD: i64 = 5_798_205_850;
 
 impl Scripted {
     /// What the sandbox's cgroup counts, of a command that ends with this status.
-    fn ended(&self, exit_code: i32) -> RunResult {
+    fn ended(&self, spec: &Spec, exit_code: i32) -> RunResult {
         let (pids_denied, oom_kills) = match self.build {
             Build::Crowded | Build::Squeezed => (3, 0),
             Build::Starved => (0, 1),
             _ => (0, 0),
         };
         let least_room = (self.build == Build::Filled).then_some(0);
-        RunResult { exit_code, pids_denied, oom_kills, least_room, scratch_held: (oom_kills > 0).then_some(SCRATCH_HELD), ..RunResult::default() }
+        RunResult { exit_code, pids_denied, oom_kills, least_room, scratch_held: (oom_kills > 0 && spec.limits.scratch_bytes.is_some()).then_some(SCRATCH_HELD), ..RunResult::default() }
     }
 
     /// Plays a build's lines, and says whether it was cancelled.
@@ -309,6 +312,11 @@ impl Confine for Scripted {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
         // The real sandbox refuses the same folders.
         spec.folders()?;
+        // Which limits a command asked for is for the journey to see.
+        if let Ok(world) = std::env::var("RACK_WORLD") {
+            let mut limits = fs::OpenOptions::new().create(true).append(true).open(Path::new(&world).join(LIMITS)).unwrap();
+            std::io::Write::write_all(&mut limits, format!("{:?}\n", spec.limits).as_bytes()).unwrap();
+        }
         if let Some(announce) = &spec.announce {
             return self.program(cancel, spec, announce);
         }
@@ -316,7 +324,7 @@ impl Confine for Scripted {
         if spec.command[0] == "bash" {
             // rack check's own build has passed by now, so a script of one that fails is this trial's.
             say(&spec.stdout, &passes(spec));
-            return Ok(self.ended(match self.build {
+            return Ok(self.ended(spec, match self.build {
                 Build::Crowded | Build::Starved | Build::Filled => 4,
                 Build::Ended(status) => status,
                 _ => 0,
@@ -388,7 +396,7 @@ impl Confine for Scripted {
                 write(format!("links/{}.json", t.path), "{}".into());
             }
         }
-        Ok(if prepares { RunResult { exit_code: i32::from(refuted), ..RunResult::default() } } else { self.ended(i32::from(refuted)) })
+        Ok(if prepares { RunResult { exit_code: i32::from(refuted), ..RunResult::default() } } else { self.ended(spec, i32::from(refuted)) })
     }
 }
 

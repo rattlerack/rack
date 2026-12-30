@@ -36,26 +36,28 @@ pub const HOST_MEMORY_GIB: u64 = 12;
 /// since firmware and kernel keep some, so 11 GiB passes.
 pub const MIN_MEMORY_BYTES: u64 = 11 << 30;
 /// The disk section 1.3 asks for, counting what rack already holds: free space and its installed
-/// toolchains and cache together. A toolchain takes 4.4 GiB installed with its archive in the cache, and a
-/// checked build adds next to nothing on disk, as its outputs stay in the sandbox's memory;
-/// what quick checks prepare of a toolchain takes 1.1 GiB. Replacing a toolchain holds two at once, which
-/// 10 GiB leaves room for.
-pub const HOST_FREE_GIB: u64 = 10;
+/// toolchains and cache together. A toolchain takes 4.4 GiB installed with its archive in the cache, what quick checks prepare of
+/// it 1.1 GiB, and a build from nothing of the smallest crate writes 4.3 GiB while it runs (toolchain 0.27.376). The rest is for larger ones, and
+/// what they leave. Replacing a toolchain holds two at once, for which it has room too.
+pub const HOST_FREE_GIB: u64 = 15;
 /// [`HOST_FREE_GIB`] in bytes: free and held by rack together.
 pub const MIN_FREE_BYTES: u64 = HOST_FREE_GIB << 30;
 
-/// The most memory that Bazel plans its steps for. Each step reserves some of it, by its kind.
-const MOST_PLANNED: u64 = 12 << 30;
-/// The least. A step that reserves more than Bazel plans for runs by itself, so any figure lets every step run.
+/// The least memory that Bazel plans its steps for. A step that reserves more than Bazel plans for runs by itself, so any figure lets every step run.
 const LEAST_PLANNED: u64 = 1 << 30;
-/// What a build on Linux takes besides its steps: the scratch, in which a large crate's build with toolchain 0.27.376
+/// What a build on Linux takes besides its steps where its scratch is memory: the scratch, in which a large crate's build with toolchain 0.27.376
 /// left 5.4 GiB, and Bazel itself, 0.6 GiB.
-const BESIDE_ON_LINUX: u64 = 6 << 30;
-/// The same on a Mac, where the scratch is on the disk.
+const BESIDE_WITH_SCRATCH: u64 = 6 << 30;
+/// The same with the scratch on the disk: Bazel, and what the build leaves to the system.
+const BESIDE_ON_LINUX: u64 = 2 << 30;
+/// The same on a Mac, which swaps memory.
 const BESIDE_ON_MAC: u64 = 1 << 30;
 
 /// Finds a program.
 pub type LookPath = Box<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+
+/// Makes a sandbox, with the folder on the disk for its files ([`Dirs::scratches`]).
+pub type MakeSandbox = Box<dyn Fn(&Path) -> Result<Sandbox> + Send + Sync>;
 
 /// Measures the free space for this user on the file system that holds a folder.
 pub type FreeBytes = Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
@@ -77,8 +79,8 @@ pub struct Host {
     pub memory_cap: Box<dyn Fn() -> Result<Option<u64>> + Send + Sync>,
     /// Prepares rack's delegated cgroups, and names the cgroup that holds them.
     pub cgroups: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
-    /// Makes the sandbox the doctor probes, with the folder on the disk for its files ([`Dirs::scratches`]).
-    pub sandbox: Box<dyn Fn(&Path) -> Result<Sandbox> + Send + Sync>,
+    /// Makes the sandbox the doctor probes.
+    pub sandbox: MakeSandbox,
     /// The limits the doctor's probe establishes, as far as this machine can give them.
     pub probe_limits: Limits,
     /// The free space for this user on the file system that holds a folder.
@@ -211,13 +213,18 @@ impl Host {
     }
 
     /// How much memory, in MiB, Bazel is to plan its steps for: what this machine has, or what rack's cgroup lets it have
-    /// if that is less, without what a build takes besides its steps. What is free at the moment has no part in it, so it is
-    /// the same from one build to the next.
-    pub fn memory_to_plan(&self) -> Result<i64> {
+    /// if that is less, without what a build within `limits` takes besides its steps, and no more than `most` bytes. What is free at the moment
+    /// has no part in it, so it is the same from one build to the next.
+    pub fn memory_to_plan(&self, limits: &Limits, most: Option<u64>) -> Result<i64> {
         let total = self.memory()?;
         let has = (self.memory_cap)()?.map_or(total, |cap| cap.min(total));
-        let beside = if self.is_mac() { BESIDE_ON_MAC } else { BESIDE_ON_LINUX };
-        Ok((has.saturating_sub(beside).clamp(LEAST_PLANNED, MOST_PLANNED) >> 20) as i64)
+        let beside = match limits.scratch_bytes {
+            _ if self.is_mac() => BESIDE_ON_MAC,
+            Some(_) => BESIDE_WITH_SCRATCH,
+            None => BESIDE_ON_LINUX,
+        };
+        let steps = has.saturating_sub(beside);
+        Ok((most.map_or(steps, |most| steps.min(most)).max(LEAST_PLANNED) >> 20) as i64)
     }
 
     /// These limits as this machine can give them. On Linux that is no more memory than it has, or than rack's cgroups let it

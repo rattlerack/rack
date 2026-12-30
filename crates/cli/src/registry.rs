@@ -12,7 +12,7 @@ use rack_toolchain::{Installed, Manager};
 use rack_transport::Cancel;
 
 use crate::json::J;
-use crate::project::workflow_env;
+use crate::project::registry_env;
 use crate::Context;
 use crate::speak::{Answer, Session};
 
@@ -312,7 +312,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             toolchains.get(&c.toolchain.id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
-            let env = rack_workflow::Env { downloads: opts.paths.get("downloads").map(PathBuf::as_path), ..workflow_env(ctx, m)? };
+            let env = rack_workflow::Env { downloads: opts.paths.get("downloads").map(PathBuf::as_path), ..registry_env(ctx, m)? };
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
             let results = opts.paths.get("results").map(PathBuf::as_path);
             results.map(rack_publish::prepare_out).transpose()?;
@@ -341,7 +341,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             toolchains.get(id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == *id).expect("the toolchain just held");
-            let env = rack_workflow::Env { downloads: opts.paths.get("downloads").map(PathBuf::as_path), ..workflow_env(ctx, m)? };
+            let env = rack_workflow::Env { downloads: opts.paths.get("downloads").map(PathBuf::as_path), ..registry_env(ctx, m)? };
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
             let results = opts.paths.get("results").map(PathBuf::as_path);
             let run = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), results, req);
@@ -368,7 +368,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             get(&id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == id).expect("the toolchain just held");
-            let env = rack_workflow::Env { downloads: opts.paths.get("downloads").map(PathBuf::as_path), ..workflow_env(ctx, m)? };
+            let env = rack_workflow::Env { downloads: opts.paths.get("downloads").map(PathBuf::as_path), ..registry_env(ctx, m)? };
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
             let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), None, req);
             let test = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), None, req);

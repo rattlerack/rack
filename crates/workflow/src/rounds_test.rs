@@ -484,7 +484,7 @@ fn several_builds_leave_the_proof_files_of_one() {
     assert_eq!(options(&ran[0]), ["record", "record", "drop"]);
     let mut keys = LIBRARY.map(|step| key(step.trim_end_matches(".cache")));
     keys.sort();
-    let bound = rack_bazel::BUILD_LIMITS.scratch_bytes;
+    let bound = rack_bazel::REGISTRY_LIMITS.scratch_bytes;
     assert!(ran[0].library.is_none() && ran[0].scratch > bound);
     for r in &ran[1..] {
         assert_eq!(options(r), ["take", "take", "keep"]);

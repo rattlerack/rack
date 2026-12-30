@@ -125,9 +125,9 @@ checked that its crates fit together.
 
 Building a project runs code: Bazel rules, the compiler, and in tests, `rack run` and `rack trace` the program
 itself. rack runs these in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
-namespaces, a read-only view of the toolchain, the project's inputs and the downloaded archives, one bounded
-scratch space, one file for the trace of `rack trace`, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
-own with bounded memory, processes, CPU, output and time. A host where rack cannot set that up is
+namespaces, a read-only view of the toolchain, the project's inputs and the downloaded archives, one
+folder to write in, which goes with it, one file for the trace of `rack trace`, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
+own with [no more memory than the computer has](../reference/cli.md#confinement). A host where rack cannot set that up is
 refused rather than used unconfined.
 
 **A build script is the exception.** A project's [`build.rt`](../how-to/write-a-build-script.md) is compiled in the sandbox and runs outside it, with
@@ -139,7 +139,7 @@ At the registry, and in `rack can prepare`, build scripts run in the sandbox too
 author's script can change what the registry says of another's can, or of its own. That says nothing of what the script does on your computer.
 
 On a Mac the system's own sandbox does this. A build reads the system's programs and libraries, Apple's Command Line Tools and what it is
-given; it writes a disk of a fixed size that is gone when it ends; and it reaches none of your files, no network, no keychain, clipboard or
+given; it writes a disk image that is gone when it ends; and it reaches none of your files, no network, no keychain, clipboard or
 settings, and no program or process of yours. Three things are weaker than on Linux:
 
 - **Memory and processes.** macOS does not limit them for a group of processes, so rack measures ten times a second and ends a build that is

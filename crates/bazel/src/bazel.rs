@@ -977,7 +977,7 @@ mod tests {
     #[test]
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
-        let limits = crate::spec::BUILD_LIMITS;
+        let limits = crate::spec::REGISTRY_LIMITS;
         let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
@@ -998,7 +998,7 @@ mod tests {
             registries: vec![],
             jobs: 1,
             memory_mb: 1,
-            limits: crate::spec::BUILD_LIMITS,
+            limits: crate::spec::REGISTRY_LIMITS,
             links: BTreeMap::new(),
             progress: Default::default(),
             results: None,
@@ -1115,13 +1115,13 @@ mod tests {
         const CUT: &str = "{\"finished\":{\"exit";
         const NO_SPACE: &str = "error: cannot write a.theorem: No space left on device\n";
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::REGISTRY_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
         let dir = std::env::temp_dir().join(format!("rack-bazel-room-{}", std::process::id()));
         let ran = |ends: &Ends| {
             let _ = std::fs::remove_dir_all(&dir);
             build(&Cancel::new(), ends, &w, &["//:a".into()], &[], &dir).1
         };
-        let bound = crate::spec::BUILD_LIMITS.scratch_bytes.unwrap() as u64;
+        let bound = crate::spec::REGISTRY_LIMITS.scratch_bytes.unwrap() as u64;
         assert_eq!([false, true].map(|mac| crate::spec::full_below(Some(bound as i64), mac)), [16 << 20, 48 << 20]);
         // What a Mac's disk of each size still showed when it refused a write of 1 MiB.
         for (bytes, room) in [(64 << 20, 2_281_472), (1 << 30, 22_798_336), (4 << 30, 33_968_128), (16 << 30, 34_463_744)] {

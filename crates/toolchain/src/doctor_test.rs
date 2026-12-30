@@ -277,32 +277,36 @@ fn doctor_memory_is_what_a_checked_build_needs() {
 }
 
 // Bazel plans for what the machine has or, if that is less, what rack's cgroup lets it have, without what a build takes
-// besides its steps. A machine of 24 GB, whose firmware keeps some, gets all of the 12 GiB, and none gets nothing.
+// besides its steps. A person's build has all of that, and the registry's 12 GiB at the most. None gets nothing.
 #[test]
 fn bazel_plans_for_the_memory_that_there_is() {
     let mut f = Fixture::new("memory-to-plan");
     f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
-    for (total, cap, want) in [(64, None, 12288), (23, None, 12288), (16, None, 10240), (12, None, 6144), (64, Some(10), 4096), (12, Some(64), 6144), (64, Some(7), 1024), (4, None, 1024)] {
+    let (none, registry) = (|h: &Host| h.memory_to_plan(&rack_bazel::NO_LIMITS, None).unwrap(), |h: &Host| h.memory_to_plan(&rack_bazel::REGISTRY_LIMITS, Some(rack_bazel::REGISTRY_PLANNED_MEMORY)).unwrap());
+    for (total, cap, own, want) in [
+        (64, None, 63488, 12288), (23, None, 21504, 12288), (16, None, 14336, 10240), (12, None, 10240, 6144),
+        (64, Some(10), 8192, 4096), (12, Some(64), 10240, 6144), (64, Some(7), 5120, 1024), (4, None, 2048, 1024), (2, None, 1024, 1024),
+    ] {
         fs::write(f.m.host.root.join("proc/meminfo"), format!("MemTotal:       {} kB\nMemAvailable:       1024 kB\n", total << 20)).unwrap();
         f.m.host.memory_cap = Box::new(move || Ok(cap.map(|gib: u64| gib << 30)));
-        assert_eq!(f.m.host.memory_to_plan().unwrap(), want, "{total} GiB, limited to {cap:?}");
+        assert_eq!((none(&f.m.host), registry(&f.m.host)), (own, want), "{total} GiB, limited to {cap:?}");
     }
     // A Mac keeps the scratch on its disk.
     let h = &mut f.m.host;
     (h.os, h.arch, h.memory_cap) = ("macos".into(), "arm64".into(), Box::new(|| Ok(None)));
-    for (total, want) in [(8u64, 7168), (16, 12288)] {
+    for (total, own, want) in [(8u64, 7168, 7168), (16, 15360, 12288)] {
         h.mac_memory = Box::new(move || Ok(total << 30));
-        assert_eq!(h.memory_to_plan().unwrap(), want, "a Mac of {total} GiB");
+        assert_eq!((none(h), registry(h)), (own, want), "a Mac of {total} GiB");
     }
 }
 
-// A build gets what rack gives at the most, or less on a small machine or in a small cgroup, and never a scratch that alone could fill
-// its memory. Doctor's probe asks for the same. In MiB: a machine of 12 GiB reports about 11.7, and a build may have all of that but 1 GiB.
+// The registry's build gets what its limits give, or less on a small machine or in a small cgroup, and never a scratch that alone could fill
+// its memory. In MiB: a machine of 12 GiB reports about 11.7, and a build may have all of that but 1 GiB.
 #[test]
 fn a_build_gets_no_more_than_the_machine_can_give() {
     let mut f = Fixture::new("bounds");
     f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
-    let most = rack_bazel::BUILD_LIMITS;
+    let most = rack_bazel::REGISTRY_LIMITS;
     let mib = |l: Limits| (l.memory_bytes.unwrap() >> 20, l.scratch_bytes.unwrap() >> 20);
     for (total, cap, memory, scratch) in [
         (11980u64, None, 10956, 8908),
@@ -314,11 +318,9 @@ fn a_build_gets_no_more_than_the_machine_can_give() {
     ] {
         fs::write(f.m.host.root.join("proc/meminfo"), format!("MemTotal:       {} kB\nMemAvailable:       1024 kB\n", total << 10)).unwrap();
         f.m.host.memory_cap = Box::new(move || Ok(cap.map(|mib| mib << 20)));
-        for limits in [most, rack_bazel::RUN_LIMITS, rack_bazel::PROBE_LIMITS] {
-            let got = f.m.host.bounds(limits).unwrap();
-            assert_eq!(mib(got), (memory, scratch), "{total} MiB, limited to {cap:?}");
-            assert_eq!(Limits { memory_bytes: limits.memory_bytes, memory_by: limits.memory_by, scratch_bytes: limits.scratch_bytes, ..got }, limits);
-        }
+        let got = f.m.host.bounds(most).unwrap();
+        assert_eq!(mib(got), (memory, scratch), "{total} MiB, limited to {cap:?}");
+        assert_eq!(Limits { memory_bytes: most.memory_bytes, memory_by: most.memory_by, scratch_bytes: most.scratch_bytes, ..got }, most);
         // A run that needs a larger scratch gets it as far as there is room.
         let larger = f.m.host.bounds(most).unwrap().with_more_scratch(6 << 30);
         assert_eq!(mib(larger).1, if memory == 32768 { 22528 } else { memory - 2048 });
@@ -330,18 +332,19 @@ fn a_build_gets_no_more_than_the_machine_can_give() {
 }
 
 // Where rack sets no number, a build may have what there is: of memory all but what the system or rack needs, on a Mac all of it, and 1,024
-// processes and threads for each GiB of that. A number that is set stays.
+// processes and threads for each GiB of that. Doctor's probe asks for the same. A number that is set stays.
 #[test]
 fn a_build_without_limits_has_what_the_machine_gives() {
     let mut f = Fixture::new("no-limits");
     f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
-    let most = rack_bazel::BUILD_LIMITS;
-    let none = Limits { memory_bytes: None, pids: None, ..most };
+    let none = rack_bazel::NO_LIMITS;
     for (total, cap, memory, pids) in [(8u64, None, 7u64, 7168), (16, None, 15, 15360), (32, None, 31, 31744), (128, None, 127, 130048), (128, Some(64u64), 63, 65280)] {
         fs::write(f.m.host.root.join("proc/meminfo"), format!("MemTotal:       {} kB\nMemAvailable:       1024 kB\n", total << 20)).unwrap();
         f.m.host.memory_cap = Box::new(move || Ok(cap.map(|gib| gib << 30)));
         let got = f.m.host.bounds(none).unwrap();
         assert_eq!((got.memory_bytes.unwrap() >> 30, got.pids), (memory as i64, Some(pids)), "{total} GiB, limited to {cap:?}");
+        assert_eq!(Limits { memory_bytes: None, memory_by: none.memory_by, pids: None, ..got }, none);
+        assert_eq!(f.m.host.bounds(rack_bazel::PROBE_LIMITS).unwrap(), Limits { timeout: rack_bazel::PROBE_LIMITS.timeout, ..got });
         assert_eq!(f.m.host.bounds(Limits { pids: Some(9), ..none }).unwrap().pids, Some(9));
     }
     let h = &mut f.m.host;
@@ -350,12 +353,12 @@ fn a_build_without_limits_has_what_the_machine_gives() {
     assert_eq!((got.memory_bytes, got.memory_by, got.pids), (Some(48 << 30), MemoryBy::Machine, Some(49152)));
 }
 
-// The disk check asks for what a toolchain and a checked build need (section 1.3: 10 GiB free), not
-// more: an install takes 4.4 GiB with its cached archive, and replacing a toolchain holds two at
-// once.
+// The disk check asks for what a toolchain and a checked build need (section 1.3: 15 GiB free), not
+// more: an install takes 4.4 GiB with its cached archive, replacing a toolchain holds two at
+// once, and a build of the smallest crate writes 4.3 GiB while it runs.
 #[test]
 fn doctor_disk_is_what_an_install_needs() {
-    for (free, pass) in [(10u64 << 30, true), ((10 << 30) - 1, false), (4 << 30, false), (200 << 30, true)] {
+    for (free, pass) in [(15u64 << 30, true), ((15 << 30) - 1, false), (4 << 30, false), (200 << 30, true)] {
         let mut f = Fixture::new("doctor-disk");
         f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
         f.m.host.free_bytes = Box::new(move |_| Ok(free));
@@ -363,12 +366,12 @@ fn doctor_disk_is_what_an_install_needs() {
         if pass {
             assert_eq!(got.status, PASS, "{free} bytes free: {got:?}, want a pass");
         } else {
-            assert!(got.status == FAIL && got.message.contains("needs 10 GiB"), "{free} bytes free: {got:?}, want a failure that names 10 GiB");
+            assert!(got.status == FAIL && got.message.contains("needs 15 GiB"), "{free} bytes free: {got:?}, want a failure that names 15 GiB");
         }
     }
 }
 
-// The 10 GiB counts what rack already holds: once a toolchain is installed, with its archive in the
+// The 15 GiB counts what rack already holds: once a toolchain is installed, with its archive in the
 // cache, doctor asks only for the rest, so a host that passed before an install passes after
 // it.
 #[test]
@@ -389,7 +392,7 @@ fn doctor_disk_counts_what_rack_holds() {
         if pass {
             assert_eq!(got.status, PASS, "{free} bytes free beside {held} held: {got:?}, want a pass");
         } else {
-            assert!(got.status == FAIL && got.message.contains("needs 10 GiB"), "{free} bytes free beside {held} held: {got:?}, want a failure that names 10 GiB");
+            assert!(got.status == FAIL && got.message.contains("needs 15 GiB"), "{free} bytes free beside {held} held: {got:?}, want a failure that names 15 GiB");
         }
     }
 }

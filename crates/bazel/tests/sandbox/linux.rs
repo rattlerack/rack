@@ -177,13 +177,11 @@ fn a_folder_closed_to_roots_sandbox_is_named() -> Outcome {
 fn probe_holds_on_supported_host() -> Outcome {
     let s = sandbox()?;
     // With a build's limits, as rack doctor asks it.
-    let f = s.probe(&Cancel::new(), PROBE_LIMITS).unwrap();
+    let f = s.probe(&Cancel::new(), PROBE_LIMITS.within(16 << 30, None)).unwrap();
     println!("probe: {f}");
+    // And with a scratch that is memory, which has to be as large as asked for.
+    let f = s.probe(&Cancel::new(), Limits { timeout: PROBE_LIMITS.timeout, ..REGISTRY_LIMITS }).unwrap();
     assert_eq!(f.scratch_bytes, 16 << 30);
-    let mut op = s.cgroups.new_op(&PROBE_LIMITS).unwrap();
-    let memory = fs::read_to_string(op.dir.join("memory.max"));
-    op.remove().unwrap();
-    assert_eq!(memory.unwrap().trim(), (32u64 << 30).to_string());
     nothing_left(&s);
     Ok(())
 }
@@ -309,7 +307,7 @@ fn limits_hold() -> Outcome {
         (
             // On a machine of 3.5 GiB: the write is refused with most of the memory still free, and nothing is ended for it.
             "a write without end",
-            |l| *l = Limits { timeout: l.timeout, ..BUILD_LIMITS.within(7 << 29, None) },
+            |l| *l = Limits { timeout: l.timeout, ..REGISTRY_LIMITS.within(7 << 29, None) },
             "cat /dev/zero > /scratch/fill; echo status=$?; rm /scratch/fill",
             |r, out, errs| (r.oom_kills != 0 || !out.contains("status=1") || !errs.contains("No space left")).then_some("a write without end was not refused before the memory ran out"),
         ),
@@ -439,7 +437,7 @@ fn installed_toolchain() -> Result<(Sandbox, PathBuf, rack_schema::ToolchainMani
 
 /// The build limits of N10, scaled to a test host.
 fn build_limits() -> Limits {
-    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..BUILD_LIMITS }
+    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..REGISTRY_LIMITS }
 }
 
 fn workspace(toolchain: &Path, m: &rack_schema::ToolchainManifest, input: &Path) -> Workspace {
@@ -541,7 +539,7 @@ fn bazel_ends_no_test_before_rack_does() -> Outcome {
     }
     let log = fs::read_to_string(&o.test_logs["//bounds:bounds_test"]).unwrap();
     let after: u64 = log.split_once("Bazel ends it after ").and_then(|(_, rest)| rest.split_once(" s")).unwrap_or_else(|| panic!("{log}")).0.parse().unwrap();
-    assert!(after > BUILD_LIMITS.timeout.unwrap().as_secs(), "Bazel ends a crate's tests after {after} s, and rack only after {:?}", BUILD_LIMITS.timeout);
+    assert!(after > REGISTRY_LIMITS.timeout.unwrap().as_secs(), "Bazel ends a crate's tests after {after} s, and rack only after {:?}", REGISTRY_LIMITS.timeout);
 
     // rack's own limit ends them, and says that it did.
     fs::write(&script, "#!/bin/bash\nsleep 600\n").unwrap();

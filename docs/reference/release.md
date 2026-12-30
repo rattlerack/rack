@@ -23,13 +23,13 @@ any distribution that has what a build needs, and `rack doctor` warns that it is
 - glibc with its development files, libstdc++ and libgcc;
 - 12 GiB of memory for complete checked builds. `rack doctor` passes a host that reports at least 11 GiB,
   since a machine's firmware and kernel keep some of its memory for themselves;
-- 10 GiB of disk for rack: free space and what its installed toolchains and cache already take, together.
+- 15 GiB of disk for rack: free space and what its installed toolchains and cache already take, together.
 
 ### macOS
 
 - a Mac with Apple silicon, and macOS 27 or later;
 - Apple's Command Line Tools;
-- 12 GiB of memory, and 10 GiB of disk, counted as on Linux.
+- 12 GiB of memory, and 15 GiB of disk, counted as on Linux.
 
 What differs from Linux:
 
@@ -67,7 +67,7 @@ rack keeps the toolchain's archive in its cache, so the two take about 4.4 GiB t
 | Can archive | 16 MiB |
 | Project | 64 KiB manifest, 4 MiB lock, 256 resolved cans |
 | Cache | 12 GiB of cached archives by default; installed toolchains and project outputs are separate. rack refuses new data before passing the cap or the free disk, and says how to clean up (`rack cache prune`) |
-| Sandbox | 32 GiB of memory, or [on Linux what the computer can give](cli.md#confinement) if that is less, 12 cores (on a Mac, Bazel is told how many to use and nothing holds it to that), 1024 processes and threads, 16 GiB of output and scratch; 4 hours a build, 60 seconds a run |
+| A build, a check or a run | none but [what the computer has](cli.md#confinement) |
 | Catalog | 500 releases. It does not expire, and rack says so when it was issued more than 90 days ago |
 
 RattleRack guarantees no service level.

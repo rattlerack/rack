@@ -12,7 +12,7 @@
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
-| `crates/bazel` | What confines a command: on Linux the bubblewrap sandbox in a delegated cgroup, with its init and probe; on macOS the system's own sandbox, a disk image of a fixed size, and a watch over the sandbox's processes. Bazel's build, test and module graph, run in it |
+| `crates/bazel` | What confines a command: on Linux the bubblewrap sandbox in a delegated cgroup, with its init and probe; on macOS the system's own sandbox, a disk image for its files, and a watch over the sandbox's processes. Bazel's build, test and module graph, run in it |
 | `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The licences a can may be under, whether its licence files are their texts, and what a licence asks; `examples/spdx.rs` makes its table from SPDX's list |
 | `crates/publish` | A can's archive, the index of cans, the publication policy, the registry's catalog, and what is proved of a release, as its page says it |

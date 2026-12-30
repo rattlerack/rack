@@ -1,5 +1,5 @@
 //! The builds that a command takes a workspace's members in, one after another (section 8.3; `rack_project::builds` decides
-//! which), and what they proved so far. Each has a scratch of its own, so a workspace may be larger than one; what a build
+//! which), and what they proved so far. What a build writes goes when it ends, and what a build
 //! proved is given to those after it from a folder that is the command's own, whatever the user's store has room for.
 
 use std::collections::{BTreeMap, BTreeSet};

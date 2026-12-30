@@ -88,6 +88,30 @@ fn a_registry_build_writes_to_a_relative_out_in_the_folder_it_runs_in() {
     assert!(out.join("evidence").is_dir(), "no evidence in {}", out.display());
 }
 
+// The registry's builds and tests of a can have the limits that its own commands name, and so has what shows a person beforehand that the registry
+// will take it. A person's build of the same can has none.
+#[test]
+fn the_registrys_commands_name_its_limits() {
+    let w = maintained("registry-limits");
+    let v = version(&w);
+    let asked = |dir: &str, args: &[&str]| -> Vec<String> {
+        let _ = fs::remove_file(w.at(rack_journeys::LIMITS));
+        answer(&w, dir, 0, args);
+        fs::read_to_string(w.at(rack_journeys::LIMITS)).unwrap().lines().map(String::from).collect()
+    };
+    let build = ["registry", "build", "--repo", "registry", "--index", "index", "--name", "frames", "--version", &v, "--source", "frames", "--toolchain", "0.1.0", "--out", "out"];
+    let test = ["registry", "test", "--repo", "registry", "--index", "index", "--source", "frames", "--build", "out"];
+    for ran in [asked("frames", &["can", "prepare", "--out", "../again"]), asked("", &build), asked("", &test)] {
+        // The memory and the scratch may be less, where these tests have less.
+        let held = |l: &String| ["memory_bytes: Some(", "pids: Some(1024)", "cpus: Some(12)", "scratch_bytes: Some(", "file_bytes: Some(10737418240)", "output_bytes: Some(67108864)", "timeout: Some(14400s)"].iter().all(|says| l.contains(says));
+        assert!(!ran.is_empty() && ran.iter().all(held), "{ran:?}");
+    }
+    for command in [&["build"][..], &["test"], &["verify"], &["check"]] {
+        let ran = asked("frames", command);
+        assert!(!ran.is_empty() && ran.iter().all(|l| ["cpus: None", "scratch_bytes: None", "file_bytes: None", "output_bytes: None", "timeout: None"].iter().all(|says| l.contains(says))), "{command:?}: {ran:?}");
+    }
+}
+
 // What the path is wrong for: one that is empty, one below a file, which can be neither read nor made, and
 // one that is something else.
 #[test]

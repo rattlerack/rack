@@ -45,7 +45,7 @@ A line that says `fail` names what is missing, and [the list of errors](troubles
 
 ## What a Mac needs
 
-A Mac with Apple silicon, macOS 27 or later, 12 GiB of memory, 10 GiB of free disk, and Apple's Command Line Tools, which Homebrew installs too
+A Mac with Apple silicon, macOS 27 or later, 12 GiB of memory, 15 GiB of free disk, and Apple's Command Line Tools, which Homebrew installs too
 (`xcode-select --install`). Nothing else has to be installed.
 
 On a Mac, rack builds with a crate whose proofs are not published for a Mac, and
@@ -59,8 +59,7 @@ System Settings, under Privacy & Security.
 ## What Linux needs
 
 - Linux on x86-64 with AVX2. rack is tested on Ubuntu 24.04, Debian 12 and Debian 13;
-- 12 GiB of memory, and 10 GiB of free disk. What a build writes is kept in memory until it ends, up to 16 GiB, beside what its proofs take:
-  [a large crate needs more](troubleshoot.md#a-limit-that-stops-a-build);
+- 12 GiB of memory, and 15 GiB of free disk. [A large crate needs more](troubleshoot.md#a-limit-that-stops-a-build) of both;
 - a systemd user session: you have one when you log in on the console, over SSH or in a desktop session, as root too, but not through `su` or `sudo`;
 - bubblewrap, GCC, the C library's headers and the systemd user session's bus. apt installs them with rack. For the download, install them yourself:
 

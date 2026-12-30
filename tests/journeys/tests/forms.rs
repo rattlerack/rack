@@ -250,21 +250,20 @@ fn a_failure_shows_what_and_where_and_what_next() {
 #[test]
 fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
     let w = world("limits");
-    let number = rack_bazel::BUILD_LIMITS.pids.unwrap();
     // rack names fewer CPUs than it has, and none where it has one.
     let hint = std::thread::available_parallelism().unwrap().get() > 1;
-    for (script, says) in [("crowded", format!("reached rack's limit of {number} processes and threads, so it did not finish, and that decides nothing")), ("starved", "ran out of memory, so it did not finish, and that decides nothing".into())] {
+    for (script, says) in [("crowded", "processes and threads, so it did not finish, and that decides nothing"), ("starved", "ran out of memory, so it did not finish, and that decides nothing")] {
         for command in ["build", "test", "verify", "check"] {
             let e = w.rack("app", &[command]).build(script).terminals(false, false, false).run();
-            assert!(e.code == 10 && e.stderr.contains(&says) && e.stderr.contains("taskset -c 0") == hint, "{command}: {e:?}");
-            assert!(e.stderr.contains("kept in memory until it ends, and took up to 5.4 GiB") == (script == "starved"), "{command}: {e:?}");
+            assert!(e.code == 10 && e.stderr.contains(says) && e.stderr.contains("taskset -c 0") == hint, "{command}: {e:?}");
+            assert!(e.stderr.contains("reached rack's limit of ") == (script == "crowded") && !e.stderr.contains("kept in memory"), "{command}: {e:?}");
             // The end of what the build said goes with it.
             assert!(!e.stderr.contains("a proof does not check") && e.stderr.contains("diagnostics: "), "{command}: {e:?}");
         }
         // The kernel may end Bazel itself, or refuse it a thread, while it writes its build events.
         for events in ["cut", "nothing"] {
             let e = w.rack("app", &["build"]).build(script).env("RACK_WORLD_EVENTS", Some(events)).terminals(false, false, false).run();
-            assert!(e.code == 10 && e.stderr.contains(&says) && !e.stderr.contains("do not parse"), "{events}: {e:?}");
+            assert!(e.code == 10 && e.stderr.contains(says) && !e.stderr.contains("do not parse"), "{events}: {e:?}");
         }
         let e = w.rack("app", &["--json", "build"]).build(script).run();
         assert!(records(&e).last().unwrap()["error"]["code"] == "UNFINISHED", "{e:?}");
@@ -274,26 +273,23 @@ fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
     }
 }
 
-// Nor does one that a full scratch stopped, which every command names with its size and with what to do. Build events that were cut
+// Nor does one that a full disk stopped, which every command names with what to do. Build events that were cut
 // with room left are rack's own error.
 #[test]
-fn a_full_scratch_is_what_the_failure_names() {
+fn a_full_disk_is_what_the_failure_names() {
     let w = world("filled");
     for command in ["build", "test", "verify", "check"] {
         let e = w.rack("app", &[command]).build("filled").terminals(false, false, false).run();
-        // Its size is 16 GiB, or less where the memory that these tests may use leaves no room for that.
-        let size = e.stderr.split_once("filled its scratch space of ").and_then(|(_, rest)| rest.split_once(" GiB, so it did not finish, and that decides nothing about the code or its proofs")).map(|(size, _)| size.parse::<f64>().unwrap());
-        assert!(size.is_some_and(|size| size > 0.0 && size <= 16.0), "{command}: {e:?}");
-        for says in ["hint: prove less at once", "limit: scratch", "scratchLeft: 0"] {
+        for says in ["had no room left for its files: the disk that holds rack's folder for them is full, so it did not finish, and that decides nothing about the code or its proofs", "hint: free some room on that disk", "limit: scratch", "scratchLeft: 0"] {
             assert!(e.stderr.contains(says), "{command}: {says}: {e:?}");
         }
         assert!(e.code == 10 && !e.stderr.contains("does not check"), "{command}: {e:?}");
     }
     let cut = |script: &str| w.rack("app", &["build"]).build(script).env("RACK_WORLD_EVENTS", Some("cut")).terminals(false, false, false).run();
     let e = cut("filled");
-    assert!(e.code == 10 && e.stderr.contains("filled its scratch space") && !e.stderr.contains("do not parse"), "{e:?}");
+    assert!(e.code == 10 && e.stderr.contains("had no room left for its files") && !e.stderr.contains("do not parse"), "{e:?}");
     let e = cut("refuted");
-    assert!(e.code == 6 && e.stderr.contains("Bazel's build events do not parse") && !e.stderr.contains("scratch space"), "{e:?}");
+    assert!(e.code == 6 && e.stderr.contains("Bazel's build events do not parse") && !e.stderr.contains("no room left"), "{e:?}");
 }
 
 // Nor does one that a signal ended, whoever sent it: the failure names the step and the signal, for a person and for a program.

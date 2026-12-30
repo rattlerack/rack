@@ -69,10 +69,10 @@ below them, from scratch.
 A command for one member leaves out [the tests of the members below it](../reference/cli.md#whose-tests-are-proved): they are neither proved nor
 run. rack says so at the end. Before you rely on the whole workspace, run `rack test --all`.
 
-## When the workspace is too large for one build
+## When a member is large
 
-One build has [16 GiB of scratch space](troubleshoot.md#a-build-that-fills-its-scratch-space) for all that it proves. When a build fills it, rack says what takes most of it. Where that is a member, put this in
-its `rack.toml`, above `[dependencies]`, and run `rack lock`:
+What a build proved counts once all of it has passed. Where a member has so many proofs that you would not lose them to a failure in another, or it [runs out of
+memory](troubleshoot.md#a-limit-that-stops-a-build), put this in its `rack.toml`, above `[dependencies]`, and run `rack lock`:
 
 ```toml
 large = true
