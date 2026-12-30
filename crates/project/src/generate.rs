@@ -422,8 +422,9 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
         b.push_str(")\n");
     }
     if has_tests {
-        // The tests are a program too, and the options for the linker that a script gives go to its crate's own programs alone.
-        let over_script = match shown.script && shown.calls_foreign() {
+        // The tests are a program too, and the options for the linker that a script gives go to its crate's own programs alone. The file that
+        // a crate itself has does not name the script here: a published can holds that for good, and is refused if it is ever written otherwise.
+        let over_script = match staging.script_ran && shown.calls_foreign() {
             true => format!("    build_script = {0},\n    cc_deps = [{0}],\n", starlark(&script)),
             false => "    cc_deps = [],\n".into(),
         };

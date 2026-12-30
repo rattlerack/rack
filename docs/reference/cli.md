@@ -998,7 +998,7 @@ below run too, and first.
 | `cargo::rustc-cfg=NAME` or `NAME="VALUE"` | sets the condition, in `.rs` files alone |
 | `cargo::rustc-link-lib=KIND=NAME` | links the library: `static`, `dylib` or, on a Mac, `framework`. Without a kind, the linker chooses |
 | `cargo::rustc-link-search=PATH` | looks for libraries in the folder |
-| `cargo::rustc-link-arg=TEXT`, `cargo::rustc-link-arg-bins=TEXT` or `cargo::rustc-link-arg-bin=NAME=TEXT` | gives the linker the option, for the crate's own program and its tests |
+| `cargo::rustc-link-arg=TEXT`, `cargo::rustc-link-arg-bins=TEXT` or `cargo::rustc-link-arg-bin=NAME=TEXT` | gives the linker the option, for the crate's own program and its tests. A build by Bazel alone gives the tests none |
 | `cargo::rustc-flags=-L PATH -l KIND=NAME` | the same as `rustc-link-search` and `rustc-link-lib` |
 | `cargo::rustc-link-arg-cdylib=TEXT` | nothing, with a warning: rack makes no shared library |
 | `cargo::rustc-link-arg-tests=TEXT` | nothing, with a warning: the tests take what the program takes |
