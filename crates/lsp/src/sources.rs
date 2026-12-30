@@ -17,6 +17,7 @@ use rack_schema::{Lock, LockedCan};
 use rack_source::{Known, Led, Library, Stand, World};
 use rack_transport::Cas;
 
+use crate::lies::Lies;
 use crate::goals::{Member, Texts};
 
 /// Where the locked cans' files are for the editor to open, in the project's home.
@@ -181,8 +182,8 @@ struct Own {
 /// What the names of a project lead to.
 pub struct Names {
     world: World,
-    /// Each crate's folder and what it is called, by its place in the world.
-    places: Vec<(PathBuf, String, Whose)>,
+    /// Where each crate lies and what it is called, by its place in the world.
+    places: Vec<(Lies, String, Whose)>,
     own: Vec<Own>,
     cans: HashMap<String, Rc<Known>>,
     /// The files that decide what is read, as they were then.
@@ -202,8 +203,7 @@ pub enum Whose {
 
 /// A member's sources among the texts.
 fn sources(m: &Member, texts: &Texts) -> Texts {
-    let src = m.dir.join("src");
-    texts.range(src.clone()..).take_while(|(p, _)| p.starts_with(&src)).map(|(p, t)| (p.clone(), t.clone())).collect()
+    texts.iter().filter(|(p, _)| m.lies.is_source(p)).map(|(p, t)| (p.clone(), t.clone())).collect()
 }
 
 impl Names {
@@ -261,7 +261,7 @@ impl Names {
             let texts = sources(&member, texts);
             let known = kept_own.iter().find(|o| o.member == member && o.texts == texts).map(|o| o.known.clone());
             let known = known.unwrap_or_else(|| {
-                let files = texts.iter().filter_map(|(p, t)| Some((p.strip_prefix(&member.dir).ok()?.to_str()?.to_string(), t.to_string()))).collect();
+                let files = texts.iter().filter_map(|(p, t)| Some((member.lies.holds(p)?, t.to_string()))).collect();
                 let read = Known::read(&member.name, files, member.program);
                 read.map_err(|e| missing.push(format!("{} cannot be read: {}", member.name, e.why))).ok().map(Rc::new)
             });
@@ -294,7 +294,7 @@ impl Names {
         let mut index: HashMap<String, Option<usize>> = HashMap::new();
         for (n, (name, _)) in shelf.iter().enumerate() {
             index.insert(name.clone(), Some(n));
-            places.push((dir.join(LIBRARY).join(name), format!("Rattle {}", toolchain.as_deref().unwrap_or("")), Whose::Library));
+            places.push((Lies::alone(dir.join(LIBRARY).join(name)), format!("Rattle {}", toolchain.as_deref().unwrap_or("")), Whose::Library));
         }
         let of = |name: &str| index.get(name).copied().flatten();
         let as_seen = |std| of("core").map(|core| Library { core, std });
@@ -305,13 +305,13 @@ impl Names {
         for can in cans {
             if let Some(known) = known_cans.get(&can.archive_sha256) {
                 others.push((can.name.clone(), known.clone(), can.dependencies.keys().cloned().collect()));
-                places.push((laid_out.join(folder(can)), format!("{} {}", can.name, can.version), Whose::Can));
+                places.push((Lies::alone(laid_out.join(folder(can))), format!("{} {}", can.name, can.version), Whose::Can));
             }
         }
         for o in &own {
             if let Some(known) = &o.known {
                 others.push((o.member.name.clone(), known.clone(), o.member.dependencies.clone()));
-                places.push((o.member.dir.clone(), format!("{} {}", o.member.name, o.member.version), Whose::Own));
+                places.push((o.member.lies.clone(), format!("{} {}", o.member.name, o.member.version), Whose::Own));
             }
         }
         let first = shelf.len();
@@ -328,20 +328,19 @@ impl Names {
     /// What the name at a byte of a file leads to, when the source settles it. `text` is the file as the editor has it: another than was read has no answer.
     pub fn at(&self, file: &Path, text: &str, byte: usize) -> Option<Led> {
         let (k, path) = self.place_of(file, text)?;
-        self.world.at(k, path, byte)
+        self.world.at(k, &path, byte)
     }
 
     /// The names that surely can stand at a byte of a file, or the macros among them, by the source alone.
     pub fn standing_at(&self, file: &Path, text: &str, byte: usize, only_macros: bool) -> Option<Stand> {
         let (k, path) = self.place_of(file, text)?;
-        self.world.names_at(k, path, byte, only_macros)
+        self.world.names_at(k, &path, byte, only_macros)
     }
 
     /// The crate of a file and its path there, if this is the text that was read.
-    fn place_of<'a>(&self, file: &'a Path, text: &str) -> Option<(usize, &'a str)> {
-        let (k, dir) = self.places.iter().enumerate().filter(|(_, (dir, ..))| file.starts_with(dir)).map(|(k, (dir, ..))| (k, dir)).max_by_key(|(_, dir)| dir.components().count())?;
-        let path = file.strip_prefix(dir).ok()?.to_str()?;
-        (self.world.known(k).file(path)? == text).then_some((k, path))
+    fn place_of(&self, file: &Path, text: &str) -> Option<(usize, String)> {
+        let (k, path) = self.places.iter().enumerate().filter_map(|(k, (lies, ..))| Some((k, lies.dir.components().count(), lies.holds(file)?))).max_by_key(|(_, depth, _)| *depth).map(|(k, _, path)| (k, path))?;
+        (self.world.known(k).file(&path)? == text).then_some((k, path))
     }
 
     pub fn world(&self) -> &World {
@@ -354,9 +353,9 @@ impl Names {
         all.next().filter(|_| all.next().is_none())
     }
 
-    /// The folder of a crate, its name and version, and whose it is.
-    pub fn place(&self, led: Led) -> (&Path, &str, Whose) {
-        let (dir, name, whose) = &self.places[led.known];
-        (dir, name, *whose)
+    /// Where a crate lies, its name and version, and whose it is.
+    pub fn place(&self, led: Led) -> (&Lies, &str, Whose) {
+        let (lies, name, whose) = &self.places[led.known];
+        (lies, name, *whose)
     }
 }

@@ -776,9 +776,7 @@ fn project_key(toolchain_key: &str, lock: &[u8], st: &Staged) -> Result<String> 
     let mut all = format!("{toolchain_key}\n{}\n", rack_project::sha256(lock));
     let own = st.member(&st.targets[0]);
     let (mut left, mut made) = (String::new(), String::new());
-    for root in ["src/lib.rs", "src/lib.rt", "src/main.rs", "src/main.rt"].into_iter().map(|root| own.authors_path(root)).filter(|root| st.top.join(root).exists()) {
-        all.push_str(&format!("{root}\n"));
-    }
+    all.push_str(&format!("{}\n", own.root(&st.top)));
     let mut add = |path: &Path, shown: &str| -> Result<()> {
         let data = fs::read(path).map_err(io_err(format!("cannot read {shown}")))?;
         all.push_str(&format!("{shown} {}\n", rack_project::sha256(&data)));

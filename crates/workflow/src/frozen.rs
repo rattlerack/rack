@@ -1129,10 +1129,11 @@ pub struct Compiled {
     pub written: Written,
 }
 
-/// The crate of the folder `dir`, with the interfaces that the last `rack check` prepared for its lock; nothing if none has prepared them
+/// The crate of the project in `dir`, or the program `bin` of it, with the interfaces that the last `rack check` prepared for its lock; nothing if none has prepared them
 /// since the lock or the toolchain changed. It prepares nothing, and does not use the network.
-pub fn compiled(e: &Env, dir: &Path) -> Result<Option<Compiled>> {
-    let mut pr = prepare_with(e, dir, true, |o: &Open| o.picked_one(&Pick::Here, "what its names are").map(|n| vec![n]), Some(needed(e, true, |m, _, id| m.hold_toolchain(id))))?;
+pub fn compiled(e: &Env, dir: &Path, bin: Option<&str>) -> Result<Option<Compiled>> {
+    let pick = bin.map_or(Pick::Here, |bin| Pick::Bin(Box::new(Pick::Here), bin.into()));
+    let mut pr = prepare_with(e, dir, true, |o: &Open| o.picked_one(&pick, "what its names are").map(|n| vec![n]), Some(needed(e, true, |m, _, id| m.hold_toolchain(id))))?;
     let read = (|| {
         let Some(ran) = crate::scripts::there(e, &pr)? else { return Ok(None) };
         pr.scripts = ran;
@@ -1144,9 +1145,7 @@ pub fn compiled(e: &Env, dir: &Path) -> Result<Option<Compiled>> {
         let Some(_held) = q.hold(&prepared)? else { return Ok(None) };
         let Some(interfaces) = q.interfaces()? else { return Ok(None) };
         let m = st.member(&pr.picked[0]);
-        let base = if m.manifest.kind == "bin" { "src/main" } else { "src/lib" };
-        let is_rs = !dir.join(format!("{base}.rt")).exists() && dir.join(format!("{base}.rs")).exists();
-        let root = format!("{base}.{}", if is_rs { "rs" } else { "rt" });
+        let root = m.root(&st.top);
         Ok(Some(Compiled { name: pr.picked[0].clone(), root, interfaces, written: q.written()? }))
     })();
     pr.close()?;

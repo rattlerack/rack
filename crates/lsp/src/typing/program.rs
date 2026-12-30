@@ -47,7 +47,7 @@ pub enum Said {
 /// Takes what the run of a number says, from another thread.
 pub type Hear = Arc<dyn Fn(u64, Said) + Send + Sync>;
 /// Starts a run for the crate of a folder, with all three of its streams piped.
-pub type Start = Box<dyn Fn(&Path) -> io::Result<Child>>;
+pub type Start = Box<dyn Fn(&At) -> io::Result<Child>>;
 
 /// A question by its number, with its answer or, where it is known that none comes, nothing.
 pub type Settled = (u64, Option<Told>);
@@ -95,7 +95,18 @@ struct Program {
     last: Instant,
 }
 
-/// Those of every crate that is asked about, by its folder.
+/// The crate that a program is asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct At {
+    /// Where it lies, as no other does.
+    pub dir: PathBuf,
+    /// The folder of its package, in which the program is started.
+    pub folder: PathBuf,
+    /// Its name, if it is a program: its package may have several.
+    pub bin: Option<String>,
+}
+
+/// Those of every crate that is asked about, by where it lies.
 pub struct Programs {
     start: Start,
     hear: Hear,
@@ -114,8 +125,8 @@ impl Programs {
     /// Asks about a byte of a file, and gives the question's number, or nothing when it is not to be asked. `lock` tells one
     /// rack.lock from another: a run that was given another's interfaces is ended first. What that leaves unanswered is added to `settled`.
     #[allow(clippy::too_many_arguments)]
-    pub fn ask(&mut self, now: Instant, dir: &Path, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, settled: &mut Vec<Settled>) -> Option<u64> {
-        let text = files.get(path)?.clone();
+    pub fn ask(&mut self, now: Instant, at: &At, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, settled: &mut Vec<Settled>) -> Option<u64> {
+        let (text, dir) = (files.get(path)?.clone(), at.dir.as_path());
         let p = self.all.entry(dir.into()).or_insert_with(|| Program { life: Life::On, ends: VecDeque::new(), ended_on: VecDeque::new(), unready: false, run: None, last: now });
         let ended_on_this = !p.ended_on.is_empty() && p.ended_on.contains(&digest(path, &text));
         if !asks(p.life, !p.unready, ended_on_this) {
@@ -132,7 +143,7 @@ impl Programs {
         if p.run.is_none() {
             self.make_room(settled);
             self.runs += 1;
-            let run = match (self.start)(dir).and_then(|child| Run::new(self.runs, lock, child, now, self.hear.clone())) {
+            let run = match (self.start)(at).and_then(|child| Run::new(self.runs, lock, child, now, self.hear.clone())) {
                 Ok(run) => run,
                 Err(e) => {
                     self.said.push(format!("cannot start rattle-names for {}: {e}", dir.display()));

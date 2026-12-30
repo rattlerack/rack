@@ -53,7 +53,7 @@ pub fn definition(names: &Names, led: Led) -> Value {
 /// The place of some bytes of the file that has an item.
 pub fn place_in(names: &Names, led: Led, at: std::ops::Range<usize>) -> Value {
     let file = names.world().named(led).file;
-    let (dir, ..) = names.place(led);
+    let (lies, ..) = names.place(led);
     let text = names.world().known(led.known).file(&file).unwrap_or("");
-    json!({"uri": place::uri_of(&dir.join(&file)), "range": place::span(text, at)})
+    json!({"uri": place::uri_of(&lies.at(&file)), "range": place::span(text, at)})
 }

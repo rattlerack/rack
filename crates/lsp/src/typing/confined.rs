@@ -38,12 +38,12 @@ const LIMITS: Limits = Limits {
 
 /// Runs it until `input` ends, or it does, and gives the status to exit with: [`UNREADY`] where the toolchain has no such program or no check has
 /// prepared what the crate names.
-pub fn serve(e: &Env, dir: &Path, mut input: impl Read + Send + 'static, output: impl Write + Send + 'static) -> Result<i32> {
+pub fn serve(e: &Env, dir: &Path, bin: Option<&str>, mut input: impl Read + Send + 'static, output: impl Write + Send + 'static) -> Result<i32> {
     let unready = |why: &str| {
         eprintln!("{why}");
         Ok(UNREADY)
     };
-    let Some(compiled) = rack_workflow::compiled(e, dir)? else {
+    let Some(compiled) = rack_workflow::compiled(e, dir, bin)? else {
         return unready("no check has prepared what the crate names since its lock or its toolchain changed");
     };
     let top = rack_project::locate(dir)?.top;

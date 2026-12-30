@@ -227,7 +227,7 @@ fn lsp(s: &Session) -> Result<i32> {
         return rack_lsp::session::serve(&project::workflow_env(ctx, m)?, &ctx.cwd()?, stdin, std::io::stdout()).map(|()| 0);
     }
     if s.line.on(TYPES) {
-        return rack_lsp::typing::confined::serve(&project::workflow_env(ctx, m)?, &ctx.cwd()?, stdin, std::io::stdout());
+        return rack_lsp::typing::confined::serve(&project::workflow_env(ctx, m)?, &ctx.cwd()?, s.line.one("bin"), stdin, std::io::stdout());
     }
     let program = ctx.program.clone().map_err(|e| Error::new(Code::Io, format!("cannot find the rack that runs: {e}")))?;
     let cancel = ctx.cancel.clone();

@@ -75,6 +75,11 @@ pub fn a_package_has_several_programs() -> Outcome {
     let tested = a.cli(&rack, &app, 0, &["test", "--bin", "helper"]);
     assert_eq!((names(&tested), &tested["members"][0]["tests"][0]), (vec!["helper".to_string()], &serde_json::json!("helper::text::is_not_empty")), "{tested}");
     a.cli(&rack, &app, 0, &["check"]);
+    // What an editor asks the types of finds each program, prepared by that check. Nothing is asked here, so it ends as it began.
+    for name in ["app", "helper"] {
+        let types = a.raw(&rack, &app, &["lsp", "--types", "--bin", name]);
+        assert_eq!(types.code, 0, "{name}: {}", types.stderr);
+    }
 
     // The limits of a program are its own: narrower ones are refused, in the file as its author has it.
     limit("  (\"\", no_more),\n");

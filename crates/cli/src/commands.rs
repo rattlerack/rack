@@ -254,7 +254,7 @@ with status 3.",
     },
     Command {
         name: "lsp",
-        flags: &[switch("antt", OWN), switch("types", OWN)],
+        flags: &[switch("antt", OWN), switch("types", OWN), flag("bin", "NAME", false, OWN)],
         json: false,
         what: "serve an editor: errors and unproved goals on their lines",
         more: "Speaks the Language Server Protocol on stdin and stdout, for an editor to start. When a

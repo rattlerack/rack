@@ -2,14 +2,14 @@
 //! is no answer, late, or not at all.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rack_lsp::typing::answer::{Kind, Told};
-use rack_lsp::typing::program::{ANSWER, About, FIRST, Files, IDLE, MOST, Programs, Said, Settled};
+use rack_lsp::typing::program::{ANSWER, About, At, FIRST, Files, IDLE, MOST, Programs, Said, Settled};
 
 /// Reads questions as the program does, notes each in `log`, and runs `answer` at each that wants one: `$n`, `$version` and
 /// `$offset` are the question's. A Mac's bash is of version 3.2, whose `read` has no `-N`.
@@ -44,7 +44,8 @@ impl Bench {
         fs::create_dir_all(&dir).unwrap();
         let (send, said) = channel();
         let send = std::sync::Mutex::new(send);
-        let start = |dir: &Path| {
+        let start = |at: &At| {
+            let dir = &at.folder;
             Command::new("/bin/bash").arg("../script").current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         };
         let hear = move |n, s| drop(send.lock().unwrap().send((n, s)));
@@ -61,7 +62,7 @@ impl Bench {
 
     fn ask_of(&mut self, krate: &str, lock: &str, files: &Files) -> (Option<u64>, Vec<Settled>) {
         let mut settled = vec![];
-        let n = self.programs.ask(self.now, &self.dir.join(krate), lock, files, "src/lib.rt", 5, 1, About::Place, &mut settled);
+        let n = self.programs.ask(self.now, &At { dir: self.dir.join(krate), folder: self.dir.join(krate), bin: None }, lock, files, "src/lib.rt", 5, 1, About::Place, &mut settled);
         (n, settled)
     }
 

@@ -15,6 +15,7 @@ pub mod decide;
 mod goals;
 mod hover;
 mod layout;
+mod lies;
 mod marks;
 mod place;
 mod proofs;

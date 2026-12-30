@@ -654,3 +654,34 @@ fn names_are_offered_soon_in_a_crate() {
     assert!(there * 100 >= (there + missing.len()) * 90, "{there} names are offered, and {} are not", missing.len());
     assert!(within <= Duration::from_millis(100), "95 of 100 answers take {within:?}");
 }
+
+// The program is asked about the crate that a file is of, by the crate's name and in its package's folder, and is given that crate's files alone, each
+// by its place there.
+#[test]
+fn a_program_of_src_bin_is_asked_about_as_a_crate_of_its_own() {
+    let mut e = Editor::new("types-bins", able());
+    e.project("p", "own");
+    e.put("p/rack.toml", &e.text("p/rack.toml").replace("kind = \"lib\"", "kind = \"bin\""));
+    let main = "mod teeth;\nfn main() -> u8 { chew() }\nfn chew() -> u8 { 0 }\n";
+    for file in ["src/main.rt", "src/teeth.rt", "src/bin/worker/main.rt", "src/bin/worker/teeth.rt", "src/bin/tiny.rt"] {
+        e.put(&format!("p/{file}"), main);
+    }
+    e.put("p/src/bin/worker/specs/Lib.antt", "");
+    install(&e, "0.3.58", "One or none.");
+    lock(&e, "0.3.58", &[]);
+    // It notes what it is started with, and the names of the files that it is given.
+    let program = PROGRAM.replace("echo start >> \"$1/starts\"", "echo \"$PWD $ARGS\" >> \"$1/starts\"").replace("file) take \"$a\";", "file) take \"$a\"; echo \"$it\" >> \"$1/given\";");
+    e.put("types", &program);
+    e.answers(json!({"type": "result", "ok": true, "data": {}}));
+    let folder = fs::canonicalize(e.dir.join("p")).unwrap();
+    for (file, name, given) in [("p/src/main.rt", "own", "src/main.rt src/teeth.rt"), ("p/src/bin/worker/main.rt", "worker", "src/main.rt src/teeth.rt"), ("p/src/bin/tiny.rt", "tiny", "src/main.rt")] {
+        for noted in ["starts", "given"] {
+            let _ = fs::remove_file(e.dir.join(noted));
+        }
+        e.open(file);
+        let at = json!({"textDocument": {"uri": e.uri(file)}, "position": {"line": 1, "character": 18}});
+        e.ask("textDocument/hover", at);
+        assert_eq!(e.text("starts"), format!("{} lsp --types --bin {name}\n", folder.display()), "{file}");
+        assert_eq!(e.text("given").split_whitespace().collect::<Vec<_>>().join(" "), given, "{file}");
+    }
+}

@@ -325,3 +325,32 @@ fn a_crate_of_the_project_that_does_not_read_is_said_once() {
         assert!(log.len() == want && log.iter().all(|l| l.contains("own cannot be read: the crate has neither src/lib.rt nor src/lib.rs")), "{log:?}");
     }
 }
+
+// Each program of a package has its own names and its own `crate`: what lies in src/bin is no part of src/main.rt, nor of another program.
+#[test]
+fn a_program_of_src_bin_has_its_own_names() {
+    let mut e = Editor::new("names-bins", able());
+    e.project("p", "own");
+    e.put("p/rack.toml", &e.text("p/rack.toml").replace("kind = \"lib\"", "kind = \"bin\""));
+    let program = |about: &str| format!("mod inner;\nuse crate::inner::shown;\n\n/// {about}\nfn main() -> u8 {{\n    shown()\n}}\n");
+    let inner = |about: &str| format!("/// {about}\npub fn shown() -> u8 {{ 0 }}\n");
+    for (folder, whose) in [("src", "Of the package."), ("src/bin/worker", "Of the worker.")] {
+        e.put(&format!("p/{folder}/main.rt"), &program(whose));
+        e.put(&format!("p/{folder}/inner.rt"), &inner(whose));
+    }
+    let tiny = "/// Of the tiny one.\nfn shown() -> u8 { 0 }\n\nfn main() -> u8 {\n    shown()\n}\n";
+    e.put("p/src/bin/tiny.rt", tiny);
+    install(&e, "0.3.58", "One or none.");
+    lock(&e, "0.3.58", &[]);
+    e.answers(json!({"type": "result", "ok": true, "data": {}}));
+    for (file, source, whose, leads) in [
+        ("p/src/main.rt", program("Of the package."), "Of the package.", "p/src/inner.rt"),
+        ("p/src/bin/worker/main.rt", program("Of the worker."), "Of the worker.", "p/src/bin/worker/inner.rt"),
+        ("p/src/bin/tiny.rt", tiny.to_string(), "Of the tiny one.", "p/src/bin/tiny.rt"),
+    ] {
+        e.open(file);
+        let shown = hover(&mut e, file, &source, "    ^shown()").unwrap_or_else(|| panic!("nothing is shown in {file}"));
+        assert!(shown.contains(whose), "{file}: {shown}");
+        assert_eq!(definition(&mut e, file, &source, "    ^shown()").unwrap().0, e.dir.join(leads), "{file}");
+    }
+}

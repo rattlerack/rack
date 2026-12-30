@@ -144,6 +144,16 @@ impl Member {
         member_path(&self.folder, file)
     }
 
+    /// The place of its root in the crate that is built. `top` is the workspace's folder.
+    pub fn root(&self, top: &Path) -> String {
+        let base = if self.manifest.kind == "bin" { "src/main" } else { "src/lib" };
+        let is_rs = match &self.part {
+            Part::Bin { root, .. } => root.ends_with(".rs"),
+            _ => !has(&top.join(&self.folder), &format!("{base}.rt")) && has(&top.join(&self.folder), &format!("{base}.rs")),
+        };
+        format!("{base}.{}", if is_rs { "rs" } else { "rt" })
+    }
+
     /// The folder in which its author looks for it: that of a program of `src/bin`, if it has one, or its package's.
     pub fn own_folder(&self) -> String {
         self.folder_of_its_own().unwrap_or_else(|| self.folder.clone())

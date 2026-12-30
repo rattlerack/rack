@@ -21,6 +21,7 @@ use rack_transport::Cancel;
 use rack_workflow::Env;
 use serde_json::{Value, json};
 
+use crate::lies::Lies;
 use crate::layout::{self, Crate, EDITOR, Layout, PROJECT, given};
 use crate::{place, wire};
 
@@ -101,8 +102,13 @@ fn crates(e: &Env, top: &Path, w: &rack_project::Workspace, l: &rack_schema::Loc
         all.push(Crate { name: can.name.clone(), inside: format!("{}/cans/{}", given(EDITOR), can.name), host, files, own: false });
     }
     for m in &w.members {
-        let host = top.join(&m.folder);
-        let inside = if m.folder == "." { given(PROJECT) } else { format!("{}/{}", given(PROJECT), m.folder) };
+        // What a program of one file could have is not there; what is at its package's top is src/main.rt's.
+        let lies = Lies::of(top, m);
+        if !m.is_built() || !lies.takes_proofs() {
+            continue;
+        }
+        let (host, folder) = (lies.dir, m.own_folder());
+        let inside = if folder == "." { given(PROJECT) } else { format!("{}/{folder}", given(PROJECT)) };
         all.push(Crate { name: m.manifest.name.clone(), files: layout::antt_files(&host)?, host, inside, own: true });
     }
     Ok(all)
@@ -272,7 +278,7 @@ struct Side {
 
 fn run(e: &Env, dir: &Path, messages: Receiver<Value>, side: &Side, output: impl Write + Send + 'static) -> Result<()> {
     let at = rack_project::locate(dir)?;
-    let w = at.read()?;
+    let w = at.read()?.unrolled(&at.top)?;
     let Some((l, _)) = rack_project::read_lock(&at.top)? else {
         return Err(Error::new(Code::StaleLock, "the project has no rack.lock: run `rack lock`").with("lock", rack_project::LOCK_FILE));
     };

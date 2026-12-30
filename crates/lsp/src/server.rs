@@ -19,7 +19,7 @@ use crate::typing::answer::Told;
 use crate::typing::decide::{self, Comes, Reply, Wait};
 use crate::typing::join::Place;
 use crate::typing::offer::{self, Takes, Typed};
-use crate::typing::program::{About as Of, Files, Programs, Said, Settled};
+use crate::typing::program::{About as Of, At, Files, Programs, Said, Settled};
 use crate::{layout, place, proofs, wire};
 
 /// What the server runs with.
@@ -228,10 +228,8 @@ fn folders(top: &Path, names: &[String]) -> Vec<PathBuf> {
     if names.is_empty() {
         return Vec::new();
     }
-    match rack_project::locate(top).and_then(|at| at.read()) {
-        Ok(w) => names.iter().filter_map(|n| w.by_name(n)).map(|m| top.join(&m.folder)).collect(),
-        Err(_) => vec![top.to_path_buf()],
-    }
+    let members = goals::members(top);
+    if members.is_empty() { vec![top.to_path_buf()] } else { members.into_iter().filter(|m| names.contains(&m.name)).map(|m| m.lies.dir).collect() }
 }
 
 fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
@@ -266,7 +264,7 @@ pub fn serve(setup: Setup, input: impl BufRead + Send + 'static, out: impl Write
         let _ = from_editor.send(Event::Gone(end));
     });
     let (rack, says) = (setup.program.clone(), events.clone());
-    let start = move |dir: &Path| Command::new(&rack).args(["lsp", "--types"]).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let start = move |at: &At| Command::new(&rack).args(["lsp", "--types"]).args(at.bin.iter().flat_map(|bin| ["--bin", bin])).current_dir(&at.folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let programs = Programs::new(Box::new(start), std::sync::Arc::new(move |n, said| drop(says.send(Event::Types(n, said)))));
     let mut s = Server { setup, out, events, docs: BTreeMap::new(), projects: BTreeMap::new(), initialized: false, shut: false, can: Can::default(), writes: HashMap::new(), next: 0, started: 0, libraries: Libraries::default(), names: BTreeMap::new(), programs, waiting: HashMap::new() };
     let served = s.run(&happens);
@@ -465,7 +463,7 @@ impl<W: Write> Server<W> {
             "textDocument/didSave" => {
                 let Some(doc) = self.docs.get(&uri) else { return Ok(()) };
                 let Some(top) = doc.project.clone() else { return self.look() };
-                goals::members(&top).iter().for_each(|m| self.programs.saved(&m.dir));
+                goals::members(&top).iter().for_each(|m| self.programs.saved(&m.lies.dir));
                 if doc.antt() {
                     // A new file is a new module, which AnTT finds only where it is laid out.
                     self.antt(&top, false)?;
@@ -622,7 +620,7 @@ impl<W: Write> Server<W> {
         let notice = verdict.notice.as_ref().map(|(_, why)| why.clone()).unwrap_or_default();
         let checked = Checked::new(&record, top, verdict.answer, notice, folders(top, &verdict.unreached), goals::members(top), std::mem::take(&mut p.reads));
         // It may have prepared what a crate's names are read with.
-        goals::members(top).iter().for_each(|m| self.programs.checked(&m.dir));
+        goals::members(top).iter().for_each(|m| self.programs.checked(&m.lies.dir));
         let left = self.show(top, verdict)?;
         let p = self.projects.get_mut(top).expect("its check ran");
         p.goals.take(checked, left);
@@ -773,33 +771,32 @@ impl<W: Write> Server<W> {
         Ok(self.names.get(&of).is_some_and(|n| n.at(&file, &text, byte).is_some()))
     }
 
-    /// The crate of a file of an open project, its folder with its files and a digest of what it is compiled with: the project's lock, and the
+    /// The crate of a file of an open project with its files and a digest of what it is compiled with: the project's lock, and the
     /// last run of the crate's build script.
-    fn crate_of(&mut self, top: &Path, file: &Path) -> Option<(PathBuf, Files, String)> {
+    fn crate_of(&mut self, top: &Path, file: &Path) -> Option<(goals::Member, Files, String)> {
         self.now(top);
         let now = self.projects.get(top)?.now.as_ref()?;
-        let m = now.members.iter().filter(|m| file.starts_with(m.dir.join("src"))).max_by_key(|m| m.dir.components().count())?;
-        let src = m.dir.join("src");
-        let own = now.texts.range(src.clone()..).take_while(|(p, _)| p.starts_with(&src));
-        let files = own.filter(|(p, _)| p.extension().is_some_and(|e| e == "rt" || e == "rs"));
-        let files = files.filter_map(|(p, t)| Some((p.strip_prefix(&m.dir).ok()?.to_str()?.to_string(), std::sync::Arc::from(&**t)))).collect();
+        let m = now.members.iter().find(|m| m.lies.is_source(file))?;
+        let files = now.texts.iter().filter(|(p, _)| m.lies.is_source(p)).filter(|(p, _)| p.extension().is_some_and(|e| e == "rt" || e == "rs"));
+        let files = files.filter_map(|(p, t)| Some((m.lies.holds(p)?, std::sync::Arc::from(&**t)))).collect();
         let mut with = fs::read(top.join(LOCK_FILE)).ok()?;
-        if m.dir.join(rack_project::SCRIPT_FILE).exists() {
-            with.extend(fs::read(rack_workflow::script_record(&self.setup.stores.homes.of(top).ok()?, &m.name)).unwrap_or_default());
+        if m.folder.join(rack_project::SCRIPT_FILE).exists() {
+            with.extend(fs::read(rack_workflow::script_record(&self.setup.stores.homes.of(top).ok()?, &m.package)).unwrap_or_default());
         }
-        Some((m.dir.clone(), files, rack_project::sha256(&with)))
+        Some((m.clone(), files, rack_project::sha256(&with)))
     }
 
     /// Has the toolchain's program say what is at a place, where it may be asked, and gives the question's number.
     fn ask_types(&mut self, params: &Value, wanted: Wanted) -> io::Result<Option<(u64, AskedOf)>> {
         let Some((file, text, byte, top, true)) = self.place_at(params) else { return Ok(None) };
-        let Some((dir, files, lock)) = self.crate_of(&top, &file) else { return Ok(None) };
-        let Some(path) = file.strip_prefix(&dir).ok().and_then(Path::to_str).filter(|p| files.contains_key(*p)) else { return Ok(None) };
+        let Some((m, files, lock)) = self.crate_of(&top, &file) else { return Ok(None) };
+        let Some(path) = m.lies.holds(&file).filter(|p| files.contains_key(p)) else { return Ok(None) };
+        let at = At { dir: m.lies.dir, folder: m.folder, bin: m.program.then_some(m.name) };
         let version = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)).and_then(|d| d.version.as_i64()).unwrap_or(0);
         let mut settled = Vec::new();
-        let number = self.programs.ask(Instant::now(), &dir, &lock, &files, path, version, byte, wanted.about(), &mut settled);
+        let number = self.programs.ask(Instant::now(), &at, &lock, &files, &path, version, byte, wanted.about(), &mut settled);
         self.settle(settled)?;
-        Ok(number.map(|n| (n, AskedOf { id: Value::Null, params: params.clone(), wanted, wait: Wait::Waits, text, dir, files, lock })))
+        Ok(number.map(|n| (n, AskedOf { id: Value::Null, params: params.clone(), wanted, wait: Wait::Waits, text, dir: at.dir, files, lock })))
     }
 
     /// Answers the editor what waited for rattle-names, and logs what is said of it.
@@ -829,7 +826,7 @@ impl<W: Write> Server<W> {
         let now = given.and_then(|_| self.crate_of(&of, &file));
         let Some(names) = self.names.get(&of) else { return Ok(Value::Null) };
         let fits = given.zip(now.as_ref()).is_some_and(|((_, asked), (_, _, lock))| asked.lock == *lock);
-        let current = given.zip(now.as_ref()).is_some_and(|((_, asked), (dir, files, _))| asked.dir == *dir && asked.files == *files);
+        let current = given.zip(now.as_ref()).is_some_and(|((_, asked), (m, files, _))| asked.dir == m.lies.dir && asked.files == *files);
         let told = given.and_then(|(a, _)| a);
         if wanted == Wanted::Names {
             let answer = told.and_then(|t| if let Told::List(l) = t { Some(l) } else { None });
@@ -1053,8 +1050,7 @@ impl<W: Write> Server<W> {
 
     /// The .antt files of a project or workspace, by which AnTT is laid out.
     fn antt_files(top: &Path) -> BTreeSet<PathBuf> {
-        let Ok(w) = rack_project::locate(top).and_then(|at| at.read()) else { return BTreeSet::new() };
-        w.members.iter().flat_map(|m| layout::antt_files(&top.join(&m.folder)).unwrap_or_default().into_iter().map(|f| top.join(&m.folder).join(f))).collect()
+        goals::members(top).iter().flat_map(|m| layout::antt_files(&m.lies.dir).unwrap_or_default().into_iter().map(|f| m.lies.dir.join(f))).collect()
     }
 
     /// Has AnTT's server run for a project, laid out with the files there are. One that ended is started again when a file
