@@ -69,7 +69,7 @@ pub fn try_one(args: &[String]) -> i32 {
         // A sandbox that this process holds while it runs, for a test that kills it.
         ["hold", seconds] => {
             let spec = Spec { command: cmd(&format!("(trap '' TERM HUP; exec sleep {seconds}) & exec sleep {seconds}")), limits: test_limits(), ..Spec::default() };
-            Sandbox::new().unwrap().run(&Cancel::new(), &spec).is_ok()
+            Sandbox::new(std::path::Path::new("")).unwrap().run(&Cancel::new(), &spec).is_ok()
         }
         _ => panic!("nothing to try: {args:?}"),
     };
@@ -92,7 +92,7 @@ pub fn refused_inside(what: &[&[&str]], spec: Spec) {
     }
     let quoted = |c: Vec<String>| c.iter().map(|a| format!("'{a}'")).collect::<Vec<_>>().join(" ");
     let script: Vec<String> = what.iter().map(|w| quoted(trying(w))).collect();
-    let (res, out, err) = run(&Sandbox::new().unwrap(), Spec { command: vec!["/bin/bash".into(), "-c".into(), script.join("; ")], limits: test_limits(), ..spec });
+    let (res, out, err) = run(&Sandbox::new(std::path::Path::new("")).unwrap(), Spec { command: vec!["/bin/bash".into(), "-c".into(), script.join("; ")], limits: test_limits(), ..spec });
     assert_eq!(res.exit_code, 0, "{err}");
     let said: Vec<&str> = out.lines().collect();
     assert_eq!(said.len(), what.len(), "{out}{err}");

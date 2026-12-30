@@ -31,7 +31,7 @@ struct Played {
     /// Cancels the command once the run has ended.
     cancels: Option<Cancel>,
     /// The command line of each build, and its scratch.
-    ran: Arc<Mutex<Vec<(Vec<String>, i64)>>>,
+    ran: Arc<Mutex<Vec<(Vec<String>, Option<i64>)>>>,
 }
 
 impl Confine for Played {

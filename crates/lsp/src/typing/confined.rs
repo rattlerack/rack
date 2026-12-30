@@ -29,7 +29,7 @@ const LIMITS: Limits = Limits {
     memory_by: MemoryBy::Rack,
     pids: Some(32),
     cpus: Some(1),
-    scratch_bytes: 16 << 20,
+    scratch_bytes: Some(16 << 20),
     file_bytes: Some(1 << 20),
     output_bytes: None,
     timeout: None,

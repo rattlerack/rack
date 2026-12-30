@@ -1,6 +1,6 @@
 //! Where a sandbox lies on a Mac: a folder of this user's own, `N` under one base, which one sandbox
 //! holds at a time. The lowest free one is taken, so that a build finds the same paths as the one
-//! before it. It holds links to the host folders that the command reads, the disk image that bounds
+//! before it. It holds links to the host folders that the command reads, the disk image that holds
 //! what it writes, and the two marks by which rack finds the sandbox's processes. What a rack that was
 //! killed left in it, processes and disk, is ended and removed by the next that takes it.
 
@@ -123,9 +123,14 @@ impl Slot {
         scratch.is_some() && scratch != device(Path::new(&self.root))
     }
 
-    /// Links the host folders to their paths inside, and attaches an empty disk of `bytes` at the scratch.
-    pub(crate) fn fill(&self, folders: &[(&Path, String)], bytes: i64) -> Result<()> {
+    /// Links the host folders to their paths inside, and attaches an empty disk at the scratch: of `bytes`, or as large as the disk
+    /// that holds its image, which takes from that only what is written.
+    pub(crate) fn fill(&self, folders: &[(&Path, String)], bytes: Option<i64>) -> Result<()> {
         let failed = |e: io::Error| Error::wrap(Code::Io, e, format!("cannot prepare {}", self.root));
+        let bytes = match bytes {
+            Some(bytes) => bytes,
+            None => crate::init::disk_bytes(Path::new(&self.root)).map_err(failed)? as i64,
+        };
         for (host, inside) in folders {
             let link = PathBuf::from(format!("{}{inside}", self.root));
             DirBuilder::new().recursive(true).mode(0o700).create(link.parent().expect("a path inside lies in a folder")).map_err(failed)?;
@@ -202,7 +207,7 @@ fn hdiutil(args: &[&OsStr]) -> Result<()> {
     let what = args[0].to_string_lossy();
     match ran {
         Err(e) => Err(unsupported(format!("cannot run {HDIUTIL}: {e}"))),
-        Ok(out) if !out.status.success() => Err(Error::new(Code::Io, format!("macOS cannot {what} the disk image that bounds a sandbox's files: {}", String::from_utf8_lossy(&out.stderr).trim()))),
+        Ok(out) if !out.status.success() => Err(Error::new(Code::Io, format!("macOS cannot {what} the disk image that holds a sandbox's files: {}", String::from_utf8_lossy(&out.stderr).trim()))),
         Ok(_) => Ok(()),
     }
 }
@@ -229,7 +234,7 @@ mod tests {
     fn a_disk_stays_while_a_process_may_write_it() {
         let slot = Slot::take().unwrap();
         slot.empty(Ok(())).unwrap();
-        slot.fill(&[], 64 << 20).unwrap();
+        slot.fill(&[], Some(64 << 20)).unwrap();
         let e = slot.empty(Err(Error::new(Code::Internal, "1 processes outlived it"))).unwrap_err();
         assert!(slot.attached() && e.to_string().contains("1 processes outlived it") && e.to_string().contains("stays attached at"), "{e}");
         slot.empty(Ok(())).unwrap();

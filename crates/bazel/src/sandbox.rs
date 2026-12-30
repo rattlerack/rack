@@ -1,6 +1,6 @@
 //! The sandbox on Linux (specification S05, F17): bubblewrap with user, mount, PID, IPC, UTS, cgroup and
 //! network namespaces, a per-operation delegated cgroup v2 with memory, process and CPU limits,
-//! a bounded tmpfs for every writable path, no inherited environment, home, secrets or host
+//! a bounded tmpfs or a folder of its own on the disk for every writable path, no inherited environment, home, secrets or host
 //! sockets, and a watchdog that ends the sandbox's every process.
 
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use rack_transport::Cancel;
 use crate::cgroup::{Cgroups, Op, delegated, oom_kills, scratch_held};
 use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, configure, drive, pipe, stdin, take};
 use crate::passage::check_passage;
+use crate::scratches::Folder;
 use crate::spec::{Confine, HOME_PATH, KEPT_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
 
 pub(crate) const INIT_PATH: &str = "/rack/init";
@@ -36,6 +37,8 @@ pub struct Sandbox {
     pub self_exe: PathBuf,
     /// The delegated subtree that holds each operation's cgroup.
     pub cgroups: Arc<Cgroups>,
+    /// The folder on the disk under which each scratch without a bound has its own.
+    pub scratches: PathBuf,
 }
 
 /// Finds bubblewrap on `path`, failing closed with UNSUPPORTED_HOST when it is missing.
@@ -45,12 +48,12 @@ pub fn find_bwrap(path: &OsStr) -> Result<PathBuf> {
 
 impl Sandbox {
     /// Finds bubblewrap on PATH and rack's delegated cgroups, and fails closed with
-    /// UNSUPPORTED_HOST when either is missing.
-    pub fn new() -> Result<Sandbox> {
+    /// UNSUPPORTED_HOST when either is missing. `scratches` is made when it is needed.
+    pub fn new(scratches: &Path) -> Result<Sandbox> {
         let bwrap = find_bwrap(&std::env::var_os("PATH").unwrap_or_default())?;
         let self_exe = std::env::current_exe().map_err(|e| Error::wrap(Code::Internal, e, "cannot find rack's own executable"))?;
         let cgroups = delegated()?;
-        Ok(Sandbox { bwrap, self_exe, cgroups })
+        Ok(Sandbox { bwrap, self_exe, cgroups, scratches: scratches.into() })
     }
 }
 
@@ -75,7 +78,7 @@ const GROUP_FD: RawFd = 5;
 const SECCOMP_FD: RawFd = 6;
 
 impl Sandbox {
-    fn args(&self, spec: &Spec, cfg: &str) -> Result<Vec<OsString>> {
+    fn args(&self, spec: &Spec, disk: Option<&Path>, cfg: &str) -> Result<Vec<OsString>> {
         let mut a: Vec<OsString> = [
             "--unshare-user",
             "--unshare-ipc",
@@ -112,7 +115,6 @@ impl Sandbox {
                 push(&["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
             }
         }
-        let scratch = spec.limits.scratch_bytes.to_string();
         let (passwd, group, seccomp) = (PASSWD_FD.to_string(), GROUP_FD.to_string(), SECCOMP_FD.to_string());
         for s in [
             &["--ro-bind-data", passwd.as_str(), "/etc/passwd"][..],
@@ -121,8 +123,16 @@ impl Sandbox {
             &["--seccomp", seccomp.as_str()],
             &["--proc", "/proc"],
             &["--dev", "/dev"],
-            &["--size", scratch.as_str(), "--tmpfs", SCRATCH_PATH],
-            &["--dir", TEMP_PATH],
+        ] {
+            push(&s.iter().map(|x| OsStr::new(*x)).collect::<Vec<_>>());
+        }
+        match (disk, spec.limits.scratch_bytes) {
+            (Some(dir), _) => push(&["--bind".as_ref(), dir.as_os_str(), SCRATCH_PATH.as_ref()]),
+            (None, Some(bytes)) => push(&["--size".as_ref(), bytes.to_string().as_ref(), "--tmpfs".as_ref(), SCRATCH_PATH.as_ref()]),
+            (None, None) => return Err(Error::new(Code::Internal, "a scratch without a bound needs a folder on the disk")),
+        }
+        for s in [
+            &["--dir", TEMP_PATH][..],
             &["--symlink", TEMP_PATH, "/tmp"],
             &["--symlink", WORKSPACE_PATH, "/workspace"],
         ] {
@@ -134,7 +144,7 @@ impl Sandbox {
         if let Some(file) = spec.kept_file()? {
             push(&["--bind".as_ref(), file.as_os_str(), KEPT_PATH.as_ref()]);
         }
-        // Only the scratch tmpfs is writable, and the one file given: bubblewrap's own root is made read-only.
+        // Only the scratch is writable, and the one file given: bubblewrap's own root is made read-only.
         push(&[
             "--ro-bind".as_ref(),
             self.self_exe.as_os_str(),
@@ -161,17 +171,26 @@ impl Sandbox {
         if let Some(folder) = spec.kept_file()?.and_then(std::path::Path::parent) {
             check_passage(folder)?;
         }
+        let disk = spec.limits.scratch_bytes.is_none().then(|| Folder::new(&self.scratches)).transpose()?;
+        if let Some(disk) = &disk {
+            check_passage(&disk.dir)?;
+        }
         let mut op = self.cgroups.new_op(&spec.limits)?;
-        let mut result = self.run_in(cancel, &op, spec, &cfg, &env);
+        let mut result = self.run_in(cancel, &op, spec, disk.as_ref().map(|d| d.dir.as_path()), &cfg, &env);
         if let Ok(r) = &mut result {
             r.oom_kills = op.oom_kills();
             r.pids_denied = op.pids_denied();
+            r.scratch_disk = disk.as_ref().map(|_| self.scratches.clone());
         }
+        // With a process left that may write there, the disk's folder stays, and a later rack removes it.
         op.remove()?;
+        if let Some(disk) = disk {
+            disk.remove()?;
+        }
         result
     }
 
-    fn run_in(&self, cancel: &Cancel, op: &Op, spec: &Spec, cfg: &str, env: &BTreeMap<String, String>) -> Result<RunResult> {
+    fn run_in(&self, cancel: &Cancel, op: &Op, spec: &Spec, disk: Option<&Path>, cfg: &str, env: &BTreeMap<String, String>) -> Result<RunResult> {
         let pipe_err = |e: io::Error| Error::wrap(Code::Io, e, "cannot make a pipe");
         let (passwd, group) = passwd_for();
         let (export_r, export_w) = pipe()?;
@@ -184,7 +203,7 @@ impl Sandbox {
             (room_w.into(), ROOM_FD),
         ])
         .map_err(pipe_err)?;
-        let args = self.args(spec, cfg)?;
+        let args = self.args(spec, disk, cfg)?;
         let moves = given.moves();
         let procs = op.procs.as_ref().map(|f| f.as_raw_fd()).ok_or_else(|| Error::new(Code::Internal, "the operation's cgroup is not open"))?;
 
@@ -217,9 +236,9 @@ impl Sandbox {
             });
         }
 
-        let hold = Arc::new(Cgroup { dir: op.dir.clone(), scratch: Mutex::default() });
+        let hold = Arc::new(Cgroup { dir: op.dir.clone(), scratch: disk.is_none().then(Mutex::default) });
         let mut result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, hold.clone(), "bubblewrap")?;
-        result.scratch_held = Some(hold.scratch().most);
+        result.scratch_held = hold.scratch().map(|seen| seen.most);
         Ok(result)
     }
 }
@@ -227,7 +246,8 @@ impl Sandbox {
 /// The hold on a sandbox by its cgroup, which holds its every process and, by itself, its limits.
 struct Cgroup {
     dir: PathBuf,
-    scratch: Mutex<Scratch>,
+    /// Where it is held in memory.
+    scratch: Option<Mutex<Scratch>>,
 }
 
 /// How often the scratch is measured, but for the moment when the kernel ends a process for want of memory.
@@ -243,8 +263,8 @@ struct Scratch {
 }
 
 impl Cgroup {
-    fn scratch(&self) -> std::sync::MutexGuard<'_, Scratch> {
-        self.scratch.lock().expect("a measure never panics")
+    fn scratch(&self) -> Option<std::sync::MutexGuard<'_, Scratch>> {
+        self.scratch.as_ref().map(|s| s.lock().expect("a measure never panics"))
     }
 }
 
@@ -276,7 +296,7 @@ impl Hold for Cgroup {
     }
 
     fn look(&self) {
-        let mut seen = self.scratch();
+        let Some(mut seen) = self.scratch() else { return };
         let kills = oom_kills(&self.dir);
         if kills > seen.oom_kills || seen.measured.is_none_or(|at| at.elapsed() >= EVERY) {
             (seen.most, seen.measured, seen.oom_kills) = (seen.most.max(scratch_held(&self.dir)), Some(Instant::now()), kills);

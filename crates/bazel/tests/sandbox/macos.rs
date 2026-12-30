@@ -43,7 +43,7 @@ pub const TESTS: [Test; 20] = [
 ];
 
 pub fn sandbox() -> Result<Sandbox, String> {
-    Ok(Sandbox::new().unwrap_or_else(|e| panic!("this Mac cannot make a sandbox: {e}")))
+    Ok(Sandbox::new(Path::new("")).unwrap_or_else(|e| panic!("this Mac cannot make a sandbox: {e}")))
 }
 
 /// Checks that the sandbox's folder holds no disk any more.
@@ -133,7 +133,7 @@ fn init_refuses_outside_the_sandbox() -> Outcome {
 fn the_probe_holds() -> Outcome {
     let s = sandbox()?;
     let facts = s.probe(&Cancel::new(), test_limits()).unwrap();
-    assert!(facts.scratch_bytes > 0 && facts.scratch_bytes <= test_limits().scratch_bytes, "{facts}");
+    assert!(facts.scratch_bytes > 0 && Some(facts.scratch_bytes) <= test_limits().scratch_bytes, "{facts}");
     nothing_left(&s);
     Ok(())
 }
@@ -381,7 +381,7 @@ fn limits_hold() -> Outcome {
             (r.over != Some(Over::Processes) || out.contains("waited")).then_some("starting 48 processes under a limit of 32 was not ended")
         }),
         ("processes that multiply", |l| l.pids = Some(8), "exec perl -e 'fork while 1'", |r, _, _| (r.over != Some(Over::Processes)).then_some("processes that multiply were not ended")),
-        ("scratch", |l| l.scratch_bytes = 64 << 20, "head -c 100000000 /dev/zero > /scratch/fill && echo wrote", |_, out, errs| {
+        ("scratch", |l| l.scratch_bytes = Some(64 << 20), "head -c 100000000 /dev/zero > /scratch/fill && echo wrote", |_, out, errs| {
             (out.contains("wrote") || !errs.contains("No space left")).then_some("writing 100 MB into a scratch of 64 MiB was not refused")
         }),
         ("file size", |l| l.file_bytes = Some(1 << 20), "head -c 4000000 /dev/zero > /scratch/big; echo status=$?", |_, out, _| {

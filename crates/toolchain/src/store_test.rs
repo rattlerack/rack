@@ -36,7 +36,7 @@ pub(crate) fn fake_host(root: &Path, flags: &str) -> Host {
     h.os = "linux".into();
     h.arch = "amd64".into();
     h.cgroups = Box::new(|| Err(Error::new(Code::UnsupportedHost, "this fake host's cgroup is not delegated to this user")));
-    h.sandbox = Box::new(|| Err(Error::new(Code::Internal, "this fake host has no sandbox")));
+    h.sandbox = Box::new(|_| Err(Error::new(Code::Internal, "this fake host has no sandbox")));
     h
 }
 

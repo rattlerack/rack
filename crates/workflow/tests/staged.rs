@@ -72,7 +72,7 @@ fn real_toolchain() -> Result<(Sandbox, PathBuf, ToolchainManifest), String> {
     let Some(dir) = std::env::var_os("RACK_TEST_TOOLCHAIN") else {
         return Err("needs an unpacked toolchain: set RACK_TEST_TOOLCHAIN to its folder".into());
     };
-    let s = Sandbox::new().unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}"));
+    let s = Sandbox::new(&std::env::temp_dir().join("rack-scratches")).unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}"));
     let dir = PathBuf::from(dir);
     let m = ToolchainManifest::parse(&fs::read(dir.join(rack_schema::TOOLCHAIN_MANIFEST_NAME)).unwrap()).unwrap();
     Ok((s, dir, m))
@@ -518,7 +518,7 @@ fn is_filled(what: &str, e: &rack_failure::Error, by: &str) {
 }
 
 fn within(st: &Staged, bytes: i64) -> Staged {
-    Staged { limits: Limits { scratch_bytes: bytes, ..st.limits }, ..st.clone() }
+    Staged { limits: Limits { scratch_bytes: Some(bytes), ..st.limits }, ..st.clone() }
 }
 
 // Whatever a full scratch stops, the run is not finished and names the scratch: Bazel as it resolves modules, or a step of a build, a
@@ -1291,7 +1291,7 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
     let cancel = Cancel::new();
     manager.install(&cancel, &manifest.id).unwrap();
 
-    let sandbox = || Sandbox::new().map(|s| Box::new(s) as Box<dyn Confine>);
+    let sandbox = || Sandbox::new(&manager.dirs.scratches()).map(|s| Box::new(s) as Box<dyn Confine>);
     let e = rack_workflow::Env {
         manager: &manager,
         sandbox: &sandbox,
@@ -1362,7 +1362,7 @@ struct ScriptsOnly {
 
 impl ScriptsOnly {
     fn sandbox(&self) -> &Sandbox {
-        self.sandbox.get_or_init(|| Sandbox::new().unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}")))
+        self.sandbox.get_or_init(|| Sandbox::new(&std::env::temp_dir().join("rack-scratches")).unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}")))
     }
 }
 
@@ -1460,7 +1460,7 @@ fn at_the_registry(script: &dyn Fn(&Path, &Path, &Path) -> String) -> Result<Vec
         jobs: 2,
         memory_mb: 2048,
         // The scratch has room for more than a script may leave.
-        limits: Limits { memory_bytes: Some(4 << 30), scratch_bytes: 2 << 30, timeout: Some(Duration::from_secs(60)), ..BUILD_LIMITS },
+        limits: Limits { memory_bytes: Some(4 << 30), scratch_bytes: Some(2 << 30), timeout: Some(Duration::from_secs(60)), ..BUILD_LIMITS },
         run_limits: rack_bazel::RUN_LIMITS,
         progress: Default::default(),
         lock_wait: Duration::from_secs(10),

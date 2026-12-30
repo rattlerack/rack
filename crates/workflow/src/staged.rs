@@ -998,11 +998,11 @@ impl Staged {
         (Some(r), err)
     }
 
-    /// What fills a scratch that a build filled, where the outputs of the crates take most of it: the toolchain's library, the cans together or one
+    /// What fills a bounded scratch that a build filled, where the outputs of the crates take most of it: the toolchain's library, the cans together or one
     /// member, whichever takes the most. Only of a member is there something to do about it.
     fn what_fills_the_scratch(&self, sizes: &BTreeMap<String, u64>) -> Option<String> {
         let of = |m: &&Member| sizes.get(&m.manifest.name).copied().unwrap_or(0);
-        if !self.workspace.is_apart() || sizes.values().sum::<u64>() < self.build_limits().scratch_bytes as u64 / 2 {
+        if !self.workspace.is_apart() || self.build_limits().scratch_bytes.is_none_or(|bytes| sizes.values().sum::<u64>() < bytes as u64 / 2) {
             return None;
         }
         let m = self.workspace.members.iter().max_by_key(of)?;
@@ -1025,7 +1025,7 @@ impl Staged {
     /// as the memory leaves room for that.
     pub(crate) fn build_limits(&self) -> Limits {
         let proves_library = matches!(self.proof_files, Some(LibraryProofs::Here | LibraryProofs::Recorded));
-        if proves_library { self.limits.with_scratch(self.limits.scratch_bytes + proof_files::SCRATCH) } else { self.limits }
+        if proves_library { self.limits.with_more_scratch(proof_files::SCRATCH) } else { self.limits }
     }
 
     /// Proves the toolchain's logic and library alone, for the builds of a command that keeps proof files, and records the results.

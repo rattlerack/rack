@@ -38,7 +38,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             assert!(!Path::new(dir).join(tool).exists(), "{tool} is in {dir}: T01's rack runs without Rust or Cargo");
         }
     }
-    let sandbox = Sandbox::new().unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}"));
+    let sandbox = Sandbox::new(&std::env::temp_dir().join("rack-scratches")).unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}"));
     let origin = public_origin()?;
     let manifest = manifest_of(&archive);
     let issued = a_minute_ago();

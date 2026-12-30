@@ -1,9 +1,9 @@
 //! rack's Bazel (specification S05, F17): Bazel, and anything else rack builds or runs, run in a
 //! confined sandbox: on Linux, bubblewrap with user, mount, PID, IPC, UTS, cgroup and network namespaces,
-//! a per-operation delegated cgroup v2 with memory, process and CPU limits, a bounded tmpfs for
+//! a per-operation delegated cgroup v2 with memory, process and CPU limits, a bounded tmpfs or a folder of its own on the disk for
 //! every writable path, no inherited environment, home, secrets or host sockets, and a watchdog
-//! that ends the sandbox's every process. On a Mac, the system's own sandbox, a disk image of a fixed
-//! size for every writable path, and a watchdog that finds the sandbox's every process by its
+//! that ends the sandbox's every process. On a Mac, the system's own sandbox, a disk image
+//! for every writable path, and a watchdog that finds the sandbox's every process by its
 //! profile, ends it, and watches its memory and processes. What cannot be confined is not run. It also adapts Bazel's results for rack: a proof that does not
 //! check fails as a proof failure.
 
@@ -25,6 +25,8 @@ mod probe;
 mod report;
 #[cfg(target_os = "linux")]
 mod sandbox;
+#[cfg(target_os = "linux")]
+mod scratches;
 #[cfg(target_os = "linux")]
 mod seccomp;
 #[cfg(target_os = "macos")]

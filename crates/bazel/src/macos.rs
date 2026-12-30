@@ -1,5 +1,5 @@
 //! The sandbox on a Mac (specification S05, F17): the system's own, by sandbox-exec, with a profile that
-//! denies whatever it does not name; a disk image of a fixed size for all that the command writes;
+//! denies whatever it does not name; a disk image for all that the command writes;
 //! and rack's watch over its processes, for what macOS does not hold or limit.
 
 use std::ffi::OsString;
@@ -16,6 +16,7 @@ use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
 use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, configure, drive, pipe, stdin, take};
+use crate::init::Room;
 use crate::inside::Facts;
 use crate::slot::Slot;
 use crate::spec::{Confine, Limits, RunResult, Sink, Spec};
@@ -117,7 +118,8 @@ fn clear(slot: &Slot) -> Result<()> {
 impl Sandbox {
     /// Takes a place for the sandbox, ends what a rack that was killed left there, and fails closed
     /// with UNSUPPORTED_HOST when the system lacks what confines a command.
-    pub fn new() -> Result<Sandbox> {
+    /// Its place is in the folder that macOS keeps for the user's temporary files, on the disk, and not under the one given.
+    pub fn new(_: &Path) -> Result<Sandbox> {
         if !Path::new(SANDBOX_EXEC).exists() {
             return Err(Error::new(Code::UnsupportedHost, format!("this macOS has no {SANDBOX_EXEC}, which confines a build, and rack runs none unconfined")).with("check", "sandbox"));
         }
@@ -200,7 +202,15 @@ impl Sandbox {
             });
         }
         let watch = Arc::new(Watch::new(&self.slot.inside(), &self.slot.outside(), Some(gate_w))?);
-        let result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, watch.clone(), SANDBOX_EXEC)?;
+        // An image as large as the disk has room by its own account when the disk has none left.
+        let below = (spec.watch_room && spec.limits.scratch_bytes.is_none()).then(|| Room::watch(self.slot.root.clone().into())).transpose().map_err(|e| Error::wrap(Code::Io, e, "cannot tell the room on the disk"))?;
+        let mut result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, watch.clone(), SANDBOX_EXEC)?;
+        if spec.limits.scratch_bytes.is_none() {
+            result.scratch_disk = Some(self.slot.root.clone().into());
+        }
+        if let (Some(below), Some(least)) = (below, &mut result.least_room) {
+            *least = (*least).min(below.least().map_err(|e| Error::wrap(Code::Io, e, "cannot tell the room on the disk"))?);
+        }
         if !watch.began() && result.ended().is_none() {
             return Err(Error::new(Code::UnsupportedHost, format!("macOS did not confine the command: sandbox-exec ended with status {}", result.exit_code)).with("check", "sandbox"));
         }
@@ -234,8 +244,8 @@ impl Sandbox {
         if !f.scratch_writable {
             return Err(fail("its scratch is not writable".into()));
         }
-        if f.scratch_bytes <= 0 || f.scratch_bytes > limits.scratch_bytes {
-            return Err(fail(format!("its scratch holds {} bytes, and at most {} were asked for", f.scratch_bytes, limits.scratch_bytes)));
+        if let Some(most) = limits.scratch_bytes && !(1..=most).contains(&f.scratch_bytes) {
+            return Err(fail(format!("its scratch holds {} bytes, and at most {most} were asked for", f.scratch_bytes)));
         }
         Ok(f)
     }

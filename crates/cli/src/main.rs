@@ -33,7 +33,7 @@ fn main() {
         stderr,
         getenv: &getenv,
         environment: &rack_cli::system_manager,
-        sandbox: &|| rack_bazel::Sandbox::new().map(|s| Box::new(s) as Box<dyn rack_bazel::Confine>),
+        sandbox: &|| rack_bazel::Sandbox::new(&rack_toolchain::Dirs::from_env(getenv)?.scratches()).map(|s| Box::new(s) as Box<dyn rack_bazel::Confine>),
         cancel: &cancel,
         cwd: std::env::current_dir().map_err(|e| e.to_string()),
         program: std::env::current_exe().map_err(|e| e.to_string()),

@@ -25,8 +25,8 @@ fn why_it_failed(exit_code: i32, said: &str) -> String {
 impl Sandbox {
     /// Runs the sandbox with nothing in it and checks from inside that its confinement holds
     /// (S05): only a loopback interface and no route, no host process, home or socket in sight,
-    /// no capability, a cgroup namespace of its own, and a writable scratch tmpfs of the size
-    /// asked for. Any of these failing is an unsupported host, named in the failure.
+    /// no capability, a cgroup namespace of its own, and a writable scratch, of the size
+    /// asked for where it has a bound. Any of these failing is an unsupported host, named in the failure.
     pub fn probe(&self, cancel: &Cancel, limits: Limits) -> Result<Facts> {
         let stdout = Arc::new(Mutex::new(Vec::<u8>::new()));
         let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -65,8 +65,9 @@ impl Sandbox {
             return Err(fail(format!("its scratch {SCRATCH_PATH} is not writable")));
         }
         // tmpfs rounds its size down to whole pages.
-        let want = limits.scratch_bytes & !4095;
-        if f.scratch_bytes != want {
+        if let Some(want) = limits.scratch_bytes.map(|bytes| bytes & !4095)
+            && f.scratch_bytes != want
+        {
             return Err(fail(format!(
                 "its scratch tmpfs holds {} bytes, not {want}: bubblewrap 0.7 or later is needed for a bounded tmpfs (--size)",
                 f.scratch_bytes

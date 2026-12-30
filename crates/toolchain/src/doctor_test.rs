@@ -36,7 +36,7 @@ fn doctor_host(root: &Path, programs: &[&str], no_sandbox: &'static str) -> Host
     };
     h.look_path = Box::new(look.clone());
     h.look_sandboxed = Box::new(look);
-    h.sandbox = Box::new(move || Err(Error::new(Code::UnsupportedHost, no_sandbox)));
+    h.sandbox = Box::new(move |_| Err(Error::new(Code::UnsupportedHost, no_sandbox)));
     h
 }
 
@@ -156,7 +156,7 @@ fn doctor_names_an_old_kernel() {
     fs::create_dir(&base).unwrap();
     let cgroups = std::sync::Arc::new(rack_bazel::Cgroups::at(base.clone()));
     f.m.host.cgroups = Box::new(move || Ok(base.clone()));
-    f.m.host.sandbox = Box::new(move || Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: "/nonexistent".into(), cgroups: cgroups.clone() }));
+    f.m.host.sandbox = Box::new(move |_| Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: "/nonexistent".into(), cgroups: cgroups.clone(), scratches: "/nonexistent".into() }));
     let r = f.m.doctor(&Cancel::new());
     assert_eq!(check_of(&r, "cgroups").status, PASS);
     let got = check_of(&r, "sandbox");
@@ -196,7 +196,7 @@ fn doctor_names_a_folder_closed_to_roots_sandbox() {
     let cgroups = std::sync::Arc::new(rack_bazel::Cgroups::at(base.clone()));
     f.m.host.cgroups = Box::new(move || Ok(base.clone()));
     let program = rack.clone();
-    f.m.host.sandbox = Box::new(move || Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: program.clone(), cgroups: cgroups.clone() }));
+    f.m.host.sandbox = Box::new(move |_| Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: program.clone(), cgroups: cgroups.clone(), scratches: "/nonexistent".into() }));
     let toolchain = f.m.dirs.toolchain("0.1.0");
     let store = toolchain.parent().unwrap().to_path_buf();
     let mode = |dir: &Path, mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
@@ -303,7 +303,7 @@ fn a_build_gets_no_more_than_the_machine_can_give() {
     let mut f = Fixture::new("bounds");
     f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
     let most = rack_bazel::BUILD_LIMITS;
-    let mib = |l: Limits| (l.memory_bytes.unwrap() >> 20, l.scratch_bytes >> 20);
+    let mib = |l: Limits| (l.memory_bytes.unwrap() >> 20, l.scratch_bytes.unwrap() >> 20);
     for (total, cap, memory, scratch) in [
         (11980u64, None, 10956, 8908),
         (15974, None, 14950, 12902),
@@ -320,7 +320,7 @@ fn a_build_gets_no_more_than_the_machine_can_give() {
             assert_eq!(Limits { memory_bytes: limits.memory_bytes, memory_by: limits.memory_by, scratch_bytes: limits.scratch_bytes, ..got }, limits);
         }
         // A run that needs a larger scratch gets it as far as there is room.
-        let larger = f.m.host.bounds(most).unwrap().with_scratch(22 << 30);
+        let larger = f.m.host.bounds(most).unwrap().with_more_scratch(6 << 30);
         assert_eq!(mib(larger).1, if memory == 32768 { 22528 } else { memory - 2048 });
     }
     // A Mac's build may hold more than there is.

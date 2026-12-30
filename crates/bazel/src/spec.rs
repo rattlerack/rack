@@ -27,8 +27,9 @@ pub struct Limits {
     pub pids: Option<i64>,
     /// cpu.max's quota, in whole CPUs. On a Mac it is not held.
     pub cpus: Option<i32>,
-    /// Bounds the tmpfs, or on a Mac the disk image, that holds every writable path.
-    pub scratch_bytes: i64,
+    /// Bounds what holds every writable path: on Linux a tmpfs, on a Mac a disk image. With no bound it lies on the disk, and has as
+    /// much room as that.
+    pub scratch_bytes: Option<i64>,
     /// RLIMIT_FSIZE: the largest file a process may write.
     pub file_bytes: Option<i64>,
     /// Bounds what the sandbox writes to stdout and stderr together; past it, the sandbox is
@@ -41,7 +42,7 @@ pub struct Limits {
 /// Limits that nobody set, which no sandbox takes: that there is none is said, and never left out.
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { memory_bytes: Some(0), memory_by: MemoryBy::Rack, pids: Some(0), cpus: Some(0), scratch_bytes: 0, file_bytes: Some(0), output_bytes: Some(0), timeout: Some(Duration::ZERO) }
+        Limits { memory_bytes: Some(0), memory_by: MemoryBy::Rack, pids: Some(0), cpus: Some(0), scratch_bytes: Some(0), file_bytes: Some(0), output_bytes: Some(0), timeout: Some(Duration::ZERO) }
     }
 }
 
@@ -89,7 +90,7 @@ impl Limits {
         let cap = cap.map(|cap| (bytes(cap) - LEFT_TO_RACK, MemoryBy::Cgroup));
         let own = self.memory_bytes.map(|bytes| (bytes, self.memory_by));
         let least = [own, Some(machine), cap].into_iter().flatten().min_by_key(|(bytes, _)| *bytes).expect("there is the machine's");
-        Limits { memory_bytes: Some(least.0), memory_by: least.1, ..self }.with_pids().with_scratch(self.scratch_bytes)
+        Limits { memory_bytes: Some(least.0), memory_by: least.1, ..self }.with_pids().with_room()
     }
 
     /// These limits on a Mac with `machine` bytes of memory: where they set none, a build is ended once it holds more than there is.
@@ -106,10 +107,15 @@ impl Limits {
         Limits { pids: self.pids.or(by_memory), ..self }
     }
 
-    /// These limits with a scratch of `bytes`, or of as much as the memory leaves room for where the machine bounds that.
-    pub fn with_scratch(self, bytes: i64) -> Limits {
+    /// These limits with `bytes` more of scratch where that is bounded, as far as the memory leaves room for it.
+    pub fn with_more_scratch(self, bytes: i64) -> Limits {
+        Limits { scratch_bytes: self.scratch_bytes.map(|own| own + bytes), ..self }.with_room()
+    }
+
+    /// These limits with a scratch, where that is memory, no larger than the memory leaves room for where the machine bounds that.
+    fn with_room(self) -> Limits {
         let room = self.memory_bytes.filter(|_| self.memory_by != MemoryBy::Rack).map(|memory| memory - BESIDE_THE_SCRATCH);
-        Limits { scratch_bytes: room.map_or(bytes, |room| bytes.min(room)), ..self }
+        Limits { scratch_bytes: self.scratch_bytes.map(|own| room.map_or(own, |room| own.min(room))), ..self }
     }
 
     /// The failure of a sandbox that would have too little memory for anything, by what bounds it.
@@ -156,7 +162,7 @@ pub const BUILD_LIMITS: Limits = Limits {
     memory_by: MemoryBy::Rack,
     pids: Some(1024),
     cpus: Some(12),
-    scratch_bytes: 16 << 30,
+    scratch_bytes: Some(16 << 30),
     file_bytes: Some(10 << 30),
     output_bytes: Some(64 << 20),
     timeout: Some(Duration::from_secs(4 * 60 * 60)),
@@ -332,9 +338,13 @@ pub const GATHERED: &str = "gathered";
 /// The init looks again before what was left can have been written, so it sees a scratch that is full for a moment only, unless the
 /// computer is so busy that the look itself comes late; of one below 11 GiB, it may miss a moment of less than 100 us. Linux refuses one thing with room left: to reserve (fallocate) more for a file than
 /// the whole scratch holds. That ends as the failure that came of it.
-pub(crate) fn full_below(bytes: u64, mac: bool) -> u64 {
+pub(crate) fn full_below(bytes: Option<i64>, mac: bool) -> u64 {
+    let bytes = bytes.map_or(AS_THE_DISK, |n| n as u64);
     bytes / 1024 + if mac { (bytes / 16).min(32 << 20) } else { 0 }
 }
+
+/// The size of the bounded scratch that one without a bound is judged like, however large the disk is.
+const AS_THE_DISK: u64 = 16 << 30;
 
 /// A failure tells the room that was left when it was less than one part in this many, so that one near the bound can be judged.
 const NEAR: u64 = 10;
@@ -367,11 +377,13 @@ pub struct RunResult {
     /// What the cgroup's limits refused.
     pub oom_kills: i64,
     pub pids_denied: i64,
-    /// The most that the scratch was seen to hold, in bytes, where it is held in memory: on Linux, and not on a Mac.
+    /// The most that the scratch was seen to hold, in bytes, where it is held in memory: on Linux, when it has a bound.
     pub scratch_held: Option<i64>,
     /// The sandbox's init failed, and not the command, whatever that ended with: it could not stage what the command reads, or not export what
     /// it left. The last line of stderr that starts with [`INIT_SAID`] says why. It is known where something was to be exported.
     pub init_failed: bool,
+    /// The host's folder on whose disk the scratch lay, when it had no bound.
+    pub scratch_disk: Option<PathBuf>,
     /// The command started, when the spec asked to announce it: its exit status is then its own,
     /// not the sandbox's.
     pub started: bool,
@@ -426,11 +438,21 @@ impl RunResult {
     /// it, and a program may say of itself that a disk is full. A command that passed did not need more room.
     /// A failure that has another cause, in a run that came so near to its bound, is told as this one too: with more room it shows.
     pub fn scratch_filled(&self, what: &str, limits: &Limits, said: &str) -> Option<Error> {
-        let full = self.least_room.is_some_and(|room| room < full_below(limits.scratch_bytes as u64, cfg!(target_os = "macos")));
+        let full = self.least_room.is_some_and(|room| room < full_below(limits.scratch_bytes, cfg!(target_os = "macos")));
         (self.exit_code != 0 && full).then(|| {
-            let e = Error::new(Code::Unfinished, format!("{what} filled its scratch space of {} GiB, {UNDECIDED}. It may have failed for a reason of its own too, which a run with room to spare shows", limits.scratch_bytes as f64 / (1u64 << 30) as f64));
+            let (full, hint) = match limits.scratch_bytes {
+                Some(bytes) => (
+                    format!("filled its scratch space of {} GiB", bytes as f64 / (1u64 << 30) as f64),
+                    "prove less at once: with `--member NAME`, first those members of the workspace that others use, whose proofs a later build takes. Look too for a test that writes large files",
+                ),
+                None => {
+                    let at = self.scratch_disk.as_ref().map(|dir| format!(", {},", dir.display())).unwrap_or_default();
+                    (format!("had no room left for its files: the disk that holds rack's folder for them{at} is full"), "free some room on that disk, and run the command again. Look too for a test that writes without end")
+                }
+            };
+            let e = Error::new(Code::Unfinished, format!("{what} {full}, {UNDECIDED}. It may have failed for a reason of its own too, which a run with room to spare shows"));
             self.near_full(e, limits)
-                .hint("prove less at once: with `--member NAME`, first those members of the workspace that others use, whose proofs a later build takes. Look too for a test that writes large files")
+                .hint(hint)
                 .with("limit", SCRATCH)
                 .with("diagnostics", crate::report::plain(&crate::bazel::last_lines(said, 20)))
         })
@@ -451,7 +473,7 @@ impl RunResult {
 
     /// A failure with the bytes that were left in the scratch, when they were few.
     pub(crate) fn near_full(&self, e: Error, limits: &Limits) -> Error {
-        match self.least_room.filter(|room| *room < limits.scratch_bytes as u64 / NEAR) {
+        match self.least_room.filter(|room| *room < limits.scratch_bytes.map_or(AS_THE_DISK, |n| n as u64) / NEAR) {
             Some(room) => e.with("scratchLeft", room as i64),
             None => e,
         }
@@ -561,7 +583,7 @@ mod tests {
     #[test]
     fn the_documentation_gives_the_memory_and_the_scratch() {
         for limits in [BUILD_LIMITS, RUN_LIMITS, PROBE_LIMITS] {
-            assert_eq!((limits.memory_bytes, limits.scratch_bytes), (Some(32 << 30), 16 << 30));
+            assert_eq!((limits.memory_bytes, limits.scratch_bytes), (Some(32 << 30), Some(16 << 30)));
         }
         for (page, says) in [
             (include_str!("../../../docs/reference/cli.md"), &["with these limits: 32 GiB of memory,", "16 GiB of output."][..]),
@@ -574,7 +596,7 @@ mod tests {
         }
         // What a smaller computer gives, by the example of the reference.
         let small = BUILD_LIMITS.within(11980 << 20, None);
-        let says = format!("a build gets {} GiB, and may write {}. Where\nless than {} GiB is left for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(small.memory_bytes.unwrap()), gib(small.scratch_bytes), gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE));
+        let says = format!("a build gets {} GiB, and may write {}. Where\nless than {} GiB is left for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(small.memory_bytes.unwrap()), gib(small.scratch_bytes.unwrap()), gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE));
         let left = format!("the computer's memory less {} GiB, or the limit of the cgroup that rack runs in, such as a container's, less {} MiB", gib(LEFT_TO_THE_MACHINE), LEFT_TO_RACK >> 20);
         for says in [says, left, format!("all of that but {} GiB", gib(BESIDE_THE_SCRATCH))] {
             assert!(include_str!("../../../docs/reference/cli.md").contains(&says), "{says}");
@@ -598,6 +620,18 @@ mod tests {
         }
         let (message, hint) = said(None, 1);
         assert!(!message.contains("kept in memory") && !hint.contains("taskset"), "{message} {hint}");
+    }
+
+    /// Where the scratch has no bound, a build that found no room is told that the disk is full, and which, and never that its scratch is: more
+    /// room is the remedy, and no larger bound.
+    #[test]
+    fn a_full_disk_is_named() {
+        let none = Limits { scratch_bytes: None, ..BUILD_LIMITS };
+        let ran = |least| RunResult { exit_code: 1, least_room: Some(least), scratch_disk: Some("/home/u/.cache/rattlerack/scratch".into()), ..RunResult::default() };
+        let e = ran(1 << 20).limit_reached("bazel build", &none, 4, "").unwrap();
+        assert!(e.code == Code::Unfinished && e.message.starts_with("bazel build had no room left for its files: the disk that holds rack's folder for them, /home/u/.cache/rattlerack/scratch, is full, so it did not finish, and that decides nothing"), "{e}");
+        assert!(e.hinted().unwrap().starts_with("free some room on that disk") && e.details["scratchLeft"].to_string() == (1 << 20).to_string(), "{e:?}");
+        assert!(ran(1 << 30).limit_reached("bazel build", &none, 4, "").is_none());
     }
 
     /// A build that ran out of memory is told which bound held, and one that would have next to none is refused, by the
@@ -627,14 +661,14 @@ mod tests {
         }
         for (machine, cap) in [(7 * GIB / 2, None), (64 * GIB, Some(11 * GIB / 4))] {
             let least = BUILD_LIMITS.within(machine, cap);
-            assert!(least.validate().is_ok() && least.scratch_bytes == 512 << 20, "{least:?}");
+            assert!(least.validate().is_ok() && least.scratch_bytes == Some(512 << 20), "{least:?}");
         }
     }
 
     /// The pages that say how much memory a build takes give the scratch's bound as rack holds to it.
     #[test]
     fn the_documentation_gives_the_memory_that_the_scratch_takes() {
-        let says = format!("up to {} GiB", BUILD_LIMITS.scratch_bytes >> 30);
+        let says = format!("up to {} GiB", BUILD_LIMITS.scratch_bytes.unwrap() >> 30);
         for page in [include_str!("../../../docs/reference/cli.md"), include_str!("../../../docs/how-to/install-rack.md"), include_str!("../../../docs/how-to/troubleshoot.md")] {
             assert!(page.lines().any(|line| line.contains("kept in memory") && line.contains(&says)), "{says}");
         }

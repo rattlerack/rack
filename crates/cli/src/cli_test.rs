@@ -246,7 +246,7 @@ fn fake_host(root: &Path) -> Host {
     h.os = "linux".into();
     h.arch = "amd64".into();
     h.cgroups = Box::new(|| Err(Error::new(Code::UnsupportedHost, "no delegated cgroup here")));
-    h.sandbox = Box::new(|| Err(Error::new(Code::Internal, "no sandbox here")));
+    h.sandbox = Box::new(|_| Err(Error::new(Code::Internal, "no sandbox here")));
     h
 }
 

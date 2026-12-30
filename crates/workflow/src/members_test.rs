@@ -218,7 +218,7 @@ fn a_build_that_proves_the_library_has_more_scratch_as_far_as_the_memory_goes() 
     let st = staged(&workspace(home.path()), &["mid"]);
     let scratch = |machine: u64, proves: bool| {
         let limits = rack_bazel::BUILD_LIMITS.within(machine << 30, None);
-        Staged { limits, proof_files: proves.then_some(rack_bazel::LibraryProofs::Here), ..st.clone() }.build_limits().scratch_bytes >> 30
+        Staged { limits, proof_files: proves.then_some(rack_bazel::LibraryProofs::Here), ..st.clone() }.build_limits().scratch_bytes.unwrap() >> 30
     };
     assert_eq!([scratch(64, false), scratch(64, true)], [16, 22]);
     // Less 1 GiB for the machine, and 2 for what is no file.

@@ -53,7 +53,7 @@ struct Ran {
     options: BTreeMap<String, String>,
     /// The names in the folder that lay over the toolchain's own results, where one did.
     library: Option<Vec<String>>,
-    scratch: i64,
+    scratch: Option<i64>,
 }
 
 impl Ran {

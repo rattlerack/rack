@@ -409,7 +409,7 @@ impl Lock {
     }
 
     /// Removes the lock's file, once what it guards is gone, and gives the lock up. Whoever waits for it makes a new one.
-    pub(crate) fn remove(self) -> Result<()> {
+    pub fn remove(self) -> Result<()> {
         fs::remove_file(&self.path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", self.path.display())))
     }
 

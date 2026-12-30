@@ -174,31 +174,37 @@ fn next_look(free: u64) -> Duration {
     Duration::from_secs_f64(free as f64 / FASTEST as f64).clamp(LOOK_AT_MOST_EVERY, LOOK_EVERY)
 }
 
-/// A watch over the room in the scratch, in a thread that ends with this process.
-struct Room {
-    scratch: CString,
+/// A watch over the room at a path, by a thread that ends with it.
+pub(crate) struct Room {
+    path: CString,
     /// The fewest bytes that were free at any look.
     least: Arc<AtomicU64>,
 }
 
 impl Room {
-    fn watch(scratch: PathBuf) -> io::Result<Room> {
-        let scratch = CString::new(scratch.into_os_string().into_vec())?;
-        let least = Arc::new(AtomicU64::new(free_bytes(&scratch)?));
-        let (path, seen) = (scratch.clone(), least.clone());
+    pub(crate) fn watch(path: PathBuf) -> io::Result<Room> {
+        let path = CString::new(path.into_os_string().into_vec())?;
+        let least = Arc::new(AtomicU64::new(free_bytes(&path)?));
+        let (at, seen) = (path.clone(), Arc::downgrade(&least));
         std::thread::Builder::new().spawn(move || {
             wake_on_time();
-            while let Ok(free) = free_bytes(&path) {
+            while let (Some(seen), Ok(free)) = (seen.upgrade(), free_bytes(&at)) {
                 seen.fetch_min(free, Ordering::Relaxed);
+                drop(seen);
                 std::thread::sleep(next_look(free));
             }
         })?;
-        Ok(Room { scratch, least })
+        Ok(Room { path, least })
     }
 
-    /// Looks once more, and tells rack the least room there was.
+    /// Looks once more, and gives the least room there was.
+    pub(crate) fn least(&self) -> io::Result<u64> {
+        Ok(self.least.load(Ordering::Relaxed).min(free_bytes(&self.path)?))
+    }
+
+    /// Tells rack the least room there was.
     fn tell(self) -> io::Result<()> {
-        let least = self.least.load(Ordering::Relaxed).min(free_bytes(&self.scratch)?);
+        let least = self.least()?;
         // SAFETY: the sandbox gives the init this descriptor, which nothing else here owns.
         unsafe { File::from_raw_fd(ROOM_FD) }.write_all(least.to_string().as_bytes())
     }
@@ -215,15 +221,27 @@ fn wake_on_time() {
 
 /// The bytes that a process may still write to the file system at a path.
 fn free_bytes(path: &CStr) -> io::Result<u64> {
+    let st = statfs(path)?;
+    // The types of both differ between systems.
+    #[allow(clippy::unnecessary_cast)]
+    Ok(st.f_bavail as u64 * st.f_bsize as u64)
+}
+
+/// The size of the file system at a path.
+#[cfg(target_os = "macos")]
+pub(crate) fn disk_bytes(path: &Path) -> io::Result<u64> {
+    let st = statfs(&CString::new(path.as_os_str().to_os_string().into_vec())?)?;
+    Ok(st.f_blocks * u64::from(st.f_bsize))
+}
+
+fn statfs(path: &CStr) -> io::Result<libc::statfs> {
     // SAFETY: an all-zero statfs is a valid value for the call to fill.
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: path is NUL-terminated and st a valid statfs, both alive for the call.
     if unsafe { libc::statfs(path.as_ptr(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    // The types of both differ between systems.
-    #[allow(clippy::unnecessary_cast)]
-    Ok(st.f_bavail as u64 * st.f_bsize as u64)
+    Ok(st)
 }
 
 /// Keeps every inherited descriptor but the standard three from the command the init runs.

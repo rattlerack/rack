@@ -31,7 +31,7 @@ pub const TESTS: [Test; 12] = [
 
 /// Small enough for a test host, and short.
 pub fn test_limits() -> Limits {
-    Limits { memory_bytes: Some(1 << 30), memory_by: MemoryBy::Rack, pids: Some(64), cpus: Some(2), scratch_bytes: 256 << 20, file_bytes: Some(128 << 20), output_bytes: Some(1 << 20), timeout: Some(Duration::from_secs(60)) }
+    Limits { memory_bytes: Some(1 << 30), memory_by: MemoryBy::Rack, pids: Some(64), cpus: Some(2), scratch_bytes: Some(256 << 20), file_bytes: Some(128 << 20), output_bytes: Some(1 << 20), timeout: Some(Duration::from_secs(60)) }
 }
 
 /// A host folder to bind, holding the files given.
@@ -172,7 +172,7 @@ fn a_command_whose_input_does_not_fit_never_starts() -> Outcome {
     let dir = Scratch::new("no-room");
     let input = large_input(&dir, 100 << 20);
     let announce: Started = Arc::new(|| panic!("a command without its input was said to have started"));
-    let limits = Limits { scratch_bytes: 32 << 20, ..test_limits() };
+    let limits = Limits { scratch_bytes: Some(32 << 20), ..test_limits() };
     let (res, out, err) = run(&s, Spec { input: Some(input), command: cmd("echo ran"), announce: Some(announce), limits, ..Spec::default() });
     assert!(!res.started && res.exit_code != 0 && out.is_empty() && err.contains("cannot stage the input"), "{res:?} {out:?} {err:?}");
     nothing_left(&s);
@@ -183,7 +183,7 @@ fn a_command_whose_input_does_not_fit_never_starts() -> Outcome {
 // nobody said a word of it. No word of the command's changes it, nor anything that it writes where the init tells rack.
 fn a_full_scratch_is_told_by_its_room_alone() -> Outcome {
     let s = sandbox()?;
-    let limits = Limits { scratch_bytes: 64 << 20, ..test_limits() };
+    let limits = Limits { scratch_bytes: Some(64 << 20), ..test_limits() };
     let ran = |spec: Spec| {
         let (res, out, err) = run(&s, Spec { limits, watch_room: true, ..spec });
         let told = res.scratch_filled("the command", &limits, &err);
@@ -228,7 +228,8 @@ fn a_full_scratch_is_told_by_its_room_alone() -> Outcome {
 fn what_has_no_limit_goes_on() -> Outcome {
     let s = sandbox()?;
     type Case = (&'static str, fn(&mut Limits), fn(&mut Limits), &'static str);
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
+        ("scratch", |l| l.scratch_bytes = Some(32 << 20), |l| l.scratch_bytes = None, "head -c 64000000 /dev/zero > /scratch/fill && echo went on"),
         ("time", |l| l.timeout = Some(Duration::from_secs(1)), |l| l.timeout = None, "sleep 2; echo went on"),
         ("memory", |l| l.memory_bytes = Some(64 << 20), |l| l.memory_bytes = None, "perl -e 'my @a; push @a, \"x\" x 1e7 while @a < 20; sleep 1; print \"went on\\n\"'"),
         ("processes", |l| l.pids = Some(8), |l| l.pids = None, "for i in $(seq 24); do sleep 1 & done; wait; [ $(jobs -p | wc -l) = 0 ] && echo went on"),

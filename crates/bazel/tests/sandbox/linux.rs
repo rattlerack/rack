@@ -19,7 +19,8 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 20] = [
+pub const TESTS: [Test; 21] = [
+    ("a_full_disk_is_told_by_its_room", a_full_disk_is_told_by_its_room),
     ("an_operation_without_limits_has_none", an_operation_without_limits_has_none),
     ("a_folder_lies_over_one_of_the_toolchains", a_folder_lies_over_one_of_the_toolchains),
     ("a_failed_command_leaves_the_sizes_of_its_folders", a_failed_command_leaves_the_sizes_of_its_folders),
@@ -48,11 +49,20 @@ pub fn sandbox() -> Result<Sandbox, String> {
     if std::env::var("RACK_SUPPORTED_HOST").as_deref() != Ok("1") {
         return Err("needs a supported host: run with RACK_SUPPORTED_HOST=1 in a delegated scope (systemd-run --user --scope -p Delegate=yes)".into());
     }
-    Ok(Sandbox::new().unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}")))
+    Ok(Sandbox::new(&scratches()).unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}")))
 }
 
-/// Checks that no operation's cgroup outlived its run, so no process of it is left anywhere.
+/// Where these tests' sandboxes have the scratches that have no bound.
+pub fn scratches() -> PathBuf {
+    std::env::temp_dir().join(format!("rack-bazel-scratches-{}", std::process::id()))
+}
+
+/// Checks that no operation's cgroup outlived its run, so no process of it is left anywhere, and that no scratch of one
+/// lies on the disk.
 pub fn nothing_left(s: &Sandbox) {
+    let scratches: Vec<PathBuf> = fs::read_dir(&s.scratches).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    assert!(scratches.is_empty(), "scratches outlived their runs: {scratches:?}");
+    let _ = fs::remove_dir(&s.scratches);
     let left: Vec<String> = fs::read_dir(&s.cgroups.base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("rack.op-")).collect();
     assert!(left.is_empty(), "operation cgroups outlived their runs: {left:?}");
 }
@@ -103,7 +113,7 @@ fn unsupported_host_fails_closed() -> Outcome {
 }
 
 fn sandbox_refuses_bad_specs() -> Outcome {
-    let s = Sandbox { bwrap: "/nonexistent".into(), self_exe: "/nonexistent".into(), cgroups: Arc::new(Cgroups::at("/nonexistent".into())) };
+    let s = Sandbox { bwrap: "/nonexistent".into(), self_exe: "/nonexistent".into(), cgroups: Arc::new(Cgroups::at("/nonexistent".into())), scratches: scratches() };
     let cases = [
         ("no command", Spec { limits: test_limits(), ..Spec::default() }),
         ("zero limit", Spec { command: vec!["true".into()], ..Spec::default() }),
@@ -145,7 +155,7 @@ fn a_folder_closed_to_roots_sandbox_is_named() -> Outcome {
 
     let refused = |program: PathBuf, toolchain: PathBuf| {
         // Neither is there: whatever starts, or makes a cgroup, fails otherwise.
-        let s = Sandbox { bwrap: "/nonexistent".into(), self_exe: program, cgroups: Arc::new(Cgroups::at("/nonexistent".into())) };
+        let s = Sandbox { bwrap: "/nonexistent".into(), self_exe: program, cgroups: Arc::new(Cgroups::at("/nonexistent".into())), scratches: scratches() };
         s.run(&Cancel::new(), &Spec { command: vec!["true".into()], toolchain: Some(toolchain), limits: test_limits(), ..Spec::default() }).unwrap_err()
     };
     let cases = [
@@ -175,6 +185,27 @@ fn probe_holds_on_supported_host() -> Outcome {
     op.remove().unwrap();
     assert_eq!(memory.unwrap().trim(), (32u64 << 30).to_string());
     nothing_left(&s);
+    Ok(())
+}
+
+// A small disk of its own holds the scratch that has no bound. A command that fills it is told of the disk, one that fails with room left is
+// not, and what they wrote is gone.
+fn a_full_disk_is_told_by_its_room() -> Outcome {
+    let s = sandbox()?;
+    let disk = Scratch::new("small-disk");
+    let mount = |args: &[&str]| Command::new(args[0]).args(&args[1..]).arg(disk.path()).output().is_ok_and(|o| o.status.success());
+    if !mount(&["mount", "-t", "tmpfs", "-o", "size=64m,mode=700", "rack-small-disk"]) {
+        return Err("needs to mount a small disk, which root may".into());
+    }
+    let s = Sandbox { scratches: disk.path().join("scratch"), ..s };
+    let limits = Limits { scratch_bytes: None, ..test_limits() };
+    let ran = |script: &str| run(&s, Spec { command: cmd(script), limits, watch_room: true, ..Spec::default() }).0;
+    let (full, fails) = (ran("head -c 100000000 /dev/zero > /scratch/fill; exit 1"), ran("echo No space left on device >&2; exit 1"));
+    let left = fs::read_dir(&s.scratches).unwrap().count();
+    assert!(mount(&["umount"]));
+    let e = full.scratch_filled("the command", &limits, "").unwrap_or_else(|| panic!("a full disk was not told: {full:?}"));
+    assert!(e.message.starts_with(&format!("the command had no room left for its files: the disk that holds rack's folder for them, {}, is full", s.scratches.display())), "{e}");
+    assert!(fails.scratch_filled("the command", &limits, "").is_none() && fails.scratch_held.is_none() && left == 0, "{fails:?} {left}");
     Ok(())
 }
 
@@ -270,7 +301,7 @@ fn limits_hold() -> Outcome {
             "memory",
             |l| {
                 l.memory_bytes = Some(128 << 20);
-                l.scratch_bytes = 512 << 20;
+                l.scratch_bytes = Some(512 << 20);
             },
             "head -c 400M /dev/zero > /scratch/fill; echo wrote",
             |r, out, _| (r.oom_kills == 0 || out.contains("wrote")).then_some("filling memory past memory.max was not stopped by the OOM killer"),
@@ -291,7 +322,7 @@ fn limits_hold() -> Outcome {
         ("processes", |l| l.pids = Some(32), "(seq 64 | xargs -n 1 -P 64 sleep 30 &); sleep 2", |r, _, _| (r.pids_denied == 0).then_some("starting 64 processes under pids.max 32 was not refused")),
         (
             "scratch",
-            |l| l.scratch_bytes = 32 << 20,
+            |l| l.scratch_bytes = Some(32 << 20),
             "head -c 64M /dev/zero > /scratch/fill && echo wrote",
             |_, out, errs| (out.contains("wrote") || !errs.contains("No space left")).then_some("writing 64 MiB into a 32 MiB scratch was not refused"),
         ),

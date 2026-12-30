@@ -77,8 +77,8 @@ pub struct Host {
     pub memory_cap: Box<dyn Fn() -> Result<Option<u64>> + Send + Sync>,
     /// Prepares rack's delegated cgroups, and names the cgroup that holds them.
     pub cgroups: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
-    /// Makes the sandbox the doctor probes.
-    pub sandbox: Box<dyn Fn() -> Result<Sandbox> + Send + Sync>,
+    /// Makes the sandbox the doctor probes, with the folder on the disk for its files ([`Dirs::scratches`]).
+    pub sandbox: Box<dyn Fn(&Path) -> Result<Sandbox> + Send + Sync>,
     /// The limits the doctor's probe establishes, as far as this machine can give them.
     pub probe_limits: Limits,
     /// The free space for this user on the file system that holds a folder.
@@ -358,6 +358,11 @@ impl Dirs {
             Ok(clean(&v).join("rattlerack"))
         };
         Ok(Dirs { data: base("XDG_DATA_HOME", ".local/share")?, cache: base("XDG_CACHE_HOME", ".cache")?, config: base("XDG_CONFIG_HOME", ".config")? })
+    }
+
+    /// What builds write while they run, each in a folder of its own.
+    pub fn scratches(&self) -> PathBuf {
+        self.cache.join("scratch")
     }
 
     pub fn toolchains(&self) -> PathBuf {

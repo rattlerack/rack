@@ -25,7 +25,7 @@ impl Limits {
         if let Some(e) = self.too_little() {
             return Err(e);
         }
-        let numbers = [self.memory_bytes, self.pids, self.cpus.map(i64::from), Some(self.scratch_bytes), self.file_bytes, self.output_bytes];
+        let numbers = [self.memory_bytes, self.pids, self.cpus.map(i64::from), self.scratch_bytes, self.file_bytes, self.output_bytes];
         if numbers.into_iter().flatten().any(|n| n <= 0) || self.timeout.is_some_and(|t| t.is_zero()) {
             return Err(Error::new(Code::Internal, format!("sandbox limits must all be positive: {self:?}")));
         }
@@ -317,7 +317,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
     };
     let announced = Arc::new(AtomicBool::new(false));
     let files = spec.gather.as_ref().map_or(MAX_EXPORTED, |g| g.most);
-    let scratch_limit = limits.scratch_bytes as u64;
+    let scratch_limit = limits.scratch_bytes.map_or(u64::MAX, |n| n as u64);
     let bytes = spec.export_bytes.map_or(scratch_limit, |most| (most as u64).min(scratch_limit));
     // The stream has a header for each file beside what the file holds, and its long name.
     let stream_limit = if spec.export_bytes.is_some() { bytes + files as u64 * BESIDE_A_FILE } else { scratch_limit };
@@ -328,7 +328,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
         std::thread::spawn(move || -> io::Result<()> {
             match sink {
                 Some(mut f) => {
-                    let n = io::copy(&mut (&mut export_reader).take(stream_limit + 1), &mut f);
+                    let n = io::copy(&mut (&mut export_reader).take(stream_limit.saturating_add(1)), &mut f);
                     let _ = io::copy(&mut export_reader, &mut io::sink());
                     match n {
                         Ok(n) if n > stream_limit => Err(io::Error::new(io::ErrorKind::FileTooLarge, format!("the sandbox exported more than {bytes} bytes"))),
