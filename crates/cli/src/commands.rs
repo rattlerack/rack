@@ -159,7 +159,7 @@ check fails. It installs nothing.",
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "check only the functions whose names start with NAME, and what they use" }],
         flags: &[MEMBER, ALL],
         offline: true,
-        steps: &["inputs", "build script", "check"],
+        steps: &["inputs", "check"],
         what: "check the code quickly while you edit it",
         more: "Checks the types, contracts and every open goal of the project and its tests. It builds
 nothing and runs no test, and its pass is not a build's.",
@@ -172,7 +172,7 @@ nothing and runs no test, and its pass is not a build's.",
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "run only the test of this name, or all whose names contain it" }],
         flags: &[MEMBER, ALL, switch("again", "run the tests even where nothing has changed since they passed")],
         offline: true,
-        steps: &["inputs", "build script", "proof results", "build and tests"],
+        steps: &["inputs", "proof results", "build and tests"],
         what: "run the tests from the lock",
         more: "Every proof is checked, or its result taken as rack build takes it. In a member's folder
 of a workspace it is for that member, and at the workspace's top for all of them. A
@@ -193,7 +193,7 @@ no test has the name.",
         confines: true,
         flags: &[MEMBER, ALL],
         offline: true,
-        steps: &["inputs", "build script", "proof results", "build", "result"],
+        steps: &["inputs", "proof results", "build", "result"],
         what: "build from the lock",
         more: "Every proof is checked, or its result taken where the compiler, the step's arguments and
 all that it reads are the same: the result of an earlier build of yours, one you
@@ -217,7 +217,7 @@ rack says so. rack never locks again on its own: a stale lock fails with status 
         offline: true,
         json: false,
         rest: true,
-        steps: &["inputs", "build script", "proof results", "build", "result"],
+        steps: &["inputs", "proof results", "build", "result"],
         what: "run the program confined, built first if anything changed",
         more: "Starts the program that the last build made when its files, its lock, the toolchain, the
 build's options and rack are the same as then, and builds it first otherwise. It says
@@ -280,7 +280,7 @@ When a file is not as rack wrote it, rack writes nothing and names it.",
         confines: true,
         flags: &[MEMBER, ALL, flag("proof-files", "DIR", false, "keep every step's proof files in DIR, a new or empty folder")],
         offline: true,
-        steps: &["inputs", "build script", "proofs", "trust report"],
+        steps: &["inputs", "proofs", "trust report"],
         what: "check every proof again from scratch",
         more: "Checks every proof of the graph, taking no result that was kept, imported or published,
 and writes a trust report: what was checked, and what that trusts. It prints the report's
