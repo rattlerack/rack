@@ -1081,7 +1081,7 @@ one finds [what that says of it](#one-crate-for-each-c-library) in variables tha
 | `cargo::rustc-flags=-L PATH -l KIND=NAME` | the same as `rustc-link-search` and `rustc-link-lib` |
 | `cargo::rustc-link-arg-cdylib=TEXT` | nothing, with a warning: rack makes no shared library |
 | `cargo::rustc-link-arg-tests=TEXT` | nothing, with a warning: the tests take what the program takes |
-| `cargo::warning=TEXT` | shows the text, each time that the crate is built |
+| `cargo::warning=TEXT` | shows the text, each time that the crate is built, where the crate is the project's own or a member of its workspace. A can's warnings are not shown to whoever uses it, as with Cargo |
 | `cargo::error=TEXT` | shows the text, and the build fails |
 | `cargo::metadata=KEY=VALUE`, or `cargo:KEY=VALUE` with a key that is none of these | tells [the scripts of the crates that use this one](#one-crate-for-each-c-library). Without `links` in `rack.toml` it tells nobody, and for the first form a warning says so |
 

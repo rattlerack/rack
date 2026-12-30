@@ -170,7 +170,8 @@ stops the build too, and rack shows all that it printed.
 
 A crate with a build script can be [published](publish-a-can.md). Its can then holds every file of the crate that git has, for the script to read: all but hidden ones,
 `rack.lock` and other crates' folders. A program among them, such as a `configure`, loses its mark as an executable: start it by `sh configure`. Whoever uses the can runs
-the script on their computer, so look there for what you need, and say by `cargo::error` what is missing.
+the script on their computer, so look there for what you need, and say by `cargo::error` what is missing. They do not see a
+`cargo::warning` of your can: put what they should know in its description or its README.
 
 ## Before you build another's project
 
