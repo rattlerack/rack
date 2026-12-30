@@ -1,2 +1,2 @@
 error: doc takes no argument, got 1
-hint: usage: rack doc [--member MEMBER] [--all] [--private] [--open] [--out DIR]
+hint: usage: rack doc [--member MEMBER] [--bin NAME] [--all] [--private] [--open] [--out DIR]

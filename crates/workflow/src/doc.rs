@@ -9,7 +9,7 @@ pub(crate) use rack_doc::INDEX;
 pub use rack_doc::Part;
 use rack_doc::{Local, Page, Place, Shelf, Subject, Unshown, local_pages};
 use rack_failure::{Code, Error, Failure, Result};
-use rack_project::{Label, MANIFEST_FILE, SOURCE_FOLDERS, label, member_path};
+use rack_project::{Label, MANIFEST_FILE, Member, SOURCE_FOLDERS, label, member_path};
 use rack_publish::Derived;
 use rack_schema::{CanRecord, Payload, ProofReport, ReadFrom};
 
@@ -65,6 +65,28 @@ fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
+/// The same of a crate of the workspace at `top`: a program of `src/bin` has the README.md of its package.
+fn member_texts(top: &Path, m: &Member) -> Result<BTreeMap<String, String>> {
+    let mut out = texts(&top.join(&m.folder), &m.folder)?;
+    if *m.sources() == *Member::new(m.folder.clone(), m.manifest.clone(), vec![]).sources() {
+        return Ok(out);
+    }
+    // Each file by its place in the crate, and none of another program's.
+    let mut own = BTreeMap::new();
+    for source in m.sources() {
+        let from = if m.folder == "." { source.from.clone() } else { source.from.strip_prefix(&format!("{}/", m.folder)).expect("a member's sources lie in its folder").to_string() };
+        for (path, text) in &out {
+            let Some(rest) = path.strip_prefix(&from).filter(|rest| rest.is_empty() || rest.starts_with('/')) else { continue };
+            if !source.without.iter().any(|name| rest.trim_start_matches('/').split('/').next() == Some(name)) {
+                own.insert(format!("{}{rest}", source.to), text.clone());
+            }
+        }
+    }
+    out.retain(|path, _| !SOURCE_FOLDERS.iter().any(|folder| path.starts_with(&format!("{folder}/"))));
+    out.extend(own);
+    Ok(out)
+}
+
 /// A published can's files, from its archive, unpacked in a folder of its own in `scratch`.
 fn can_texts(archive: impl std::io::Read, name: &str, version: &str, scratch: &Path) -> Result<BTreeMap<String, String>> {
     let key = rack_registry::key(name, version);
@@ -89,11 +111,11 @@ fn can_subject(r: &CanRecord, files: BTreeMap<String, String>, dependencies: BTr
 }
 
 /// A crate whose source rack cannot read: the project's own is the user's to mend.
-fn unread(u: &Unshown, own: Option<&str>) -> Error {
+fn unread(u: &Unshown, own: Option<&Member>) -> Error {
     let at = &u.unread.place;
     match own {
-        Some(folder) => {
-            let file = member_path(folder, &at.file);
+        Some(member) => {
+            let file = member.authors_path(&at.file);
             let mut e = Error::new(Code::BuildFailed, format!("cannot read the items of {}", u.name)).hint("`rack check` says what the compiler finds there");
             e.failures.push(Failure::Compiler { place: Some(rack_failure::Place { file, line: at.line as u32, column: None }), message: u.unread.why.clone(), goals: vec![], text: String::new(), advice: String::new(), more_goals: 0 });
             e
@@ -150,7 +172,7 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
             let m = &member.manifest;
             let uses = m.asks(ReadFrom::Folder);
             own.push(Local {
-                subject: Subject { name: name.clone(), version: m.version.clone(), files: texts(&pr.p.dir.join(&member.folder), &member.folder)?, program: m.kind == "bin", private, dependencies: locked(&uses), published: None },
+                subject: Subject { name: name.clone(), version: m.version.clone(), files: member_texts(&pr.p.dir, member)?, program: m.kind == "bin", private, dependencies: locked(&uses), published: None },
                 description: m.description.clone().unwrap_or_default(),
                 part: Part::Own,
             });
@@ -169,7 +191,7 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
     own.extend(cans);
     let to = out.map_or_else(|| pr.p.state(DOC), Path::to_path_buf);
     let crates: Vec<Documented> = own.iter().map(|l| Documented { name: l.subject.name.clone(), version: l.subject.version.clone(), part: l.part, path: to.join(Page::Reference.file(&l.subject.name, &l.subject.version, Place::Files)) }).collect();
-    let pages = local_pages(own).map_err(|u| unread(&u, pr.w.by_name(&u.name).map(|m| m.folder.as_str())))?;
+    let pages = local_pages(own).map_err(|u| unread(&u, pr.w.by_name(&u.name)))?;
 
     if out.is_some() {
         clear_pages(&to)?;

@@ -138,6 +138,7 @@ fn test_check_can_takes_a_program() {
     for (what, tree, rule, says) in [
         ("the name of a command", program_tree(&toolchain.manifest, "ls"), RULE_NAME, "ls is the name of a standard command"),
         ("no root", good.without("src/main.rt"), RULE_FILES, "a program has exactly one root"),
+        ("several programs", good.set("src/bin/helper.rt", b"fn main() {}\n"), RULE_FILES, "a program's can has one program, src/main.rt, and none in src/bin"),
         ("two roots", good.set("src/main.rs", b"fn main() {}\n"), RULE_FILES, "a program has exactly one root"),
         ("a crate of Rust", good.set("src/ffi.rt", b"\nextern \"Rust\" {}\n"), RULE_FOREIGN, "src/ffi.rt:2: `extern \"Rust\"`"),
         ("no licence", good.without(LICENSE_FILE), RULE_FILES, "no LICENSE"),

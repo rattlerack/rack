@@ -59,8 +59,8 @@ fn refs_json(ps: &[CanRef]) -> J {
     J::Arr(ps.iter().map(|p| J::obj([("name", J::str(&p.name)), ("version", J::str(&p.version)), ("sha256", J::str(&p.sha256))])).collect())
 }
 
-/// A command's result: a project's own fields with the rest; or, in a workspace, a list of its
-/// members, each by its name with its fields, whether one or many.
+/// A command's result: a project's own fields with the rest; or, in a workspace, or of a package with several programs, a list of the
+/// crates, each by its name with its fields, whether one or many.
 fn results<'a>(workspace: bool, each: impl Iterator<Item = (&'a String, Vec<(&'static str, J)>)>, rest: Vec<(&'static str, J)>) -> J {
     let mut out = Vec::new();
     if workspace {
@@ -243,11 +243,22 @@ fn names<T>(cans: &[(String, T)]) -> String {
     cans.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
 }
 
+/// `pick`, or of what it picks the one program that --bin names.
+fn with_bin(s: &Session, pick: Pick) -> Pick {
+    match s.line.one("bin") {
+        Some(name) => Pick::Bin(Box::new(pick), name.to_string()),
+        None => pick,
+    }
+}
+
 /// The member a command that takes one is for: the one here or named, or, at a workspace's top, the
 /// one chosen of its programs.
 fn program(s: &Session, dir: &Path) -> Result<Pick> {
     if let Some(name) = s.line.one("member") {
-        return Ok(Pick::Member(name.to_string()));
+        return Ok(with_bin(s, Pick::Member(name.to_string())));
+    }
+    if s.line.one("bin").is_some() {
+        return Ok(with_bin(s, Pick::Here));
     }
     let place = rack_project::locate(dir)?;
     if place.here.is_some() || !place.listed {
@@ -289,6 +300,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         (None, true) => Pick::All,
         (None, false) => Pick::Here,
     };
+    let pick = with_bin(s, pick);
     let dir = ctx.cwd()?;
     // What the line leaves out comes first: it needs less of the host than the command does.
     let asked = match line.command.name {

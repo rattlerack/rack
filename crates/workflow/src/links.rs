@@ -40,7 +40,9 @@ pub(crate) fn check_static(st: &Staged) -> Result<()> {
         let Some((_, linked)) = st.code.get(target) else { continue };
         let mut owners: Vec<(Owner, String)> = vec![];
         for name in linked.program.crates.union(&linked.tests.crates) {
-            let Some(script) = st.scripts.get(name) else { continue };
+            // The programs of a package have the one script that it has.
+            let script = st.workspace.by_name(name).map_or_else(|| st.scripts.get(name), |m| st.script_of(m));
+            let Some(script) = script else { continue };
             for (library, digest) in script.static_libraries()? {
                 if !owners.iter().any(|(o, held)| o.library == library && *held == digest) {
                     owners.push((Owner { name: name.clone(), library }, digest));

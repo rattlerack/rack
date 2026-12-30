@@ -39,7 +39,7 @@ pub(crate) fn check_toolchain(top: &std::path::Path, w: &Workspace, inst: &Insta
     }
     if !has_process(inst)? {
         for m in &w.members {
-            if rack_project::project_shows(&top.join(&m.folder))?.process {
+            if m.shows(top)?.process {
                 let (id, name) = (&inst.id, &m.manifest.name);
                 return Err(Error::new(Code::InvalidManifest, format!("{name} names the crate `process`, which starts programs, and toolchain {id} has none. Select a newer one with `rack toolchain use`")).with("toolchain", id).with("crate", name));
             }
@@ -66,9 +66,9 @@ pub(crate) fn check_toolchain_for_cans(cans: &Cans, inst: &Installed) -> Result<
 /// The members and cans that have a script, of those that the members asked for are built from with their tests: the cans first, each after
 /// what it uses.
 fn with_scripts(st: &Staged) -> Result<Vec<String>> {
-    let members = st.workspace.closure(&st.targets);
+    let members = st.workspace.closure(&st.workspace.with_packages(&st.targets));
     let graph = st.expect.as_deref().unwrap_or_default();
-    let asked: Vec<String> = members.iter().flat_map(|m| m.manifest.asks(rack_schema::ReadFrom::Folder).into_keys()).collect();
+    let asked: Vec<String> = members.iter().flat_map(|m| m.asks().into_keys()).collect();
     let used = reached_from(asked.iter(), graph);
     let mut left: Vec<_> = graph.iter().filter(|c| used.contains(c.name.as_str())).collect();
     let (mut names, mut met) = (vec![], BTreeSet::new());
@@ -86,8 +86,8 @@ fn with_scripts(st: &Staged) -> Result<Vec<String>> {
         left = later;
     }
     for m in members {
-        if project_has_script(&st.top.join(&m.folder))? {
-            names.push(m.manifest.name.clone());
+        if project_has_script(&st.top.join(&m.folder))? && !names.iter().any(|name| name == m.package()) {
+            names.push(m.package().to_string());
         }
     }
     Ok(names)
@@ -101,16 +101,17 @@ fn place<'a>(e: &Env, st: &'a Staged, script: &Script) -> Result<Place<'a>> {
     let (target, jobs) = (st.toolchain.target.as_str(), e.jobs);
     let (told, rests_on) = told_to(st, &script.name)?;
     let Some(m) = st.workspace.by_name(&script.name) else {
-        return Ok(Place { manifest: &st.can(&script.name)?.manifest, folder: script.source(), target, jobs, told, rests_on, unpacked: true });
+        return Ok(Place { manifest: &st.can(&script.name)?.manifest, programs: vec![], folder: script.source(), target, jobs, told, rests_on, unpacked: true });
     };
     // Without the dot of a project alone, since a script may print it.
     let folder = if m.folder == "." { st.top.clone() } else { st.top.join(&m.folder) };
-    Ok(Place { manifest: &m.manifest, folder, target, jobs, told, rests_on, unpacked: false })
+    let programs = st.workspace.members.iter().filter(|p| p.is_bin() && p.package() == script.name).map(|p| p.manifest.name.clone()).collect();
+    Ok(Place { manifest: m.whole(), programs, folder, target, jobs, told, rests_on, unpacked: false })
 }
 
 /// What a member or a can says in its rack.toml.
 fn manifest_of<'a>(st: &'a Staged, name: &str) -> Result<&'a Manifest> {
-    st.workspace.by_name(name).map_or_else(|| st.can(name).map(|can| &can.manifest), |m| Ok(&m.manifest))
+    st.workspace.by_name(name).map_or_else(|| st.can(name).map(|can| &can.manifest), |m| Ok(m.whole()))
 }
 
 /// The crates that this one uses itself and that say which library they bring: their scripts tell its script of it.
@@ -231,12 +232,10 @@ pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check
 
 /// Refuses a script that links a library of which no source of its crate declares a function: Rattle would link nothing of it.
 fn check_links(st: &Staged, script: &Script) -> Result<()> {
-    let shown = match st.code.get(&script.name) {
-        Some((shown, _)) => *shown,
-        None => st.can(&script.name)?.shown,
-    };
+    let of_package: Vec<_> = st.workspace.members.iter().filter(|m| m.package() == script.name).filter_map(|m| st.code.get(&m.manifest.name)).collect();
+    let calls_foreign = if of_package.is_empty() { st.can(&script.name)?.shown.calls_foreign() } else { of_package.iter().any(|(shown, _)| shown.calls_foreign()) };
     match script.links()? {
-        Some(line) if !shown.calls_foreign() => Err(Error::new(Code::BuildFailed, format!("the build script of {} links foreign code ({line}), and no source of the crate declares a function of it: write an `unsafe extern \"C\" {{ .. }}` block with those that the crate calls", script.name)).with("file", file_of(st, &script.name))),
+        Some(line) if !calls_foreign => Err(Error::new(Code::BuildFailed, format!("the build script of {} links foreign code ({line}), and no source of the crate declares a function of it: write an `unsafe extern \"C\" {{ .. }}` block with those that the crate calls", script.name)).with("file", file_of(st, &script.name))),
         _ => Ok(()),
     }
 }

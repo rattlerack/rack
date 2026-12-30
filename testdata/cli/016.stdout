@@ -1,4 +1,4 @@
-Usage: rack run [--member MEMBER] [-- ARGUMENTS...]
+Usage: rack run [--member MEMBER] [--bin NAME] [-- ARGUMENTS...]
 
 Run the program confined, built first if anything changed.
 
@@ -10,5 +10,6 @@ status once it has started: rack exits with its status, or 128 plus the signal t
 ended it.
 
   --member MEMBER  only the workspace's member of this name
+  --bin NAME       only the program of this name, of a package that has several
 
 Every command also takes the flags that `rack --help` lists; this one not --json.

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{Homes, Member, Place, Project, WORKSPACE_FILE, Workspace, locate};
+use rack_project::{Homes, Member, Place, Project, WORKSPACE_FILE, Workspace, chosen, locate, started};
 
 /// The members a command is asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -14,6 +14,8 @@ pub enum Pick {
     /// The member of a name.
     Member(String),
     All,
+    /// The program of a name, of those that the packages picked have.
+    Bin(Box<Pick>, String),
 }
 
 /// A project or workspace held by one operation, with its members as they were read under its lock.
@@ -48,7 +50,27 @@ impl Open {
         here(&self.place, &self.w)
     }
 
-    /// The members picked, by name, dependencies first.
+    /// Has each program of the packages be a member ([`Workspace::unrolled`]), and returns the workspace as it was.
+    pub fn unroll(&mut self) -> Result<Workspace> {
+        let unrolled = self.w.unrolled(&self.p.dir)?;
+        Ok(std::mem::replace(&mut self.w, unrolled))
+    }
+
+    /// The program that is run.
+    pub fn picked_program(&self, pick: &Pick) -> Result<String> {
+        let package = match pick {
+            Pick::Bin(..) => return self.picked_one(pick, "a run"),
+            _ => picked_packages(&self.place, &self.w, pick)?,
+        };
+        let programs = picked(&self.place, &self.w, pick)?;
+        match (&package[..], started(&programs, None)) {
+            (_, Some(name)) => Ok(name),
+            ([package], None) => Err(Error::new(Code::InvalidArgument, format!("{package} has several programs, {}: name the one to run with --bin NAME", programs.join(", ")))),
+            _ => self.picked_one(pick, "a run"),
+        }
+    }
+
+    /// The crates picked, by name, dependencies first.
     pub fn picked(&self, pick: &Pick) -> Result<Vec<String>> {
         picked(&self.place, &self.w, pick)
     }
@@ -67,17 +89,36 @@ fn here<'a>(place: &Place, w: &'a Workspace) -> Result<&'a Member> {
     w.by_folder(folder).ok_or_else(|| Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} no longer lists {folder}")))
 }
 
-/// The members picked, by name, dependencies first, for a command that holds no project.
+/// The crates picked, by name, dependencies first, for a command that holds no project: of an unrolled workspace, the programs of each package picked,
+/// or the one that is named.
 pub(crate) fn picked(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<String>> {
+    let (of, name) = match pick {
+        Pick::Bin(of, name) => (&**of, Some(name.as_str())),
+        _ => (pick, None),
+    };
+    let packages = picked_packages(place, w, of)?;
+    let crates: Vec<String> = packages.iter().flat_map(|package| w.crates_of(package)).collect();
+    let programs: Vec<String> = crates.iter().filter(|n| name.is_none() || w.by_name(n).is_some_and(|m| m.manifest.kind == "bin")).cloned().collect();
+    chosen(&programs, name).ok_or_else(|| {
+        let name = name.unwrap_or_default();
+        let there = if programs.is_empty() { "there is no program".into() } else { format!("there are {}", programs.join(", ")) };
+        Error::new(Code::InvalidArgument, format!("{} has no program {name}: {there}", packages.join(", "))).with("bin", name)
+    })
+}
+
+/// The packages picked, by name, dependencies first.
+fn picked_packages(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<String>> {
+    let packages = || w.order.iter().filter(|n| w.by_name(n).is_some_and(|m| !m.is_bin())).cloned().collect::<Vec<_>>();
     if *pick != Pick::Here && !w.listed {
         return Err(Error::new(Code::InvalidArgument, format!("--member and --all choose among the members of a workspace, and no {WORKSPACE_FILE} is here or above")));
     }
     match pick {
         Pick::Here if place.here.is_some() => Ok(vec![here(place, w)?.manifest.name.clone()]),
-        Pick::Here | Pick::All => Ok(w.order.clone()),
-        Pick::Member(name) if w.by_name(name).is_some() => Ok(vec![name.clone()]),
+        Pick::Bin(of, _) => picked_packages(place, w, of),
+        Pick::Here | Pick::All => Ok(packages()),
+        Pick::Member(name) if packages().contains(name) => Ok(vec![name.clone()]),
         Pick::Member(name) => {
-            let mut names = w.order.clone();
+            let mut names = packages();
             names.sort();
             Err(Error::new(Code::InvalidArgument, format!("the workspace has no member {name}: its members are {}", names.join(", "))).with("member", name))
         }
@@ -88,6 +129,7 @@ pub(crate) fn picked(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<St
 pub(crate) fn picked_one(place: &Place, w: &Workspace, pick: &Pick, what: &str) -> Result<String> {
     match &picked(place, w, pick)?[..] {
         [name] => Ok(name.clone()),
+        names if picked_packages(place, w, pick)?.len() == 1 => Err(Error::new(Code::InvalidArgument, format!("{what} takes one program: name one with --bin NAME, of {}", names.join(", ")))),
         _ => Err(Error::new(Code::InvalidArgument, format!("{what} takes one member: run it in the member's folder, or name it with --member NAME"))),
     }
 }

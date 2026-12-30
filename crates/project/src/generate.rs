@@ -348,6 +348,36 @@ fn proved_over(foreign: &Foreign, loads: bool, proved: bool) -> String {
     format!("    axioms = [\n{crates}    ],\n")
 }
 
+/// The rule of a crate's build script, which Bazel runs unless rack `ran` it.
+fn script_rule(m: &Manifest, ran: bool) -> String {
+    let mut b = String::new();
+    // The version is the module's, which a crate in its own folder has none of: rack itself tells the script its version there.
+    b.push_str(&format!("\nrattle_build_script(\n    name = {},\n    crate = {},\n    version = module_version(),\n", starlark(&script_target(&m.name)), starlark(&m.name)));
+    if ran {
+        b.push_str(&format!("    ran_in = {},\n    said = {},\n", starlark(RAN_OUT), starlark(RAN_SAID)));
+    } else {
+        b.push_str(&format!("    deps = [\n        {},\n", starlark(PROCESS_LABEL)));
+        for name in m.build_dependencies.keys() {
+            b.push_str(&format!("        {},\n", starlark(&can_label(name))));
+        }
+        b.push_str("    ],\n");
+    }
+    b.push_str(")\n");
+    b
+}
+
+/// The BUILD.bazel of a package whose programs are all in `src/bin`: it has the build script that they share, unless rack `ran` that, and no crate. A
+/// build has each program's in a folder of its own.
+pub fn generate_build_of_script(m: &Manifest, script: bool, ran: bool) -> Result<Vec<u8>> {
+    check_generation_inputs(m)?;
+    let mut b = String::from(HEADER);
+    if script && !ran {
+        b.push_str("\nload(\"@rattle//bazel:rules.bzl\", \"rattle_build_script\")\n");
+        b.push_str(&script_rule(m, false));
+    }
+    Ok(seal(b))
+}
+
 fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let Staging { shown, linked, no_verdict, .. } = staging;
@@ -366,18 +396,7 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
     b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {})\n", rules.into_iter().flatten().map(starlark).collect::<Vec<_>>().join(", ")));
     let script = format!(":{}", script_target(&m.name));
     if shown.script {
-        // The version is the module's, which a crate in its own folder has none of: rack itself tells the script its version there.
-        b.push_str(&format!("\nrattle_build_script(\n    name = {},\n    crate = {},\n    version = module_version(),\n", starlark(&script_target(&m.name)), starlark(&m.name)));
-        if staging.script_ran {
-            b.push_str(&format!("    ran_in = {},\n    said = {},\n", starlark(RAN_OUT), starlark(RAN_SAID)));
-        } else {
-            b.push_str(&format!("    deps = [\n        {},\n", starlark(PROCESS_LABEL)));
-            for name in m.build_dependencies.keys() {
-                b.push_str(&format!("        {},\n", starlark(&can_label(name))));
-            }
-            b.push_str("    ],\n");
-        }
-        b.push_str(")\n");
+        b.push_str(&script_rule(m, staging.script_ran));
     }
     // A library names its own foreign code alone, and a program that there is any below it.
     let over = if m.kind == "bin" { linked.program.any() } else { shown.calls_foreign() };

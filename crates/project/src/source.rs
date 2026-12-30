@@ -7,6 +7,7 @@ use rack_failure::{Code, Error, Result};
 use rack_source::ForeignCode;
 
 use crate::generate::{PROCESS, SCRIPT_FILE};
+use crate::workspace::{SOURCE_FOLDERS, Source};
 
 /// What a crate's own files show of it, beside its rack.toml.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,20 +48,55 @@ impl Shown {
     }
 }
 
-/// What the project in `dir` shows.
+/// What the project in `dir` shows, as one crate of all its sources.
 pub fn project_shows(dir: &Path) -> Result<Shown> {
-    let mut shown = Shown { script: project_has_script(dir)?, ..Shown::default() };
-    each_source(dir, &mut |source| {
+    Ok(Shown { script: project_has_script(dir)?, ..shows(dir, &whole())? })
+}
+
+/// The sources of a project of one crate, from its own folder.
+fn whole() -> Vec<Source> {
+    SOURCE_FOLDERS.map(|name| Source { from: name.into(), to: name.into(), without: vec![] }).into()
+}
+
+/// What these sources show, but for a build script.
+pub(crate) fn shows(top: &Path, sources: &[Source]) -> Result<Shown> {
+    let mut shown = Shown::default();
+    walk_sources(top, sources, &mut |_, source| {
         shown.add(source);
         true
     })?;
     Ok(shown)
 }
 
+/// Those of these crates that the files name: a source by its paths, and a file of specifications or proofs by its imports, `Rattle.NAME`.
+pub(crate) fn names_crates(top: &Path, sources: &[Source], crates: &[String]) -> Result<std::collections::BTreeSet<String>> {
+    let mut named = std::collections::BTreeSet::new();
+    walk(top, sources, &|_| true, &mut |file, text| {
+        let in_proofs = file.ends_with(".antt").then(|| String::from_utf8_lossy(text));
+        for name in crates.iter().filter(|name| !named.contains(*name)).cloned().collect::<Vec<_>>() {
+            let names = match &in_proofs {
+                Some(text) => imports(text, &name),
+                None => rack_source::names_crate(text, &name),
+            };
+            if names {
+                named.insert(name);
+            }
+        }
+        named.len() < crates.len()
+    })?;
+    Ok(named)
+}
+
+/// Whether a file of AnTT names something of this crate: `Rattle.NAME` and no longer name.
+fn imports(text: &str, name: &str) -> bool {
+    let path = format!("Rattle.{name}");
+    text.match_indices(&path).any(|(at, _)| !text[at + path.len()..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '\'')))
+}
+
 /// The first `extern "Rust"` block of the project in `dir`, by its file and line.
 pub fn project_calls_rust(dir: &Path) -> Result<Option<(String, usize)>> {
     let mut found = None;
-    walk_sources(dir, &mut |file, source| {
+    walk_sources(dir, &whole(), &mut |file, source| {
         found = rack_source::foreign_code(source).rust.map(|line| (file.to_string(), line));
         found.is_none()
     })?;
@@ -82,28 +118,35 @@ pub fn project_has_script(dir: &Path) -> Result<bool> {
 /// src/, whatever its name, since a module's path may give any. One that cannot be read is an
 /// error, and never a crate without tests.
 pub fn project_shows_tests(dir: &Path) -> Result<bool> {
+    show_tests(dir, &whole())
+}
+
+/// The same of these sources.
+pub(crate) fn show_tests(top: &Path, sources: &[Source]) -> Result<bool> {
     let mut shows = false;
-    each_source(dir, &mut |source| {
+    walk_sources(top, sources, &mut |_, source| {
         shows = rack_source::shows_tests(source);
         !shows
     })?;
     Ok(shows)
 }
 
-fn each_source(dir: &Path, each: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
-    walk_sources(dir, &mut |_, source| each(source))
+/// Calls `each` with every file that is the crate's own Rattle or Rust, whatever its name, by its path from `top`, for as long as that gives true.
+fn walk_sources(top: &Path, sources: &[Source], each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
+    walk(top, sources, &|to| to == "src" || to.starts_with("src/"), each)
 }
 
-/// Calls `each` with every file of the project's src/, by its path from the project's folder, for as long as that gives true.
-fn walk_sources(dir: &Path, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
-    fn walk(path: &Path, shown: &str, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<bool> {
+/// Calls `each` with every file of those sources whose place in the crate `takes` has, for as long as that gives true.
+fn walk(top: &Path, sources: &[Source], takes: &dyn Fn(&str) -> bool, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
+    fn below(path: &Path, shown: &str, without: &[String], each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<bool> {
         let cannot = |e| Error::wrap(Code::Io, e, format!("cannot read {shown}, to see what the crate has")).with("file", shown);
         let meta = std::fs::symlink_metadata(path).map_err(cannot)?;
         if meta.is_dir() {
             let mut entries: Vec<_> = std::fs::read_dir(path).and_then(|d| d.collect::<std::io::Result<_>>()).map_err(cannot)?;
             entries.sort_by_key(|e: &std::fs::DirEntry| e.file_name());
             for e in entries {
-                if !walk(&e.path(), &format!("{shown}/{}", e.file_name().to_string_lossy()), each)? {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !without.contains(&name) && !below(&e.path(), &format!("{shown}/{name}"), &[], each)? {
                     return Ok(false);
                 }
             }
@@ -114,11 +157,14 @@ fn walk_sources(dir: &Path, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result
         }
         Ok(each(shown, &std::fs::read(path).map_err(cannot)?))
     }
-    let src = dir.join("src");
-    match std::fs::symlink_metadata(&src) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        _ => walk(&src, "src", each).map(drop),
+    for s in sources.iter().filter(|s| takes(&s.to)) {
+        let at = top.join(&s.from);
+        let there = !matches!(std::fs::symlink_metadata(&at), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        if there && !below(&at, &s.from, &s.without, each)? {
+            break;
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-Usage: rack verify [--member MEMBER] [--all] [--proof-files DIR]
+Usage: rack verify [--member MEMBER] [--bin NAME] [--all] [--proof-files DIR]
 
 Check every proof again from scratch.
 
@@ -11,6 +11,7 @@ all that AnTT checked, for a program that checks it again, such as Rattle's rech
 Linux alone. That takes more time, memory and disk; the command reference says how much.
 
   --member MEMBER    only the workspace's member of this name
+  --bin NAME         only the program of this name, of a package that has several
   --all              every member of the workspace, each after those it depends on
   --proof-files DIR  keep every step's proof files in DIR, a new or empty folder
 

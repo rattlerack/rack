@@ -82,6 +82,7 @@ const fn switch(name: &'static str, what: &'static str) -> Flag {
 const TOOLCHAIN_ID: Param = needed("id", "ID", "the toolchain's id, such as 0.1.0");
 const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Several, what: "a can and its least version, such as example@1.0.0; several are changed together or not at all" };
 const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's member of this name");
+const BIN: Flag = flag("bin", "NAME", false, "only the program of this name, of a package that has several");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
 const RECIPE: Flag = flag("recipe", "FILE", false, "the rack.toml that packages a crate whose author does not: a recipe of the index");
 const LEAVE_OUT: Flag = flag("leave-out", "PATH[,PATH]", false, "licence files that no licence's text is in, by their paths in the repository");
@@ -158,7 +159,7 @@ check fails. It installs nothing.",
         name: "check",
         confines: true,
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "check only the functions whose names start with NAME, and what they use" }],
-        flags: &[MEMBER, ALL],
+        flags: &[MEMBER, BIN, ALL],
         offline: true,
         steps: &["inputs", "check"],
         what: "check the code quickly while you edit it",
@@ -171,7 +172,7 @@ nothing and runs no test, and its pass is not a build's.",
         name: "test",
         confines: true,
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "run only the test of this name, or all whose names contain it" }],
-        flags: &[MEMBER, ALL, switch("again", "run the tests even where nothing has changed since they passed")],
+        flags: &[MEMBER, BIN, ALL, switch("again", "run the tests even where nothing has changed since they passed")],
         offline: true,
         steps: &["inputs", "proof results", "build and tests"],
         what: "run the tests from the lock",
@@ -192,7 +193,7 @@ no test has the name.",
     Command {
         name: "build",
         confines: true,
-        flags: &[MEMBER, ALL],
+        flags: &[MEMBER, BIN, ALL],
         offline: true,
         steps: &["inputs", "proof results", "build", "result"],
         what: "build from the lock",
@@ -214,7 +215,7 @@ rack says so. rack never locks again on its own: a stale lock fails with status 
     Command {
         name: "run",
         confines: true,
-        flags: &[MEMBER],
+        flags: &[MEMBER, BIN],
         offline: true,
         json: false,
         rest: true,
@@ -231,7 +232,7 @@ ended it.",
     Command {
         name: "path",
         params: &[Param { field: "what", shown: "WHAT", many: Many::Optional, what: "log, report, docs or toolchain; without it, what was built" }],
-        flags: &[MEMBER],
+        flags: &[MEMBER, BIN],
         offline: true,
         what: "print where what was built is, or a log",
         more: "Prints one path on stdout and nothing else there, so a script can use it, as in
@@ -279,7 +280,7 @@ When a file is not as rack wrote it, rack writes nothing and names it.",
     Command {
         name: "verify",
         confines: true,
-        flags: &[MEMBER, ALL, flag("proof-files", "DIR", false, "keep every step's proof files in DIR, a new or empty folder")],
+        flags: &[MEMBER, BIN, ALL, flag("proof-files", "DIR", false, "keep every step's proof files in DIR, a new or empty folder")],
         offline: true,
         steps: &["inputs", "proofs", "trust report"],
         what: "check every proof again from scratch",
@@ -295,7 +296,7 @@ Linux alone. That takes more time, memory and disk; the command reference says h
     },
     Command {
         name: "doc",
-        flags: &[MEMBER, ALL, switch("private", "the private items of the project's own crates too"), switch("open", "show the pages in your browser"), flag("out", "DIR", false, "write the pages to DIR, and not to rack's cache: a new folder, or one with pages that this wrote")],
+        flags: &[MEMBER, BIN, ALL, switch("private", "the private items of the project's own crates too"), switch("open", "show the pages in your browser"), flag("out", "DIR", false, "write the pages to DIR, and not to rack's cache: a new folder, or one with pages that this wrote")],
         offline: true,
         steps: &["inputs", "pages"],
         what: "write the reference pages of the project and its cans",

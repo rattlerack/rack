@@ -14,7 +14,8 @@ use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
 use crate::generate::{Foreign, Linked};
-use crate::source::{Shown, project_shows};
+use crate::bins::{BINS, PROOF_FOLDERS, decide_bins, has, read_bins, refused};
+use crate::source::{Shown, names_crates, project_has_script, shows};
 use crate::{Homes, Wait};
 use crate::skills::Skills;
 use crate::members::{MemberInfo, Refusal, decide_workspace};
@@ -50,6 +51,123 @@ pub struct Member {
     pub folder: String,
     pub manifest: Manifest,
     pub text: Vec<u8>,
+    /// Where its files are, if it is not a package but one program of it, or the package less its other programs.
+    pub part: Part,
+}
+
+/// What of a package a member is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Part {
+    /// All of it, as its rack.toml has it.
+    #[default]
+    Whole,
+    /// A package with programs in `src/bin`, without those: its `src/main.rt`, if it has one, its build script and its generated files. The manifest
+    /// has the cans that its own program names, and `whole` is the one that its rack.toml has, which its MODULE.bazel and its build script go by.
+    Rest { main: bool, whole: Box<Manifest> },
+    /// The program of `src/bin/` whose root is this file, from the package's folder, in the package of this name.
+    Bin { package: String, root: String },
+}
+
+/// Files of a member: a file or a folder from the workspace's top, where it lies in the crate that is built, and what in that folder is not the
+/// crate's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub from: String,
+    pub to: String,
+    pub without: Vec<String>,
+}
+
+impl Member {
+    /// A package.
+    pub fn new(folder: String, manifest: Manifest, text: Vec<u8>) -> Member {
+        Member { folder, manifest, text, part: Part::Whole }
+    }
+
+    /// Whether it is a crate that is built, and not only what its programs in `src/bin` share.
+    pub fn is_built(&self) -> bool {
+        !matches!(self.part, Part::Rest { main: false, .. })
+    }
+
+    /// The name of its package, whose build script is its own.
+    pub fn package(&self) -> &str {
+        if let Part::Bin { package, .. } = &self.part { package } else { &self.manifest.name }
+    }
+
+    /// Whether it is a program of `src/bin`, which has no rack.toml and no generated files of its own.
+    pub fn is_bin(&self) -> bool {
+        matches!(self.part, Part::Bin { .. })
+    }
+
+    /// What its module asks for: the cans and members of each table that a build of it reads.
+    pub fn asks(&self) -> BTreeMap<String, String> {
+        self.whole().asks(ReadFrom::Folder)
+    }
+
+    /// What its rack.toml says, of a package with several programs too.
+    pub fn whole(&self) -> &Manifest {
+        if let Part::Rest { whole, .. } = &self.part { whole } else { &self.manifest }
+    }
+
+    /// The files that a build of it reads, but for its manifest, its generated files and its build script. Some may not be there.
+    pub fn sources(&self) -> Vec<Source> {
+        let of = |name: &str| Source { from: member_path(&self.folder, name), to: name.into(), without: vec![] };
+        match &self.part {
+            Part::Whole => SOURCE_FOLDERS.map(of).into(),
+            Part::Rest { .. } => SOURCE_FOLDERS.map(|name| Source { without: if name == "src" { vec!["bin".into()] } else { vec![] }, ..of(name) }).into(),
+            Part::Bin { root, .. } => {
+                let Some(folder) = self.folder_of_its_own() else {
+                    let file = root.rsplit('.').next().unwrap_or_default();
+                    return vec![Source { from: member_path(&self.folder, root), to: format!("src/main.{file}"), without: vec![] }];
+                };
+                let own = PROOF_FOLDERS.map(|name| Source { from: format!("{folder}/{name}"), to: name.into(), without: vec![] });
+                [Source { from: folder, to: "src".into(), without: PROOF_FOLDERS.map(String::from).into() }].into_iter().chain(own).collect()
+            }
+        }
+    }
+
+    /// The folder of a program of `src/bin` that has one, from the top.
+    fn folder_of_its_own(&self) -> Option<String> {
+        let Part::Bin { root, .. } = &self.part else { return None };
+        let (folder, _) = root.rsplit_once('/')?;
+        (folder != BINS).then(|| member_path(&self.folder, folder))
+    }
+
+    /// Where a file of the crate that is built is in the workspace, as its author knows it.
+    pub fn authors_path(&self, file: &str) -> String {
+        if self.is_bin() {
+            for s in self.sources() {
+                if let Some(rest) = file.strip_prefix(&s.to).filter(|rest| rest.is_empty() || rest.starts_with('/')) {
+                    return format!("{}{rest}", s.from);
+                }
+            }
+        }
+        member_path(&self.folder, file)
+    }
+
+    /// The folder in which its author looks for it: that of a program of `src/bin`, if it has one, or its package's.
+    pub fn own_folder(&self) -> String {
+        self.folder_of_its_own().unwrap_or_else(|| self.folder.clone())
+    }
+
+    /// What its files show. `top` is the workspace's folder.
+    pub fn shows(&self, top: &Path) -> Result<Shown> {
+        Ok(Shown { script: project_has_script(&top.join(&self.folder))?, ..shows(top, &self.sources())? })
+    }
+
+    /// Whether its sources show a test.
+    pub fn shows_tests(&self, top: &Path) -> Result<bool> {
+        crate::source::show_tests(top, &self.sources())
+    }
+
+    /// Has its manifest name only the cans and members that its own files name, of those that its package's does. What it does not name it is
+    /// neither built with nor proved with.
+    fn names_its_own(&mut self, top: &Path) -> Result<()> {
+        let all: Vec<String> = self.manifest.dependencies.keys().chain(self.manifest.test_dependencies.keys()).cloned().collect();
+        let named = names_crates(top, &self.sources(), &all)?;
+        self.manifest.dependencies.retain(|name, _| named.contains(name));
+        self.manifest.test_dependencies.retain(|name, _| named.contains(name));
+        Ok(())
+    }
 }
 
 /// The members of a workspace, sorted by folder, and the order that has each after those it
@@ -57,6 +175,7 @@ pub struct Member {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
     pub listed: bool,
+    /// The packages; of an unrolled workspace, each of their programs too ([`Workspace::unrolled`]).
     pub members: Vec<Member>,
     /// The members' names, dependencies first.
     pub order: Vec<String>,
@@ -137,7 +256,7 @@ fn listing(top: &Path, parent: &Path, m: &Manifest) -> Result<Vec<u8>> {
     let listed = WorkspaceFile::with_member(&data, folder).map_err(|e| cannot(&e.to_string()))?;
     check_no_link(top, folder)?;
     let mut members = read_members(top)?;
-    members.push(Member { folder: folder.into(), manifest: m.clone(), text: vec![] });
+    members.push(Member::new(folder.into(), m.clone(), vec![]));
     Workspace::new(true, members)?;
     Ok(listed)
 }
@@ -195,7 +314,7 @@ fn read_members(top: &Path) -> Result<Vec<Member>> {
             return Err(Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} lists {folder}, which has no {MANIFEST_FILE}")).with("folder", folder));
         }
         let (manifest, text) = read_manifest_file(&dir)?;
-        members.push(Member { folder, manifest, text });
+        members.push(Member::new(folder, manifest, text));
     }
     Ok(members)
 }
@@ -229,7 +348,67 @@ impl Workspace {
 
     /// A project in no workspace, as the one member of its own.
     pub fn alone(manifest: Manifest, text: Vec<u8>) -> Result<Workspace> {
-        Workspace::new(false, vec![Member { folder: ".".into(), manifest, text }])
+        Workspace::new(false, vec![Member::new(".".into(), manifest, text)])
+    }
+
+    /// The workspace as a build has it: each program of a package's `src/bin` is a member beside the package, after what it depends on. `top` is the
+    /// workspace's folder. A package without any is as it was.
+    pub fn unrolled(&self, top: &Path) -> Result<Workspace> {
+        let mut members = Vec::new();
+        let mut order = Vec::new();
+        for name in &self.order {
+            let m = self.by_name(name).expect("the order holds the members' names");
+            let dir = top.join(&m.folder);
+            let bins = if m.manifest.kind == "bin" { read_bins(&dir)? } else { vec![] };
+            let main = ["src/main.rt", "src/main.rs"].iter().any(|root| has(&dir, root));
+            if bins.is_empty() {
+                members.push(m.clone());
+                order.push(name.clone());
+                continue;
+            }
+            let file = |name: &str| member_path(&m.folder, name);
+            let named = self.members.iter().chain(&members).flat_map(|o| [o].into_iter().filter(|o| o.manifest.name != *name)).flat_map(|o| o.manifest.asks(ReadFrom::Folder).into_keys().chain([o.manifest.name.clone()]));
+            let others: Vec<String> = named.chain(m.manifest.asks(ReadFrom::Folder).into_keys()).collect();
+            let others: Vec<&str> = others.iter().map(String::as_str).collect();
+            decide_bins(name, main, PROOF_FOLDERS.iter().any(|folder| has(&dir, folder)), &bins, &others).map_err(|why| refused(why, name, &file, &bins))?;
+            let mut rest = Member { part: Part::Rest { main, whole: Box::new(m.manifest.clone()) }, ..m.clone() };
+            rest.names_its_own(top)?;
+            members.push(rest);
+            order.push(name.clone());
+            for b in &bins {
+                let root = &b.roots[0];
+                let mut manifest = m.manifest.clone();
+                (manifest.name, manifest.links) = (b.name.clone(), None);
+                manifest.build_dependencies.clear();
+                manifest.check().map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{} cannot be a program of this name", file(root))).with("file", file(root)))?;
+                let mut bin = Member { folder: m.folder.clone(), manifest, text: vec![], part: Part::Bin { package: name.clone(), root: root.clone() } };
+                bin.names_its_own(top)?;
+                bin.text = bin.manifest.text().into_bytes();
+                order.push(b.name.clone());
+                members.push(bin);
+            }
+        }
+        members.sort_by(|a, b| (&a.folder, a.is_bin(), &a.manifest.name).cmp(&(&b.folder, b.is_bin(), &b.manifest.name)));
+        Ok(Workspace { listed: self.listed, members, order })
+    }
+
+    /// Whether a build has the members as modules below a root of rack's own: those of a listed workspace, and the programs of a package that has
+    /// several. A project of one crate is the root itself.
+    pub fn is_apart(&self) -> bool {
+        self.listed || self.members.len() > 1
+    }
+
+    /// The programs of the package `name`, or the library that it is, which a build of the package makes. The workspace is unrolled.
+    pub fn crates_of(&self, name: &str) -> Vec<String> {
+        self.order.iter().filter(|n| self.by_name(n).is_some_and(|m| m.package() == name && m.is_built())).cloned().collect()
+    }
+
+    /// These crates with all that the build scripts of their packages rest on: the packages themselves, and the members that those name.
+    pub fn with_packages(&self, names: &[String]) -> Vec<String> {
+        let packages = names.iter().filter_map(|n| self.by_name(n)?.package().to_string().into()).filter_map(|p: String| self.by_name(&p));
+        let more = packages.flat_map(|p| [p.manifest.name.clone()].into_iter().chain(p.asks().into_keys().filter(|n| self.by_name(n).is_some())));
+        let all: std::collections::BTreeSet<String> = names.iter().cloned().chain(more).collect();
+        all.into_iter().collect()
     }
 
     /// The toolchain, which every member selects.
@@ -246,7 +425,7 @@ impl Workspace {
     }
 
     pub fn by_folder(&self, folder: &str) -> Option<&Member> {
-        self.members.iter().find(|m| m.folder == folder)
+        self.members.iter().find(|m| m.folder == folder && !m.is_bin())
     }
 
     /// The members in the order that has dependencies first.
@@ -287,7 +466,7 @@ impl Workspace {
     /// What the files of each member show, by its name, and the foreign code that it is linked with. `top` is the workspace's folder, and `cans` what
     /// is known of the cans.
     pub fn code(&self, top: &Path, cans: &CanCode) -> Result<CrateCode> {
-        let shown: BTreeMap<String, Shown> = self.members.iter().map(|m| Ok((m.manifest.name.clone(), project_shows(&top.join(&m.folder))?))).collect::<Result<_>>()?;
+        let shown: BTreeMap<String, Shown> = self.members.iter().map(|m| Ok((m.manifest.name.clone(), m.shows(top)?))).collect::<Result<_>>()?;
         Ok(shown.iter().map(|(name, s)| (name.clone(), (*s, self.linked(name, &shown, cans)))).collect())
     }
 

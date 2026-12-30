@@ -44,6 +44,8 @@ import RackFormal.Scripts
 import RackFormal.ScriptsLaws
 import RackFormal.Links
 import RackFormal.LinksLaws
+import RackFormal.Bins
+import RackFormal.BinsLaws
 import RackFormal.Clearing
 import RackFormal.ClearingLaws
 import RackFormal.Programs

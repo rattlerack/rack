@@ -284,6 +284,10 @@ pub fn check_files(t: &Tree) -> Result<()> {
 pub fn check_root(t: &Tree, m: &Manifest) -> Result<()> {
     let (what, root) = if m.kind == "bin" { ("program", "src/main") } else { ("library crate", "src/lib") };
     let [rt, rs] = [".rt", ".rs"].map(|ending| format!("{root}{ending}"));
+    // The registry checks and records one crate of each can.
+    if let Some(e) = t.files.iter().find(|e| m.kind == "bin" && e.path.starts_with(&format!("{}/", rack_project::BINS))) {
+        return Err(policy_error(RULE_FILES, &e.path, format!("a program's can has one program, src/main.rt, and none in {}: `rack install --path` installs the package from its folder", rack_project::BINS)));
+    }
     if t.get(&rt).is_some() == t.get(&rs).is_some() {
         return Err(policy_error(RULE_FILES, &rt, format!("a {what} has exactly one root, {rt} or {rs}")));
     }

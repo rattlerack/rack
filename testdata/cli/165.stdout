@@ -1,4 +1,4 @@
-Usage: rack doc [--member MEMBER] [--all] [--private] [--open] [--out DIR]
+Usage: rack doc [--member MEMBER] [--bin NAME] [--all] [--private] [--open] [--out DIR]
 
 Write the reference pages of the project and its cans.
 
@@ -13,6 +13,7 @@ A browser that is a snap, as Firefox is on Ubuntu, may not read rack's cache: gi
 the pages with --out, in a folder of your home whose name does not start with a dot.
 
   --member MEMBER  only the workspace's member of this name
+  --bin NAME       only the program of this name, of a package that has several
   --all            every member of the workspace, each after those it depends on
   --private        the private items of the project's own crates too
   --open           show the pages in your browser

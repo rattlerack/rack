@@ -305,3 +305,72 @@ fn every_staged_folder_is_on_disk_before_the_commit() {
     at("b");
     remove_tree(&top).unwrap();
 }
+
+fn put(top: &Path, files: &[(&str, &str)]) {
+    for (file, text) in files {
+        fs::create_dir_all(top.join(file).parent().unwrap()).unwrap();
+        fs::write(top.join(file), text).unwrap();
+    }
+}
+
+// Each program of a package is a crate with its own files, and with those cans alone that it names: another's are neither linked with it nor
+// proved for it.
+#[test]
+fn each_program_of_a_package_is_a_crate_of_its_own() {
+    let top = workspace("bins", &[("lib", "floor", "lib", "1.0.0", &[]), ("app", "app", "bin", "1.0.0", &["floor", "crc", "wire", "idle"])]);
+    put(&top, &[
+        ("app/src/main.rt", "mod deep;\nfn main() { floor::a() }"),
+        ("app/src/deep.rt", ""),
+        ("app/specs/Lib.antt", ""),
+        ("app/build.rt", "unsafe extern \"C\" {}"),
+        ("app/src/bin/worker/main.rt", "mod inner;\n#[test] fn t() {}"),
+        ("app/src/bin/worker/inner.rt", "use crc::sum;\nunsafe extern \"C\" { fn f(); }"),
+        ("app/src/bin/worker/specs/Lib.antt", "from Rattle.wire.specs use Frame\nfrom Rattle.floor-more use x"),
+        ("app/src/bin/tiny.rt", "fn main() {}"),
+    ]);
+    let w = read(&top).unwrap();
+    let u = w.unrolled(&top).unwrap();
+    assert_eq!(u.order, ["floor", "app", "tiny", "worker"]);
+    assert_eq!((u.crates_of("app"), u.crates_of("floor")), (vec!["app".into(), "tiny".into(), "worker".into()], vec!["floor".to_string()]));
+    let uses = |name: &str| u.by_name(name).unwrap().manifest.dependencies.keys().cloned().collect::<Vec<_>>();
+    assert_eq!((uses("app"), uses("worker"), uses("tiny")), (vec!["floor".to_string()], vec!["crc".to_string(), "wire".into()], vec![]));
+    // The package's module still asks for all, one that no program names too.
+    assert_eq!(u.by_name("app").unwrap().asks(), w.by_name("app").unwrap().asks());
+    assert_eq!(u.with_packages(&["tiny".into()]), ["app", "floor", "tiny"], "what the build script rests on");
+    let shown = |name: &str| u.by_name(name).unwrap().shows(&top).unwrap();
+    assert!(shown("worker").tests && shown("worker").calls_foreign() && !shown("app").tests && !shown("app").calls_foreign());
+    assert!(["app", "worker", "tiny"].iter().all(|n| shown(n).script), "the script is the package's, and all its programs'");
+    let at = |name: &str, file: &str| u.by_name(name).unwrap().authors_path(file);
+    assert_eq!([at("worker", "src/inner.rt"), at("worker", "specs/Lib.antt"), at("tiny", "src/main.rt"), at("app", "src/deep.rt")], ["app/src/bin/worker/inner.rt", "app/src/bin/worker/specs/Lib.antt", "app/src/bin/tiny.rt", "app/src/deep.rt"]);
+    assert_eq!(u.by_folder("app").unwrap().manifest.name, "app");
+
+    // Without src/main.rt the package itself is no crate, and what it has for all stays its own.
+    fs::remove_file(top.join("app/src/main.rt")).unwrap();
+    remove_tree(&top.join("app/specs")).unwrap();
+    let u = read(&top).unwrap().unrolled(&top).unwrap();
+    assert_eq!((u.crates_of("app"), u.by_name("app").unwrap().is_built()), (vec!["tiny".to_string(), "worker".into()], false));
+    // A package of one program is as it was.
+    remove_tree(&top.join("app/src/bin")).unwrap();
+    assert_eq!(read(&top).unwrap().unrolled(&top).unwrap(), read(&top).unwrap());
+    remove_tree(&top).unwrap();
+}
+
+#[test]
+fn a_program_that_would_not_be_built_as_it_is_written_is_refused() {
+    for (files, why) in [
+        (&[("app/src/bin/a.rt", ""), ("app/proofs/Lib.antt", "")][..], "app has specs/, proofs/ or lemmas/ at its top, which are those of app/src/main.rt, and there is none: move them to the folder of the program that they are for, such as app/src/bin/a/specs/"),
+        (&[("app/src/bin/a/mine.rt", "")], "app/src/bin/a is no program: one is app/src/bin/NAME.rt or app/src/bin/NAME/main.rt"),
+        (&[("app/src/bin/notes.txt", "")], "app/src/bin/notes.txt is no program"),
+        (&[("app/src/bin/a.rt", ""), ("app/src/bin/a/main.rs", "")], "the program a has more than one root, app/src/bin/a.rt and app/src/bin/a/main.rs: keep one"),
+        (&[("app/src/bin/app.rt", "")], "app/src/bin/app.rt has the name of its package, whose program is app/src/main.rt"),
+        (&[("app/src/bin/floor.rt", "")], "app/src/bin/floor.rt has the name of another crate of the build, floor"),
+        (&[("app/src/bin/crc.rt", "")], "app/src/bin/crc.rt has the name of another crate of the build, crc"),
+        (&[("app/src/bin/two words.rt", "")], "app/src/bin/two words.rt cannot be a program of this name"),
+    ] {
+        let top = workspace("bins-refused", &[("lib", "floor", "lib", "1.0.0", &[]), ("app", "app", "bin", "1.0.0", &["crc"])]);
+        put(&top, files);
+        let e = read(&top).unwrap().unrolled(&top).unwrap_err();
+        assert!(e.code == Code::InvalidManifest && e.to_string().contains(why), "{files:?}: {e}");
+        remove_tree(&top).unwrap();
+    }
+}

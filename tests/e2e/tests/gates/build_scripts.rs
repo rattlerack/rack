@@ -29,7 +29,7 @@ const FAILS: &str = "#![dialect(Rust)]\nfn main() {\n    println!(\"looked for z
 
 /// The rack under test, a site whose registry has the toolchain and these cans, and a place there with that toolchain installed; or why there is
 /// none to test.
-fn with_toolchain(name: &str, cans: impl Fn(&str) -> Vec<Library>) -> Result<(PathBuf, Place, (Site, Origin)), String> {
+pub fn with_toolchain(name: &str, cans: impl Fn(&str) -> Vec<Library>) -> Result<(PathBuf, Place, (Site, Origin)), String> {
     let (rack, archive) = real_toolchain()?;
     let manifest = manifest_of(&archive);
     let at = format!("{}{}/{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, manifest.id, rules_file(&manifest.bazel));

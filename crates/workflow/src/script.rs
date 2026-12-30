@@ -68,6 +68,8 @@ struct Record {
 /// Where a script runs, and with what.
 pub(crate) struct Place<'a> {
     pub manifest: &'a Manifest,
+    /// The programs of the package that lie in `src/bin`.
+    pub programs: Vec<String>,
     /// The crate's folder.
     pub folder: PathBuf,
     /// The toolchain's target.
@@ -169,7 +171,7 @@ fn static_library(value: &str) -> Option<(&str, bool)> {
 }
 
 /// What a script said, with the words that Rattle's rules do not have put in those that they do.
-fn in_plain_words(m: &Manifest, said: &str) -> Result<String> {
+fn in_plain_words(m: &Manifest, programs: &[String], said: &str) -> Result<String> {
     let mut lines = Vec::new();
     for line in said.lines() {
         match word(line) {
@@ -186,6 +188,8 @@ fn in_plain_words(m: &Manifest, said: &str) -> Result<String> {
                 }
             }
             Some(("rustc-link-arg-bin", value)) => match value.split_once('=') {
+                // Which of the programs takes it is told as each is built.
+                Some((program, _)) if !programs.is_empty() && (program == m.name || programs.iter().any(|p| p == program)) => lines.push(line.to_string()),
                 Some((program, option)) if m.kind == "bin" && program == m.name => lines.push(format!("cargo::rustc-link-arg-bins={option}")),
                 Some((program, _)) => {
                     let kind = if m.kind == "bin" { "program" } else { "library" };
@@ -448,7 +452,7 @@ impl Script {
         let (crate_files, started) = (crate_files(&place.folder)?, SystemTime::now());
         let said = self.start(cancel, place, program, &out)?;
         files_below(&self.name, &out)?;
-        let said = self.find_libraries(place, &in_plain_words(place.manifest, &said)?)?;
+        let said = self.find_libraries(place, &in_plain_words(place.manifest, &place.programs, &said)?)?;
         rack_project::write_file_atomic(&self.at(SAID), said.as_bytes(), 0o600)?;
         // What changed while it ran may have changed after it was read. A file system marks changes by a clock that runs behind by up to
         // a tick, so what seems to have changed within one before the start may have changed after it.
@@ -571,8 +575,22 @@ impl Script {
         Ok(lines.iter().map(|line| format!("{line}\n")).collect())
     }
 
-    /// Lays what it wrote and said in the staged folder `to` of its crate, for Rattle's rule to take.
-    pub(crate) fn lay(&self, to: &Path) -> Result<()> {
+    /// What it said for the crate `name` of its package: the options for the linker that are this program's, and, where the crate has no foreign
+    /// code, none and no library, which are for the others.
+    fn said_for(&self, name: &str, calls_foreign: bool) -> Result<String> {
+        let mut lines = Vec::new();
+        for line in self.said()?.lines() {
+            match word(line) {
+                Some(("rustc-link-lib" | "rustc-link-arg" | "rustc-link-arg-bins" | "rustc-link-arg-bin", _)) if !calls_foreign => {}
+                Some(("rustc-link-arg-bin", value)) => lines.extend(value.split_once('=').filter(|(program, _)| *program == name).map(|(_, option)| format!("cargo::rustc-link-arg-bins={option}"))),
+                _ => lines.push(line.to_string()),
+            }
+        }
+        Ok(lines.iter().map(|line| format!("{line}\n")).collect())
+    }
+
+    /// Lays what it wrote and said in the staged folder `to` of the crate `name` of its package, for Rattle's rule to take.
+    pub(crate) fn lay(&self, to: &Path, name: &str, calls_foreign: bool) -> Result<()> {
         let out = to.join(RAN_OUT);
         fs::create_dir_all(&out).map_err(io_err("cannot make", &out))?;
         for (at, from) in self.files()? {
@@ -584,7 +602,7 @@ impl Script {
             fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o644)).map_err(io_err("cannot copy", &from))?;
         }
         let said = to.join(RAN_SAID);
-        fs::write(&said, self.said()?).map_err(io_err("cannot write", &said))
+        fs::write(&said, self.said_for(name, calls_foreign)?).map_err(io_err("cannot write", &said))
     }
 
     /// The libraries that it has linked, by the names that a linker is given.
@@ -595,7 +613,7 @@ impl Script {
     /// The first line by which it has something linked.
     pub(crate) fn links(&self) -> Result<Option<String>> {
         let said = self.said()?;
-        Ok(said.lines().find(|line| word(line).is_some_and(|(key, _)| matches!(key, "rustc-link-lib" | "rustc-link-arg" | "rustc-link-arg-bins"))).map(String::from))
+        Ok(said.lines().find(|line| word(line).is_some_and(|(key, _)| matches!(key, "rustc-link-lib" | "rustc-link-arg" | "rustc-link-arg-bins" | "rustc-link-arg-bin"))).map(String::from))
     }
 
     /// What its last run said for the scripts above its crate.

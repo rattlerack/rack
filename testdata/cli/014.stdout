@@ -1,4 +1,4 @@
-Usage: rack test [NAME] [--member MEMBER] [--all] [--again]
+Usage: rack test [NAME] [--member MEMBER] [--bin NAME] [--all] [--again]
 
 Run the tests from the lock.
 
@@ -16,6 +16,7 @@ no test has the name.
 
   NAME             run only the test of this name, or all whose names contain it
   --member MEMBER  only the workspace's member of this name
+  --bin NAME       only the program of this name, of a package that has several
   --all            every member of the workspace, each after those it depends on
   --again          run the tests even where nothing has changed since they passed
 

@@ -1,4 +1,4 @@
-Usage: rack path [WHAT] [--member MEMBER]
+Usage: rack path [WHAT] [--member MEMBER] [--bin NAME]
 
 Print where what was built is, or a log.
 
@@ -19,5 +19,6 @@ with status 3.
 
   WHAT             log, report, docs or toolchain; without it, what was built
   --member MEMBER  only the workspace's member of this name
+  --bin NAME       only the program of this name, of a package that has several
 
 Every command also takes the flags that `rack --help` lists.

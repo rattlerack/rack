@@ -147,11 +147,11 @@ pub(crate) fn copy_regular(from: &Path, to: &Path, required: bool) -> Result<()>
 
 /// What Bazel resolves from: the project's own dependencies, or every member of the workspace.
 pub(crate) fn roots(workspace: &Workspace) -> Roots {
-    if !workspace.listed {
-        return Roots::Project(workspace.members[0].manifest.asks(ReadFrom::Folder));
+    if !workspace.is_apart() {
+        return Roots::Project(workspace.members[0].asks());
     }
     let member = |m: &Member| {
-        let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.manifest.asks(ReadFrom::Folder));
+        let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.asks());
         (m.manifest.name.clone(), RootMember { file, version, dependencies })
     };
     Roots::Members(workspace.members.iter().map(member).collect())
@@ -182,17 +182,17 @@ impl Staged {
     /// A target of a member, as Bazel is asked for it: the project alone is the root module, and a
     /// workspace's members are modules below rack's own.
     pub(crate) fn label(&self, name: &str, target: &str) -> String {
-        if self.workspace.listed { rack_project::member_target(name, target) } else { rack_project::root_target(target) }
+        if self.workspace.is_apart() { rack_project::member_target(name, target) } else { rack_project::root_target(target) }
     }
 
     /// Where Bazel puts what it builds of a member, under /scratch.
     pub(crate) fn built(&self, name: &str) -> String {
-        if self.workspace.listed { format!("workspace/bazel-bin/external/{}", can_repo(name)) } else { "workspace/bazel-bin".into() }
+        if self.workspace.is_apart() { format!("workspace/bazel-bin/external/{}", can_repo(name)) } else { "workspace/bazel-bin".into() }
     }
 
     /// A member's folder in the stage: each has one of its own, whatever its folder on the host.
     pub(crate) fn staged_folder(&self, name: &str) -> String {
-        if self.workspace.listed { format!("{MEMBERS}/{name}") } else { ".".into() }
+        if self.workspace.is_apart() { format!("{MEMBERS}/{name}") } else { ".".into() }
     }
 
     /// Copies the managed files into a new folder under the state folder, with the registry at
@@ -215,23 +215,28 @@ impl Staged {
     }
 
     fn stage_into(&self, dir: &Path, root: &str) -> Result<()> {
-        if self.workspace.listed {
+        if self.workspace.is_apart() {
             let module = rack_project::generate_root_module(&self.workspace, &self.toolchain, &|m| self.staged_folder(&m.manifest.name));
             for (name, data) in [(MODULE_FILE, module), (BUILD_FILE, vec![])] {
                 fs::write(dir.join(name), data).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the workspace"))?;
             }
         }
-        let with_sources: Vec<&str> = self.made_of(&self.targets).iter().map(|m| m.manifest.name.as_str()).collect();
+        let with_sources: Vec<&str> = self.made_of(&if self.is_for_scripts(&self.targets) { self.workspace.with_packages(&self.targets) } else { self.targets.clone() }).iter().map(|m| m.manifest.name.as_str()).collect();
         for m in &self.workspace.members {
             let to = dir.join(self.staged_folder(&m.manifest.name));
             fs::create_dir_all(&to).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", m.folder)))?;
             for name in MANAGED_FILES {
-                if name == LOCK_FILE && self.workspace.listed {
+                if name == LOCK_FILE && self.workspace.is_apart() {
                     continue;
                 }
                 let from = member_path(&m.folder, name);
+                if m.is_bin() && name != BUILD_FILE {
+                    let data = if name == MANIFEST_FILE { m.text.clone() } else { rack_project::generate_module(&m.manifest, &self.toolchain)? };
+                    fs::write(to.join(name), data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", m.own_folder())))?;
+                    continue;
+                }
                 if name == BUILD_FILE && self.written_anew(m)? {
-                    let build = rack_project::generate_build_staged(&m.manifest, &self.staging(m)?)?;
+                    let build = if m.is_built() { rack_project::generate_build_staged(&m.manifest, &self.staging(m)?)? } else { rack_project::generate_build_of_script(&m.manifest, self.code_of(m)?.0.script, self.script_of(m).is_some())? };
                     fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
                     continue;
                 }
@@ -242,8 +247,9 @@ impl Staged {
             }
             if with_sources.contains(&m.manifest.name.as_str()) {
                 self.copy_sources(m, &to)?;
-                match self.scripts.get(&m.manifest.name) {
-                    Some(script) => script.lay(&to)?,
+                match self.script_of(m) {
+                    Some(script) => script.lay(&to, &m.manifest.name, self.code_of(m)?.0.calls_foreign())?,
+                    None if m.is_bin() => {}
                     None => copy_regular(&self.top.join(&m.folder).join(SCRIPT_FILE), &to.join(SCRIPT_FILE), false)?,
                 }
             }
@@ -287,7 +293,7 @@ impl Staged {
             linked.extend_beyond(&|name| name == r.name, &can.named);
             let staging = Staging { shown: can.shown, linked, script_ran: true, tests_left_out: false, no_verdict: None, loads_foreign_code: self.on_macos() };
             fs::write(to.join(BUILD_FILE), rack_project::generate_build_staged(&can.manifest, &staging)?).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", r.name)))?;
-            script.lay(&to)?;
+            script.lay(&to, &r.name, can.shown.calls_foreign())?;
             unpacked.insert(rack_registry::key(&r.name, &r.version), format!("{root}{}/{at}", rack_bazel::WORKSPACE_PATH));
         }
         rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, &rack_registry::Sources { cas_dir: &format!("{root}{}", rack_bazel::CAS_PATH), unpacked })
@@ -313,20 +319,35 @@ impl Staged {
         rack_transport::extract(archive, to, rack_transport::CAN_LIMITS, &rack_publish::archive_root(&r.name, &r.version)).map(drop).map_err(|e| Error::wrap(e.code, e, format!("can {key} does not unpack safely")))
     }
 
-    /// Copies a member's source folders, those it has, into `to`.
+    /// What the build script of this member's package left, if rack ran it. The programs of a package share it.
+    pub(crate) fn script_of(&self, m: &Member) -> Option<&crate::script::Script> {
+        self.scripts.get(m.package())
+    }
+
+    /// Whether a build script of the packages of these crates is still to be compiled in this stage, by what its package names.
+    fn is_for_scripts(&self, names: &[String]) -> bool {
+        names.iter().filter_map(|n| self.workspace.by_name(n)).any(|m| m.is_bin() && self.script_of(m).is_none() && self.top.join(&m.folder).join(SCRIPT_FILE).exists())
+    }
+
+    /// Whether what the build script of this crate's package left is at hand.
+    pub(crate) fn has_script_of(&self, name: &str) -> bool {
+        self.workspace.by_name(name).is_some_and(|m| self.script_of(m).is_some())
+    }
+
+    /// Copies a member's sources, those it has, into `to`, where each has its place in a crate.
     pub(crate) fn copy_sources(&self, m: &Member, to: &Path) -> Result<()> {
-        let from = self.top.join(&m.folder);
-        for tree in rack_project::SOURCE_FOLDERS {
-            match fs::symlink_metadata(from.join(tree)) {
+        for source in m.sources() {
+            let from = self.top.join(&source.from);
+            match fs::symlink_metadata(&from) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                _ => self.copy_tree(&from.join(tree), &to.join(tree), &member_path(&m.folder, tree))?,
+                _ => self.copy_tree(&from, &to.join(&source.to), &source.from, &source.without)?,
             }
         }
         Ok(())
     }
 
-    /// Copies a file or a folder; `shown` is its path from the top.
-    fn copy_tree(&self, from: &Path, to: &Path, shown: &str) -> Result<()> {
+    /// Copies a file or a folder; `shown` is its path from the top, and `without` is what in it is not copied.
+    fn copy_tree(&self, from: &Path, to: &Path, shown: &str, without: &[String]) -> Result<()> {
         let meta = fs::symlink_metadata(from).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", from.display())))?;
         if meta.is_dir() {
             fs::create_dir_all(to).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {shown}")))?;
@@ -334,8 +355,8 @@ impl Staged {
                 .and_then(|d| d.collect::<std::io::Result<Vec<_>>>())
                 .map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", from.display())))?;
             entries.sort_by_key(|e| e.file_name());
-            for e in entries {
-                self.copy_tree(&e.path(), &to.join(e.file_name()), &format!("{shown}/{}", e.file_name().to_string_lossy()))?;
+            for e in entries.iter().filter(|e| !without.iter().any(|name| e.file_name() == name.as_str())) {
+                self.copy_tree(&e.path(), &to.join(e.file_name()), &format!("{shown}/{}", e.file_name().to_string_lossy()), &[])?;
             }
             return Ok(());
         }
@@ -413,7 +434,7 @@ impl Staged {
         if let Some(code) = self.code.get(&m.manifest.name) {
             return Ok(code.clone());
         }
-        let shown = rack_project::project_shows(&self.top.join(&m.folder))?;
+        let shown = m.shows(&self.top)?;
         Ok((shown, Linked::alone(&m.manifest.name, shown)))
     }
 
@@ -435,11 +456,17 @@ impl Staged {
     /// Whether rack stages another BUILD.bazel for this member than its own.
     fn written_anew(&self, m: &Member) -> Result<bool> {
         let name = &m.manifest.name;
-        if self.leaves_tests_of(m) || self.tests_lack_proofs(name) || self.scripts.contains_key(name) {
+        if m.is_bin() || !m.is_built() || self.leaves_tests_of(m) || self.tests_lack_proofs(name) || self.script_of(m).is_some() {
             return Ok(true);
         }
         // A project has one file for all systems, and it is Linux's.
         Ok(self.on_macos() && !self.code_of(m)?.1.tests.crates.is_empty())
+    }
+
+    /// What stands for what rack generates for a program of `src/bin`, which has no such file of its own.
+    pub(crate) fn generated_for(&self, m: &Member) -> Result<String> {
+        let (shown, linked) = self.code_of(m)?;
+        Ok(rack_project::sha256(&rack_project::generate_build_over(&m.manifest, shown, &linked)?))
     }
 
     /// How this member stands in the stage.
@@ -448,12 +475,12 @@ impl Staged {
         let (shown, linked) = self.code_of(m)?;
         let left_out = self.leaves_tests_of(m);
         let no_verdict = (!left_out && self.tests_lack_proofs(name)).then(|| if self.lacks_proofs(name) { NoVerdict::Crate } else { NoVerdict::Tests });
-        Ok(Staging { shown, linked, script_ran: self.scripts.contains_key(name), tests_left_out: left_out, no_verdict, loads_foreign_code: self.on_macos() })
+        Ok(Staging { shown, linked, script_ran: self.script_of(m).is_some(), tests_left_out: left_out, no_verdict, loads_foreign_code: self.on_macos() })
     }
 
     /// Refuses a run that links by the computer's C compiler where there is none: a build script's program, or one with foreign code.
     pub(crate) fn check_c_compiler(&self, find: impl Fn(&str) -> bool) -> Result<()> {
-        let needs = |m: &Member| self.scripts.contains_key(&m.manifest.name) || self.top.join(&m.folder).join(SCRIPT_FILE).exists() || self.code.get(&m.manifest.name).is_some_and(|(_, linked)| !linked.tests.crates.is_empty());
+        let needs = |m: &Member| self.script_of(m).is_some() || self.top.join(&m.folder).join(SCRIPT_FILE).exists() || self.code.get(&m.manifest.name).is_some_and(|(_, linked)| !linked.tests.crates.is_empty());
         // macOS's compiler is looked for by the sandbox itself, which has none without it.
         let member = self.made_of(&self.targets).into_iter().find(|m| needs(m)).map(|m| m.manifest.name.as_str());
         let can = || self.cans.iter().find(|(_, can)| can.shown.script).map(|(name, _)| name.as_str());
@@ -581,7 +608,7 @@ impl Staged {
     pub(crate) fn tests_not_proved(&self) -> Result<Vec<String>> {
         let mut left_out = vec![];
         for m in self.made_of(&self.targets).into_iter().filter(|m| self.leaves_tests_of(m)) {
-            if rack_project::project_shows_tests(&self.top.join(&m.folder))? {
+            if m.shows_tests(&self.top)? {
                 left_out.push(m.manifest.name.clone());
             }
         }
@@ -750,7 +777,12 @@ impl Staged {
             if !self.written_anew(m)? {
                 continue;
             }
-            let staged = if self.workspace.listed { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
+            let staged = if self.workspace.is_apart() { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
+            if m.is_bin() {
+                let sha256 = self.generated_for(m)?;
+                all.iter_mut().filter(|(at, _)| *at == staged).for_each(|(_, of)| of.clone_from(&sha256));
+                continue;
+            }
             let own = member_path(&m.folder, BUILD_FILE);
             let data = match self.overrides.get(&own) {
                 Some(data) => data.clone(),
@@ -774,12 +806,22 @@ impl Staged {
                         return left_by_script(rest).filter(|_| self.cans_below(name).contains(can)).map(|left| (format!("{can}'s {left}"), sha256.clone()));
                     }
                     // A workspace's root module is rack's own, and in none of its files.
-                    let shown = left_by_script(at).unwrap_or_else(|| if self.workspace.listed { format!("{at} of the workspace's build") } else { at.clone() });
+                    let shown = left_by_script(at).unwrap_or_else(|| if self.workspace.is_apart() { format!("{at} of the workspace's build") } else { at.clone() });
                     return Some((shown, sha256.clone()));
                 };
                 // What a script left is laid beside the sources, and only where those are.
                 let source = rest.split_once('/').is_some_and(|(folder, _)| folder == STATE_DIR || rack_project::SOURCE_FOLDERS.contains(&folder));
-                (used.contains(&member) || !source).then(|| (member_path(&self.member(member).folder, &left_by_script(rest).unwrap_or_else(|| rest.into())), sha256.clone()))
+                let m = self.member(member);
+                // Of another program that this one is not made of nothing is read, and the files that rack makes for a program stand for its package's.
+                if !used.contains(&member) && (m.is_bin() || source) {
+                    return None;
+                }
+                let shown = match left_by_script(rest) {
+                    Some(left) => member_path(&m.folder, &left),
+                    None if m.is_bin() && !source => format!("{rest} of the program {member}"),
+                    None => m.authors_path(rest),
+                };
+                Some((shown, sha256.clone()))
             });
             files.collect()
         };
@@ -908,7 +950,7 @@ impl Staged {
     /// member, whichever takes the most. Only of a member is there something to do about it.
     fn what_fills_the_scratch(&self, sizes: &BTreeMap<String, u64>) -> Option<String> {
         let of = |m: &&Member| sizes.get(&m.manifest.name).copied().unwrap_or(0);
-        if !self.workspace.listed || sizes.values().sum::<u64>() < self.build_limits().scratch_bytes as u64 / 2 {
+        if !self.workspace.is_apart() || sizes.values().sum::<u64>() < self.build_limits().scratch_bytes as u64 / 2 {
             return None;
         }
         let m = self.workspace.members.iter().max_by_key(of)?;
@@ -1047,16 +1089,19 @@ impl Staged {
     /// Where each member lies in what Bazel and the compiler write, with its folder from the top.
     fn member_places(&self) -> Vec<(String, String)> {
         let of = |m: &Member| {
-            let (name, folder) = (&m.manifest.name, member_path(&m.folder, ""));
+            let name = &m.manifest.name;
             let repo = can_repo(name);
-            [format!("external/{repo}/"), format!("../{repo}/"), format!("{}/", self.staged_folder(name))].map(|place| (place, folder.clone()))
+            // The sources of a program of src/bin lie elsewhere than in src/, so they are looked for first, the whole of a file's path before a folder's.
+            let sources = m.sources().into_iter().filter(|_| m.is_bin()).map(|s| if s.to.contains('.') { (s.to, s.from) } else { (format!("{}/", s.to), format!("{}/", s.from)) });
+            let all: Vec<(String, String)> = sources.chain([(String::new(), member_path(&m.folder, ""))]).collect();
+            [format!("external/{repo}/"), format!("../{repo}/"), format!("{}/", self.staged_folder(name))].into_iter().flat_map(|place| all.iter().map(|(to, from)| (format!("{place}{to}"), from.clone())).collect::<Vec<_>>()).collect::<Vec<_>>()
         };
         self.workspace.members.iter().flat_map(of).collect()
     }
 
     /// `e` with each file of a member named from the workspace's top, as its author knows it.
     pub(crate) fn with_folders(&self, mut e: Error) -> Error {
-        if !self.workspace.listed {
+        if !self.workspace.is_apart() {
             return e;
         }
         let places = self.member_places();
@@ -1088,7 +1133,7 @@ impl Staged {
             if let Failure::Test { name, declared: Some(p), .. } = f
                 && let Some(m) = name.split("::").next().and_then(|n| self.workspace.by_name(n))
             {
-                p.file = member_path(&m.folder, &p.file);
+                p.file = m.authors_path(&p.file);
             }
         }
         e

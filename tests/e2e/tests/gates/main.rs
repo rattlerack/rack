@@ -29,6 +29,7 @@ mod proof_files;
 mod proof_results;
 mod publication;
 mod seeds;
+mod several;
 mod skills;
 mod t01;
 mod terminal;
@@ -46,7 +47,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 30] = [
+    let tests: [Test; 31] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -60,6 +61,7 @@ fn main() {
         ("a_can_starts_programs_for_a_script_and_for_a_program", build_scripts::a_can_starts_programs_for_a_script_and_for_a_program),
         ("a_library_has_one_owner_who_tells_of_it", build_scripts::a_library_has_one_owner_who_tells_of_it),
         ("a_pre_release_is_added_locked_and_built", pre_releases::a_pre_release_is_added_locked_and_built),
+        ("a_package_has_several_programs", several::a_package_has_several_programs),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
         ("verify_keeps_the_proof_files", proof_files::verify_keeps_the_proof_files),
         ("several_builds_keep_the_proof_files", proof_files::several_builds_keep_the_proof_files),

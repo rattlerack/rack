@@ -214,7 +214,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `verify [--proof-files DIR]` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, compiles the standard library itself, writes the trust report, and prints its path. It keeps what it proved for later builds. Of a workspace with [large members](#large-members) it takes what it has itself just proved, and no other result. With `--proof-files` it also leaves [every step's proof files](#proof-files) in DIR. It names each [foreign function](#foreign-code) whose contract the proofs take on trust, and each [build script](#build-scripts) that ran. | `{toolchain, lockSha256, proofsChecked, testsNotProved, assumed: [{by, crate, function, symbol, declaration}], notWhole, buildScripts, trustReportPath, proofFilesPath}`; `testsNotProved` is as for `build`, and `proofFilesPath` is DIR, or null without the option. `assumed` has each foreign function on trust, `by` the member whose proofs rest on it; `notWhole` the programs that are not proved as a whole, for their foreign code; and `buildScripts` the crates whose scripts ran |
 | `run [-- ARGS...]` | Runs the program in the sandbox with ARGS. It starts the one that the last build made if nothing has changed since, and [builds it first](#when-rack-builds) otherwise. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
 | `doc [--private] [--open] [--out DIR]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to its folder in rack's cache, in place of those there, and prints the path of the first. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. `--out` writes them to DIR and leaves those in the cache as they are. DIR is a new or empty folder, or one that `rack doc --out` wrote, whose pages are then replaced. rack knows them by `rack-pages.sha256` there, and touches nothing if the folder has any other file, or a page that was changed. | `{path, crates: [{name, version, own, tests, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can, and `tests` true for one that only the tests use |
-| `path [WHAT] [--member NAME]` | Prints [where something is](#where-things-are): what was built, or `log`, `report`, `docs` or `toolchain`. | `{path, builtAt}`: `builtAt` is when it was built, such as `2026-12-27T14:02:11Z`, and null for all but what was built |
+| `path [WHAT] [--member NAME] [--bin NAME]` | Prints [where something is](#where-things-are): what was built, or `log`, `report`, `docs` or `toolchain`. | `{path, builtAt}`: `builtAt` is when it was built, such as `2026-12-27T14:02:11Z`, and null for all but what was built |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
 | `skills` | Writes [the skills of an AI agent](#an-agents-skills) into the project, or at the top of its workspace, for its toolchain. Uses no network. | `{toolchain, written, unchanged, removed}`: the paths of the files and links written, of those that were right already, and of those that an earlier rack wrote and this one does not have |
 | `cache list` | Lists [what rack keeps for each project](#what-rack-keeps-and-clears), with its path, when rack last worked on it, and its size; then what projects share, and how many copies of files that you edited by hand there are. A project that is no longer there is marked as gone. Changes nothing. | `{projects: [{project, folder, there, lastUsed, builtBytes, checksBytes, bytes}], archivesBytes, preparedBytes, proofResultsBytes, replacedFiles, replacedPath}` |
@@ -546,7 +546,7 @@ one in the folder or above it. A project below a workspace that does not list it
 
 | Flag | Meaning |
 |---|---|
-| `--member NAME` | With `check`, `build`, `test`, `verify`, `doc`, `run` and `path`: only for the member NAME. |
+| `--member NAME` | With `check`, `build`, `test`, `verify`, `doc`, `run` and `path`: only for the member NAME. [`--bin NAME`](#several-programs-in-one-package) picks one of its programs. |
 | `--all` | With `check`, `build`, `test`, `verify` and `doc`: for every member. |
 
 Outside a workspace both are refused. `check NAME`, which checks some functions, takes one member.
@@ -959,6 +959,45 @@ No two versions of a can differ only in what follows the `+`, or only in upper a
 published for it have it in their names. The id of a toolchain is three numbers alone.
 
 rack 0.409 and older take three numbers alone, of nine digits at most, [and do not find a can with another version](registry.md#a-can-that-an-older-rack-does-not-list).
+
+### Several programs in one package
+
+As with Cargo, a package of `kind = "bin"` may have more programs than `src/main.rt`: each file `src/bin/NAME.rt`, and each folder
+`src/bin/NAME/` with a `main.rt`, is a program NAME. `rack.toml` needs no line for them. `src/main.rt` may then be missing.
+
+```text
+flint/
+  rack.toml
+  build.rt              the build script, for all of them
+  src/main.rt           the program flint
+  specs/  proofs/       those of src/main.rt
+  src/bin/worker/
+    main.rt             the program worker
+    page.rt             a module of worker
+    specs/  proofs/     those of worker
+  src/bin/tiny.rt       the program tiny, which has neither
+```
+
+**Each program is a crate of its own,** with its own name, specifications, proofs and tests. So each has its own limits on
+[what its functions may do](registry.md#what-a-cans-functions-may-do). They share no code: what two of them need goes into a library, such as another member of a
+[workspace](#workspaces). `specs/`, `proofs/` and `lemmas/` at the package's top are those of `src/main.rt`, and are refused where there is none.
+
+**A program is built and proved with the cans that its own files name, and with no other of the package's.** A source names a can by a path, such as
+`tincan::seal`, and a file of specifications or proofs by `Rattle.tincan`.
+
+The [build script](#build-scripts) runs once, for all of them, and each finds what it wrote. What it has linked goes to the programs whose sources have foreign code,
+and `cargo::rustc-link-arg-bin=NAME=FLAG` to the program NAME alone.
+
+| Command | Programs |
+|---|---|
+| `check`, `build`, `test`, `verify`, `doc` | all of the package, or the one that `--bin NAME` names |
+| `run`, `path` | the one that `--bin NAME` names, which may be left out where there is only one |
+
+`rack.lock` and the generated Bazel files are the package's. Its `BUILD.bazel` has `src/main.rt` and the build script alone: rack lays each other program out in a
+folder of its own as it builds. With `large = true` each has [a build of its own](#large-members), one after another, so that they never need their memory at once.
+With `--json`, `build`, `test`, `verify` and `check` give a list `members` with each program, as in a workspace.
+
+rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a program with two roots, and one with the name of its package, of a member or of a can that the package uses. [A can](registry.md) has one program, so `rack can prepare` refuses a package with more.
 
 ### Build scripts
 

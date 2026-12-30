@@ -6,7 +6,7 @@
 use rack_failure::{Code, Error, Result};
 use rack_schema::{Lock, ToolchainManifest};
 
-use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, Linked, generate_build_over, generate_module};
+use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, Linked, generate_build_of_script, generate_build_over, generate_module};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, manifest_sha256, sha256};
 use crate::txn::Project;
 use crate::workspace::{CanCode, WORKSPACE_FILE, Workspace, member_path};
@@ -134,23 +134,26 @@ impl Project {
     /// `cans` is the foreign code of the cans below them. Without it, what each file names of theirs is taken for true:
     /// [`Project::check_foreign_code`] says whether it is, once they are at hand.
     pub fn read_generated(&self, w: &Workspace, toolchain: &ToolchainManifest, cans: Option<&CanCode>) -> Result<Vec<Generated>> {
-        let code = w.code(&self.dir, cans.unwrap_or(&CanCode::new()))?;
+        // The package's own program is built without the cans that only others of it name.
+        let built = w.unrolled(&self.dir)?;
+        let code = built.code(&self.dir, cans.unwrap_or(&CanCode::new()))?;
         w.members
             .iter()
             .map(|m| {
+                let of_build = built.by_name(&m.manifest.name).expect("an unrolled workspace has its packages");
                 let (shown, mut linked) = code[&m.manifest.name].clone();
                 let on_disk = self.read_file(&member_path(&m.folder, BUILD_FILE))?;
                 // Only a crate that names a can has any of one below it, itself or through a member.
-                let below = || w.closure(std::slice::from_ref(&m.manifest.name)).iter().any(|m| m.manifest.asks(rack_schema::ReadFrom::Folder).keys().any(|n| w.by_name(n).is_none()));
+                let below = || built.closure(std::slice::from_ref(&m.manifest.name)).iter().any(|m| m.manifest.asks(rack_schema::ReadFrom::Folder).keys().any(|n| built.by_name(n).is_none()));
                 if let (None, Some(build)) = (cans, &on_disk)
                     && below()
                 {
-                    linked.extend_beyond(&|name| w.by_name(name).is_some(), &Linked::named_in(build));
+                    linked.extend_beyond(&|name| built.by_name(name).is_some(), &Linked::named_in(build));
                 }
                 Ok(Generated {
                     folder: m.folder.clone(),
                     want_module: generate_module(&m.manifest, toolchain)?,
-                    want_build: generate_build_over(&m.manifest, shown, &linked)?,
+                    want_build: if of_build.is_built() { generate_build_over(&of_build.manifest, shown, &linked)? } else { generate_build_of_script(&m.manifest, shown.script, false)? },
                     module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
                     build: on_disk,
                 })

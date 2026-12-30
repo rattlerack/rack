@@ -1,4 +1,4 @@
-Usage: rack check [NAME] [--member MEMBER] [--all]
+Usage: rack check [NAME] [--member MEMBER] [--bin NAME] [--all]
 
 Check the code quickly while you edit it.
 
@@ -8,6 +8,7 @@ nothing and runs no test, and its pass is not a build's.
   NAME             check only the functions whose names start with NAME, and what they
                    use
   --member MEMBER  only the workspace's member of this name
+  --bin NAME       only the program of this name, of a package that has several
   --all            every member of the workspace, each after those it depends on
 
 Every command also takes the flags that `rack --help` lists.

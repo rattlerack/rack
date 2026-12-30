@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 
+mod bins;
 mod builds;
 mod built;
 mod scripts;
@@ -42,6 +43,7 @@ mod source;
 pub(crate) mod txn;
 mod workspace;
 
+pub use bins::{BINS, Bin, BinsRefusal, chosen, decide_bins, started};
 pub use built::{BuiltAction, BuiltFacts, Ended, Need, RecordKind, RecordPlace, RecordStep, Tests, Work, WorkWhy, after, decide_built};
 pub use clear::{Cleared, Kept, Unfinished, bytes_under};
 pub use clearing::{Asker, Change, Checks, Clear, ClearAction, GRACE, HomeFacts, StaysWhy, checks_kept, decide_clear};
@@ -49,7 +51,7 @@ pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason
 pub use dependencies::{Label, label};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, LINUX_LOGIC_LABEL, STD_LABEL, classify_generated, NoVerdict, UNPROVED_SUFFIX, PROCESS, PROCESS_LABEL, RAN_OUT, RAN_SAID, SCRIPT_FILE, SCRIPT_PROGRAM, Foreign, Linked, Staging, crate_target, script_target, generate_build, generate_build_over, generate_build_staged, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, LINUX_LOGIC_LABEL, STD_LABEL, classify_generated, NoVerdict, UNPROVED_SUFFIX, PROCESS, PROCESS_LABEL, RAN_OUT, RAN_SAID, SCRIPT_FILE, SCRIPT_PROGRAM, Foreign, Linked, Staging, crate_target, script_target, generate_build, generate_build_of_script, generate_build_over, generate_build_staged, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
 pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};
@@ -62,7 +64,7 @@ pub use builds::{Build, PlannedMember, builds, built};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, library, reuse};
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use source::{Shown, project_calls_rust, project_has_script, project_shows, project_shows_tests};
-pub use workspace::{CanCode, CrateCode, Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
+pub use workspace::{CanCode, CrateCode, Member, Part, Place, SOURCE_FOLDERS, Source, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
 pub use txn::{DEFAULT_PROJECT_WAIT, Project, STATE_DIR, TRANSACTED};
 
 /// The start of the name of every temporary file or directory rack makes. Whatever carries it

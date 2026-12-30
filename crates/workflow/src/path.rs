@@ -38,9 +38,9 @@ pub struct Where {
 /// Where `what` of the project or workspace of `dir` is. One that is not there is CACHE_MISS, and says what makes it.
 pub fn path(e: &Env, dir: &Path, pick: &Pick, what: What) -> Result<Where> {
     let place = rack_project::locate(dir)?;
-    let w = place.read()?;
+    let w = place.read()?.unrolled(&place.top)?;
     if what != What::Built && *pick != Pick::Here {
-        return Err(Error::new(Code::InvalidArgument, "--member picks what was built: a workspace has one log, report, toolchain and set of pages"));
+        return Err(Error::new(Code::InvalidArgument, "--member and --bin pick what was built: a workspace has one log, report, toolchain and set of pages"));
     }
     let alone = |path: PathBuf| Where { path, built_at: None };
     if what == What::Toolchain {

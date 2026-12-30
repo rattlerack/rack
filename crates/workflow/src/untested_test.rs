@@ -62,13 +62,13 @@ impl Confine for Played {
         }
         let targets: Vec<&str> = spec.command.iter().skip_while(|w| *w != "--").skip(1).map(String::as_str).collect();
         self.ran.lock().unwrap().push(format!("{} {}", if has("test") { "test" } else { "build" }, targets.join(" ")));
-        let build = std::fs::read_to_string(spec.input.as_ref().unwrap().join("BUILD.bazel")).unwrap();
         for t in &targets {
-            let (build, name) = match t.strip_prefix("//.rack/linked:") {
-                Some(name) => (std::fs::read_to_string(spec.input.as_ref().unwrap().join(".rack/linked/BUILD.bazel")).unwrap(), name),
-                None => (build.clone(), t.trim_start_matches("//:")),
-            };
-            assert!(build.contains(&format!("name = \"{name}\"")), "{t} is no target of\n{build}");
+            // The project's own, a member's (@NAME//:TARGET), or the program that rack links over a library.
+            let (member, label) = t.split_once("//").unwrap();
+            let (package, target) = label.split_once(':').unwrap();
+            let folder = if member.is_empty() { PathBuf::from(package) } else { Path::new(".rack/members").join(member.trim_start_matches('@')).join(package) };
+            let build = std::fs::read_to_string(spec.input.as_ref().unwrap().join(folder).join("BUILD.bazel")).unwrap();
+            assert!(build.contains(&format!("name = \"{target}\"")), "{t} is no target of\n{build}");
         }
         if has("--disk_cache=/scratch/shared") {
             // The sandbox's init copies what is given into the scratch, where alone the run writes.

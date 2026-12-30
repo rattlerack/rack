@@ -31,8 +31,11 @@ use crate::staged::{Staged, StagedRun, build_staged, check_staged, roots, test_s
 /// lock (F09, F10).
 pub(crate) struct Prepared {
     pub p: Project,
+    /// The packages, as the lock has them.
+    pub packages: Workspace,
+    /// They with each of their programs as a member: what is built.
     pub w: Workspace,
-    /// The members the operation is for, by name.
+    /// The crates the operation is for, by name.
     pub picked: Vec<String>,
     pub l: Lock,
     pub lock_bytes: Vec<u8>,
@@ -98,14 +101,15 @@ pub(crate) fn prepare_sources(e: &Env, dir: &Path, pick: &Pick, offline: bool) -
 /// [`prepare`], with the members that `pick` names and the installed toolchain as `toolchain` takes it, if it is needed.
 fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> Result<Vec<String>>, toolchain: Option<impl FnOnce(&str) -> Result<Installed>>) -> Result<Prepared> {
     let step = e.progress.begin("inputs");
-    let o = e.open(dir)?;
+    let mut o = e.open(dir)?;
     let checked = (|| {
+        let packages = o.unroll()?;
         let picked = pick(&o)?;
         let lock = rack_project::read_lock(&o.p.dir)?;
-        o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
-        Ok((picked, lock.expect("a fresh project has a lock")))
+        o.p.check_fresh(&packages, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
+        Ok((picked, lock.expect("a fresh project has a lock"), packages))
     })();
-    let (picked, (l, lock_bytes)) = match checked {
+    let (picked, (l, lock_bytes), packages) = match checked {
         Ok(checked) => {
             e.progress.about(vec![checked.0.join(", "), format!("toolchain {}", checked.1.0.toolchain_id)]);
             checked
@@ -115,7 +119,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
             return Err(err);
         }
     };
-    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default(), code: Default::default(), cans: Default::default() };
+    let mut pr = Prepared { p: o.p, packages, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default(), code: Default::default(), cans: Default::default() };
     match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
             let toolchain = if pr.inst.is_some() { format!(", toolchain {}", pr.l.toolchain_id) } else { String::new() };
@@ -183,7 +187,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
     pr.held = Some(held);
     crate::links::check_owners(&pr.w, &cans)?;
     let foreign = crate::archive::foreign_code_of(&cans);
-    pr.p.check_foreign_code(&pr.w, &generation_toolchain(pr.w.toolchain()), &foreign)?;
+    pr.p.check_foreign_code(&pr.packages, &generation_toolchain(pr.w.toolchain()), &foreign)?;
     pr.code = pr.w.code(&pr.p.dir, &foreign)?;
     if let Some(inst) = pr.inst.as_ref().filter(|_| cans.values().any(|can| can.shown.script || can.shown.process)) {
         crate::scripts::check_toolchain_for_cans(&cans, inst)?;
@@ -250,7 +254,7 @@ pub struct Built {
 /// rack build's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildResult {
-    /// Whether this is a workspace's, whose members are given as a list, one or many.
+    /// Whether its crates are given as a list, one or many: those of a workspace, and of a package with several programs.
     pub workspace: bool,
     pub built: Vec<Built>,
     pub toolchain: String,
@@ -625,7 +629,7 @@ fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
             }
         }
     }
-    let none = || BuildResult { workspace: pr.w.listed, built: vec![], toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None };
+    let none = || BuildResult { workspace: pr.w.is_apart(), built: vec![], toolchain: pr.l.toolchain_id.clone(), proofs_checked: true, not_proved: vec![], tests_not_proved: vec![], results: None };
     let mut r = if changed.is_empty() { none() } else { build_prepared(e, pr, changed, Purpose::Build)? };
     for (name, (at, reach, whole)) in there {
         r.built.push(Built { target: st.label(&name, &name), artifact_path: pr.p.state(OUT).join(st.first_artifact(&name)), unchanged_since: Some(at), reach, verdict: st.verdict(&name).map(|_| whole && !st.no_verdict_over_foreign(&name)), over_foreign: st.no_verdict_over_foreign(&name), name });
@@ -731,7 +735,7 @@ fn build_prepared(e: &Env, pr: &Prepared, names: Vec<String>, purpose: Purpose) 
         let step = e.progress.begin("result");
         step.done(built.iter().map(|b: &Built| b.name.as_str()).collect::<Vec<_>>().join(", "));
         reaches.iter().for_each(|(name, reach)| say_reach(e, name, Some(reach)));
-        Ok(BuildResult { workspace: pr.w.listed, built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: not_proved.is_empty(), not_proved, tests_not_proved, results })
+        Ok(BuildResult { workspace: pr.w.is_apart(), built, toolchain: pr.l.toolchain_id.clone(), proofs_checked: not_proved.is_empty(), not_proved, tests_not_proved, results })
     })();
     let _ = rack_project::remove_tree(&parent);
     result
@@ -899,7 +903,7 @@ pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>,
         }
         not_proved.retain(|can| without_now.contains(&can.name));
         there.sort_by_key(|t| pr.picked.iter().position(|n| *n == t.name));
-        Ok(TestResult { workspace: pr.w.listed, tested: there, passed: true, only: only.map(str::to_string), not_proved, tests_not_proved: st.tests_not_proved()? })
+        Ok(TestResult { workspace: pr.w.is_apart(), tested: there, passed: true, only: only.map(str::to_string), not_proved, tests_not_proved: st.tests_not_proved()? })
     })
 }
 
@@ -1111,7 +1115,7 @@ fn check_prepared(e: &Env, pr: &Prepared, check_toolchain: &dyn Fn() -> Result<(
         checked.push((name.clone(), st.label(name, name)));
     }
     step.done("no open goals");
-    Ok(CheckResult { workspace: pr.w.listed, checked, only: only.map(str::to_string), toolchain: pr.l.toolchain_id.clone() })
+    Ok(CheckResult { workspace: pr.w.is_apart(), checked, only: only.map(str::to_string), toolchain: pr.l.toolchain_id.clone() })
 }
 
 /// A crate as the compiler is given it, for a program of its toolchain that reads the crate's sources itself.
@@ -1278,7 +1282,7 @@ pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Opti
             "Rattle is experimental research software: these proofs were checked by that research toolchain, under the assumptions {} states; they are not a production-safety guarantee",
             report.display()
         ));
-        Ok(VerifyResult { workspace: pr.w.listed, verified: pr.picked.clone(), toolchain: pr.l.toolchain_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, tests_not_proved, trust_report_path: report, assumed: foreign.assumed, over_foreign: foreign.no_verdict, scripts: pr.scripts.keys().cloned().collect() })
+        Ok(VerifyResult { workspace: pr.w.is_apart(), verified: pr.picked.clone(), toolchain: pr.l.toolchain_id.clone(), lock_sha256: rack_project::sha256(&pr.lock_bytes), proofs_checked: true, tests_not_proved, trust_report_path: report, assumed: foreign.assumed, over_foreign: foreign.no_verdict, scripts: pr.scripts.keys().cloned().collect() })
     })
 }
 
@@ -1299,7 +1303,7 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
     let (l, toolchain) = (&pr.l, &pr.inst().manifest);
     let mut b = String::new();
     let of = |name: &str| format!("{name} {}", pr.w.by_name(name).expect("a picked member").manifest.version);
-    let label = |name: &str, target: &str| if pr.w.listed { rack_project::member_target(name, target) } else { rack_project::root_target(target) };
+    let label = |name: &str, target: &str| if pr.w.is_apart() { rack_project::member_target(name, target) } else { rack_project::root_target(target) };
     b.push_str(&format!("# Trust report: {}\n\n", pr.picked.iter().map(|n| of(n)).collect::<Vec<_>>().join(", ")));
     let built: Vec<String> = pr
         .picked
@@ -1309,7 +1313,7 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
     b.push_str(&format!(
         "rack verify built {} in a fresh, private Bazel output base, with every proof of {} and of each locked can they use checked by the toolchain's compiler and AnTT. {} It compiled the standard library itself, from the toolchain's source.\n\n",
         built.join(", "),
-        if pr.w.listed { "these members, of those they depend on" } else { "the project" },
+        if pr.w.is_apart() { "these crates, of those they depend on" } else { "the project" },
         if library_too {
             "Its standard library and logic were proved here too. No proof result from elsewhere was taken, neither the toolchain's own nor one kept from an earlier build or imported."
         } else {
@@ -1339,11 +1343,11 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
         "- toolchain proof report: `{}` in the toolchain (sha256 `{}`): what the toolchain's checked results mean and what they trust\n",
         toolchain.proof_report, toolchain.proof_report_sha256
     ));
-    if pr.w.listed {
-        b.push_str("\n## Members\n\n");
+    if pr.w.is_apart() {
+        b.push_str(if pr.w.listed { "\n## Members\n\n" } else { "\n## Programs\n\n" });
         for m in pr.w.closure(&pr.picked) {
             let without = if tests_not_proved.contains(&m.manifest.name) { ", without its tests" } else { "" };
-            b.push_str(&format!("- {}, from `{}`{without}\n", of(&m.manifest.name), m.folder));
+            b.push_str(&format!("- {}, from `{}`{without}\n", of(&m.manifest.name), m.own_folder()));
         }
     }
     b.push_str("\n## Cans\n\n");
@@ -1465,7 +1469,7 @@ fn stage_program(p: &Project, program: &Files) -> Result<PathBuf> {
 /// for other commands.
 pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
     let picked = |o: &Open| {
-        let name = o.picked_one(pick, "a run")?;
+        let name = o.picked_program(pick)?;
         if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
             return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
         }

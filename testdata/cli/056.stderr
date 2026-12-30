@@ -1,2 +1,2 @@
 error: test takes one argument, got 2
-hint: usage: rack test [NAME] [--member MEMBER] [--all] [--again]
+hint: usage: rack test [NAME] [--member MEMBER] [--bin NAME] [--all] [--again]

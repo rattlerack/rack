@@ -1,2 +1,2 @@
 error: check takes one argument, got 2
-hint: usage: rack check [NAME] [--member MEMBER] [--all]
+hint: usage: rack check [NAME] [--member MEMBER] [--bin NAME] [--all]

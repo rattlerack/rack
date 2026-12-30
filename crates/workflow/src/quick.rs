@@ -266,7 +266,7 @@ fn prepare(cancel: &Cancel, s: &dyn Confine, st: &Staged, input: &Path, out: &Pa
     let modules = out.join("trees").join(&tree);
     let read = |script: std::path::PathBuf| fs::read_to_string(&script).map_err(io_err(format!("cannot read {}", script.display())));
     let scripts = [(Of::WithTests, read(modules.join(&own).join(&target))?), (Of::Shipped, read(out.join("results").join(&result))?)];
-    let script = if st.scripts.contains_key(name) { Some(keep_script(&modules.join(&own), name, &out.join(SCRIPTS)).map_err(io_err("cannot keep what the build script left"))?) } else { None };
+    let script = if st.has_script_of(name) { Some(keep_script(&modules.join(&own), name, &out.join(SCRIPTS)).map_err(io_err("cannot keep what the build script left"))?) } else { None };
     // The project's own files are staged for each check, and Bazel's lists serve no trial.
     for name in [own.as_str(), MAIN, "MANIFEST", "_repo_mapping"] {
         rack_project::remove_tree(&modules.join(name)).map_err(io_err("cannot clear what Bazel exported"))?;
@@ -338,12 +338,12 @@ fn seed(st: &Staged, temp: &Path, has_process: bool) -> Result<Staged> {
 
 /// The folder of the crate checked, among those of the modules that its trial reads.
 fn own_folder(st: &Staged) -> String {
-    if st.workspace.listed { rack_bazel::can_repo(&st.targets[0]) } else { MAIN.into() }
+    if st.workspace.is_apart() { rack_bazel::can_repo(&st.targets[0]) } else { MAIN.into() }
 }
 
 /// What leads to the crate's folder from the one its trial runs in, the root module's.
 fn to_own(st: &Staged) -> String {
-    if st.workspace.listed { format!("../{}/", own_folder(st)) } else { String::new() }
+    if st.workspace.is_apart() { format!("../{}/", own_folder(st)) } else { String::new() }
 }
 
 fn top(path: &str) -> &str {
@@ -366,7 +366,7 @@ impl<'a> Quick<'a> {
         let toolchain_key = rack_project::sha256(format!("{format}\n{toolchain_sha256}\n{listed}").as_bytes());
         let kept = st.state.join("check");
         // Each member of a workspace has its own.
-        let kept = if st.workspace.listed { kept.join(&st.targets[0]) } else { kept };
+        let kept = if st.workspace.is_apart() { kept.join(&st.targets[0]) } else { kept };
         let cache_key = rack_project::sha256(format!("{toolchain_key}\n{}", rack_project::sha256(lock)).as_bytes());
         Ok(Quick {
             st,
@@ -454,7 +454,7 @@ impl<'a> Quick<'a> {
 
     /// What the crate's build script gave it, as the last check has it, which has to have prepared it ([`Quick::interfaces`]).
     pub fn written(&self) -> Result<Written> {
-        if self.st.scripts.contains_key(&self.st.targets[0]) { written(&self.project.files().join(SCRIPTS), &self.st.targets[0]) } else { Ok(Written::default()) }
+        if self.st.has_script_of(&self.st.targets[0]) { written(&self.project.files().join(SCRIPTS), &self.st.targets[0]) } else { Ok(Written::default()) }
     }
 
     /// What the check does about each part.
@@ -619,7 +619,7 @@ impl<'a> Quick<'a> {
         }
         let own = input.join(own_folder(self.st));
         self.st.copy_sources(self.st.member(&self.st.targets[0]), &own)?;
-        if self.st.scripts.contains_key(&self.st.targets[0]) {
+        if self.st.has_script_of(&self.st.targets[0]) {
             for file in script_files(&self.st.targets[0]) {
                 copy_all(&self.project.files().join(SCRIPTS).join(&file), &own.join(&file)).map_err(io_err("cannot stage what the build script left"))?;
             }
@@ -774,9 +774,9 @@ fn reason(action: PartAction, doing: &str) -> String {
 /// part holds, with what the build scripts of all of them left.
 fn project_key(toolchain_key: &str, lock: &[u8], st: &Staged) -> Result<String> {
     let mut all = format!("{toolchain_key}\n{}\n", rack_project::sha256(lock));
-    let own = st.top.join(&st.member(&st.targets[0]).folder);
-    let mut left = String::new();
-    for root in ["src/lib.rs", "src/lib.rt", "src/main.rs", "src/main.rt"].into_iter().filter(|root| own.join(root).exists()) {
+    let own = st.member(&st.targets[0]);
+    let (mut left, mut made) = (String::new(), String::new());
+    for root in ["src/lib.rs", "src/lib.rt", "src/main.rs", "src/main.rt"].into_iter().map(|root| own.authors_path(root)).filter(|root| st.top.join(root).exists()) {
         all.push_str(&format!("{root}\n"));
     }
     let mut add = |path: &Path, shown: &str| -> Result<()> {
@@ -797,7 +797,11 @@ fn project_key(toolchain_key: &str, lock: &[u8], st: &Staged) -> Result<String> 
             let file = member_path(&m.folder, name);
             add(&st.top.join(&file), &file)?;
         }
-        if let Some(script) = st.scripts.get(&m.manifest.name) {
+        if m.is_bin() {
+            // Which of its package's cans it names, and what else its own files show, are in no file of the package's.
+            made.push_str(&format!("{} {}\n", m.manifest.name, st.generated_for(m)?));
+        }
+        if let Some(script) = st.scripts.get(m.package()) {
             left.push_str(&format!("{} left {}\n", m.manifest.name, script.left()?));
         }
         if m.manifest.name == st.targets[0] {
@@ -813,7 +817,7 @@ fn project_key(toolchain_key: &str, lock: &[u8], st: &Staged) -> Result<String> 
     for (can, script) in st.scripts.iter().filter(|(name, _)| st.workspace.by_name(name).is_none()) {
         left.push_str(&format!("the can {can} left {}\n", script.left()?));
     }
-    Ok(rack_project::sha256(format!("{all}{left}").as_bytes()))
+    Ok(rack_project::sha256(format!("{all}{made}{left}").as_bytes()))
 }
 
 /// Removes the parts in `prepared` that no check is using, and what ended preparations left. It

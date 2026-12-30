@@ -1,2 +1,2 @@
 error: unknown flag "--all"
-hint: usage: rack run [--member MEMBER] [-- ARGUMENTS...]
+hint: usage: rack run [--member MEMBER] [--bin NAME] [-- ARGUMENTS...]

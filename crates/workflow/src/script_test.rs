@@ -58,6 +58,15 @@ impl Confine for Machine {
             spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
             return Ok(RunResult::default());
         }
+        if spec.command.iter().any(|w| w == "mod") && stage.join(".rack/members/helper").exists() {
+            // A package of several programs, which use nothing of each other's.
+            let mut names: Vec<String> = fs::read_dir(stage.join(".rack/members")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            let programs: String = names.iter().map(|name| format!(r#",{{"key":"can.{name}@_","name":"can.{name}","dependencies":[{{"key":"rattle@_","name":"rattle","unexpanded":true}}]}}"#)).collect();
+            let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{{"key":"rattle@_","name":"rattle","dependencies":[]}}{programs}]}}"#);
+            spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
+            return Ok(RunResult::default());
+        }
         if spec.command.iter().any(|w| w == "mod") && stage.join(".rack/members").exists() {
             // The workspace's own graph: app uses mid, and mid uses floor.
             let node = |name: &str, uses: Option<&str>| {
@@ -140,7 +149,10 @@ impl Scripted {
 
     pub fn lock(&self) {
         let m = rack_project::read_manifest(&self.dir).unwrap();
-        self.write("BUILD.bazel", std::str::from_utf8(&rack_project::generate_build(&m, rack_project::project_shows(&self.dir).unwrap()).unwrap()).unwrap());
+        let p = self.f.open(&self.dir);
+        let build = p.read_generated(&rack_project::Workspace::alone(m.clone(), vec![]).unwrap(), &generation_toolchain(&m.toolchain), None).unwrap().remove(0).want_build;
+        p.close().unwrap();
+        self.write("BUILD.bazel", std::str::from_utf8(&build).unwrap());
         lock_by_hand(&self.f, &self.dir);
     }
 
@@ -763,4 +775,57 @@ fn a_script_is_told_what_makes_its_version_a_pre_release() {
     for line in ["CARGO_PKG_VERSION=3.2.1-rc.4+a.5", "CARGO_PKG_VERSION_MAJOR=3", "CARGO_PKG_VERSION_MINOR=2", "CARGO_PKG_VERSION_PATCH=1", "CARGO_PKG_VERSION_PRE=rc.4"] {
         assert!(env.lines().any(|l| l == line), "no {line} in\n{env}");
     }
+}
+
+// The programs of a package share its build script, which runs once: each is told what is for it, and one without foreign code nothing of what the
+// others are linked with, which Rattle would refuse there.
+#[test]
+fn the_programs_of_a_package_share_its_script() {
+    let s = Scripted::new("true");
+    s.write("src/ffi.rt", "unsafe extern \"C\" { fn f(); }\n");
+    s.write("src/bin/helper/main.rt", "fn main() {}\n#[test] fn t() {}\n");
+    s.write("src/bin/helper/specs/Lib.antt", "");
+    s.script("echo made > \"$OUT_DIR/table.rt\"; echo cargo::rustc-link-lib=z; echo cargo::rustc-link-arg-bin=app=-s; echo cargo::rustc-link-arg-bin=helper=-x; echo cargo::rustc-cfg=fast");
+    let (r, runs) = s.on(|e, dir| build(e, dir, &Pick::Here, false));
+    let r = r.unwrap();
+    assert_eq!((r.built.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), r.workspace, runs), (vec!["app", "helper"], true, 1));
+    let read = |member: &str, file: &str| s.read(&format!(".rack/members/{member}/{file}"));
+    assert_eq!(read("app", ".rack/ran/said").unwrap(), "cargo::rustc-link-lib=z\ncargo::rustc-link-arg-bins=-s\ncargo::rustc-cfg=fast\n");
+    assert_eq!(read("helper", ".rack/ran/said").unwrap(), "cargo::rustc-cfg=fast\n");
+    assert_eq!((read("app", ".rack/ran/out/table.rt"), read("helper", ".rack/ran/out/table.rt")), (Some("made\n".into()), Some("made\n".into())));
+    // Each lies as a package of one program does, with nothing of the other's.
+    assert!(read("helper", "src/main.rt").is_some() && read("helper", "specs/Lib.antt").is_some() && read("helper", "src/ffi.rt").is_none() && read("app", "src/bin/helper/main.rt").is_none());
+    assert!(read("helper", "BUILD.bazel").unwrap().contains("name = \"helper\"") && !read("helper", "BUILD.bazel").unwrap().contains("cc_deps"), "{:?}", read("helper", "BUILD.bazel"));
+
+    // Nothing changed: nothing is built. A change of one is a build of that one.
+    let again = |file: &str, text: &str| {
+        s.write(file, text);
+        s.lock();
+        let (r, _) = s.on(|e, dir| build(e, dir, &Pick::Here, false));
+        r.unwrap().built.into_iter().filter(|b| b.unchanged_since.is_none()).map(|b| b.name).collect::<Vec<_>>()
+    };
+    s.script("echo cargo::rustc-link-lib=z; echo cargo::rerun-if-changed=data.txt");
+    s.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap();
+    assert_eq!(again("src/bin/helper/main.rt", "fn main() {}\n#[test] fn t() {}\n"), Vec::<String>::new());
+    assert_eq!(again("src/bin/helper/main.rt", "fn main() { }\n#[test] fn t() {}\n"), ["helper"]);
+    assert_eq!(again("src/ffi.rt", "unsafe extern \"C\" { fn f(); fn g(); }\n"), ["app"]);
+
+    // One alone, from nothing: the package's script is compiled for it all the same.
+    rack_project::remove_tree(&s.kept()).unwrap();
+    let (r, runs) = s.on(|e, dir| build(e, dir, &Pick::Bin(Box::new(Pick::Here), "helper".into()), false));
+    assert_eq!((r.unwrap().built.len(), runs), (1, 1));
+
+    // By name, or by a refusal that names them.
+    let one = |name: &str| s.on(|e, dir| build(e, dir, &Pick::Bin(Box::new(Pick::Here), name.into()), false)).0;
+    assert_eq!(one("helper").unwrap().built.len(), 1);
+    want_code("no such program", one("ffi"), Code::InvalidArgument, "app has no program ffi: there are app, helper");
+    let run = |pick: &Pick| s.on(|e, dir| run(e, dir, pick, false, &[], Arc::new(Mutex::new(std::io::sink())), Arc::new(Mutex::new(std::io::sink())))).0;
+    want_code("which to run is not said", run(&Pick::Here), Code::InvalidArgument, "app has several programs, app, helper: name the one to run with --bin NAME");
+    run(&Pick::Bin(Box::new(Pick::Here), "helper".into())).unwrap();
+    assert_eq!(*s.m.started.lock().unwrap(), ["helper"]);
+    let (r, _) = s.on(|e, dir| {
+        fs::write(dir.join("build.rt"), "#!/bin/sh\necho cargo::rustc-link-arg-bin=other=-s\n").unwrap();
+        build(e, dir, &Pick::Here, false)
+    });
+    want_code("an option for none of them", r, Code::BuildFailed, "gives an option to the program `other`");
 }
