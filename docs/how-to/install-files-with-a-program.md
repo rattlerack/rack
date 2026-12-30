@@ -18,9 +18,13 @@ viewer/
   c/launcher.c
   fonts/plain.ttf
   src/bin/page/main.rt
+  src/bin/page/proofs/Lib.antt
   src/bin/page/specs/
   src/bin/decoder.rt
 ```
+
+A program whose contracts or calls ask for a proof needs the file `proofs/Lib.antt` that `rack init` writes for `src/main.rt`: move it to the program's own folder. It names the tactic that answers
+the simple goals.
 
 ## Have the build script leave the rest
 

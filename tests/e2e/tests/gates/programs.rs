@@ -233,7 +233,11 @@ pub fn a_package_of_several_programs_is_published_and_installed() -> Outcome {
         let viewer = work.join("viewer");
         several::lay_viewer(&viewer);
         let worker = |status: u8| {
-            fs::create_dir_all(viewer.join("src/bin/page-worker/specs")).unwrap();
+            for folder in ["specs", "proofs"] {
+                fs::create_dir_all(viewer.join("src/bin/page-worker").join(folder)).unwrap();
+            }
+            // As rack init writes it for the program of src/main.rt: the tactic that answers what the call of the can asks for.
+            fs::copy(repository().join("templates/bin/proofs/Lib.antt"), viewer.join("src/bin/page-worker/proofs/Lib.antt")).unwrap();
             fs::write(viewer.join("src/bin/page-worker/main.rt"), source(status)).unwrap();
             fs::write(viewer.join("src/bin/page-worker/specs/Lib.antt"), "pub mod Allows\n").unwrap();
             fs::write(viewer.join("src/bin/page-worker/specs/Allows.antt"), several::allows("  (\"\", no_more),\n")).unwrap();
