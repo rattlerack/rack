@@ -110,7 +110,9 @@ fn rack_path_prints_where_things_are() {
     assert_eq!(path(&w, "site/wire", &[]), w.kept("site", "out/wire.rti"));
     assert_eq!(path(&w, "site", &["--member", "probe"]), w.kept("site", "out/probe"));
     refused("site", &[], 2, "takes one member");
-    refused("site", &["log", "--member", "probe"], 2, "--member picks what was built");
+    for pick in ["--member", "--bin"] {
+        refused("site", &["log", pick, "probe"], 2, "--member and --bin pick what was built");
+    }
 
     // It waits for nothing: a build that runs has the project meanwhile.
     w.edit("app/src/main.rt");

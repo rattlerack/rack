@@ -35,7 +35,7 @@ fn a_can_is_found_by_typing_and_its_version_chosen() {
     s.sees("Choose a can to add:").sees("type to filter").types("library bas").sees("Choose a can to add: library bas  1/").types("\r");
     s.sees("Choose the least version of base:").sees("› base@2.0.0  the newest").types(DOWN).types(DOWN).types(UP).sees("› base@1.2.0").types("\r");
     let e = s.end();
-    assert_eq!([&e.screen[0], timeless(&e.screen[1])], ["the same, asking nothing: rack add base@1.2.0", "✓ rack.toml requires base 1.2.0 or later"], "{:?}", e.screen);
+    assert_eq!([&e.screen[0], timeless(&e.screen[1])], ["the same, asking nothing: rack add base@1.2.0", "✓ rack.toml requires base 1.2.0 or later, under Apache-2.0"], "{:?}", e.screen);
     assert_eq!(e.screen[2], "  rack.lock is stale now: run `rack lock`");
     assert!(std::fs::read_to_string(w.at("app/rack.toml")).unwrap().contains("base = \"1.2.0\""));
 
@@ -197,7 +197,7 @@ fn a_program_gives_a_command_as_json() {
         (e.code, last)
     };
     let (code, r) = run(&["--json", "--input", "-", "add"], r#"{"cans":["left@1.0.0","base@1.1.0"]}"#);
-    assert_eq!((code, &r["result"]), (0, &serde_json::json!({ "cans": [{ "name": "left", "minimum": "1.0.0" }, { "name": "base", "minimum": "1.1.0" }], "lockStale": true })));
+    assert_eq!((code, &r["result"]), (0, &serde_json::json!({ "cans": [{ "name": "left", "minimum": "1.0.0", "license": "Apache-2.0" }, { "name": "base", "minimum": "1.1.0", "license": "Apache-2.0" }], "licencesThatAsk": [], "lockStale": true })));
     // All or none.
     let before = w.files("app");
     let (code, r) = run(&["--json", "--input", "-", "add"], r#"{"cans":["right@1.0.0","nothing@1.0.0"]}"#);
