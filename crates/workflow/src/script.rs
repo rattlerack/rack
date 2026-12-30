@@ -659,7 +659,7 @@ impl Script {
             }
         }
         let (printed, errors) = (Arc::new(Mutex::new(Vec::<u8>::new())), Arc::new(Mutex::new(Vec::<u8>::new())));
-        let limits = Limits { timeout: e.limits.timeout.min(LONGEST), ..e.limits };
+        let limits = Limits { timeout: Some(e.limits.timeout.map_or(LONGEST, |most| most.min(LONGEST))), ..e.limits };
         let spec = Spec {
             input: Some(whole(&self.source())?),
             given: folders,

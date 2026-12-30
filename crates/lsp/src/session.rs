@@ -25,9 +25,10 @@ use crate::lies::Lies;
 use crate::layout::{self, Crate, EDITOR, Layout, PROJECT, given};
 use crate::{place, wire};
 
-/// The bounds of a server, which lives as long as its editor: a session's worth of output, and no limit on its time.
+const CPUS: i32 = 4;
+/// The bounds of a server, which lives as long as its editor: none on its time or on what it says.
 const LIMITS: Limits =
-    Limits { memory_bytes: 8 << 30, memory_by: MemoryBy::Rack, pids: 128, cpus: 4, scratch_bytes: 2 << 30, file_bytes: 1 << 30, output_bytes: 64 << 30, timeout: Duration::from_secs(365 * 24 * 60 * 60) };
+    Limits { memory_bytes: Some(8 << 30), memory_by: MemoryBy::Rack, pids: Some(128), cpus: Some(CPUS), scratch_bytes: 2 << 30, file_bytes: Some(1 << 30), output_bytes: None, timeout: None };
 
 fn io_err(what: impl Into<String>) -> impl FnOnce(io::Error) -> Error {
     let what = what.into();
@@ -70,7 +71,7 @@ impl Drop for Folder {
 /// Checks the toolchain's files that AnTT reads here: only what was installed is run and read (S04).
 fn check(cancel: &Cancel, inst: &Installed, inventory: &Inventory) -> Result<()> {
     let files: Vec<(&String, &String)> = inventory.iter().filter(|(f, _)| Layout::reads(f)).collect();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(LIMITS.cpus as usize);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(CPUS as usize);
     std::thread::scope(|s| {
         let all: Vec<_> = files
             .chunks(files.len().div_ceil(threads).max(1))

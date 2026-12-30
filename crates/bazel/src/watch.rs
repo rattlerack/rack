@@ -268,9 +268,9 @@ impl Hold for Watch {
             }
             threads += about::<libc::proc_taskinfo>(pid, libc::PROC_PIDTASKINFO).map_or(1, |t| i64::from(t.pti_threadnum).max(1));
         })?;
-        Ok(if memory > limits.memory_bytes as u64 {
+        Ok(if limits.memory_bytes.is_some_and(|most| memory > most as u64) {
             Some(Over::Memory)
-        } else if threads > limits.pids {
+        } else if limits.pids.is_some_and(|most| threads > most) {
             Some(Over::Processes)
         } else {
             None

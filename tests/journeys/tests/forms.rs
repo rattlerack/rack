@@ -250,7 +250,7 @@ fn a_failure_shows_what_and_where_and_what_next() {
 #[test]
 fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
     let w = world("limits");
-    let number = rack_bazel::BUILD_LIMITS.pids;
+    let number = rack_bazel::BUILD_LIMITS.pids.unwrap();
     // rack names fewer CPUs than it has, and none where it has one.
     let hint = std::thread::available_parallelism().unwrap().get() > 1;
     for (script, says) in [("crowded", format!("reached rack's limit of {number} processes and threads, so it did not finish, and that decides nothing")), ("starved", "ran out of memory, so it did not finish, and that decides nothing".into())] {

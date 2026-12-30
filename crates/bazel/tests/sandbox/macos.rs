@@ -374,20 +374,20 @@ type Case = (&'static str, fn(&mut Limits), &'static str, Check);
 
 fn limits_hold() -> Outcome {
     let cases: [Case; 6] = [
-        ("memory", |l| l.memory_bytes = 256 << 20, "perl -e 'my @a; push @a, \"x\" x 1e7 while @a < 60; sleep 30; print \"held\"'", |r, out, _| {
+        ("memory", |l| l.memory_bytes = Some(256 << 20), "perl -e 'my @a; push @a, \"x\" x 1e7 while @a < 60; sleep 30; print \"held\"'", |r, out, _| {
             (r.over != Some(Over::Memory) || out.contains("held") || r.duration > Duration::from_secs(10)).then_some("holding 600 MB under a limit of 256 MiB was not ended")
         }),
-        ("processes", |l| l.pids = 32, "for i in $(seq 48); do sleep 30 & done; wait; echo waited", |r, out, _| {
+        ("processes", |l| l.pids = Some(32), "for i in $(seq 48); do sleep 30 & done; wait; echo waited", |r, out, _| {
             (r.over != Some(Over::Processes) || out.contains("waited")).then_some("starting 48 processes under a limit of 32 was not ended")
         }),
-        ("processes that multiply", |l| l.pids = 8, "exec perl -e 'fork while 1'", |r, _, _| (r.over != Some(Over::Processes)).then_some("processes that multiply were not ended")),
+        ("processes that multiply", |l| l.pids = Some(8), "exec perl -e 'fork while 1'", |r, _, _| (r.over != Some(Over::Processes)).then_some("processes that multiply were not ended")),
         ("scratch", |l| l.scratch_bytes = 64 << 20, "head -c 100000000 /dev/zero > /scratch/fill && echo wrote", |_, out, errs| {
             (out.contains("wrote") || !errs.contains("No space left")).then_some("writing 100 MB into a scratch of 64 MiB was not refused")
         }),
-        ("file size", |l| l.file_bytes = 1 << 20, "head -c 4000000 /dev/zero > /scratch/big; echo status=$?", |_, out, _| {
+        ("file size", |l| l.file_bytes = Some(1 << 20), "head -c 4000000 /dev/zero > /scratch/big; echo status=$?", |_, out, _| {
             (!out.contains("status=") || out.contains("status=0")).then_some("writing a file of 4 MB under a limit of 1 MiB was not refused")
         }),
-        ("output", |l| l.output_bytes = 64 << 10, "yes rack", |r, out, _| (!r.output_exceeded || out.len() > 64 << 10).then_some("endless output was not cut at its limit")),
+        ("output", |l| l.output_bytes = Some(64 << 10), "yes rack", |r, out, _| (!r.output_exceeded || out.len() > 64 << 10).then_some("endless output was not cut at its limit")),
     ];
     let s = sandbox()?;
     // macOS counts these for the user too, and a limit is met no sooner for them.

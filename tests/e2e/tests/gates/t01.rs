@@ -12,7 +12,7 @@ use rack_toolchain::{Dirs, Host, Manager};
 use rack_transport::{Cancel, archive_policy, catalog_policy};
 
 fn limits() -> Limits {
-    Limits { memory_bytes: 12 << 30, cpus: 4, timeout: Duration::from_secs(20 * 60), ..BUILD_LIMITS }
+    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..BUILD_LIMITS }
 }
 
 fn targets(t: &[&str]) -> Vec<String> {

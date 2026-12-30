@@ -25,7 +25,8 @@ impl Limits {
         if let Some(e) = self.too_little() {
             return Err(e);
         }
-        if self.memory_bytes <= 0 || self.pids <= 0 || self.cpus <= 0 || self.scratch_bytes <= 0 || self.file_bytes <= 0 || self.output_bytes <= 0 || self.timeout.is_zero() {
+        let numbers = [self.memory_bytes, self.pids, self.cpus.map(i64::from), Some(self.scratch_bytes), self.file_bytes, self.output_bytes];
+        if numbers.into_iter().flatten().any(|n| n <= 0) || self.timeout.is_some_and(|t| t.is_zero()) {
             return Err(Error::new(Code::Internal, format!("sandbox limits must all be positive: {self:?}")));
         }
         Ok(())
@@ -167,7 +168,7 @@ pub(crate) struct InitConfig {
     #[serde(default)]
     pub sizes: Option<String>,
     #[serde(rename = "fileBytes", default)]
-    pub file_bytes: i64,
+    pub file_bytes: Option<i64>,
     #[serde(default)]
     pub export: bool,
     #[serde(default)]
@@ -359,7 +360,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
             return Err(Error::wrap(Code::UnsupportedHost, e, format!("cannot start {by}")).with("check", "sandbox"));
         }
     };
-    let out = Arc::new(Bounded { limit: limits.output_bytes as u64, written: AtomicU64::new(0), exceeded: AtomicBool::new(false) });
+    let out = Arc::new(Bounded { limit: limits.output_bytes.map_or(u64::MAX, |n| n as u64), written: AtomicU64::new(0), exceeded: AtomicBool::new(false) });
     let pumps = [
         pump(child.stdout.take().expect("stdout is piped"), spec.stdout.clone(), out.clone()),
         pump(child.stderr.take().expect("stderr is piped"), spec.stderr.clone(), out.clone()),
@@ -386,7 +387,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
             }
         }
         hold.look();
-        if !result.timed_out && ran().is_some_and(|t| t >= limits.timeout) {
+        if !result.timed_out && limits.timeout.is_some_and(|most| ran().is_some_and(|t| t >= most)) {
             result.timed_out = true;
             hold.kill(Some(first))?;
         }

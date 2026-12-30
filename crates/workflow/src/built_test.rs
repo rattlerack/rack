@@ -445,9 +445,9 @@ fn another_lock_toolchain_option_or_rack_builds_again() {
     run_on(&f, &small, &m, &dir).used_what_is_there();
     let more = Env { jobs: e.jobs + 1, ..f.env() };
     run_on(&f, &more, &m, &dir).built_since("the build's options have changed");
-    let limits = Env { limits: rack_bazel::RUN_LIMITS, ..f.env() };
-    run_on(&f, &limits, &m, &dir).built_since("the build's options have changed");
     run_on(&f, &e, &m, &dir).built_since("the build's options have changed");
+    let limits = Env { limits: rack_bazel::Limits { pids: Some(9), timeout: None, ..e.limits }, ..f.env() };
+    run_on(&f, &limits, &m, &dir).used_what_is_there();
 
     change_record(&f, |r| r.inputs.toolchain = "0".repeat(64));
     run_on(&f, &e, &m, &dir).built_since("the toolchain has changed");

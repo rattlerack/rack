@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::Limits;
+use rack_bazel::{Limits, MemoryBy};
 use rack_failure::{Code, Error};
 use rack_registrytest::SyntheticToolchain;
 use rack_schema::Status;
@@ -303,7 +303,7 @@ fn a_build_gets_no_more_than_the_machine_can_give() {
     let mut f = Fixture::new("bounds");
     f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
     let most = rack_bazel::BUILD_LIMITS;
-    let mib = |l: Limits| (l.memory_bytes >> 20, l.scratch_bytes >> 20);
+    let mib = |l: Limits| (l.memory_bytes.unwrap() >> 20, l.scratch_bytes >> 20);
     for (total, cap, memory, scratch) in [
         (11980u64, None, 10956, 8908),
         (15974, None, 14950, 12902),
@@ -327,6 +327,27 @@ fn a_build_gets_no_more_than_the_machine_can_give() {
     let h = &mut f.m.host;
     (h.os, h.arch, h.mac_memory) = ("macos".into(), "arm64".into(), Box::new(|| Ok(12 << 30)));
     assert_eq!(h.bounds(most).unwrap(), most);
+}
+
+// Where rack sets no number, a build may have what there is: of memory all but what the system or rack needs, on a Mac all of it, and 1,024
+// processes and threads for each GiB of that. A number that is set stays.
+#[test]
+fn a_build_without_limits_has_what_the_machine_gives() {
+    let mut f = Fixture::new("no-limits");
+    f.m.host = doctor_host(&f.home.path().join("doctor"), &ALL_PROGRAMS, "no sandbox here");
+    let most = rack_bazel::BUILD_LIMITS;
+    let none = Limits { memory_bytes: None, pids: None, ..most };
+    for (total, cap, memory, pids) in [(8u64, None, 7u64, 7168), (16, None, 15, 15360), (32, None, 31, 31744), (128, None, 127, 130048), (128, Some(64u64), 63, 65280)] {
+        fs::write(f.m.host.root.join("proc/meminfo"), format!("MemTotal:       {} kB\nMemAvailable:       1024 kB\n", total << 20)).unwrap();
+        f.m.host.memory_cap = Box::new(move || Ok(cap.map(|gib| gib << 30)));
+        let got = f.m.host.bounds(none).unwrap();
+        assert_eq!((got.memory_bytes.unwrap() >> 30, got.pids), (memory as i64, Some(pids)), "{total} GiB, limited to {cap:?}");
+        assert_eq!(f.m.host.bounds(Limits { pids: Some(9), ..none }).unwrap().pids, Some(9));
+    }
+    let h = &mut f.m.host;
+    (h.os, h.arch, h.mac_memory) = ("macos".into(), "arm64".into(), Box::new(|| Ok(48 << 30)));
+    let got = h.bounds(none).unwrap();
+    assert_eq!((got.memory_bytes, got.memory_by, got.pids), (Some(48 << 30), MemoryBy::Machine, Some(49152)));
 }
 
 // The disk check asks for what a toolchain and a checked build need (section 1.3: 10 GiB free), not

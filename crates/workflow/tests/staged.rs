@@ -80,7 +80,7 @@ fn real_toolchain() -> Result<(Sandbox, PathBuf, ToolchainManifest), String> {
 
 /// Section 11's build limits, scaled to a test host.
 fn test_limits() -> Limits {
-    Limits { memory_bytes: 12 << 30, cpus: 4, timeout: Duration::from_secs(20 * 60), ..BUILD_LIMITS }
+    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..BUILD_LIMITS }
 }
 
 /// The fixture libraries' archives in a cache folder, with their releases.
@@ -481,8 +481,8 @@ fn a_limit_that_stops_a_build_or_check_is_named() -> Outcome {
     let whole = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
     let prepared = home.path().join("prepared");
     assert_eq!(quick(&s, &whole, &prepared, None).0.unwrap(), Trial::Passed);
-    let crowded = Limits { pids: 70, ..whole.limits };
-    let starved = Limits { memory_bytes: 1 << 30, ..whole.limits };
+    let crowded = Limits { pids: Some(70), ..whole.limits };
+    let starved = Limits { memory_bytes: Some(1 << 30), ..whole.limits };
     for (what, limits, says) in [("pids", crowded, "reached rack's limit of 70 processes and threads"), ("memory", starved, "ran out of memory")] {
         let (run, err) = build_staged(&Cancel::new(), &s, &Staged { limits, ..whole.clone() }, &home.path().join(format!("out-{what}")));
         let e = err.expect_err(what);
@@ -490,7 +490,7 @@ fn a_limit_that_stops_a_build_or_check_is_named() -> Outcome {
         assert!(e.code == Code::Unfinished && e.to_string().contains(says) && !e.to_string().contains("does not check"), "{what}: {e}\n{}", diagnostics(&run));
     }
     // A trial has few threads: a process for each job, two for each of its CPUs, and the shells.
-    let few = Staged { limits: Limits { pids: 8, ..whole.limits }, ..whole.clone() };
+    let few = Staged { limits: Limits { pids: Some(8), ..whole.limits }, ..whole.clone() };
     let e = quick(&s, &few, &prepared, None).0.expect_err("a check of 8 processes and threads");
     assert!(e.code == Code::Unfinished && e.to_string().contains("the check reached rack's limit of 8 processes and threads"), "{e}");
     Ok(())
@@ -1460,7 +1460,7 @@ fn at_the_registry(script: &dyn Fn(&Path, &Path, &Path) -> String) -> Result<Vec
         jobs: 2,
         memory_mb: 2048,
         // The scratch has room for more than a script may leave.
-        limits: Limits { memory_bytes: 4 << 30, scratch_bytes: 2 << 30, timeout: Duration::from_secs(60), ..BUILD_LIMITS },
+        limits: Limits { memory_bytes: Some(4 << 30), scratch_bytes: 2 << 30, timeout: Some(Duration::from_secs(60)), ..BUILD_LIMITS },
         run_limits: rack_bazel::RUN_LIMITS,
         progress: Default::default(),
         lock_wait: Duration::from_secs(10),

@@ -19,7 +19,8 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 19] = [
+pub const TESTS: [Test; 20] = [
+    ("an_operation_without_limits_has_none", an_operation_without_limits_has_none),
     ("a_folder_lies_over_one_of_the_toolchains", a_folder_lies_over_one_of_the_toolchains),
     ("a_failed_command_leaves_the_sizes_of_its_folders", a_failed_command_leaves_the_sizes_of_its_folders),
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
@@ -177,6 +178,19 @@ fn probe_holds_on_supported_host() -> Outcome {
     Ok(())
 }
 
+// Its cgroup holds the word for none, the CPUs' among them, which no command's failure would show.
+fn an_operation_without_limits_has_none() -> Outcome {
+    let s = sandbox()?;
+    let mut op = s.cgroups.new_op(&Limits { memory_bytes: None, pids: None, cpus: None, ..test_limits() }).unwrap();
+    let files = ["memory.max", "pids.max", "cpu.max", "memory.swap.max"].map(|file| fs::read_to_string(op.dir.join(file)));
+    op.remove().unwrap();
+    for (says, want) in files.into_iter().zip(["max", "max", "max 100000", "max"]) {
+        // Where swap is not accounted there is no file of it.
+        assert!(says.as_ref().map_or(want == "max", |says| says.trim() == want), "{says:?}, not {want}");
+    }
+    Ok(())
+}
+
 // Run by root, bubblewrap keeps its capabilities unless told to drop them: a sandbox of root's
 // holds none either, and no program in it can gain one.
 fn root_keeps_no_capability_in_the_sandbox() -> Outcome {
@@ -255,7 +269,7 @@ fn limits_hold() -> Outcome {
         (
             "memory",
             |l| {
-                l.memory_bytes = 128 << 20;
+                l.memory_bytes = Some(128 << 20);
                 l.scratch_bytes = 512 << 20;
             },
             "head -c 400M /dev/zero > /scratch/fill; echo wrote",
@@ -270,11 +284,11 @@ fn limits_hold() -> Outcome {
         ),
         (
             "the scratch's share",
-            |l| l.memory_bytes = 256 << 20,
+            |l| l.memory_bytes = Some(256 << 20),
             "head -c 100M /dev/zero > /scratch/fill; sleep 0.3; rm /scratch/fill; sleep 0.3",
             |r, _, _| (!r.scratch_held.is_some_and(|held| (100 << 20..110 << 20).contains(&held))).then_some("a scratch that held 100 MiB was not seen to"),
         ),
-        ("processes", |l| l.pids = 32, "(seq 64 | xargs -n 1 -P 64 sleep 30 &); sleep 2", |r, _, _| (r.pids_denied == 0).then_some("starting 64 processes under pids.max 32 was not refused")),
+        ("processes", |l| l.pids = Some(32), "(seq 64 | xargs -n 1 -P 64 sleep 30 &); sleep 2", |r, _, _| (r.pids_denied == 0).then_some("starting 64 processes under pids.max 32 was not refused")),
         (
             "scratch",
             |l| l.scratch_bytes = 32 << 20,
@@ -283,11 +297,11 @@ fn limits_hold() -> Outcome {
         ),
         (
             "file size",
-            |l| l.file_bytes = 1 << 20,
+            |l| l.file_bytes = Some(1 << 20),
             "head -c 4M /dev/zero > /scratch/big; echo status=$?",
             |_, out, _| out.contains("status=0").then_some("writing a 4 MiB file under RLIMIT_FSIZE 1 MiB was not refused"),
         ),
-        ("output", |l| l.output_bytes = 64 << 10, "yes rack", |r, out, _| (!r.output_exceeded || out.len() > 64 << 10).then_some("endless output was not cut at its limit")),
+        ("output", |l| l.output_bytes = Some(64 << 10), "yes rack", |r, out, _| (!r.output_exceeded || out.len() > 64 << 10).then_some("endless output was not cut at its limit")),
     ];
     for (name, limits, script, check) in cases {
         let mut l = test_limits();
@@ -347,13 +361,13 @@ fn one_file_outlasts_the_command_and_nothing_beside_it() -> Outcome {
     fs::write(&file, "").unwrap();
     std::os::unix::fs::symlink(&file, &link).unwrap();
     let spec = |script: &str, limits: Limits, file: &Path| Spec { command: cmd(script), kept: Some(file.to_path_buf()), limits, ..Spec::default() };
-    let short = Limits { timeout: Duration::from_secs(1), ..test_limits() };
+    let short = Limits { timeout: Some(Duration::from_secs(1)), ..test_limits() };
     let (res, _, _) = run(&s, spec("echo written > /kept/trace; sleep 30", short, &file));
     assert!(res.timed_out, "{res:?}");
     assert_eq!(fs::read_to_string(&file).unwrap(), "written\n");
     let (_, out, errs) = run(&s, spec("echo x > /kept/other; rm /kept/trace; echo tried", test_limits(), &file));
     assert!(out.contains("tried") && errs.contains("Read-only file system"), "{out}{errs}");
-    let small = Limits { file_bytes: 1 << 20, ..test_limits() };
+    let small = Limits { file_bytes: Some(1 << 20), ..test_limits() };
     run(&s, spec("head -c 4M /dev/zero > /kept/trace", small, &file));
     assert_eq!(fs::metadata(&file).unwrap().len(), 1 << 20);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
@@ -394,7 +408,7 @@ fn installed_toolchain() -> Result<(Sandbox, PathBuf, rack_schema::ToolchainMani
 
 /// The build limits of N10, scaled to a test host.
 fn build_limits() -> Limits {
-    Limits { memory_bytes: 12 << 30, cpus: 4, timeout: Duration::from_secs(20 * 60), ..BUILD_LIMITS }
+    Limits { memory_bytes: Some(12 << 30), cpus: Some(4), timeout: Some(Duration::from_secs(20 * 60)), ..BUILD_LIMITS }
 }
 
 fn workspace(toolchain: &Path, m: &rack_schema::ToolchainManifest, input: &Path) -> Workspace {
@@ -496,11 +510,11 @@ fn bazel_ends_no_test_before_rack_does() -> Outcome {
     }
     let log = fs::read_to_string(&o.test_logs["//bounds:bounds_test"]).unwrap();
     let after: u64 = log.split_once("Bazel ends it after ").and_then(|(_, rest)| rest.split_once(" s")).unwrap_or_else(|| panic!("{log}")).0.parse().unwrap();
-    assert!(after > BUILD_LIMITS.timeout.as_secs(), "Bazel ends a crate's tests after {after} s, and rack only after {:?}", BUILD_LIMITS.timeout);
+    assert!(after > BUILD_LIMITS.timeout.unwrap().as_secs(), "Bazel ends a crate's tests after {after} s, and rack only after {:?}", BUILD_LIMITS.timeout);
 
     // rack's own limit ends them, and says that it did.
     fs::write(&script, "#!/bin/bash\nsleep 600\n").unwrap();
-    let short = Workspace { limits: Limits { timeout: Duration::from_secs(25), ..w.limits }, ..w };
+    let short = Workspace { limits: Limits { timeout: Some(Duration::from_secs(25)), ..w.limits }, ..w };
     let (o, err) = test(&Cancel::new(), &s, &short, &[], &targets(&["//bounds:bounds_test"]), &[], &dir.path().join("out2"));
     want_failure(&o, err, Code::Unfinished, "bazel test was ended: it ran past rack's limit of 25 seconds");
     Ok(())

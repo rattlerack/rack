@@ -239,11 +239,14 @@ fn close_on_exec() -> io::Result<()> {
     Ok(())
 }
 
-fn limit_files(file_bytes: i64) -> Result<(), String> {
-    let fsize = libc::rlimit { rlim_cur: file_bytes as libc::rlim_t, rlim_max: file_bytes as libc::rlim_t };
-    // SAFETY: the rlimit structures are valid for the calls.
-    if unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &fsize) } != 0 {
-        return Err(format!("cannot limit file size: {}", io::Error::last_os_error()));
+/// Holds each file to `file_bytes`, where that is set, and lets no process leave a core file.
+fn limit_files(file_bytes: Option<i64>) -> Result<(), String> {
+    if let Some(bytes) = file_bytes {
+        let fsize = libc::rlimit { rlim_cur: bytes as libc::rlim_t, rlim_max: bytes as libc::rlim_t };
+        // SAFETY: the rlimit structure is valid for the call.
+        if unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &fsize) } != 0 {
+            return Err(format!("cannot limit file size: {}", io::Error::last_os_error()));
+        }
     }
     let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: as above.

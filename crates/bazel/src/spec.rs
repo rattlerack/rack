@@ -15,27 +15,34 @@ use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 use serde::{Deserialize, Serialize};
 
-/// Bounds one sandboxed operation (S05, N10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Bounds one sandboxed operation (S05, N10). `None` is no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     /// The sandbox's memory: on Linux memory.max, its tmpfs included; on a Mac what its processes hold
     /// together, which rack watches.
-    pub memory_bytes: i64,
+    pub memory_bytes: Option<i64>,
     /// What the memory is bounded by.
     pub memory_by: MemoryBy,
     /// The most processes and threads at once: on Linux pids.max; on a Mac rack watches them.
-    pub pids: i64,
-    /// cpu.max's quota, in whole CPUs. A Mac has no such limit.
-    pub cpus: i32,
+    pub pids: Option<i64>,
+    /// cpu.max's quota, in whole CPUs. On a Mac it is not held.
+    pub cpus: Option<i32>,
     /// Bounds the tmpfs, or on a Mac the disk image, that holds every writable path.
     pub scratch_bytes: i64,
     /// RLIMIT_FSIZE: the largest file a process may write.
-    pub file_bytes: i64,
+    pub file_bytes: Option<i64>,
     /// Bounds what the sandbox writes to stdout and stderr together; past it, the sandbox is
     /// ended.
-    pub output_bytes: i64,
+    pub output_bytes: Option<i64>,
     /// Bounds the operation's wall time.
-    pub timeout: Duration,
+    pub timeout: Option<Duration>,
+}
+
+/// Limits that nobody set, which no sandbox takes: that there is none is said, and never left out.
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { memory_bytes: Some(0), memory_by: MemoryBy::Rack, pids: Some(0), cpus: Some(0), scratch_bytes: 0, file_bytes: Some(0), output_bytes: Some(0), timeout: Some(Duration::ZERO) }
+    }
 }
 
 /// What a sandbox's memory is bounded by, which an error tells.
@@ -60,6 +67,11 @@ const LEFT_TO_RACK: i64 = 256 << 20;
 /// How much less than its memory a sandbox's scratch may hold where it is memory too. A program that writes without
 /// end is then refused with no space left, as long as those beside it hold less than this.
 const BESIDE_THE_SCRATCH: i64 = 2 << 30;
+/// The processes and threads that a build may have at once for each GiB of its memory, where rack sets no number of its own. A step has
+/// about 35, so a computer of 8 GiB has room for the steps of 200 CPUs; and it is a quarter of what Linux lets one user have, by its default.
+const PIDS_PER_GIB: i64 = 1024;
+/// The most that Linux takes for a limit of processes and threads.
+const MOST_PIDS: i64 = 4 << 20;
 /// The least memory with which anything is run confined: some of it has to be left for the scratch.
 const LEAST_MEMORY: i64 = BESIDE_THE_SCRATCH + (512 << 20);
 
@@ -75,14 +87,29 @@ impl Limits {
         let bytes = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         let machine = (bytes(machine) - LEFT_TO_THE_MACHINE, MemoryBy::Machine);
         let cap = cap.map(|cap| (bytes(cap) - LEFT_TO_RACK, MemoryBy::Cgroup));
-        let least = [Some((self.memory_bytes, self.memory_by)), Some(machine), cap].into_iter().flatten().min_by_key(|(bytes, _)| *bytes).expect("there are two at the least");
-        Limits { memory_bytes: least.0, memory_by: least.1, ..self }.with_scratch(self.scratch_bytes)
+        let own = self.memory_bytes.map(|bytes| (bytes, self.memory_by));
+        let least = [own, Some(machine), cap].into_iter().flatten().min_by_key(|(bytes, _)| *bytes).expect("there is the machine's");
+        Limits { memory_bytes: Some(least.0), memory_by: least.1, ..self }.with_pids().with_scratch(self.scratch_bytes)
+    }
+
+    /// These limits on a Mac with `machine` bytes of memory: where they set none, a build is ended once it holds more than there is.
+    pub fn within_mac(self, machine: u64) -> Limits {
+        match self.memory_bytes {
+            Some(_) => self.with_pids(),
+            None => Limits { memory_bytes: Some(i64::try_from(machine).unwrap_or(i64::MAX)), memory_by: MemoryBy::Machine, ..self }.with_pids(),
+        }
+    }
+
+    /// These limits with as many processes and threads as the memory gives, where they set no number.
+    fn with_pids(self) -> Limits {
+        let by_memory = self.memory_bytes.map(|bytes| (bytes / ((1 << 30) / PIDS_PER_GIB)).clamp(1, MOST_PIDS));
+        Limits { pids: self.pids.or(by_memory), ..self }
     }
 
     /// These limits with a scratch of `bytes`, or of as much as the memory leaves room for where the machine bounds that.
     pub fn with_scratch(self, bytes: i64) -> Limits {
-        let room = if self.memory_by == MemoryBy::Rack { bytes } else { self.memory_bytes - BESIDE_THE_SCRATCH };
-        Limits { scratch_bytes: bytes.min(room), ..self }
+        let room = self.memory_bytes.filter(|_| self.memory_by != MemoryBy::Rack).map(|memory| memory - BESIDE_THE_SCRATCH);
+        Limits { scratch_bytes: room.map_or(bytes, |room| bytes.min(room)), ..self }
     }
 
     /// The failure of a sandbox that would have too little memory for anything, by what bounds it.
@@ -93,13 +120,14 @@ impl Limits {
             MemoryBy::Cgroup => ("the cgroup that rack runs in", LEFT_TO_RACK),
         };
         let least = gib(LEAST_MEMORY + leaves);
-        (self.memory_bytes < LEAST_MEMORY).then(|| Error::new(Code::UnsupportedHost, format!("{by} has {} GiB of memory for rack, and nothing is run confined with less than {least} GiB", gib(self.memory_bytes + leaves))).with("check", "memory"))
+        let has = self.memory_bytes.filter(|bytes| *bytes < LEAST_MEMORY)?;
+        Some(Error::new(Code::UnsupportedHost, format!("{by} has {} GiB of memory for rack, and nothing is run confined with less than {least} GiB", gib(has + leaves))).with("check", "memory"))
     }
 
     /// The limit on the memory, and what set it.
     fn memory_said(&self) -> String {
-        let limit = format!("Its limit is {} GiB, ", gib(self.memory_bytes));
-        limit + &match self.memory_by {
+        let Some(bytes) = self.memory_bytes else { return "It has no limit of its own, and other programs may have left it little".into() };
+        format!("Its limit is {} GiB, ", gib(bytes)) + &match self.memory_by {
             MemoryBy::Rack => "the most that rack gives a build".to_string(),
             MemoryBy::Machine => format!("this machine's memory less the {} GiB that rack leaves to the rest", gib(LEFT_TO_THE_MACHINE)),
             MemoryBy::Cgroup => "what the cgroup that rack runs in may have, less a little for rack itself".to_string(),
@@ -124,22 +152,22 @@ impl Limits {
 /// The time is for a large program with every proof checked from nothing: about two hours are expected of
 /// one of 40 crates on 4 processors, and its longest single step does not get shorter with more of them.
 pub const BUILD_LIMITS: Limits = Limits {
-    memory_bytes: 32 << 30,
+    memory_bytes: Some(32 << 30),
     memory_by: MemoryBy::Rack,
-    pids: 1024,
-    cpus: 12,
+    pids: Some(1024),
+    cpus: Some(12),
     scratch_bytes: 16 << 30,
-    file_bytes: 10 << 30,
-    output_bytes: 64 << 20,
-    timeout: Duration::from_secs(4 * 60 * 60),
+    file_bytes: Some(10 << 30),
+    output_bytes: Some(64 << 20),
+    timeout: Some(Duration::from_secs(4 * 60 * 60)),
 };
 
 /// A program run's limits: the same bounds, for 60 seconds (N10).
-pub const RUN_LIMITS: Limits = Limits { timeout: Duration::from_secs(60), ..BUILD_LIMITS };
+pub const RUN_LIMITS: Limits = Limits { timeout: Some(Duration::from_secs(60)), ..BUILD_LIMITS };
 
 /// The limits of the sandbox the probe makes: the build's, for ten seconds, so that a probe
 /// establishes exactly the limits a build gets.
-pub const PROBE_LIMITS: Limits = Limits { timeout: Duration::from_secs(10), ..BUILD_LIMITS };
+pub const PROBE_LIMITS: Limits = Limits { timeout: Some(Duration::from_secs(10)), ..BUILD_LIMITS };
 
 // Paths inside the sandbox. On Linux they are fixed, so that builds are reproducible wherever the
 // toolchain and the project lie on the host (S05). A Mac cannot give a process a file system of its own:
@@ -417,7 +445,7 @@ impl RunResult {
     /// The failure of `what`, which ran within `limits`, when the watchdog ended it.
     pub fn watchdog_ended(&self, what: &str, limits: &Limits) -> Option<Error> {
         let why = self.ended()?;
-        let why = if self.timed_out { format!("it ran past rack's limit of {}", in_words(limits.timeout)) } else { why.to_string() };
+        let why = limits.timeout.filter(|_| self.timed_out).map_or_else(|| why.to_string(), |most| format!("it ran past rack's limit of {}", in_words(most)));
         Some(Error::new(Code::Unfinished, format!("{what} was ended: {why}, {UNDECIDED}")))
     }
 
@@ -440,7 +468,8 @@ impl RunResult {
         }
         let said = || crate::report::plain(&crate::bazel::last_lines(said, 20));
         if self.exit_code != 0 && self.pids_denied > 0 {
-            let e = Error::new(Code::Unfinished, format!("{what} reached rack's limit of {} processes and threads, {UNDECIDED}", limits.pids));
+            let most = limits.pids.map(|most| format!(" of {most}")).unwrap_or_default();
+            let e = Error::new(Code::Unfinished, format!("{what} reached rack's limit{most} processes and threads, {UNDECIDED}"));
             let e = match fewer(jobs) {
                 Some(cpus) => e.hint(format!("run it on fewer CPUs, which starts fewer at once: put `taskset -c {cpus}` before the command")),
                 None => e,
@@ -532,7 +561,7 @@ mod tests {
     #[test]
     fn the_documentation_gives_the_memory_and_the_scratch() {
         for limits in [BUILD_LIMITS, RUN_LIMITS, PROBE_LIMITS] {
-            assert_eq!((limits.memory_bytes, limits.scratch_bytes), (32 << 30, 16 << 30));
+            assert_eq!((limits.memory_bytes, limits.scratch_bytes), (Some(32 << 30), 16 << 30));
         }
         for (page, says) in [
             (include_str!("../../../docs/reference/cli.md"), &["with these limits: 32 GiB of memory,", "16 GiB of output."][..]),
@@ -545,7 +574,7 @@ mod tests {
         }
         // What a smaller computer gives, by the example of the reference.
         let small = BUILD_LIMITS.within(11980 << 20, None);
-        let says = format!("a build gets {} GiB, and may write {}. Where\nless than {} GiB is left for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(small.memory_bytes), gib(small.scratch_bytes), gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE));
+        let says = format!("a build gets {} GiB, and may write {}. Where\nless than {} GiB is left for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(small.memory_bytes.unwrap()), gib(small.scratch_bytes), gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE));
         let left = format!("the computer's memory less {} GiB, or the limit of the cgroup that rack runs in, such as a container's, less {} MiB", gib(LEFT_TO_THE_MACHINE), LEFT_TO_RACK >> 20);
         for says in [says, left, format!("all of that but {} GiB", gib(BESIDE_THE_SCRATCH))] {
             assert!(include_str!("../../../docs/reference/cli.md").contains(&says), "{says}");
@@ -624,9 +653,10 @@ mod tests {
     /// The pages that a person looks the limits up in give the ones that rack holds to.
     #[test]
     fn the_documentation_gives_the_time_limits() {
-        let hours = BUILD_LIMITS.timeout.as_secs() / 3600;
-        let limits = format!("{hours} hours a build, {} seconds a run", RUN_LIMITS.timeout.as_secs());
-        assert_eq!(Duration::from_secs(hours * 3600), BUILD_LIMITS.timeout);
+        let (build, run) = (BUILD_LIMITS.timeout.unwrap(), RUN_LIMITS.timeout.unwrap());
+        let hours = build.as_secs() / 3600;
+        let limits = format!("{hours} hours a build, {} seconds a run", run.as_secs());
+        assert_eq!(Duration::from_secs(hours * 3600), build);
         for (page, says) in [
             (include_str!("../../../docs/reference/cli.md"), &limits),
             (include_str!("../../../docs/reference/release.md"), &limits),

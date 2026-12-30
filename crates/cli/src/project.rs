@@ -41,7 +41,7 @@ pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Result<Env<'
     Ok(Env {
         manager: m,
         sandbox: ctx.sandbox,
-        jobs: cpus().min(rack_bazel::BUILD_LIMITS.cpus),
+        jobs: rack_bazel::BUILD_LIMITS.cpus.map_or(cpus(), |most| cpus().min(most)),
         memory_mb: m.host.memory_to_plan()?,
         limits: m.host.bounds(rack_bazel::BUILD_LIMITS)?,
         run_limits: m.host.bounds(rack_bazel::RUN_LIMITS)?,

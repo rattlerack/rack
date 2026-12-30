@@ -25,14 +25,14 @@ const TOOLS: &str = "tools";
 
 /// The largest crates measured take 110 MB. A run lives as long as somebody asks it, and `rack lsp` ends it when an answer is late.
 const LIMITS: Limits = Limits {
-    memory_bytes: 1 << 30,
+    memory_bytes: Some(1 << 30),
     memory_by: MemoryBy::Rack,
-    pids: 32,
-    cpus: 1,
+    pids: Some(32),
+    cpus: Some(1),
     scratch_bytes: 16 << 20,
-    file_bytes: 1 << 20,
-    output_bytes: 64 << 30,
-    timeout: Duration::from_secs(365 * 24 * 60 * 60),
+    file_bytes: Some(1 << 20),
+    output_bytes: None,
+    timeout: None,
 };
 
 /// How long it waits for another rack that holds the project: less than `rack lsp` waits for a first answer, so that what is late is the program.

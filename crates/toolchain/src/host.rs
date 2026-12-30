@@ -220,11 +220,11 @@ impl Host {
         Ok((has.saturating_sub(beside).clamp(LEAST_PLANNED, MOST_PLANNED) >> 20) as i64)
     }
 
-    /// These limits as this machine can give them: on Linux with no more memory than it has, or than rack's cgroups let it
-    /// have. A Mac's stay as they are: its scratch is on the disk, and it compresses and swaps memory, so that a build may hold more than there is.
+    /// These limits as this machine can give them. On Linux that is no more memory than it has, or than rack's cgroups let it
+    /// have. A Mac compresses and swaps memory, so a build there may have all that there is, and more where the limits say how much.
     pub fn bounds(&self, limits: Limits) -> Result<Limits> {
         if self.is_mac() {
-            return Ok(limits);
+            return Ok(limits.within_mac(self.memory()?));
         }
         Ok(limits.within(self.memory()?, (self.memory_cap)()?))
     }

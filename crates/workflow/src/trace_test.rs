@@ -73,7 +73,7 @@ impl Confine for Played {
             say(&spec.stdout, "out");
             let copy = std::fs::read_to_string(spec.input.as_ref().unwrap().join("seven")).unwrap();
             assert_eq!(spec.command[0], "/scratch/workspace/seven");
-            ran(Ran::Program { args: spec.command[1..].to_vec(), copy, file_bytes: spec.limits.file_bytes, seconds: spec.limits.timeout.as_secs() });
+            ran(Ran::Program { args: spec.command[1..].to_vec(), copy, file_bytes: spec.limits.file_bytes.unwrap(), seconds: spec.limits.timeout.unwrap().as_secs() });
             return Ok(RunResult { started: true, ..self.ended.clone() });
         }
         let stage = spec.input.as_ref().unwrap();

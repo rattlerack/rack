@@ -14,8 +14,9 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::platform::{nothing_left, sandbox};
 
-pub const TESTS: [Test; 11] = [
+pub const TESTS: [Test; 12] = [
     ("an_export_is_held_to_its_bytes_and_to_files", an_export_is_held_to_its_bytes_and_to_files),
+    ("what_has_no_limit_goes_on", what_has_no_limit_goes_on),
     ("a_full_scratch_is_told_by_its_room_alone", a_full_scratch_is_told_by_its_room_alone),
     ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
     ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
@@ -30,7 +31,7 @@ pub const TESTS: [Test; 11] = [
 
 /// Small enough for a test host, and short.
 pub fn test_limits() -> Limits {
-    Limits { memory_bytes: 1 << 30, memory_by: MemoryBy::Rack, pids: 64, cpus: 2, scratch_bytes: 256 << 20, file_bytes: 128 << 20, output_bytes: 1 << 20, timeout: Duration::from_secs(60) }
+    Limits { memory_bytes: Some(1 << 30), memory_by: MemoryBy::Rack, pids: Some(64), cpus: Some(2), scratch_bytes: 256 << 20, file_bytes: Some(128 << 20), output_bytes: Some(1 << 20), timeout: Some(Duration::from_secs(60)) }
 }
 
 /// A host folder to bind, holding the files given.
@@ -69,11 +70,12 @@ pub fn cmd(script: &str) -> Vec<String> {
 fn watchdog_ends_timed_out_and_cancelled_runs() -> Outcome {
     let s = sandbox()?;
     let mut l = test_limits();
-    l.timeout = Duration::from_secs(2);
+    let most = Duration::from_secs(2);
+    l.timeout = Some(most);
     let started = Instant::now();
     let (res, _, _) = run(&s, Spec { command: cmd("sleep 600 & sleep 600 & wait"), limits: l, ..Spec::default() });
     assert!(res.timed_out && res.exit_code != 0, "timed out {}, exit {}", res.timed_out, res.exit_code);
-    assert!(started.elapsed() <= l.timeout + Duration::from_secs(5), "the timed-out run took {:?} to end", started.elapsed());
+    assert!(started.elapsed() <= most + Duration::from_secs(5), "the timed-out run took {:?} to end", started.elapsed());
     nothing_left(&s);
 
     let cancel = Cancel::new();
@@ -222,10 +224,37 @@ fn a_full_scratch_is_told_by_its_room_alone() -> Outcome {
     Ok(())
 }
 
+// Each command passes one small limit, which ends it or refuses it something. With no such limit, and all the others, it goes on.
+fn what_has_no_limit_goes_on() -> Outcome {
+    let s = sandbox()?;
+    type Case = (&'static str, fn(&mut Limits), fn(&mut Limits), &'static str);
+    let cases: [Case; 5] = [
+        ("time", |l| l.timeout = Some(Duration::from_secs(1)), |l| l.timeout = None, "sleep 2; echo went on"),
+        ("memory", |l| l.memory_bytes = Some(64 << 20), |l| l.memory_bytes = None, "perl -e 'my @a; push @a, \"x\" x 1e7 while @a < 20; sleep 1; print \"went on\\n\"'"),
+        ("processes", |l| l.pids = Some(8), |l| l.pids = None, "for i in $(seq 24); do sleep 1 & done; wait; [ $(jobs -p | wc -l) = 0 ] && echo went on"),
+        ("file size", |l| l.file_bytes = Some(1 << 20), |l| l.file_bytes = None, "head -c 4000000 /dev/zero > /scratch/big && echo went on"),
+        ("output", |l| l.output_bytes = Some(64 << 10), |l| l.output_bytes = None, "head -c 4000000 /dev/zero && echo && echo went on"),
+    ];
+    for (name, small, none, script) in cases {
+        let ran = |set: fn(&mut Limits)| {
+            let mut limits = test_limits();
+            set(&mut limits);
+            let (res, out, errs) = run(&s, Spec { command: cmd(script), limits, ..Spec::default() });
+            nothing_left(&s);
+            (res.exit_code == 0 && res.ended().is_none() && errs.is_empty() && out.ends_with("went on\n"), format!("{name}: {res:?} {errs:.300}"))
+        };
+        let ((held, how), (goes_on, why)) = (ran(small), ran(none));
+        assert!(!held, "a small limit did not hold: {how}");
+        assert!(goes_on, "no limit held: {why}");
+    }
+    Ok(())
+}
+
 // Stopped with rack, a sandbox does nothing, and its time limit does not run.
 fn a_frozen_sandbox_stands_still() -> Outcome {
     let s = sandbox()?;
-    let limits = Limits { timeout: Duration::from_secs(4), ..test_limits() };
+    let most = Duration::from_secs(4);
+    let limits = Limits { timeout: Some(most), ..test_limits() };
     let counts = "echo ready; for i in $(seq 20); do echo $i; sleep 0.1; done";
     let started = Instant::now();
     let (res, said) = announced(&s, counts, limits, |c| {
@@ -234,7 +263,7 @@ fn a_frozen_sandbox_stands_still() -> Outcome {
         c.freeze(false);
     });
     assert!(started.elapsed() > Duration::from_secs(5) && !res.timed_out && res.exit_code == 0, "{res:?}");
-    assert!(said.ends_with("20\n") && res.duration < limits.timeout, "{res:?} {said:?}");
+    assert!(said.ends_with("20\n") && res.duration < most, "{res:?} {said:?}");
     nothing_left(&s);
     Ok(())
 }

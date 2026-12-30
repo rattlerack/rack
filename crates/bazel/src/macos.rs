@@ -181,7 +181,7 @@ impl Sandbox {
         let moves = given.moves();
         // The watch ends a sandbox at its limit. One that starts processes faster than it is ended
         // meets this one, which macOS holds, but counts for the user as a whole.
-        let most = (users_processes()? as i64 + 2 * spec.limits.pids) as libc::rlim_t;
+        let most = spec.limits.pids.map(|pids| Ok::<_, Error>((users_processes()? as i64).saturating_add(pids.saturating_mul(2)) as libc::rlim_t)).transpose()?;
         let mut cmd = Command::new(SANDBOX_EXEC);
         cmd.args(args).env_clear().envs(env).current_dir("/").stdin(stdin(spec)?).stdout(Stdio::piped()).stderr(Stdio::piped());
         // SAFETY: the closure runs in the child between fork and exec, and calls only
@@ -192,7 +192,7 @@ impl Sandbox {
                 if libc::setpgid(0, 0) != 0 || libc::getrlimit(libc::RLIMIT_NPROC, &mut processes) != 0 {
                     return Err(io::Error::last_os_error());
                 }
-                let most = most.min(processes.rlim_max);
+                let most = most.map_or(processes.rlim_cur, |most| most.min(processes.rlim_max));
                 if libc::setrlimit(libc::RLIMIT_NPROC, &libc::rlimit { rlim_cur: most, rlim_max: most }) != 0 {
                     return Err(io::Error::last_os_error());
                 }

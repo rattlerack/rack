@@ -166,6 +166,9 @@ fn clean_absolute(p: &str) -> bool {
     p == "/" || (p.starts_with('/') && p[1..].split('/').all(|s| !s.is_empty() && s != "." && s != ".."))
 }
 
+/// The most that Bazel lets one action say, less than its own bound of 1 GiB.
+const MOST_SAID: i64 = (1 << 30) - 1024;
+
 impl Workspace {
     fn validate(&self, targets: &[String]) -> Result<()> {
         if self.toolchain.as_os_str().is_empty() || self.input.as_os_str().is_empty() {
@@ -256,7 +259,7 @@ impl Workspace {
             // Bazel leaves out all of an action's output past this size, 1 MiB by default, and a
             // proof's message can be longer. Half of what the sandbox may write leaves room for
             // the rest of the build's.
-            format!("--experimental_ui_max_stdouterr_bytes={}", (self.limits.output_bytes / 2).min((1 << 30) - 1024)),
+            format!("--experimental_ui_max_stdouterr_bytes={}", self.limits.output_bytes.map_or(MOST_SAID, |most| (most / 2).min(MOST_SAID))),
         ]);
         argv.extend(self.manifest.bazel.build_flags.iter().cloned());
         if let Some(r) = &self.results {

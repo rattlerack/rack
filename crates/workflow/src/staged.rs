@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_bazel::{Confine, LibraryProofs, Limits, MemoryBy, Outcome, can_repo};
+use rack_bazel::{Confine, LibraryProofs, Limits, Outcome, can_repo};
 use rack_progress::Progress;
 use rack_failure::{Code, Detail, Error, Failure, Place, Result};
 use rack_project::{BUILD_FILE, CrateCode, Foreign, Linked, Shown, Staging, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, RAN_OUT, RAN_SAID, SCRIPT_FILE, Member, NoVerdict, STATE_DIR, Workspace, member_path};
@@ -883,11 +883,10 @@ impl Staged {
 
     /// What a build of the member `name` is told besides its files, in words to compare. The jobs come from the processors
     /// that rack may run on, and the rest is the same for every build of this rack. The memory that Bazel plans for only orders its
-    /// steps, and the bounds of the memory and the scratch only let a build end or not. So one that was made under others
-    /// is still the one that would be made now, and they are left out.
+    /// steps, and a limit only lets a build end or not. So one that was made under others is still the one that would be made
+    /// now, and they are left out.
     pub(crate) fn options(&self, name: &str) -> String {
-        let limits = Limits { memory_bytes: 0, memory_by: MemoryBy::Rack, scratch_bytes: 0, ..self.limits };
-        format!("{} jobs={} {limits:?}", self.label(name, name), self.jobs)
+        format!("{} jobs={}", self.label(name, name), self.jobs)
     }
 
     /// The libraries asked for that nothing in the run would link: `stage` holds their sources.

@@ -271,9 +271,9 @@ impl Cgroups {
         let mut op = Op { dir, procs: None };
         let made = (|| {
             let settings = [
-                ("memory.max", l.memory_bytes.to_string()),
-                ("pids.max", l.pids.to_string()),
-                ("cpu.max", format!("{} {CPU_PERIOD}", l.cpus as i64 * CPU_PERIOD)),
+                ("memory.max", l.memory_bytes.map_or(NONE.into(), |n| n.to_string())),
+                ("pids.max", l.pids.map_or(NONE.into(), |n| n.to_string())),
+                ("cpu.max", format!("{} {CPU_PERIOD}", l.cpus.map_or(NONE.into(), |n| (i64::from(n) * CPU_PERIOD).to_string()))),
             ];
             for (file, value) in settings {
                 set(&op.dir.join(file), &value)?;
@@ -282,7 +282,7 @@ impl Cgroups {
             // not account swap has no file, and no swap to bound.
             let swap = op.dir.join("memory.swap.max");
             match fs::metadata(&swap) {
-                Ok(_) => set(&swap, "0")?,
+                Ok(_) => set(&swap, if l.memory_bytes.is_some() { "0" } else { NONE })?,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot inspect {}", swap.display()))),
             }
@@ -304,6 +304,9 @@ impl Cgroups {
         }
     }
 }
+
+/// What a cgroup's file holds where there is no limit.
+const NONE: &str = "max";
 
 /// Writes a cgroup limit and reads it back.
 fn set(path: &Path, value: &str) -> Result<()> {

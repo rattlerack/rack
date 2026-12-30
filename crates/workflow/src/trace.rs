@@ -140,7 +140,7 @@ fn trace_in(e: &Env, pr: &Prepared, asked: &Asked, list: Option<String>, stdout:
     let report = tracer.read("report", rows.as_deref(), &written, e.limits.output_bytes)?;
     let report = String::from_utf8(report).map_err(|err| Error::wrap(Code::Internal, err, "the tracer's report is not text"))?;
     if let Some(viewer) = &asked.viewer {
-        rack_project::write_file_atomic(viewer, &tracer.read("json", None, &written, VIEWER_BYTES)?, 0o644)?;
+        rack_project::write_file_atomic(viewer, &tracer.read("json", None, &written, Some(VIEWER_BYTES))?, 0o644)?;
     }
     step.done(count_of(report.lines().count(), "line"));
     Ok(Traced { program: name, status, stopped, as_built: asked.as_built, notes, report, viewer: asked.viewer.clone() })
@@ -246,7 +246,7 @@ impl Tracer<'_> {
     }
 
     /// What the tracer says of the trace in a folder.
-    fn read(&self, command: &str, number: Option<&str>, written: &Path, output_bytes: i64) -> Result<Vec<u8>> {
+    fn read(&self, command: &str, number: Option<&str>, written: &Path, output_bytes: Option<i64>) -> Result<Vec<u8>> {
         let trace = format!("{GIVEN_PATH}/{WRITTEN}/{TRACE}");
         let words: Vec<&str> = [command, &trace].into_iter().chain(number).collect();
         let (res, out, said) = self.run(&words, (WRITTEN, written), Limits { output_bytes, ..self.e.limits }, Spec::default())?;
@@ -287,7 +287,7 @@ fn run_copy(e: &Env, s: &dyn Confine, name: &str, input: PathBuf, trace: &Path, 
     let mut command = vec![format!("{}{WORKSPACE_PATH}/{name}", s.root())];
     command.extend(args.iter().cloned());
     let tail = Arc::new(Mutex::new(Tail { to: stderr, end: vec![] }));
-    let limits = Limits { file_bytes: TRACE_BYTES, ..e.run_limits };
+    let limits = Limits { file_bytes: Some(TRACE_BYTES), ..e.run_limits };
     let spec = Spec { input: Some(input), kept: Some(trace.to_path_buf()), command, stdout: Some(stdout), stderr: Some(tail.clone()), limits, announce: Some(Arc::new(|| ())), ..Spec::default() };
     let res = s.run(e.cancel, &spec)?;
     if res.cancelled {
