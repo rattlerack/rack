@@ -12,7 +12,7 @@ use std::process::Command;
 use rack_failure::{Code, Error, Result};
 use rack_schema::{EntryVersion, ROOT_FOLDER};
 
-use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, in_can, miscased, policy_error};
+use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, Extent, in_can, miscased, policy_error};
 
 /// One file of a can's source tree, by its path relative to the can's root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +99,8 @@ fn walk(root: &Path, dir: &Path, skip: &dyn Fn(&str) -> bool, files: &mut Vec<Fi
         if !ft.is_file() {
             return Err(policy_error(RULE_FILES, &rel, format!("{rel} is not a regular file")));
         }
-        if meta.permissions().mode() & 0o111 != 0 {
+        // What only a build script reads may be a program of its own, such as a configure. The archive has it as any other file.
+        if meta.permissions().mode() & 0o111 != 0 && in_can(&rel) {
             return Err(policy_error(RULE_FILES, &rel, format!("{rel} is executable: a can holds no executable file")));
         }
         if meta.len() > MAX_FILE_BYTES as u64 {
@@ -276,6 +277,12 @@ impl Git {
         Ok(entries)
     }
 
+    /// The files of the folder `self.dir`, by their paths from it, that git has or would add: not those that it is told to ignore.
+    pub(crate) fn listed(&self) -> Result<Vec<String>> {
+        let out = self.run(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
+        Ok(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    }
+
     /// Whether HEAD names a branch that does not exist yet, as in a new repository.
     fn has_no_commit(&self) -> Result<bool> {
         let Ok(branch) = self.run(&["symbolic-ref", "HEAD"]) else { return Ok(false) };
@@ -285,8 +292,8 @@ impl Git {
 
     /// How the can files `t`, read from this repository's folder `self.dir`, differ from the
     /// ones that HEAD has there: their bytes and modes, whatever git's index, filters and
-    /// configuration say of them. `in_can` says which of a commit's paths are the can's.
-    pub fn compare(&self, t: &Tree, in_can: &dyn Fn(&str) -> bool) -> Result<Compared> {
+    /// configuration say of them.
+    pub fn compare(&self, t: &Tree) -> Result<Compared> {
         let prefix = self.run(&["rev-parse", "--show-prefix"])?;
         let prefix = String::from_utf8_lossy(prefix.strip_suffix(b"\n").unwrap_or(&prefix)).into_owned();
         let commit = match self.run(&["rev-parse", "--verify", "HEAD^{commit}"]) {
@@ -294,13 +301,15 @@ impl Git {
             Err(_) if self.has_no_commit()? => return Ok(Compared::NoCommit),
             Err(e) => return Err(e),
         };
-        let mut entries: BTreeMap<String, Entry> =
-            self.entries(&commit, &prefix, true)?.into_iter().filter(|e| in_can(&e.path)).map(|e| (e.path.clone(), e)).collect();
+        let entries = self.entries(&commit, &prefix, true)?;
+        // The files here say whether there is a build script: where the commit lacks it, that is the difference to tell.
+        let extent = Extent::of(entries.iter().map(|e| e.path.as_str()).chain(t.files.iter().map(|f| f.path.as_str())));
+        let mut entries: BTreeMap<String, Entry> = entries.into_iter().filter(|e| extent.has(&e.path)).map(|e| (e.path.clone(), e)).collect();
         let mut differences = Vec::new();
         for f in &t.files {
             let state = match entries.remove(&f.path) {
                 None => FileState::NotCommitted,
-                Some(e) if e.kind != "blob" || e.mode != "100644" => FileState::Mode,
+                Some(e) if e.kind != "blob" || !(e.mode == "100644" || (e.mode == "100755" && !in_can(&e.path))) => FileState::Mode,
                 Some(e) if self.run(&["cat-file", "blob", &e.object])? != f.data => FileState::Changed,
                 Some(_) => continue,
             };
@@ -355,7 +364,8 @@ impl Git {
                 return Err(policy_error(RULE_FILES, top, format!("{top} differs only in case from {want}, a can's own")));
             }
         }
-        let files = self.read_files(entries.into_iter().filter(|e| in_can(&e.path)).collect(), "")?;
+        let extent = Extent::of(entries.iter().map(|e| e.path.as_str()));
+        let files = self.read_files(entries.into_iter().filter(|e| extent.has(&e.path)).collect(), "")?;
         if files.is_empty() {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
         }
@@ -394,8 +404,8 @@ impl Git {
             }
             match mode.as_str() {
                 "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is a link: a can holds regular files only"))),
-                "100755" => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is executable: a can holds no executable file"))),
-                "100644" => {}
+                "100755" if in_can(&p) => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is executable: a can holds no executable file"))),
+                "100644" | "100755" => {}
                 _ => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} has git mode {mode}, not a regular file's"))),
             }
             if files.len() >= MAX_FILES {

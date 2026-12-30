@@ -9,30 +9,6 @@ use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
 use rack_schema::{Manifest, CanRecord, ReadFrom, ToolchainBazel, ToolchainManifest, ToolchainTools};
 
-/// The files a can may hold at its root (section 8.4).
-const CAN_TOP_FILES: [&str; 6] = [MANIFEST_FILE, MODULE_FILE, BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
-
-/// Whether a can may hold a file at `p`: one of its root files, Rattle or Rust source under
-/// src/, or AnTT under specs/, proofs/ or lemmas/. A BUILD or .bzl file anywhere else, a build
-/// script or any other file is refused: a can brings no rules of its own.
-fn allowed_can_path(p: &str) -> bool {
-    let Some((top, _)) = p.split_once('/') else {
-        return CAN_TOP_FILES.contains(&p);
-    };
-    let ext = extension(p);
-    match top {
-        "src" => ext == ".rt" || ext == ".rs",
-        "specs" | "proofs" | "lemmas" => ext == ".antt",
-        _ => false,
-    }
-}
-
-/// Go's path.Ext: the suffix from the last '.' of the last element.
-fn extension(p: &str) -> &str {
-    let base = p.rsplit('/').next().unwrap_or(p);
-    base.rfind('.').map_or("", |i| &base[i..])
-}
-
 /// What generation reads of a toolchain: its id, which is also its module's version, and its module,
 /// which the schema fixes as rattle.
 pub fn generation_toolchain(id: &str) -> ToolchainManifest {
@@ -66,14 +42,41 @@ pub(crate) fn go_map(m: &std::collections::BTreeMap<String, String>) -> String {
 /// rack generates from that rack.toml. It fails with INTEGRITY. `archive` is the open file
 /// [`rack_transport::Cas::open`] checked against the record's digest, so the bytes checked here
 /// are the bytes it checked.
-pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> Result<()> {
+pub fn check_can_archive(archive: impl Read, r: &CanRecord, scratch: &Path) -> Result<CanFacts> {
     let dest = temp_path(scratch, "can-")?;
-    let result = unpack_can(archive, r, &dest).and_then(|m| match m.kind.as_str() {
-        "lib" => Ok(()),
+    let result = unpack_can(archive, r, &dest).and_then(|facts| match facts.manifest.kind.as_str() {
+        "lib" => Ok(facts),
         _ => Err(is_program(r)),
     });
     let _ = rack_project::remove_tree(&dest);
     result
+}
+
+/// What rack reads of a can whose archive it checks.
+#[derive(Debug, Clone)]
+pub struct CanFacts {
+    pub manifest: Manifest,
+    pub shown: rack_project::Shown,
+    /// What its BUILD.bazel says of the foreign code below it.
+    pub named: rack_project::Linked,
+}
+
+/// What is known of the cans of a graph, by name.
+pub type Cans = std::collections::BTreeMap<String, CanFacts>;
+
+/// The foreign code of each of these cans, with that of the cans that it is made of. What its build script uses is no part of it.
+pub(crate) fn foreign_code_of(cans: &Cans) -> rack_project::CanCode {
+    let of = |name: &String| {
+        let (mut found, mut met, mut next) = (rack_project::Foreign::default(), std::collections::BTreeSet::new(), vec![name.clone()]);
+        while let Some((name, can)) = next.pop().and_then(|n| cans.get_key_value(&n)) {
+            if met.insert(name) {
+                found.add(name, can.shown);
+                next.extend(can.manifest.is_made_of(ReadFrom::Registry).cloned());
+            }
+        }
+        (name.clone(), found)
+    };
+    cans.keys().map(of).collect()
 }
 
 /// The refusal of a program where a library is needed.
@@ -109,14 +112,16 @@ fn bad(r: &CanRecord, message: impl std::fmt::Display) -> Error {
 }
 
 /// Unpacks a can archive into the new folder `dest`, checked as [`check_can_archive`] does, whatever its kind, and returns
-/// its manifest. What a failure leaves of the folder is not a can.
-pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Result<Manifest> {
+/// what is read of it. What a failure leaves of the folder is not a can. Which foreign code its BUILD.bazel names of the cans below it is
+/// taken as it says: whether it is so is told where those are at hand.
+pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Result<CanFacts> {
     let key = rack_registry::key(&r.name, &r.version);
     let bad = |message: String| bad(r, message);
     let files = rack_transport::extract(archive, dest, rack_transport::CAN_LIMITS, &format!("{}-{}", r.name, r.version))
         .map_err(|e| Error::wrap(e.code, e, format!("can {key} does not unpack safely")).with("can", key.clone()))?;
+    let script = files.iter().any(|file| file.path == rack_project::SCRIPT_FILE);
     for file in &files {
-        if !allowed_can_path(&file.path) {
+        if rack_publish::check_path(&file.path, script).is_err() {
             return Err(bad(format!("holds {}, which a can may not", file.path)));
         }
     }
@@ -133,13 +138,16 @@ pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Resu
         return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));
     }
     let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
-    let want_build = rack_project::generate_build(&m, rack_project::project_shows(dest)?)?;
+    let shown = rack_project::project_shows(dest)?;
+    let (mut linked, named) = (rack_project::Linked::alone(&m.name, shown), rack_project::Linked::named_in(&read(BUILD_FILE)?));
+    linked.extend_beyond(&|name| name == m.name, &named);
+    let want_build = rack_project::generate_build_over(&m, shown, &linked)?;
     for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
         if read(name)? != want {
             return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml and sources")));
         }
     }
-    Ok(m)
+    Ok(CanFacts { manifest: m, shown, named })
 }
 
 /// A path for a new temporary folder in `parent`, which does not exist yet.

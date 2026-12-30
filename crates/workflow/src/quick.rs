@@ -736,6 +736,9 @@ fn project_key(toolchain_key: &str, lock: &[u8], st: &Staged) -> Result<String> 
             }
         }
     }
+    for (can, script) in st.scripts.iter().filter(|(name, _)| st.workspace.by_name(name).is_none()) {
+        left.push_str(&format!("the can {can} left {}\n", script.left()?));
+    }
     Ok(rack_project::sha256(format!("{all}{left}").as_bytes()))
 }
 

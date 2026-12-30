@@ -313,7 +313,7 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
 fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir: &Path, opts: InstallOptions) -> Result<(Manifest, Made)> {
     let key = key(&record.name, &record.version);
     let step = e.progress.begin("source");
-    let m = unpack_can(fetch(e, record, opts.offline)?, record, dir)?;
+    let m = unpack_can(fetch(e, record, opts.offline)?, record, dir)?.manifest;
     check_program(&m, || format!("add it to a project: `rack add {key}`"))?;
     check_host(e, &m)?;
     crate::without::check_program(&m.name, &m.version, dir, &e.manager.host.platform())?;
@@ -341,7 +341,9 @@ fn spare_tests(dir: &Path, mut m: Manifest, toolchain: &rack_schema::ToolchainMa
     m.test_dependencies.clear();
     let at = dir.join(rack_project::MANIFEST_FILE);
     let text = fs::read(&at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))?;
-    let build = rack_project::generate_build(&m, rack_project::project_shows(dir)?)?;
+    // It names the foreign code below the program as the can's own file does, and the tests have no more any longer.
+    let program = rack_project::Linked::named_in(&fs::read(dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))?).program;
+    let build = rack_project::generate_build_over(&m, rack_project::project_shows(dir)?, &rack_project::Linked { tests: program.clone(), program })?;
     let files = [(rack_project::MANIFEST_FILE, rack_project::edit_manifest(&text, &m)?), (rack_project::MODULE_FILE, rack_project::generate_module(&m, toolchain)?), (rack_project::BUILD_FILE, build)];
     for (name, data) in files {
         fs::write(dir.join(name), data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {name}")))?;
@@ -382,8 +384,17 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
     let graph: Vec<LockedCan> = cans.iter().map(|c| LockedCan { name: c.name.clone(), version: c.version.clone(), archive_sha256: c.archive.sha256.clone(), dependencies: c.dependencies.clone() }).collect();
     st.releases = frozen_releases(&d);
     st.expect = Some(graph.clone());
-    let held = fetch_and_check(e, p, cat, &graph, opts.offline)?;
+    let (held, facts) = fetch_and_check(e, p, cat, &graph, opts.offline)?;
     st.cas_dir = Some(held.dir.clone());
+    st.code = st.workspace.code(&st.top, &crate::archive::foreign_code_of(&facts))?;
+    let (shown, linked) = &st.code[&m.name];
+    if rack_project::generate_build_over(m, *shown, linked)? != fs::read(p.dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))? {
+        return Err(Error::new(Code::Integrity, format!("can {} has a BUILD.bazel that does not name the crates below it that have foreign code", key(&record.name, &record.version))));
+    }
+    crate::scripts::check_toolchain(&p.dir, &st.workspace, inst)?;
+    crate::scripts::check_toolchain_for_cans(&facts, inst)?;
+    st.cans = facts;
+    st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, opts.verify, &|| Ok(()), &|run, result| crate::frozen::SCRIPT_REPORTS.keep(p, run, result))?;
     let made = build_frozen(e, &mut st, p, inst, cat, cans.into_iter().chain([record]), opts);
     held.release();
     made

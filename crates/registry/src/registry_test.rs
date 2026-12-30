@@ -92,7 +92,7 @@ fn materialize_is_deterministic_and_complete() {
     let read = |n: &str| {
         let dir = home.path().join(n).join("registry");
         fs::create_dir_all(dir.parent().unwrap()).unwrap();
-        materialize(&dir, &d.exposed(&c), &test_toolchain(), "/cas").unwrap();
+        materialize(&dir, &d.exposed(&c), &test_toolchain(), &Sources { cas_dir: "/cas", ..Sources::default() }).unwrap();
         read_tree(&dir)
     };
     let (a, b) = (read("a"), read("b"));
@@ -113,7 +113,7 @@ fn materialize_is_deterministic_and_complete() {
     ];
     assert_eq!(a.keys().collect::<Vec<_>>(), want.iter().collect::<Vec<_>>());
     assert_eq!(a["modules/can.base/metadata.json"], r#"{"homepage":"https://cans.test/base","maintainers":[],"versions":["1.0.0","1.1.0"],"yanked_versions":{}}"#);
-    assert_eq!(materialize(home.path(), &[], &test_toolchain(), "/cas").unwrap_err().code, Code::Io, "over an existing folder");
+    assert_eq!(materialize(home.path(), &[], &test_toolchain(), &Sources::default()).unwrap_err().code, Code::Io, "over an existing folder");
 }
 
 // T04's resolution failures that the catalog alone decides.

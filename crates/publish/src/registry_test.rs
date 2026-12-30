@@ -491,27 +491,13 @@ fn test_publication_refusals_at_review() {
             RULE_FILES,
         ),
         (
-            "FFI",
+            "a crate of Rust",
             |f| {
                 f.submit(
                     &lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]),
                     "alice",
                     Some(&edited("src/lib.rt", |mut b| {
-                        b.extend_from_slice(b"extern \"C\" { fn write(); }\n");
-                        b
-                    })),
-                )
-            },
-            RULE_FOREIGN,
-        ),
-        (
-            "FFI behind a quote in a proof text",
-            |f| {
-                f.submit(
-                    &lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]),
-                    "alice",
-                    Some(&edited("src/lib.rt", |mut b| {
-                        b.extend_from_slice("fn f() ensures { -- \"\n\u{22a4} } {}\nextern \"C\" { fn write(); }\n".as_bytes());
+                        b.extend_from_slice(b"extern \"Rust\" { fn write(); }\n");
                         b
                     })),
                 )

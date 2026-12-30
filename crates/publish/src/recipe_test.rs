@@ -192,7 +192,7 @@ fn test_what_refuses_a_recipe() {
             &format!("{name} at the repository's root is a commit, not a file"),
         );
     }
-    refused(&|o| write_file(&o.join("checker/src/ffi.rt"), b"extern \"C\" {}\n"), RULE_FOREIGN, "the word extern");
+    refused(&|o| write_file(&o.join("checker/src/ffi.rt"), b"extern \"Rust\" {}\n"), RULE_FOREIGN, "only rustc links");
 }
 
 // The index holds each recipe for the version that names it, and what a version was published by stays.

@@ -134,7 +134,7 @@ pub(crate) fn library(f: &Fixture, source: &str) -> PathBuf {
 fn write_generated(f: &Fixture, dir: &Path) {
     let p = f.open(dir);
     let w = rack_project::Workspace::alone(rack_project::read_manifest(dir).unwrap(), vec![]).unwrap();
-    let g = p.read_generated(&w, &generation_toolchain("0.1.0")).unwrap().remove(0);
+    let g = p.read_generated(&w, &generation_toolchain("0.1.0"), None).unwrap().remove(0);
     p.close().unwrap();
     std::fs::write(dir.join(rack_project::BUILD_FILE), g.want_build).unwrap();
 }

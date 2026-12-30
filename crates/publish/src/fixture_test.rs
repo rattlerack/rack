@@ -34,7 +34,7 @@ pub(crate) fn new_toolchain(id: &str) -> FixtureToolchain {
 /// A valid library can for the toolchain, the fixture registry's library with its name, version
 /// and dependencies.
 pub(crate) fn lib_tree(toolchain: &ToolchainManifest, name: &str, version: &str, deps: &[(&str, &str)]) -> Tree {
-    let lib = Library {
+    let lib = Library { build_deps: Default::default(), more: Default::default(),
         name: name.into(),
         version: version.into(),
         deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),

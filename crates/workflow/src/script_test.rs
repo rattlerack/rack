@@ -49,6 +49,15 @@ impl Confine for Machine {
             announce();
             return Ok(RunResult { started: true, ..RunResult::default() });
         }
+        let module = fs::read_to_string(stage.join("MODULE.bazel")).unwrap_or_default();
+        if spec.command.iter().any(|w| w == "mod") && module.contains("bazel_dep(name = \"can.crc\"") {
+            // app uses the can crc, whose script uses the can tool, which has one of its own.
+            let can = |name: &str, uses: &str| format!(r#"{{"key":"can.{name}@1.0.0","name":"can.{name}","dependencies":[{{"key":"rattle@_","name":"rattle","unexpanded":true}}{uses}]}}"#);
+            let crc = can("crc", &format!(",{}", can("tool", "")));
+            let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{{"key":"rattle@_","name":"rattle","dependencies":[]}},{crc}]}}"#);
+            spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
+            return Ok(RunResult::default());
+        }
         if spec.command.iter().any(|w| w == "mod") && stage.join(".rack/members").exists() {
             // The workspace's own graph: app uses mid, and mid uses floor.
             let node = |name: &str, uses: Option<&str>| {
@@ -68,11 +77,22 @@ impl Confine for Machine {
             }
             return self.bazel.run(cancel, spec);
         }
+        let of_can = |name: &str| {
+            let archives = spec.cas.iter().flat_map(|cas| fs::read_dir(cas.join("sha256")).unwrap());
+            archives.filter_map(|e| rack_transport::read_member(fs::File::open(e.unwrap().path()).unwrap(), &format!("{name}-1.0.0/build.rt"), 1 << 20).ok().flatten()).next()
+        };
         assert!(spec.command.iter().any(|w| w == "--norun_validations"), "no proof is asked of a build script: {:?}", spec.command);
         self.compiled.lock().unwrap().push(programs.iter().map(|p| p.rsplit('/').next().unwrap().split('.').next().unwrap()).collect::<Vec<_>>().join(" "));
         let out = spec.export_dir.as_ref().unwrap();
         for result in programs {
             let name = result.rsplit('/').next().unwrap().split('.').next().unwrap();
+            if result.contains("/external/") && !stage.join(".rack/members").join(name).exists() {
+                assert!(spec.command.contains(&format!("@@can.{name}+//:{name}.build_script.program")), "{:?}", spec.command);
+                let to = out.join("results").join(result);
+                fs::create_dir_all(to.parent().unwrap()).unwrap();
+                fs::write(to, of_can(name).expect("the can has a script")).unwrap();
+                continue;
+            }
             let folder = [stage.join(".rack/members").join(name), stage.clone()].into_iter().find(|d| d.exists()).unwrap();
             assert!(fs::read_to_string(folder.join("BUILD.bazel")).unwrap().contains(&format!("rattle_build_script(\n    name = \"{name}.build_script\"")));
             let to = out.join("results").join(result);
@@ -378,4 +398,140 @@ fn the_script_of_a_member_runs_after_those_of_what_it_is_compiled_with() {
     fs::write(top.join("crates/a/src/more.rt"), "").unwrap();
     assert_eq!(ready(false), ("mid".into(), "mid".into()));
     assert_eq!(ready(true), both);
+}
+
+/// A project that uses the can crc, which has C and a build script. That script is compiled with the can tool, which has one of its own.
+fn over_a_can(script: &str) -> Scripted {
+    let s = Scripted::new("true");
+    fs::remove_file(s.dir.join("build.rt")).unwrap();
+    let runs = s.runs.display();
+    let mut tool = rack_registrytest::Library::new("tool", "1.0.0", &[], "/// One.\npub fn one() -> u8 { 1 }\n".into(), &["0.1.0"]);
+    tool.more.insert("build.rt".into(), format!("#!/bin/sh\necho tool >> '{runs}'\necho cargo::rerun-if-changed=build.rt\n"));
+    let mut crc = rack_registrytest::Library::new("crc", "1.0.0", &[], "mod ffi;\n/// Two.\npub fn two() -> u8 { 2 }\n".into(), &["0.1.0"]);
+    crc.build_deps.insert("tool".into(), "1.0.0".into());
+    for (file, text) in [("build.rt", format!("#!/bin/sh\nset -eu\necho crc >> '{runs}'\n{script}\n")), ("c/crc.c", "int crc;\n".into()), ("src/ffi.rt", "unsafe extern \"C\" { fn crc32(); }\n".into())] {
+        crc.more.insert(file.into(), text);
+    }
+    s.f.publish(&[tool, crc]);
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    m.dependencies.insert("crc".into(), "1.0.0".into());
+    s.write("rack.toml", &m.text());
+    s
+}
+
+fn ran_in_order(s: &Scripted) -> String {
+    fs::read_to_string(&s.runs).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+const COMPILES: &str = "cat c/crc.c > \"$OUT_DIR/libcrc.a\"; pwd > \"$OUT_DIR/where\"; echo dirty > c/crc.c; echo $CARGO_PKG_VERSION\necho cargo::rustc-link-search=$OUT_DIR; echo cargo::rustc-link-lib=static=crc; echo cargo::warning=nobody here can mend this; echo cargo::rerun-if-changed=build.rt";
+
+#[test]
+fn the_script_of_a_can_runs_in_a_copy_and_its_results_reach_the_can() {
+    let s = over_a_can(COMPILES);
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    assert_eq!(ran_in_order(&s), "", "rack lock runs no script");
+    let written = fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap();
+    assert!(written.contains("    cc_deps = [],\n") && written.contains("    axioms = [\n        \"crc\",\n    ],\n"), "{written}");
+    let r = s.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap();
+    assert_eq!((ran_in_order(&s), r.built[0].verdict), ("tool crc".into(), Some(true)));
+    // The can is read from a folder, and no other release of it.
+    let source: String = s.read(".rack/registry/modules/can.crc/1.0.0/source.json").unwrap();
+    assert!(source.contains("\"type\":\"local_path\"") && source.contains("/.rack/cans/crc\""), "{source}");
+    assert_eq!(s.read(".rack/cans/crc/.rack/ran/out/libcrc.a").unwrap(), "int crc;\n");
+    assert_eq!(s.read(".rack/cans/crc/c/crc.c").unwrap(), "int crc;\n", "what the script did to its own copy is in the can");
+    assert_eq!(s.read(".rack/cans/crc/.rack/ran/said").unwrap().lines().next(), Some("1.0.0"));
+    assert!(s.read(".rack/cans/crc/BUILD.bazel").unwrap().contains("ran_in = \".rack/ran/out\""));
+    assert!(!s.read(".rack/cans/crc/.rack/ran/out/where").unwrap().contains("/cas/") && !s.f.said().contains("nobody here can mend"), "{}", s.f.said());
+    // Nothing changed.
+    let r = s.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap();
+    assert!(ran_in_order(&s).is_empty() && r.built[0].unchanged_since.is_some(), "{r:?}");
+    // From scratch each runs from its archive's own files again.
+    let r = s.on(|e, dir| verify(e, dir, &Pick::Here, false, None)).0.unwrap();
+    assert_eq!((ran_in_order(&s), r.scripts.join(" ")), ("tool crc".into(), "crc tool".into()));
+    assert_eq!(s.read(".rack/cans/crc/.rack/ran/out/libcrc.a").unwrap(), "int crc;\n");
+    let report = fs::read_to_string(&r.trust_report_path).unwrap();
+    assert!(report.contains("- rack ran the build script of the can crc 1.0.0 for this build outside the sandbox"), "{report}");
+}
+
+#[test]
+fn a_script_of_a_can_that_fails_names_the_can() {
+    let s = over_a_can("echo no zlib; exit 4");
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    let e = s.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap_err();
+    assert!(e.code == Code::BuildFailed && e.to_string().contains("the build script of crc failed, with status 4"), "{e}");
+    assert_eq!((e.text("file"), e.text("diagnostics").map(str::trim_end)), (Some("build.rt of the can crc"), Some("no zlib")));
+}
+
+// Somebody has BUILD.bazel name no foreign code, with the seal and the lock's digest made to fit. What the project's own files show does not
+// tell, and the can's source does.
+#[test]
+fn a_file_that_hides_the_foreign_code_of_a_can_is_never_used() {
+    let s = over_a_can(COMPILES);
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    let m = rack_project::read_manifest(&s.dir).unwrap();
+    let hidden = rack_project::generate_build(&m, rack_project::project_shows(&s.dir).unwrap()).unwrap();
+    let (was, lock) = (fs::read(s.dir.join("BUILD.bazel")).unwrap(), fs::read_to_string(s.dir.join("rack.lock")).unwrap());
+    let digest = rack_project::sha256(&was);
+    assert!(lock.matches(&digest).count() == 1 && was != hidden);
+    s.write("BUILD.bazel", std::str::from_utf8(&hidden).unwrap());
+    s.write("rack.lock", &lock.replace(&digest, &rack_project::sha256(&hidden)));
+    for (what, r) in [("rack build", s.on(|e, dir| build(e, dir, &Pick::Here, false).map(drop)).0), ("rack verify", s.on(|e, dir| verify(e, dir, &Pick::Here, false, None).map(drop)).0)] {
+        want_code(what, r, Code::StaleLock, "BUILD.bazel does not name the crates below it that have foreign code as their sources have it: run `rack lock`");
+    }
+    assert_eq!(ran_in_order(&s), "");
+}
+
+// Its author's own check: the script runs from nothing, and the can has the files that it reads.
+#[test]
+fn a_crate_with_c_and_a_script_is_prepared_with_its_files() {
+    let s = Scripted::new("true");
+    let dir = s.f.project("crc", "lib");
+    let runs = s.runs.display();
+    for (file, text) in [
+        ("build.rt", format!("#!/bin/sh\nset -eu\necho crc >> '{runs}'\nls \"$OUT_DIR\"\ncat c/crc.c > \"$OUT_DIR/libcrc.a\"\necho cargo::rustc-link-search=$OUT_DIR; echo cargo::rustc-link-lib=static=crc; echo cargo::rerun-if-changed=c\n")),
+        ("c/crc.c", "int crc;\n".into()),
+        ("src/ffi.rt", "unsafe extern \"C\" { fn crc32(); }\n".into()),
+        (".gitignore", "target\n".into()),
+    ] {
+        fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        fs::write(dir.join(file), text).unwrap();
+    }
+    let source = fs::read_to_string(dir.join("src/lib.rt")).unwrap();
+    fs::write(dir.join("src/lib.rt"), source + "\nmod ffi;\n").unwrap();
+    let m = rack_project::read_manifest(&dir).unwrap();
+    fs::write(dir.join("BUILD.bazel"), rack_project::generate_build(&m, rack_project::project_shows(&dir).unwrap()).unwrap()).unwrap();
+    lock_by_hand(&s.f, &dir);
+    let out = s.f.temp("prepared");
+    let made = s.on(|e, _| can_prepare(e, &dir, &out)).0.unwrap();
+    assert_eq!(ran_in_order(&s), "crc");
+    assert_eq!(s.read(".rack/ran/out/libcrc.a").unwrap(), "int crc;\n");
+    let mut names = vec![];
+    for e in tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&made.archive_path).unwrap())).entries().unwrap() {
+        names.push(e.unwrap().path().unwrap().strip_prefix("crc-0.1.0").unwrap().to_string_lossy().into_owned());
+    }
+    assert!(["build.rt", "c/crc.c", "src/ffi.rt"].iter().all(|f| names.iter().any(|n| n == f)) && !names.iter().any(|n| n.contains(".gitignore") || n.contains("rack.lock")), "{names:?}");
+}
+
+// The registry's own check runs the scripts from nothing too, and holds BUILD.bazel against the sources of the cans below.
+#[test]
+fn the_registry_runs_the_scripts_and_tells_foreign_code_that_is_not_named() {
+    let s = over_a_can(COMPILES);
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    let cat = s.f.manager.catalog(&s.f.cancel, false).unwrap();
+    let release = |name: &str| rack_registry::Release { record: crate::consumer::record_of(&cat, name, "1.0.0").unwrap().clone(), yanked: false };
+    let proved = |s: &Scripted| {
+        s.on(|e, dir| {
+            let inst = e.manager.use_toolchain(e.cancel, "0.1.0")?;
+            let req = rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![release("tool"), release("crc")], cas: e.manager.dirs.cas() };
+            let r = registry_prove(e, &inst, None, &req);
+            inst.release()?;
+            r
+        })
+        .0
+    };
+    assert_eq!(proved(&s).unwrap().graph.len(), 2);
+    assert_eq!((ran_in_order(&s), s.read(".rack/cans/crc/.rack/ran/out/libcrc.a").as_deref()), ("tool crc".into(), Some("int crc;\n")));
+    let m = rack_project::read_manifest(&s.dir).unwrap();
+    s.write("BUILD.bazel", std::str::from_utf8(&rack_project::generate_build(&m, rack_project::project_shows(&s.dir).unwrap()).unwrap()).unwrap());
+    want_code("a BUILD.bazel that hides it", proved(&s), Code::Policy, "does not name the crates below it that have foreign code");
 }

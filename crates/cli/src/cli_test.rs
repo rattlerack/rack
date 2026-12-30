@@ -700,7 +700,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     f.cli(0, &["toolchain", "install", "0.1.0"]);
 
     // A library, in a repository of its own, that its owner lists in the index.
-    let lib = rack_registrytest::Library {
+    let lib = rack_registrytest::Library { build_deps: Default::default(), more: Default::default(),
         name: "hexbite".into(),
         version: "1.0.0".into(),
         deps: Default::default(),

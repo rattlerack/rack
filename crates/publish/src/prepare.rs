@@ -7,13 +7,13 @@ use rack_failure::{Code, Error, Result};
 use rack_schema::{EntryVersion, Manifest, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
-use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, check_can, in_can, miscased, policy_error};
+use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, Extent, check_can, in_can, miscased, policy_error};
 use crate::snapshot::{prepare_out, unwritable};
 use crate::state::create_file;
 use crate::tree::{Compared, Git, Tree, read_dir};
 
 /// Reads a library project's can tree: the root files a can may have and everything in its
-/// folders ([`in_can`]). What else the project has is not the can's: [`left_out`] names it. A
+/// folders ([`in_can`]), and beside a build script every other file that git has or would add ([`Extent`]). What else the project has is not the can's: [`left_out`] names it. A
 /// root entry whose name is a can's but for its case is refused, since a filesystem that ignores
 /// case would take it for the can's own.
 pub fn read_project(dir: &Path) -> Result<Tree> {
@@ -22,15 +22,43 @@ pub fn read_project(dir: &Path) -> Result<Tree> {
             return Err(policy_error(RULE_FILES, &name, format!("{name} differs only in case from {want}, a can's own: rename one of them")));
         }
     }
-    read_dir(dir, &|rel: &str| !in_can(rel))
+    if !rack_project::project_has_script(dir)? {
+        return read_dir(dir, &|rel: &str| !in_can(rel));
+    }
+    let paths = match repository(dir)? {
+        (dir, Some(_)) => Git::new(dir).listed()?,
+        (dir, None) => files_below(&dir)?,
+    };
+    let extent = Extent::of(paths.iter().map(String::as_str));
+    let mut taken = std::collections::BTreeSet::new();
+    for p in paths.iter().filter(|p| extent.has(p)) {
+        // With each folder on the way, which is read for them.
+        taken.extend(p.match_indices('/').map(|(i, _)| p[..i].to_string()).chain([p.clone()]));
+    }
+    read_dir(dir, &|rel: &str| !in_can(rel) && !taken.contains(rel))
 }
 
-/// What a project's folder has that is not its can's, sorted, a folder with a slash at its end.
+/// The files below a folder, by their paths from it, but for what is hidden.
+fn files_below(dir: &Path) -> Result<Vec<String>> {
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<String>) -> Result<()> {
+        for (name, folder) in root_entries(dir)?.into_iter().filter(|(name, _)| !name.starts_with('.')) {
+            let at = format!("{rel}{name}");
+            if folder { walk(&dir.join(&name), &format!("{at}/"), out)? } else { out.push(at) }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out)?;
+    Ok(out)
+}
+
+/// What a project's folder has that is not in its can `t`, sorted, a folder with a slash at its end.
 /// Two are not named: .git, and .rack, which holds only what rack made.
-pub fn left_out(dir: &Path) -> Result<Vec<String>> {
+pub fn left_out(dir: &Path, t: &Tree) -> Result<Vec<String>> {
+    let packed: std::collections::BTreeSet<&str> = t.files.iter().filter_map(|f| f.path.split('/').next()).collect();
     let mut names: Vec<String> = root_entries(dir)?
         .into_iter()
-        .filter(|(name, _)| !in_can(name) && name != ".git" && name != rack_project::STATE_DIR)
+        .filter(|(name, _)| !in_can(name) && !packed.contains(name.as_str()) && name != ".git" && name != rack_project::STATE_DIR)
         .map(|(name, folder)| if folder { format!("{name}/") } else { name })
         .collect();
     names.sort();
@@ -79,7 +107,7 @@ pub fn repository_root(dir: &Path) -> Result<PathBuf> {
 /// Compares a project's can tree, read from `dir`, with the commit its repository is at.
 pub fn compare_with_commit(dir: &Path, t: &Tree) -> Result<Compared> {
     match repository(dir)? {
-        (dir, Some(_)) => Git::new(dir).compare(t, &in_can),
+        (dir, Some(_)) => Git::new(dir).compare(t),
         (_, None) => Ok(Compared::NoRepository),
     }
 }

@@ -48,7 +48,7 @@ pub(crate) fn lock_by_hand(f: &Fixture, top: &Path) {
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
     let inst = f.manager.use_toolchain(&rack_transport::Cancel::new(), "0.1.0").unwrap();
     let o = open(top, &f.manager.dirs.homes()).unwrap();
-    let members = o.w.members.iter().zip(o.p.read_generated(&o.w, &inst.manifest).unwrap()).map(|(m, g)| LockedMember {
+    let members = o.w.members.iter().zip(o.p.read_generated(&o.w, &inst.manifest, None).unwrap()).map(|(m, g)| LockedMember {
         folder: m.folder.clone(),
         name: m.manifest.name.clone(),
         manifest_sha256: rack_project::manifest_sha256(&m.manifest).unwrap(),
@@ -203,6 +203,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         proof_files: false,
         scripts: Default::default(),
             code: Default::default(),
+            cans: Default::default(),
     }
 }
 

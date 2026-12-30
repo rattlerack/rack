@@ -128,7 +128,7 @@ refused rather than used unconfined.
 
 **A build script is the exception.** A project's [`build.rt`](../how-to/write-a-build-script.md) is compiled in the sandbox and runs outside it, with
 your rights and the network, as `build.rs` does under Cargo: what it is for, such as calling the computer's own tools, the sandbox forbids. So building a
-project that has one trusts its author as running their program does. The proofs trust it too, for it could change the toolchain or the kept results that a
+project that has one trusts its author as running their program does, and so does building one that uses a can with one: `rack verify` names each that ran. The proofs trust it too, for it could change the toolchain or the kept results that a
 verdict rests on. What it writes for the crate is compiled and proved in the sandbox as the crate's own source is.
 
 On a Mac the system's own sandbox does this. A build reads the system's programs and libraries, Apple's Command Line Tools and what it is

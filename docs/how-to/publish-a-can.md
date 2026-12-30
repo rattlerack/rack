@@ -41,11 +41,12 @@ A library or a program can be published when:
 - it uses one of the licences Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause,
   ISC or Zlib, and its `LICENSE` file is that licence's text;
 - its Bazel files are the ones rack generates: no hand-written rule, hook,
-  foreign dependency, unproved module or axiom;
-- no file under `src/` says the word `extern`, not even in a comment or a string;
+  unproved module or axiom;
+- it calls no crate of Rust. It may [call C](../reference/cli.md#foreign-code) and bring a [build script](write-a-build-script.md): each needs rack 0.361 or newer, of you
+  and of whoever uses the crate;
 - rack can read its items for [its reference](#read-its-reference): `rack doc` shows that it can, or names the file, the line and why;
 - its can holds only [the files a can may have](#know-what-the-can-holds), every
-  one regular, not executable, not hidden and text;
+  one regular, not executable, not hidden and text. With a build script the can has the crate's other files too;
 - every dependency's minimum version is published and checked with the toolchain
   the crate selects, those of its tests among them.
 
@@ -129,10 +130,11 @@ is the can's:
 | `README.md`, `NOTICE` | if they are there |
 | `src/` | Rattle source: only `.rt` and `.rs` files |
 | `specs/`, `proofs/`, `lemmas/` | AnTT: only `.antt` files |
+| `build.rt`, and every other file that git has or would add | if there is a [build script](write-a-build-script.md#in-a-can), which may read any of them; the folders above may then have any file too. Hidden files, `rack.lock` and folders with a `rack.toml` of their own stay out |
 
-Nothing else beside `rack.toml` is in it: not `rack.lock`, and not folders such as `conformance/`, `examples/`
+Without a build script, nothing else beside `rack.toml` is in it: not `rack.lock`, and not folders such as `conformance/`, `examples/`
 or `tools/`. There is no setting that adds or removes a file. `rack build` and `rack test` read no other file
-either, so a crate that builds has all its source in its can.
+either, so a crate that builds has all its source in its can. A build script can read more, such as a file that git ignores: look at what `rack can list` leaves out.
 
 See what goes in and what does not:
 

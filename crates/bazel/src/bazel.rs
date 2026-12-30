@@ -116,13 +116,14 @@ const MAX_PROOF_FILES: usize = 1 << 18;
 /// proof.
 pub const PROOF_MNEMONICS: [&str; 5] = ["RattleContracts", "RattleTheorem", "RattleTyping", "RattleVerdict", "AnttCheck"];
 
-/// `^(@[A-Za-z0-9_.+~-]*)?//[A-Za-z0-9_./+-]*(:[A-Za-z0-9_.+=,@~-]+)?$`.
+/// `^(@[A-Za-z0-9_.+~-]*|@@[A-Za-z0-9_.+~-]+)?//[A-Za-z0-9_./+-]*(:[A-Za-z0-9_.+=,@~-]+)?$`.
 fn target_label(t: &str) -> bool {
     let repo_char = |c: char| c.is_ascii_alphanumeric() || "_.+~-".contains(c);
-    let rest = match t.strip_prefix('@') {
+    // `@@` begins a repository's own name, which the root module need not know.
+    let rest = match t.strip_prefix("@@").or(t.strip_prefix('@')) {
         Some(r) => {
             let end = r.find("//").unwrap_or(r.len());
-            if !r[..end].chars().all(repo_char) {
+            if !r[..end].chars().all(repo_char) || (t.starts_with("@@") && end == 0) {
                 return false;
             }
             &r[end..]

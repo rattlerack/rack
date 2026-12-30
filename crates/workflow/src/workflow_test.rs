@@ -145,6 +145,13 @@ impl Fixture {
         (0..).map(|n| self.home.path().join(format!("{stem}-{n}"))).find(|p| !p.exists()).unwrap()
     }
 
+    /// Publishes these cans too, in a catalog after the one that was served.
+    pub fn publish(&self, cans: &[rack_registrytest::Library]) {
+        let mut next = self.catalog.next();
+        next.cans.extend(rack_registrytest::publish(Some(&self.origin), cans, next.issued).unwrap());
+        next.serve(&self.origin);
+    }
+
     /// A Mac with nothing installed, and the catalog that is served from now on, whose list has Linux's file of
     /// toolchain 0.1.0 and then the Mac's. It is the registry's first list: the catalog before it was signed with none.
     pub fn mac(&self) -> (Manager, Catalog) {
@@ -452,7 +459,7 @@ fn test_fetch_says_fetching_only_what_it_downloads() {
     let p = f.open(&dir);
     for (i, want) in [true, false].into_iter().enumerate() {
         f.progress.lock().unwrap().clear();
-        crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().release();
+        crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().0.release();
         let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
         assert_eq!(said.contains("fetching base@1.0.0"), want, "fetch {} said {said:?}", i + 1);
     }
@@ -470,7 +477,7 @@ fn test_fetch_takes_a_can_from_the_registrys_own_host() {
     r.archive.url = served.replace(rack_registrytest::REGISTRY_HOST, "before.rattlerack.test");
     let graph = vec![LockedCan { name: "base".into(), version: "1.0.0".into(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() }];
     let p = f.open(&f.project("app", "bin"));
-    crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().release();
+    crate::consumer::fetch_and_check(&e, &p, &cat, &graph, false).unwrap().0.release();
     assert_eq!(f.origin.hits(&served), 1);
     p.close().unwrap();
 }
@@ -494,7 +501,7 @@ pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
     let inst = f.manager.use_toolchain(&Cancel::new(), &m.toolchain).unwrap();
     let p = f.open(dir);
     let w = rack_project::Workspace::alone(m.clone(), vec![]).unwrap();
-    let g = p.read_generated(&w, &generation_toolchain(&m.toolchain)).unwrap().remove(0);
+    let g = p.read_generated(&w, &generation_toolchain(&m.toolchain), None).unwrap().remove(0);
     let l = rack_schema::Lock {
         members: vec![rack_schema::LockedMember {
             folder: ".".into(),
@@ -1092,6 +1099,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         proof_files: false,
         scripts: Default::default(),
             code: Default::default(),
+            cans: Default::default(),
     };
     let staged = st.stage("").unwrap();
     let mut files = Vec::new();

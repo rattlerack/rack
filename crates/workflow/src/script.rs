@@ -73,6 +73,8 @@ pub(crate) struct Place<'a> {
     /// The toolchain's target.
     pub target: &'a str,
     pub jobs: i32,
+    /// The folder is a can's, which rack unpacks for each run: its files are its archive's, by which the script itself is told.
+    pub unpacked: bool,
 }
 
 impl Place<'_> {
@@ -281,6 +283,16 @@ impl Script {
         self.dir.join(name)
     }
 
+    /// Where the files of a can lie for its script: always the same path, since a script may print it.
+    pub(crate) fn source(&self) -> PathBuf {
+        self.at("source")
+    }
+
+    pub(crate) fn clear_source(&self) -> Result<()> {
+        rack_project::ensure_private_dir(&self.dir)?;
+        rack_project::remove_tree(&self.source()).map_err(io_err("cannot replace", &self.source()))
+    }
+
     fn record(&self) -> Option<Record> {
         serde_json::from_slice(&fs::read(self.at(RECORD)).ok()?).ok()
     }
@@ -341,7 +353,7 @@ impl Script {
             files: r.files.iter().all(|(file, was)| was.is_some() && digest(&place.path(file)).map(|(now, _)| now) == *was),
             variables: r.variables.iter().all(|(name, was)| was.is_some() && place.variable(name) == *was),
             // It rests on all of them only where it named nothing, and there may be many.
-            crate_files: named || r.crate_files == crate_files(&place.folder)?,
+            crate_files: named || place.unpacked || r.crate_files == crate_files(&place.folder)?,
             intact: self.left().is_ok_and(|now| now == r.left),
         })
     }
@@ -371,7 +383,9 @@ impl Script {
         let before = started - TICK;
         let files = values(&said, "rerun-if-changed").map(|file| {
             let file = file.replace(OUT_DIR, &out.to_string_lossy());
-            let held = digest(&place.path(&file)).filter(|(_, changed)| *changed < before);
+            // What rack unpacked for this run is new, and is the archive's.
+            let is_new = place.unpacked && place.path(&file).starts_with(&place.folder);
+            let held = digest(&place.path(&file)).filter(|(_, changed)| is_new || *changed < before);
             (file, held.map(|(held, _)| held))
         });
         let record = Record {

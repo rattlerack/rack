@@ -14,7 +14,7 @@ use rack_toolchain::{Installed, Manager};
 use rack_transport::{Cancel, Held};
 use rack_trust::{Catalog, Use};
 
-use crate::archive::check_can_archive;
+use crate::archive::{Cans, check_can_archive, foreign_code_of};
 use crate::pick::Open;
 use crate::staged::{Staged, resolve, same_graph};
 
@@ -69,6 +69,7 @@ impl Env<'_> {
             proof_files: false,
             scripts: Default::default(),
             code: Default::default(),
+            cans: Default::default(),
         }
     }
 }
@@ -444,7 +445,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
             return Err(Error::new(Code::InvalidManifest, format!("{file}:{line}: `extern \"Rust\"` calls a crate of Rust, which only rustc links, and rack has none: it links C, by `extern \"C\"`")).with("file", file).with("line", line as i64));
         }
     }
-    let generated = p.read_generated(w, &inst.manifest)?;
+    let generated = p.read_generated(w, &inst.manifest, None)?;
     let states: Vec<_> = generated.iter().flat_map(|g| <[_; 2]>::from(g.states())).collect();
     let modified = rack_project::modified_files(&generated);
     match rack_project::decide_generated(&states, opts.regenerate) {
@@ -469,8 +470,12 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
         files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
     }
     let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
-    let (l, held) = resolve_lock(e, p, st, cat, toolchain_record, inst, &generated)?;
-    held.release();
+    let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, &|cans| p.read_generated(w, &inst.manifest, Some(cans)))?;
+    let l = resolved.lock;
+    resolved.held.release();
+    for g in &resolved.generated {
+        files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
+    }
     let step = e.progress.begin("write");
     let data = rack_project::encode_lock(&l)?;
     let sha = rack_project::sha256(&data);
@@ -480,10 +485,19 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
     Ok(LockResult { toolchain: l.toolchain_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
 }
 
+/// What a resolution gives: the lock, its archives, the members' generated files, which name the cans below them that have foreign code, and what was
+/// read of the cans.
+pub(crate) struct Resolved {
+    pub lock: Lock,
+    pub held: Held,
+    pub generated: Vec<Generated>,
+    pub cans: Cans,
+}
+
 /// Resolves what `st` stages from the latest catalog, fetches and checks the archives selected,
 /// resolves again from the frozen inputs, as every later build does, and returns the lock with the
 /// archives held. `generated` are the members' generated files.
-pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, generated: &[Generated]) -> Result<(Lock, Held)> {
+pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, generate: &dyn Fn(&rack_project::CanCode) -> Result<Vec<Generated>>) -> Result<Resolved> {
     let (roots, toolchain) = (st.roots(), st.workspace.toolchain().to_string());
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
     st.releases = rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForNewLock)?.exposed(cat);
@@ -492,8 +506,10 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
     e.progress.working_on("having Bazel choose each can's version");
     let first = resolve(e.cancel, &*s, &st)?;
     step.done(count_of(first.graph.len(), "can"));
-    let held = fetch_and_check(e, p, cat, &first.graph, false)?;
+    let (held, cans) = fetch_and_check(e, p, cat, &first.graph, false)?;
     let locked = (|| {
+        // Which cans have foreign code, only their sources say, and a member's BUILD.bazel names them.
+        let generated = generate(&foreign_code_of(&cans))?;
         st.releases = frozen_releases(&rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForFrozenLock)?);
         st.cas_dir = Some(held.dir.clone());
         let step = e.progress.begin("check the graph");
@@ -503,7 +519,7 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
             return Err(Error::new(Code::Resolution, "Bazel resolved the frozen inputs to another graph than the first resolution"));
         }
         step.done("");
-        let members = st.workspace.members.iter().zip(generated).map(|(m, g)| {
+        let members = st.workspace.members.iter().zip(&generated).map(|(m, g)| {
             Ok(LockedMember {
                 folder: m.folder.clone(),
                 name: m.manifest.name.clone(),
@@ -512,8 +528,9 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
                 generated_build_sha256: rack_project::sha256(&g.want_build),
             })
         });
-        Ok(Lock {
-            members: members.collect::<Result<_>>()?,
+        let members = members.collect::<Result<_>>()?;
+        Ok((Lock {
+            members,
             registry_id: cat.parsed.registry_id.clone(),
             catalog_sequence: cat.parsed.sequence,
             catalog_payload_sha256: rack_trust::payload_hash(&cat.payload),
@@ -522,10 +539,10 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
             bazel_version: inst.manifest.bazel_version.clone(),
             cans: first.graph.clone(),
             upstream_inputs_sha256: locked_inputs(e, cat, inst)?,
-        })
+        }, generated))
     })();
     match locked {
-        Ok(l) => Ok((l, held)),
+        Ok((lock, generated)) => Ok(Resolved { lock, held, generated, cans }),
         Err(err) => {
             held.release();
             Err(err)
@@ -548,9 +565,10 @@ pub(crate) fn frozen_releases(d: &rack_registry::Discovery) -> Vec<Release> {
 }
 
 /// Makes sure each can of the graph is cached, fetching it unless offline, checks each
-/// archive against its signed record, and holds them for the operation.
-pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[LockedCan], offline: bool) -> Result<Held> {
+/// archive against its signed record, and holds them for the operation. It returns what it read of each.
+pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[LockedCan], offline: bool) -> Result<(Held, Cans)> {
     let step = e.progress.begin("cans");
+    let mut facts = Cans::new();
     let cas = e.manager.cache();
     let mut sizes = BTreeMap::new();
     for can in graph {
@@ -577,10 +595,10 @@ pub(crate) fn fetch_and_check(e: &Env, p: &Project, cat: &Catalog, graph: &[Lock
             }
         }
         let f = cas.open(&r.archive.sha256, size)?;
-        check_can_archive(f, r, &p.state(""))?;
+        facts.insert(r.name.clone(), check_can_archive(f, r, &p.state(""))?);
         sizes.insert(r.archive.sha256.clone(), size);
     }
     let held = cas.hold(&sizes)?;
     step.done(count_of(graph.len(), "can"));
-    Ok(held)
+    Ok((held, facts))
 }

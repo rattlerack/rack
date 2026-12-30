@@ -50,6 +50,8 @@ pub(crate) struct Prepared {
     pub scripts: crate::scripts::Ran,
     /// What the files of each member show, and the foreign code that it is linked with.
     pub code: rack_project::CrateCode,
+    /// What was read of the locked cans.
+    pub cans: crate::archive::Cans,
 }
 
 impl Prepared {
@@ -100,9 +102,9 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
         let picked = pick(&o)?;
         let lock = rack_project::read_lock(&o.p.dir)?;
         o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
-        Ok((picked, lock.expect("a fresh project has a lock"), o.w.code(&o.p.dir)?))
+        Ok((picked, lock.expect("a fresh project has a lock")))
     })();
-    let (picked, (l, lock_bytes), code) = match checked {
+    let (picked, (l, lock_bytes)) = match checked {
         Ok(checked) => {
             e.progress.about(vec![checked.0.join(", "), format!("toolchain {}", checked.1.0.toolchain_id)]);
             checked
@@ -112,7 +114,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
             return Err(err);
         }
     };
-    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default(), code };
+    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default(), code: Default::default(), cans: Default::default() };
     match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
             let toolchain = if pr.inst.is_some() { format!(", toolchain {}", pr.l.toolchain_id) } else { String::new() };
@@ -173,7 +175,15 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
         }
     }
     pr.releases = frozen_releases(&d);
-    pr.held = Some(fetch_and_check(e, &pr.p, &snapshot, &l.cans, offline)?);
+    let (held, cans) = fetch_and_check(e, &pr.p, &snapshot, &l.cans, offline)?;
+    pr.held = Some(held);
+    let foreign = crate::archive::foreign_code_of(&cans);
+    pr.p.check_foreign_code(&pr.w, &generation_toolchain(pr.w.toolchain()), &foreign)?;
+    pr.code = pr.w.code(&pr.p.dir, &foreign)?;
+    if let Some(inst) = pr.inst.as_ref().filter(|_| cans.values().any(|can| can.shown.script)) {
+        crate::scripts::check_toolchain_for_cans(&cans, inst)?;
+    }
+    pr.cans = cans;
     pr.snapshot = Some(snapshot);
     pr.latest = Some(latest);
     Ok(())
@@ -203,6 +213,7 @@ pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
     st.without_tests_below = pr.leaves_tests;
     st.scripts = pr.scripts.clone();
     st.code = pr.code.clone();
+    st.cans = pr.cans.clone();
     st
 }
 
@@ -1322,8 +1333,11 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
     if !pr.scripts.is_empty() {
         b.push_str("\n## Build scripts\n\n");
         for name in pr.scripts.keys() {
-            let file = rack_project::member_path(&pr.w.by_name(name).expect("a script is a member's").folder, rack_project::SCRIPT_FILE);
-            b.push_str(&format!("- rack ran the build script of {}, `{file}`, for this build outside the sandbox, with the rights of whoever ran rack. The source that it wrote and the libraries that it named are here on its word: that source is proved as the crate's own is, and neither the script nor the libraries are.\n", of(name)));
+            let whose = match (pr.w.by_name(name), pr.l.cans.iter().find(|c| c.name == *name)) {
+                (Some(m), _) => format!("{}, `{}`,", of(name), rack_project::member_path(&m.folder, rack_project::SCRIPT_FILE)),
+                (None, can) => format!("the can {name} {}", can.map(|c| c.version.as_str()).unwrap_or_default()),
+            };
+            b.push_str(&format!("- rack ran the build script of {whose} for this build outside the sandbox, with the rights of whoever ran rack. The source that it wrote and the libraries that it named are here on its word: that source is proved as the crate's own is, and neither the script nor the libraries are.\n"));
         }
     }
     let linked: Vec<&String> = pr.picked.iter().filter(|n| pr.code.get(*n).is_some_and(|(_, linked)| !linked.tests.crates.is_empty())).collect();

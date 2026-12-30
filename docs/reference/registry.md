@@ -76,7 +76,9 @@ folder in it:
   they are there;
 - every file under `src/`, which must be `.rt` or `.rs` and include the crate's one root: `src/lib.rt` or `src/lib.rs` for a library, `src/main.rt` or
   `src/main.rs` for a program;
-- every file under `specs/`, `proofs/` and `lemmas/`, which must be `.antt`.
+- every file under `specs/`, `proofs/` and `lemmas/`, which must be `.antt`;
+- with a [build script](cli.md#build-scripts), `build.rt` and every other file that git has or would add, of any kind and in the folders above too: but for hidden ones,
+  `rack.lock`, and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is. The archive marks none as executable.
 
 Nothing else is packed, and no setting changes that. A subfolder with a `rack.toml` of its own is another project,
 and not in this one's can. When the can has no `NOTICE` and the root of its repository, a folder above, has one,
@@ -187,10 +189,10 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 |---|---|
 | `name` | a name that is not one, or [already taken](cli.md#names-already-taken); a name owned by another GitHub user; a toolchain whose Rattle library has a crate named like a published can; a program with the name of a standard command, such as `ls`, `test` or `sudo`, which it would hide |
 | `license` | a `LICENSE` that is not the text of the licence `rack.toml` declares, apart from case, white space and copyright lines |
-| `generated-file` | a `MODULE.bazel` or `BUILD.bazel` that is not exactly what rack generates from `rack.toml`, the toolchain and whether `src/` shows a [test](cli.md#a-project-without-tests) |
-| `foreign-code` | the word `extern`, with no letter, digit or underscore on either side, anywhere in a file under `src/`: in comments, strings and proof texts too |
+| `generated-file` | a `MODULE.bazel` or `BUILD.bazel` that is not exactly what rack generates from `rack.toml`, the toolchain, whether `src/` shows a [test](cli.md#a-project-without-tests), whether there is a [build script](cli.md#build-scripts), and which crates, this one and those below it, have [foreign code](cli.md#foreign-code) |
+| `foreign-code` | an `extern "Rust"` block, whose functions only rustc links. [C](cli.md#foreign-code) is allowed |
 | `unreadable` | source whose items rack cannot read for a [reference](cli.md#reference-pages); the message gives the file, the line and why |
-| `files` | a link, an executable, a device; a hidden, absolute or traversing path; a path outside the allowed ones; two paths that differ only in case, or a root name that differs only in case from a can's; a file that is not UTF-8 text; a missing required file; two roots of the crate |
+| `files` | a link, an executable, a device; a hidden, absolute or traversing path; a path outside the allowed ones, where there is no `build.rt`; a `BUILD` or `BUILD.bazel` among the sources; two paths that differ only in case, or a root name that differs only in case from a can's; a file that the compiler or rack reads and that is not UTF-8 text; a missing required file; two roots of the crate |
 | `limits` | more than 2,000 files, 64 MiB in all, 4 MiB in one, 240 bytes in a path, or 16 MiB compressed |
 | `manifest` | an invalid `rack.toml`, or one with no `description`, `homepage` or `license`, or with the description or homepage that `rack init` wrote; a library with a table [`host`](cli.md#what-a-program-needs-of-the-computer) |
 | `source` | a version's commit that its repository does not have, or not on a branch or tag, or that has no can in the folder; a clone of another repository |

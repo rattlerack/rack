@@ -232,6 +232,24 @@ impl Foreign {
             self.called |= shown.foreign.called;
         }
     }
+
+    /// Adds that of another crate.
+    pub fn extend(&mut self, other: &Foreign) {
+        self.crates.extend(other.crates.iter().cloned());
+        self.called |= other.called;
+    }
+
+    /// Whether there is any.
+    pub fn any(&self) -> bool {
+        self.called || !self.crates.is_empty()
+    }
+
+    /// What a part of a BUILD.bazel says of it.
+    fn named_in(part: &str) -> Foreign {
+        let axioms = part.split_once("    axioms = [\n").and_then(|(_, rest)| rest.split_once("    ],\n")).map(|(names, _)| names).unwrap_or_default();
+        let crates = axioms.lines().filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix("\",")).filter(|name| rack_schema::names::is_name(name)).map(String::from).collect();
+        Foreign { crates, called: part.contains("    verdict = False,\n") }
+    }
 }
 
 /// The foreign code that a program is linked with, and that the harness of a crate's tests is, which has what the tests use too.
@@ -247,6 +265,21 @@ impl Linked {
         let mut own = Foreign::default();
         own.add(name, shown);
         Linked { program: own.clone(), tests: own }
+    }
+
+    /// The foreign code that a BUILD.bazel which rack wrote names. It stands in for that of the cans below a crate where none of them is at
+    /// hand: whether it is theirs is told once they are.
+    pub fn named_in(build: &[u8]) -> Linked {
+        let text = String::from_utf8_lossy(build);
+        let (program, tests) = text.split_once("\nrattle_test(").unwrap_or((&text, ""));
+        Linked { program: Foreign::named_in(program), tests: Foreign::named_in(tests) }
+    }
+
+    /// Adds what is not of `own` crates of another's.
+    pub fn extend_beyond(&mut self, own: &dyn Fn(&str) -> bool, other: &Linked) {
+        for (to, from) in [(&mut self.program, &other.program), (&mut self.tests, &other.tests)] {
+            to.extend(&Foreign { crates: from.crates.iter().filter(|name| !own(name)).cloned().collect(), called: from.called });
+        }
     }
 }
 
@@ -282,7 +315,7 @@ pub const UNPROVED_SUFFIX: &str = ".unproved";
 
 /// The target with the crate of a program, whose theorem that has: a program with foreign code is made of a crate beside it.
 pub fn crate_target(m: &Manifest, linked: &Linked) -> String {
-    if m.kind == "bin" && !linked.program.crates.is_empty() { format!("{}.crate", m.name) } else { m.name.clone() }
+    if m.kind == "bin" && linked.program.any() { format!("{}.crate", m.name) } else { m.name.clone() }
 }
 
 /// What gets no verdict in a build in which the proofs of a library are missing.
@@ -338,7 +371,7 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
         b.push_str(")\n");
     }
     // A library names its own foreign code alone, and a program that there is any below it.
-    let over = if m.kind == "bin" { !linked.program.crates.is_empty() } else { shown.calls_foreign() };
+    let over = if m.kind == "bin" { linked.program.any() } else { shown.calls_foreign() };
     let unproved = (*no_verdict == Some(NoVerdict::Crate) && m.kind == "bin").then(|| format!("{}{UNPROVED_SUFFIX}", m.name));
     for (name, proved) in [(&m.name, true)].into_iter().chain(unproved.as_ref().map(|name| (name, false))) {
         b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(name)));
@@ -380,10 +413,10 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
         b.push_str(")\n");
     }
     if has_tests {
-        let proved = match (linked.tests.crates.is_empty(), no_verdict) {
-            (true, None) => String::new(),
-            (true, Some(_)) => "    proved = False,\n".into(),
-            (false, _) => format!("    cc_deps = [],\n{}", proved_over(&linked.tests, staging.loads_foreign_code, no_verdict.is_none())),
+        let proved = match (linked.tests.any(), no_verdict) {
+            (false, None) => String::new(),
+            (false, Some(_)) => "    proved = False,\n".into(),
+            (true, _) => format!("    cc_deps = [],\n{}", proved_over(&linked.tests, staging.loads_foreign_code, no_verdict.is_none())),
         };
         b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n{proved})\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
     }

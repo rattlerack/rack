@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
+use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SCRIPT_FILE};
 use rack_schema::{AuthorMetadata, Manifest, ToolchainManifest};
 
 use crate::tree::{File, Tree};
@@ -73,12 +73,35 @@ const REQUIRED_FILES: [&str; 4] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICEN
 /// the root files they are all that a can holds and all that a build of it reads.
 pub use rack_project::SOURCE_FOLDERS;
 
-/// Whether a path below a project's folder is one of its can's: a root file, or anything in the
-/// can's folders, where [`check_can`] refuses what a can may not hold. The rest of a project is
-/// not packed.
+/// Whether a path below a project's folder is one of its can's whatever else the project has: a root file, the build script, or
+/// anything in the can's folders, where [`check_can`] refuses what a can may not hold.
 pub fn in_can(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or_default();
-    ROOT_FILES.contains(&top) || SOURCE_FOLDERS.contains(&top)
+    ROOT_FILES.contains(&top) || SOURCE_FOLDERS.contains(&top) || rel == SCRIPT_FILE
+}
+
+/// What of a project's or a commit's files is its can's. A build script may read any file, so a can with one has them all, as a crate of
+/// Cargo's has: but for what is hidden, rack.lock, and the folders of other crates. Without a script nothing would read them, and they stay out.
+#[derive(Debug, Clone, Default)]
+pub struct Extent {
+    script: bool,
+    others: Vec<String>,
+}
+
+impl Extent {
+    /// That of these files, by their paths.
+    pub fn of<'a>(paths: impl IntoIterator<Item = &'a str>) -> Extent {
+        let mut e = Extent::default();
+        for p in paths {
+            e.script |= p == SCRIPT_FILE;
+            e.others.extend(p.strip_suffix(MANIFEST_FILE).filter(|folder| folder.ends_with('/')).map(String::from));
+        }
+        e
+    }
+
+    pub fn has(&self, p: &str) -> bool {
+        in_can(p) || (self.script && p != rack_project::LOCK_FILE && !p.split('/').any(|s| s.starts_with('.')) && !self.others.iter().any(|folder| p.starts_with(folder)))
+    }
 }
 
 /// The name of a can's that an entry of a project's folder has in another case, if it has one.
@@ -96,10 +119,15 @@ fn plain_segment(s: &str) -> bool {
         && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
+/// Whether a name is one by which Bazel takes a folder for a package of its own, whose files the crate would then lack.
+fn begins_package(name: &str) -> bool {
+    matches!(name, "BUILD" | BUILD_FILE)
+}
+
 /// Checks that a path is one a can may hold (section 8.4): a root file, Rattle or
 /// Rust-dialect source under src/, or AnTT specifications, proofs and lemmas under specs/,
-/// proofs/ and lemmas/. Tests are the crates' own #[test] functions, in src/.
-fn check_path(p: &str) -> Result<()> {
+/// proofs/ and lemmas/. Tests are the crates' own #[test] functions, in src/. With a build `script`, which may read it, any other file too.
+pub fn check_path(p: &str, script: bool) -> Result<()> {
     if p.len() > MAX_PATH_BYTES {
         return Err(policy_error(RULE_LIMITS, p, format!("{p} has {} bytes, more than {MAX_PATH_BYTES}", p.len())));
     }
@@ -111,12 +139,19 @@ fn check_path(p: &str) -> Result<()> {
             format!("{} is not a plain can path: each part must be ASCII letters, digits, '.', '_' or '-', not starting with '.'", go_quote(p)),
         ));
     }
+    if script {
+        let in_sources = segments.len() > 1 && SOURCE_FOLDERS.contains(&segments[0]);
+        if in_sources && begins_package(segments[segments.len() - 1]) {
+            return Err(policy_error(RULE_FILES, p, format!("{p} would make Bazel take its folder for a package of its own, and the crate would lack the files there")));
+        }
+        return Ok(());
+    }
     if segments.len() == 1 {
         if !ROOT_FILES.contains(&p) {
             return Err(policy_error(
                 RULE_FILES,
                 p,
-                format!("{p} is not a file a can may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE, NOTICE, README.md)"),
+                format!("{p} is not a file a can may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE, NOTICE, README.md, build.rt) unless it has a build.rt, which could read it"),
             ));
         }
         return Ok(());
@@ -190,10 +225,15 @@ fn check_case(t: &Tree) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a file that is not text: a binary object or an archive.
+/// Whether the compiler, Bazel or the registry reads a file, and not a build script alone.
+fn is_read_as_text(p: &str) -> bool {
+    ROOT_FILES.contains(&p) || p == SCRIPT_FILE || [".rt", ".rs", ".antt"].iter().any(|ending| p.ends_with(ending))
+}
+
+/// Refuses a file that is not text where it is read as one.
 fn check_text(f: &File) -> Result<()> {
     if f.data.contains(&0) || std::str::from_utf8(&f.data).is_err() {
-        return Err(policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text: a can holds no binary object or archive", f.path)));
+        return Err(policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text", f.path)));
     }
     Ok(())
 }
@@ -213,13 +253,16 @@ pub fn check_files(t: &Tree) -> Result<()> {
         return Err(policy_error(RULE_LIMITS, "", format!("the can has {} files, more than {MAX_FILES}", t.files.len())));
     }
     let mut total = 0usize;
+    let script = t.get(SCRIPT_FILE).is_some();
     for f in &t.files {
-        check_path(&f.path)?;
+        check_path(&f.path, script)?;
         if f.data.len() > MAX_FILE_BYTES {
             return Err(policy_error(RULE_LIMITS, &f.path, format!("{} has {} bytes, more than {MAX_FILE_BYTES}", f.path, f.data.len())));
         }
         total += f.data.len();
-        check_text(f)?;
+        if !script || is_read_as_text(&f.path) {
+            check_text(f)?;
+        }
     }
     if total > MAX_TREE_BYTES {
         return Err(policy_error(RULE_LIMITS, "", format!("the can has {total} bytes, more than {MAX_TREE_BYTES}")));
@@ -265,7 +308,7 @@ pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
 /// Checks a can tree against the publication policy of section 8.4, for the toolchain it is built
 /// with: its paths, sizes and contents, its manifest and metadata, a program's name, its licence, its generated
 /// Bazel files, which must be exactly what rack generates (so no arbitrary rule, hook, foreign
-/// dependency, unproved module or axiom), and its source, which may not say `extern` and whose items rack has to be able to
+/// dependency, unproved module or axiom of its own), and its source, which may call C and no Rust, and whose items rack has to be able to
 /// read: its page on the registry's site is made of them, and a site with a can that has none is not made at all.
 pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
@@ -282,17 +325,18 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
         return Err(policy_error(RULE_LICENSE, LICENSE_FILE, format!("LICENSE is not the text of {}, the licence rack.toml declares", meta.license)).with("license", meta.license.clone()));
     }
 
-    // Before the generated files, which are others for a crate with foreign code.
-    for f in &t.files {
-        if f.path.starts_with("src/")
-            && let Some(line) = find_extern(&f.data)
-        {
-            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{} has the word extern at line {line}: a can holds no foreign code, and its source may not say the word, in a comment, a string or a proof text either", f.path)).with("line", line as i64));
+    for f in t.files.iter().filter(|f| f.path.starts_with("src/")) {
+        if let Some(line) = rack_source::foreign_code(&f.data).rust {
+            return Err(policy_error(RULE_FOREIGN, &f.path, format!("{}:{line}: `extern \"Rust\"` calls a crate of Rust, which only rustc links, and rack has none: it links C, by `extern \"C\"`", f.path)).with("line", line as i64));
         }
     }
 
     let module = rack_project::generate_module(&m, toolchain)?;
-    let build = rack_project::generate_build(&m, t.shows())?;
+    let shown = t.shows();
+    // Which foreign code there is below it is told where its dependencies are at hand, by the build that the registry checks.
+    let mut linked = rack_project::Linked::alone(&m.name, shown);
+    linked.extend_beyond(&|name| name == m.name, &rack_project::Linked::named_in(t.get(BUILD_FILE).unwrap_or_default()));
+    let build = rack_project::generate_build_over(&m, shown, &linked)?;
     for (name, want) in [(MODULE_FILE, &module), (BUILD_FILE, &build)] {
         if t.get(name) != Some(want.as_slice()) {
             return Err(policy_error(
@@ -324,7 +368,7 @@ fn check_filled_in(m: &Manifest) -> Result<()> {
 /// Reads the can's items as its page will.
 fn check_readable(t: &Tree, m: &Manifest) -> Result<()> {
     let text = |f: &File| String::from_utf8(f.data.clone()).map_err(|_| policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text", f.path)));
-    let files: BTreeMap<String, String> = t.files.iter().filter(|f| f.path.starts_with("src/")).map(|f| Ok((f.path.clone(), text(f)?))).collect::<Result<_>>()?;
+    let files: BTreeMap<String, String> = t.files.iter().filter(|f| f.path.starts_with("src/") && (is_read_as_text(&f.path) || std::str::from_utf8(&f.data).is_ok())).map(|f| Ok((f.path.clone(), text(f)?))).collect::<Result<_>>()?;
     match rack_source::read_crate(rack_source::Source { name: &m.name, files: &files, program: m.kind == "bin", tests: false }) {
         Ok(_) => Ok(()),
         Err(u) => {
@@ -332,16 +376,4 @@ fn check_readable(t: &Tree, m: &Manifest) -> Result<()> {
             Err(policy_error(RULE_UNREADABLE, file, format!("rack cannot read the items of {} for its reference: {file}:{line}: {}", m.name, u.why)).with("line", line as i64))
         }
     }
-}
-
-/// The line of the first word `extern` in a source file, the start of every foreign declaration
-/// (extern blocks, extern functions and extern crates): those letters with no letter, digit or
-/// underscore on either side, wherever they stand. They are found by their bytes, with no reading of
-/// the language, so that no text can put this check out of step with the compiler. So `r#extern` is
-/// refused too: in `'r#extern` the `r` ends a lifetime, and the keyword follows.
-pub fn find_extern(s: &[u8]) -> Option<usize> {
-    const WORD: &[u8] = b"extern";
-    let in_word = |b: Option<&u8>| b.is_some_and(|b| *b == b'_' || b.is_ascii_alphanumeric());
-    let at = s.windows(WORD.len()).enumerate().position(|(i, w)| w == WORD && !in_word(s[..i].last()) && !in_word(s.get(i + WORD.len())))?;
-    Some(1 + s[..at].iter().filter(|b| **b == b'\n').count())
 }

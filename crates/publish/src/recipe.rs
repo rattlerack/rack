@@ -6,7 +6,7 @@ use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SOURCE_FOLDERS};
 use rack_schema::{Manifest, ROOT_FOLDER, ToolchainManifest};
 
-use crate::policy::{LICENSE_FILE, NOTICE_FILE, README_FILE, RULE_FILES, RULE_MANIFEST, RULE_RECIPE, RULE_SOURCE, miscased, policy_error};
+use crate::policy::{LICENSE_FILE, NOTICE_FILE, README_FILE, RULE_FILES, RULE_MANIFEST, RULE_RECIPE, RULE_SOURCE, Extent, miscased, policy_error};
 use crate::prepare::Source;
 use crate::tree::{File, Git, Tree};
 
@@ -76,8 +76,8 @@ pub fn take(folder: &[Name], top: &[Name]) -> std::result::Result<Vec<(Name, Ori
 // --- The author's files -------------------------------------------------------------------
 
 impl Name {
-    /// The can's file at a path from the crate's folder, if a can may have one there.
-    fn of(path: &str) -> Option<Name> {
+    /// The can's file at a path from the crate's folder, if it is the can's.
+    fn of(path: &str, extent: &Extent) -> Option<Name> {
         Some(match path {
             MANIFEST_FILE => Name::Manifest,
             MODULE_FILE => Name::Module,
@@ -85,7 +85,7 @@ impl Name {
             LICENSE_FILE => Name::License,
             NOTICE_FILE => Name::Notice,
             README_FILE => Name::Readme,
-            _ if SOURCE_FOLDERS.contains(&top_of(path)) => Name::Source(path.to_string()),
+            _ if SOURCE_FOLDERS.contains(&top_of(path)) || extent.has(path) => Name::Source(path.to_string()),
             _ => return None,
         })
     }
@@ -143,9 +143,10 @@ impl Git {
                 return Err(policy_error(RULE_FILES, &e.path, format!("{} differs only in case from {want}, a can's own", e.path)));
             }
         }
-        let names = |entries: &[crate::tree::Entry]| entries.iter().filter_map(|e| Name::of(&e.path)).collect::<Vec<_>>();
+        let extent = Extent::of(here.iter().map(|e| e.path.as_str()));
+        let names = |entries: &[crate::tree::Entry]| entries.iter().filter_map(|e| Name::of(&e.path, &extent)).collect::<Vec<_>>();
         // The root is listed without what its folders hold: a folder there is no file of the can.
-        let top: Vec<_> = root.iter().filter(|e| e.kind != "tree").filter_map(|e| Name::of(&e.path)).collect();
+        let top: Vec<_> = root.iter().filter(|e| e.kind != "tree").filter_map(|e| Name::of(&e.path, &Extent::default())).collect();
         let taken = take(&names(&here), &top).map_err(|r| match r {
             RecipeRefusal::PackagedByAuthor => policy_error(
                 RULE_RECIPE,
@@ -169,13 +170,13 @@ impl Git {
                 policy_error(RULE_FILES, LICENSE_FILE, why)
             }
         })?;
-        let from = |origin: Origin| move |path: &str| Name::of(path).is_some_and(|n| taken.contains(&(n, origin)));
+        let from = |origin: Origin| move |path: &str, extent: &Extent| Name::of(path, extent).is_some_and(|n| taken.contains(&(n, origin)));
         let (of_folder, of_top) = (from.clone()(Origin::Folder), from(Origin::Top));
-        let here: Vec<_> = here.into_iter().filter(|e| of_folder(&e.path)).collect();
+        let here: Vec<_> = here.into_iter().filter(|e| of_folder(&e.path, &extent)).collect();
         if !here.iter().any(|e| e.path.contains('/')) {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {commit} has no crate in the folder {folder}")));
         }
-        let root: Vec<_> = root.into_iter().filter(|e| of_top(&e.path)).collect();
+        let root: Vec<_> = root.into_iter().filter(|e| of_top(&e.path, &Extent::default())).collect();
         let from_root: Vec<String> = root.iter().map(|e| e.path.clone()).collect();
         let left_out = beside
             .iter()

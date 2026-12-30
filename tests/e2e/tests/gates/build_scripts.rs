@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Origin, Outcome};
+use rack_registrytest::{Catalog, Library, Origin, Outcome, publish};
 use rack_schema::names::{can_run_build_scripts, rules_file};
 
 /// Writes a function that gives twice the number in factor.txt, with a contract that says 14, and adds a line to the file RAN.
@@ -27,8 +27,8 @@ fn main() {
 const PROGRAM: &str = "//! Ends with what its build script wrote.\n\ninclude!(concat!(env!(\"OUT_DIR\"), \"/twice.rt\"));\n\n#[total]\nfn main() -> u8 {\n    twice()\n}\n\n#[test]\nfn is_fourteen() {\n    assert!(twice() == 14);\n}\n";
 const FAILS: &str = "#![dialect(Rust)]\nfn main() {\n    println!(\"looked for zlib\");\n    println!(\"cargo::error=install zlib first\");\n}\n";
 
-/// The rack under test, a site whose registry has the toolchain alone, and that toolchain, installed; or why there is none to test.
-fn with_toolchain(name: &str) -> Result<(PathBuf, Site, Origin), String> {
+/// The rack under test, a site whose registry has the toolchain and these cans, and that toolchain, installed; or why there is none to test.
+fn with_toolchain(name: &str, cans: impl Fn(&str) -> Vec<Library>) -> Result<(PathBuf, Site, Origin), String> {
     let (rack, archive) = real_toolchain()?;
     let manifest = manifest_of(&archive);
     let at = format!("{}{}/{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, manifest.id, rules_file(&manifest.bazel));
@@ -39,7 +39,7 @@ fn with_toolchain(name: &str) -> Result<(PathBuf, Site, Origin), String> {
     let origin = public_origin()?;
     let issued = a_minute_ago();
     let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: vec![], files: vec![], before: None });
+    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain], cans: publish(Some(&origin), &cans(&manifest.id), issued).unwrap(), files: vec![], before: None });
     let site = Site::new(name, &origin);
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
@@ -48,7 +48,7 @@ fn with_toolchain(name: &str) -> Result<(PathBuf, Site, Origin), String> {
 }
 
 pub fn a_build_script_writes_source_that_is_proved() -> Outcome {
-    let (rack, site, _origin) = with_toolchain("e2e-build-scripts")?;
+    let (rack, site, _origin) = with_toolchain("e2e-build-scripts", |_| vec![])?;
     let a = site.place("a");
     a.cli(&rack, &a.work(), 0, &["init", "app", "--kind", "bin"]);
     let app = a.work().join("app");
@@ -120,7 +120,7 @@ const CALLS_C: &str = "//! Ends with a sum that C makes.\n\nmod ffi {\n    unsaf
 const CALLED_BACK: &str = "\nmod called {\n    unsafe extern \"C\" {\n        pub safe fn atexit(last: extern \"C\" fn()) -> i32;\n    }\n    pub extern \"C\" fn last() {}\n}\n";
 
 pub fn a_build_script_compiles_c_that_the_program_calls() -> Outcome {
-    let (rack, site, _origin) = with_toolchain("e2e-foreign-code")?;
+    let (rack, site, _origin) = with_toolchain("e2e-foreign-code", |_| vec![])?;
     let a = site.place("a");
     a.cli(&rack, &a.work(), 0, &["init", "app", "--kind", "bin"]);
     let app = a.work().join("app");
@@ -151,5 +151,32 @@ pub fn a_build_script_compiles_c_that_the_program_calls() -> Outcome {
     assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
     let verified = a.cli(&rack, &app, 0, &["verify"]);
     assert!(verified["notWhole"][0] == "app" && verified["assumed"].as_array().unwrap().is_empty(), "{verified}");
+    Ok(())
+}
+
+/// A can with C, a build script that compiles it, and Rattle source that the script writes.
+fn crc(toolchain: &str) -> Vec<Library> {
+    let source = "//! A sum that C makes.\n\nmod ffi {\n    unsafe extern \"C\" {\n        #[total]\n        pub safe fn sum(all: &[u8]) -> u32;\n    }\n}\n\ninclude!(concat!(env!(\"OUT_DIR\"), \"/seven.rt\"));\n\n/// The sum of these bytes.\n#[total]\npub fn sum(all: &[u8]) -> u32 {\n    ffi::sum(all)\n}\n";
+    let mut can = Library::new("sums", "1.0.0", &[], source.into(), &[toolchain]);
+    let writes = "    std::fs::write(format!(\"{out}/seven.rt\"), \"/// Seven.\\n#[total]\\npub fn seven() -> u8\\n    ensures { result ≡ 7 }\\n{\\n    7\\n}\\n\").unwrap();\n    println!(\"cargo::rustc-link-search";
+    can.more.insert("build.rt".into(), COMPILES.replacen("    println!(\"cargo::rustc-link-search", writes, 1));
+    can.more.insert("sum.c".into(), SUM.into());
+    vec![can]
+}
+
+pub fn a_can_with_c_and_a_build_script_is_used() -> Outcome {
+    let (rack, site, _origin) = with_toolchain("e2e-can-with-c", crc)?;
+    let a = site.place("a");
+    a.cli(&rack, &a.work(), 0, &["init", "user", "--kind", "bin"]);
+    let user = a.work().join("user");
+    fs::write(user.join("src/main.rt"), "//! Ends with sums of the can sums.\n\nfn main() -> u8 {\n    if sums::sum(&[20, 15]) == 35 { sums::seven() } else { 1 }\n}\n").unwrap();
+    a.cli(&rack, &user, 0, &["add", "sums@1.0.0"]);
+    a.cli(&rack, &user, 0, &["lock"]);
+    assert!(fs::read_to_string(user.join("BUILD.bazel")).unwrap().contains("\"sums\",\n    ],"), "BUILD.bazel names no foreign code");
+    a.cli(&rack, &user, 0, &["check"]);
+    assert_eq!(a.cli(&rack, &user, 0, &["build"])["verdict"], true);
+    assert_eq!(a.raw(&rack, &user, &["run"]).code, 7);
+    let verified = a.cli(&rack, &user, 0, &["verify"]);
+    assert!(verified["buildScripts"][0] == "sums" && verified["assumed"][0]["function"] == "sums::ffi::sum", "{verified}");
     Ok(())
 }

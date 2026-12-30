@@ -8,13 +8,13 @@ use rack_failure::{Code, Detail, Error, Result};
 use rack_publish::{CheckRequest, Prepared, Proved, Tested};
 use rack_project::{Generated, Member, Project, Work, Workspace};
 use rack_registry::{Catalogs, Mode};
-use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ProofReportStep, ToolchainRecord};
+use rack_schema::{LockedCan, MAX_MANIFEST_BYTES, Manifest, ProofReportStep, ToolchainRecord};
 use rack_toolchain::Installed;
 use rack_transport::{Cas, Held};
 use rack_trust::Catalog;
 
-use crate::archive::{check_can_archive, temp_dir};
-use crate::consumer::{count_of, Env, frozen_releases, lockable_toolchain, record_of, resolve_lock};
+use crate::archive::{Cans, check_can_archive, foreign_code_of, temp_dir};
+use crate::consumer::{count_of, Env, frozen_releases, lockable_toolchain, record_of, resolve_lock, Resolved};
 use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_back};
 use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, graph_text, same_graph, test_staged};
@@ -135,6 +135,7 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
             proof_files: false,
             scripts: Default::default(),
             code: Default::default(),
+            cans: Default::default(),
         };
         fs::create_dir_all(&st.state).map_err(io("cannot make the shared code's project"))?;
         let export = work.join("export");
@@ -159,9 +160,24 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     let state = req.dir.join(rack_project::STATE_DIR);
     fs::create_dir_all(&state).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", state.display())))?;
     let cas = Cas::new(&req.cas);
+    let mut cans = Cans::new();
+    // Of each can the greatest version that is asked for, as Bazel chooses too; its choice is held against this.
+    let mut graph: Vec<LockedCan> = vec![];
+    for r in req.releases.iter().map(|r| &r.record) {
+        let can = LockedCan { name: r.name.clone(), version: r.version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() };
+        match graph.iter_mut().find(|c| c.name == r.name) {
+            Some(c) if rack_registry::compare_versions(&c.version, &r.version).is_lt() => *c = can,
+            Some(_) => {}
+            None => graph.push(can),
+        }
+    }
+    graph.sort_by(|a, b| a.name.cmp(&b.name));
     for r in &req.releases {
         let f = cas.open(&r.record.archive.sha256, r.record.archive.size_bytes as u64)?;
-        check_can_archive(f, &r.record, &state)?;
+        let facts = check_can_archive(f, &r.record, &state)?;
+        if graph.iter().any(|c| c.name == r.record.name && c.version == r.record.version) {
+            cans.insert(r.record.name.clone(), facts);
+        }
     }
     let exports = temp_dir(&state, "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
     let st = Staged {
@@ -189,7 +205,24 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         proof_files: false,
         scripts: Default::default(),
             code: Default::default(),
+            cans: Default::default(),
     };
+    let mut st = st;
+    st.code = st.workspace.code(&st.top, &foreign_code_of(&cans))?;
+    st.cans = cans;
+    st.expect = Some(graph);
+    // The review read this file alone: here are the cans below it.
+    let (shown, linked) = &st.code[&st.targets[0]];
+    let want = rack_project::generate_build_over(&st.workspace.members[0].manifest, *shown, linked)?;
+    if fs::read(st.top.join(rack_project::BUILD_FILE)).ok().as_deref() != Some(&want) {
+        return Err(rack_publish::policy_error(rack_publish::RULE_GENERATED, rack_project::BUILD_FILE, "BUILD.bazel does not name the crates below it that have foreign code as their sources have it: `rack lock` writes it so"));
+    }
+    if rack_project::project_has_script(&st.top)? || st.cans.values().any(|can| can.shown.script) {
+        if !inst.can_run_build_scripts()? {
+            return Err(crate::scripts::needs_another_toolchain(".", &inst.id));
+        }
+        st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, true, &|| Ok(()), &|_, result| result)?;
+    }
     Ok((st, exports))
 }
 
@@ -252,7 +285,7 @@ pub fn can_list(dir: &Path) -> Result<CanList> {
     rack_publish::check_root(&tree, &m)?;
     let compared = rack_publish::compare_with_commit(dir, &tree)?;
     let notice_outside = rack_publish::notice_outside(dir, &tree)?;
-    Ok(CanList { name: m.name, version: m.version, tree, left_out: rack_publish::left_out(dir)?, compared, notice_outside, from_root: vec![] })
+    Ok(CanList { left_out: rack_publish::left_out(dir, &tree)?, name: m.name, version: m.version, tree, compared, notice_outside, from_root: vec![] })
 }
 
 /// The recipe at a path a user gave, and its name in what is wrong with it.
@@ -319,8 +352,8 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
         let (record, inst) = lockable_toolchain(e, &cat, &m.manifest.toolchain, false)?;
         step.done(format!("toolchain {} checked", inst.id));
         let made = can_prepare_with(e, &o.p, m, &inst, &cat, out, true, || {
-            let generated: Vec<_> = o.p.read_generated(&o.w, &inst.manifest)?.into_iter().filter(|g| g.folder == m.folder).collect();
-            alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), &cat, &record, &inst, &generated)
+            let generate = |cans: &rack_project::CanCode| Ok(o.p.read_generated(&o.w, &inst.manifest, Some(cans))?.into_iter().filter(|g| g.folder == m.folder).collect());
+            alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), &cat, &record, &inst, &generate)
         });
         inst.release()?;
         made
@@ -331,19 +364,25 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
 
 /// Resolves the crate in `top` from the latest catalog alone, as whoever uses its can will.
 #[allow(clippy::too_many_arguments)]
-fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generated: &[Generated]) -> Result<Candidate> {
+fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generate: &dyn Fn(&rack_project::CanCode) -> Result<Vec<Generated>>) -> Result<Candidate> {
     let alone = Workspace::alone(manifest.clone(), text.to_vec())?;
     let mut st = e.staged(p, &alone, vec![manifest.name.clone()], inst, vec![], Default::default());
     st.top = top.to_path_buf();
     let step = e.progress.begin("resolve");
     e.progress.working_on(format!("{} from the registry alone, as its can will be", manifest.name));
-    let (l, held) = resolve_lock(e, p, st.clone(), cat, record, inst, generated)?;
+    let Resolved { lock: l, held, generated, cans } = resolve_lock(e, p, st.clone(), cat, record, inst, generate)?;
+    if generated.iter().any(|g| g.build.as_deref() != Some(&g.want_build)) {
+        held.release();
+        return Err(Error::new(Code::StaleLock, format!("the {} of {} does not name the crates below it that have foreign code as the registry has them: run `rack lock`", rack_project::BUILD_FILE, manifest.name)));
+    }
     step.done("from the registry alone, as the can will be");
     let roots = st.roots();
     let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
     st.releases = frozen_releases(&frozen);
     st.cas_dir = Some(held.dir.clone());
     st.expect = Some(l.cans.clone());
+    st.code = st.workspace.code(&st.top, &foreign_code_of(&cans))?;
+    st.cans = cans;
     Ok(Candidate { st, lock_bytes: rack_project::encode_lock(&l)?, held: Some(held) })
 }
 
@@ -447,8 +486,8 @@ fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Mani
     }
     let p = Project::open_within(dir, rack_project::Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
     let checked = (|| {
-        let generated = p.read_generated(&Workspace::alone(m.clone(), text.to_vec())?, &inst.manifest)?;
-        let c = alone(e, &p, dir, (m, text), cat, record, inst, &generated)?;
+        let itself = Workspace::alone(m.clone(), text.to_vec())?;
+        let c = alone(e, &p, dir, (m, text), cat, record, inst, &|cans| p.read_generated(&itself, &inst.manifest, Some(cans)))?;
         let checked = check_candidate(e, &p, &c, inst);
         if let Some(held) = c.held {
             held.release();
@@ -486,7 +525,10 @@ pub(crate) fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
 fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed) -> Result<()> {
     let s = (e.sandbox)()?;
     let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
-    let (st, lock) = (&candidate.st, &candidate.lock_bytes);
+    let lock = &candidate.lock_bytes;
+    let mut ready = candidate.st.clone();
+    ready.scripts = crate::scripts::ready_for(e, &ready, &inst.record.archive_sha256, true, &|| Ok(()), &|run, result| crate::frozen::SCRIPT_REPORTS.keep(p, run, result))?;
+    let st = &ready;
     let (c, err) = check_crate(e, &*s, st, &parent.join("out"));
     if let (Err(err), Some(build)) = (&err, &c.build) {
         let ended = c.test.as_ref().unwrap_or(build).ended_with(err, st);
@@ -514,9 +556,6 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     let (name, dir) = (&m.manifest.name, if m.folder == "." { p.dir.clone() } else { p.dir.join(&m.folder) });
     check_host(e, &m.manifest)?;
     let abs = outside(out, &dir, "the project")?;
-    if rack_project::project_has_script(&dir)? {
-        return Err(rack_publish::policy_error(rack_publish::RULE_FILES, rack_project::SCRIPT_FILE, format!("{name} has a build.rt, which a can may not bring")));
-    }
     let step = e.progress.begin("files");
     let tree = rack_publish::read_project(&dir)?;
     rack_publish::check_can(&tree, &inst.manifest)?;
@@ -529,7 +568,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     if let Some(s) = source.as_ref().filter(|s| !s.pushed) {
         e.progress.note(format!("no branch or tag of {} is known here to have commit {}: push it before you submit the can", s.repository, s.commit));
     }
-    let left_out = rack_publish::left_out(&dir)?;
+    let left_out = rack_publish::left_out(&dir, &tree)?;
     if !left_out.is_empty() {
         e.progress.note(format!("not in the can: {}", left_out.join(", ")));
     }

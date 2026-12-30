@@ -982,6 +982,11 @@ A line that starts with `cargo::` and that rack does not know is an error. When 
 **What it leaves.** Its files are in `OUT_DIR`, a folder in [rack's cache](#files). A link there may not lead out of the folder, and a name there may have
 no colon, backslash or control character. The next run finds the files again, unless they were changed meanwhile.
 
+**Of a can.** A can that you use may have a build script too. It runs on your computer as a project's own does, and before those above it: its author's code then has
+your rights as you build, and not only as you run the program. `rack verify` names it. It runs in a copy of the can, unpacked anew for each run, and its warnings are
+not shown. What it wrote is proved here where it differs from what it wrote at the registry; where it is the same, the published [proof results](../explanation/trust-and-proofs.md#whose-checks-you-take)
+serve as for any can.
+
 **Libraries.** A static library that the script made lies in `OUT_DIR`. One that it found elsewhere on the computer is copied in, since the build does not see
 your files. C++'s library is linked only if a line asks for it: `cargo::rustc-link-lib=stdc++`. A script that links something needs [an `extern "C"` block](#foreign-code)
 in its crate.
@@ -991,6 +996,9 @@ in its crate.
 A crate may declare functions of C in an `unsafe extern "C"` block, and call them. rack sees that in `src/`, and `rack lock` writes a `BUILD.bazel` that has the program
 linked by the C compiler; `rack.toml` needs no line for it. Functions of the C library need no more. Others come from [a build script](#build-scripts). It needs
 rack 0.361 or newer, and a toolchain that can run a build script. `extern "Rust"` is refused, since only rustc links that.
+
+The foreign code of a can counts as the program's own. `BUILD.bazel` names each crate that has any, and rack holds that against the cans' sources each time that it builds:
+`rack lock` puts right what is no longer so.
 
 | The program | What is proved |
 |---|---|

@@ -118,6 +118,13 @@ pub fn source_file(r: &CanRecord, cas_dir: &str) -> Result<Vec<u8>> {
     rack_schema::canonical(&v).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode source.json"))
 }
 
+/// A release's source.json where rack has unpacked its archive for this build, as it does for a can with a build script, beside whose files it lays
+/// what that left: the folder, by the path that Bazel finds it at.
+fn unpacked_file(path: &str) -> Result<Vec<u8>> {
+    let v = Value::obj(vec![m("type", Value::str("local_path")), m("path", Value::str(path))]);
+    rack_schema::canonical(&v).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode source.json"))
+}
+
 /// A module's metadata.json: its exposed versions in ascending order, and those yanked with
 /// their reasons.
 fn metadata_file(homepage: &str, releases: &mut [&Release]) -> Result<Vec<u8>> {
@@ -138,8 +145,17 @@ fn module_path(name: &str, version: &str, file: &str) -> String {
     format!("modules/{}/{version}/{file}", module_name(name))
 }
 
+/// Where Bazel reads the releases of a registry: each from its archive in the content-addressed cache, or, of those that are unpacked, by
+/// their names and versions ([`key`]), from its folder.
+#[derive(Debug, Clone, Default)]
+pub struct Sources<'a> {
+    /// The cache's folder, inside the sandbox.
+    pub cas_dir: &'a str,
+    pub unpacked: BTreeMap<String, String>,
+}
+
 /// A registry's files, by slash path relative to its root.
-pub fn files(releases: &[Release], toolchain: &ToolchainManifest, cas_dir: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+pub fn files(releases: &[Release], toolchain: &ToolchainManifest, sources: &Sources) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut files = BTreeMap::from([("bazel_registry.json".to_string(), b"{}".to_vec())]);
     let mut by_name: BTreeMap<&str, Vec<&Release>> = BTreeMap::new();
     for r in releases {
@@ -148,7 +164,10 @@ pub fn files(releases: &[Release], toolchain: &ToolchainManifest, cas_dir: &str)
             return Err(Error::new(Code::Internal, format!("release {} is given twice", key(&r.record.name, &r.record.version))));
         }
         files.insert(path, module_file(&r.record, toolchain));
-        files.insert(module_path(&r.record.name, &r.record.version, "source.json"), source_file(&r.record, cas_dir)?);
+        files.insert(module_path(&r.record.name, &r.record.version, "source.json"), match sources.unpacked.get(&key(&r.record.name, &r.record.version)) {
+            Some(path) => unpacked_file(path)?,
+            None => source_file(&r.record, sources.cas_dir)?,
+        });
         by_name.entry(&r.record.name).or_default().push(r);
     }
     for (name, mut rs) in by_name {
@@ -164,8 +183,8 @@ pub fn files(releases: &[Release], toolchain: &ToolchainManifest, cas_dir: &str)
 
 /// Writes the registry of releases to `dir`, which must not exist: assembled in a temporary
 /// folder beside it and renamed into place whole.
-pub fn materialize(dir: &Path, releases: &[Release], toolchain: &ToolchainManifest, cas_dir: &str) -> Result<()> {
-    let files = files(releases, toolchain, cas_dir)?;
+pub fn materialize(dir: &Path, releases: &[Release], toolchain: &ToolchainManifest, sources: &Sources) -> Result<()> {
+    let files = files(releases, toolchain, sources)?;
     match fs::symlink_metadata(dir) {
         Ok(_) => return Err(Error::new(Code::Io, format!("{} already exists", dir.display()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}

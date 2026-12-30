@@ -22,6 +22,10 @@ pub struct Library {
     pub program: Option<HostNeeds>,
     /// src/lib.rt, or src/main.rt.
     pub source: String,
+    /// The cans of its build script.
+    pub build_deps: BTreeMap<String, String>,
+    /// More files, by path, such as a build.rt.
+    pub more: BTreeMap<String, String>,
     /// The toolchains its record says it was checked with; the first is the one its rack.toml
     /// selects.
     pub toolchains: Vec<String>,
@@ -69,6 +73,8 @@ impl Library {
             deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
             test_deps: BTreeMap::new(),
             const_eval: false,
+            build_deps: BTreeMap::new(),
+            more: BTreeMap::new(),
             source,
             toolchains: toolchains.iter().map(|s| s.to_string()).collect(),
             state: Status::Active,
@@ -98,10 +104,11 @@ impl Library {
         m.license = Some("Apache-2.0".into());
         m.dependencies = self.deps.clone();
         m.test_dependencies = self.test_deps.clone();
+        m.build_dependencies = self.build_deps.clone();
         m.const_eval = self.const_eval;
         m.host = self.program.clone().filter(|needs| *needs != HostNeeds::default());
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
-        let build = rack_project::generate_build(&m, rack_project::Shown { tests: rack_source::shows_tests(self.source.as_bytes()), ..rack_project::Shown::default() })?;
+        let build = rack_project::generate_build(&m, rack_project::Shown::of(self.more.iter().map(|(path, text)| (path.as_str(), text.as_bytes())).chain([("src/lib.rt", self.source.as_bytes())])))?;
         Ok([
             (rack_project::MANIFEST_FILE, Entry::file(m.text())),
             (rack_project::MODULE_FILE, Entry::file(module)),
@@ -112,6 +119,7 @@ impl Library {
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
+        .chain(self.more.iter().map(|(path, text)| (path.clone(), Entry::file(text.clone()))))
         .collect())
     }
 
@@ -137,7 +145,7 @@ impl Library {
             description: "A fixture library".into(),
             homepage: format!("https://cans.test/{}", self.name),
             license: "Apache-2.0".into(),
-            dependencies: self.deps.clone(),
+            dependencies: self.deps.iter().chain(&self.build_deps).map(|(n, v)| (n.clone(), v.clone())).collect(),
             archive: Archive { url: can_asset_url(&self.name, &self.version, &d), sha256: d, size_bytes: archive.len() as i64 },
             source_repo: format!("https://github.com/{}/{}", OWNER, self.name),
             source_commit: digest(format!("{}{}", self.name, self.version).as_bytes())[..40].to_string(),

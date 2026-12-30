@@ -142,7 +142,7 @@ fn test_check_can_takes_a_program() {
         ("the name of a command", program_tree(&toolchain.manifest, "ls"), RULE_NAME, "ls is the name of a standard command"),
         ("no root", good.without("src/main.rt"), RULE_FILES, "a program has exactly one root"),
         ("two roots", good.set("src/main.rs", b"fn main() {}\n"), RULE_FILES, "a program has exactly one root"),
-        ("foreign code", good.set("src/ffi.rt", b"extern \"C\" {}\n"), RULE_FOREIGN, "the word extern"),
+        ("a crate of Rust", good.set("src/ffi.rt", b"\nextern \"Rust\" {}\n"), RULE_FOREIGN, "src/ffi.rt:2: `extern \"Rust\"`"),
         ("no licence", good.without(LICENSE_FILE), RULE_FILES, "no LICENSE"),
         ("source that cannot be read", good.set("src/main.rt", b"mod gone;\nfn main() {}\n#[test]\nfn t() {}\n"), RULE_UNREADABLE, "the module gone has no file"),
     ] {
@@ -202,8 +202,9 @@ fn test_check_can_refuses() {
         ("a Starlark hook", good.set("defs.bzl", b"def hook(): pass\n"), RULE_FILES),
         ("a BUILD file below the root", good.set("src/BUILD.bazel", b"genrule()\n"), RULE_FILES),
         ("a build script", good.set("build.sh", b"#!/bin/sh\n"), RULE_FILES),
-        ("an extern block", good.set("src/ffi.rt", b"extern \"C\" {\n    fn abort();\n}\n"), RULE_FOREIGN),
-        ("an extern function", good.set("src/lib.rt", b"pub extern \"C\" fn call() {}\n#[test]\nfn t() {}\n"), RULE_FOREIGN),
+        // Its foreign code is no fault, but a BUILD.bazel that does not say so is.
+        ("an extern block that BUILD hides", good.set("src/ffi.rt", b"extern \"C\" {\n    fn abort();\n}\n"), RULE_GENERATED),
+        ("a build script that BUILD hides", good.set("build.rt", b"fn main() {}\n"), RULE_GENERATED),
         ("a hidden file", good.set("src/.hidden.rt", b"x\n"), RULE_FILES),
         ("a traversal path", good.set("src/../../x.rt", b"x\n"), RULE_FILES),
         ("a binary object", good.set("src/blob.rt", &[0x7f, b'E', b'L', b'F', 0, 0]), RULE_FILES),
@@ -239,50 +240,75 @@ fn test_check_can_refuses() {
     want_rule(check_can(&good, &new_toolchain("0.2.0").manifest).map(|_| ()), RULE_TOOLCHAIN);
 }
 
-// The word `extern` is refused wherever it stands in a source file, with its line, so that no text
-// can hide foreign code from the check: what one reading of the language takes for a string or a
-// comment, the compiler may take for code. `rack can prepare` refuses it as `check_can` does.
+// A can may call C and bring a build script, with every file that the script may read, of any kind.
 #[test]
-fn test_no_text_hides_foreign_code() {
-    let home = Home::new("foreign-code");
+fn test_check_can_takes_c_and_a_build_script() {
     let toolchain = new_toolchain("0.1.0");
-    let good = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let refused: [(&str, &str, i64); 15] = [
-        // The quote is in a comment of AnTT, which the compiler ends with the line.
-        ("behind a quote in a proof text", "fn f()\n    ensures {\n      -- \"\n      \u{22a4}\n    }\n{}\nunsafe extern \"C\" { fn abort(); }\n", 7),
-        ("behind a quote on a clause's own line", "fn f() ensures { -- \"\n\u{22a4} } {}\nextern \"C\" { fn abort(); }\n", 3),
-        ("in a line comment", "// one\n// an extern block\n", 2),
-        ("in a block comment", "/* one\n/* two */ extern */\n", 2),
-        ("in a string", "const S: &str = \"extern\";\n", 1),
-        ("in a raw string", "const S: &str = r#\"\nextern\"#;\n", 2),
-        ("in a proof text", "fn f()\n    ensures { extern }\n{}\n", 2),
-        ("in a macro's rules", "macro_rules! m {\n    () => { extern \"C\" { fn abort(); } };\n}\n", 2),
-        ("in a macro's arguments", "m! { extern \"C\" { fn abort(); } }\n", 1),
-        ("after a letter beyond ASCII", "// \u{e9}extern\n", 1),
-        ("at the end of the file", "fn f() {}\nextern", 2),
-        ("as a raw name", "fn r#extern() {}\n", 1),
-        // Here the `r` ends a lifetime, a number or another name, and `extern` is the keyword.
-        ("after a lifetime and a mark", "m! { 'r#extern \"C\" fn f() {} }\n", 1),
-        ("after a number and a mark", "m! { 1e-r#extern \"C\" fn f() {} }\n", 1),
-        ("after a name and a mark", "m! { for#extern \"C\" fn f() {} }\n", 1),
-    ];
-    for (name, source, line) in refused {
-        for path in ["src/ffi.rt", "src/deep/ffi.rs"] {
-            let tree = good.set(path, source.as_bytes());
-            let checks = [
-                check_can(&tree, &toolchain.manifest).map(|_| ()),
-                prepare(&tree, &toolchain.manifest, None, &home.path().join("out")).map(|_| ()),
-            ];
-            for res in checks {
-                let err = res.expect_err(name);
-                assert_eq!((rule_of(&err).as_str(), err.text("file"), err.number("line")), (RULE_FOREIGN, Some(path), Some(line)), "{name}: {err}");
-            }
-        }
+    let regenerated = |t: Tree| {
+        let m = Manifest::parse(t.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+        t.set(rack_project::BUILD_FILE, &rack_project::generate_build(&m, t.shows()).unwrap())
+    };
+    let good = regenerated(
+        lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[])
+            .set("src/ffi.rt", b"unsafe extern \"C\" { fn encode(); }\n")
+            .set("build.rt", b"fn main() {}\n")
+            .set("c/hex.c", b"void encode(void) {}\n")
+            .set("c/BUILD.bazel", b"cc_library()\n")
+            .set("src/table.bin", &[0, 159, 146, 150]),
+    );
+    let can = check_can(&good, &toolchain.manifest).unwrap();
+    assert!(can.tree.shows().script && can.tree.shows().calls_foreign());
+    let build = String::from_utf8(good.get(rack_project::BUILD_FILE).unwrap().to_vec()).unwrap();
+    for (name, tree, rule) in [
+        ("source that is no text", good.set("src/more.rt", &[0, 159]), RULE_FILES),
+        ("a package among the sources", good.set("src/BUILD.bazel", b""), RULE_FILES),
+        ("a hidden file", good.set("c/.config", b""), RULE_FILES),
+        ("the files without the script", good.without("build.rt"), RULE_FILES),
+        ("an axiom of the logic", good.set(rack_project::BUILD_FILE, build.replacen("        \"hexbite\",\n    ],\n)", "        \"hexbite\",\n        \"Prim.Axiom.lem\",\n    ],\n)", 1).as_bytes()), RULE_GENERATED),
+    ] {
+        assert_eq!(check_can(&tree, &toolchain.manifest).err().map(|e| rule_of(&e)), Some(rule.to_string()), "{name}");
     }
-    // A longer name is another word.
-    for source in ["fn external() {}\n", "fn my_extern() {}\n", "fn extern_c(extern2: u8) {}\n", "fn Extern() {}\n"] {
-        check_can(&good.set("src/names.rt", source.as_bytes()), &toolchain.manifest).unwrap_or_else(|e| panic!("{source}: {e}"));
+    assert!(build.contains("        \"hexbite\",\n    ],\n)"), "{build}");
+}
+
+// With a build script, the can has every file that git has or would add, but for hidden ones, other crates' and rack.lock. Without one it has
+// what it always had.
+#[test]
+fn test_a_build_script_brings_the_files_that_it_may_read() {
+    let home = Home::new("extent");
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]).set("src/ffi.rt", b"unsafe extern \"C\" { fn encode(); }\n");
+    let dir = home.path().join("hexbite");
+    write_project(&dir, &tree, 0o644, T0);
+    for (path, text) in [("c/hex.c", "int x;\n"), ("configure", "#!/bin/sh\n"), (".gitignore", "target\n"), ("target/out.o", "x"), ("rack.lock", "{}"), ("other/rack.toml", ""), ("other/src/lib.rt", "")] {
+        write_file(&dir.join(path), text.as_bytes());
     }
+    std::fs::set_permissions(dir.join("configure"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=a", "-c", "user.email=a@example.org"]).args(args).output().unwrap().status.success(), "git {args:?}");
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "a"]);
+    let names = |t: &Tree| t.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+    let without = read_project(&dir).unwrap();
+    assert_eq!(names(&without), names(&tree));
+    assert_eq!(left_out(&dir, &without).unwrap(), [".gitignore", "c/", "configure", "other/", "rack.lock", "target/"]);
+
+    write_file(&dir.join("build.rt"), b"fn main() {}\n");
+    let with = read_project(&dir).unwrap();
+    let extra: Vec<_> = names(&with).into_iter().filter(|p| tree.get(p).is_none()).collect();
+    assert_eq!(extra, ["build.rt", "c/hex.c", "configure"]);
+    assert_eq!(left_out(&dir, &with).unwrap(), [".gitignore", "other/", "rack.lock", "target/"]);
+    let states = |t: &Tree| match compare_with_commit(&dir, t).unwrap() {
+        Compared::Commit { differences, .. } => differences.into_iter().map(|d| (d.path, d.state)).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(states(&with), [("build.rt".to_string(), FileState::NotCommitted)]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "b"]);
+    assert_eq!(states(&with), []);
+    // A file that nobody has committed yet is told, and not left out in silence.
+    write_file(&dir.join("c/new.c"), b"int y;\n");
+    assert_eq!(states(&read_project(&dir).unwrap()), [("c/new.c".to_string(), FileState::NotCommitted)]);
 }
 
 // A can whose items rack cannot read would stop the registry's site: it is refused before it is published, with the place and why.
@@ -374,7 +400,7 @@ fn test_files_beside_the_can_are_left_out_and_named() {
     let read = read_project(&dir).unwrap();
     assert_eq!(read, tree, "the can is not its own files alone");
     check_can(&read, &toolchain.manifest).unwrap();
-    assert_eq!(left_out(&dir).unwrap(), [".agents/", ".claude/", ".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
+    assert_eq!(left_out(&dir, &read_project(&dir).unwrap()).unwrap(), [".agents/", ".claude/", ".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
 }
 
 // A root entry that a filesystem without case would take for one of the can's is refused, not
@@ -516,7 +542,7 @@ fn test_a_repository_that_cannot_be_compared_is_refused() {
     let err = require_committed(&compared).unwrap_err();
     assert!(rule_of(&err) == RULE_UNCOMMITTED && err.to_string().contains("no commit yet"), "{err}");
 
-    let err = Git::with_program(&dir, "/nonexistent/git").compare(&tree, &in_can).unwrap_err();
+    let err = Git::with_program(&dir, "/nonexistent/git").compare(&tree).unwrap_err();
     assert!(err.code == rack_failure::Code::UnsupportedHost && err.to_string().contains("git is not installed"), "{err}");
 
     // A HEAD that git cannot read is git's error, not a repository with no commit.
@@ -536,7 +562,7 @@ fn test_a_can_in_a_subfolder_is_left_out_of_the_outer_can() {
     write_project(&dir, &outer, 0o644, T0);
     write_project(&dir.join("lexer"), &inner, 0o644, T0);
     assert_eq!(read_project(&dir).unwrap(), outer);
-    assert_eq!(left_out(&dir).unwrap(), [".gitignore", "lexer/", "rack.lock"]);
+    assert_eq!(left_out(&dir, &read_project(&dir).unwrap()).unwrap(), [".gitignore", "lexer/", "rack.lock"]);
     assert_eq!(read_project(&dir.join("lexer")).unwrap(), inner);
 }
 

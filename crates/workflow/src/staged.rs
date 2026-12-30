@@ -100,6 +100,8 @@ pub struct Staged {
     /// What the files of each member show, and the foreign code that it is linked with. A crate that is not among them is taken to be linked
     /// with its own alone.
     pub code: CrateCode,
+    /// What was read of the cans, by name. One whose build script ran stands in `scripts` as a member does.
+    pub cans: crate::archive::Cans,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -112,6 +114,9 @@ fn registry_in() -> String {
 /// Holds a workspace's members in the stage, each by its name: in rack's own folder, where no
 /// project has a source file, so that a path there is never an author's.
 const MEMBERS: &str = ".rack/members";
+
+/// Holds the unpacked cans in the stage, each by its name.
+const CANS: &str = ".rack/cans";
 
 /// The project files a build reads.
 const MANAGED_FILES: [&str; 4] = [MANIFEST_FILE, LOCK_FILE, MODULE_FILE, BUILD_FILE];
@@ -258,7 +263,41 @@ impl Staged {
                 fs::write(package.join(name), text).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the list of the crates"))?;
             }
         }
-        rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, &format!("{root}{}", rack_bazel::CAS_PATH))
+        let mut unpacked = BTreeMap::new();
+        for (name, script) in self.scripts.iter().filter(|(name, _)| self.workspace.by_name(name).is_none()) {
+            let r = self.release(name)?;
+            let at = format!("{CANS}/{}", r.name);
+            let to = dir.join(&at);
+            self.unpack(r, &to)?;
+            let can = self.can(&r.name)?;
+            let mut linked = Linked::alone(&r.name, can.shown);
+            linked.extend_beyond(&|name| name == r.name, &can.named);
+            let staging = Staging { shown: can.shown, linked, script_ran: true, tests_left_out: false, no_verdict: None, loads_foreign_code: self.on_macos() };
+            fs::write(to.join(BUILD_FILE), rack_project::generate_build_staged(&can.manifest, &staging)?).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", r.name)))?;
+            script.lay(&to)?;
+            unpacked.insert(rack_registry::key(&r.name, &r.version), format!("{root}{}/{at}", rack_bazel::WORKSPACE_PATH));
+        }
+        rack_registry::materialize(&dir.join(REGISTRY_REL), &self.releases, &self.toolchain, &rack_registry::Sources { cas_dir: &format!("{root}{}", rack_bazel::CAS_PATH), unpacked })
+    }
+
+    pub(crate) fn can(&self, name: &str) -> Result<&crate::archive::CanFacts> {
+        self.cans.get(name).ok_or_else(|| Error::new(Code::Internal, format!("nothing was read of the can {name}")))
+    }
+
+    /// The release of a can that the graph has. The registry may have others of it, among which Bazel chooses.
+    pub(crate) fn release(&self, name: &str) -> Result<&rack_schema::CanRecord> {
+        let version = self.expect.iter().flatten().find(|c| c.name == name).map(|c| &c.version);
+        let found = self.releases.iter().map(|r| &r.record).find(|r| r.name == name && Some(&r.version) == version);
+        found.ok_or_else(|| Error::new(Code::Internal, format!("the locked graph has no release of {name} that is at hand")))
+    }
+
+    /// Unpacks a can into the new folder `to`. Its archive was checked against its record when it was fetched.
+    pub(crate) fn unpack(&self, r: &rack_schema::CanRecord, to: &Path) -> Result<()> {
+        let key = rack_registry::key(&r.name, &r.version);
+        let cas = self.cas_dir.as_ref().ok_or_else(|| Error::new(Code::Internal, format!("a build that unpacks {key} needs the folder of the archives")))?;
+        let archive = fs::File::open(cas.join("sha256").join(&r.archive.sha256)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot open the archive of {key}")))?;
+        fs::create_dir_all(to.parent().expect("a can lies in a folder")).map_err(|e| Error::wrap(Code::Io, e, format!("cannot unpack {key}")))?;
+        rack_transport::extract(archive, to, rack_transport::CAN_LIMITS, &rack_publish::archive_root(&r.name, &r.version)).map(drop).map_err(|e| Error::wrap(e.code, e, format!("can {key} does not unpack safely")))
     }
 
     /// Copies a member's source folders, those it has, into `to`.
@@ -403,8 +442,10 @@ impl Staged {
     pub(crate) fn check_c_compiler(&self, find: impl Fn(&str) -> bool) -> Result<()> {
         let needs = |m: &Member| self.scripts.contains_key(&m.manifest.name) || self.top.join(&m.folder).join(SCRIPT_FILE).exists() || self.code.get(&m.manifest.name).is_some_and(|(_, linked)| !linked.tests.crates.is_empty());
         // macOS's compiler is looked for by the sandbox itself, which has none without it.
-        let Some(m) = self.made_of(&self.targets).into_iter().find(|m| needs(m)).filter(|_| !self.on_macos() && !find("gcc")) else { return Ok(()) };
-        Err(Error::new(Code::UnsupportedHost, format!("{} is linked by the C compiler, and there is no gcc in {}, where a build finds it: install the gcc package", m.manifest.name, rack_bazel::PROGRAMS_PATH.replace(':', " or "))).with("program", "gcc").hint("`rack doctor` says all that a build needs of this computer"))
+        let member = self.made_of(&self.targets).into_iter().find(|m| needs(m)).map(|m| m.manifest.name.as_str());
+        let can = || self.cans.iter().find(|(_, can)| can.shown.script).map(|(name, _)| name.as_str());
+        let Some(name) = member.or_else(can).filter(|_| !self.on_macos() && !find("gcc")) else { return Ok(()) };
+        Err(Error::new(Code::UnsupportedHost, format!("{} is linked by the C compiler, and there is no gcc in {}, where a build finds it: install the gcc package", name, rack_bazel::PROGRAMS_PATH.replace(':', " or "))).with("program", "gcc").hint("`rack doctor` says all that a build needs of this computer"))
     }
 
     /// Refuses a program for macOS whose C code calls back into it: Rattle has no way there for that, and would say so late.
@@ -414,34 +455,51 @@ impl Staged {
     }
 
     /// The members that the build script of this one is compiled with, dependencies first.
-    pub(crate) fn script_uses(&self, name: &str) -> Vec<&Member> {
-        let direct: Vec<String> = self.member(name).manifest.build_dependencies.keys().filter(|n| self.workspace.by_name(n).is_some()).cloned().collect();
+    fn script_members(&self, m: &Member) -> Vec<&Member> {
+        let direct: Vec<String> = m.manifest.build_dependencies.keys().filter(|n| self.workspace.by_name(n).is_some()).cloned().collect();
         self.workspace.closure_without_tests(&direct)
     }
 
-    /// What stands for all that the build script of this member is compiled from: its source, the members and cans that it uses,
+    /// The cans that the build script of this member or can is compiled with.
+    fn script_cans(&self, name: &str) -> Result<BTreeSet<&str>> {
+        let asked: Vec<String> = match self.workspace.by_name(name) {
+            Some(m) => m.manifest.build_dependencies.keys().cloned().chain(self.script_members(m).iter().flat_map(|m| m.manifest.asks(ReadFrom::Registry).into_keys())).collect(),
+            None => self.can(name)?.manifest.build_dependencies.keys().cloned().collect(),
+        };
+        Ok(without::reached_from(asked.iter(), self.expect.as_deref().unwrap_or_default()))
+    }
+
+    /// The names of all the crates that the build script of this member or can is compiled with.
+    pub(crate) fn script_uses(&self, name: &str) -> Result<BTreeSet<String>> {
+        let members = self.workspace.by_name(name).map(|m| self.script_members(m)).unwrap_or_default();
+        Ok(members.iter().map(|m| m.manifest.name.clone()).chain(self.script_cans(name)?.into_iter().map(String::from)).collect())
+    }
+
+    /// What stands for all that the build script of this member or can is compiled from: its source, the members and cans that it uses,
     /// with what the scripts of those members left, and the toolchain, by its archive's digest.
     pub(crate) fn script_made_from(&self, name: &str, toolchain: &str) -> Result<String> {
-        let m = self.member(name);
         let digest = |folder: &str, file: &str| {
             let at = member_path(folder, file);
             crate::script::digest(&self.top.join(&at)).map(|(held, _)| held).ok_or_else(|| Error::new(Code::Io, format!("cannot read {at}")))
         };
-        let mut text = format!("{toolchain}\n{name}\n{}\n", digest(&m.folder, SCRIPT_FILE)?);
-        let members = self.script_uses(name);
-        for used in &members {
-            for file in [MANIFEST_FILE, BUILD_FILE].into_iter().chain(rack_project::SOURCE_FOLDERS).filter(|file| self.top.join(&used.folder).join(file).exists()) {
-                text.push_str(&format!("{}/{file} {}\n", used.manifest.name, digest(&used.folder, file)?));
-            }
-            if let Some(script) = self.scripts.get(&used.manifest.name) {
-                text.push_str(&format!("{} left {}\n", used.manifest.name, script.left()?));
+        let graph = self.expect.as_deref().unwrap_or_default();
+        let mut text = format!("{toolchain}\n{name}\n");
+        let left = |name: &str| self.scripts.get(name).map_or(Ok(String::new()), |script| Ok::<_, Error>(format!("{name} left {}\n", script.left()?)));
+        if let Some(m) = self.workspace.by_name(name) {
+            text.push_str(&format!("{}\n", digest(&m.folder, SCRIPT_FILE)?));
+            for used in self.script_members(m) {
+                for file in [MANIFEST_FILE, BUILD_FILE].into_iter().chain(rack_project::SOURCE_FOLDERS).filter(|file| self.top.join(&used.folder).join(file).exists()) {
+                    text.push_str(&format!("{}/{file} {}\n", used.manifest.name, digest(&used.folder, file)?));
+                }
+                text.push_str(&left(&used.manifest.name)?);
             }
         }
-        let graph = self.expect.as_deref().unwrap_or_default();
-        let asked: Vec<String> = m.manifest.build_dependencies.keys().cloned().chain(members.iter().flat_map(|m| m.manifest.asks(ReadFrom::Registry).into_keys())).collect();
-        let cans = without::reached_from(asked.iter(), graph);
-        for can in graph.iter().filter(|c| cans.contains(c.name.as_str())) {
+        let cans = self.script_cans(name)?;
+        for can in graph.iter().filter(|c| c.name == name || cans.contains(c.name.as_str())) {
             text.push_str(&format!("{} {}\n", can.name, can.archive_sha256));
+            if can.name != name {
+                text.push_str(&left(&can.name)?);
+            }
         }
         Ok(rack_project::sha256(text.as_bytes()))
     }
@@ -467,13 +525,38 @@ impl Staged {
     pub(crate) fn script_results(&self, name: &str) -> Vec<String> {
         let program = format!("{}{}", rack_project::script_target(name), rack_project::SCRIPT_PROGRAM);
         let library = self.on_macos().then(|| foreign_library(&program));
-        [Some(program), library].into_iter().flatten().map(|file| format!("{}/{file}", self.built(name))).collect()
+        [Some(program), library].into_iter().flatten().map(|file| format!("{}/{file}", if self.workspace.by_name(name).is_some() { self.built(name) } else { format!("workspace/bazel-bin/external/{}", can_repo(name)) })).collect()
     }
 
-    /// Has Bazel compile the build scripts of the members asked for, and exports their programs to `export_dir`. No proof is asked
-    /// of them.
-    pub(crate) fn compile_scripts(&self, cancel: &Cancel, s: &dyn Confine, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
-        self.run(cancel, s, export_dir, RunKind::Scripts)
+    /// Has Bazel compile the build scripts of these members and cans, and exports their programs to `export_dir`. No proof is asked of them.
+    pub(crate) fn compile_scripts(&self, cancel: &Cancel, s: &dyn Confine, names: &[&str], export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+        let staged = self.validate().and_then(|()| self.check_c_compiler(find_program)).and_then(|()| self.stage(s.root()));
+        let input = match staged {
+            Ok(input) => input,
+            Err(e) => return (None, Err(e)),
+        };
+        let made = (|| {
+            let graph = self.resolve_staged(cancel, s, &input)?.graph;
+            if let Some(expect) = self.expect.as_ref().filter(|expect| !same_graph(&graph, expect)) {
+                return Err(other_graph(&graph, expect));
+            }
+            let w = rack_bazel::Workspace { validations: false, results: None, ..self.bazel_workspace(&input) };
+            let programs: Vec<String> = names.iter().map(|n| self.script_label(n)).collect();
+            let results: Vec<String> = names.iter().flat_map(|n| self.script_results(n)).collect();
+            let (outcome, err) = rack_bazel::build(cancel, s, &w, &programs, &results, export_dir);
+            let events_log = Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)).filter(|p| p.exists());
+            Ok((StagedRun { graph, outcome, events_log, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }, err))
+        })();
+        let _ = rack_project::remove_tree(&input);
+        match made {
+            Ok((run, err)) => (Some(run), err.map_err(|e| self.with_folders(e))),
+            Err(e) => (None, Err(e)),
+        }
+    }
+
+    fn script_label(&self, name: &str) -> String {
+        let program = format!("{}{}", rack_project::script_target(name), rack_project::SCRIPT_PROGRAM);
+        if self.workspace.by_name(name).is_some() { self.label(name, &program) } else { format!("@@{}//:{program}", can_repo(name)) }
     }
 
     /// Whether the tests of this member are left out, as those of a library that is not asked for for its own sake.
@@ -578,8 +661,7 @@ impl Staged {
         if let Err(e) = self.validate() {
             return (None, Err(e));
         }
-        let host = if matches!(kind, RunKind::Scripts) { self.check_c_compiler(find_program) } else { self.check_callbacks().and_then(|()| self.check_c_compiler(find_program)) };
-        if let Err(e) = host {
+        if let Err(e) = self.check_callbacks().and_then(|()| self.check_c_compiler(find_program)) {
             return (None, Err(e));
         }
         if self.cas_dir.is_none() && !self.releases.is_empty() {
@@ -637,6 +719,10 @@ impl Staged {
         for can in self.expect.iter().flatten().filter(|c| cans.contains(c.name.as_str())) {
             text.push_str(&format!("{} {}\n", can.name, can.archive_sha256));
         }
+        let laid = |at: &str| at.strip_prefix(CANS).and_then(|p| p.strip_prefix('/')).and_then(|p| p.split_once('/')).is_some_and(|(can, rest)| cans.contains(can) && left_by_script(rest).is_some());
+        for (at, sha256) in all.iter().filter(|(at, _)| laid(at)) {
+            text.push_str(&format!("{at} {sha256}\n"));
+        }
         rack_project::sha256(text.as_bytes())
     }
 
@@ -669,6 +755,10 @@ impl Staged {
             let used: Vec<&str> = self.workspace.closure(std::slice::from_ref(name)).iter().map(|m| m.manifest.name.as_str()).collect();
             let files = all.iter().filter_map(|(at, sha256)| {
                 let Some((member, rest)) = at.strip_prefix(MEMBERS).and_then(|p| p.strip_prefix('/')).and_then(|p| p.split_once('/')) else {
+                    if let Some((can, rest)) = at.strip_prefix(CANS).and_then(|p| p.strip_prefix('/')).and_then(|p| p.split_once('/')) {
+                        // Its files are its archive's, which the lock pins, but for what its build script left.
+                        return left_by_script(rest).filter(|_| self.cans_below(name).contains(can)).map(|left| (format!("{can}'s {left}"), sha256.clone()));
+                    }
                     // A workspace's root module is rack's own, and in none of its files.
                     let shown = left_by_script(at).unwrap_or_else(|| if self.workspace.listed { format!("{at} of the workspace's build") } else { at.clone() });
                     return Some((shown, sha256.clone()));
@@ -696,22 +786,11 @@ impl Staged {
         if let Some(expect) = &self.expect
             && !same_graph(&res.graph, expect)
         {
-            let err = Error::new(
-                Code::StaleLock,
-                format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&res.graph), graph_text(expect)),
-            );
+            let err = other_graph(&res.graph, expect);
             return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }), Err(err));
         }
         let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() };
         let w = self.bazel_workspace(input);
-        if matches!(kind, RunKind::Scripts) {
-            let w = rack_bazel::Workspace { validations: false, results: None, ..w };
-            let programs: Vec<String> = self.targets.iter().map(|n| self.label(n, &format!("{}{}", rack_project::script_target(n), rack_project::SCRIPT_PROGRAM))).collect();
-            let results: Vec<String> = self.targets.iter().flat_map(|n| self.script_results(n)).collect();
-            let (outcome, err) = rack_bazel::build(cancel, s, &w, &programs, &results, export_dir);
-            r.outcome = outcome;
-            return (Some(r), err.map_err(|e| self.with_folders(e)));
-        }
         let crates: Vec<String> = self.targets.iter().flat_map(|n| self.whole_targets(n)).collect();
         // From the stage, which is what Bazel reads.
         let mut tested = Vec::new();
@@ -732,7 +811,6 @@ impl Staged {
             // Bazel's test command refuses to run no test.
             RunKind::Test if tests.is_empty() => rack_bazel::build(cancel, s, &w, &crates, &theorems, export_dir),
             RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, &theorems, export_dir),
-            RunKind::Scripts => unreachable!("scripts are compiled above"),
             RunKind::Check => {
                 let of = |f: fn(&str) -> String| self.targets.iter().filter(|_| self.proof_files).map(|n| f(n)).collect::<Vec<_>>();
                 let (lists, listed) = (of(proof_files::target), of(proof_files::listed));
@@ -1022,8 +1100,6 @@ enum RunKind {
     Build,
     Test,
     Check,
-    /// The build scripts, of which no proof is asked.
-    Scripts,
 }
 
 /// Resolves the project's graph and builds its crate in the sandbox, with every proof checked but those of the cans that
@@ -1045,6 +1121,11 @@ pub fn test_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &P
 /// root and its tests, and exports nothing but the build's logs (rack verify).
 pub fn check_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     st.run(cancel, s, export_dir, RunKind::Check)
+}
+
+/// The refusal of a graph that is not the lock's.
+fn other_graph(graph: &[LockedCan], expect: &[LockedCan]) -> Error {
+    Error::new(Code::StaleLock, format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(graph), graph_text(expect)))
 }
 
 pub(crate) fn graph_text(g: &[LockedCan]) -> String {

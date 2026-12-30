@@ -60,7 +60,7 @@ pub use builds::{Build, PlannedMember, builds, built};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, library, reuse};
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use source::{Shown, project_calls_rust, project_has_script, project_shows, project_shows_tests};
-pub use workspace::{CrateCode, Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
+pub use workspace::{CanCode, CrateCode, Member, Place, SOURCE_FOLDERS, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
 pub use txn::{DEFAULT_PROJECT_WAIT, Project, STATE_DIR, TRANSACTED};
 
 /// The start of the name of every temporary file or directory rack makes. Whatever carries it

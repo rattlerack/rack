@@ -135,6 +135,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         proof_files: false,
         scripts: Default::default(),
             code: Default::default(),
+            cans: Default::default(),
     }
 }
 

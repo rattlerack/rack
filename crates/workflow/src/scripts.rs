@@ -1,16 +1,18 @@
-//! The build scripts of what a command builds: each compiled in the sandbox, run outside it after those that it rests on, and only
-//! where its last run does not hold any more ([`crate::script`]).
+//! The build scripts of what a command builds, those of its members and of the cans below them: each compiled in the sandbox, run outside
+//! it after those that it rests on, and only where its last run does not hold any more ([`crate::script`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{SCRIPT_FILE, ScriptAction, Workspace, decide_script, member_path, project_has_script};
+use rack_project::{SCRIPT_FILE, ScriptAction, ScriptWhy, Workspace, decide_script, member_path, project_has_script};
 use rack_toolchain::Installed;
 
+use crate::archive::Cans;
 use crate::consumer::Env;
 use crate::frozen::{Prepared, frozen_staged};
 use crate::script::{self, Place, Script};
-use crate::staged::Staged;
+use crate::staged::{Staged, StagedRun};
+use crate::without::reached_from;
 
 /// The scripts that ran, each by its crate's name, with what they left.
 pub type Ran = BTreeMap<String, Script>;
@@ -31,103 +33,166 @@ pub(crate) fn check_toolchain(top: &std::path::Path, w: &Workspace, inst: &Insta
     Ok(())
 }
 
-/// The members that have a script, of those that these are built from with their tests, each after what it uses.
-fn with_scripts(pr: &Prepared) -> Result<Vec<String>> {
-    let mut names = vec![];
-    for m in pr.w.closure(&pr.picked) {
-        if project_has_script(&pr.p.dir.join(&m.folder))? {
+/// The same of the cans.
+pub(crate) fn check_toolchain_for_cans(cans: &Cans, inst: &Installed) -> Result<()> {
+    match cans.iter().find(|(_, can)| can.shown.script) {
+        Some((name, _)) if !inst.can_run_build_scripts()? => {
+            Err(Error::new(Code::Resolution, format!("the can {name} has a build script, which toolchain {} cannot run. Select a newer one with `rack toolchain use`", inst.id)).with("toolchain", &inst.id).with("can", name))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The members and cans that have a script, of those that the members asked for are built from with their tests: the cans first, each after
+/// what it uses.
+fn with_scripts(st: &Staged) -> Result<Vec<String>> {
+    let members = st.workspace.closure(&st.targets);
+    let graph = st.expect.as_deref().unwrap_or_default();
+    let asked: Vec<String> = members.iter().flat_map(|m| m.manifest.asks(rack_schema::ReadFrom::Folder).into_keys()).collect();
+    let used = reached_from(asked.iter(), graph);
+    let mut left: Vec<_> = graph.iter().filter(|c| used.contains(c.name.as_str())).collect();
+    let (mut names, mut met) = (vec![], BTreeSet::new());
+    while !left.is_empty() {
+        let (now, later): (Vec<_>, Vec<_>) = left.iter().copied().partition(|c: &&rack_schema::LockedCan| c.dependencies.keys().all(|d| met.contains(d) || !left.iter().any(|l| l.name == *d)));
+        if now.is_empty() {
+            return Err(Error::new(Code::Internal, "the locked graph has a cycle"));
+        }
+        for can in now {
+            met.insert(can.name.clone());
+            if st.can(&can.name)?.shown.script {
+                names.push(can.name.clone());
+            }
+        }
+        left = later;
+    }
+    for m in members {
+        if project_has_script(&st.top.join(&m.folder))? {
             names.push(m.manifest.name.clone());
         }
     }
     Ok(names)
 }
 
-fn place<'a>(e: &Env, st: &'a Staged, name: &str) -> Place<'a> {
-    let m = st.member(name);
+fn is_member(st: &Staged, name: &str) -> bool {
+    st.workspace.by_name(name).is_some()
+}
+
+fn place<'a>(e: &Env, st: &'a Staged, script: &Script) -> Result<Place<'a>> {
+    let (target, jobs) = (st.toolchain.target.as_str(), e.jobs);
+    let Some(m) = st.workspace.by_name(&script.name) else {
+        return Ok(Place { manifest: &st.can(&script.name)?.manifest, folder: script.source(), target, jobs, unpacked: true });
+    };
     // Without the dot of a project alone, since a script may print it.
     let folder = if m.folder == "." { st.top.clone() } else { st.top.join(&m.folder) };
-    Place { manifest: &m.manifest, folder, target: &st.toolchain.target, jobs: e.jobs }
+    Ok(Place { manifest: &m.manifest, folder, target, jobs, unpacked: false })
 }
 
 /// What the last runs left of all the scripts that the members picked need, if every one of them still holds. It runs none.
 pub(crate) fn there(e: &Env, pr: &Prepared) -> Result<Option<Ran>> {
-    let mut ran = Ran::new();
-    for name in with_scripts(pr)? {
-        let st = Staged { scripts: ran.clone(), ..frozen_staged(e, pr) };
+    let mut st = Staged { targets: pr.picked.clone(), ..frozen_staged(e, pr) };
+    for name in with_scripts(&st)? {
         let script = script::of(&st.state, &name);
         let made_from = st.script_made_from(&name, &pr.inst().record.archive_sha256)?;
-        if decide_script(false, &script.facts(&place(e, &st, &name), &made_from)?) != ScriptAction::Take {
+        if decide_script(false, &script.facts(&place(e, &st, &script)?, &made_from)?) != ScriptAction::Take {
             return Ok(None);
         }
-        ran.insert(name, script);
+        st.scripts.insert(name, script);
     }
-    Ok(Some(ran))
+    Ok(Some(st.scripts))
 }
 
-/// Has what the scripts of the members picked make ready for a build: it runs each that has to run, or, with `anew`, all of them.
-/// Those of a crate below come first, since a script may use that crate. `check_toolchain` is called before Bazel reads the toolchain,
-/// which it does only to compile one.
+/// Has what the scripts of the members picked make ready for a build ([`ready_for`]).
 pub(crate) fn ready(e: &Env, pr: &Prepared, anew: bool, check_toolchain: &dyn Fn() -> Result<()>) -> Result<Ran> {
-    let mut left = with_scripts(pr)?;
-    let mut ran = Ran::new();
+    let st = Staged { targets: pr.picked.clone(), ..frozen_staged(e, pr) };
+    ready_for(e, &st, &pr.inst().record.archive_sha256, anew, check_toolchain, &|run, result| crate::frozen::SCRIPT_REPORTS.keep(&pr.p, run, result))
+}
+
+/// Keeps the reports of a run of Bazel, and returns its result.
+type Keep<'a> = &'a dyn Fn(Option<&StagedRun>, Result<()>) -> Result<()>;
+
+/// Has what the scripts make ready that a build for the members of `st` needs: it runs each that has to run, or, with `anew`, all of them.
+/// Those of a crate below come first, since a script may use that crate. `toolchain` is the digest of the toolchain's archive, and
+/// `check_toolchain` is called before Bazel reads the toolchain, which it does only to compile one.
+pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check_toolchain: &dyn Fn() -> Result<()>, keep: Keep) -> Result<Ran> {
+    let mut st = Staged { scripts: Ran::new(), ..st.clone() };
+    let mut left = with_scripts(&st)?;
     if left.is_empty() {
-        return Ok(ran);
+        return Ok(Ran::new());
     }
     let step = e.progress.begin("build script");
     let mut runs = 0;
     while !left.is_empty() {
-        let st = Staged { scripts: ran.clone(), ..frozen_staged(e, pr) };
         // Those whose own crates below have what their scripts make: at least the first, as they are in order.
-        let (now, later): (Vec<String>, Vec<String>) = left.iter().cloned().partition(|name| !st.script_uses(name).iter().any(|m| left.contains(&m.manifest.name)));
-        let mut to_run = vec![];
+        let mut now = vec![];
+        let mut later = vec![];
+        for name in &left {
+            let uses = st.script_uses(name)?;
+            if left.iter().any(|other| uses.contains(other)) { later.push(name.clone()) } else { now.push(name.clone()) }
+        }
+        let (mut to_run, mut there) = (vec![], vec![]);
         for name in now {
             let script = script::of(&st.state, &name);
-            let made_from = st.script_made_from(&name, &pr.inst().record.archive_sha256)?;
-            match decide_script(anew, &script.facts(&place(e, &st, &name), &made_from)?) {
+            let made_from = st.script_made_from(&name, toolchain)?;
+            match decide_script(anew, &script.facts(&place(e, &st, &script)?, &made_from)?) {
                 ScriptAction::Take => {}
                 ScriptAction::Run(why) => to_run.push((script.clone(), made_from, why)),
             }
-            ran.insert(name, script);
+            there.push(script);
         }
         // From scratch, the program is made again too.
         let missing: Vec<_> = to_run.iter().filter(|(script, made_from, _)| anew || script.program(made_from).is_none()).collect();
         if !missing.is_empty() {
             e.progress.working_on(format!("compiling {}", missing.iter().map(|(s, ..)| file_of(&st, &s.name)).collect::<Vec<_>>().join(", ")));
             check_toolchain()?;
-            compile(e, pr, &st, &missing)?;
+            compile(e, &st, &missing, keep)?;
         }
         for (script, made_from, why) in &to_run {
             e.progress.working_on(format!("running {}", file_of(&st, &script.name)));
             let program = script.program(made_from).ok_or_else(|| Error::new(Code::Internal, format!("the build script of {} was compiled, and is not there", script.name)))?;
-            script.run(e.cancel, &place(e, &st, &script.name), made_from, &program, why.empties()).map_err(|err| named(&st, &script.name, err))?;
+            if !is_member(&st, &script.name) {
+                // Its own copy, as the archive has it: a script may write among its files, as under Cargo.
+                script.clear_source()?;
+                st.unpack(st.release(&script.name)?, &script.source())?;
+            }
+            script.run(e.cancel, &place(e, &st, script)?, made_from, &program, why.empties()).map_err(|err| named(&st, &script.name, err))?;
             runs += 1;
         }
+        st.scripts.extend(there.into_iter().map(|script| (script.name.clone(), script)));
         left = later;
     }
-    let st = frozen_staged(e, pr);
-    for script in ran.values() {
+    for script in st.scripts.values() {
         check_links(&st, script)?;
-        script.warnings()?.into_iter().for_each(|warning| e.progress.warning(format!("{}: {warning}", script.name)));
+        // Nobody who builds a project can mend a can of somebody else's, so its warnings are not shown, as Cargo has it.
+        if is_member(&st, &script.name) {
+            script.warnings()?.into_iter().for_each(|warning| e.progress.warning(format!("{}: {warning}", script.name)));
+        }
     }
-    step.done(match (runs, ran.len()) {
+    step.done(match (runs, st.scripts.len()) {
         (0, _) => "nothing that it rests on has changed".into(),
         (runs, all) if runs == all => "run".into(),
         (runs, all) => format!("{runs} of {all} run"),
     });
-    Ok(ran)
+    Ok(st.scripts)
 }
 
 /// Refuses a script that links a library of which no source of its crate declares a function: Rattle would link nothing of it.
 fn check_links(st: &Staged, script: &Script) -> Result<()> {
-    let calls = st.code.get(&script.name).is_some_and(|(shown, _)| shown.calls_foreign());
+    let shown = match st.code.get(&script.name) {
+        Some((shown, _)) => *shown,
+        None => st.can(&script.name)?.shown,
+    };
     match script.links()? {
-        Some(line) if !calls => Err(Error::new(Code::BuildFailed, format!("the build script of {} links foreign code ({line}), and no source of the crate declares a function of it: write an `unsafe extern \"C\" {{ .. }}` block with those that the crate calls", script.name)).with("file", file_of(st, &script.name))),
+        Some(line) if !shown.calls_foreign() => Err(Error::new(Code::BuildFailed, format!("the build script of {} links foreign code ({line}), and no source of the crate declares a function of it: write an `unsafe extern \"C\" {{ .. }}` block with those that the crate calls", script.name)).with("file", file_of(st, &script.name))),
         _ => Ok(()),
     }
 }
 
+/// The script of a member by its path, and that of a can by the can's name.
 fn file_of(st: &Staged, name: &str) -> String {
-    member_path(&st.member(name).folder, SCRIPT_FILE)
+    match st.workspace.by_name(name) {
+        Some(m) => member_path(&m.folder, SCRIPT_FILE),
+        None => format!("{SCRIPT_FILE} of the can {name}"),
+    }
 }
 
 /// `err` with the file of the script as its author knows it.
@@ -136,14 +201,14 @@ fn named(st: &Staged, name: &str, err: Error) -> Error {
 }
 
 /// Has Bazel compile these scripts, in the sandbox and together.
-fn compile(e: &Env, pr: &Prepared, st: &Staged, missing: &[&(Script, String, rack_project::ScriptWhy)]) -> Result<()> {
+fn compile(e: &Env, st: &Staged, missing: &[&(Script, String, ScriptWhy)], keep: Keep) -> Result<()> {
     let s = (e.sandbox)()?;
     let parent = crate::archive::temp_dir(&st.state, "export-")?;
     let made = (|| {
         let out = parent.join("out");
-        let st = Staged { targets: missing.iter().map(|(script, ..)| script.name.clone()).collect(), ..st.clone() };
-        let (run, built) = st.compile_scripts(e.cancel, &*s, &out);
-        crate::frozen::SCRIPT_REPORTS.keep(&pr.p, run.as_ref(), built)?;
+        let names: Vec<&str> = missing.iter().map(|(script, ..)| script.name.as_str()).collect();
+        let (run, built) = st.compile_scripts(e.cancel, &*s, &names, &out);
+        keep(run.as_ref(), built)?;
         for (script, made_from, _) in missing {
             let files: Vec<_> = st.script_results(&script.name).iter().map(|file| out.join("results").join(file)).collect();
             script.keep_program(made_from, &files)?;
