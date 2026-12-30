@@ -899,8 +899,9 @@ impl Staged {
         let run = || -> Result<(StagedRun, Result<()>)> {
             self.validate()?;
             let input = self.stage(s.root())?;
-            // The standard library's top crate has all the others below it.
-            let (outcome, err) = rack_bazel::build(cancel, s, &self.bazel_workspace(&input), &[rack_project::STD_LABEL.into()], &[], export_dir);
+            // The standard library's top crate has all the others below it that a program's proofs use, but not the logic of a verdict.
+            let targets = [rack_project::STD_LABEL.into(), rack_project::LINUX_LOGIC_LABEL.into()];
+            let (outcome, err) = rack_bazel::build(cancel, s, &self.bazel_workspace(&input), &targets, &[], export_dir);
             let _ = rack_project::remove_tree(&input);
             let events_log = Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)).filter(|p| p.exists());
             Ok((StagedRun { graph: vec![], outcome, events_log, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }, err))

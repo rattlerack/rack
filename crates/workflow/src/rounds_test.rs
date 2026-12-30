@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rack_bazel::{Confine, KeptResults, RunResult, Spec};
-use rack_failure::{Code, Result};
+use rack_failure::{Code, Error, Result};
 use rack_registrytest::digest;
 use rack_transport::Cancel;
 
@@ -127,7 +127,19 @@ impl Confine for Played {
         };
         if keeps {
             let makes = ran.options["checked"] != "take";
-            for step in LIBRARY {
+            // Of the logic, a crate's proofs need the base alone, and a program's verdict Linux's.
+            let program = words[1..].iter().any(|t| t.starts_with("@app//"));
+            for step in LIBRARY.into_iter().filter(|step| *step != LIBRARY[0] || program || words[1..].iter().any(|t| *t == rack_project::LINUX_LOGIC_LABEL)) {
+                if !makes && !ran.library.as_ref().unwrap().contains(&key(step.trim_end_matches(".cache"))) {
+                    return Err(Error::new(Code::BuildFailed, format!("build/checked has no {step} for this compiler, source and options")));
+                }
+                // The files of the logic are its result, so where it is taken they are links into the toolchain's folder.
+                if step == LIBRARY[0] && !makes {
+                    if spec.gather.as_ref().unwrap().suffixes.iter().any(|s| step.ends_with(s.as_str())) {
+                        return Err(Error::new(Code::Io, format!("{step}/A.oantt is not a regular file")));
+                    }
+                    continue;
+                }
                 leave(&format!("external/rattle+/{step}"), makes);
                 if ran.options["checked"] == "record" {
                     let output = step.trim_end_matches(".cache");
@@ -136,7 +148,7 @@ impl Confine for Played {
                 }
             }
         }
-        if words[1..] == ["@rattle//library/std"] {
+        if words[1..].iter().all(|t| t.starts_with("@rattle//")) {
             write(&format!("logs/{}", rack_bazel::EVENTS_LOG), b"{\"id\":{},\"finished\":{}}\n");
             self.ran.lock().unwrap().push(ran);
             return Ok(RunResult::default());
@@ -464,7 +476,7 @@ fn several_builds_leave_the_proof_files_of_one() {
     let (top, out) = (workspace(&f), new_folder(&f));
     let app = Pick::Member("app".into());
     let (verified, ran) = on(&f, Played::default(), |e| verify(e, &top, &app, false, Some(&out)).unwrap());
-    assert_eq!(lines(&ran), ["build @rattle//library/std", "build @floor//:floor //.rack/proof-files:floor.order", "build @top//:top //.rack/proof-files:top.order", "build @app//:app @app//:app_test //.rack/proof-files:app.order"]);
+    assert_eq!(lines(&ran), ["build @rattle//library/std @rattle//bazel:checked_linux_logic", "build @floor//:floor //.rack/proof-files:floor.order", "build @top//:top //.rack/proof-files:top.order", "build @app//:app @app//:app_test //.rack/proof-files:app.order"]);
     let steps: Vec<&str> = EVERY.into_iter().filter(|s| !s.contains(".tests.") || s.starts_with("app.")).collect();
     assert_eq!(proved(&ran), steps, "a step ran twice, or not at all");
 

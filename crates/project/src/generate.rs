@@ -35,6 +35,9 @@ const SEAL_PREFIX: &str = "# rack-generated sha256:";
 /// Upstream's standard library, which every crate depends on.
 pub const STD_LABEL: &str = "@rattle//library/std";
 
+/// The logic that a program's verdict needs. The crates' own proofs, the standard library's too, need only its base.
+pub const LINUX_LOGIC_LABEL: &str = "@rattle//bazel:checked_linux_logic";
+
 /// Where a build finds the project's toolchain, from the project's root: in the sandbox, where it is a link to
 /// /toolchain. On the host there is no such link.
 pub const TOOLCHAIN_LINK: &str = ".rack/toolchain";

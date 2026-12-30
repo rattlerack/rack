@@ -152,7 +152,6 @@ pub fn several_builds_keep_the_proof_files() -> Outcome {
 }
 
 /// What a recheck reads is the same from several builds as from one, so it is given those of several where the toolchain can keep them.
-
 pub fn rattle_checks_the_kept_proof_files_again() -> Outcome {
     let given = |name: &str| std::env::var_os(name).map(|path| PathBuf::from(path).canonicalize().unwrap_or_else(|e| panic!("{name}: {e}")));
     let (Some(rattle), Some(core)) = (given("RACK_E2E_RATTLE"), given("RACK_E2E_ANTT_CORE")) else {

@@ -316,8 +316,10 @@ impl Workspace {
             spec.given = r.folders.iter().cloned().collect();
         }
         let records = (self.results.as_ref().is_some_and(|r| r.gather) || self.proof_files == Some(LibraryProofs::Recorded)).then_some(RECORD_SUFFIX);
-        let files = self.proof_files.is_some().then_some([PROOF_FILES_SUFFIX, LINUX_LOGIC]);
-        let suffixes: Vec<String> = records.into_iter().chain(files.into_iter().flatten()).map(String::from).collect();
+        // The logic's files are its result, so a build that takes it has links there, and the one that made it left the files.
+        let logic = matches!(self.proof_files, Some(LibraryProofs::Here | LibraryProofs::Recorded)).then_some(LINUX_LOGIC);
+        let files = self.proof_files.is_some().then_some(PROOF_FILES_SUFFIX);
+        let suffixes: Vec<String> = records.into_iter().chain(files).chain(logic).map(String::from).collect();
         if !suffixes.is_empty() {
             spec.gather = Some(Gather { under: OUTPUTS.into(), suffixes, most: if self.proof_files.is_some() { MAX_PROOF_FILES } else { MAX_EXPORTED } });
         }
