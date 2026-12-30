@@ -79,6 +79,8 @@ pub struct Member {
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
     pub total: bool,
+    /// A function that has to be proved never to panic, where it may not end too.
+    pub never_panics: bool,
     pub generics: Generics,
     /// The module it is written in, by its index: that of its impl, which may be another than its type's.
     pub home: usize,
@@ -110,6 +112,13 @@ pub struct Impl {
     pub home: usize,
 }
 
+/// A crate's marks: `#![total]` and `#![never_panics]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CrateMarks {
+    pub(crate) total: bool,
+    pub(crate) never_panics: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub kind: Kind,
@@ -131,6 +140,8 @@ pub struct Item {
     pub seen: Seen,
     /// A function that has to be proved to end without a panic, by its own mark or its crate's.
     pub total: bool,
+    /// A function that has to be proved never to panic, where it may not end too.
+    pub never_panics: bool,
     /// Its own mark, `#[total]` or `#[partial]`; of a type it is for what the type derives.
     pub marked: Option<bool>,
     pub members: Vec<Member>,
@@ -190,8 +201,8 @@ pub struct Source<'a> {
 /// Every module of a crate as its files declare it, before anything is said of who sees what.
 pub struct Crate {
     pub(crate) modules: Vec<Declared>,
-    /// The crate's own mark says that its functions are total.
-    pub(crate) total: bool,
+    /// What the crate's own marks say of its functions.
+    pub(crate) marks: CrateMarks,
     /// The crate's own mark says that what its types derive is total: `#![total]`, or `#![total(derives)]` for that alone.
     pub(crate) derives_total: bool,
     /// What is there for its tests alone is read too.
@@ -292,7 +303,7 @@ pub(crate) fn declared(source: Source, lenient: bool) -> Result<Crate, Unread> {
         [] => return Err(Unread { place: Place { file: format!("{base}.rt"), line: 1 }, why: format!("the crate has neither {base}.rt nor {base}.rs") }),
         _ => return Err(Unread { place: Place { file: roots[0].clone(), line: 1 }, why: format!("the crate has both {base}.rt and {base}.rs") }),
     };
-    let mut c = Crate { modules: vec![], total: false, derives_total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), choices: vec![], lenient, left: Left::default(), brought: vec![] };
+    let mut c = Crate { modules: vec![], marks: CrateMarks::default(), derives_total: false, tests: source.tests, paths: Cell::new(0), index: Index::default(), choices: vec![], lenient, left: Left::default(), brought: vec![] };
     c.modules.push(Declared {
         module: Module {
             index: 0,

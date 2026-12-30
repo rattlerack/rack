@@ -95,38 +95,59 @@ fn shows(f: &HeldFunction) -> bool {
     shows_a_value(f.of_trait.as_deref(), &f.own_name)
 }
 
+/// How a sentence ends about what is not proved of functions, one or more: that they end, and never panic where that is not proved either.
+fn open(one: bool, never_panics: bool) -> &'static str {
+    match (one, never_panics) {
+        (true, true) => "ends",
+        (false, true) => "end",
+        (true, false) => "ends and never panics",
+        (false, false) => "end and never panic",
+    }
+}
+
 /// Which functions end and never panic.
 fn endings(h: &Held, proved: &mut Vec<String>, not_proved: &mut Vec<String>) {
     let partial: Vec<&HeldFunction> = h.functions.iter().filter(|f| !f.total).collect();
     let inputs = if h.functions.iter().any(|f| f.public && f.requires) { "every input that its contract allows" } else { "every input" };
-    let arrays = "reads or writes outside an array.";
-    if partial.is_empty() && h.partial_types.is_empty() {
-        proved.push(format!("Every function gives a result for {inputs}. None runs forever, or stops the program with an error. None {arrays}"));
-    } else if partial.len() < h.functions.len() {
-        proved.push(format!("Every function but those named below gives a result for {inputs}. None of them runs forever, or stops the program with an error. No function at all {arrays}"));
-    } else {
-        proved.push(format!("No function {arrays}"));
-    }
+    let (error, arrays) = ("stops the program with an error", "reads or writes outside an array.");
+    let whole = partial.is_empty() && h.partial_types.is_empty();
+    let no_error = partial.iter().all(|f| f.never_panics) && (h.partial_types.is_empty() || h.never_panics);
+    let but = format!("Every function but those named under Not proved gives a result for {inputs}. None of them runs forever");
+    proved.push(match (whole, partial.len() < h.functions.len(), no_error) {
+        (true, _, _) => format!("Every function gives a result for {inputs}. None runs forever, or {error}. None {arrays}"),
+        (_, true, false) => format!("{but}, or {error}. No function at all {arrays}"),
+        (_, true, true) => format!("{but}. No function at all {error}, or {arrays}"),
+        (_, false, false) => format!("No function {arrays}"),
+        (_, false, true) => format!("No function {error}, or {arrays}"),
+    });
     if h.functions.iter().any(|f| f.total && f.public && f.takes_code) {
         proved.push("A function that runs code that its caller gives it, such as a closure, does so as long as that code does.".into());
     }
-    let (shown, others): (Vec<&HeldFunction>, Vec<&HeldFunction>) = partial.into_iter().partition(|f| shows(f));
-    if !shown.is_empty() {
-        let traits: BTreeSet<String> = shown.iter().filter_map(|f| f.of_trait.as_deref()?.rsplit("::").next().map(str::to_string)).collect();
-        let whole = h.functions.iter().filter(|f| shows(f)).all(|f| !f.total);
-        let of = if whole { String::new() } else { format!(", for {}", quoted(&shown.iter().map(|f| f.name.clone()).collect::<Vec<_>>())) };
-        not_proved.push(format!("That writing a value as text, by {}{of}, ends and never panics.", quoted(&traits)));
+    let calm: Vec<&String> = partial.iter().filter(|f| f.never_panics && f.public).map(|f| &f.name).collect();
+    if !no_error && !calm.is_empty() {
+        let stops = if calm.len() == 1 { "stops" } else { "stop" };
+        proved.push(format!("{} never {stops} the program with an error.", quoted(calm)));
     }
-    let named: Vec<String> = others.iter().filter(|f| f.public).map(|f| f.name.clone()).collect();
-    if !named.is_empty() {
-        not_proved.push(format!("That {} {} and never {}.", quoted(&named), if named.len() == 1 { "ends" } else { "end" }, if named.len() == 1 { "panics" } else { "panic" }));
-    }
-    let inner = others.len() - named.len();
-    if inner > 0 {
-        not_proved.push(format!("That {inner} of the crate's inner functions {} and never {}.", if inner == 1 { "ends" } else { "end" }, if inner == 1 { "panics" } else { "panic" }));
+    let every_shown = h.functions.iter().filter(|f| shows(f)).count();
+    for never_panics in [true, false] {
+        let (shown, others): (Vec<&HeldFunction>, Vec<&HeldFunction>) = partial.iter().filter(|f| f.never_panics == never_panics).partition(|f| shows(f));
+        if !shown.is_empty() {
+            let traits: BTreeSet<String> = shown.iter().filter_map(|f| f.of_trait.as_deref()?.rsplit("::").next().map(str::to_string)).collect();
+            let of = if shown.len() == every_shown { String::new() } else { format!(", for {}", quoted(&shown.iter().map(|f| f.name.clone()).collect::<Vec<_>>())) };
+            not_proved.push(format!("That writing a value as text, by {}{of}, {}.", quoted(&traits), open(true, never_panics)));
+        }
+        let named: Vec<String> = others.iter().filter(|f| f.public).map(|f| f.name.clone()).collect();
+        if !named.is_empty() {
+            not_proved.push(format!("That {} {}.", quoted(&named), open(named.len() == 1, never_panics)));
+        }
+        let inner = others.len() - named.len();
+        if inner > 0 {
+            not_proved.push(format!("That {inner} of the crate's inner functions {}.", open(inner == 1, never_panics)));
+        }
     }
     if !h.partial_types.is_empty() {
-        not_proved.push(format!("That what {} derives, such as a comparison, ends and never panics.", quoted(h.partial_types.iter().map(|(n, _)| n))));
+        let derive = if h.partial_types.len() == 1 { "derives" } else { "derive" };
+        not_proved.push(format!("That what {} {derive}, such as a comparison, {}.", quoted(h.partial_types.iter().map(|(n, _)| n)), open(true, h.never_panics)));
     }
 }
 

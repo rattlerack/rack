@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::items::{Around, Call, Called, Crate, Declaration, Declared, Item, Kind, Lines, Member, Module, Part, Place, Reexport, Seen, Span, Unread, Variant, joined};
+use crate::items::{Around, Call, Called, Crate, CrateMarks, Declaration, Declared, Item, Kind, Lines, Member, Module, Part, Place, Reexport, Seen, Span, Unread, Variant, joined};
 use crate::lex::{Lexed, Lexeme, is_name, lex};
 use crate::names::Generics;
 
@@ -757,8 +757,10 @@ impl<'a> Parser<'a> {
                 let a = self.attribute()?;
                 let m = &mut c.modules[here].module;
                 if here == 0 && a.name == "total" {
-                    c.total |= a.rest.is_empty();
+                    c.marks.total |= a.rest.is_empty();
                     c.derives_total |= a.rest.is_empty() || a.rest == ["(", "derives", ")"];
+                } else if here == 0 && a.name == "never_panics" && a.rest.is_empty() {
+                    c.marks.never_panics = true;
                 } else if a.name == "cfg" {
                     m.conditions.push(a.text.clone());
                 }
@@ -868,7 +870,7 @@ impl<'a> Parser<'a> {
                 let generics = self.generics()?;
                 self.header(&["{"])?;
                 let text = self.since(&p.start);
-                let members = self.members(c.total, here, &Generics::within(generics.clone(), &Generics::default()), true)?;
+                let members = self.members(c.marks, here, &Generics::within(generics.clone(), &Generics::default()), true)?;
                 (Kind::Trait, name, generics, text, None, members)
             }
             _ if self.is("type") => {
@@ -920,7 +922,7 @@ impl<'a> Parser<'a> {
             _ if self.is("mod") => return self.module(c, files, around, p),
             _ if self.is("impl") => {
                 self.of = Some(c.modules[here].impls.len());
-                let impled = self.impl_block(c.total, here, &p);
+                let impled = self.impl_block(c.marks, here, &p);
                 if impled.is_err() {
                     self.of = None;
                 }
@@ -977,7 +979,7 @@ impl<'a> Parser<'a> {
         for m in &mut members {
             m.seen = Seen::Public;
         }
-        let total = kind == Kind::Function && total(&p, c.total, &text);
+        let (total, never_panics) = if kind == Kind::Function { held_by(&p, c.marks, &text) } else { (false, false) };
         self.note_choice(&p);
         let marked = if p.marked("partial") { Some(false) } else if p.marked("total") { Some(true) } else { None };
         let impls = p.derived().into_iter().map(|of| crate::Impl { of, header: String::new(), members: vec![], place: self.place(p.line), generics: Generics::default(), home: here }).collect();
@@ -998,6 +1000,7 @@ impl<'a> Parser<'a> {
             lines: self.lines_from(p.first),
             seen,
             total,
+            never_panics,
             marked,
             docs: p.docs,
             members,
@@ -1177,12 +1180,12 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads the members of a trait or an impl, from its `{` past its `}`.
-    fn members(&mut self, crate_total: bool, home: usize, outer: &Generics, of_trait: bool) -> Result<Vec<Member>> {
+    fn members(&mut self, marks: CrateMarks, home: usize, outer: &Generics, of_trait: bool) -> Result<Vec<Member>> {
         let open = self.now().expect("`{` is here");
         if !self.lenient || !self.is("{") {
             self.expect("{")?;
             let mut out = Vec::new();
-            while self.member(&mut out, open.at, crate_total, home, outer, of_trait)? {}
+            while self.member(&mut out, open.at, marks, home, outer, of_trait)? {}
             return Ok(out);
         }
         let close = self.block_end()?;
@@ -1192,7 +1195,7 @@ impl<'a> Parser<'a> {
         while self.i < close {
             let (from, count) = (self.i, out.len());
             self.indent = self.indent(from);
-            let read = self.member(&mut out, open.at, crate_total, home, outer, of_trait);
+            let read = self.member(&mut out, open.at, marks, home, outer, of_trait);
             if read.is_ok() {
                 let generics = out.get(count).map_or(outer, |m| &m.generics).clone();
                 self.span(from, home, Part::Read, generics);
@@ -1209,7 +1212,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads one member, or what else stands there, and says whether more may follow. The block's `{` is at `open`.
-    fn member(&mut self, out: &mut Vec<Member>, open: usize, crate_total: bool, home: usize, outer: &Generics, of_trait: bool) -> Result<bool> {
+    fn member(&mut self, out: &mut Vec<Member>, open: usize, marks: CrateMarks, home: usize, outer: &Generics, of_trait: bool) -> Result<bool> {
         if self.eat("}") {
             return Ok(false);
         }
@@ -1230,7 +1233,7 @@ impl<'a> Parser<'a> {
         if self.at_call() {
             let at = self.now().expect("a call is here").at;
             let call = self.call(&p)?;
-            out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, at, lines: call.lines, seen: Seen::Public, total: false, generics: outer.clone(), home });
+            out.push(Member { kind: Kind::Macro, text: format!("{}! {{ … }}", call.name), name: call.name, docs: String::new(), conditions: vec![], place: call.place, at, lines: call.lines, seen: Seen::Public, total: false, never_panics: false, generics: outer.clone(), home });
             return Ok(true);
         }
         self.modifiers();
@@ -1263,7 +1266,7 @@ impl<'a> Parser<'a> {
         }
         let hidden = p.hidden();
         self.note_choice(&p);
-        let total = kind == Kind::Function && total(&p, crate_total, &text);
+        let (total, never_panics) = if kind == Kind::Function { held_by(&p, marks, &text) } else { (false, false) };
         out.push(Member {
             kind,
             name,
@@ -1274,6 +1277,7 @@ impl<'a> Parser<'a> {
             lines: self.lines_from(p.first),
             seen: if of_trait && !hidden { Seen::Public } else { p.seen },
             total,
+            never_panics,
             docs: p.docs,
             generics: Generics::within(own, outer),
             home,
@@ -1281,7 +1285,7 @@ impl<'a> Parser<'a> {
         Ok(true)
     }
 
-    fn impl_block(&mut self, crate_total: bool, home: usize, p: &Preamble<'a>) -> Result<Impled> {
+    fn impl_block(&mut self, marks: CrateMarks, home: usize, p: &Preamble<'a>) -> Result<Impled> {
         self.expect("impl")?;
         let generics = self.generics()?;
         let from = self.i;
@@ -1330,7 +1334,7 @@ impl<'a> Parser<'a> {
         let of_trait = split.map(|s| if reference { format!("{} for {}", text(from, s), text(of_from, end)) } else { text(from, s) });
         let of = if of.len() == 1 && generics.contains(&of[0]) { vec![] } else { of };
         let generics = Generics::within(generics, &Generics::default());
-        let members = self.members(crate_total, home, &generics, split.is_some())?;
+        let members = self.members(marks, home, &generics, split.is_some())?;
         Ok(Impled { of, of_trait, header, name, conditions: p.conditions(), members, place: self.place(p.line), generics })
     }
 
@@ -1401,14 +1405,24 @@ pub fn is_total(partial: bool, own: bool, crate_total: bool, replaced: bool) -> 
     !partial && (own || (crate_total && !replaced))
 }
 
-fn total(p: &Preamble, crate_total: bool, text: &str) -> bool {
-    is_total(p.marked("partial"), p.marked("total"), crate_total, replaces_the_mark(text))
+/// Whether a function is proved never to panic, by its marks: `#[partial]`, `#[total]`, `#[never_panics]`, the crate's `#![total]` and
+/// `#![never_panics]`, and a clause of its own that takes the place of what the crate's marks say of panics. It follows the model's
+/// `Rack.Proved.neverPanics`.
+pub fn never_panics(partial: bool, own: bool, own_never: bool, crate_total: bool, crate_never: bool, replaced: bool) -> bool {
+    own_never || (!partial && own) || (!replaced && (crate_never || (!partial && crate_total)))
 }
 
-/// Whether a function's declaration has a clause that says itself when it ends or panics, in place of its crate's mark.
-fn replaces_the_mark(text: &str) -> bool {
+/// Whether a function is proved to end and never to panic, and whether never to panic.
+fn held_by(p: &Preamble, of_crate: CrateMarks, text: &str) -> (bool, bool) {
+    let (partial, own) = (p.marked("partial"), p.marked("total"));
+    let total = is_total(partial, own, of_crate.total, has_clause(text, &["panics_only_if", "spec", "total_if"]));
+    (total, never_panics(partial, own, p.marked("never_panics"), of_crate.total, of_crate.never_panics, has_clause(text, &["panics_only_if", "spec"])))
+}
+
+/// Whether a function's declaration has one of these clauses, which say themselves when it ends or panics, in place of its crate's mark.
+fn has_clause(text: &str, clauses: &[&str]) -> bool {
     let tokens: Vec<Lexed> = crate::lex(text).into_iter().filter(|t| !matches!(t.kind, Lexeme::Space | Lexeme::Comment)).collect();
-    tokens.windows(2).any(|w| w[0].kind == Lexeme::Word && !w[0].antt && matches!(w[0].text, "panics_only_if" | "spec" | "total_if") && w[1].kind == Lexeme::OpenAntt)
+    tokens.windows(2).any(|w| w[0].kind == Lexeme::Word && !w[0].antt && clauses.contains(&w[0].text) && w[1].kind == Lexeme::OpenAntt)
 }
 
 /// The path that a type starts with, without its arguments, and whether the type is a reference to it. A type of another

@@ -20,6 +20,8 @@ pub struct HeldFunction {
     pub public: bool,
     /// Proved to end and never to panic.
     pub total: bool,
+    /// Proved never to panic, though it may not end.
+    pub never_panics: bool,
     /// It has a contract of its own on its result, or on what it changes: an `ensures`, or what its impl's ghosts make its trait's contract say.
     /// What writes a value as text is left out of the latter: such a ghost says of the text what a reader sees.
     pub ensures: bool,
@@ -46,6 +48,8 @@ pub struct Held {
     pub functions: Vec<HeldFunction>,
     /// The types whose derived functions are not proved to end and never to panic.
     pub partial_types: Vec<(String, Place)>,
+    /// The crate's own mark has all its functions, those of `partial_types` too, proved never to panic.
+    pub never_panics: bool,
     /// The types that keep a promise, in a ghost field, by the path that users have for each, or its path in the crate.
     pub promises: Vec<(String, Place)>,
     /// Where the word `unsafe` stands in its code.
@@ -141,8 +145,8 @@ fn is_plain(item: &Item, settled: &BTreeSet<&str>) -> bool {
     tokens[open..].iter().enumerate().all(|(i, t)| {
         depth += i32::from(matches!(t.text, "{" | "(" | "[")) - i32::from(matches!(t.text, "}" | ")" | "]"));
         let next = tokens.get(open + i + 1).map_or("", |n| n.text);
-        // A field's name, or a variant's.
-        let names = next == ":" || (item.kind == Kind::Enum && depth == 1);
+        // A field's name, or a variant's. A ghost field is a proof, and holds no data.
+        let names = next == ":" || (word(t, "ghost") && tokens.get(open + i + 2).is_some_and(|n| n.text == ":")) || (item.kind == Kind::Enum && depth == 1);
         t.kind != Lexeme::Word || t.antt || names || PLAIN.contains(&t.text) || settled.contains(t.text)
     })
 }
@@ -249,6 +253,7 @@ pub fn read_held(source: Source) -> Result<Held, Unread> {
         }
     }
     out.unsettled.extend(c.choices.iter().map(|(place, text)| Unsettled { place: place.clone(), why: format!("`{text}`: rack does not decide a condition") }));
+    out.never_panics = c.marks.never_panics;
     c.hold(&mut out, endless_is_the_librarys(source.name, source.files));
     c.followed(&Place { file: c.root().to_string(), line: 1 })?;
     let by_place = |a: &Place, b: &Place| (&a.file, a.line).cmp(&(&b.file, b.line));
@@ -315,7 +320,7 @@ impl Crate {
                 match i.kind {
                     Kind::Function => {
                         out.unsettled.extend(beyond(&i.text).map(|why| Unsettled { place: i.place.clone(), why: format!("`{path}` is {why}") }));
-                        out.functions.push(HeldFunction { name: path, own_name: i.name.clone(), of_trait: None, public, total: i.total, ensures: ensures(&i.text, endless), only_ends: only_ends(&i.text, endless), requires: has(&i.text, "requires"), takes_code: takes_code(&i.text, "fn"), place: i.place.clone() });
+                        out.functions.push(HeldFunction { name: path, own_name: i.name.clone(), of_trait: None, public, total: i.total, never_panics: i.never_panics, ensures: ensures(&i.text, endless), only_ends: only_ends(&i.text, endless), requires: has(&i.text, "requires"), takes_code: takes_code(&i.text, "fn"), place: i.place.clone() });
                     }
                     // Whoever writes an impl chooses what a trait's own bodies run.
                     Kind::Trait => self.hold_members(out, &i.members, &Around { path, of_trait: None, public, takes_code: true, says: false, endless }),
@@ -396,6 +401,7 @@ impl Crate {
                         // What an impl of a trait gives is as public as the trait and the type are.
                         public: around.public && (around.of_trait.is_some() || m.seen == Seen::Public),
                         total: m.total,
+                        never_panics: m.never_panics,
                         ensures: ensures(&m.text, around.endless) || says_by_a_ghost,
                         only_ends: !says_by_a_ghost && only_ends(&m.text, around.endless),
                         requires: has(&m.text, "requires"),

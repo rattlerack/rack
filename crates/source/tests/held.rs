@@ -185,6 +185,15 @@ fn what_a_type_derives_beyond_a_drop_a_clone_and_a_debug_is_proved_only_by_a_mar
 }
 
 #[test]
+fn a_ghost_field_is_no_data_that_a_type_derives_from() {
+    // What a ghost promises is proof, whatever names it has, so there is nothing of it to drop, to clone or to show.
+    let ghost = "#[derive(Clone, Copy)]\nstruct Date {\n    day: u64,\n    ghost days: { (1 ≤ day) × (day ≤ 64) },\n    // Nothing is known yet.\n    ghost known: { (day ≡ 0) ⊎ specs.IsDay day },\n}";
+    assert_eq!(why(&root(ghost)), []);
+    let other = "#[derive(Clone)]\nstruct Date { day: Other, ghost days: { day ≤ 64 } }";
+    assert_eq!(root(other).unsettled.len(), 1);
+}
+
+#[test]
 fn a_function_that_runs_its_callers_code_is_told() {
     let of = |text: &str| root(text).functions.pop().unwrap().takes_code;
     for text in ["fn f<T: Ord>(t: T) {}", "fn f(t: impl Fn()) {}", "fn f(t: &dyn Fn()) {}", "fn f<T>(t: T) where T: Ord {}", "fn f(t: fn(u8) -> u8) {}", "impl<T: Ord> S<T> { fn f() {} }", "trait T { fn f(&self); }", "fn f<const N: usize, T: Ord>(t: T) {}"] {

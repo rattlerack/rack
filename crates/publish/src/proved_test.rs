@@ -57,7 +57,7 @@ impl Can {
 }
 
 const TOTAL: &str = "Every function gives a result for every input. None runs forever, or stops the program with an error. None reads or writes outside an array.";
-const BUT: &str = "Every function but those named below gives a result for every input. None of them runs forever, or stops the program with an error. No function at all reads or writes outside an array.";
+const BUT: &str = "Every function but those named under Not proved gives a result for every input. None of them runs forever, or stops the program with an error. No function at all reads or writes outside an array.";
 const MEMORY: &str = "The functions may use memory, and do nothing else: they reach no file, network or clock.";
 const NO_UNSAFE: &str = "There is no `unsafe` code.";
 
@@ -152,6 +152,31 @@ fn what_is_not_proved_is_said() {
     assert_eq!(not, ["What the functions do beside giving their results: the crate sets them no limit."]);
     let (proved, _) = d(Can::read("shed").with("src/lib.rt", "pub fn sha224(data: &[u8]) -> [u8; 28] {", "pub fn sha224(data: &[u8]) -> [u8; 28] requires { ⊤ } {\n    unsafe {}"));
     assert!(proved[0].contains("for every input that its contract allows") && proved[2] == "There is `unsafe` code, in `src/lib.rt`. It is proved as all the other code is.", "{proved:?}");
+}
+
+#[test]
+fn a_function_that_never_panics_is_said_to_though_it_may_not_end() {
+    let calm = |name: &str| Can::read(name).with("src/lib.rt", "#![total]", "#![never_panics]");
+    let d = calm("shed").derived();
+    assert_eq!(d.proved[0], "No function stops the program with an error, or reads or writes outside an array.");
+    assert!(d.not_proved.iter().any(|s| s.starts_with("That `") && s.ends_with(" end.")), "{:?}", d.not_proved);
+    assert!(d.not_proved.iter().all(|s| !s.contains("panic")), "{:?}", d.not_proved);
+    // One with a mark of its own ends, and the others never panic.
+    let d = calm("shed").with("src/lib.rt", "/// The SHA-224 digest of `data`.", "#[total]").derived();
+    assert_eq!(d.proved[0], "Every function but those named under Not proved gives a result for every input. None of them runs forever. No function at all stops the program with an error, or reads or writes outside an array.");
+    // Where only some never panic, they are named.
+    let d = Can::read("shed").with("src/lib.rt", "/// The SHA-224 digest of `data`.", "#[partial]\n#[never_panics]").with("src/words32.rt", "    /// Adds a byte", "    #[partial]\n    /// Adds a byte").derived();
+    assert_eq!(d.proved[..2], [BUT, "`sha224` never stops the program with an error."]);
+    assert_eq!(d.not_proved, ["That `sha224` ends.", "That 1 of the crate's inner functions ends and never panics."]);
+    // The crate's mark holds for what its types derive too.
+    let d = Can::read("hexbite").with("src/lib.rt", "/// Why text", "#![never_panics]\n/// Why text").derived();
+    assert_eq!(d.not_proved, ["That what `HexError` derives, such as a comparison, ends."]);
+}
+
+#[test]
+fn several_types_derive_and_one_derives() {
+    let d = Can::read("hexbite").with("src/lib.rt", "/// Why text", "#[derive(PartialEq)]\npub struct Other;\n\n/// Why text").derived();
+    assert_eq!(d.not_proved, ["That what `Other` and `HexError` derive, such as a comparison, ends and never panics."]);
 }
 
 #[test]

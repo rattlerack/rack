@@ -1,5 +1,5 @@
-//! What is said to be proved of a can (`rack_source::is_total` and `rack_publish::decide_statement`) against the Lean model they follow
-//! (`formal/RackFormal/Proved.lean`), run through the Rust package lungo generates from it.
+//! What is said to be proved of a can (`rack_source::is_total`, `rack_source::never_panics` and `rack_publish::decide_statement`) against the Lean
+//! model they follow (`formal/RackFormal/Proved.lean`), run through the Rust package lungo generates from it.
 
 use lungo::List;
 use rack_model::proved as formal;
@@ -31,6 +31,15 @@ fn total_agrees() {
     for n in 0..16 {
         let [partial, own, all, replaced] = [1, 2, 4, 8].map(|bit| n & bit != 0);
         assert_eq!(rack_source::is_total(partial, own, all, replaced), formal::total(partial, own, all, replaced), "{partial} {own} {all} {replaced}");
+    }
+}
+
+#[test]
+fn never_panics_agrees() {
+    for n in 0..64 {
+        let [partial, own, own_never, all, all_never, replaced] = [1, 2, 4, 8, 16, 32].map(|bit| n & bit != 0);
+        let marks = (partial, own, own_never, all, all_never, replaced);
+        assert_eq!(rack_source::never_panics(partial, own, own_never, all, all_never, replaced), formal::never_panics(partial, own, own_never, all, all_never, replaced), "{marks:?}");
     }
 }
 

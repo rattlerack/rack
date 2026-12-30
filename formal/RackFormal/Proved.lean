@@ -3,9 +3,10 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What is said to be proved of a can: `total`, whether a function's marks have it
-proved to end and never to panic; and `decide`, whether what a person wrote of a
-release may be shown. rack's crates/source follows the first and crates/publish
-the second; a defect is fixed here first.
+proved to end and never to panic; `neverPanics`, whether they have it proved never
+to panic, also where it may not end; and `decide`, whether what a person wrote of
+a release may be shown. rack's crates/source follows the first two and
+crates/publish the third; a defect is fixed here first.
 
 A person writes in words what the contracts of a release's public functions
 mean, and names the functions that each sentence is about. Reading the source,
@@ -18,6 +19,14 @@ namespace Rack.Proved
 takes the place of the crate's mark, such as `total_if`. -/
 def total (isPartial own crate replaced : Bool) : Bool :=
   !isPartial && (own || (crate && !replaced))
+
+/-- Whether a function is proved never to panic, by its marks: `#[partial]`,
+`#[total]`, `#[never_panics]`, the crate's `#![total]` and `#![never_panics]`, and
+a clause of its own that takes the place of what the crate's marks say of panics,
+such as `panics_only_if`. A clause that speaks of ending alone does not, and
+`#[partial]` cancels only what `#![total]` says. -/
+def neverPanics (isPartial own ownNever crate crateNever replaced : Bool) : Bool :=
+  ownNever || (!isPartial && own) || (!replaced && (crateNever || (!isPartial && crate)))
 
 /-- A public function: the name that users have for it, and whether it has a
 contract on its result. -/

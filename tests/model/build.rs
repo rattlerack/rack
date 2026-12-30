@@ -80,6 +80,7 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Programs.revoked",
         "Rack.Programs.tell",
         "Rack.Proved.total",
+        "Rack.Proved.neverPanics",
         "Rack.Proved.decide",
         "Rack.Builds.builds",
         "Rack.Builds.built",
