@@ -133,8 +133,14 @@ fn noise(n: usize) -> Vec<u8> {
 pub fn host(at: &Path) -> Host {
     let write = |p: &str, content: &str| {
         let path = at.join(p);
+        // Several commands may start in one world at once, and none may find a file of its host half written.
+        if fs::read_to_string(&path).is_ok_and(|there| there == content) {
+            return;
+        }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
+        let whole = path.with_extension(format!("{}", std::process::id()));
+        fs::write(&whole, content).unwrap();
+        fs::rename(whole, path).unwrap();
     };
     write("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n");
     write("proc/meminfo", "MemTotal:       32809472 kB\n");
