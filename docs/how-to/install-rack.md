@@ -38,7 +38,7 @@ It checks your computer, rack and the toolchain, one to a line. When all is well
 os             pass        Debian 13
 cpu            pass        x86-64 with AVX2
 memory         pass        15.3 GiB
-toolchain      pass        toolchain 0.27.376 verified; Bazel 9.3.1, the compiler and AnTT run
+toolchain      pass        toolchain 0.33.440 verified; Bazel 9.3.1, the compiler and AnTT run
 ```
 
 A line that says `fail` names what is missing, and [the list of errors](troubleshoot.md) says what to do. Now make [your first program](../tutorials/first-program.md).

@@ -44,7 +44,7 @@ A digest that a later toolchain lacks is the same as for 0.3.58.
 | `rattle/docs/GUIDE.md` | `e231e6914382d234d82d2e249844c2df0d07b3e4f8a5e16aa196ba91f4d410a8` |
 | `rattle/docs/REFERENCE.md` | `b7269ad56396fa50aef786ce51a3d93cbeed45fb32c81a792d80668a4452d08a` |
 
-| Original | SHA-256 for next, commit fe75f810cd328c9d0ce34ea1aae9a68f5b1003c7 of rattlerack/rattle |
+| Original | SHA-256 for 0.33.440, commit fe75f810cd328c9d0ce34ea1aae9a68f5b1003c7 of rattlerack/rattle |
 |---|---|
 | `rattle/docs/GUIDE.md` | `f7d20186d6f71f74eb06771eef75700d113b535c4256d8196c079fb222fd1d42` |
 | `rattle/docs/REFERENCE.md` | `8af607844d3003f3f16814165363628a789d90cd20e6c4abab37edc395574a82` |
