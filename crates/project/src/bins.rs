@@ -23,6 +23,8 @@ pub struct Bin {
     pub name: String,
     /// The files that would be its root, from the package's folder: `src/bin/NAME.rt` and `src/bin/NAME/main.rt`, and those with `.rs`.
     pub roots: Vec<String>,
+    /// It has a folder with no root in it, whose files would be no program's.
+    pub rootless: bool,
 }
 
 /// Why a package has no programs to build.
@@ -45,6 +47,7 @@ pub fn decide_bins(package: &str, main: bool, proves: bool, bins: &[Bin], others
     for b in bins {
         let name = || b.name.clone();
         match b.roots.len() {
+            _ if b.rootless => return Err(BinsRefusal::NoRoot(name())),
             0 => return Err(BinsRefusal::NoRoot(name())),
             1 => {}
             _ => return Err(BinsRefusal::TwoRoots(name())),
@@ -110,9 +113,13 @@ pub(crate) fn read_bins(dir: &Path) -> Result<Vec<Bin>> {
                 None => (file, vec![]),
             }
         };
+        let rootless = kind.is_dir() && roots.is_empty();
         match bins.iter_mut().find(|b| b.name == name) {
-            Some(b) => b.roots.extend(roots),
-            None => bins.push(Bin { name, roots }),
+            Some(b) => {
+                b.roots.extend(roots);
+                b.rootless |= rootless;
+            }
+            None => bins.push(Bin { name, roots, rootless }),
         }
     }
     bins.iter_mut().for_each(|b| b.roots.sort());
@@ -134,6 +141,11 @@ pub(crate) fn refused(why: BinsRefusal, name: &str, file: &dyn Fn(&str) -> Strin
             file("src/main.rt"),
             format!("{name} has specs/, proofs/ or lemmas/ at its top, which are those of {}, and there is none: move them to the folder of the program that they are for, such as {}", file("src/main.rt"), file(&format!("{BINS}/{}/specs/", bins[0].name))),
         ),
+        BinsRefusal::NoRoot(bin) if !of(bin).is_empty() => {
+            let (root, folder) = (&of(bin)[0], file(&format!("{BINS}/{bin}")));
+            let ending = root.rsplit('.').next().unwrap_or_default();
+            (root.clone(), format!("nothing in {folder}/ is part of the program {bin}, which is the one file {root}: to give it specifications, proofs or modules of its own, move that file to {folder}/main.{ending}"))
+        }
         BinsRefusal::NoRoot(bin) => (file(&format!("{BINS}/{bin}")), format!("{} is no program: one is {} or {}", file(&format!("{BINS}/{bin}")), file(&format!("{BINS}/NAME.rt")), file(&format!("{BINS}/NAME/main.rt")))),
         BinsRefusal::TwoRoots(bin) => (of(bin)[0].clone(), format!("the program {bin} has more than one root, {}: keep one", of(bin).join(" and "))),
         BinsRefusal::Packages(bin) => (of(bin)[0].clone(), format!("{} has the name of its package, whose program is {}: move it there, or give it another name", of(bin)[0], file("src/main.rt"))),

@@ -10,7 +10,7 @@ import RackFormal.Bins
 namespace Rack.Bins
 
 private theorem fine {p : Package} {others : List String} {e : Entry} (h : wrong p others e = none) :
-    e.roots = 1 ∧ e.name ≠ p.name ∧ e.name ∉ others := by
+    (e.roots = 1 ∧ e.rootless = false) ∧ e.name ≠ p.name ∧ e.name ∉ others := by
   unfold wrong at h
   split at h
   · cases h
@@ -20,8 +20,8 @@ private theorem fine {p : Package} {others : List String} {e : Entry} (h : wrong
       · cases h
       · split at h
         · cases h
-        · rename_i _ two own taken
-          exact ⟨Classical.not_not.mp two, own, by simpa using taken⟩
+        · rename_i none two own taken
+          exact ⟨⟨Classical.not_not.mp two, by simpa using (not_or.mp none).2⟩, own, by simpa using taken⟩
 
 /-- What `programs` gives, spelled out. -/
 private theorem given {p : Package} {others names : List String} (h : programs p others = .ok names) :
@@ -70,6 +70,16 @@ theorem none_passed_over : NonePassedOver programs := by
   rcases (given h).2 with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩
   · exact List.mem_cons_of_mem _ there
   · exact there
+
+/-- No program has two roots, or a folder beside it whose files are not its own. -/
+@[lungo_spec "lungo.state"]
+def NothingIsStray (f : Package → List String → Except Refusal (List String)) : Prop :=
+  ∀ (p : Package) (others names : List String), f p others = .ok names → ∀ e ∈ p.bins, e.roots = 1 ∧ e.rootless = false
+
+@[lungo_claim "lungo.law" subject programs spec NothingIsStray]
+theorem nothing_is_stray : NothingIsStray programs := by
+  intro p others names h e he
+  exact (fine ((given h).1 e he)).1
 
 /-- `src/main.rt` is a program, by the package's name, and there is none of that name without it. -/
 @[lungo_spec "lungo.state"]

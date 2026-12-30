@@ -796,7 +796,8 @@ What a program needs beside it, such as another program in C, fonts or other dat
   updates and removes all of it together. Names may be any, a file can be started where it could be in that folder, and a link is followed and may not lead out.
 - **The command** is the file at the top with the package's name, whether that is `src/main.rt`'s program or one that the script left. The others are then on nobody's `PATH`.
   Where there is no such file, each program of the package is a command, as with Cargo.
-- **The folder is empty** each time that the script starts. rack runs the script again when what it left there is not as it was. No build reads it, and `rack run` starts a program without it.
+- **The folder is empty** each time that the script starts. rack runs the script again when what it left there is not as it was. No build reads it.
+- **`rack run` starts a program without that folder:** only the installed program has it.
 - **What Rattle did not make is not proved.** rack names the programs among it as `foreign`.
 - At most 20,000 files and 2 GiB are installed. A file that the script leaves where a program of the package goes is refused.
 
@@ -1013,7 +1014,7 @@ flint/
 ```
 
 **Each program is a crate of its own,** with its own name, specifications, proofs and tests. So each has its own limits on
-[what its functions may do](registry.md#what-a-cans-functions-may-do). They share no code: what two of them need goes into a library, such as another member of a
+[what its functions may do](registry.md#what-a-cans-functions-may-do). **Only a program in a folder of its own, `src/bin/NAME/`, can have specifications, limits and proofs;** one that is a single file, `src/bin/NAME.rt`, has none. They share no code: what two of them need goes into a library, such as another member of a
 [workspace](#workspaces). `specs/`, `proofs/` and `lemmas/` at the package's top are those of `src/main.rt`, and are refused where there is none.
 
 **A program is built and proved with the cans that its own files name, and with no other of the package's.** A source names a can by a path, such as
@@ -1031,7 +1032,7 @@ and `cargo::rustc-link-arg-bin=NAME=FLAG` to the program NAME alone.
 folder of its own as it builds. With `large = true` each has [a build of its own](#large-members), one after another, so that they never need their memory at once.
 With `--json`, `build`, `test`, `verify` and `check` give a list `members` with each program, as in a workspace.
 
-rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a program with two roots, and one with the name of its package, of a member or of a can that the package uses. [A can](registry.md) has one program, so `rack can prepare` refuses a package with more.
+rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a folder `src/bin/NAME/` without a `main.rt` beside the file `src/bin/NAME.rt`, a program with two roots, and one with the name of its package, of a member or of a can that the package uses. [A can](registry.md) has one program, so `rack can prepare` refuses a package with more.
 
 ### Build scripts
 

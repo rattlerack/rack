@@ -22,6 +22,9 @@ structure Entry where
   name : String
   /-- How many files there are that would be its root: `NAME.rt`, `NAME/main.rt` and those of Rust's names. -/
   roots : Nat
+  /-- It has a folder with no root in it. Whatever that holds, such as specifications
+  beside `NAME.rt`, no program has. -/
+  rootless : Bool
   deriving DecidableEq, Repr
 
 structure Package where
@@ -39,7 +42,7 @@ inductive Refusal where
   | none
   /-- The specifications and proofs at the top are no program's. -/
   | nobodys
-  /-- This is in `src/bin` and has no root. -/
+  /-- This is in `src/bin` and has no root, or has a folder without one. -/
   | noRoot (name : String)
   /-- This has more than one root. -/
   | twoRoots (name : String)
@@ -51,7 +54,7 @@ inductive Refusal where
 
 /-- What is wrong with one entry, where `others` are the names of the other crates of the build. -/
 def wrong (p : Package) (others : List String) (e : Entry) : Option Refusal :=
-  if e.roots = 0 then some (.noRoot e.name)
+  if e.roots = 0 ∨ e.rootless = true then some (.noRoot e.name)
   else if e.roots ≠ 1 then some (.twoRoots e.name)
   else if e.name = p.name then some (.packages e.name)
   else if others.contains e.name then some (.taken e.name)

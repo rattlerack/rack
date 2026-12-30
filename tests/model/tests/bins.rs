@@ -30,11 +30,11 @@ fn bins_model_agrees() {
         let mut bins: Vec<Bin> = vec![];
         for name in NAMES {
             if r.int_n(4) == 0 {
-                bins.push(Bin { name: name.into(), roots: vec![format!("src/bin/{name}.rt"); [1, 1, 1, 1, 1, 1, 0, 2][r.int_n(8) as usize]] });
+                bins.push(Bin { name: name.into(), roots: vec![format!("src/bin/{name}.rt"); [1, 1, 1, 1, 1, 1, 0, 2][r.int_n(8) as usize]], rootless: r.int_n(12) == 0 });
             }
         }
         let others: Vec<&str> = NAMES[3..].iter().copied().filter(|_| r.int_n(3) == 0).collect();
-        let package = formal::Package { name: "app".into(), main, proves, bins: bins.iter().map(|b| formal::Entry { name: b.name.clone(), roots: (b.roots.len() as u64).into() }).collect() };
+        let package = formal::Package { name: "app".into(), main, proves, bins: bins.iter().map(|b| formal::Entry { name: b.name.clone(), roots: (b.roots.len() as u64).into(), rootless: b.rootless }).collect() };
         let want = formal::programs(package, others.iter().map(|o| o.to_string()).collect()).map(|names| names.0.into_iter().collect::<Vec<_>>()).map_err(refusal);
         let got = decide_bins("app", main, proves, &bins, &others);
         assert_eq!(got, want, "run {run}: {main} {proves} {bins:?} {others:?}");

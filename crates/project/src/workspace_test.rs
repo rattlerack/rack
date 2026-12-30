@@ -360,6 +360,7 @@ fn a_program_that_would_not_be_built_as_it_is_written_is_refused() {
     for (files, why) in [
         (&[("app/src/bin/a.rt", ""), ("app/proofs/Lib.antt", "")][..], "app has specs/, proofs/ or lemmas/ at its top, which are those of app/src/main.rt, and there is none: move them to the folder of the program that they are for, such as app/src/bin/a/specs/"),
         (&[("app/src/bin/a/mine.rt", "")], "app/src/bin/a is no program: one is app/src/bin/NAME.rt or app/src/bin/NAME/main.rt"),
+        (&[("app/src/bin/a.rt", ""), ("app/src/bin/a/specs/Lib.antt", "")], "nothing in app/src/bin/a/ is part of the program a, which is the one file app/src/bin/a.rt: to give it specifications, proofs or modules of its own, move that file to app/src/bin/a/main.rt"),
         (&[("app/src/bin/notes.txt", "")], "app/src/bin/notes.txt is no program"),
         (&[("app/src/bin/a.rt", ""), ("app/src/bin/a/main.rs", "")], "the program a has more than one root, app/src/bin/a.rt and app/src/bin/a/main.rs: keep one"),
         (&[("app/src/bin/app.rt", "")], "app/src/bin/app.rt has the name of its package, whose program is app/src/main.rt"),
