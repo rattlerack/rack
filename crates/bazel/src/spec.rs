@@ -157,6 +157,15 @@ pub const TEMP_PATH: &str = "/scratch/tmp";
 /// The folders, as PATH names them, where a sandboxed command finds the host's programs.
 #[cfg(not(target_os = "macos"))]
 pub const PROGRAMS_PATH: &str = "/usr/bin:/bin";
+
+/// The variable by which a program for `target` finds dynamic libraries in these folders, which lie below `root`, and its value; as Cargo has it
+/// for `cargo run` and `cargo test`. macOS looks in two folders of its own only where the variable is not set, so they are in it.
+pub fn loader_path(target: &str, root: &str, folders: &[String]) -> Option<(String, String)> {
+    let is_mac = target == rack_schema::MACOS_ARM64;
+    let usual = ["/usr/local/lib", "/usr/lib"].into_iter().filter(|_| is_mac).map(String::from);
+    let name = if is_mac { "DYLD_FALLBACK_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" };
+    (!folders.is_empty()).then(|| (name.into(), folders.iter().map(|folder| format!("{root}{folder}")).chain(usual).collect::<Vec<_>>().join(":")))
+}
 #[cfg(target_os = "macos")]
 pub const PROGRAMS_PATH: &str = crate::macos::PATH;
 

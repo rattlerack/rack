@@ -1019,7 +1019,8 @@ not shown. What it wrote is proved here where it differs from what it wrote at t
 serve as for any can.
 
 **Libraries.** A static library that the script made lies in `OUT_DIR`. One that it found elsewhere on the computer is copied in, since the build does not see
-your files. C++'s library is linked only if a line asks for it: `cargo::rustc-link-lib=stdc++`. A script that links something needs [an `extern "C"` block](#foreign-code)
+your files. A dynamic one that the script made is found by the program as `rack run` starts it, and by its tests, if it lies in a folder of `OUT_DIR` that
+`rustc-link-search` names; on a Mac by `rack run` alone. It is no part of the program: `rack install` leaves it behind, and so does whoever copies the program. A static one is. C++'s library is linked only if a line asks for it: `cargo::rustc-link-lib=stdc++`. A script that links something needs [an `extern "C"` block](#foreign-code)
 in its crate.
 
 #### One crate for each C library

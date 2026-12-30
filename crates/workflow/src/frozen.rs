@@ -1455,6 +1455,24 @@ fn stage_program(p: &Project, program: &Files) -> Result<PathBuf> {
     })
 }
 
+/// Where the dynamic libraries that build scripts made lie beside a program that is run.
+const LOADED: &str = ".rack/libraries";
+
+/// Copies the dynamic libraries that a script made to a program that is staged in `input`, and adds the folders where they are then, inside the
+/// sandbox, to `found`.
+fn stage_libraries(script: &crate::script::Script, input: &Path, mut found: Vec<String>) -> Result<Vec<String>> {
+    for files in script.dynamic_libraries()?.into_values() {
+        let folder = format!("{LOADED}/{}", found.len());
+        let to = input.join(&folder);
+        fs::create_dir_all(&to).map_err(|err| Error::wrap(Code::Io, err, "cannot stage a library of the program"))?;
+        for (name, from) in files {
+            fs::copy(&from, to.join(name)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot stage {}", from.display())))?;
+        }
+        found.push(format!("{}/{folder}", rack_bazel::WORKSPACE_PATH));
+    }
+    Ok(found)
+}
+
 /// Runs the program frozen from its lock in the sandbox with `args`, its output on stdout and
 /// stderr (rack run). It starts the one that the last build left where a build now would be made
 /// from the same, and builds it first otherwise. It returns the program's exit status: its own from 0, or 128
@@ -1475,9 +1493,12 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         // The bytes that were compared with what was built, or read after the build: not read again.
         let program = program_to_run(e, &pr, &name)?;
         let s = (e.sandbox)()?;
-        Ok((s, stage_program(&pr.p, &program)?))
+        let input = stage_program(&pr.p, &program)?;
+        let folders = pr.scripts.values().try_fold(vec![], |found, script| stage_libraries(script, &input, found)).inspect_err(|_| drop(rack_project::remove_tree(&input)))?;
+        let env = rack_bazel::loader_path(&pr.inst().manifest.target, s.root(), &folders).into_iter().collect();
+        Ok((s, input, env))
     })();
-    let (s, input) = match ready {
+    let (s, input, env) = match ready {
         Ok(ready) => ready,
         Err(err) => {
             pr.close()?;
@@ -1495,6 +1516,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         stdout: Some(stdout),
         stderr: Some(stderr),
         limits: e.run_limits,
+        env,
         announce: Some(Arc::new(move || started.lock().expect("letting go never panics").let_go())),
         ..Default::default()
     };

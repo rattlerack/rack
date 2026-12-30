@@ -155,6 +155,16 @@ pub fn a_build_script_compiles_c_that_the_program_calls() -> Outcome {
     assert_eq!((e["code"].as_str(), e["details"]["libraries"].as_str()), (Some("BUILD_FAILED"), Some("no_such_library")), "{e}");
     assert!(text(&e["message"]).contains("the C library no_such_library is not on this computer") && text(&e["message"]).contains("build.rt asks for no_such_library"), "{e}");
     assert!(!text(&e["details"]["diagnostics"]).contains("undefined reference"), "{e}");
+
+    // A dynamic library that the script makes is found as the program and its tests start. On a Mac the tests do not find it.
+    let dynamic = COMPILES.replacen("\"-c\", \"sum.c\", \"-o\", object.as_str()", "\"-shared\", \"-fPIC\", \"sum.c\", \"-o\", object.as_str()", 1).replacen("/sum.o", if cfg!(target_os = "macos") { "/libsum.dylib" } else { "/libsum.so" }, 1);
+    let dynamic = dynamic.replacen("    run(Command::new(\"ar\").args([\"crs\", format!(\"{out}/libsum.a\").as_str(), object.as_str()]));\n", "", 1).replacen("static=sum", "dylib=sum", 1);
+    fs::write(app.join("build.rt"), dynamic).unwrap();
+    a.cli(&rack, &app, 0, &["build"]);
+    assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
+    if cfg!(not(target_os = "macos")) {
+        a.cli(&rack, &app, 0, &["test"]);
+    }
     fs::write(app.join("build.rt"), COMPILES).unwrap();
 
     // Where C calls back, the program is built and said to be unchecked as a whole.

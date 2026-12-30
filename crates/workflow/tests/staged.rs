@@ -503,6 +503,7 @@ fn workspace(s: &Sandbox, st: &Staged) -> rack_bazel::Workspace {
         results: None,
         shared: None,
         run_under: st.only.as_ref().map(|_| format!("{}/.rack/named/run.sh", rack_bazel::WORKSPACE_PATH)),
+        loads_from: vec![],
         validations: true,
         proof_files: None,
         compiles_library: false,

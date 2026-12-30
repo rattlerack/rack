@@ -86,7 +86,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             progress: Default::default(),
             results: None,
             shared: None,
-            run_under: None,
+            run_under: None, loads_from: vec![],
             validations: true,
             proof_files: None,
             compiles_library: false,

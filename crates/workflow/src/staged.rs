@@ -636,11 +636,23 @@ impl Staged {
             results: self.results.clone(),
             shared: self.shared.clone(),
             run_under: self.only.as_ref().map(|_| crate::named::script()),
+            loads_from: vec![],
             // They reach every library below, and the tests' proofs are asked for by name where one is left out.
             validations: !self.leaves_out(),
             proof_files: self.proof_files.clone(),
             compiles_library: self.compiles_library,
         }
+    }
+
+    /// The folders of the stage, inside the sandbox, with dynamic libraries that the build scripts made.
+    fn loads_from(&self) -> Result<Vec<String>> {
+        let mut found = vec![];
+        for (name, script) in &self.scripts {
+            let staged = if self.workspace.by_name(name).is_some() { self.staged_folder(name) } else { format!("{CANS}/{name}") };
+            let top = member_path(rack_bazel::WORKSPACE_PATH, &member_path(&staged, RAN_OUT));
+            found.extend(script.dynamic_libraries()?.into_keys().map(|folder| if folder.is_empty() { top.clone() } else { format!("{top}/{folder}") }));
+        }
+        Ok(found)
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -821,7 +833,13 @@ impl Staged {
             return (Some(StagedRun { graph: res.graph, outcome: None, events_log: None, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }), Err(err));
         }
         let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() };
-        let w = self.bazel_workspace(input);
+        let mut w = self.bazel_workspace(input);
+        if matches!(kind, RunKind::Test) {
+            w.loads_from = match self.loads_from() {
+                Ok(folders) => folders,
+                Err(e) => return (None, Err(e)),
+            };
+        }
         let crates: Vec<String> = self.targets.iter().flat_map(|n| self.whole_targets(n)).collect();
         // From the stage, which is what Bazel reads.
         let mut tested = Vec::new();
