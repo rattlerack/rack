@@ -305,3 +305,26 @@ fn every_staged_folder_is_on_disk_before_the_commit() {
     at("b");
     remove_tree(&top).unwrap();
 }
+
+// A program that belongs to another is a member of its workspace, at exactly the version that is asked for, and no more than its
+// executable.
+#[test]
+fn the_programs_of_a_program_are_members_at_their_very_versions() {
+    let top = workspace("programs", &[("app", "app", "bin", "1.0.0", &[]), ("helper", "helper", "bin", "0.2.0", &[]), ("words", "words", "lib", "0.2.0", &[])]);
+    let app = top.join("app").join(MANIFEST_FILE);
+    let plain = fs::read_to_string(&app).unwrap();
+    let with = |name: &str, version: &str| format!("{plain}\n[programs]\n{name} = \"={version}\"\n\n[files]\napp = \"program:app\"\nhelper = \"program:{name}\"\n");
+    fs::write(&app, with("helper", "0.2.0")).unwrap();
+    assert_eq!(read(&top).unwrap().by_name("app").unwrap().manifest.several.programs["helper"], "0.2.0");
+    for (name, version, says) in [("helper", "0.1.0", "helper is 0.2.0, and 0.1.0 is asked for, exactly"), ("words", "0.2.0", "words is a library"), ("other", "0.2.0", "the workspace has no member other")] {
+        fs::write(&app, with(name, version)).unwrap();
+        let e = read(&top).unwrap_err();
+        assert!(e.code == Code::InvalidManifest && e.to_string().contains(says), "{e}");
+    }
+    fs::write(&app, with("helper", "0.2.0")).unwrap();
+    let helper = top.join("helper").join(MANIFEST_FILE);
+    let own = fs::read_to_string(&helper).unwrap();
+    fs::write(&helper, format!("{own}\n[files]\nhelper = \"program:helper\"\n")).unwrap();
+    assert!(read(&top).unwrap_err().to_string().contains("helper is made of several files itself"));
+    remove_tree(&top).unwrap();
+}

@@ -200,6 +200,9 @@ fn check_host(e: &Env, m: &Manifest) -> Result<()> {
 }
 
 fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
+    if let Some(field) = m.several.first() {
+        return Err(Error::new(Code::InvalidManifest, format!("{} has {field} in its rack.toml, and this rack installs a program of one file alone", m.name)));
+    }
     if m.kind == "bin" {
         return Ok(());
     }

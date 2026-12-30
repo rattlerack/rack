@@ -15,6 +15,7 @@ const PROCESSOR: &str = "processor";
 const FEATURES: &str = "features";
 const KERNEL: &str = "kernel";
 const ALLOWS: &str = "allows";
+const TOOLS: &str = "tools";
 
 pub const LINUX: &str = "linux";
 pub const X86_64: &str = "x86_64";
@@ -51,6 +52,8 @@ pub struct HostNeeds {
     pub kernel: Option<(u64, u64)>,
     /// What the system has to let the program do, though it may forbid it to others.
     pub allows: Vec<String>,
+    /// The commands that its build script starts, each to be found on PATH.
+    pub tools: Vec<String>,
 }
 
 /// Reads `MAJOR.MINOR`.
@@ -80,6 +83,7 @@ impl HostNeeds {
                     needs.kernel = Some(kernel(&s).ok_or_else(|| file.error(&path, format!("{s:?} is not MAJOR.MINOR, such as \"6.8\"")))?);
                 }
                 ALLOWS => needs.allows = list()?,
+                TOOLS => needs.tools = list()?,
                 _ => return Err(file.error(&path, UNKNOWN)),
             }
         }
@@ -103,6 +107,14 @@ impl HostNeeds {
                 }
             }
         }
+        for (i, s) in self.tools.iter().enumerate() {
+            if s.is_empty() || s.starts_with('.') || !s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+')) {
+                return Err(field_error(&at(TOOLS), format!("{s:?} is not the name of a command")));
+            }
+            if self.tools[..i].contains(s) {
+                return Err(field_error(&at(TOOLS), format!("names {s:?} twice")));
+            }
+        }
         if !self.features.is_empty() && self.processor.as_deref() != Some(X86_64) {
             return Err(field_error(&at(FEATURES), format!("are those of an {X86_64} processor: give {PROCESSOR} = \"{X86_64}\" with them")));
         }
@@ -124,7 +136,7 @@ impl HostNeeds {
         for (name, value) in [(SYSTEM, &self.system), (PROCESSOR, &self.processor), (KERNEL, &self.kernel_text())] {
             members.extend(value.as_ref().map(|s| m(name, Value::str(s))));
         }
-        for (name, list) in [(FEATURES, &self.features), (ALLOWS, &self.allows)] {
+        for (name, list) in [(FEATURES, &self.features), (ALLOWS, &self.allows), (TOOLS, &self.tools)] {
             if !list.is_empty() {
                 members.push(m(name, strings(list)));
             }
@@ -140,7 +152,7 @@ impl HostNeeds {
                 out.push_str(&format!("{name} = {}\n", quoted(s)));
             }
         }
-        for (name, list) in [(FEATURES, &self.features), (ALLOWS, &self.allows)] {
+        for (name, list) in [(FEATURES, &self.features), (ALLOWS, &self.allows), (TOOLS, &self.tools)] {
             if !list.is_empty() {
                 out.push_str(&format!("{name} = [{}]\n", list.iter().map(|s| quoted(s)).collect::<Vec<_>>().join(", ")));
             }

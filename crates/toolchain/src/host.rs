@@ -238,6 +238,10 @@ impl Host {
                 lacks.push(format!("Linux {major}.{minor} or newer, and this is {name}"));
             }
         }
+        let missing: Vec<&str> = needs.tools.iter().map(String::as_str).filter(|tool| (self.look_path)(tool).is_none()).collect();
+        if !missing.is_empty() {
+            lacks.push(format!("the commands {}, which are not on your PATH", missing.join(", ")));
+        }
         Ok(lacks)
     }
 

@@ -294,6 +294,14 @@ fn check_command(m: &Manifest) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a program of several programs and files, which the registry does not take.
+fn check_alone(m: &Manifest) -> Result<()> {
+    match m.several.first() {
+        Some(field) => Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.toml has {field}: a program of several programs and files can be installed from its project, by `rack install --path`, and not be published"))),
+        None => Ok(()),
+    }
+}
+
 /// A can tree's manifest, once its files are ones a can may hold.
 pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
     check_files(t)?;
@@ -313,6 +321,7 @@ pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
 pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
     check_command(&m)?;
+    check_alone(&m)?;
     if toolchain.id != m.toolchain {
         return Err(policy_error(RULE_TOOLCHAIN, MANIFEST_FILE, format!("rack.toml selects toolchain {}, but the can is checked with toolchain {}", m.toolchain, toolchain.id)));
     }

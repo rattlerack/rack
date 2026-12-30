@@ -12,6 +12,7 @@ use crate::encode::{m, string_map};
 use crate::fields::*;
 use crate::host::{HOST, HostNeeds};
 use crate::json::Value;
+use crate::several::{DOWNLOADS, FILES, NOTICE, PROGRAMS, Several};
 use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
 use crate::Error;
 
@@ -22,7 +23,7 @@ const CONST_EVAL: &str = "const-eval";
 const LARGE: &str = "large";
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 14] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, HOST, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
+const FIELDS: [&str; 18] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", NOTICE, CONST_EVAL, LARGE, HOST, PROGRAMS, DOWNLOADS, FILES, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
 
 /// Where a build reads a crate from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,8 @@ pub struct Manifest {
     /// What a program needs of the computer it runs on. A library has none: a rack that is older than the table refuses
     /// a rack.toml with it, a dependency's too, and no project depends on a program.
     pub host: Option<HostNeeds>,
+    /// The other programs and the files that a program is installed with. A library has none, as with `host`.
+    pub several: Several,
     /// The cans that the crate itself uses, each with its minimum version.
     pub dependencies: BTreeMap<String, String>,
     /// Those that its build script uses. The crate itself has none of them unless its own table names it too.
@@ -83,6 +86,7 @@ impl Manifest {
             const_eval: false,
             large: false,
             host: None,
+            several: Several::default(),
             dependencies: BTreeMap::new(),
             build_dependencies: BTreeMap::new(),
             test_dependencies: BTreeMap::new(),
@@ -144,6 +148,10 @@ impl Manifest {
             }
             host.check()?;
         }
+        if let Some(field) = self.several.first().filter(|_| self.kind != "bin") {
+            return Err(field_error(field, "is for a program alone: a library is not installed"));
+        }
+        self.several.check(&self.name)?;
         for (table, cans) in self.tables() {
             for (name, version) in cans {
                 let path = join(table, name);
@@ -186,6 +194,7 @@ impl Manifest {
         if let Some(host) = &self.host {
             members.push(m(HOST, host.value()));
         }
+        members.extend(self.several.members());
         for (table, cans) in self.tables() {
             if table != DEPENDENCIES && !cans.is_empty() {
                 members.push(m(table, string_map(cans)));
@@ -215,6 +224,7 @@ impl Manifest {
             ("description", self.description.as_ref()),
             ("homepage", self.homepage.as_ref()),
             ("license", self.license.as_ref()),
+            (NOTICE, self.several.notice.as_ref()),
         ];
         for (name, value) in fields {
             if let Some(s) = value {
@@ -229,6 +239,7 @@ impl Manifest {
         if let Some(host) = &self.host {
             out.push_str(&format!("\n{}", host.text()));
         }
+        out.push_str(&self.several.text());
         for (table, cans) in self.tables() {
             if table != DEPENDENCIES && cans.is_empty() {
                 continue;
@@ -317,6 +328,10 @@ impl<'a> File<'a> {
     fn line(&self, path: &str) -> Option<usize> {
         let key = match path.split_once('.') {
             None => self.doc.as_table().key(path),
+            Some((DOWNLOADS, name)) => match name.split_once('.') {
+                None => self.cans(DOWNLOADS).and_then(|t| t.key(name)),
+                Some((name, field)) => self.cans(DOWNLOADS).and_then(|t| t.get(name)).and_then(Item::as_table_like).and_then(|t| t.key(field)),
+            },
             Some((table, name)) => self.cans(table).and_then(|t| t.key(name)),
         }?;
         Some(self.line_of(key_span(key).start))
@@ -388,6 +403,7 @@ impl<'a> File<'a> {
             const_eval: flag(CONST_EVAL)?,
             large: flag(LARGE)?,
             host,
+            several: Several::read(self)?,
             dependencies: cans(DEPENDENCIES)?,
             build_dependencies: cans(BUILD_DEPENDENCIES)?,
             test_dependencies: cans(TEST_DEPENDENCIES)?,

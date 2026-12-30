@@ -350,3 +350,97 @@ fn build_dependencies_have_a_table_of_their_own() {
         assert!(e.contains(want), "{e}, want {want}");
     }
 }
+
+const SEVERAL: &str = r#"[programs]
+helper = "=0.2.0"
+
+[downloads.compiler]
+url = "https://cc.example/gcc-15.tar.xz"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+license = "GPL-3.0-or-later"
+unpack = true
+system = "linux"
+
+[files]
+"demo" = "script:launcher"
+"libexec/Main" = "program:demo"
+"libexec/helper" = "program:helper"
+"data/fonts" = "fonts"
+"data/cc.txt" = "compiler:share/COPYING"
+
+"#;
+
+fn several() -> String {
+    demo("\n[dep", &format!("notice = \"For trials\"\n\n{SEVERAL}[dep"))
+}
+
+// A program names the programs, the downloads and the files that it is installed with; the lock's digest changes with them, and an
+// edit of the dependencies leaves them.
+#[test]
+fn a_program_names_what_it_is_installed_with() {
+    let m = parse(&several()).unwrap();
+    let s = &m.several;
+    assert_eq!((s.notice.as_deref(), s.programs["helper"].as_str()), (Some("For trials"), "0.2.0"));
+    let d = &s.downloads["compiler"];
+    assert_eq!((d.file_name(), d.unpack, d.system.as_deref()), ("gcc-15.tar.xz", true, Some("linux")));
+    assert_eq!(s.files["demo"], FileSource::Script("launcher".into()));
+    assert_eq!(s.files["libexec/helper"], FileSource::Program("helper".into()));
+    assert_eq!(s.files["data/fonts"], FileSource::Own("fonts".into()));
+    assert_eq!(s.files["data/cc.txt"], FileSource::Download("compiler".into(), "share/COPYING".into()));
+    assert_eq!(parse(&m.text()).unwrap(), m, "{}", m.text());
+    let one = Manifest { several: Several::default(), ..m.clone() };
+    assert_ne!(canon(&m), canon(&one));
+    assert!(!["programs", "downloads", "files", "notice"].iter().any(|f| canon(&one).contains(f)), "{}", canon(&one));
+    assert_eq!(edited(&several(), add("tincan", "1.1.0")), several().replace("\"1.0.0\"", "\"1.1.0\""));
+    // A download alone serves the build script of a program that is one file.
+    let alone = demo("\n[dep", "[downloads.words]\nurl = \"https://a.example/words.txt\"\nsha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nlicense = \"MIT\"\n[dep");
+    assert!(parse(&alone).unwrap().several.files.is_empty());
+}
+
+#[test]
+fn what_cannot_be_installed_together_is_refused_by_name() {
+    let inside = "\"data/fonts\" = \"fonts\"";
+    for (old, new, want) in [
+        ("kind = \"bin\"", "kind = \"lib\"", "line 6: notice: is for a program alone"),
+        ("\"=0.2.0\"", "\"0.2.0\"", "line 9: programs.helper: \"0.2.0\" is not an exact version, such as \"=1.2.3\""),
+        ("\"=0.2.0\"", "\"=0.2\"", "line 9: programs.helper: "),
+        ("helper = \"=0.2.0\"", "demo = \"=0.2.0\"", "line 9: programs.demo: is the project itself"),
+        ("https://cc", "http://cc", "line 12: downloads.compiler.url: "),
+        ("sha256 = \"aaa", "sha256 = \"AAA", "line 13: downloads.compiler.sha256: "),
+        ("license = \"GPL-3.0-or-later\"\n", "", "line 11: downloads.compiler: has no license"),
+        ("unpack = true", "unpacked = true", "line 15: downloads.compiler.unpacked: is not a known field"),
+        ("unpack = true", "unpack = 1", "line 15: downloads.compiler.unpack: must be a boolean"),
+        ("15.tar.xz", "15.zip", "line 15: downloads.compiler.unpack: \"gcc-15.zip\" is no archive that rack unpacks"),
+        ("system = \"linux\"", "system = \"bsd\"", "line 16: downloads.compiler.system: \"bsd\" is not one of linux, macos"),
+        ("downloads.compiler", "downloads.script", "line 11: downloads.script: "),
+        ("\"script:launcher\"", "\"script:../launcher\"", "line 19: files.demo: \"../launcher\" is not a relative path"),
+        ("\"data/fonts\"", "\"/data/fonts\"", "line 22: files./data/fonts: \"/data/fonts\" is not a relative path"),
+        ("\"data/fonts\"", "\"data/.fonts\"", "line 22: files.data/.fonts: "),
+        ("\"demo\" = \"script", "\"start\" = \"script", "line 18: files: has no \"demo\": the file with the project's name is the command"),
+        (inside, "\"data\" = \"fonts\"", "line 23: files.data/cc.txt: lies inside \"data\""),
+        (inside, "\"DATA/cc.txt\" = \"fonts\"", "line 23: files.data/cc.txt: differs from \"DATA/cc.txt\" only in case"),
+        ("\"program:helper\"", "\"program:other\"", "line 21: files.libexec/helper: other is neither this project nor in [programs]"),
+        ("\"compiler:", "\"gcc:", "line 23: files.data/cc.txt: gcc is not in [downloads]"),
+        ("\"program:demo\"", "\"src\"", "line 18: files: has no \"program:demo\""),
+        ("\"libexec/helper\" = \"program:helper\"\n", "", "line 18: files: has no \"program:helper\""),
+    ] {
+        assert!(several().contains(old), "{old}");
+        let got = parse(&several().replacen(old, new, 1)).expect_err(new).to_string();
+        assert!(got.starts_with(want), "{old} to {new}: {got:?}, want {want:?}");
+    }
+    let programs_alone = demo("\n[dep", "[programs]\nhelper = \"=0.2.0\"\n[dep");
+    assert!(parse(&programs_alone).unwrap_err().to_string().starts_with("line 7: programs.helper: is installed nowhere"));
+}
+
+// The commands that a build script starts.
+#[test]
+fn a_program_names_the_commands_that_its_build_needs() {
+    let text = demo("\n[dep", "[host]\ntools = [\"make\", \"g++\"]\n[dep");
+    let m = parse(&text).unwrap();
+    assert_eq!(m.host.as_ref().unwrap().tools, ["make", "g++"]);
+    assert_eq!(parse(&m.text()).unwrap(), m);
+    for (new, want) in [("\"/bin/make\"", "\"/bin/make\" is not the name of a command"), ("\"g++\"", "names \"g++\" twice")] {
+        let got = parse(&text.replace("\"make\"", new)).unwrap_err().to_string();
+        assert!(got.contains(want), "{got}");
+    }
+}

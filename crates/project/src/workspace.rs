@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ReadFrom, ToolchainManifest, WorkspaceFile};
+use rack_schema::{Beside, MAX_MANIFEST_BYTES, Manifest, ReadFrom, Stands, ToolchainManifest, WorkspaceFile, stands};
 
 use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
@@ -223,6 +223,7 @@ impl Workspace {
     pub fn new(listed: bool, mut members: Vec<Member>) -> Result<Workspace> {
         let infos = infos(&members);
         let order = decide_workspace(&infos).map_err(|why| refusal(&members, why))?;
+        members.iter().try_for_each(|m| check_programs(&members, m))?;
         members.sort_by(|a, b| a.folder.cmp(&b.folder));
         Ok(Workspace { listed, members, order })
     }
@@ -303,6 +304,24 @@ impl Workspace {
         }
         self.ordered().filter(|m| wanted.contains(m.manifest.name.as_str())).collect()
     }
+}
+
+/// Refuses a member that names a program which cannot be a part of it.
+fn check_programs(members: &[Member], m: &Member) -> Result<()> {
+    for (name, asked) in &m.manifest.several.programs {
+        let found = members.iter().find(|o| o.manifest.name == *name);
+        let beside = found.map(|o| Beside { is_program: o.manifest.kind == "bin", version: o.manifest.version.clone(), several: !o.manifest.several.files.is_empty() });
+        let folder = found.map(|o| o.folder.as_str()).unwrap_or_default();
+        let why = match stands(asked, beside.as_ref()) {
+            Stands::Fits => continue,
+            Stands::NotThere => format!("the workspace has no member {name}: a program that belongs to another is a member of the same workspace"),
+            Stands::ALibrary => format!("{folder} is a library: what a program is made of goes in its [dependencies]"),
+            Stands::OtherVersion => format!("{folder} is {}, and {asked} is asked for, exactly", found.expect("it has a version").manifest.version),
+            Stands::OfSeveral => format!("{folder} is made of several files itself, and its executable alone would not run"),
+        };
+        return Err(Error::new(Code::InvalidManifest, format!("{} names the program {name} in its {MANIFEST_FILE}: {why}", m.manifest.name)).with("members", format!("{},{name}", m.manifest.name)));
+    }
+    Ok(())
 }
 
 fn infos(members: &[Member]) -> Vec<MemberInfo> {

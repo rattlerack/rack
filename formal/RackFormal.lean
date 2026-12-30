@@ -44,3 +44,5 @@ import RackFormal.Programs
 import RackFormal.ProgramsLaws
 import RackFormal.Proved
 import RackFormal.ProvedLaws
+import RackFormal.Layout
+import RackFormal.LayoutLaws

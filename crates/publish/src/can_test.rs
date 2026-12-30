@@ -139,6 +139,7 @@ fn test_check_can_takes_a_program() {
     let can = check_can(&good.set(rack_project::MANIFEST_FILE, &needs), &toolchain.manifest).unwrap();
     assert_eq!(can.manifest.host.unwrap().kernel, Some((6, 8)));
     for (what, tree, rule, says) in [
+        ("of several files", good.set(rack_project::MANIFEST_FILE, &[good.get(rack_project::MANIFEST_FILE).unwrap(), b"\n[files]\nframed = \"program:framed\"\n"].concat()), RULE_MANIFEST, "rack.toml has files: a program of several programs and files"),
         ("the name of a command", program_tree(&toolchain.manifest, "ls"), RULE_NAME, "ls is the name of a standard command"),
         ("no root", good.without("src/main.rt"), RULE_FILES, "a program has exactly one root"),
         ("two roots", good.set("src/main.rs", b"fn main() {}\n"), RULE_FILES, "a program has exactly one root"),

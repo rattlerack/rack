@@ -72,7 +72,7 @@ impl Registry {
     /// 4. framed 0.2.0 and the can left are yanked;
     /// 5. framed 0.1.0 is revoked.
     pub fn advance(&mut self, to: i64, forged: Option<Forged>) {
-        const NEVER: rack_schema::HostNeeds = rack_schema::HostNeeds { system: None, processor: None, features: vec![], kernel: Some((99, 0)), allows: vec![] };
+        const NEVER: rack_schema::HostNeeds = rack_schema::HostNeeds { system: None, processor: None, features: vec![], kernel: Some((99, 0)), allows: vec![], tools: vec![] };
         let program = |name: &str, version: &str, needs| Library::new(name, version, &[("left", "1.0.0")], "//! A fixture program.\n\nfn main() {}\n".into(), &["0.1.0"]).as_program(needs);
         while self.catalog.sequence < to {
             let mut next = self.catalog.next();

@@ -709,7 +709,7 @@ fn test_what_a_host_lacks_of_a_programs_needs() {
     let mut h = fake_host(home.path(), "avx avx2 sse4_2 sha_ni");
     let some = |s: &str| Some(s.to_string());
     let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-    let all = HostNeeds { system: some("linux"), processor: some("x86_64"), features: list(&["avx2", "sse4.2", "sha"]), kernel: Some((6, 8)), allows: list(&["user-namespaces"]) };
+    let all = HostNeeds { system: some("linux"), processor: some("x86_64"), features: list(&["avx2", "sse4.2", "sha"]), kernel: Some((6, 8)), allows: list(&["user-namespaces"]), tools: vec![] };
     assert_eq!(h.lacks(&all).unwrap(), list(&[]));
     assert_eq!(h.lacks(&HostNeeds::default()).unwrap(), list(&[]));
     for kernel in [(5, 15), (6, 7), (6, 8)] {
@@ -717,6 +717,9 @@ fn test_what_a_host_lacks_of_a_programs_needs() {
     }
     let more = HostNeeds { features: list(&["fma", "avx2", "avx512f"]), kernel: Some((6, 10)), ..all.clone() };
     assert_eq!(h.lacks(&more).unwrap(), list(&["a processor with avx512f, fma, which this one is without", "Linux 6.10 or newer, and this is 6.8.0-45-generic"]));
+    h.look_path = Box::new(|name| (name == "make").then(|| "/usr/bin/make".into()));
+    let tools = HostNeeds { tools: list(&["cmake", "make", "perl"]), ..all.clone() };
+    assert_eq!(h.lacks(&tools).unwrap(), list(&["the commands cmake, perl, which are not on your PATH"]));
     let set = |setting: &str, value: &str| {
         fs::create_dir_all(home.path().join(setting).parent().unwrap()).unwrap();
         fs::write(home.path().join(setting), value).unwrap();
