@@ -11,6 +11,7 @@ mod consumer;
 mod declared;
 mod doc;
 mod downloads;
+mod laid;
 mod foreign;
 mod frozen;
 mod can;
@@ -70,6 +71,8 @@ mod proof_files_test;
 mod recipe_test;
 #[cfg(test)]
 mod script_test;
+#[cfg(test)]
+mod several_test;
 #[cfg(test)]
 mod untested_test;
 #[cfg(test)]

@@ -13,6 +13,8 @@ pub enum Pick {
     Here,
     /// The member of a name.
     Member(String),
+    /// The members of these names.
+    These(Vec<String>),
     All,
 }
 
@@ -69,12 +71,13 @@ fn here<'a>(place: &Place, w: &'a Workspace) -> Result<&'a Member> {
 
 /// The members picked, by name, dependencies first, for a command that holds no project.
 pub(crate) fn picked(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<String>> {
-    if *pick != Pick::Here && !w.listed {
+    if !matches!(pick, Pick::Here | Pick::These(_)) && !w.listed {
         return Err(Error::new(Code::InvalidArgument, format!("--member and --all choose among the members of a workspace, and no {WORKSPACE_FILE} is here or above")));
     }
     match pick {
         Pick::Here if place.here.is_some() => Ok(vec![here(place, w)?.manifest.name.clone()]),
         Pick::Here | Pick::All => Ok(w.order.clone()),
+        Pick::These(names) => Ok(w.order.iter().filter(|n| names.contains(n)).cloned().collect()),
         Pick::Member(name) if w.by_name(name).is_some() => Ok(vec![name.clone()]),
         Pick::Member(name) => {
             let mut names = w.order.clone();

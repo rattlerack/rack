@@ -285,6 +285,11 @@ impl Script {
         self.dir.join(name)
     }
 
+    /// Its OUT_DIR, as its last run left it.
+    pub(crate) fn out(&self) -> PathBuf {
+        self.at(OUT)
+    }
+
     /// Where the files of a can lie for its script: always the same path, since a script may print it.
     pub(crate) fn source(&self) -> PathBuf {
         self.at("source")

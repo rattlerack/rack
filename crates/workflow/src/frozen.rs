@@ -655,15 +655,19 @@ fn program_files(st: &Staged, p: &Project, name: &str) -> Result<Files> {
     }).collect()
 }
 
-/// Builds the one member picked for [`crate::install`], and gives what was built of it and the project's lock. It uses what
-/// the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
-pub(crate) fn build_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, Files, Lock)> {
-    with_scripts(e, dir, pick, offline, prove, |pr| {
+/// Builds the program `m` of a project, and the others that it names, for [`crate::install`], and gives what was built, the files to install
+/// and the project's lock. It uses what the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds
+/// whatever is there.
+pub(crate) fn build_program(e: &Env, dir: &Path, m: &rack_schema::Manifest, offline: bool, prove: bool) -> Result<(BuildResult, crate::laid::Laid, Lock)> {
+    let names: Vec<String> = std::iter::once(&m.name).chain(m.several.programs.keys()).cloned().collect();
+    with_scripts(e, dir, &Pick::These(names.clone()), offline, prove, |pr| {
         let r = if prove { build_prepared(e, pr, pr.picked.clone(), Purpose::Verify)? } else { build_in(e, pr)? };
-        let name = &r.built.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?.name;
-        // While the project is held, so that no other build replaces it.
-        let files = program_files(&frozen_staged(e, pr), &pr.p, name)?;
-        Ok((r, files, pr.l.clone()))
+        // While the project is held, so that no other build replaces them.
+        let st = frozen_staged(e, pr);
+        let programs = names.iter().map(|name| Ok((name.clone(), program_files(&st, &pr.p, name)?))).collect::<Result<_>>()?;
+        let own = pr.w.by_name(&m.name).ok_or_else(|| Error::new(Code::Internal, format!("{} is gone from its workspace", m.name)))?;
+        let from = crate::laid::From { manifest: &own.manifest, folder: pr.p.dir.join(&own.folder), programs: &programs, script: pr.scripts.get(&m.name) };
+        Ok((r, crate::laid::lay(e, &from, offline)?, pr.l.clone()))
     })
 }
 

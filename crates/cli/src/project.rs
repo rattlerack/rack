@@ -643,6 +643,7 @@ pub(crate) fn cache_list(s: &Session) -> Result<Answer> {
         ("projects", J::Arr(l.projects.iter().map(of).collect())),
         ("archivesBytes", int(l.archives_bytes)),
         ("preparedBytes", int(l.prepared_bytes)),
+        ("downloadsBytes", int(l.downloads_bytes)),
         ("proofResultsBytes", int(l.proofs_bytes)),
         ("replacedFiles", int(l.replaced_files)),
         ("replacedPath", J::str(l.replaced.to_string_lossy())),
@@ -660,7 +661,7 @@ pub(crate) fn cache_list(s: &Session) -> Result<Answer> {
             text.push_str(&format!("{project:<0$}  {used:<1$}  {built:>2$}  {checks:>3$}  {total:>4$}\n", widths[0], widths[1], widths[2], widths[3], widths[4]));
         }
     }
-    text.push_str(&format!("For all projects: archives {}, prepared toolchains {}, proof results {}\n", size(l.archives_bytes), size(l.prepared_bytes), size(l.proofs_bytes)));
+    text.push_str(&format!("For all projects: archives {}, prepared toolchains {}, downloads {}, proof results {}\n", size(l.archives_bytes), size(l.prepared_bytes), size(l.downloads_bytes), size(l.proofs_bytes)));
     if l.replaced_files > 0 {
         text.push_str(&format!("Copies of files edited by hand: {} in {}, which rack never clears\n", l.replaced_files, l.replaced.display()));
     }

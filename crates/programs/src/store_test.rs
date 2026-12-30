@@ -34,6 +34,8 @@ fn record(name: &str, version: &str) -> Record {
         project: None,
         cans: vec![RecordedCan { name: "tincan".into(), version: "1.0.0".into() }],
         files: BTreeMap::new(),
+        executables: vec![],
+        foreign: vec![],
         proved: false,
         not_proved: vec![],
         installed_at: "2026-12-27T00:00:00Z".into(),
@@ -96,8 +98,11 @@ fn a_program_is_installed_replaced_and_removed() {
 #[test]
 fn what_was_changed_or_lost_is_not_whole() {
     let f = fixture("programs-whole");
-    let harms: [(&str, &dyn Fn(&Path)); 4] = [
+    let harms: [(&str, &dyn Fn(&Path)); 7] = [
         ("changed", &|p| fs::write(p.join("framed"), "#!/bin/sh\necho forged\n").unwrap()),
+        ("one more", &|p| fs::write(p.join("data/more.txt"), "").unwrap()),
+        ("a link more", &|p| symlink("words.txt", p.join("data/more.txt")).unwrap()),
+        ("not to be started", &|p| fs::set_permissions(p.join("framed"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap()),
         ("lost", &|p| fs::remove_file(p.join("data/words.txt")).unwrap()),
         ("a link", &|p| {
             fs::rename(p.join("framed"), p.join("moved")).unwrap();

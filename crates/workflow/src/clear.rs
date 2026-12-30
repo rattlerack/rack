@@ -32,6 +32,8 @@ pub struct Listing {
     pub projects: Vec<Listed>,
     pub archives_bytes: u64,
     pub prepared_bytes: u64,
+    /// What projects downloaded.
+    pub downloads_bytes: u64,
     pub proofs_bytes: u64,
     /// Where the copies of files edited by hand are, and how many.
     pub replaced: PathBuf,
@@ -65,6 +67,7 @@ pub fn cache_list(m: &rack_toolchain::Manager) -> Result<Listing> {
         projects: homes.all()?.into_iter().map(of).collect::<Result<_>>()?,
         archives_bytes: measured(&m.dirs.cas())?,
         prepared_bytes: measured(&m.dirs.prepared())?,
+        downloads_bytes: measured(&m.dirs.downloads())?,
         proofs_bytes: measured(&m.dirs.proofs())?,
         replaced_files: files_under(&homes.replaced),
         replaced: homes.replaced,

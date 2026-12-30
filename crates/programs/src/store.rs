@@ -20,7 +20,7 @@ use crate::decide::{At, Folder, goes};
 use crate::running::executables;
 
 /// The bound on a record.
-const LIMIT: u64 = 1 << 20;
+const LIMIT: u64 = 16 << 20;
 
 /// A can that a program was built from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +45,12 @@ pub struct Record {
     pub cans: Vec<RecordedCan>,
     /// The SHA-256 of each file, by its path in the folder.
     pub files: BTreeMap<String, String>,
+    /// Those of them that can be started. A program of one file has none on record: it is that file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub executables: Vec<String>,
+    /// Those of these that are not Rattle's, of which nothing is proved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign: Vec<String>,
     /// Every proof was checked on this computer, for this very build.
     pub proved: bool,
     /// The cans whose proofs were no part of the build: with any, the program is not proved as a whole.
@@ -111,6 +117,21 @@ fn names(dir: &Path) -> Result<Vec<String>> {
     let mut names: Vec<String> = entries.iter().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     Ok(names)
+}
+
+/// The path of every file and link below a folder, but for what a Mac's Finder leaves in one that it shows; none where it cannot be read.
+fn files_in(dir: &Path) -> Option<Vec<String>> {
+    let mut found = vec![];
+    for e in fs::read_dir(dir).ok()? {
+        let e = e.ok()?;
+        let name = e.file_name().into_string().ok()?;
+        if e.file_type().ok()?.is_dir() {
+            found.extend(files_in(&e.path())?.into_iter().map(|rel| format!("{name}/{rel}")));
+        } else if name != ".DS_Store" {
+            found.push(name);
+        }
+    }
+    Some(found)
 }
 
 impl Programs {
@@ -187,7 +208,7 @@ impl Programs {
         Ok(all.into_iter().filter(|p| p.at == At::Ours || p.folders.iter().any(|f| self.record(&p.name, f).is_some())).collect())
     }
 
-    /// Whether every file of an installed version is there as it was built.
+    /// Whether the files of an installed version are those that were built, each as it was, with none more.
     pub fn whole(&self, name: &str, installed: &Installed) -> bool {
         let Some(record) = &installed.record else { return false };
         let dir = self.folder(name).join(&installed.folder);
@@ -195,8 +216,9 @@ impl Programs {
             let file = dir.join(rel);
             fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) && fs::read(&file).is_ok_and(|data| rack_project::sha256(&data) == *sha256)
         };
-        let runs = fs::metadata(dir.join(name)).is_ok_and(|m| m.permissions().mode() & 0o100 != 0);
-        runs && record.files.iter().all(same)
+        let runs = |rel: &str| fs::metadata(dir.join(rel)).is_ok_and(|m| m.permissions().mode() & 0o100 != 0);
+        let more = files_in(&dir).is_none_or(|there| there.iter().any(|rel| !record.files.contains_key(rel)));
+        runs(name) && record.executables.iter().all(|rel| runs(rel)) && record.files.iter().all(same) && !more
     }
 
     /// Installs a version: its files and its record in a folder of their own, and then, in one step, its command. `record`
@@ -218,6 +240,9 @@ impl Programs {
             fs::create_dir_all(parent).map_err(io_err("cannot make", parent))?;
             rack_project::write_file_atomic(&to, &file.data, if file.executable { 0o755 } else { 0o644 })?;
             record.files.insert(rel.clone(), rack_project::sha256(&file.data));
+        }
+        if files.len() > 1 {
+            record.executables = files.iter().filter(|(_, file)| file.executable).map(|(rel, _)| rel.clone()).collect();
         }
         rack_project::sync_dir(&staged)?;
         let data = serde_json::to_vec_pretty(&record).map_err(|e| Error::wrap(Code::Internal, e, "cannot write a program's record"))?;

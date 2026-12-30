@@ -59,12 +59,19 @@ impl Confine for Machine {
             return Ok(RunResult::default());
         }
         if spec.command.iter().any(|w| w == "mod") && stage.join(".rack/members").exists() {
-            // The workspace's own graph: app uses mid, and mid uses floor.
-            let node = |name: &str, uses: Option<&str>| {
-                let uses: String = ["rattle"].into_iter().map(String::from).chain(uses.map(|u| format!("can.{u}"))).map(|u| format!(r#"{{"key":"{u}@_","name":"{u}","dependencies":[],"unexpanded":true}}"#)).collect::<Vec<_>>().join(",");
+            // The workspace's own graph, as the modules of its members say it, those first that no other uses.
+            let mut all: Vec<(String, Vec<String>)> = fs::read_dir(stage.join(".rack/members")).unwrap().map(|e| {
+                let e = e.unwrap();
+                let module = fs::read_to_string(e.path().join("MODULE.bazel")).unwrap();
+                let uses = module.lines().filter_map(|l| Some(l.trim().strip_prefix("bazel_dep(name = \"can.")?.split('"').next()?.to_string())).collect();
+                (e.file_name().into_string().unwrap(), uses)
+            }).collect();
+            all.sort_by_key(|(_, uses)| uses.len());
+            let node = |(name, uses): &(String, Vec<String>)| {
+                let uses: String = std::iter::once("rattle".to_string()).chain(uses.iter().map(|u| format!("can.{u}"))).map(|u| format!(r#"{{"key":"{u}@_","name":"{u}","dependencies":[],"unexpanded":true}}"#)).collect::<Vec<_>>().join(",");
                 format!(r#",{{"key":"can.{name}@_","name":"can.{name}","dependencies":[{uses}]}}"#)
             };
-            let members: String = [node("floor", None), node("mid", Some("floor")), node("app", Some("mid"))].concat();
+            let members: String = all.iter().map(node).collect();
             let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{{"key":"rattle@_","name":"rattle","dependencies":[]}}{members}]}}"#);
             spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
             return Ok(RunResult::default());

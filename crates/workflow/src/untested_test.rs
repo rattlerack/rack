@@ -62,9 +62,12 @@ impl Confine for Played {
         }
         let targets: Vec<&str> = spec.command.iter().skip_while(|w| *w != "--").skip(1).map(String::as_str).collect();
         self.ran.lock().unwrap().push(format!("{} {}", if has("test") { "test" } else { "build" }, targets.join(" ")));
-        let build = std::fs::read_to_string(spec.input.as_ref().unwrap().join("BUILD.bazel")).unwrap();
         for t in &targets {
-            assert!(build.contains(&format!("name = \"{}\"", t.trim_start_matches("//:"))), "{t} is no target of\n{build}");
+            // Of the project itself, or of a member of the workspace by its name.
+            let (member, target) = t.trim_start_matches('@').split_once("//:").unwrap();
+            let folder = if member.is_empty() { spec.input.clone().unwrap() } else { spec.input.as_ref().unwrap().join(".rack/members").join(member) };
+            let build = std::fs::read_to_string(folder.join("BUILD.bazel")).unwrap();
+            assert!(build.contains(&format!("name = \"{target}\"")), "{t} is no target of\n{build}");
         }
         if has("--disk_cache=/scratch/shared") {
             // The sandbox's init copies what is given into the scratch, where alone the run writes.

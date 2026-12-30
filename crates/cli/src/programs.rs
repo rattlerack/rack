@@ -52,6 +52,8 @@ fn installed(s: &Session, r: &InstallResult, path: Option<&str>) -> Answer {
         ("proofsChecked", J::Bool(r.not_proved.is_empty())),
         ("notProved", crate::project::not_proved_json(&r.not_proved)),
         ("provedHere", J::Bool(r.proved)),
+        ("foreign", J::strs(&r.foreign)),
+        ("notice", J::opt(&r.notice)),
         ("proofResults", counts_json(r.results)),
         ("onPath", J::Bool(matches!(reach, Reach::First { .. }))),
     ]);
@@ -69,12 +71,20 @@ fn installed(s: &Session, r: &InstallResult, path: Option<&str>) -> Answer {
         let of = path.map_or(r.name.clone(), |dir| format!("--path {dir}"));
         a.more(rack_workflow::not_whole(&r.name, &r.not_proved, &format!("`rack install --verify {of}` proves everything here, and installs it so")))
     };
+    let a = if r.foreign.is_empty() { a } else { a.more(not_rattles(&r.foreign)) };
+    let a = r.notice.iter().fold(a, |a, notice| a.more(format!("{} says: {notice}", r.name)));
     match reach {
         Reach::First { hides: None } => a.more(format!("run it with `{}`", r.name)),
         Reach::First { hides: Some(other) } => a.more(format!("run it with `{}`, which was {} until now", r.name, other.display())),
         Reach::Behind(other) => a.more(format!("`{}` still runs {}, which comes first on PATH: `rack setup` puts rack's folder before it", r.name, other.display())),
         Reach::Nowhere => a.more(format!("its folder is not on this shell's PATH: `rack setup` puts it there; until then, run {command}")),
     }
+}
+
+/// What is told of the programs in one that are not Rattle's.
+fn not_rattles(foreign: &[String]) -> String {
+    let (are, they) = if foreign.len() == 1 { ("is", "it is") } else { ("are", "they are") };
+    format!("{} {are} not proved: {they} not written in Rattle", foreign.join(", "))
 }
 
 /// What a shell runs by a program's name.
@@ -127,6 +137,7 @@ fn list(s: &Session) -> Result<Answer> {
             ("state", J::str(state)),
             ("provedHere", J::Bool(p.proved)),
             ("notProved", J::strs(&p.not_proved)),
+            ("foreign", J::strs(&p.foreign)),
             ("newer", J::opt(&p.newer)),
             ("withdrawn", J::Arr(withdrawn.collect())),
         ])
@@ -163,6 +174,9 @@ fn shown(s: &Session, p: &ListedProgram) -> String {
     if !p.not_proved.is_empty() {
         let verified = again.replace("--force", "--verify");
         say(Paint::Doubtful, format!("it is not proved as a whole, without the proofs of {}: `{verified}` proves everything here", p.not_proved.join(", ")));
+    }
+    if s.verbose() && !p.foreign.is_empty() {
+        say(Paint::Doubtful, not_rattles(&p.foreign));
     }
     for w in &p.withdrawn {
         let state = if w.revoked { "revoked" } else { "yanked" };

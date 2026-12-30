@@ -19,7 +19,8 @@ use rack_trust::{Catalog, Status, Use, locked_state};
 use crate::archive::{kind_of, unpack_can};
 use crate::can::{keep_logs, relocated};
 use crate::consumer::{Env, count_of, fetch_and_check, frozen_releases, lockable_toolchain, record_of, toolchain_record_of};
-use crate::frozen::{BUILD_REPORTS, Files, build_program, keep_proved, leaves_out, proved, proved_by, say_reach, tell_left_out};
+use crate::frozen::{BUILD_REPORTS, build_program, keep_proved, leaves_out, proved, proved_by, say_reach, tell_left_out};
+use crate::laid::Laid;
 use crate::pick::Pick;
 use crate::proofs::{Counts, Reusing};
 use crate::staged::{Staged, build_staged};
@@ -50,6 +51,10 @@ pub struct InstallResult {
     pub proved: bool,
     /// The cans whose proofs were no part of its build: with any, it is not proved as a whole.
     pub not_proved: Vec<NotProved>,
+    /// The programs in it that are not Rattle's, of which nothing is proved, by their paths in its folder.
+    pub foreign: Vec<String>,
+    /// What its author has whoever installs it told.
+    pub notice: Option<String>,
     /// How many proof steps ran and how many results were taken; none where nothing was built, or none could be taken.
     pub results: Option<Counts>,
 }
@@ -104,6 +109,8 @@ pub struct ListedProgram {
     pub proved: bool,
     /// The cans whose proofs were no part of its build, each NAME@VERSION.
     pub not_proved: Vec<String>,
+    /// The programs in it that are not Rattle's, by their paths in its folder.
+    pub foreign: Vec<String>,
     /// The newest version that could be installed, where it is newer.
     pub newer: Option<String>,
     pub withdrawn: Vec<Withdrawn>,
@@ -200,9 +207,6 @@ fn check_host(e: &Env, m: &Manifest) -> Result<()> {
 }
 
 fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
-    if let Some(field) = m.several.first() {
-        return Err(Error::new(Code::InvalidManifest, format!("{} has {field} in its rack.toml, and this rack installs a program of one file alone", m.name)));
-    }
     if m.kind == "bin" {
         return Ok(());
     }
@@ -211,8 +215,7 @@ fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
 
 /// What a build gave to install.
 struct Made {
-    /// The program, and on macOS the library beside it with its foreign code, by name.
-    files: Files,
+    laid: Laid,
     toolchain: String,
     cans: Vec<LockedCan>,
     proved: bool,
@@ -253,7 +256,7 @@ impl<'a> Held<'a> {
         let r = self.record().expect("what is there and stays has its record");
         let platforms = |c: &RecordedCan| cat.proved(&c.name, &c.version, &r.toolchain, &self.e.manager.host.platform()).platforms.iter().map(|p| p.to_string()).collect();
         let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c), tests_alone: false }).collect();
-        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, not_proved, results: None }
+        InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.name), installed: false, replaced: None, proved: r.proved, not_proved, foreign: r.foreign.clone(), notice: None, results: None }
     }
 
     /// Puts what was built in place of what was there.
@@ -268,12 +271,14 @@ impl<'a> Held<'a> {
             project: from.1.map(|p| p.to_string_lossy().into_owned()),
             cans: made.cans.into_iter().map(|c| RecordedCan { name: c.name, version: c.version }).collect(),
             files: BTreeMap::new(),
+            executables: vec![],
+            foreign: made.laid.foreign.clone(),
             proved: made.proved,
             not_proved: made.not_proved.iter().map(|c| RecordedCan { name: c.name.clone(), version: c.version.clone() }).collect(),
             installed_at: rack_schema::format_time(Time::now()),
         };
         let (toolchain, proved, results) = (record.toolchain.clone(), record.proved, made.results);
-        self.programs.put(record, &made.files.into_iter().map(|(name, data)| (name, File { data, executable: true })).collect())?;
+        self.programs.put(record, &made.laid.files)?;
         let command = self.programs.command(&m.name);
         // The program is installed by now: what is left of another is no reason to say that it is not.
         if let Err(why) = self.programs.clear(&m.name).and_then(|()| self.programs.sweep(&m.name)) {
@@ -281,7 +286,7 @@ impl<'a> Held<'a> {
         }
         step.done(command.display().to_string());
         let replaced = self.record().map(|r| r.version.clone()).filter(|v| *v != m.version);
-        Ok(InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved, not_proved: made.not_proved, results })
+        Ok(InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, installed: true, replaced, proved, not_proved: made.not_proved, foreign: made.laid.foreign, notice: m.several.notice.clone(), results })
     }
 }
 
@@ -318,6 +323,9 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
     let step = e.progress.begin("source");
     let m = unpack_can(fetch(e, record, opts.offline)?, record, dir)?.manifest;
     check_program(&m, || format!("add it to a project: `rack add {key}`"))?;
+    if let Some(field) = m.several.first() {
+        return Err(Error::new(Code::InvalidManifest, format!("{} has {field} in its rack.toml, and a program of several programs and files is installed from its project alone, by `rack install --path`", m.name)));
+    }
     check_host(e, &m)?;
     crate::without::check_program(&m.name, &m.version, dir, &e.manager.host.platform())?;
     step.done(format!("{key} is as the signed catalog has it"));
@@ -445,10 +453,11 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
     let run = run.expect("a finished build has its run");
     let (name, _) = run.artifacts.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?;
     let read = |at: &std::path::PathBuf| fs::read(at).map(|data| (at.file_name().unwrap_or_default().to_string_lossy().into_owned(), data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read what was built of {name}")));
-    let files = run.artifacts.iter().map(|(_, at)| read(at)).collect::<Result<Files>>()?;
+    let files = run.artifacts.iter().map(|(_, at)| read(at)).collect::<Result<BTreeMap<_, _>>>()?;
     say_reach(e, name, run.reach.get(name));
     let every = not_proved.is_empty() && counts.is_none_or(|c| c.taken == 0);
-    Ok(Made { files, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
+    let files = files.into_iter().map(|(name, data)| (name, File { data, executable: true })).collect();
+    Ok(Made { laid: Laid { files, foreign: vec![] }, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
 }
 
 /// Installs the program of a project, from its lock (rack install --path DIR).
@@ -461,15 +470,15 @@ pub fn install_project(e: &Env, dir: &Path, opts: InstallOptions) -> Result<Inst
     check_host(e, &m)?;
     let held = Held::new(e, &name)?;
     held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
-    let (mut r, files, lock): (_, _, Lock) = build_program(e, dir, &Pick::Here, opts.offline, opts.verify)?;
-    if r.built[0].over_foreign {
-        e.progress.note(crate::foreign::not_whole_over_foreign(&name));
+    let (mut r, laid, lock): (_, _, Lock) = build_program(e, dir, &m, opts.offline, opts.verify)?;
+    for b in r.built.iter().filter(|b| b.over_foreign) {
+        e.progress.note(crate::foreign::not_whole_over_foreign(&b.name));
     }
     // The program does not have the cans of its tests, whatever is known of them.
     r.not_proved.retain(|c| !c.tests_alone);
     // Where nothing was built, how the last build came to its proofs is not known here.
-    let proved = opts.verify || (r.not_proved.is_empty() && r.built[0].unchanged_since.is_none() && r.results.is_none_or(|c| c.taken == 0));
-    held.put(&m, Made { files, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
+    let proved = opts.verify || (r.not_proved.is_empty() && r.built.iter().all(|b| b.unchanged_since.is_none()) && r.results.is_none_or(|c| c.taken == 0));
+    held.put(&m, Made { laid, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
 }
 
 /// Uninstalls a program (rack uninstall NAME).
@@ -509,6 +518,7 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
             state,
             proved: record.as_ref().is_some_and(|r| r.proved),
             not_proved: record.iter().flat_map(|r| &r.not_proved).map(|c| key(&c.name, &c.version)).collect(),
+            foreign: record.as_ref().map_or(vec![], |r| r.foreign.clone()),
             withdrawn: record.as_ref().zip(cat).map_or(vec![], |(r, cat)| withdrawn(cat, r)),
             taken: record.as_ref().map(|r| r.project.as_ref().map_or(Taken::Registry, |p| Taken::Project(p.into()))),
             version: record.as_ref().map(|r| r.version.clone()),

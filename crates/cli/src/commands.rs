@@ -390,9 +390,9 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
     },
     Command {
         name: "fetch",
-        steps: &["inputs", "proof results"],
+        steps: &["inputs", "proof results", "downloads"],
         what: "cache and check every locked input for offline use",
-        result: "{toolchain, cans: [{name, version, sha256}], prepared}",
+        result: "{toolchain, cans: [{name, version, sha256}], downloads, prepared}",
         ..PLAIN
     },
     Command {
@@ -416,11 +416,13 @@ built. The same command installs a newer version once there is one. If the build
 what was installed stays. A build script, the program's own or a can's, runs outside the
 sandbox with your rights.
 
+With --path, the other programs and the files that the project names are installed with it.
+
 The registry's signed proof results are taken where they are of the very same source.
 What this computer lacks of what the program needs is told before anything is built.
 
 --list needs no network: it says what is newer or withdrawn by the catalog last fetched.",
-        result: "{name, version, toolchain, command, installed, replaced, proofsChecked, notProved: [{name, version, provedOn}], provedHere, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, state, provedHere, notProved, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
+        result: "{name, version, toolchain, command, installed, replaced, proofsChecked, notProved: [{name, version, provedOn}], provedHere, foreign, notice, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, state, provedHere, notProved, foreign, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
         ..PLAIN
     },
     Command {
@@ -548,7 +550,7 @@ it, and how much its programs, what quick checks keep and all of it take. A proj
 folder is no longer there is marked as gone. Below are the archives, prepared toolchains
 and proof results, which projects share, and how many copies of files that you edited by
 hand rack keeps, and where. Nothing is changed.",
-        result: "{projects: [{project, folder, there, lastUsed, builtBytes, checksBytes, bytes}], archivesBytes, preparedBytes, proofResultsBytes, replacedFiles, replacedPath}",
+        result: "{projects: [{project, folder, there, lastUsed, builtBytes, checksBytes, bytes}], archivesBytes, preparedBytes, downloadsBytes, proofResultsBytes, replacedFiles, replacedPath}",
         ..PLAIN
     },
     Command {
@@ -556,10 +558,11 @@ hand rack keeps, and where. Nothing is changed.",
         flags: &[switch("here", "clear what rack keeps for this project or workspace, and nothing else"), flag("project", "PATH", false, "the same for the one at PATH, which may be gone"), switch("all", "the same for every project")],
         what: "remove what nothing needs, or what rack keeps for a project",
         more: "Removes the cached can and toolchain archives that no running operation holds and no
-installed toolchain came from; what quick checks prepared of each toolchain that none is
-using, which the next check prepares again; the kept proof results of toolchains that
-are not installed; and all that rack keeps for projects that are gone. The catalog and
-trust state stay. A later offline build may need rack fetch again.
+installed toolchain came from; what projects downloaded and none is using; what quick
+checks prepared of each toolchain that none is using, which the next check prepares
+again; the kept proof results of toolchains that are not installed; and all that rack
+keeps for projects that are gone. The catalog and trust state stay. A later offline
+build may need rack fetch again.
 
 With --here, --project or --all it clears projects instead: their programs, logs, pages,
 and what quick checks keep. The next build makes them again. What a command is using or
