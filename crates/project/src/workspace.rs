@@ -14,7 +14,7 @@ use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
 use crate::generate::{Foreign, Linked};
-use crate::bins::{BINS, PROOF_FOLDERS, decide_bins, has, read_bins, refused};
+use crate::bins::{BINS, PROOF_FOLDERS, decide_bins, has, named_by, read_bins, refused};
 use crate::source::{Shown, names_crates, project_has_script, shows};
 use crate::{Homes, Wait};
 use crate::skills::Skills;
@@ -91,6 +91,12 @@ impl Member {
     /// The name of its package, whose build script is its own.
     pub fn package(&self) -> &str {
         if let Part::Bin { package, .. } = &self.part { package } else { &self.manifest.name }
+    }
+
+    /// The name by which a program is asked for, started and installed: that of a program of `src/bin` is its file's or folder's, whose hyphens are
+    /// underscores in the name of the crate, as with Cargo.
+    pub fn program(&self) -> &str {
+        if let Part::Bin { root, .. } = &self.part { named_by(root) } else { &self.manifest.name }
     }
 
     /// Whether it is a program of `src/bin`, which has no rack.toml and no generated files of its own.

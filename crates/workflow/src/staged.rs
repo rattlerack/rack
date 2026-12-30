@@ -158,8 +158,8 @@ pub(crate) fn roots(workspace: &Workspace) -> Roots {
 }
 
 /// The name of the first file that a build of this leaves: the program, or the library's interface.
-pub(crate) fn first_artifact(m: &rack_schema::Manifest) -> String {
-    if m.kind == "bin" { m.name.clone() } else { format!("{}{}", m.name, LIBRARY_OUTPUTS[0]) }
+pub(crate) fn first_artifact(m: &Member) -> String {
+    if m.manifest.kind == "bin" { m.program().into() } else { format!("{}{}", m.manifest.name, LIBRARY_OUTPUTS[0]) }
 }
 
 /// What a file in a crate's staged folder is called to the user, if the crate's build script left it.
@@ -1025,12 +1025,12 @@ impl Staged {
     /// The names, where they are kept, of the files that the program of a member needs to start.
     pub(crate) fn program_files(&self, name: &str) -> Vec<String> {
         let library = self.loads_foreign_code(name).then(|| foreign_library(&self.program_target(name)));
-        [Some(name.to_string()), library].into_iter().flatten().collect()
+        [Some(self.member(name).program().to_string()), library].into_iter().flatten().collect()
     }
 
     /// The name of the first file that a build of a member leaves: the program, or the library's interface.
     pub(crate) fn first_artifact(&self, name: &str) -> String {
-        first_artifact(&self.member(name).manifest)
+        first_artifact(self.member(name))
     }
 
     /// The files, under /scratch, that a build of a member exports: the program, or the library's

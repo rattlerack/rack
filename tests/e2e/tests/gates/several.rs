@@ -137,7 +137,7 @@ int start(unsigned which) {
     if (n <= 0) return 200;
     own[n] = 0;
     *strrchr(own, '/') = 0;
-    snprintf(path, sizeof path, "%s/%s", own, which ? "counts" : "helper");
+    snprintf(path, sizeof path, "%s/%s", own, which ? "counts" : "a-helper");
     pid_t child;
     int status;
     if (posix_spawn(&child, path, NULL, NULL, args, none) || waitpid(child, &status, 0) != child || !WIFEXITED(status)) return 201;
@@ -189,7 +189,7 @@ pub fn a_package_is_installed_with_what_its_script_leaves() -> Outcome {
     }
     let words = "twentytwo\nlettersinall\nx\n";
     assert_eq!(words.bytes().filter(|b| *b != b'\n').count(), 22);
-    for (file, text) in [("build.rt", LEAVES), ("c/launcher.c", LAUNCHER), ("c/counts.c", COUNTS), ("words.txt", words), ("src/bin/helper.rt", &ends_with(20)), ("src/bin/idle.rt", &ends_with(0))] {
+    for (file, text) in [("build.rt", LEAVES), ("c/launcher.c", LAUNCHER), ("c/counts.c", COUNTS), ("words.txt", words), ("src/bin/a-helper.rt", &ends_with(20)), ("src/bin/idle.rt", &ends_with(0))] {
         fs::write(app.join(file), text).unwrap();
     }
     let plain = fs::read_to_string(app.join("rack.toml")).unwrap();
@@ -199,11 +199,11 @@ pub fn a_package_is_installed_with_what_its_script_leaves() -> Outcome {
     let command = text(&installed["command"]).to_string();
     let status = || Command::new(&command).env_clear().status().unwrap().code();
     let programs = a.home.join("data/rattlerack/programs");
-    let there = |version: &str| -> BTreeSet<String> { ["viewer", "counts", "helper", "idle", "share/words.txt"].iter().map(|f| format!("viewer/{version}/{f}")).chain([format!("viewer/{version}.json")]).collect() };
+    let there = |version: &str| -> BTreeSet<String> { ["viewer", "counts", "a-helper", "idle", "share/words.txt"].iter().map(|f| format!("viewer/{version}/{f}")).chain([format!("viewer/{version}.json")]).collect() };
     assert_eq!((status(), files(&programs)), (Some(42), there("0.1.0")));
 
     // An update: one of the programs is another, and nothing of the old version is left.
-    fs::write(app.join("src/bin/helper.rt"), ends_with(21)).unwrap();
+    fs::write(app.join("src/bin/a-helper.rt"), ends_with(21)).unwrap();
     set_version(&app, &plain, "0.2.0");
     a.cli(&rack, &app, 0, &["lock"]);
     let updated = a.cli(&rack, &app, 0, &["install", "--path", "."]);
@@ -217,7 +217,7 @@ pub fn a_package_is_installed_with_what_its_script_leaves() -> Outcome {
     let installed = a.cli(&rack, &app, 0, &["install", "--path", "."]);
     assert_eq!(installed["otherCommands"], serde_json::json!(["idle"]), "{installed}");
     let helper = text(&installed["command"]);
-    assert_eq!((helper.rsplit('/').next(), Command::new(helper).env_clear().status().unwrap().code()), (Some("helper"), Some(21)));
+    assert_eq!((helper.rsplit('/').next(), Command::new(helper).env_clear().status().unwrap().code()), (Some("a-helper"), Some(21)));
     a.cli(&rack, &app, 0, &["uninstall", "viewer"]);
     assert!(files(&programs).is_empty());
     Ok(())

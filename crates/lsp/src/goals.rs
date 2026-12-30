@@ -31,6 +31,8 @@ pub struct Member {
     pub folder: PathBuf,
     pub lies: Lies,
     pub program: bool,
+    /// The name by which it is asked for, which a program of `src/bin` may have beside its crate's.
+    pub asked: String,
     pub version: String,
     pub toolchain: String,
     /// The cans and members that it names.
@@ -41,7 +43,7 @@ pub struct Member {
 pub fn members(top: &Path) -> Vec<Member> {
     let Ok(w) = rack_project::locate(top).and_then(|at| at.read()?.unrolled(top)) else { return Vec::new() };
     let dir = |folder: &str| if folder == "." { top.to_path_buf() } else { top.join(folder) };
-    w.members.iter().filter(|m| m.is_built()).map(|m| Member { name: m.manifest.name.clone(), package: m.package().into(), folder: dir(&m.folder), lies: Lies::of(top, m), program: m.manifest.kind == "bin", version: m.manifest.version.clone(), toolchain: m.manifest.toolchain.clone(), dependencies: m.manifest.asks(rack_schema::ReadFrom::Folder).into_keys().collect() }).collect()
+    w.members.iter().filter(|m| m.is_built()).map(|m| Member { name: m.manifest.name.clone(), package: m.package().into(), folder: dir(&m.folder), lies: Lies::of(top, m), program: m.manifest.kind == "bin", asked: m.program().into(), version: m.manifest.version.clone(), toolchain: m.manifest.toolchain.clone(), dependencies: m.manifest.asks(rack_schema::ReadFrom::Folder).into_keys().collect() }).collect()
 }
 
 /// The texts of source files, by path.
@@ -466,7 +468,7 @@ impl Goals {
         let library = if library == ProofsFile::Absent && fs::symlink_metadata(&file).is_ok() { ProofsFile::Declares } else { library };
         let refused = |why: &str| Starting::Refused(why.into());
         if !m.lies.takes_proofs() {
-            return refused(&format!("a program of one file has no proofs. Move it to src/bin/{0}/main.rt: its proofs then go to src/bin/{0}/proofs/", m.name));
+            return refused(&format!("a program of one file has no proofs. Move it to src/bin/{0}/main.rt: its proofs then go to src/bin/{0}/proofs/", m.asked));
         }
         let decided = start(StartFacts { answered: there.is_some(), known: read.is_some(), as_read: Self::unedited(checked, now, m, f), file: library });
         match (decided, there, read) {

@@ -19,11 +19,12 @@ namespace Rack.Bins
 
 /-- What `src/bin` holds under one name. -/
 structure Entry where
+  /-- The name of its crate: two whose crates would have one name are one entry. -/
   name : String
   /-- How many files there are that would be its root: `NAME.rt`, `NAME/main.rt` and those of Rust's names. -/
   roots : Nat
-  /-- It has a folder with no root in it. Whatever that holds, such as specifications
-  beside `NAME.rt`, no program has. -/
+  /-- Something of this name has no root in it: a folder, whose files, such as
+  specifications beside `NAME.rt`, no program has, or a file of another kind. -/
   rootless : Bool
   deriving DecidableEq, Repr
 

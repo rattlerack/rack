@@ -344,6 +344,13 @@ fn each_program_of_a_package_is_a_crate_of_its_own() {
     assert_eq!([at("worker", "src/inner.rt"), at("worker", "specs/Lib.antt"), at("tiny", "src/main.rt"), at("app", "src/deep.rt")], ["app/src/bin/worker/inner.rt", "app/src/bin/worker/specs/Lib.antt", "app/src/bin/tiny.rt", "app/src/deep.rt"]);
     assert_eq!(u.by_folder("app").unwrap().manifest.name, "app");
 
+    // What it is asked for by is its file's or folder's name, and its crate's has no hyphen.
+    put(&top, &[("app/src/bin/on-call.rt", "fn main() {}"), ("app/src/bin/at-work/main.rt", "fn main() {}")]);
+    let named = read(&top).unwrap().unrolled(&top).unwrap();
+    assert_eq!(["on_call", "at_work", "tiny", "app"].map(|n| named.by_name(n).unwrap().program()), ["on-call", "at-work", "tiny", "app"]);
+    fs::remove_file(top.join("app/src/bin/on-call.rt")).unwrap();
+    remove_tree(&top.join("app/src/bin/at-work")).unwrap();
+
     // Without src/main.rt the package itself is no crate, and what it has for all stays its own.
     fs::remove_file(top.join("app/src/main.rt")).unwrap();
     remove_tree(&top.join("app/specs")).unwrap();
@@ -363,6 +370,10 @@ fn a_program_that_would_not_be_built_as_it_is_written_is_refused() {
         (&[("app/src/bin/a.rt", ""), ("app/src/bin/a/specs/Lib.antt", "")], "nothing in app/src/bin/a/ is part of the program a, which is the one file app/src/bin/a.rt: to give it specifications, proofs or modules of its own, move that file to app/src/bin/a/main.rt"),
         (&[("app/src/bin/notes.txt", "")], "app/src/bin/notes.txt is no program"),
         (&[("app/src/bin/a.rt", ""), ("app/src/bin/a/main.rs", "")], "the program a has more than one root, app/src/bin/a.rt and app/src/bin/a/main.rs: keep one"),
+        (&[("app/src/bin/a-b.rt", ""), ("app/src/bin/a_b/main.rt", "")], "has more than one root, app/src/bin/a-b.rt and app/src/bin/a_b/main.rt: keep one"),
+        (&[("app/src/bin/a-b.rt", ""), ("app/src/bin/a-b/specs/Lib.antt", "")], "nothing in app/src/bin/a-b/ is part of the program a-b, which is the one file app/src/bin/a-b.rt: to give it specifications, proofs or modules of its own, move that file to app/src/bin/a-b/main.rt"),
+        (&[("app/src/bin/a.rt", ""), ("app/src/bin/a", "")], "app/src/bin/a is no program"),
+        (&[("app/src/bin/a-b/main.rt", ""), ("app/lemmas/Lib.antt", "")], "such as app/src/bin/a-b/specs/"),
         (&[("app/src/bin/app.rt", "")], "app/src/bin/app.rt has the name of its package, whose program is app/src/main.rt"),
         (&[("app/src/bin/floor.rt", "")], "app/src/bin/floor.rt has the name of another crate of the build, floor"),
         (&[("app/src/bin/crc.rt", "")], "app/src/bin/crc.rt has the name of another crate of the build, crc"),

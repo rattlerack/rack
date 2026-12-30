@@ -62,10 +62,10 @@ impl Open {
             Pick::Bin(..) => return self.picked_one(pick, "a run"),
             _ => picked_packages(&self.place, &self.w, pick)?,
         };
-        let programs = picked(&self.place, &self.w, pick)?;
-        match (&package[..], started(&programs, None)) {
+        let crates = picked(&self.place, &self.w, pick)?;
+        match (&package[..], started(&crates, None)) {
             (_, Some(name)) => Ok(name),
-            ([package], None) => Err(Error::new(Code::InvalidArgument, format!("{package} has several programs, {}: name the one to run with --bin NAME", programs.join(", ")))),
+            ([package], None) => Err(Error::new(Code::InvalidArgument, format!("{package} has several programs, {}: name the one to run with --bin NAME", programs_of(&self.w, &crates).join(", ")))),
             _ => self.picked_one(pick, "a run"),
         }
     }
@@ -89,6 +89,11 @@ fn here<'a>(place: &Place, w: &'a Workspace) -> Result<&'a Member> {
     w.by_folder(folder).ok_or_else(|| Error::new(Code::InvalidManifest, format!("{WORKSPACE_FILE} no longer lists {folder}")))
 }
 
+/// The names by which these programs are asked for.
+fn programs_of(w: &Workspace, crates: &[String]) -> Vec<String> {
+    crates.iter().filter_map(|n| w.by_name(n)).map(|m| m.program().to_string()).collect()
+}
+
 /// The crates picked, by name, dependencies first, for a command that holds no project: of an unrolled workspace, the programs of each package picked,
 /// or the one that is named.
 pub(crate) fn picked(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<String>> {
@@ -98,8 +103,9 @@ pub(crate) fn picked(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<St
     };
     let packages = picked_packages(place, w, of)?;
     let crates: Vec<String> = packages.iter().flat_map(|package| w.crates_of(package)).collect();
-    let programs: Vec<String> = crates.iter().filter(|n| name.is_none() || w.by_name(n).is_some_and(|m| m.manifest.kind == "bin")).cloned().collect();
-    chosen(&programs, name).ok_or_else(|| {
+    let crates: Vec<String> = crates.iter().filter(|n| name.is_none() || w.by_name(n).is_some_and(|m| m.manifest.kind == "bin")).cloned().collect();
+    let programs = programs_of(w, &crates);
+    chosen(&programs, name).map(|names| crates.iter().zip(&programs).filter(|(_, program)| names.contains(program)).map(|(n, _)| n.clone()).collect()).ok_or_else(|| {
         let name = name.unwrap_or_default();
         let there = if programs.is_empty() { "there is no program".into() } else { format!("there are {}", programs.join(", ")) };
         Error::new(Code::InvalidArgument, format!("{} has no program {name}: {there}", packages.join(", "))).with("bin", name)
@@ -129,7 +135,7 @@ fn picked_packages(place: &Place, w: &Workspace, pick: &Pick) -> Result<Vec<Stri
 pub(crate) fn picked_one(place: &Place, w: &Workspace, pick: &Pick, what: &str) -> Result<String> {
     match &picked(place, w, pick)?[..] {
         [name] => Ok(name.clone()),
-        names if picked_packages(place, w, pick)?.len() == 1 => Err(Error::new(Code::InvalidArgument, format!("{what} takes one program: name one with --bin NAME, of {}", names.join(", ")))),
+        names if picked_packages(place, w, pick)?.len() == 1 => Err(Error::new(Code::InvalidArgument, format!("{what} takes one program: name one with --bin NAME, of {}", programs_of(w, names).join(", ")))),
         _ => Err(Error::new(Code::InvalidArgument, format!("{what} takes one member: run it in the member's folder, or name it with --member NAME"))),
     }
 }

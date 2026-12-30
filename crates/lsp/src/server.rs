@@ -791,7 +791,7 @@ impl<W: Write> Server<W> {
         let Some((file, text, byte, top, true)) = self.place_at(params) else { return Ok(None) };
         let Some((m, files, lock)) = self.crate_of(&top, &file) else { return Ok(None) };
         let Some(path) = m.lies.holds(&file).filter(|p| files.contains_key(p)) else { return Ok(None) };
-        let at = At { dir: m.lies.dir, folder: m.folder, bin: m.program.then_some(m.name) };
+        let at = At { dir: m.lies.dir, folder: m.folder, bin: m.program.then_some(m.asked) };
         let version = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)).and_then(|d| d.version.as_i64()).unwrap_or(0);
         let mut settled = Vec::new();
         let number = self.programs.ask(Instant::now(), &at, &lock, &files, &path, version, byte, wanted.about(), &mut settled);

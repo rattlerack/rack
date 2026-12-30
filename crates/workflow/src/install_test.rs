@@ -109,6 +109,23 @@ fn each_program_is_a_command_where_none_has_the_name_of_the_package() {
     assert!(fs::symlink_metadata(bin.join("inner")).is_err());
 }
 
+// A hyphen is in the name by which a program is asked for, linked and installed, and an underscore in that of its crate, as with Cargo.
+#[test]
+fn a_program_with_a_hyphen_is_installed_by_its_name() {
+    let s = several();
+    s.write("src/bin/inner.rt", "unsafe extern \"C\" { fn f(); }\nfn main() {}\n#[test] fn t() {}\n");
+    s.write("src/bin/flint-worker/main.rt", "unsafe extern \"C\" { fn f(); }\nfn main() {}\n#[test] fn t() {}\n");
+    s.script("echo cargo::rustc-link-lib=z; echo cargo::rustc-link-arg-bin=flint-worker=-s");
+    let r = install(&s).unwrap();
+    assert_eq!((r.command.file_name().unwrap().to_str(), r.other_commands), (Some("flint-worker"), vec!["helper".to_string(), "inner".into()]));
+    assert_eq!(there(&s).into_keys().collect::<Vec<_>>(), ["app/0.1.0.json", "app/0.1.0/flint-worker", "app/0.1.0/helper", "app/0.1.0/inner"]);
+    let said = |name: &str| s.read(&format!(".rack/members/{name}/.rack/ran/said")).unwrap();
+    assert_eq!((said("flint_worker").contains("rustc-link-arg-bins=-s"), said("inner").contains("-s")), (true, false));
+    let one = |name: &str| s.on(|e, dir| install_project(e, dir, ".", Some(name), InstallOptions::default())).0;
+    assert_eq!(one("flint-worker").unwrap().command.file_name().unwrap(), "flint-worker");
+    want_code("the name of its crate", one("flint_worker"), Code::InvalidArgument, "app has no program flint_worker: there are flint-worker, helper, inner");
+}
+
 // What cannot be installed as it is leaves what was installed.
 #[test]
 fn what_the_script_leaves_wrongly_installs_nothing() {

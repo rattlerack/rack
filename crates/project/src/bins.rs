@@ -20,11 +20,13 @@ pub(crate) const PROOF_FOLDERS: [&str; 3] = ["specs", "proofs", "lemmas"];
 /// What `src/bin` holds under one name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bin {
+    /// The name of its crate: that of the file or folder, with an underscore for each hyphen. So two that would be one crate are one here, with two roots.
     pub name: String,
     /// The files that would be its root, from the package's folder: `src/bin/NAME.rt` and `src/bin/NAME/main.rt`, and those with `.rs`.
     pub roots: Vec<String>,
-    /// It has a folder with no root in it, whose files would be no program's.
-    pub rootless: bool,
+    /// What has the name and no root in it, from the package's folder: a folder, with a slash at its end, whose files would be no program's, or a file
+    /// of another kind.
+    pub rootless: Vec<String>,
 }
 
 /// Why a package has no programs to build.
@@ -47,7 +49,7 @@ pub fn decide_bins(package: &str, main: bool, proves: bool, bins: &[Bin], others
     for b in bins {
         let name = || b.name.clone();
         match b.roots.len() {
-            _ if b.rootless => return Err(BinsRefusal::NoRoot(name())),
+            _ if !b.rootless.is_empty() => return Err(BinsRefusal::NoRoot(name())),
             0 => return Err(BinsRefusal::NoRoot(name())),
             1 => {}
             _ => return Err(BinsRefusal::TwoRoots(name())),
@@ -104,7 +106,7 @@ pub(crate) fn read_bins(dir: &Path) -> Result<Vec<Bin>> {
     for e in entries {
         let file = e.file_name().into_string().map_err(|name| Error::new(Code::Io, format!("{BINS}/{} has a name that is not UTF-8", name.to_string_lossy())))?;
         let kind = e.file_type().map_err(cannot_read(&e.path()))?;
-        let (name, roots) = if kind.is_dir() {
+        let (own, roots) = if kind.is_dir() {
             let is_there = |root: &&str| fs::symlink_metadata(e.path().join(root)).is_ok_and(|m| m.is_file());
             (file.clone(), ["main.rt", "main.rs"].into_iter().filter(is_there).map(|root| format!("{BINS}/{file}/{root}")).collect())
         } else {
@@ -113,18 +115,27 @@ pub(crate) fn read_bins(dir: &Path) -> Result<Vec<Bin>> {
                 None => (file, vec![]),
             }
         };
-        let rootless = kind.is_dir() && roots.is_empty();
+        let (name, rootless) = (own.replace('-', "_"), if roots.is_empty() { vec![format!("{BINS}/{own}{}", if kind.is_dir() { "/" } else { "" })] } else { vec![] });
         match bins.iter_mut().find(|b| b.name == name) {
             Some(b) => {
                 b.roots.extend(roots);
-                b.rootless |= rootless;
+                b.rootless.extend(rootless);
             }
             None => bins.push(Bin { name, roots, rootless }),
         }
     }
-    bins.iter_mut().for_each(|b| b.roots.sort());
+    for b in &mut bins {
+        b.roots.sort();
+        b.rootless.sort();
+    }
     bins.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(bins)
+}
+
+/// The name of the program with this root: that of its file in `src/bin`, or of its folder there.
+pub(crate) fn named_by(root: &str) -> &str {
+    let own = root.rfind(&format!("{BINS}/")).map_or(root, |at| &root[at + BINS.len() + 1..]);
+    own.split_once('/').or_else(|| own.rsplit_once('.')).map_or(own, |(name, _)| name)
 }
 
 /// Whether the package in `dir` has a file or folder of this name.
@@ -139,14 +150,21 @@ pub(crate) fn refused(why: BinsRefusal, name: &str, file: &dyn Fn(&str) -> Strin
         BinsRefusal::None => (file("src/main.rt"), format!("{name} is a program, and has neither {} nor a program in {}", file("src/main.rt"), file(BINS))),
         BinsRefusal::Nobodys => (
             file("src/main.rt"),
-            format!("{name} has specs/, proofs/ or lemmas/ at its top, which are those of {}, and there is none: move them to the folder of the program that they are for, such as {}", file("src/main.rt"), file(&format!("{BINS}/{}/specs/", bins[0].name))),
+            format!("{name} has specs/, proofs/ or lemmas/ at its top, which are those of {}, and there is none: move them to the folder of the program that they are for, such as {}", file("src/main.rt"), file(&format!("{BINS}/{}/specs/", named_by(&bins[0].roots[0])))),
         ),
-        BinsRefusal::NoRoot(bin) if !of(bin).is_empty() => {
-            let (root, folder) = (&of(bin)[0], file(&format!("{BINS}/{bin}")));
-            let ending = root.rsplit('.').next().unwrap_or_default();
-            (root.clone(), format!("nothing in {folder}/ is part of the program {bin}, which is the one file {root}: to give it specifications, proofs or modules of its own, move that file to {folder}/main.{ending}"))
+        BinsRefusal::NoRoot(bin) => {
+            let stray = &bins.iter().find(|b| b.name == *bin).expect("what is refused is there").rootless[0];
+            match of(bin).first().filter(|_| stray.ends_with('/')) {
+                Some(root) => {
+                    let ending = root.rsplit('.').next().unwrap_or_default();
+                    (root.clone(), format!("nothing in {0} is part of the program {1}, which is the one file {root}: to give it specifications, proofs or modules of its own, move that file to {0}main.{ending}", file(stray), named_by(root)))
+                }
+                None => {
+                    let stray = file(stray.trim_end_matches('/'));
+                    (stray.clone(), format!("{stray} is no program: one is {} or {}", file(&format!("{BINS}/NAME.rt")), file(&format!("{BINS}/NAME/main.rt"))))
+                }
+            }
         }
-        BinsRefusal::NoRoot(bin) => (file(&format!("{BINS}/{bin}")), format!("{} is no program: one is {} or {}", file(&format!("{BINS}/{bin}")), file(&format!("{BINS}/NAME.rt")), file(&format!("{BINS}/NAME/main.rt")))),
         BinsRefusal::TwoRoots(bin) => (of(bin)[0].clone(), format!("the program {bin} has more than one root, {}: keep one", of(bin).join(" and "))),
         BinsRefusal::Packages(bin) => (of(bin)[0].clone(), format!("{} has the name of its package, whose program is {}: move it there, or give it another name", of(bin)[0], file("src/main.rt"))),
         BinsRefusal::Taken(bin) => (of(bin)[0].clone(), format!("{} has the name of another crate of the build, {bin}: give it another name", of(bin)[0])),

@@ -660,7 +660,7 @@ pub(crate) fn build_program(e: &Env, dir: &Path, package: &str, pick: &Pick, off
         let r = if prove { build_prepared(e, pr, pr.picked.clone(), Purpose::Verify)? } else { build_in(e, pr)? };
         // While the project is held, so that no other build replaces them.
         let st = frozen_staged(e, pr);
-        let programs = pr.picked.iter().map(|name| Ok((name.clone(), program_files(&st, &pr.p, name)?))).collect::<Result<_>>()?;
+        let programs = pr.picked.iter().map(|name| Ok((st.member(name).program().to_string(), program_files(&st, &pr.p, name)?))).collect::<Result<_>>()?;
         Ok((r, crate::laid::lay(package, &programs, pr.scripts.get(package))?, pr.l.clone()))
     })
 }
@@ -819,6 +819,8 @@ fn build_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order
     let mut made: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for (name, a) in &run.artifacts {
         let base = a.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // Bazel names a program by its crate.
+        let base = if base == *name { st.first_artifact(name) } else { base };
         let data = fs::read(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
         let mode = if st.member(name).manifest.kind == "bin" { 0o755 } else { 0o644 };
         let target = dest.join(&base);
@@ -1490,10 +1492,11 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
             return Err(err);
         }
     };
+    let program = pr.w.by_name(&name).expect("a picked member").program().to_string();
     let until_started = Arc::new(Mutex::new(UntilStarted { held: Some((pr, input.clone())), closed: Ok(()) }));
     let started = until_started.clone();
     e.progress.hand_over();
-    let mut command = vec![format!("{}{}/{}", s.root(), rack_bazel::WORKSPACE_PATH, name)];
+    let mut command = vec![format!("{}{}/{}", s.root(), rack_bazel::WORKSPACE_PATH, program)];
     command.extend(args.iter().cloned());
     let spec = rack_bazel::Spec {
         input: Some(input),

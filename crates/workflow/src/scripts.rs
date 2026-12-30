@@ -105,7 +105,7 @@ fn place<'a>(e: &Env, st: &'a Staged, script: &Script) -> Result<Place<'a>> {
     };
     // Without the dot of a project alone, since a script may print it.
     let folder = if m.folder == "." { st.top.clone() } else { st.top.join(&m.folder) };
-    let programs = st.workspace.members.iter().filter(|p| p.is_bin() && p.package() == script.name).map(|p| p.manifest.name.clone()).collect();
+    let programs = st.workspace.members.iter().filter(|p| p.is_bin() && p.package() == script.name).map(|p| p.program().to_string()).collect();
     Ok(Place { manifest: m.whole(), programs, folder, target, jobs, told, rests_on, unpacked: false })
 }
 

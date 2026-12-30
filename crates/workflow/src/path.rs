@@ -56,7 +56,7 @@ pub fn path(e: &Env, dir: &Path, pick: &Pick, what: What) -> Result<Where> {
     match what {
         What::Built => {
             let name = pick::picked_one(&place, &w, pick, "rack path")?;
-            let first = first_artifact(&w.by_name(&name).expect("a picked member").manifest);
+            let first = first_artifact(w.by_name(&name).expect("a picked member"));
             let (path, at) = Records::at(&home, &name, first).last_built().ok_or_else(|| none(&format!("no build of {name} is here: run `rack build`")))?;
             Ok(Where { path, built_at: Some(at) })
         }

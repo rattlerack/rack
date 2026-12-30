@@ -1000,6 +1000,8 @@ rack 0.409 and older take three numbers alone, of nine digits at most, [and do n
 As with Cargo, a package of `kind = "bin"` may have more programs than `src/main.rt`: each file `src/bin/NAME.rt`, and each folder
 `src/bin/NAME/` with a `main.rt`, is a program NAME. `rack.toml` needs no line for them. `src/main.rt` may then be missing.
 
+NAME may have hyphens. In Rattle and in proofs the crate of `src/bin/page-worker.rt` is then `page_worker`; `--bin`, the build script and `rack install` call it `page-worker`.
+
 ```text
 flint/
   rack.toml
@@ -1032,7 +1034,7 @@ and `cargo::rustc-link-arg-bin=NAME=FLAG` to the program NAME alone.
 folder of its own as it builds. With `large = true` each has [a build of its own](#large-members), one after another, so that they never need their memory at once.
 With `--json`, `build`, `test`, `verify` and `check` give a list `members` with each program, as in a workspace.
 
-rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a folder `src/bin/NAME/` without a `main.rt` beside the file `src/bin/NAME.rt`, a program with two roots, and one with the name of its package, of a member or of a can that the package uses. [A can](registry.md) has one program, so `rack can prepare` refuses a package with more.
+rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a folder `src/bin/NAME/` without a `main.rt` beside the file `src/bin/NAME.rt`, a program with two roots, two whose crates would have one name, such as `a-b` and `a_b`, and one with the name of its package, of a member or of a can that the package uses. [A can](registry.md) has one program, so `rack can prepare` refuses a package with more.
 
 ### Build scripts
 

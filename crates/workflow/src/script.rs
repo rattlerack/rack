@@ -74,7 +74,7 @@ struct Record {
 /// Where a script runs, and with what.
 pub(crate) struct Place<'a> {
     pub manifest: &'a Manifest,
-    /// The programs of the package that lie in `src/bin`.
+    /// The programs of the package that lie in `src/bin`, by the names that they are started by.
     pub programs: Vec<String>,
     /// The crate's folder.
     pub folder: PathBuf,
@@ -194,8 +194,8 @@ fn in_plain_words(m: &Manifest, programs: &[String], said: &str) -> Result<Strin
                 }
             }
             Some(("rustc-link-arg-bin", value)) => match value.split_once('=') {
-                // Which of the programs takes it is told as each is built.
-                Some((program, _)) if !programs.is_empty() && (program == m.name || programs.iter().any(|p| p == program)) => lines.push(line.to_string()),
+                // Which of the programs takes it is told as each is built, by the name of its crate.
+                Some((program, _)) if !programs.is_empty() && (program == m.name || programs.iter().any(|p| p == program)) => lines.push(format!("cargo::rustc-link-arg-bin={}", value.replacen(program, &program.replace('-', "_"), 1))),
                 Some((program, option)) if m.kind == "bin" && program == m.name => lines.push(format!("cargo::rustc-link-arg-bins={option}")),
                 Some((program, _)) => {
                     let kind = if m.kind == "bin" { "program" } else { "library" };
