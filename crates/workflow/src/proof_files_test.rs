@@ -118,6 +118,15 @@ fn every_steps_files_are_kept_with_a_list_in_the_order_of_a_recheck() {
     assert!(played.ran.lock().unwrap().iter().all(|(argv, scratch)| argv.contains(&"--define=checked=off".to_string()) && *scratch > rack_bazel::BUILD_LIMITS.scratch_bytes));
 }
 
+// A toolchain that can take proof results has its steps leave records beside the proof files, and both are read from what the run left.
+#[test]
+fn a_toolchain_that_takes_results_leaves_the_same() {
+    let f = Fixture::that_takes_results();
+    let (dir, at) = (program(&f), f.temp("kept"));
+    run(&f, &Played::default(), &dir, Some(&at)).unwrap();
+    assert_eq!(names(&at), ["app", "app.order", "rattle"]);
+}
+
 // Without the option the library is not proved again, nothing is gathered, and nothing is left.
 #[test]
 fn nothing_is_kept_unasked() {

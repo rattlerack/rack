@@ -1184,7 +1184,9 @@ pub(crate) fn left_by_steps(gathered: &Path, passed: bool) -> Result<(Vec<Step>,
             let at = if rel.is_empty() { name } else { format!("{rel}/{name}") };
             match at.strip_suffix(rack_bazel::RECORD_SUFFIX) {
                 Some(output) => out.push((output.to_string(), e.path())),
-                None => records(&e.path(), &at, out)?,
+                // The proof files that a run may keep lie beside the records.
+                None if e.file_type()?.is_dir() => records(&e.path(), &at, out)?,
+                None => {}
             }
         }
         Ok(())
