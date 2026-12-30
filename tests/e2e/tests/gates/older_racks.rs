@@ -37,7 +37,7 @@ fn cans(toolchain: &str, origin: &rack_registrytest::Origin) -> Vec<CanRecord> {
 fn locked_project(dir: &Path, toolchain: &rack_schema::ToolchainManifest, catalog: &Catalog, deps: &[(&str, &str)]) {
     let mut m = Manifest::new("app", "bin", "0.1.0", &toolchain.id);
     m.dependencies = deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-    let (module, build) = (rack_project::generate_module(&m, toolchain).unwrap(), rack_project::generate_build(&m, false).unwrap());
+    let (module, build) = (rack_project::generate_module(&m, toolchain).unwrap(), rack_project::generate_build(&m, rack_project::Shown::default()).unwrap());
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/main.rt"), "fn main() {}\n").unwrap();
     fs::write(dir.join("rack.toml"), m.text()).unwrap();
