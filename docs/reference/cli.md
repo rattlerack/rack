@@ -330,9 +330,9 @@ starts with `.rack-tmp-`: a rack that was killed leaves that there, and you can 
 | `rattle/library/CRATE/CRATE.STEP.cache/` | A step of a crate of the standard library |
 | `NAME/NAME.STEP.cache/` | A step of the project, a member or a can |
 
-STEP is `contracts`, `theorem` or `typing`, and for a program `theorem` or `verdict`. The steps of the tests are there too, under
-names such as `NAME.tests.theorem.cache`, and in no list. In a workspace, one run fills one folder for all the members that it
-verifies.
+STEP is `contracts`, `theorem` or `typing`, and for a program `theorem` or `verdict`. Two kinds of steps are there too but in no list,
+since a recheck reads neither: those of the tests, under names such as `NAME.tests.theorem.cache`, and the `typing` steps of the
+standard library. In a workspace, one run fills one folder for all the members that it verifies.
 
 To check a program again, give Rattle's recheck the folders in the order of the list:
 
@@ -342,10 +342,10 @@ sed "s|^|$PWD/DIR/|" DIR/NAME.order | xargs path/to/rattle/bootstrap/recheck/rec
 
 It fails when what a file proves has changed. A file also has a section that only serves a reader, which it does not check.
 
-Proving the logic and the library costs the same for every project. With toolchain 0.27.376, on a computer with 8 processors, a small
-program took 7 to 8 minutes and up to 17 GB of memory, 7 GB of them for what the run writes until it ends. The largest step, the theorem of
-`core`, takes more than 7 GB by itself. A larger project adds to that what it needs for itself, so have 20 GB of memory at the least.
-Without the option, a small program takes about half a minute.
+Proving the logic and the library costs the same for every project. With toolchain 0.27.376, on a computer with 8 processors, a
+small program took 7 to 8 minutes, and with 4 processors 18, and up to 17 GB of memory, 7 GB of them for what the run writes until
+it ends. The largest step, the theorem of `core`, takes more than 7 GB by itself. A larger project adds to that what it needs for
+itself, so have 20 GB of memory at the least. Without the option, a small program takes about half a minute.
 
 DIR then has 4.4 GB in about 8,000 files, nearly all of them the library's. rack asks for 8 GiB of free space where DIR is to be,
 since it holds the files twice for a moment, and refuses to start with less.
