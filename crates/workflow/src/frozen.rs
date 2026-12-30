@@ -181,7 +181,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
     let foreign = crate::archive::foreign_code_of(&cans);
     pr.p.check_foreign_code(&pr.w, &generation_toolchain(pr.w.toolchain()), &foreign)?;
     pr.code = pr.w.code(&pr.p.dir, &foreign)?;
-    if let Some(inst) = pr.inst.as_ref().filter(|_| cans.values().any(|can| can.shown.script)) {
+    if let Some(inst) = pr.inst.as_ref().filter(|_| cans.values().any(|can| can.shown.script || can.shown.process)) {
         crate::scripts::check_toolchain_for_cans(&cans, inst)?;
     }
     pr.cans = cans;

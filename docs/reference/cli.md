@@ -1032,6 +1032,11 @@ The foreign code of a can counts as the program's own. `BUILD.bazel` names each 
 | has an `extern "C" fn`, which C can call | each of its crates by itself, and not that they fit together. rack says so each time |
 | is built on a Mac, with any foreign code | the same as the row above. One that C can call does not build there |
 
+**Starting programs.** The toolchain's crate `process` has `Command`, as Rust's `std::process` does. Any crate can use it: write `use process::Command;`, and `rack lock`
+gives it to the crate. `rack.toml` needs no line. It starts programs by the C library, so every program above it calls C, and `rack verify`
+lists what the proof assumes of that. `std::process` is another module, with `exit` and `ExitCode`, and is no foreign code. After a `use other::*;`, rack takes a
+path such as `process::Command` alone for something of `other`: the `use` line makes it plain. An older toolchain has no `process`, and `rack lock` says so.
+
 On a Mac the foreign code is in a library beside the program, `libNAME_image.dylib`. `rack run` and `rack install` keep the two together. Do so too if you copy
 the program.
 
@@ -1065,7 +1070,7 @@ registry:
 | Names | Why |
 |---|---|
 | Rattle's keywords, such as `match`, `type` and `ghost` | the name is a crate's in Rattle code |
-| `rattle`, and the crates of Rattle's library: `std`, `core`, `alloc`, `access`, `arena`, `bump`, `global`, `heap`, `os`, `third_party`, and any other the toolchain has | Rattle builds no crate on another of the same name |
+| `rattle`, and the crates of Rattle's library: `std`, `core`, `alloc`, `access`, `arena`, `bump`, `global`, `heap`, `os`, `process`, `third_party`, and any other the toolchain has | Rattle builds no crate on another of the same name |
 | the Bazel modules the toolchain bundles, such as `zlib` and `protobuf`, and `bazel_tools` | nobody should have to ask which is meant |
 | `rack`, `catalog`, `can`, `cans`, `antt` | rack's own, or an address of its registries |
 | a name that ends in `_test` | `NAME_test` is a project's tests |

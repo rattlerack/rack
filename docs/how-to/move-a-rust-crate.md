@@ -14,7 +14,7 @@ Rattle reads Rust in [its Rust dialect](../explanation/rattle-for-rust-programme
 - has no dependencies, or only such as you can replace by [cans](https://rattlerack.com/cans) or by the standard library,
 - has no procedural macro, and no build script that you cannot write anew as [`build.rt`](write-a-build-script.md),
 - uses no `asm!`, `core::arch`, `static mut` or `union`,
-- does not start processes.
+- starts no processes, or can take `Command` from [the crate `process`](../reference/cli.md#foreign-code) in the place of `std::process`.
 
 [What is missing](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md#what-is-missing) in Rattle has the whole list.
 

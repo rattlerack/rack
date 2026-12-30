@@ -25,6 +25,7 @@ fn taken_names_are_refused_with_whose_they_are() {
         ("rattle", "is Rattle's own Bazel module"),
         ("std", "is a crate of Rattle's library"),
         ("arena", "is a crate of Rattle's library"),
+        ("process", "is a crate of Rattle's library"),
         ("bazel_tools", "is Bazel's own module"),
         ("rack", "is a name rack and its registries use themselves"),
         ("catalog", "is a name rack and its registries use themselves"),

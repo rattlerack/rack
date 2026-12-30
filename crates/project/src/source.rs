@@ -6,7 +6,7 @@ use rack_failure::{Code, Error, Result};
 
 use rack_source::ForeignCode;
 
-use crate::generate::SCRIPT_FILE;
+use crate::generate::{PROCESS, SCRIPT_FILE};
 
 /// What a crate's own files show of it, beside its rack.toml.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,6 +15,8 @@ pub struct Shown {
     pub tests: bool,
     /// It has a build.rt.
     pub script: bool,
+    /// A source names the crate `process` of Rattle's library, which is given to those crates alone: it starts programs by C.
+    pub process: bool,
     /// What its sources have of foreign code.
     pub foreign: ForeignCode,
 }
@@ -34,6 +36,7 @@ impl Shown {
 
     fn add(&mut self, source: &[u8]) {
         self.tests |= rack_source::shows_tests(source);
+        self.process |= rack_source::names_crate(source, PROCESS);
         let found = rack_source::foreign_code(source);
         self.foreign = ForeignCode { calls: self.foreign.calls || found.calls, called: self.foreign.called || found.called, rust: self.foreign.rust.or(found.rust) };
     }
@@ -140,6 +143,14 @@ mod tests {
         let e = project_shows_tests(&dir).unwrap_err();
         assert!(e.code == Code::Io && e.to_string().contains("src/deep/er/t.rt"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_project_shows_that_a_source_of_it_names_process() {
+        let of = |files: &[(&str, &str)]| Shown::of(files.iter().map(|(path, text)| (*path, text.as_bytes()))).process;
+        assert!(of(&[("src/lib.rt", "mod run;"), ("src/run.rt", "use process::Command;")]));
+        // A build script is a program apart, which has it in any case.
+        assert!(!of(&[("src/lib.rt", "use std::process;"), ("build.rt", "use process::Command;")]));
     }
 
     #[test]

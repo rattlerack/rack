@@ -1,5 +1,5 @@
 //! The words of Rattle and Rust-dialect source outside its comments and literals, and from them whether a crate shows a test, and
-//! whether it calls foreign code or is called by it.
+//! whether it calls foreign code or is called by it, and whether it names a crate of Rattle's library that it is given only then.
 //!
 //! Rattle's compiler alone knows a crate's tests, since a macro may write one. So this reading decides only whether
 //! BUILD.bazel has a test target, and a build of a crate without one has the compiler confirm that there is no test
@@ -91,6 +91,124 @@ pub fn foreign_code(source: &[u8]) -> ForeignCode {
     found
 }
 
+/// Where `source` stands as it is read: a module, or a block inside one.
+#[derive(Default)]
+struct Scope {
+    /// The scope around it, whose names it sees too. A module sees none of those around it.
+    outer: Option<usize>,
+    /// It gives the name to something else, such as `use std::process;` or `mod process`.
+    is_other: bool,
+    /// It takes all the names of a module, one of which may be this.
+    takes_all: bool,
+    /// A path in it starts with the name.
+    starts_path: bool,
+    /// So does the path of a `use` in it.
+    is_used: bool,
+}
+
+/// Whether `source` names the crate `name`, which no line of rack.toml gives it: by `use name::..`, `::name::..`, `extern crate name`, or
+/// a path `name::..` where nothing else has that name. What the name means after a `use other::*;` cannot be told here, and such a
+/// path alone names no crate: a `use` of the crate does.
+pub fn names_crate(source: &[u8], name: &str) -> bool {
+    let name = name.as_bytes();
+    let all: Vec<Token> = tokens(source).map(|(_, t)| t).collect();
+    let is = |i: usize, t: Token| all.get(i) == Some(&t);
+    let (word, path) = (|i: usize, w: &'static [u8]| is(i, Token::Word(w)), Token::Mark(b"::"));
+    let (mut scopes, mut open, mut i) = (vec![Scope::default()], vec![0], 0);
+    while i < all.len() {
+        let here = *open.last().expect("the file's own scope is never closed");
+        match all[i] {
+            Token::Word(b"use") if !is(i + 1, Token::Mark(b"<")) => {
+                let end = (i..all.len()).find(|n| is(*n, Token::Mark(b";"))).unwrap_or(all.len());
+                if used(&all[i + 1..end], name, &mut scopes[here]) {
+                    return true;
+                }
+                i = end;
+            }
+            Token::Word(b"extern") if word(i + 1, b"crate") && is(i + 2, Token::Word(name)) => return true,
+            Token::Word(b"mod") => {
+                scopes[here].is_other |= is(i + 1, Token::Word(name));
+                if is(i + 2, Token::Mark(b"{")) {
+                    scopes.push(Scope::default());
+                    open.push(scopes.len() - 1);
+                    i += 2;
+                }
+            }
+            Token::Mark(b"{") => {
+                scopes.push(Scope { outer: Some(here), ..Scope::default() });
+                open.push(scopes.len() - 1);
+            }
+            Token::Mark(b"}") if open.len() > 1 => drop(open.pop()),
+            Token::Word(w) if w == name && is(i + 1, path) => {
+                let after = |n: usize| i.checked_sub(n).map(|at| all[at]);
+                match after(1) {
+                    // `::name::..` is the crate, and in `a::name::..` or `<A>::name::..` it is something of another.
+                    Some(t) if t == path => {
+                        if !matches!(after(2), Some(Token::Word(w)) if !STARTS_PATH.contains(&w)) && !matches!(after(2), Some(Token::Mark(b">" | b">>" | b"]" | b")"))) {
+                            return true;
+                        }
+                    }
+                    Some(Token::Mark(b"$" | b".")) => {}
+                    _ => scopes[here].starts_path = true,
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let seen = |from: usize| std::iter::successors(Some(from), |n| scopes[*n].outer);
+    (0..scopes.len()).any(|n| {
+        let is_other = seen(n).any(|s| scopes[s].is_other);
+        !is_other && (scopes[n].is_used || scopes[n].starts_path && !seen(n).any(|s| scopes[s].takes_all))
+    })
+}
+
+/// The keywords after which a path may begin with `::`.
+const STARTS_PATH: [&[u8]; 12] = [b"as", b"break", b"dyn", b"else", b"for", b"if", b"impl", b"in", b"match", b"mut", b"return", b"while"];
+
+/// Reads the tree of one `use`, between that word and its semicolon, into `scope`. True where it names the crate whatever else has the name.
+fn used(tree: &[Token], name: &[u8], scope: &mut Scope) -> bool {
+    // For each open brace, whether what it holds starts a path of its own, as in `use {std::fs, process::Command};`.
+    let (mut starts, mut around, mut last, mut from_root) = (true, vec![], None, false);
+    let mut root = false;
+    for (i, t) in tree.iter().enumerate() {
+        let next = tree.get(i + 1);
+        match t {
+            Token::Mark(b"::") if starts => from_root = true,
+            Token::Mark(b"::") => {}
+            Token::Mark(b"{") => {
+                around.push((starts, last, from_root));
+            }
+            Token::Mark(b"}" | b",") => {
+                let (outer, before, rooted) = if *t == Token::Mark(b"}") { around.pop().unwrap_or((true, None, false)) } else { around.last().copied().unwrap_or((true, None, false)) };
+                (starts, last, from_root, root) = (outer, before, rooted, false);
+            }
+            Token::Mark(b"*") => scope.takes_all = true,
+            Token::Word(b"as") => {
+                scope.is_other |= next == Some(&Token::Word(name)) && !root;
+                (starts, last) = (false, None);
+            }
+            Token::Word(w) => {
+                if starts {
+                    root = *w == name;
+                    if root && from_root {
+                        return true;
+                    }
+                    scope.is_used |= root;
+                } else {
+                    // What `self` stands for is the word before it.
+                    let named = if *w == b"self" { last } else { Some(*w) };
+                    let ends = !matches!(next, Some(Token::Mark(b"::") | Token::Word(b"as")));
+                    scope.is_other |= ends && !root && named == Some(name) && tree[..i].last() != Some(&Token::Word(b"as"));
+                }
+                (starts, last) = (false, Some(*w));
+            }
+            Token::Mark(_) => {}
+        }
+    }
+    false
+}
+
 /// Whether `source` shows a test, or anything that may be one: an attribute `test`, or a `cfg` or `cfg_attr` that names
 /// `test`, in a macro's rules too.
 pub fn shows_tests(source: &[u8]) -> bool {
@@ -180,6 +298,60 @@ mod tests {
             ("fn external() {} struct r#extern;", NONE),
         ] {
             assert_eq!(foreign_code(source.as_bytes()), want, "{source}");
+        }
+    }
+
+    // Rust's own `std::process` has the name too, which most programs mean by it.
+    #[test]
+    fn a_crate_is_named_by_the_paths_that_lead_to_it() {
+        for source in [
+            "use process::Command;",
+            "use process::{Command, Stdio};",
+            "use process;",
+            "use process as p;\nfn a() { p::Command::new(\"cc\"); }",
+            "use ::process::Command;",
+            "use {std::fs, process::Command};",
+            "pub use process::Output;",
+            "extern crate process;",
+            "fn a() { process::Command::new(\"cc\"); }",
+            "fn a() -> process::Output { b() }",
+            "fn a() { let c = ::process::Command::new(\"cc\"); }",
+            "fn a() { return ::process::b(); }",
+            "use std::process;\nfn a() { ::process::Command::new(\"cc\"); }",
+            "macro_rules! run { ($n:expr) => { ::process::Command::new($n) }; }",
+            "mod a { use std::process; fn b() { process::exit(1) } }\nmod c { fn d() { process::Command::new(\"cc\"); } }",
+            "use std::process;\nmod c { use process::Command; }",
+            "fn a() { use std::process; process::exit(1) }\nfn b() { process::Command::new(\"cc\"); }",
+            "mod tests { use super::*; use process::Command; }",
+        ] {
+            assert!(names_crate(source.as_bytes(), "process"), "{source}");
+        }
+        for source in [
+            "",
+            "use std::process;\nfn a() { process::exit(1) }",
+            "use std::process;\nuse process::exit;",
+            "use std::process::Command;",
+            "use std::process::{self, ExitCode};\nfn a() { process::exit(1) }",
+            "use std::{env, process};\nfn a() { process::exit(1) }",
+            "use std::{env, process::{self, ExitCode}};\nfn a() { process::exit(1) }",
+            "use {std::process, std::env};\nfn a() { process::exit(1) }",
+            "use std::{fs, process::ExitCode, env};",
+            "use crate::work as process;\nfn a() { process::run() }",
+            "mod process;\nuse process::run;",
+            "mod process { pub fn run() {} }\nfn a() { process::run() }",
+            "fn a() { std::process::exit(1) }",
+            "fn a() { core :: process :: abort() }",
+            "fn a() { crate::process::run(); self::process::run(); super::process::run() }",
+            "macro_rules! run { () => { $crate::process::run() }; }",
+            "fn a() { if x { use std::process; if y { process::exit(1) } } }",
+            "fn a() { process::exit(1) }\nuse std::process;",
+            "use std::process;\nmod tests { use super::*; fn a() { process::exit(1) } }",
+            "// use process::Command;\nconst S: &str = \"process::Command\";",
+            "fn process(process: u8) -> u8 { process }",
+            "fn a() { b.process::<u8>(); <A as B>::process::<u8>() }",
+            "use processes::Command;",
+        ] {
+            assert!(!names_crate(source.as_bytes(), "process"), "{source}");
         }
     }
 

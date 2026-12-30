@@ -23,8 +23,8 @@ const KEYWORDS: [&str; 54] = [
     "type", "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// Rattle's module and the crates of its library, in every toolchain so far.
-const RATTLE: [&str; 11] = ["access", "alloc", "arena", "bump", "core", "global", "heap", "os", "rattle", "std", "third_party"];
+/// Rattle's module and the crates of its library, in every toolchain so far, but that older ones have no `process`.
+const RATTLE: [&str; 12] = ["access", "alloc", "arena", "bump", "core", "global", "heap", "os", "process", "rattle", "std", "third_party"];
 
 /// Addresses of a release registry that are not a can's, and the words rack uses for its own.
 const RACK: [&str; 5] = ["antt", "can", "cans", "catalog", "rack"];

@@ -39,7 +39,7 @@ pub(crate) fn demo() -> Manifest {
 }
 
 /// A crate with tests and no build script.
-const TESTED: Shown = Shown { tests: true, script: false, foreign: rack_source::ForeignCode { calls: false, called: false, rust: None } };
+const TESTED: Shown = Shown { tests: true, script: false, process: false, foreign: rack_source::ForeignCode { calls: false, called: false, rust: None } };
 
 /// The crate demo as it is in its own folder, showing this.
 fn staging(shown: Shown) -> Staging {
@@ -315,6 +315,31 @@ rattle_build_script(
     // A program that is built without a verdict too, beside the proved one, takes the same results.
     let both = without_seal(&generate_build_staged(&m, &Staging { script_ran: true, no_verdict: Some(NoVerdict::Crate), ..staging(shown) }).unwrap());
     assert_eq!((both.matches(results).count(), both.matches(used).count()), (1, 2), "{both}");
+}
+
+// A crate whose source names `process` is given it, and that is foreign code of every program above it, which the toolchain's C starts
+// programs by. No line of rack.toml says so, and the crate has none of its own.
+#[test]
+fn a_crate_that_names_process_is_given_it() {
+    let names = Shown { process: true, ..TESTED };
+    let without_it = |text: &str| text.replace("        \"@rattle//library/process\",\n", "");
+    let lib = manifest("runner", "lib", "0.1.0", "0.1.0", &[("hexbite", "1.1.0")]);
+    let library = without_seal(&generate_build(&lib, names).unwrap());
+    assert!(library.contains("    deps = [\n        \"@rattle//library/std\",\n        \"@rattle//library/process\",\n        \"@hexbite//:hexbite\",\n    ],\n)\n"), "{library}");
+    assert!(library.contains("    crate = \":runner\",\n    cc_deps = [],\n    axioms = [\n        \"process\",\n    ],\n"), "{library}");
+    // But for that, the library's own rule is as it was.
+    let plain = without_seal(&generate_build(&lib, TESTED).unwrap());
+    let rule = |text: &str| text.split("\nrattle_test(").next().unwrap().to_string();
+    assert_eq!(without_it(&rule(&library)), rule(&plain));
+
+    let own = Linked::alone("demo", names);
+    assert_eq!((own.program.crates.iter().map(String::as_str).collect::<Vec<_>>(), own.program.called), (vec!["process"], false));
+    let program = without_seal(&generate_build(&demo(), names).unwrap());
+    assert!(program.contains("    cc_deps = [],\n    o3 = True,\n    axioms = [\n        \"process\",\n    ],\n)\n"), "{program}");
+    assert_eq!(Linked::named_in(program.as_bytes()), own);
+    // With C of its own too, it names both.
+    let both = Shown { foreign: rack_source::ForeignCode { calls: true, ..Default::default() }, ..names };
+    assert!(without_seal(&generate_build(&demo(), both).unwrap()).contains("    axioms = [\n        \"demo\",\n        \"process\",\n    ],\n"));
 }
 
 // Rattle links a program with foreign code by the C compiler, and proves it with the contracts of that code on trust: BUILD.bazel names

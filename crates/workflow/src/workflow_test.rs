@@ -82,7 +82,8 @@ impl Fixture {
         for id in ["0.1.0", "0.9.0"] {
             let mut syn = SyntheticToolchain::new(id);
             if id == "0.9.0" {
-                // Its rules are from before they could leave a crate's tests out.
+                // It has no crate `process`, and its rules are from before they could leave a crate's tests out.
+                syn.entries.remove("rattle/library/process/BUILD.bazel");
                 syn.entries.insert("rattle/bazel/rules.bzl".into(), Entry::file("\ndef rattle_library(name, deps = [], test_deps = [], **kwargs):\n    pass\n"));
             }
             if id == "0.1.0" {

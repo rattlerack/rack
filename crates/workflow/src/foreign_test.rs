@@ -76,6 +76,40 @@ fn what_is_linked_has_to_be_declared_in_c() {
     want_code("a crate of Rust", s.on(|e, dir| lock(e, dir, &LockOptions::default())).0, Code::InvalidManifest, "src/ffi.rt:3: `extern \"Rust\"` calls a crate of Rust");
 }
 
+// `process` is foreign code of a program wherever below it a crate names that, a can as well as its own source, and no line of rack.toml says so.
+#[test]
+fn a_crate_that_starts_programs_is_given_process_by_what_its_source_says() {
+    let s = Scripted::new("true");
+    fs::remove_file(s.dir.join("build.rt")).unwrap();
+    let tool = rack_registrytest::Library::new("tool", "1.0.0", &[], "/// One.\npub fn one() -> bool { process::Command::new(\"true\").status().is_ok() }\n".into(), &["0.1.0"]);
+    let crc = rack_registrytest::Library::new("crc", "1.0.0", &[("tool", "1.0.0")], "use std::process;\n/// One.\npub fn one() -> bool { tool::one() }\n".into(), &["0.1.0"]);
+    s.f.publish(&[tool, crc]);
+    let relock = || drop(s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap());
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    m.dependencies.insert("crc".into(), "1.0.0".into());
+    s.write("rack.toml", &m.text());
+    relock();
+    let written = fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap();
+    assert!(!written.contains("library/process") && written.contains("    axioms = [\n        \"process\",\n    ],\n"), "{written}");
+    assert_eq!(s.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap().built[0].verdict, Some(true));
+
+    m.dependencies.clear();
+    s.write("rack.toml", &m.text());
+    s.write("src/ffi.rt", "use process::Command;\n");
+    relock();
+    let written = fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap();
+    assert!(written.contains("        \"@rattle//library/std\",\n        \"@rattle//library/process\",\n    ],\n") && written.contains("        \"process\",\n"), "{written}");
+    // Without the word, not a byte of it is left.
+    s.write("src/ffi.rt", "use std::process;\n");
+    relock();
+    assert!(!fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap().contains("process"));
+
+    m.toolchain = "0.9.0".into();
+    s.write("rack.toml", &m.text());
+    s.write("src/ffi.rt", "use process::Command;\n");
+    want_code("a toolchain without process", s.on(|e, dir| lock(e, dir, &LockOptions::default())).0, Code::InvalidManifest, "app names the crate `process`, which starts programs, and toolchain 0.9.0 has none");
+}
+
 // Somebody has the generated file name fewer crates than there are, with the seal and the lock's digest made to fit.
 #[test]
 fn a_file_that_names_too_few_crates_is_never_used() {

@@ -48,7 +48,7 @@ pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason
 pub use dependencies::{Label, label};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, LINUX_LOGIC_LABEL, STD_LABEL, classify_generated, NoVerdict, UNPROVED_SUFFIX, PROCESS_LABEL, RAN_OUT, RAN_SAID, SCRIPT_FILE, SCRIPT_PROGRAM, Foreign, Linked, Staging, crate_target, script_target, generate_build, generate_build_over, generate_build_staged, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, LINUX_LOGIC_LABEL, STD_LABEL, classify_generated, NoVerdict, UNPROVED_SUFFIX, PROCESS, PROCESS_LABEL, RAN_OUT, RAN_SAID, SCRIPT_FILE, SCRIPT_PROGRAM, Foreign, Linked, Staging, crate_target, script_target, generate_build, generate_build_over, generate_build_staged, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
 pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};

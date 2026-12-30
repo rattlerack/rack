@@ -219,10 +219,9 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     if fs::read(st.top.join(rack_project::BUILD_FILE)).ok().as_deref() != Some(&want) {
         return Err(not_named(&st.targets[0], linked));
     }
+    crate::scripts::check_toolchain(&st.top, &st.workspace, inst)?;
+    crate::scripts::check_toolchain_for_cans(&st.cans, inst)?;
     if rack_project::project_has_script(&st.top)? || st.cans.values().any(|can| can.shown.script) {
-        if !inst.can_run_build_scripts()? {
-            return Err(crate::scripts::needs_another_toolchain(".", &inst.id));
-        }
         st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, true, &|| Ok(()), &|_, result| result)?;
     }
     Ok((st, exports))

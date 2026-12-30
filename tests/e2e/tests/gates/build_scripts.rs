@@ -178,3 +178,33 @@ pub fn a_can_with_c_and_a_build_script_is_used() -> Outcome {
     assert!(verified["buildScripts"][0] == "sums" && verified["assumed"][0]["function"] == "sums::ffi::sum", "{verified}");
     Ok(())
 }
+
+/// A can that starts programs, by the crate `process` that its source names.
+fn starts(toolchain: &str) -> Vec<Library> {
+    let source = "//! Runs a line of the shell.\n\nuse process::Command;\n\n/// The status that the line ends with, or 255.\n#[partial]\n#[never_panics]\n#[unconfined]\npub fn status_of(line: &str) -> u8 {\n    let mut command = Command::new(\"sh\");\n    command.arg(\"-c\").arg(line);\n    match command.status() {\n        Ok(status) => match status.code() {\n            Some(code) => (code.cast_unsigned() % 256) as u8,\n            None => 255,\n        },\n        Err(_) => 255,\n    }\n}\n";
+    vec![Library::new("shell", "1.0.0", &[], source.into(), &[toolchain])]
+}
+
+pub fn a_can_starts_programs_for_a_script_and_for_a_program() -> Outcome {
+    let (rack, a, _site) = with_toolchain("e2e-can-starts-programs", starts)?;
+    a.cli(&rack, &a.work(), 0, &["init", "app", "--kind", "bin"]);
+    let app = a.work().join("app");
+    fs::write(app.join("build.rt"), "#![dialect(Rust)]\nfn main() {\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    assert!(shell::status_of(&format!(\"echo 'pub const MADE: u8 = 40;' > '{out}/made.rt'\")) == 0);\n    println!(\"cargo::rerun-if-changed=build.rt\");\n}\n").unwrap();
+    fs::write(app.join("src/main.rt"), "//! Ends with what a script made, and the shell says.\n\ninclude!(concat!(env!(\"OUT_DIR\"), \"/made.rt\"));\n\n#[partial]\n#[unconfined]\nfn main() -> u8 {\n    if MADE == 40 { shell::status_of(\"exit 42\") } else { 1 }\n}\n").unwrap();
+    // The script alone has the can: then the program is linked with no foreign code.
+    a.cli(&rack, &app, 0, &["add", "--build", "shell@1.0.0"]);
+    a.cli(&rack, &app, 0, &["lock"]);
+    assert!(!fs::read_to_string(app.join("BUILD.bazel")).unwrap().contains("axioms"));
+    a.cli(&rack, &app, 0, &["add", "shell@1.0.0"]);
+    a.cli(&rack, &app, 0, &["lock"]);
+    a.cli(&rack, &app, 0, &["check"]);
+    assert_eq!(a.cli(&rack, &app, 0, &["build"])["verdict"], !cfg!(target_os = "macos"));
+    assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
+    let verified = a.cli(&rack, &app, 0, &["verify"]);
+    if cfg!(target_os = "macos") {
+        assert_eq!(verified["notWhole"][0], "app", "{verified}");
+    } else {
+        assert!(verified["assumed"].as_array().unwrap().iter().all(|one| text(&one["function"]).starts_with("process::ffi::")) && !verified["assumed"][0].is_null(), "{verified}");
+    }
+    Ok(())
+}

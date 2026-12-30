@@ -42,7 +42,9 @@ pub const LINUX_LOGIC_LABEL: &str = "@rattle//bazel:checked_linux_logic";
 /// /toolchain. On the host there is no such link.
 pub const TOOLCHAIN_LINK: &str = ".rack/toolchain";
 
-/// The crate by which a build script starts programs, which every one can use.
+/// The crate of Rattle's library by which a crate starts programs. Every build script has it, and any other crate whose source names it. It
+/// calls C, so it is foreign code of each program above.
+pub const PROCESS: &str = "process";
 pub const PROCESS_LABEL: &str = "@rattle//library/process";
 
 /// A crate's build script, in its folder. It needs no line in rack.toml.
@@ -200,7 +202,7 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 }
 
 /// The project's BUILD.bazel (section 8.3): the crate, named after the project, depending on
-/// the standard library and on each direct dependency's crate, sorted, its constants computed with
+/// the standard library, on [`PROCESS`] where its source names that, and on each direct dependency's crate, sorted, its constants computed with
 /// those crates' code and layouts when rack.toml says const-eval, proved with few threads and the
 /// memory of a large crate reserved when it says large, a program built with every pass
 /// (o3); when the crate has tests, those, NAME_test, run by upstream's harness, which
@@ -233,6 +235,9 @@ impl Foreign {
         if shown.calls_foreign() {
             self.crates.insert(name.into());
             self.called |= shown.foreign.called;
+        }
+        if shown.process {
+            self.crates.insert(PROCESS.into());
         }
     }
 
@@ -354,6 +359,7 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
     };
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
+    deps.extend(shown.process.then(|| PROCESS_LABEL.to_string()));
     deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
     let rules = [Some(rule), shown.script.then_some("rattle_build_script"), has_tests.then_some("rattle_test")];

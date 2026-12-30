@@ -23,11 +23,25 @@ pub(crate) fn needs_another_toolchain(folder: &str, id: &str) -> Error {
     Error::new(Code::InvalidManifest, format!("{file} needs a toolchain that can run a build script, and {id} cannot. Select a newer one with `rack toolchain use`")).with("toolchain", id).with("file", file)
 }
 
-/// Refuses a toolchain that cannot run the build scripts that these members have.
+/// Whether the toolchain's library has the crate by which others start programs.
+fn has_process(inst: &Installed) -> Result<bool> {
+    Ok(inst.names()?.crates.contains(rack_project::PROCESS))
+}
+
+/// Refuses a toolchain that lacks what these members need of it: to run the build scripts that they have, and the crate `process` where
+/// their sources name it.
 pub(crate) fn check_toolchain(top: &std::path::Path, w: &Workspace, inst: &Installed) -> Result<()> {
     for m in &w.members {
         if project_has_script(&top.join(&m.folder))? && !inst.can_run_build_scripts()? {
             return Err(needs_another_toolchain(&m.folder, &inst.id));
+        }
+    }
+    if !has_process(inst)? {
+        for m in &w.members {
+            if rack_project::project_shows(&top.join(&m.folder))?.process {
+                let (id, name) = (&inst.id, &m.manifest.name);
+                return Err(Error::new(Code::InvalidManifest, format!("{name} names the crate `process`, which starts programs, and toolchain {id} has none. Select a newer one with `rack toolchain use`")).with("toolchain", id).with("crate", name));
+            }
         }
     }
     Ok(())
@@ -39,7 +53,12 @@ pub(crate) fn check_toolchain_for_cans(cans: &Cans, inst: &Installed) -> Result<
         Some((name, _)) if !inst.can_run_build_scripts()? => {
             Err(Error::new(Code::Resolution, format!("the can {name} has a build script, which toolchain {} cannot run. Select a newer one with `rack toolchain use`", inst.id)).with("toolchain", &inst.id).with("can", name))
         }
-        _ => Ok(()),
+        _ => match cans.iter().find(|(_, can)| can.shown.process) {
+            Some((name, _)) if !has_process(inst)? => {
+                Err(Error::new(Code::Resolution, format!("the can {name} starts programs by the crate `process`, which toolchain {} does not have. Select a newer one with `rack toolchain use`", inst.id)).with("toolchain", &inst.id).with("can", name))
+            }
+            _ => Ok(()),
+        },
     }
 }
 
