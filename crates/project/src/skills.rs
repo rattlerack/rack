@@ -73,6 +73,22 @@ pub(crate) const TOOLCHAINS: &[Known] = &[
             ("{{one that C calls}}", "One that foreign code calls can't be proved, so rack can't build it."),
         ],
     },
+    Known {
+        id: "next",
+        source: "https://github.com/rattlerack/rattle/blob/fe75f810cd328c9d0ce34ea1aae9a68f5b1003c7",
+        says: [
+            ("{{calls that return, in short}}", " but the calls that Linux answers at once: reading a clock, as `SystemTime::checked_now` does, random bytes by `std::random::fill_ready`, a wait with a finite timeout, and reads and writes that don't wait (`std::io::read_ready`, `std::io::write_ready`)"),
+            ("{{calls that return}}", "for the calls that Linux answers at once, which return: a read of the real or the monotonic clock (`std::os::linux::read_clock`, `Instant::checked_now`, `SystemTime::checked_now`), random bytes (`std::os::linux::read_random`, `std::random::fill_ready`), a wait with a finite timeout (`std::os::linux::wait_ready`) and a read or write that doesn't wait (`std::io::read_ready`, `std::io::write_ready`); or "),
+            ("{{targets}}", "The targets are `x86_64-linux` and `aarch64-macos`. Without the line a crate builds for each target that all of its dependencies support, but its goals have to hold for a 32-bit `usize` too. It is proved only for a target where its proofs have passed, and a compiler proves only for the system that it runs on.\n\nA program for `aarch64-macos` has weaker guarantees. Its contracts are proved, and so is the generator that writes each function's code. No theorem covers the whole executable: how it starts, its memory and threads, its link, and macOS's library. Its verdict says so, and also if the program can start a thread, since the order in which threads see each other's memory isn't proved there. `TOOLCHAIN/rattle/docs/THREAT_MODEL.md` has the details, under macOS. Only the baseline generator writes that code, so it is slow. A program that calls foreign code gets no verdict there, and loads that code from a library beside it."),
+            ("{{build scripts}}", "## Build scripts\n\nA `build.rt` beside `rack.toml` is compiled and run before its crate is compiled, like Rust's `build.rs`. Run `rack lock` after you add one. The script and the C that it compiles aren't proved.\n\n- **The crate takes in what the script writes** by `include!(concat!(env!(\"OUT_DIR\"), \"/table.rt\"));`, which puts the file's items in the place of the call. Their contracts are proved with the crate's own. `include_str!` takes the same path, for a text. Either also takes a string, for a file beside the source.\n- **An included file stands for items,** and not for an expression. It is read by the rules of the file that includes it, and may have no `mod name;` or `include!` of its own. A macro can't write the call.\n- **`env!(\"OUT_DIR\")` works only inside `include!` and `include_str!`,** in that one form.\n- **It tells the build what to link by lines that it prints:** `cargo::rustc-link-lib=static=NAME`, with `cargo::rustc-link-search=native=FOLDER` for where that is. `cargo::error=TEXT` fails the build with that text.\n- **`cargo::rustc-cfg` reaches only `.rs` files,** as any `cfg` does, and can't set what the compiler decides, such as `target_os`.\n- **A crate can include only files of `OUT_DIR` that are UTF-8.**\n- **To start a program,** such as a C compiler, write `use process::Command;`. The crate `process` comes with the toolchain, in the form of Rust's `std::process`.\n\n"),
+            ("{{or build scripts}}", ""),
+            ("{{or build script}}", ""),
+            ("{{and processes, in short}}", ". Starting another program takes the crate `process`, which calls C"),
+            ("{{and processes}}", ". Starting another program takes the crate `process`, which calls C"),
+            ("{{a program that C calls}}", "A program that foreign code calls into gets no verdict, but rack still checks the proofs of each of its crates by itself, and says so."),
+            ("{{one that C calls}}", "One that foreign code calls gets no verdict: rack checks the proofs of each of its crates by itself, not that they fit together, and says so."),
+        ],
+    },
 ];
 
 const LICENSE: &str = include_str!("../../../skills/LICENSE");

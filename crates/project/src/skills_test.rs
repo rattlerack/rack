@@ -302,10 +302,13 @@ fn the_skills_are_the_repositorys() {
 // rightly has its line here.
 #[test]
 fn what_an_agent_reads_names_only_what_a_project_of_rack_has() {
-    const RIGHT: [&str; 2] = [
+    const RIGHT: [&str; 4] = [
         // What rack generates, and nobody edits.
         "| `rack.toml` | The crate's name, kind, toolchain and dependencies. rack generates `BUILD.bazel` and `MODULE.bazel` from it, so don't edit those. |",
         "| `rack.lock`, `MODULE.bazel`, `BUILD.bazel` | Written by `rack lock`. Never edit them. Commit them with `rack.toml`. |",
+        // What a build script prints, in the words that rack reads.
+        "- **It tells the build what to link by lines that it prints:** `cargo::rustc-link-lib=static=NAME`",
+        "- **`cargo::rustc-cfg` reaches only `.rs` files,**",
     ];
     for known in TOOLCHAINS {
         names_only_what_is_there(known, &RIGHT);
