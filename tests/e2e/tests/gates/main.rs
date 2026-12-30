@@ -8,7 +8,8 @@
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
 //! - `published_cans_take_another_toolchain` needs a second real toolchain too, in `RACK_E2E_ARCHIVE_BEFORE`;
 //! - `verify_keeps_the_proof_files` needs a host with 20 GiB of memory, and is skipped on a smaller one;
-//! - `rattle_checks_the_kept_proof_files_again` needs that and Rattle's source and the antt-core built from it too;
+//! - `several_builds_keep_the_proof_files` needs that and a toolchain whose rules can;
+//! - `rattle_checks_the_kept_proof_files_again` needs such a host and Rattle's source and the antt-core built from it too;
 //! - the others build with the real toolchain on a supported host, and are skipped elsewhere.
 
 mod build_scripts;
@@ -40,7 +41,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 23] = [
+    let tests: [Test; 24] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -53,6 +54,7 @@ fn main() {
         ("a_can_with_c_and_a_build_script_is_used", build_scripts::a_can_with_c_and_a_build_script_is_used),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
         ("verify_keeps_the_proof_files", proof_files::verify_keeps_the_proof_files),
+        ("several_builds_keep_the_proof_files", proof_files::several_builds_keep_the_proof_files),
         ("rattle_checks_the_kept_proof_files_again", proof_files::rattle_checks_the_kept_proof_files_again),
         ("a_failure_says_what_failed_and_where", failures::a_failure_says_what_failed_and_where),
         ("what_the_skills_say_holds_on_the_toolchain", skills::what_the_skills_say_holds_on_the_toolchain),

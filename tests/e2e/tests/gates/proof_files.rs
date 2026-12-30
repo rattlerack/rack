@@ -36,6 +36,8 @@ fn recheck(rattle: &Path, core: &Path, antt: &Path, kept: &Path, output: &str, w
 struct User {
     rack: PathBuf,
     toolchain: String,
+    /// Whether its rules let a program of several builds keep its proof files.
+    several: bool,
     a: Place,
     work: PathBuf,
     // They last as long as the user does.
@@ -77,22 +79,34 @@ impl User {
         a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
         a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
         let work = a.work();
-        Ok(User { rack, toolchain: manifest.id, a, work, _site: site, _origin: origin })
+        Ok(User { rack, toolchain: manifest.id, several: manifest.bazel.build_flags.iter().any(|f| f == rack_bazel::KEEPS_PROOF_FILES), a, work, _site: site, _origin: origin })
     }
 
-    /// Makes the program `name` of the sources in `source`, and has rack verify it and keep its proof files in the folder that this returns.
-    /// The list for a recheck names the logic, the library and the program's own steps, and each folder in it holds a file.
-    fn verify(&self, name: &str, source: &Path) -> PathBuf {
-        self.a.cli(&self.rack, &self.work, 0, &["init", name, "--kind", "bin"]);
-        let project = self.work.join(name);
+    /// Makes the program `name` of the sources in `source`, by itself or, for `several` builds, in a workspace where it uses a library that is
+    /// large by its rack.toml. It has rack verify it and keep its proof files in the folder that this returns. The list for a recheck names the
+    /// logic, the library, what it uses and its own steps, and each folder in it holds a file.
+    fn verify(&self, name: &str, source: &Path, several: bool) -> PathBuf {
+        let top = if several { self.work.join("ws") } else { self.work.clone() };
+        let cli = |dir: &Path, args: &[&str]| self.a.cli(&self.rack, dir, 0, args);
+        if several {
+            fs::create_dir(&top).unwrap();
+            fs::write(top.join("rack-workspace.toml"), "schema = 1\nmembers = []\n").unwrap();
+            cli(&top, &["init", LARGE, "--kind", "lib"]);
+            edit(&top.join(LARGE).join("rack.toml"), "[dependencies]", "large = true\n\n[dependencies]");
+        }
+        cli(&top, &["init", name, "--kind", "bin"]);
+        let project = top.join(name);
         for folder in ["src", "specs", "proofs"] {
             fs::remove_dir_all(project.join(folder)).unwrap();
             copy_into(&[source.join(folder)], &project);
         }
-        self.a.cli(&self.rack, &project, 0, &["lock"]);
+        if several {
+            cli(&project, &["add", &format!("{LARGE}@0.1.0")]);
+        }
+        cli(&project, &["lock"]);
         let kept = self.work.join("kept");
         let started = Instant::now();
-        let verified = self.a.cli(&self.rack, &project, 0, &["verify", "--proof-files", kept.to_str().unwrap()]);
+        let verified = cli(&project, &["verify", "--proof-files", kept.to_str().unwrap()]);
         assert!(verified["proofsChecked"] == true && verified["proofFilesPath"] == kept.to_str().unwrap(), "{verified}");
         let all = files(&kept);
         let bytes: u64 = all.keys().map(|f| fs::metadata(kept.join(f)).unwrap().len()).sum();
@@ -101,21 +115,43 @@ impl User {
         let steps: Vec<&str> = list.lines().collect();
         assert!(steps[0] == "rattle/bazel/checked_linux_logic" && steps[steps.len() - 2..] == [format!("{name}/{name}.theorem.cache"), format!("{name}/{name}.verdict.cache")], "{list}");
         assert!(steps.contains(&"rattle/library/core/core.theorem.cache") && steps.contains(&"rattle/library/std/std.contracts.cache"), "{list}");
-        for step in steps {
+        for step in &steps {
             assert!(all.keys().any(|f| f.starts_with(step)), "{step} holds no file");
         }
-        let beside: Vec<_> = fs::read_dir(&self.work).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != name && n != "kept").collect();
+        let report = fs::read_to_string(text(&verified["trustReportPath"])).unwrap();
+        // The library, the large member and the program.
+        assert_eq!(report.contains("It was proved in 3 builds, one after another. The first proved the standard library and logic."), several, "{report}");
+        for step in ["contracts", "theorem", "typing"] {
+            assert_eq!(steps.contains(&format!("{LARGE}/{LARGE}.{step}.cache").as_str()), several, "{list}");
+        }
+        let made = if several { "ws" } else { name };
+        let beside: Vec<_> = fs::read_dir(&self.work).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != made && n != "kept").collect();
         assert!(beside.is_empty(), "verify left {beside:?} beside the folder");
         kept
     }
 }
 
+/// The library that has a build of its own where a program is proved in several.
+const LARGE: &str = "roomy";
+
 /// rack verify keeps the proof files of a small program with the real toolchain.
 pub fn verify_keeps_the_proof_files() -> Outcome {
     let user = User::new("e2e-keeps-proof-files")?;
-    user.verify("echo", &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/echo"));
+    user.verify("echo", &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/echo"), false);
     Ok(())
 }
+
+/// So it does of a program that takes several builds, each step's from the build that ran it.
+pub fn several_builds_keep_the_proof_files() -> Outcome {
+    let user = User::new("e2e-several-builds")?;
+    if !user.several {
+        return Err(format!("needs a toolchain whose rules can keep the proof files of several builds: {} cannot", user.toolchain));
+    }
+    user.verify("echo", &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/echo"), true);
+    Ok(())
+}
+
+/// What a recheck reads is the same from several builds as from one, so it is given those of several where the toolchain can keep them.
 
 pub fn rattle_checks_the_kept_proof_files_again() -> Outcome {
     let given = |name: &str| std::env::var_os(name).map(|path| PathBuf::from(path).canonicalize().unwrap_or_else(|e| panic!("{name}: {e}")));
@@ -123,7 +159,7 @@ pub fn rattle_checks_the_kept_proof_files_again() -> Outcome {
         return Err("needs RACK_E2E_RATTLE, the folder rattle of the source that the toolchain is built from, and RACK_E2E_ANTT_CORE, the antt-core built from that source".into());
     };
     let user = User::new("e2e-proof-files")?;
-    let kept = user.verify(PROGRAM, &rattle.join("tests/programs").join(PROGRAM));
+    let kept = user.verify(PROGRAM, &rattle.join("tests/programs").join(PROGRAM), user.several);
 
     let antt = user.a.home.join("data/rattlerack/toolchains").join(&user.toolchain).join("bin/antt");
     let work = &user.work;
