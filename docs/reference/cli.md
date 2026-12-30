@@ -795,7 +795,7 @@ What a program needs beside it, such as another program in C, fonts or other dat
 `RACK_INSTALL_DIR` names. `rack.toml` has no line for it. [The guide](../how-to/install-files-with-a-program.md) has an example.
 
 - **rack installs that folder whole,** at the same top as the programs of the package: a file `share/a.ttf` there lies in `share/` beside them. It keeps each file's digest, and
-  updates and removes all of it together. Names may be any, a file can be started where it could be in that folder, and a link is followed and may not lead out.
+  updates and removes all of it together. Names may be any, but no two may differ only in upper and lower case, which a Mac takes for one. A file can be started where it could be in that folder, and a link is followed and may not lead out.
 - **The command** is the file at the top with the package's name, whether that is `src/main.rt`'s program or one that the script left. The others are then on nobody's `PATH`.
   Where there is no such file, each program of the package is a command, as with Cargo.
 - **The folder is empty** each time that the script starts. rack runs the script again when what it left there is not as it was. No build reads it.

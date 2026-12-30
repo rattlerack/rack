@@ -132,10 +132,16 @@ fn what_the_script_leaves_wrongly_installs_nothing() {
     let s = several();
     install(&s).unwrap();
     let before = there(&s);
+    let outside = s.f.temp("outside");
+    fs::write(&outside, "x").unwrap();
+    let link = format!("ln -s '{}' \"$RACK_INSTALL_DIR/host\"", outside.display());
     for (script, says) in [
         ("echo x > \"$RACK_INSTALL_DIR/helper\"", "it left helper in RACK_INSTALL_DIR, where the program helper of the package goes"),
         ("mkdir \"$RACK_INSTALL_DIR/inner\"; echo x > \"$RACK_INSTALL_DIR/inner/x\"", "it left inner/x in RACK_INSTALL_DIR, where the program inner"),
-        ("ln -s /etc/hostname \"$RACK_INSTALL_DIR/host\"", "left a link in RACK_INSTALL_DIR that leads out of it"),
+        // A Mac's disk takes these for the program's file.
+        ("echo x > \"$RACK_INSTALL_DIR/Helper\"", "Helper and helper would be installed together, and differ only in upper and lower case"),
+        ("mkdir \"$RACK_INSTALL_DIR/INNER\"; echo x > \"$RACK_INSTALL_DIR/INNER/x\"", "INNER and inner would be installed together"),
+        (link.as_str(), "left a link in RACK_INSTALL_DIR that leads out of it"),
         ("mkfifo \"$RACK_INSTALL_DIR/pipe\"", "left something in RACK_INSTALL_DIR that is no file"),
     ] {
         s.script(script);
