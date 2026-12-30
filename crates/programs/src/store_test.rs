@@ -195,3 +195,32 @@ fn a_version_that_runs_stays() {
     assert!(!f.at("sleeper").exists());
     assert!(f.home.path().exists());
 }
+
+// So does one whose process Linux hides from its user's others: here since its file may not be read, as with a program that asks
+// for it by prctl. The process is one of the version's helpers, whose command has ended.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_version_that_runs_hidden_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("programs-runs-hidden");
+    let sleep = |version: &str| {
+        let data = fs::read(fs::canonicalize("/bin/sleep").unwrap()).unwrap();
+        let file = || File { data: data.clone(), executable: true };
+        f.programs.put(record("sleeper", version), &[("sleeper".to_string(), file()), ("libexec/helper".to_string(), file())].into()).unwrap()
+    };
+    sleep("1.0.0");
+    let helper = f.at("sleeper/1.0.0/libexec/helper");
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o311)).unwrap();
+    let mut runs = Command::new(&helper).arg("60").spawn().unwrap();
+    let hidden = fs::read_link(format!("/proc/{}/exe", runs.id())).is_err();
+    sleep("2.0.0");
+    f.programs.clear("sleeper").unwrap();
+    let there = f.programs.look("sleeper").unwrap().folders;
+    runs.kill().unwrap();
+    runs.wait().unwrap();
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    assert!(hidden || unsafe { libc::geteuid() } == 0, "the process is not hidden, so this shows nothing");
+    assert_eq!(there, ["1.0.0", "2.0.0"]);
+    f.programs.clear("sleeper").unwrap();
+    assert_eq!(f.programs.look("sleeper").unwrap().folders, ["2.0.0"]);
+}

@@ -17,7 +17,7 @@ use rack_toolchain::Dirs;
 use serde::{Deserialize, Serialize};
 
 use crate::decide::{At, Folder, goes};
-use crate::running::executables;
+use crate::running::{executables, runs_from};
 
 /// The bound on a record.
 const LIMIT: u64 = 1 << 20;
@@ -263,10 +263,13 @@ impl Programs {
         }
         rack_project::clean_temp(&dir)?;
         let real = dir.canonicalize().map_err(io_err("cannot find", &dir))?;
-        let running = executables().map_err(|e| Error::wrap(Code::Io, e, "cannot tell which programs run"))?;
+        let untold = |e| Error::wrap(Code::Io, e, "cannot tell which programs run");
+        let running = executables().map_err(untold)?;
         let current = p.installed.as_ref().map(|i| i.folder.as_str());
         for folder in &p.folders {
-            let facts = Folder { current: current == Some(folder), held: running.iter().any(|exe| exe.starts_with(real.join(folder))) };
+            let current = current == Some(folder);
+            // The current version stays whatever runs, and is not looked at: somebody may be starting it.
+            let facts = Folder { current, held: !current && runs_from(&real.join(folder), name, &running).map_err(untold)? };
             if goes(facts) {
                 let at = dir.join(folder);
                 rack_project::remove_tree(&at).map_err(io_err("cannot remove", &at))?;
