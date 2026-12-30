@@ -17,7 +17,7 @@ use rack_trust::{Catalog, Proved, Use, locked_state};
 use crate::archive::{generation_toolchain, temp_dir};
 use crate::built::{Artifacts, Found, FoundTests, Inputs, Passed, Records, clock, tests_of};
 use crate::consumer::{Env, CanRef, archive_here, count_of, fetch_and_check, frozen_releases, locked_inputs, record_of, refs, toolchain_record_of};
-use crate::quick::{Quick, Trial};
+use crate::quick::{Quick, Trial, Written};
 use crate::pick::{Open, Pick};
 use crate::proof_files;
 use crate::proofs::{Counts, Report, Reusing, counts_of, takes_results};
@@ -1116,6 +1116,8 @@ pub struct Compiled {
     pub root: String,
     /// The contents of the interfaces that it is compiled with, each by its crate's name, in the compiler's order.
     pub interfaces: Vec<(String, Vec<u8>)>,
+    /// What its build script gave it.
+    pub written: Written,
 }
 
 /// The crate of the folder `dir`, with the interfaces that the last `rack check` prepared for its lock; nothing if none has prepared them
@@ -1139,7 +1141,7 @@ pub fn compiled(e: &Env, dir: &Path) -> Result<Option<Compiled>> {
         let base = if m.manifest.kind == "bin" { "src/main" } else { "src/lib" };
         let is_rs = !dir.join(format!("{base}.rt")).exists() && dir.join(format!("{base}.rs")).exists();
         let root = format!("{base}.{}", if is_rs { "rs" } else { "rt" });
-        Ok(Some(Compiled { name: pr.picked[0].clone(), root, interfaces: interfaces.collect::<Result<_>>()? }))
+        Ok(Some(Compiled { name: pr.picked[0].clone(), root, interfaces: interfaces.collect::<Result<_>>()?, written: q.written()? }))
     })();
     pr.close()?;
     read

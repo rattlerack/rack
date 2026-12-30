@@ -773,7 +773,8 @@ impl<W: Write> Server<W> {
         Ok(self.names.get(&of).is_some_and(|n| n.at(&file, &text, byte).is_some()))
     }
 
-    /// The crate of a file of an open project, its folder with its files and the digest of the project's lock.
+    /// The crate of a file of an open project, its folder with its files and a digest of what it is compiled with: the project's lock, and the
+    /// last run of the crate's build script.
     fn crate_of(&mut self, top: &Path, file: &Path) -> Option<(PathBuf, Files, String)> {
         self.now(top);
         let now = self.projects.get(top)?.now.as_ref()?;
@@ -782,8 +783,11 @@ impl<W: Write> Server<W> {
         let own = now.texts.range(src.clone()..).take_while(|(p, _)| p.starts_with(&src));
         let files = own.filter(|(p, _)| p.extension().is_some_and(|e| e == "rt" || e == "rs"));
         let files = files.filter_map(|(p, t)| Some((p.strip_prefix(&m.dir).ok()?.to_str()?.to_string(), std::sync::Arc::from(&**t)))).collect();
-        let lock = rack_project::sha256(&fs::read(top.join(LOCK_FILE)).ok()?);
-        Some((m.dir.clone(), files, lock))
+        let mut with = fs::read(top.join(LOCK_FILE)).ok()?;
+        if m.dir.join(rack_project::SCRIPT_FILE).exists() {
+            with.extend(fs::read(rack_workflow::script_record(&self.setup.stores.homes.of(top).ok()?, &m.name)).unwrap_or_default());
+        }
+        Some((m.dir.clone(), files, rack_project::sha256(&with)))
     }
 
     /// Has the toolchain's program say what is at a place, where it may be asked, and gives the question's number.

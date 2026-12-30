@@ -542,6 +542,12 @@ fn has_ended(id: i32) -> bool {
     }
 }
 
+/// The record of the last run of the script of the crate `name`, in the home of its project. It is there while what the run left is good, and
+/// each run writes another.
+pub fn script_record(home: &rack_project::Home, name: &str) -> PathBuf {
+    of(&home.at(""), name).at(RECORD)
+}
+
 /// Where a crate's script is kept in the home of a project.
 pub(crate) fn of(state: &Path, name: &str) -> Script {
     Script { name: name.into(), dir: state.join("scripts").join(name) }

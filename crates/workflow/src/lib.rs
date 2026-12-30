@@ -42,9 +42,9 @@ pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by
 pub use program::{InstallOptions, InstallResult, ListedProgram, State, Taken, UninstallResult, Withdrawn, can_kind, install, install_project, parse_release, programs_list, programs_revoked, uninstall};
 pub use rounds::NOT_BUILT;
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
-pub use script::Script;
+pub use script::{Script, script_record};
 pub use scripts::Ran;
-pub use quick::{Quick, Trial};
+pub use quick::{Quick, Trial, Written};
 pub use reach::Reach;
 pub use without::{NotProved, PROVE_WHOLE, not_whole};
 pub use staged::{Resolution, Staged, StagedRun, build_staged, check_staged, library_outputs, resolve, test_staged};

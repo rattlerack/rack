@@ -477,6 +477,25 @@ fn where_no_name_can_be_none_is_offered() {
 
 /// A list with a name that would write more than a name into the file is none, and the run is ended.
 #[test]
+fn another_run_of_the_build_script_has_the_program_start_again() {
+    let mut e = typing("script", LIB);
+    says(&e, LIB, "sum + tooth.^length", json!({"kind": "expression", "type": "u8"}));
+    let (record, script) = (rack_workflow::script_record(&e.home("p"), "own"), e.dir.join("p/build.rt"));
+    let mut starts = |record_says: Option<&str>| {
+        if let Some(text) = record_says {
+            fs::create_dir_all(record.parent().unwrap()).unwrap();
+            fs::write(&record, text).unwrap();
+        }
+        assert!(hover(&mut e, LIB, "sum + tooth.^length").unwrap().contains("u8"));
+        e.text("starts").lines().count()
+    };
+    // Without a build.rt no record counts.
+    assert_eq!([starts(None), starts(Some("one"))], [1, 1]);
+    fs::write(script, "").unwrap();
+    assert_eq!([starts(None), starts(None), starts(Some("two")), starts(None)], [2, 2, 3, 3]);
+}
+
+#[test]
 fn a_list_that_lies_is_none() {
     let source = LIB.replace("tooth.grow(1)", "tooth.g");
     let mut e = typing("lying-list", &source);

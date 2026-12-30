@@ -18,7 +18,7 @@ use rack_workflow::{Compiled, Env};
 
 use super::answer::{self, MAX_ANSWER};
 use super::program::UNREADY;
-use super::question::Question;
+use super::question::{MAX_FILE, OUT_DIR, Question};
 
 /// The program in a toolchain, and what its folder is called inside.
 const PROGRAM: &str = "bin/rattle-names";
@@ -42,7 +42,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl Read + Send + 'static, output:
         eprintln!("{why}");
         Ok(UNREADY)
     };
-    let Some(Compiled { name, root, interfaces }) = rack_workflow::compiled(e, dir)? else {
+    let Some(compiled) = rack_workflow::compiled(e, dir)? else {
         return unready("no check has prepared what the crate names since its lock or its toolchain changed");
     };
     let top = rack_project::locate(dir)?.top;
@@ -69,10 +69,7 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl Read + Send + 'static, output:
             if greeting.recv() != Ok(()) {
                 return Ok(());
             }
-            Question::Crate { name: &name, root: &root }.write(&mut writes)?;
-            for (name, contents) in &interfaces {
-                Question::Interface { name, contents }.write(&mut writes)?;
-            }
+            give(&compiled, &mut writes)?;
             io::copy(&mut input, &mut writes).map(drop)
         })();
         // Where the program has ended, that is told below.
@@ -102,6 +99,23 @@ pub fn serve(e: &Env, dir: &Path, mut input: impl Read + Send + 'static, output:
         return Err(Error::new(Code::Internal, format!("rattle-names was ended: {why}")));
     }
     Ok(ran.exit_code)
+}
+
+/// Says all of a crate that comes with no question: what it is compiled with, and what its build script gave it.
+fn give(c: &Compiled, w: &mut impl Write) -> io::Result<()> {
+    Question::Crate { name: &c.name, root: &c.root }.write(w)?;
+    for (name, contents) in &c.interfaces {
+        Question::Interface { name, contents }.write(w)?;
+    }
+    // What a variable holds is nothing to a type, and the program takes none.
+    for (word, value) in c.written.options.iter().filter(|(word, _)| word != "--env") {
+        Question::Option { word, value }.write(w)?;
+    }
+    // One that is too large is a file that the program does not have, as of the crate's own.
+    for (path, text) in c.written.texts.iter().filter(|(_, text)| text.len() <= MAX_FILE) {
+        Question::File { path: &format!("{OUT_DIR}/{path}"), text }.write(w)?;
+    }
+    Ok(())
 }
 
 /// Takes the program's first line, which says what it is, and passes on the rest.
@@ -158,6 +172,16 @@ impl<W: Write> Write for Greeter<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_build_script_gave_is_said_before_any_question() {
+        let pairs = |all: &[(&str, &str)]| all.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let large = "x".repeat(MAX_FILE + 1);
+        let written = rack_workflow::Written { texts: pairs(&[("deep/table.rt", "text"), ("large.rt", &large)]), options: pairs(&[("--cfg", "fast"), ("--env", "WORD=x"), ("--feature", "extra")]) };
+        let mut out = Vec::new();
+        give(&Compiled { name: "app".into(), root: "src/lib.rt".into(), interfaces: vec![("core".into(), b"i".to_vec())], written }, &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "crate 3 10\nappsrc/lib.rtinterface 4 1\ncoreioption 5 4\n--cfgfastoption 9 5\n--featureextrafile 22 4\n/OUT_DIR/deep/table.rttext");
+    }
 
     /// What is passed on of these pieces of output, whether the program is asked anything, and why not.
     fn greeted(pieces: &[&str]) -> (String, bool, Option<String>) {

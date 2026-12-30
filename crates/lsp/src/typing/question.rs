@@ -8,6 +8,9 @@ pub const MAX_NAME: usize = 4096;
 pub const MAX_FILE: usize = 4 << 20;
 pub const MAX_CRATE: usize = 64 << 20;
 
+/// Where the files that a build script wrote are, to the compiler. No file of a crate has such a path.
+pub const OUT_DIR: &str = "/OUT_DIR";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Question<'a> {
     /// The commit of the Rattle fork that the toolchain was made from. It is the first, and answered.
@@ -16,7 +19,9 @@ pub enum Question<'a> {
     Crate { name: &'a str, root: &'a str },
     /// A dependency's, in the order that the compiler is given them.
     Interface { name: &'a str, contents: &'a [u8] },
-    /// A file, as it is from now on.
+    /// What a build script said of the crate's conditions, as the compiler takes it.
+    Option { word: &'a str, value: &'a str },
+    /// A file, as it is from now on. One that the build script wrote is in the folder [`OUT_DIR`].
     File { path: &'a str, text: &'a str },
     /// A file that is gone.
     Drop(&'a str),
@@ -33,6 +38,7 @@ impl Question<'_> {
             Question::Hello(a) | Question::Drop(a) => &[a],
             Question::Crate { name, root } => &[name, root],
             Question::Interface { name, .. } => &[name],
+            Question::Option { word, value } => &[word, value],
             Question::File { path, .. } | Question::At { path, .. } | Question::List { path, .. } => &[path],
         };
         if let Some(long) = names.iter().find(|n| n.len() > MAX_NAME) {
@@ -45,6 +51,7 @@ impl Question<'_> {
                 write!(w, "interface {} {}\n{name}", name.len(), contents.len())?;
                 w.write_all(contents)
             }
+            Question::Option { word, value } => write!(w, "option {} {}\n{word}{value}", word.len(), value.len()),
             Question::File { text, .. } if text.len() > MAX_FILE => too_long("a file", text.len()),
             Question::File { path, text } => write!(w, "file {} {}\n{path}{text}", path.len(), text.len()),
             Question::Drop(path) => write!(w, "drop {}\n{path}", path.len()),
@@ -75,7 +82,7 @@ mod tests {
             let word = words.next().unwrap();
             let numbers: Vec<i64> = words.map(|w| w.parse().unwrap()).collect();
             let lengths = match word {
-                "crate" | "interface" | "file" => &numbers[..2],
+                "crate" | "interface" | "option" | "file" => &numbers[..2],
                 _ => &numbers[..1],
             };
             let texts = lengths.iter().map(|n| {
@@ -99,10 +106,11 @@ mod tests {
             Question::Drop(evil),
             Question::At { path: evil, number: 7, version: -1, offset: 3 },
             Question::List { path: evil, number: 8, version: -1, offset: 3, within: 60 },
+            Question::Option { word: evil, value: evil },
         ];
         let stream: Vec<u8> = all.iter().flat_map(|q| written(*q)).collect();
         let e = || evil.to_string();
-        let want = [("hello", vec!["c0".into()]), ("crate", vec![e(), e()]), ("interface", vec![e(), e()]), ("file", vec![e(), e()]), ("drop", vec![e()]), ("at", vec![e()]), ("list", vec![e()])];
+        let want = [("hello", vec!["c0".into()]), ("crate", vec![e(), e()]), ("interface", vec![e(), e()]), ("file", vec![e(), e()]), ("drop", vec![e()]), ("at", vec![e()]), ("list", vec![e()]), ("option", vec![e(), e()])];
         assert_eq!(read(&stream), want.map(|(w, t)| (w.to_string(), t)));
         assert!(written(all[5]).starts_with(format!("at {} 7 -1 3\n", evil.len()).as_bytes()));
         assert!(written(all[6]).starts_with(format!("list {} 8 -1 3 60\n", evil.len()).as_bytes()));

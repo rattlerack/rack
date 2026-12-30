@@ -178,6 +178,8 @@ those from before it, and says so: *From before the error in …*. What the type
 
 - the type of a function that returns `impl Trait`, or one with a length that is computed
 - anything in a crate where a macro writes a `mod name;`
+- anything in a `build.rt`, which is a crate of its own; what it writes for your crate is known once a check has run it
+- anything in a crate that includes a file of more than 4 MiB
 - where a method or a function is declared that a macro writes, such as those of the numbers
 
 The program that finds the types is not proved, and neither a check nor a build reads what it says.

@@ -279,6 +279,39 @@ fn keep_script(own: &Path, name: &str, kept: &Path) -> std::io::Result<std::path
     Ok(kept.to_path_buf())
 }
 
+/// What a build script gave its crate besides libraries.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Written {
+    /// The texts that the crate can include, each by its path in `OUT_DIR`.
+    pub texts: Vec<(String, String)>,
+    /// The options that the compiler takes for it, each with its value.
+    pub options: Vec<(String, String)>,
+}
+
+/// Reads what [`keep_script`] kept in `kept`.
+fn written(kept: &Path, name: &str) -> Result<Written> {
+    fn walk(dir: &Path, path: &str, out: &mut Vec<(String, String)>) -> std::io::Result<()> {
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            let path = format!("{path}{}", e.file_name().to_str().ok_or_else(|| std::io::Error::other("a name there is not UTF-8"))?);
+            // The rules lay out some of them as links.
+            if fs::metadata(e.path())?.is_dir() { walk(&e.path(), &format!("{path}/"), out)? } else { out.push((path, fs::read_to_string(e.path())?)) }
+        }
+        Ok(())
+    }
+    let [texts, options] = script_files(name).map(|file| kept.join(file));
+    let mut all = Written::default();
+    walk(&texts, "", &mut all.texts).map_err(io_err(format!("cannot read {}", texts.display())))?;
+    all.texts.sort();
+    let said = fs::read_to_string(&options).map_err(io_err(format!("cannot read {}", options.display())))?;
+    let mut lines = said.lines();
+    while let Some(option) = lines.next() {
+        let value = lines.next().ok_or_else(|| unknown(&format!("{} ends with an option that has no value", options.display())))?;
+        all.options.push((option.to_string(), value.to_string()));
+    }
+    Ok(all)
+}
+
 /// The folder of the crate checked, among those of the modules that its trial reads.
 fn own_folder(st: &Staged) -> String {
     if st.workspace.listed { rack_bazel::can_repo(&st.targets[0]) } else { MAIN.into() }
@@ -379,6 +412,11 @@ impl<'a> Quick<'a> {
             let name = path.rsplit('/').next().and_then(|f| f.strip_suffix(".rti")).ok_or_else(|| unknown(&format!("{path} is no interface")))?;
             Ok((name.to_string(), host))
         }).collect::<Result<Vec<_>>>().map(Some)
+    }
+
+    /// What the crate's build script gave it, as the last check has it, which has to have prepared it ([`Quick::interfaces`]).
+    pub fn written(&self) -> Result<Written> {
+        if self.st.scripts.contains_key(&self.st.targets[0]) { written(&self.project.files().join(SCRIPTS), &self.st.targets[0]) } else { Ok(Written::default()) }
     }
 
     /// What the check does about each part.
@@ -833,11 +871,17 @@ mod tests {
         assert_eq!(fs::read_to_string(staged.join("demo.build_script.texts/deep/table.rt")).unwrap(), "text");
         assert_eq!(fs::read_to_string(staged.join("demo.build_script.options")).unwrap(), "--cfg\nfast\n");
 
+        fs::write(kept.join("demo.build_script.options"), "--cfg\nfast\n--env\nWORD=a b\n--cfg\nlevel=3\n").unwrap();
+        let pairs = |all: &[(&str, &str)]| all.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(written(&kept, "demo").unwrap(), Written { texts: pairs(&[("deep/table.rt", "text")]), options: pairs(&[("--cfg", "fast"), ("--env", "WORD=a b"), ("--cfg", "level=3")]) });
+        fs::write(kept.join("demo.build_script.options"), "--cfg\n").unwrap();
+        assert!(written(&kept, "demo").unwrap_err().to_string().contains("no value"));
+
         let (bare, kept) = (home.path().join("bare"), home.path().join("kept-bare"));
         fs::create_dir(&bare).unwrap();
         fs::write(bare.join("demo.build_script.options"), "").unwrap();
         keep_script(&bare, "demo", &kept).unwrap();
-        assert_eq!(fs::read_dir(kept.join("demo.build_script.texts")).unwrap().count(), 0);
+        assert_eq!(written(&kept, "demo").unwrap(), Written::default());
     }
 
     #[test]

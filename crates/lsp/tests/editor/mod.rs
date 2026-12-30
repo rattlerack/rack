@@ -117,7 +117,12 @@ impl Editor {
 
     /// Where the files of the cans of a project are laid out.
     pub fn cans(&self, project: &str) -> PathBuf {
-        homes(&self.dir).of(&self.dir.join(project)).unwrap().at("editor/cans")
+        self.home(project).at("editor/cans")
+    }
+
+    /// What rack keeps of a project.
+    pub fn home(&self, project: &str) -> rack_project::Home {
+        homes(&self.dir).of(&self.dir.join(project)).unwrap()
     }
 
     pub fn text(&self, file: &str) -> String {
