@@ -74,6 +74,23 @@ fn const_eval_is_off_unless_declared() {
     assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
 }
 
+// The library that a crate brings is part of what its lock rests on, and a crate that says none is as it was.
+#[test]
+fn links_names_a_library_as_the_linker_does() {
+    let off = parse(&demo("", "")).unwrap();
+    assert_eq!((&off.links, off.text().contains("links"), canon(&off).contains("links")), (&None, false, false));
+    let on = parse(&demo("\n[dep", "links = \"git-2\" # libgit-2\n\n[dep")).unwrap();
+    assert_eq!(on.links.as_deref(), Some("git-2"));
+    assert_eq!(canon(&on), r#"{"dependencies":{"tincan":"1.0.0"},"kind":"bin","links":"git-2","name":"demo","schema":1,"toolchain":"0.1.0"}"#);
+    assert_eq!(parse(&on.text()).unwrap(), on);
+    assert_eq!((in_variable("git-2"), in_variable("zstd")), ("GIT_2".into(), "ZSTD".into()));
+    for bad in ["", "z.so", "lib z", "a/b", "é", &"z".repeat(65)] {
+        let e = parse(&demo("\n[dep", &format!("links = {bad:?}\n\n[dep"))).unwrap_err().to_string();
+        assert!(e.contains("line 6: links: must be the name of a library as the linker knows it"), "{bad:?}: {e}");
+    }
+    assert!(parse(&demo("\n[dep", "links = [\"z\"]\n\n[dep")).unwrap_err().to_string().contains("line 6: links: must be a string, not array"));
+}
+
 // large is off unless declared, and declaring it off is not declaring it: the lock of a manifest without it stays fresh.
 #[test]
 fn large_is_off_unless_declared() {

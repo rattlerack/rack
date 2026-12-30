@@ -41,7 +41,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 25] = [
+    let tests: [Test; 26] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -53,6 +53,7 @@ fn main() {
         ("a_build_script_compiles_c_that_the_program_calls", build_scripts::a_build_script_compiles_c_that_the_program_calls),
         ("a_can_with_c_and_a_build_script_is_used", build_scripts::a_can_with_c_and_a_build_script_is_used),
         ("a_can_starts_programs_for_a_script_and_for_a_program", build_scripts::a_can_starts_programs_for_a_script_and_for_a_program),
+        ("a_library_has_one_owner_who_tells_of_it", build_scripts::a_library_has_one_owner_who_tells_of_it),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
         ("verify_keeps_the_proof_files", proof_files::verify_keeps_the_proof_files),
         ("several_builds_keep_the_proof_files", proof_files::several_builds_keep_the_proof_files),

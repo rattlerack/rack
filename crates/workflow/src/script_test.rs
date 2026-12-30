@@ -594,3 +594,127 @@ fn the_registry_runs_the_scripts_and_tells_foreign_code_that_is_not_named() {
         assert!(e.to_string().contains(part), "{e}");
     }
 }
+
+/// [`over_a_can`], where the can crc brings a library and says this of it, and the project's own script writes down the variables that it finds.
+fn over_a_library(says: &str, links: [&str; 2]) -> Scripted {
+    let s = Scripted::new("env | grep -E '^(DEP|CARGO_MANIFEST_LINKS)' | sort > \"$OUT_DIR/told\" || true; echo cargo::rerun-if-changed=build.rt");
+    let runs = s.runs.display();
+    let mut tool = rack_registrytest::Library::new("tool", "1.0.0", &[], "/// One.\npub fn one() -> u8 { 1 }\n".into(), &["0.1.0"]);
+    tool.links = Some(links[1].into());
+    tool.more.insert("build.rt".into(), format!("#!/bin/sh\necho tool >> '{runs}'\necho cargo::metadata=of=tool\necho cargo::rerun-if-changed=build.rt\n"));
+    let mut crc = rack_registrytest::Library::new("crc", "1.0.0", &[], "mod ffi;\n/// Two.\npub fn two() -> u8 { 2 }\n".into(), &["0.1.0"]);
+    crc.links = Some(links[0].into());
+    crc.build_deps.insert("tool".into(), "1.0.0".into());
+    for (file, text) in [("build.rt", format!("#!/bin/sh\nset -eu\necho crc >> '{runs}'\nenv | grep ^DEP > \"$OUT_DIR/told\" || true\n{says}\necho cargo::rerun-if-changed=build.rt\n")), ("src/ffi.rt", "unsafe extern \"C\" { fn crc32(); }\n".into())] {
+        crc.more.insert(file.into(), text);
+    }
+    s.f.publish(&[tool, crc]);
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    m.dependencies.insert("crc".into(), "1.0.0".into());
+    s.write("rack.toml", &m.text());
+    s
+}
+
+#[test]
+fn a_script_is_told_what_those_that_its_crate_uses_said_of_their_library() {
+    let s = over_a_library("echo cargo::metadata=include=$OUT_DIR/include; echo cargo:lib-dir=/opt/a=b; echo cargo:warning=not a word of it; echo cargo::metadata=include=$OUT_DIR/inc", ["crc-32", "tool"]);
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    s.build();
+    let out = fs::canonicalize(s.f.at(&s.dir, "scripts/crc").join("out")).unwrap();
+    // Of a key that is said twice, the last. Not what tool said: the project does not use it, and crc's script alone does.
+    assert_eq!(s.read(".rack/ran/out/told").unwrap(), format!("DEP_CRC_32_INCLUDE={}/inc\nDEP_CRC_32_LIB_DIR=/opt/a=b\n", out.display()));
+    assert_eq!(s.read(".rack/cans/crc/.rack/ran/out/told").unwrap(), "");
+    assert_eq!(ran_in_order(&s), "tool crc run");
+    // The script of a crate that brings a library finds its name.
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    m.links = Some("app".into());
+    s.write("rack.toml", &m.text());
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    s.build();
+    assert!(s.read(".rack/ran/out/told").unwrap().starts_with("CARGO_MANIFEST_LINKS=app\nDEP_CRC_32_INCLUDE="));
+}
+
+#[test]
+fn a_word_for_other_scripts_needs_links() {
+    let s = Scripted::new("echo cargo::metadata=root=/usr; echo cargo::rerun-if-changed=build.rt");
+    s.build();
+    assert!(s.f.said().contains("app: no other script is told of this, since rack.toml has no `links` with the library that the crate brings: cargo::metadata=root=/usr"), "{}", s.f.said());
+}
+
+// The two names are one in a variable, and one library. Whoever reads the refusal has to know where each comes from.
+#[test]
+fn two_crates_that_bring_one_library_are_refused_as_rack_locks() {
+    let s = over_a_library("true", ["z-1", "Z_1"]);
+    let before = fs::read(s.dir.join("rack.lock")).unwrap();
+    let (r, runs) = s.on(|e, dir| lock(e, dir, &LockOptions::default()));
+    want_code("two owners", r, Code::Resolution, "two crates bring the C library \"z-1\", and only one may: crc@1.0.0, which app uses; and tool@1.0.0, which crc uses");
+    assert_eq!((runs, fs::read(s.dir.join("rack.lock")).unwrap()), (0, before), "nothing is written, and no script runs");
+    // The project itself may be one of the two.
+    let s = over_a_library("true", ["z", "tool"]);
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    m.links = Some("z".into());
+    s.write("rack.toml", &m.text());
+    want_code("the project's own", s.on(|e, dir| lock(e, dir, &LockOptions::default())).0, Code::Resolution, "only one may: app here, which no other crate here uses; and crc@1.0.0, which app uses");
+}
+
+#[test]
+fn links_without_a_build_script_is_refused() {
+    let s = Scripted::new("true");
+    fs::remove_file(s.dir.join("build.rt")).unwrap();
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    m.links = Some("z".into());
+    s.write("rack.toml", &m.text());
+    want_code("no script", s.on(|e, dir| lock(e, dir, &LockOptions::default())).0, Code::InvalidManifest, "rack.toml: links: says that app brings the library \"z\", and it has no build.rt that would link it");
+}
+
+// Nobody declared anything here: the linker would take the first of the two and be quiet.
+#[test]
+fn two_static_libraries_of_one_name_are_refused_unless_they_are_one_file() {
+    let links = |text: &str| format!("printf '{text}' > \"$OUT_DIR/libsum.a\"; echo cargo::rustc-link-search=native=$OUT_DIR; echo cargo::rustc-link-lib=static=sum");
+    for (own, refused) in [("another", true), ("the same", false)] {
+        let s = over_a_can(&links("the same"));
+        s.write("src/ffi.rt", "unsafe extern \"C\" { fn sum(); }\n");
+        s.write("build.rt", &format!("#!/bin/sh\nset -eu\n{}\necho cargo::rerun-if-changed=build.rt\n", links(own)));
+        s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+        let (r, _) = s.on(|e, dir| build(e, dir, &Pick::Here, false));
+        match refused {
+            true => want_code(own, r, Code::BuildFailed, "app is linked with two static libraries called \"sum\" that are not the same: the build script of app links one, and that of crc the other"),
+            false => drop(r.unwrap()),
+        }
+    }
+}
+
+// mid's script names nothing but itself. What it is told of floor's library is a path, and the files there are others now.
+#[test]
+fn a_script_runs_again_when_one_that_it_is_told_by_left_something_else() {
+    let f = Fixture::new();
+    let parent = f.temp("projects");
+    fs::create_dir_all(&parent).unwrap();
+    let top = workspace(&parent);
+    let runs = top.join("runs");
+    for (folder, name, more) in [("crates/a", "floor", "cat made-from > \"$OUT_DIR/floor.h\"; echo cargo::metadata=include=$OUT_DIR; echo cargo::rerun-if-changed=made-from"), ("crates/b", "mid", "cat \"$DEP_FLOOR_INCLUDE/floor.h\" > \"$OUT_DIR/seen\"; echo cargo::rerun-if-changed=build.rt")] {
+        let dir = top.join(folder);
+        fs::write(dir.join("build.rt"), format!("#!/bin/sh\nset -eu\necho {name} >> '{}'\n{more}\n", runs.display())).unwrap();
+        fs::write(dir.join("made-from"), "one").unwrap();
+        let mut m = rack_project::read_manifest(&dir).unwrap();
+        m.links = (name == "floor").then(|| "floor".into());
+        write_member(&dir, &m);
+    }
+    lock_members(&f, &top);
+    let machine = machine();
+    let sandbox = || Ok(Box::new(machine.clone()) as Box<dyn Confine>);
+    let e = Env { sandbox: &sandbox, ..f.env() };
+    let ran = || {
+        let _ = fs::remove_file(&runs);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let pr = crate::frozen::prepare(&e, &top.join("app"), &Pick::Here, false).unwrap();
+        crate::scripts::ready(&e, &pr, false, &|| Ok(())).unwrap();
+        pr.close().unwrap();
+        fs::read_to_string(&runs).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!((ran(), ran()), ("floor mid".into(), "".into()));
+    fs::write(top.join("crates/a/made-from"), "two").unwrap();
+    assert_eq!(ran(), "floor mid");
+    let seen = f.at(&top, "scripts/mid").join("out/seen");
+    assert_eq!(fs::read_to_string(seen).unwrap(), "two");
+}

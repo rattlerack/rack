@@ -1087,6 +1087,8 @@ fn test_check_can_archive() {
             assert!(code_of(&err) == Code::Integrity && err.to_string() == mention && err.hinted() == want, "{what}: {err} {:?}", err.hinted());
         }
     }
+    let archive = open(&with("rack.toml", &text.replacen("schema = 1\n", "schema = 1\nlinks = \"z\"\n", 1)), "left-1.0.0");
+    want_code("a library's name with no build script", check_can_archive(archive.as_slice(), &r, &scratch), Code::Integrity, "can left@1.0.0 has an invalid rack.toml: links: says that left brings the library \"z\", and it has no build.rt that would link it");
     assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0, "the checks left files behind");
 }
 

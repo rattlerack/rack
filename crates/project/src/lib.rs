@@ -32,6 +32,7 @@ mod fresh;
 mod generate;
 mod home;
 mod init;
+mod links;
 mod manifest;
 mod members;
 mod old;
@@ -53,6 +54,7 @@ pub use generate::{
 };
 pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_with_skills, left_as_made, rename_no_replace};
+pub use links::{Owner, Speaker, Told, clash, links_without_script, told};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
 pub use scripts::{ScriptAction, ScriptFacts, ScriptWhy, decide_script};

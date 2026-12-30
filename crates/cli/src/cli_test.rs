@@ -706,6 +706,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
         deps: Default::default(),
         test_deps: Default::default(),
         const_eval: false,
+        links: None,
         source: "#[total]\npub fn id(value: u8) -> u8 { value }\n\n#[test]\nfn is_itself() {\n    assert!(id(7) == 7);\n}\n".into(),
         toolchains: vec!["0.1.0".into()],
         state: Status::Active,

@@ -20,9 +20,13 @@ const BUILD_DEPENDENCIES: &str = "build-dependencies";
 const TEST_DEPENDENCIES: &str = "test-dependencies";
 const CONST_EVAL: &str = "const-eval";
 const LARGE: &str = "large";
+pub const LINKS: &str = "links";
+
+/// The longest name of a library.
+const MAX_LINKS: usize = 64;
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 14] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, HOST, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
+const FIELDS: [&str; 15] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, LINKS, HOST, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
 
 /// Where a build reads a crate from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,9 @@ pub struct Manifest {
     /// Whether proving the crate takes much memory: its theorem then runs with few threads, and no other beside it.
     /// It changes nothing of what is proved.
     pub large: bool,
+    /// The C library that the crate alone brings, as Cargo's `links`: no other crate of a graph says the same, and what its build script says of
+    /// the library reaches the scripts of the crates that use this one. A crate without a build script has none.
+    pub links: Option<String>,
     /// What a program needs of the computer it runs on. A library has none: a rack that is older than the table refuses
     /// a rack.toml with it, a dependency's too, and no project depends on a program.
     pub host: Option<HostNeeds>,
@@ -82,6 +89,7 @@ impl Manifest {
             license: None,
             const_eval: false,
             large: false,
+            links: None,
             host: None,
             dependencies: BTreeMap::new(),
             build_dependencies: BTreeMap::new(),
@@ -138,6 +146,12 @@ impl Manifest {
         if let Some(s) = &self.license {
             one_of(LICENSES)(s, "license")?;
         }
+        if let Some(links) = &self.links {
+            let is_name = (1..=MAX_LINKS).contains(&links.len()) && links.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+            if !is_name {
+                return Err(field_error(LINKS, format!("must be the name of a library as the linker knows it, 1 to {MAX_LINKS} of a-z, A-Z, 0-9, _ and -, such as \"z\" for libz, not {links:?}")));
+            }
+        }
         if let Some(host) = &self.host {
             if self.kind != "bin" {
                 return Err(field_error(HOST, "is for a program alone: a library is used by programs, and they say what they need"));
@@ -162,7 +176,7 @@ impl Manifest {
 
     /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
     /// manifestSha256 hashes: every field the manifest has but its version, const-eval and large only when
-    /// they are on, its build-dependencies and test-dependencies each only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
+    /// they are on, links only when it has one, its build-dependencies and test-dependencies each only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
     /// lock pins depends on the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
@@ -182,6 +196,9 @@ impl Manifest {
         }
         if self.large {
             members.push(m(LARGE, Value::Bool(true)));
+        }
+        if let Some(links) = &self.links {
+            members.push(m(LINKS, Value::str(links)));
         }
         if let Some(host) = &self.host {
             members.push(m(HOST, host.value()));
@@ -226,6 +243,9 @@ impl Manifest {
                 out.push_str(&format!("{name} = true\n"));
             }
         }
+        if let Some(links) = &self.links {
+            out.push_str(&format!("{LINKS} = {}\n", quoted(links)));
+        }
         if let Some(host) = &self.host {
             out.push_str(&format!("\n{}", host.text()));
         }
@@ -266,6 +286,11 @@ impl Manifest {
         }
         Ok(text.into_bytes())
     }
+}
+
+/// How a name is spelled in a variable that a build script finds, as Cargo has it: `git-2` is GIT_2. Two spellings that give one there are one library.
+pub fn in_variable(name: &str) -> String {
+    name.to_ascii_uppercase().replace('-', "_")
 }
 
 /// The numbers of a version that is checked, or none of one that is not.
@@ -387,6 +412,7 @@ impl<'a> File<'a> {
             license: optional("license")?,
             const_eval: flag(CONST_EVAL)?,
             large: flag(LARGE)?,
+            links: optional(LINKS)?,
             host,
             dependencies: cans(DEPENDENCIES)?,
             build_dependencies: cans(BUILD_DEPENDENCIES)?,

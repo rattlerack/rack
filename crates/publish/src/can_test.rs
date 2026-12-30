@@ -219,6 +219,7 @@ fn test_check_can_refuses() {
         ("rack.toml with an unknown field", good.set(rack_project::MANIFEST_FILE, b"schema = 1\nproved = true\n"), RULE_MANIFEST),
         ("a program without a program's root", manifest(&|m| m.kind = "bin".into()), RULE_FILES),
         ("a library that names what it needs of a host", good.set(rack_project::MANIFEST_FILE, &[good.get(rack_project::MANIFEST_FILE).unwrap(), b"\n[host]\nsystem = \"linux\"\n"].concat()), RULE_MANIFEST),
+        ("a library's name with no build script", manifest(&|m| m.links = Some("z".into())), RULE_MANIFEST),
         ("a file no can has", good.set("notes.txt", b"mine\n"), RULE_FILES),
     ];
     for (name, tree, rule) in cases {

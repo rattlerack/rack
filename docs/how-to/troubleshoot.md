@@ -96,6 +96,12 @@ that rack ships with. A toolchain in which nothing changed is only checked.
 a key that your rack is too old to know, such as [`large`](../reference/cli.md#the-manifest). [Update rack](install-rack.md#update-and-remove) and
 run the command again. If you have the newest rack, report it as above.
 
+**"two crates bring the C library NAME, and only one may"**, from `rack lock`: both crates say `links = "NAME"` in their `rack.toml`, and a program can have the library once. The
+message says who uses each. Have them use the same one: take another version of a can above, or replace your own crate for the library by the can.
+
+**"is linked with two static libraries called NAME that are not the same"**: the build scripts of the two crates that it names each bring one. If it is the same library, one crate
+[should bring it for both](write-a-build-script.md#share-a-c-library-with-other-crates). If they are two, give one another name.
+
 **"another toolchain ID than the one this rack ships with"**, from `rack setup`: each rack is built for one archive of
 its toolchain, by its SHA-256, and the registry's catalog lists another archive under the same version. A
 published toolchain never changes, so either the catalog or your rack is not genuine. rack itself is

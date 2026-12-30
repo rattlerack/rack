@@ -137,6 +137,9 @@ pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Resu
     if !r.supported_toolchains.contains(&m.toolchain) {
         return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));
     }
+    if let Some(why) = rack_project::links_without_script(&m, script) {
+        return Err(bad(format!("has an invalid rack.toml: {why}")));
+    }
     let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
     let shown = rack_project::project_shows(dest)?;
     let (mut linked, named) = (rack_project::Linked::alone(&m.name, shown), rack_project::Linked::named_in(&read(BUILD_FILE)?));

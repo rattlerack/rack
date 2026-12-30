@@ -230,6 +230,8 @@ refuses it with `INTEGRITY` (exit 4) once it has fetched it, also where another 
 error: can frames@1.0.0 has an invalid rack.toml: line 8: large: is not a known field
 ```
 
+[`links`](cli.md#one-crate-for-each-c-library) is no such key: only a crate with a build script may have it, and each rack that takes such a can knows it.
+
 The can is as it was published: [update rack](../how-to/install-rack.md#update-and-remove), and it is taken. A newer rack says so itself
 for a key that it does not know. An older one uses every other can as before.
 

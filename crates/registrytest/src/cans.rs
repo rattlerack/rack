@@ -18,6 +18,8 @@ pub struct Library {
     pub test_deps: BTreeMap<String, String>,
     /// Whether its rack.toml says const-eval.
     pub const_eval: bool,
+    /// The library that its rack.toml says is its own, if it says any.
+    pub links: Option<String>,
     /// It is a program, and no library, with what it needs of the computer.
     pub program: Option<HostNeeds>,
     /// src/lib.rt, or src/main.rt.
@@ -73,6 +75,7 @@ impl Library {
             deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
             test_deps: BTreeMap::new(),
             const_eval: false,
+            links: None,
             build_deps: BTreeMap::new(),
             more: BTreeMap::new(),
             source,
@@ -106,6 +109,7 @@ impl Library {
         m.test_dependencies = self.test_deps.clone();
         m.build_dependencies = self.build_deps.clone();
         m.const_eval = self.const_eval;
+        m.links = self.links.clone();
         m.host = self.program.clone().filter(|needs| *needs != HostNeeds::default());
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
         let build = rack_project::generate_build(&m, rack_project::Shown::of(self.more.iter().map(|(path, text)| (path.as_str(), text.as_bytes())).chain([("src/lib.rt", self.source.as_bytes())])))?;

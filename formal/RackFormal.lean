@@ -38,6 +38,8 @@ import RackFormal.Built
 import RackFormal.BuiltLaws
 import RackFormal.Scripts
 import RackFormal.ScriptsLaws
+import RackFormal.Links
+import RackFormal.LinksLaws
 import RackFormal.Clearing
 import RackFormal.ClearingLaws
 import RackFormal.Programs

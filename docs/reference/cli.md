@@ -928,6 +928,7 @@ packets = "1.0.0"
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib. Only publishing needs them. |
 | `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false`. It needs rack 0.118 or newer: `rack --version` says which you have. |
 | `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it, and in a workspace the crate has [a build of its own](#large-members). It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
+| `links` | for a crate with a [build script](#build-scripts): [the C library that it alone brings](#one-crate-for-each-c-library), such as `"z"` for libz, of letters, digits, `_` and `-`; may be left out |
 | `host` | for a program alone: [what it needs of the computer](#what-a-program-needs-of-the-computer); may be left out |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
 | `build-dependencies` | the same for the cans that [the build script](#build-scripts) uses. One of them may be in either of the other tables too |
@@ -988,7 +989,8 @@ below run too, and first.
 
 **What it is told.** It starts in the crate's folder, with `OUT_DIR`, `CARGO_MANIFEST_DIR`, `TARGET`, `HOST`, `NUM_JOBS`, `PROFILE`, `OPT_LEVEL`, `DEBUG`,
 `CARGO_PKG_NAME`, `CARGO_PKG_VERSION` with its `_MAJOR`, `_MINOR`, `_PATCH` and `_PRE`, and `CARGO_CFG_UNIX`, `CARGO_CFG_PANIC` and `CARGO_CFG_TARGET_` with `ARCH`, `OS`,
-`ENV`, `FAMILY`, `VENDOR`, `ENDIAN` and `POINTER_WIDTH`.
+`ENV`, `FAMILY`, `VENDOR`, `ENDIAN` and `POINTER_WIDTH`. A crate with `links` finds its library in `CARGO_MANIFEST_LINKS`, and a crate that uses
+one finds [what that says of it](#one-crate-for-each-c-library) in variables that start with `DEP_`.
 
 **What it says.** Of the lines that it prints, rack reads those that start with `cargo::`, or `cargo:` as Cargo first had it:
 
@@ -1004,7 +1006,7 @@ below run too, and first.
 | `cargo::rustc-link-arg-tests=TEXT` | nothing, with a warning: the tests take what the program takes |
 | `cargo::warning=TEXT` | shows the text, each time that the crate is built |
 | `cargo::error=TEXT` | shows the text, and the build fails |
-| `cargo::metadata=NAME=VALUE` | nothing: no crate is told of it |
+| `cargo::metadata=KEY=VALUE`, or `cargo:KEY=VALUE` with a key that is none of these | tells [the scripts of the crates that use this one](#one-crate-for-each-c-library). Without `links` in `rack.toml` it tells nobody, and for the first form a warning says so |
 
 A line that starts with `cargo::` and that rack does not know is an error. When a script fails, the build stops, and rack shows what it printed.
 
@@ -1019,6 +1021,27 @@ serve as for any can.
 **Libraries.** A static library that the script made lies in `OUT_DIR`. One that it found elsewhere on the computer is copied in, since the build does not see
 your files. C++'s library is linked only if a line asks for it: `cargo::rustc-link-lib=stdc++`. A script that links something needs [an `extern "C"` block](#foreign-code)
 in its crate.
+
+#### One crate for each C library
+
+A program can have a C library once. If two crates each brought their own copy, the linker would take the first and say nothing. So a crate that brings one says so in
+`rack.toml`, as in Cargo, and every other crate that needs the library uses that crate:
+
+```toml
+name = "zlib_sys"
+links = "z"
+
+[dependencies]
+```
+
+- **Two crates with the same `links`** are refused by `rack lock`, which names both and who uses each. Capital letters make no difference, nor does `-` in the place of `_`.
+  All members of a workspace count, and all cans of the lock, those of build scripts and tests too.
+- **What its script says** by `cargo::metadata=include=/path` is in the variable `DEP_Z_INCLUDE` for the scripts of the crates that name this one in their `[dependencies]`, and for
+  no others. Library and key are in capitals, with `_` for `-`. Those scripts run after it, and again when it left something else.
+- **`links` needs a `build.rt`**, and `rack lock` refuses it without one.
+
+Whether crates say so or not, rack compares the static libraries that the scripts had linked into one program. Two of one name from two crates are an error of the build, which names both
+crates, unless they are the same file.
 
 ### Foreign code
 

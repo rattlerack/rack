@@ -217,3 +217,56 @@ pub fn a_can_starts_programs_for_a_script_and_for_a_program() -> Outcome {
     }
     Ok(())
 }
+
+/// Two cans that each compile a C library: `one` brings `sum` and tells of its header, and `other` says that it brings the same.
+fn libraries(toolchain: &str) -> Vec<Library> {
+    let source = "//! A sum that C makes.\n\nmod ffi {\n    unsafe extern \"C\" {\n        #[total]\n        pub safe fn sum(all: &[u8]) -> u32;\n    }\n}\n\n/// The sum of these bytes.\n#[total]\npub fn sum(all: &[u8]) -> u32 {\n    ffi::sum(all)\n}\n";
+    let can = |name: &str| {
+        let mut can = Library::new(name, "1.0.0", &[], source.into(), &[toolchain]);
+        can.links = Some("sum".into());
+        can.more.insert("build.rt".into(), COMPILES.replacen("    println!(\"cargo::rustc-link-search", "    std::fs::write(format!(\"{out}/sum.h\"), \"unsigned sum(const unsigned char *, unsigned long);\\n\").unwrap();\n    println!(\"cargo::metadata=include={out}\");\n    println!(\"cargo::rustc-link-search", 1));
+        can.more.insert("sum.c".into(), SUM.into());
+        can
+    };
+    vec![can("one"), can("other")]
+}
+
+/// Compiles twice.c with the header that the can `one` tells of.
+const ABOVE: &str = r#"#![dialect(Rust)]
+use process::Command;
+use std::env;
+
+fn main() {
+    let (out, include) = (env::var("OUT_DIR").unwrap(), env::var("DEP_SUM_INCLUDE").unwrap());
+    let object = format!("{out}/twice.o");
+    assert!(Command::new("cc").args(["-O2", "-Werror", "-I", include.as_str(), "-c", "twice.c", "-o", object.as_str()]).status().unwrap().success());
+    assert!(Command::new("ar").args(["crs", format!("{out}/libtwice.a").as_str(), object.as_str()]).status().unwrap().success());
+    println!("cargo::rustc-link-search=native={out}");
+    println!("cargo::rustc-link-lib=static=twice");
+    println!("cargo::rerun-if-changed=twice.c");
+}
+"#;
+
+pub fn a_library_has_one_owner_who_tells_of_it() -> Outcome {
+    let (rack, a, _site) = with_toolchain("e2e-links", libraries)?;
+    a.cli(&rack, &a.work(), 0, &["init", "app", "--kind", "bin"]);
+    let app = a.work().join("app");
+    for (file, text) in [
+        ("build.rt", ABOVE),
+        ("twice.c", "#include <sum.h>\nunsigned twice(const unsigned char *all, unsigned long n) { return 2 * sum(all, n); }\n"),
+        ("src/main.rt", "//! Ends with twice a sum, by C that calls the C of a can.\n\nmod ffi {\n    unsafe extern \"C\" {\n        #[total]\n        pub safe fn twice(all: &[u8]) -> u32;\n    }\n}\n\nfn main() -> u8 {\n    if one::sum(&[1, 2]) == 3 && ffi::twice(&[20, 1]) == 42 { 42 } else { 1 }\n}\n"),
+    ] {
+        fs::write(app.join(file), text).unwrap();
+    }
+    a.cli(&rack, &app, 0, &["add", "one@1.0.0"]);
+    a.cli(&rack, &app, 0, &["lock"]);
+    a.cli(&rack, &app, 0, &["check"]);
+    assert_eq!(a.cli(&rack, &app, 0, &["build"])["verdict"], !cfg!(target_os = "macos"));
+    assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
+
+    a.cli(&rack, &app, 0, &["add", "other@1.0.0"]);
+    let e = a.cli(&rack, &app, 5, &["lock"]);
+    assert_eq!((e["code"].as_str(), e["details"]["library"].as_str()), (Some("RESOLUTION"), Some("sum")), "{e}");
+    assert!(text(&e["message"]).contains("one@1.0.0, which app uses; and other@1.0.0, which app uses"), "{e}");
+    Ok(())
+}

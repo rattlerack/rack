@@ -333,6 +333,9 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
 
     let module = rack_project::generate_module(&m, toolchain)?;
     let shown = t.shows();
+    if let Some(why) = rack_project::links_without_script(&m, shown.script) {
+        return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, why));
+    }
     // Which foreign code there is below it is told where its dependencies are at hand, by the build that the registry checks.
     let mut linked = rack_project::Linked::alone(&m.name, shown);
     linked.extend_beyond(&|name| name == m.name, &rack_project::Linked::named_in(t.get(BUILD_FILE).unwrap_or_default()));

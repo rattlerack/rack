@@ -73,6 +73,10 @@ pub(crate) struct Place<'a> {
     /// The toolchain's target.
     pub target: &'a str,
     pub jobs: i32,
+    /// What the scripts of the crates that its own crate uses said for it, each as the variable that it finds, `DEP_Z_INCLUDE`.
+    pub told: BTreeMap<String, String>,
+    /// What stands for all that those scripts left: a word may be a path, whose files are not in it.
+    pub rests_on: String,
     /// The folder is a can's, which rack unpacks for each run: its files are its archive's, by which the script itself is told.
     pub unpacked: bool,
 }
@@ -109,7 +113,8 @@ impl Place<'_> {
             ("TARGET", triple),
         ];
         let numbers = [("CARGO_PKG_VERSION_MAJOR", part()), ("CARGO_PKG_VERSION_MINOR", part()), ("CARGO_PKG_VERSION_PATCH", part())];
-        fixed.map(|(n, v)| (n.to_string(), v.to_string())).into_iter().chain(numbers.map(|(n, v)| (n.to_string(), v))).collect()
+        let links = m.links.iter().map(|library| ("CARGO_MANIFEST_LINKS".to_string(), library.clone()));
+        fixed.map(|(n, v)| (n.to_string(), v.to_string())).into_iter().chain(numbers.map(|(n, v)| (n.to_string(), v))).chain(links).chain(self.told.clone()).collect()
     }
 
     /// The digest of the value that a script finds in a variable, or of there being none.
@@ -146,6 +151,22 @@ fn unknown(said: &str) -> Option<&str> {
     said.lines().find(|line| line.starts_with("cargo::") && !word(line).is_some_and(|(key, value)| KEYS.contains(&key) && (!matches!(key, "metadata" | "rustc-env" | "rustc-link-arg-bin") || value.contains('='))))
 }
 
+/// What a script said for the scripts above its crate: a key and a value by `cargo::metadata=KEY=VALUE`, or as Cargo first had it, by
+/// `cargo:KEY=VALUE` with a key of its own.
+fn metadata(line: &str) -> Option<(&str, &str)> {
+    match word(line)? {
+        ("metadata", said) => said.split_once('='),
+        (key, value) => (!line.starts_with("cargo::") && !KEYS.contains(&key)).then_some((key, value)),
+    }
+}
+
+/// A library that `rustc-link-lib` names, KIND:MODIFIERS=NAME:RENAME: its name, and whether that is the whole name of its file, if it is a static one.
+fn static_library(value: &str) -> Option<(&str, bool)> {
+    let (kind, name) = value.split_once('=')?;
+    let (kind, modifiers) = kind.split_once(':').unwrap_or((kind, ""));
+    (kind == "static").then(|| (name.split(':').next().unwrap_or(name), modifiers.split(',').any(|m| m == "+verbatim")))
+}
+
 /// What a script said, with the words that Rattle's rules do not have put in those that they do.
 fn in_plain_words(m: &Manifest, said: &str) -> Result<String> {
     let mut lines = Vec::new();
@@ -172,6 +193,10 @@ fn in_plain_words(m: &Manifest, said: &str) -> Result<String> {
                 None => return Err(refused(&m.name, format!("printed a line that rack does not know: {line}"))),
             },
             Some(("rustc-link-arg-cdylib" | "rustc-cdylib-link-arg", _)) => lines.push(format!("cargo::warning=rack makes no shared library, so this changes nothing: {line}")),
+            Some(("metadata", _)) if m.links.is_none() => {
+                lines.push(line.to_string());
+                lines.push(format!("cargo::warning=no other script is told of this, since rack.toml has no `links` with the library that the crate brings: {line}"));
+            }
             Some(("rustc-link-arg-tests", option)) => lines.push(format!("cargo::warning=rack cannot give the tests alone an option for the linker, so this changes nothing: {line}. The program and the tests both take `cargo::rustc-link-arg={option}`")),
             _ => lines.push(line.to_string()),
         }
@@ -561,15 +586,50 @@ impl Script {
         Ok(said.lines().find(|line| word(line).is_some_and(|(key, _)| matches!(key, "rustc-link-lib" | "rustc-link-arg" | "rustc-link-arg-bins"))).map(String::from))
     }
 
+    /// What its last run said for the scripts above its crate.
+    pub(crate) fn words(&self) -> Result<Vec<(String, String)>> {
+        let said = self.said()?;
+        let out = fs::canonicalize(self.at(OUT)).map_err(io_err("cannot read", &self.at(OUT)))?;
+        Ok(said.lines().filter_map(metadata).map(|(key, value)| (key.to_string(), value.replace(OUT_DIR, &out.to_string_lossy()))).collect())
+    }
+
+    /// The static libraries that it has linked, by name, each with the digest of its file. One that is nowhere is left to the build, which says so.
+    pub(crate) fn static_libraries(&self) -> Result<BTreeMap<String, String>> {
+        let said = self.said()?;
+        let named: Vec<(&str, bool)> = values(&said, "rustc-link-lib").filter_map(static_library).collect();
+        if named.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let folders: Vec<&str> = values(&said, "rustc-link-search").filter_map(|value| match value.split_once('=') {
+            Some(("native" | "all", folder)) => Some(folder),
+            Some(("framework" | "crate" | "dependency", _)) => None,
+            _ => Some(value),
+        }).chain([OUT_DIR]).collect();
+        let files = self.files()?;
+        let mut found = BTreeMap::new();
+        for (name, is_whole) in named {
+            let file = if is_whole { name.to_string() } else { format!("lib{name}.a") };
+            let path = folders.iter().find_map(|folder| match folder.strip_prefix(OUT_DIR) {
+                Some(below) => files.get(Path::new(below.trim_matches('/')).join(&file).to_str()?).cloned(),
+                None => Some(Path::new(folder).join(&file)).filter(|path| path.is_file()),
+            });
+            if let Some(path) = path {
+                found.insert(name.to_string(), crate::kept::hash(&path).map_err(io_err("cannot read", &path))?);
+            }
+        }
+        Ok(found)
+    }
+
     /// The warnings that its last run gave.
     pub(crate) fn warnings(&self) -> Result<Vec<String>> {
         Ok(values(&self.said()?, "warning").map(String::from).collect())
     }
 }
 
-/// The digest of what rack sets for a script, but for how many jobs there may be, which changes nothing of what it makes.
+/// The digest of what rack sets for a script, and of what left that which it is told, but for how many jobs there may be, which changes nothing
+/// of what it makes.
 fn environment(place: &Place) -> String {
-    let all: String = place.variables().iter().map(|(name, value)| format!("{name}={value}\n")).collect();
+    let all: String = place.rests_on.clone() + &place.variables().iter().map(|(name, value)| format!("{name}={value}\n")).collect::<String>();
     sha256(all.as_bytes())
 }
 

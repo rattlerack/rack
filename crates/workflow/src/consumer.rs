@@ -439,6 +439,12 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
             return Err(Error::new(Code::InvalidManifest, format!("{}: {why}. Select another with `rack toolchain use`", member_path(&m.folder, MANIFEST_FILE))).with("toolchain", &inst.id));
         }
     }
+    for m in &w.members {
+        if let Some(why) = rack_project::links_without_script(&m.manifest, rack_project::project_has_script(&p.dir.join(&m.folder))?) {
+            let file = member_path(&m.folder, MANIFEST_FILE);
+            return Err(Error::new(Code::InvalidManifest, format!("{file}: {why}")).with("file", file).with("field", rack_schema::LINKS));
+        }
+    }
     crate::scripts::check_toolchain(&p.dir, w, inst)?;
     for m in &w.members {
         if let Some((file, line)) = rack_project::project_calls_rust(&p.dir.join(&m.folder))? {
@@ -509,6 +515,7 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
     step.done(count_of(first.graph.len(), "can"));
     let (held, cans) = fetch_and_check(e, p, cat, &first.graph, false)?;
     let locked = (|| {
+        crate::links::check_owners(&st.workspace, &cans)?;
         // Which cans have foreign code, only their sources say, and a member's BUILD.bazel names them.
         let generated = generate(&foreign_code_of(&cans))?;
         st.releases = frozen_releases(&rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForFrozenLock)?);

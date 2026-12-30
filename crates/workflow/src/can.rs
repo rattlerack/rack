@@ -221,6 +221,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     }
     crate::scripts::check_toolchain(&st.top, &st.workspace, inst)?;
     crate::scripts::check_toolchain_for_cans(&st.cans, inst)?;
+    crate::links::check_owners(&st.workspace, &st.cans)?;
     if rack_project::project_has_script(&st.top)? || st.cans.values().any(|can| can.shown.script) {
         st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, true, &|| Ok(()), &|_, result| result)?;
     }

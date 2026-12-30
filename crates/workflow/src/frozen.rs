@@ -178,6 +178,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
     pr.releases = frozen_releases(&d);
     let (held, cans) = fetch_and_check(e, &pr.p, &snapshot, &l.cans, offline)?;
     pr.held = Some(held);
+    crate::links::check_owners(&pr.w, &cans)?;
     let foreign = crate::archive::foreign_code_of(&cans);
     pr.p.check_foreign_code(&pr.w, &generation_toolchain(pr.w.toolchain()), &foreign)?;
     pr.code = pr.w.code(&pr.p.dir, &foreign)?;

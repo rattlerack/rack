@@ -105,6 +105,30 @@ If it prints none, it runs again when any file of the crate changes.
 `rack add --build NAME@VERSION` puts the can in `[build-dependencies]`. The script can use it, and the crate itself cannot, unless `[dependencies]` names it
 too.
 
+## Share a C library with other crates
+
+If your crate brings a C library that others may need too, give it to them: a program can have the library once.
+
+1. Say which it is in `rack.toml`, above `[dependencies]`, by the name that the linker knows. For libz:
+
+   ```toml
+   links = "z"
+   ```
+
+2. Say in `build.rt` what others need to compile against it:
+
+   ```rust
+   println!("cargo::metadata=include={out}/include");
+   ```
+
+3. In a crate that uses yours, and has `[dependencies]` with it, `build.rt` finds that:
+
+   ```rust
+   let include = env::var("DEP_Z_INCLUDE").unwrap();
+   ```
+
+If `rack lock` says that two crates bring the same library, have all use one of the two. [The reference](../reference/cli.md#one-crate-for-each-c-library) has the rules.
+
 ## When it fails
 
 Print `cargo::error=` with what is wrong and how to mend it. The build stops, and rack shows the text. A script that panics or ends with another status than 0

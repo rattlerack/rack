@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{SCRIPT_FILE, ScriptAction, ScriptWhy, Workspace, decide_script, member_path, project_has_script};
+use rack_project::{SCRIPT_FILE, ScriptAction, ScriptWhy, Speaker, Workspace, decide_script, member_path, project_has_script, told};
+use rack_schema::{Manifest, in_variable};
 use rack_toolchain::Installed;
 
 use crate::archive::Cans;
@@ -98,12 +99,44 @@ fn is_member(st: &Staged, name: &str) -> bool {
 
 fn place<'a>(e: &Env, st: &'a Staged, script: &Script) -> Result<Place<'a>> {
     let (target, jobs) = (st.toolchain.target.as_str(), e.jobs);
+    let (told, rests_on) = told_to(st, &script.name)?;
     let Some(m) = st.workspace.by_name(&script.name) else {
-        return Ok(Place { manifest: &st.can(&script.name)?.manifest, folder: script.source(), target, jobs, unpacked: true });
+        return Ok(Place { manifest: &st.can(&script.name)?.manifest, folder: script.source(), target, jobs, told, rests_on, unpacked: true });
     };
     // Without the dot of a project alone, since a script may print it.
     let folder = if m.folder == "." { st.top.clone() } else { st.top.join(&m.folder) };
-    Ok(Place { manifest: &m.manifest, folder, target, jobs, unpacked: false })
+    Ok(Place { manifest: &m.manifest, folder, target, jobs, told, rests_on, unpacked: false })
+}
+
+/// What a member or a can says in its rack.toml.
+fn manifest_of<'a>(st: &'a Staged, name: &str) -> Result<&'a Manifest> {
+    st.workspace.by_name(name).map_or_else(|| st.can(name).map(|can| &can.manifest), |m| Ok(&m.manifest))
+}
+
+/// The crates that this one uses itself and that say which library they bring: their scripts tell its script of it.
+fn tell(st: &Staged, name: &str) -> Result<Vec<String>> {
+    let mut found = vec![];
+    for used in manifest_of(st, name)?.dependencies.keys() {
+        if manifest_of(st, used)?.links.is_some() {
+            found.push(used.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// What the script of a crate is told by those below, whose last runs hold: the variables, and what stands for all that they left.
+fn told_to(st: &Staged, name: &str) -> Result<(BTreeMap<String, String>, String)> {
+    let (mut speakers, mut rests_on) = (vec![], String::new());
+    let below = tell(st, name)?;
+    for used in &below {
+        if let Some(script) = st.scripts.get(used) {
+            speakers.push(Speaker { name: used.clone(), links: manifest_of(st, used)?.links.clone(), words: script.words()? });
+            rests_on.push_str(&format!("{used} left {}\n", script.left()?));
+        }
+    }
+    let below: Vec<&str> = below.iter().map(String::as_str).collect();
+    let told = told(&speakers, &below).into_iter().map(|(library, key, value)| (format!("DEP_{}_{}", in_variable(library), in_variable(key)), value.to_string()));
+    Ok((told.collect(), rests_on))
 }
 
 /// What the last runs left of all the scripts that the members picked need, if every one of them still holds. It runs none.
@@ -141,11 +174,12 @@ pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check
     let step = e.progress.begin("build script");
     let mut runs = 0;
     while !left.is_empty() {
-        // Those whose own crates below have what their scripts make: at least the first, as they are in order.
+        // Those whose own crates below have what their scripts make, and which nothing more is to be told: at least the first, as they are in order.
         let mut now = vec![];
         let mut later = vec![];
         for name in &left {
-            let uses = st.script_uses(name)?;
+            let mut uses = st.script_uses(name)?;
+            uses.extend(tell(&st, name)?);
             if left.iter().any(|other| uses.contains(other)) { later.push(name.clone()) } else { now.push(name.clone()) }
         }
         let (mut to_run, mut there) = (vec![], vec![]);
@@ -186,6 +220,7 @@ pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check
             script.warnings()?.into_iter().for_each(|warning| e.progress.warning(format!("{}: {warning}", script.name)));
         }
     }
+    crate::links::check_static(&st)?;
     step.done(match (runs, st.scripts.len()) {
         (0, _) => "nothing that it rests on has changed".into(),
         (runs, all) if runs == all => "run".into(),
