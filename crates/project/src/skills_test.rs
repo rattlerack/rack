@@ -270,6 +270,22 @@ fn each_toolchain_has_its_own_platforms_and_calls() {
     assert!(!now.contains("only target so far") && now.contains("The targets are `x86_64-linux` and `aarch64-macos`.") && now.contains("\n\nA program for `aarch64-macos` has weaker guarantees."));
 }
 
+#[test]
+fn only_a_toolchain_that_runs_build_scripts_is_said_to() {
+    let text = |id: &str, file: &str| String::from_utf8(Skills::of(id).unwrap().files[&format!(".agents/skills/rattle/references/{file}")].clone()).unwrap();
+    for known in TOOLCHAINS {
+        let runs = !["0.3.58", "0.27.376"].contains(&known.id);
+        for file in ["guide.md", "reference.md"] {
+            let text = text(known.id, file);
+            assert_eq!(text.contains("the crate `process`"), runs, "{} {file}", known.id);
+            assert_eq!(text.contains("can't start a process"), !runs, "{} {file}", known.id);
+            assert_eq!(text.contains("procedural macro or build script") || text.contains("procedural macros or build scripts"), !runs, "{} {file}", known.id);
+            assert!(!text.contains("{{"), "{} {file} has a placeholder that nothing filled", known.id);
+        }
+        assert_eq!(text(known.id, "reference.md").contains("\n\n## Build scripts\n\nA `build.rt` beside `rack.toml`"), runs, "{}", known.id);
+    }
+}
+
 /// The files of skills/, but the one that is for us, with the paths that a project has them at.
 #[test]
 fn the_skills_are_the_repositorys() {

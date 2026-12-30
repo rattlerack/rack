@@ -264,10 +264,10 @@ See the READMEs for [`core`]({{source}}/rattle/library/core/README.md) and [`std
 
 ## What is missing
 
-- **Language features**: There is no `static mut`, `union`, `repr(packed)`, `repr(C)` on enums, `asm!`, `core::arch` or `include_bytes!`. We also don't have procedural macros or build scripts.
-- **A full standard library**: The library has most of the usual types, but it lacks their rarer methods and can't start a process. `os::linux` only has some system calls, and it doesn't have `mmap` or `io_uring`.
+- **Language features**: There is no `static mut`, `union`, `repr(packed)`, `repr(C)` on enums, `asm!`, `core::arch` or `include_bytes!`. We also don't have procedural macros{{or build scripts}}.
+- **A full standard library**: The library has most of the usual types, but it lacks their rarer methods{{and processes, in short}}. `os::linux` only has some system calls, and it doesn't have `mmap` or `io_uring`.
 - **Library contracts**: All but a few modules of the library are proven safe, but most of it doesn't have functional contracts yet. For example, you can't prove anything that depends on what some iterators yield.
-- **Verified FFI**: Calling [a foreign function]({{source}}/rattle/compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers the resulting executable. A program that foreign code calls into can't be proved, so rack can't build it.
+- **Verified FFI**: Calling [a foreign function]({{source}}/rattle/compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers the resulting executable. {{a program that C calls}}
 - **Complete proof generation**: The compiler can't generate proofs for [some safe code]({{source}}/rattle/compiler/proving/proof-terms/README.md#what-is-unsupported), and for some valid functions it generates a proof that doesn't check. Very large functions and crates can also exceed AnTT's step limit.
 - **Compile-time checks for generic types**: A type that is too large, nests too deeply or contains itself may compile and then abort at run time, even in a verified program.
 - **Debug information**: Executables have function names but no line or unwind tables, and an inlined function shows up under its caller's name in profiles and debuggers.

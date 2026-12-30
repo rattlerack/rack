@@ -36,7 +36,7 @@ pub(crate) struct Known {
     /// Where its sources are on the web, at the commit that it was made from.
     pub source: &'static str,
     /// What the texts say of it alone, by the placeholder that stands there.
-    says: [(&'static str, &'static str); 3],
+    says: [(&'static str, &'static str); 10],
 }
 
 /// skills/README.md says how one is added.
@@ -48,6 +48,13 @@ pub(crate) const TOOLCHAINS: &[Known] = &[
             ("{{calls that return, in short}}", ""),
             ("{{calls that return}}", ""),
             ("{{targets}}", "That is the only target so far. Without the line a crate still builds for it, but its goals have to hold for a 32-bit `usize` too."),
+            ("{{build scripts}}", ""),
+            ("{{or build scripts}}", " or build scripts"),
+            ("{{or build script}}", " or build script"),
+            ("{{and processes, in short}}", " and can't start a process"),
+            ("{{and processes}}", ", and can't start a process"),
+            ("{{a program that C calls}}", "A program that foreign code calls into can't be proved, so rack can't build it."),
+            ("{{one that C calls}}", "One that foreign code calls can't be proved, so rack can't build it."),
         ],
     },
     Known {
@@ -57,6 +64,13 @@ pub(crate) const TOOLCHAINS: &[Known] = &[
             ("{{calls that return, in short}}", " but the calls that Linux answers at once: reading a clock, as `SystemTime::checked_now` does, random bytes by `std::random::fill_ready`, a wait with a finite timeout, and reads and writes that don't wait (`std::io::read_ready`, `std::io::write_ready`)"),
             ("{{calls that return}}", "for the calls that Linux answers at once, which return: a read of the real or the monotonic clock (`std::os::linux::read_clock`, `Instant::checked_now`, `SystemTime::checked_now`), random bytes (`std::os::linux::read_random`, `std::random::fill_ready`), a wait with a finite timeout (`std::os::linux::wait_ready`) and a read or write that doesn't wait (`std::io::read_ready`, `std::io::write_ready`); or "),
             ("{{targets}}", "The targets are `x86_64-linux` and `aarch64-macos`. Without the line a crate builds for each target that all of its dependencies support, but its goals have to hold for a 32-bit `usize` too. It is proved only for a target where its proofs have passed, and a compiler proves only for the system that it runs on.\n\nA program for `aarch64-macos` has weaker guarantees. Its contracts are proved, and so is the generator that writes each function's code. No theorem covers the whole executable: how it starts, its memory and threads, its link, and macOS's library. Its verdict says so, and also if the program can start a thread, since the order in which threads see each other's memory isn't proved there. `TOOLCHAIN/rattle/docs/THREAT_MODEL.md` has the details, under macOS. Only the baseline generator writes that code, so it is slow. A program that calls foreign code gets no verdict there."),
+            ("{{build scripts}}", ""),
+            ("{{or build scripts}}", " or build scripts"),
+            ("{{or build script}}", " or build script"),
+            ("{{and processes, in short}}", " and can't start a process"),
+            ("{{and processes}}", ", and can't start a process"),
+            ("{{a program that C calls}}", "A program that foreign code calls into can't be proved, so rack can't build it."),
+            ("{{one that C calls}}", "One that foreign code calls can't be proved, so rack can't build it."),
         ],
     },
 ];

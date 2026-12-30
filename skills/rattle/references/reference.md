@@ -473,12 +473,12 @@ Code that is generic in the count needs `LaneCount<N>: SupportedLaneCount`. Code
 
 The READMEs of [`core`]({{source}}/rattle/library/core/README.md) and [`std`]({{source}}/rattle/library/std/README.md) describe the libraries.
 
-## What is missing
+{{build scripts}}## What is missing
 
-- **Some of the language.** There is no `static mut`, `union`, `repr(packed)`, `repr(C)` or 128-bit `repr` on an enum, `asm!`, `core::arch` or `include_bytes!`, and no procedural macro or build script. `GlobalAlloc`, `read_volatile`, `#[link]`, `extern "system"` and statics in `extern` blocks are refused too.
-- **A full standard library.** It has most of the usual types, but lacks their rarer methods, and can't start a process. `Vec` and `Box` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't. `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
+- **Some of the language.** There is no `static mut`, `union`, `repr(packed)`, `repr(C)` or 128-bit `repr` on an enum, `asm!`, `core::arch` or `include_bytes!`, and no procedural macro{{or build script}}. `GlobalAlloc`, `read_volatile`, `#[link]`, `extern "system"` and statics in `extern` blocks are refused too.
+- **A full standard library.** It has most of the usual types, but lacks their rarer methods{{and processes}}. `Vec` and `Box` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't. `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
 - **Contracts for most of that library.** It is proved safe, but for a few modules that its READMEs name. Nothing yet says what some iterators yield, or what the collections' rarer methods do. So you can't prove a claim that depends on those.
-- **Proofs of foreign code.** A program that calls [a foreign function]({{source}}/rattle/compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers its executable. One that foreign code calls can't be proved, so rack can't build it.
+- **Proofs of foreign code.** A program that calls [a foreign function]({{source}}/rattle/compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers its executable. {{one that C calls}}
 - **Generated proofs for [some safe code]({{source}}/rattle/compiler/proving/proof-terms/README.md#what-is-unsupported).** The compiler names the statement and the reason.
 - **Generated proofs that always check.** Some valid functions get "compiler bug: the proof generated .. doesn't check".
 - **A build-time check of generic code's types.** One that is too large, nests too deeply or contains itself may compile, and then abort as the program runs, even a proved one. [A future]({{source}}/rattle/tests/language/futures/aborts) can be such a type.
