@@ -134,7 +134,9 @@ const PLAIN: [&str; 24] =
 /// Whether a type's fields are all of such types, or of those of the crate's own that `settled` has.
 fn is_plain(item: &Item, settled: &BTreeSet<&str>) -> bool {
     let tokens = code(&item.text);
-    let Some(open) = tokens.iter().position(|t| matches!(t.text, "{" | "(" | ";")) else { return false };
+    // Before the type's own word may stand who sees it, `pub(crate)`.
+    let Some(start) = tokens.iter().position(|t| ["struct", "enum", "union"].iter().any(|w| word(t, w))) else { return false };
+    let Some(open) = tokens[start..].iter().position(|t| matches!(t.text, "{" | "(" | ";")).map(|n| start + n) else { return false };
     // A lifetime is no type.
     if let Some(generics) = tokens[..open].iter().position(|t| t.text == "<" && t.kind == Lexeme::Mark)
         && tokens[generics..open].iter().any(|t| t.kind == Lexeme::Word)

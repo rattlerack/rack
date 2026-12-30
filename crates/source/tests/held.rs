@@ -189,6 +189,9 @@ fn a_ghost_field_is_no_data_that_a_type_derives_from() {
     // What a ghost promises is proof, whatever names it has, so there is nothing of it to drop, to clone or to show.
     let ghost = "#[derive(Clone, Copy)]\nstruct Date {\n    day: u64,\n    ghost days: { (1 ≤ day) × (day ≤ 64) },\n    // Nothing is known yet.\n    ghost known: { (day ≡ 0) ⊎ specs.IsDay day },\n}";
     assert_eq!(why(&root(ghost)), []);
+    // Nor is who sees the type a field of it.
+    assert_eq!(why(&root(&ghost.replace("struct Date", "pub(crate) struct Date").replace("    day:", "    pub(crate) day:"))), []);
+    assert_eq!(why(&root("#[derive(Clone)]\npub(in crate::a) enum E { A, B(u8) }\n#[derive(Clone)]\npub(super) struct T(pub(crate) u8);")), []);
     let other = "#[derive(Clone)]\nstruct Date { day: Other, ghost days: { day ≤ 64 } }";
     assert_eq!(root(other).unsettled.len(), 1);
 }
