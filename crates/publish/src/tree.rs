@@ -39,6 +39,11 @@ impl Tree {
         self.files.binary_search_by(|f| f.path.as_str().cmp(p)).ok().map(|i| self.files[i].data.as_slice())
     }
 
+    /// Its files by their paths, as [`rack_project::Workspace::unrolled`] reads those of a project's folder.
+    pub fn held(&self) -> std::collections::BTreeMap<String, &[u8]> {
+        self.files.iter().map(|f| (f.path.clone(), f.data.as_slice())).collect()
+    }
+
     /// What the can's files show, as [`rack_project::project_shows`] says of a project's.
     pub fn shows(&self) -> rack_project::Shown {
         rack_project::Shown::of(self.files.iter().map(|f| (f.path.as_str(), f.data.as_slice())))

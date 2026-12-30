@@ -43,7 +43,7 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
         return (c, Err(err));
     }
     let step = e.progress.begin("tests");
-    if !c.build.as_ref().expect("a finished build").untested.is_empty() {
+    if c.build.as_ref().expect("a finished build").untested.len() == st.targets.len() {
         step.done(NO_TESTS);
         return (c, Ok(()));
     }
@@ -73,15 +73,22 @@ fn prove_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Opt
     (build, err)
 }
 
+/// The package in `top` as its can is built: its library, or each of its programs, and what a build of it is for.
+fn as_built(alone: &Workspace, top: &Path) -> Result<(Workspace, Vec<String>)> {
+    let w = alone.unrolled(top)?;
+    let targets = w.crates_of(&alone.members[0].manifest.name);
+    Ok((w, targets))
+}
+
 /// A run's command as a proof report records it: its targets, its exit status and the digest of
 /// its build events.
-fn step(target: &str, r: &StagedRun) -> Result<ProofReportStep> {
+fn step(targets: Vec<String>, r: &StagedRun) -> Result<ProofReportStep> {
     let Some(log) = &r.events_log else {
-        return Err(Error::new(Code::Internal, format!("bazel wrote no build events for {target}")));
+        return Err(Error::new(Code::Internal, format!("bazel wrote no build events for {}", targets.join(" "))));
     };
-    let data = fs::read(log).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read the build events of {target}")))?;
+    let data = fs::read(log).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read the build events of {}", targets.join(" "))))?;
     let exit_code = r.outcome.as_ref().map(|o| o.result.exit_code as i64).unwrap_or(0);
-    Ok(ProofReportStep { targets: vec![target.to_string()], exit_code, events_sha256: rack_project::sha256(&data) })
+    Ok(ProofReportStep { targets, exit_code, events_sha256: rack_project::sha256(&data) })
 }
 
 /// Compiles the toolchain's own libraries once for the registry checks of several cans, into `dir`, unless it holds them already, and
@@ -172,11 +179,13 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         }
     }
     let exports = temp_dir(&state, "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
+    let package = m.name.clone();
+    let (workspace, targets) = as_built(&Workspace::alone(m, vec![])?, &req.dir)?;
     let st = Staged {
         top: req.dir.clone(),
         state,
-        workspace: Workspace::alone(m.clone(), vec![])?,
-        targets: vec![m.name],
+        workspace,
+        targets,
         toolchain_dir: inst.dir.clone(),
         toolchain: req.toolchain.clone(),
         releases: req.releases.clone(),
@@ -206,10 +215,10 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     st.cans = cans;
     st.expect = Some(graph);
     // The review read this file alone: here are the cans below it.
-    let (shown, linked) = &st.code[&st.targets[0]];
-    let want = rack_project::generate_build_over(&st.workspace.members[0].manifest, *shown, linked)?;
+    let (shown, linked) = &st.code[&package];
+    let want = st.member(&package).build_file(*shown, linked)?;
     if fs::read(st.top.join(rack_project::BUILD_FILE)).ok().as_deref() != Some(&want) {
-        return Err(not_named(&st.targets[0], linked));
+        return Err(not_named(&package, linked));
     }
     crate::scripts::check_toolchain(&st.top, &st.workspace, inst)?;
     crate::scripts::check_toolchain_for_cans(&st.cans, inst)?;
@@ -231,8 +240,12 @@ pub fn registry_prove(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Ch
     err?;
     let b = build.expect("a finished build");
     let packed = st.state.join("proof-results.tar.gz");
-    let results = st.results.is_some() && crate::proofs::pack_release(&inst.record.archive_sha256, &exports.join("build"), &packed, &e.progress)?;
-    let build = step(&rack_project::root_target(&st.targets[0]), &b)?;
+    let results = st.results.is_some() && crate::proofs::pack_release(&inst.record.archive_sha256, &|step| st.targets.iter().any(|n| step.starts_with(&st.label(n, ""))), &exports.join("build"), &packed, &e.progress)?;
+    // What cannot be installed is no release: a file of the script in a program's place, or a command that every system has.
+    if st.member(&st.targets[0]).manifest.kind == "bin" {
+        crate::laid::laid_of(&st, &b)?;
+    }
+    let build = step(st.targets.iter().map(|n| st.label(n, n)).collect(), &b)?;
     Ok(Proved { build, graph: b.graph, events: b.events_log.expect("the events of a build"), results: results.then_some(packed) })
 }
 
@@ -249,7 +262,7 @@ pub fn registry_test(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Che
     let (test, err) = test_staged(e.cancel, &*(e.sandbox)()?, &st, &exports.join("test"));
     err?;
     let t = test.expect("finished tests");
-    let test = step(&rack_project::root_target(&rack_project::test_target(&st.targets[0])), &t)?;
+    let test = step(st.targets.iter().filter(|n| !t.untested.contains(n)).map(|n| st.label(n, &rack_project::test_target(n))).collect(), &t)?;
     let tests = t.outcome.as_ref().map(|o| o.tests.clone()).unwrap_or_default();
     progress.done("");
     Ok(Some(Tested { test, tests, graph: t.graph, events: t.events_log.expect("the events of the tests") }))
@@ -397,14 +410,16 @@ fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]),
     let step = e.progress.begin("resolve");
     e.progress.working_on(format!("{} from the registry alone, as its can will be", manifest.name));
     let Resolved { lock: l, held, generated, cans } = resolve_lock(e, p, st.clone(), cat, record, inst, generate)?;
-    if let Some(g) = generated.iter().find(|g| g.build.as_deref() != Some(&g.want_build)) {
-        let told = alone.code(top, &foreign_code_of(&cans)).and_then(|code| other(&code[&manifest.name].1, &g.want_build));
+    let as_can = as_built(&alone, top);
+    if let (Ok((built, _)), Some(g)) = (&as_can, generated.iter().find(|g| g.build.as_deref() != Some(&g.want_build))) {
+        let told = built.code(top, &foreign_code_of(&cans)).and_then(|code| other(&code[&manifest.name].1, &g.want_build));
         if let Err(err) = told {
             held.release();
             return Err(err);
         }
     }
     step.done("from the registry alone, as the can will be");
+    (st.workspace, st.targets) = as_can?;
     let roots = st.roots();
     let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
     st.releases = frozen_releases(&frozen);

@@ -5,11 +5,15 @@
 //! A build has each program of `src/bin` as a member beside its package ([`crate::Workspace::unrolled`]), laid out as a package of one
 //! program is. rack.toml, rack.lock and the generated files stay the package's alone.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
+
+use crate::source::{Files, within};
+use crate::workspace::member_path;
 
 /// Where the programs of a package lie beside `src/main.rt`.
 pub const BINS: &str = "src/bin";
@@ -95,27 +99,56 @@ fn cannot_read(path: &Path) -> impl Fn(io::Error) -> Error {
     move |e| Error::wrap(Code::Io, e, format!("cannot read {shown}"))
 }
 
-/// What `src/bin` of the package in `dir` holds, by name.
-pub(crate) fn read_bins(dir: &Path) -> Result<Vec<Bin>> {
-    let at = dir.join(BINS);
-    let entries = match fs::read_dir(&at) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-        entries => entries.and_then(|d| d.collect::<io::Result<Vec<_>>>()).map_err(cannot_read(&at))?,
-    };
-    let mut bins: Vec<Bin> = vec![];
-    for e in entries {
-        let file = e.file_name().into_string().map_err(|name| Error::new(Code::Io, format!("{BINS}/{} has a name that is not UTF-8", name.to_string_lossy())))?;
-        let kind = e.file_type().map_err(cannot_read(&e.path()))?;
-        let (own, roots) = if kind.is_dir() {
-            let is_there = |root: &&str| fs::symlink_metadata(e.path().join(root)).is_ok_and(|m| m.is_file());
-            (file.clone(), ["main.rt", "main.rs"].into_iter().filter(is_there).map(|root| format!("{BINS}/{file}/{root}")).collect())
-        } else {
-            match file.strip_suffix(".rt").or_else(|| file.strip_suffix(".rs")).filter(|_| kind.is_file()) {
-                Some(name) => (name.to_string(), vec![format!("{BINS}/{file}")]),
-                None => (file, vec![]),
+/// What `src/bin` of the package in this folder holds, by name.
+pub(crate) fn read_bins(top: Files, folder: &str) -> Result<Vec<Bin>> {
+    const ROOTS: [&str; 2] = ["main.rt", "main.rs"];
+    enum Kind {
+        File,
+        /// With the roots in it.
+        Folder(Vec<&'static str>),
+        /// A link, or what else is no file: no program, whatever its name is.
+        Other,
+    }
+    let mut entries: BTreeMap<String, Kind> = BTreeMap::new();
+    match top {
+        Files::Held(files) => {
+            for (path, _) in within(files, &member_path(folder, BINS)) {
+                match path.split_once('/') {
+                    None => drop(entries.insert(path.into(), Kind::File)),
+                    Some((name, rest)) => {
+                        if let Kind::Folder(roots) = entries.entry(name.into()).or_insert(Kind::Folder(vec![])) {
+                            roots.extend(ROOTS.into_iter().filter(|root| *root == rest));
+                        }
+                    }
+                }
             }
+        }
+        Files::Folder(top) => {
+            let at = top.join(folder).join(BINS);
+            let found = match fs::read_dir(&at) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+                found => found.and_then(|d| d.collect::<io::Result<Vec<_>>>()).map_err(cannot_read(&at))?,
+            };
+            for e in found {
+                let file = e.file_name().into_string().map_err(|name| Error::new(Code::Io, format!("{BINS}/{} has a name that is not UTF-8", name.to_string_lossy())))?;
+                let kind = e.file_type().map_err(cannot_read(&e.path()))?;
+                let is_there = |root: &&str| fs::symlink_metadata(e.path().join(root)).is_ok_and(|m| m.is_file());
+                let kind = if kind.is_dir() { Kind::Folder(ROOTS.into_iter().filter(is_there).collect()) } else if kind.is_file() { Kind::File } else { Kind::Other };
+                entries.insert(file, kind);
+            }
+        }
+    }
+    let mut bins: Vec<Bin> = vec![];
+    for (entry, kind) in entries {
+        let at = format!("{BINS}/{entry}");
+        let source = entry.strip_suffix(".rt").or_else(|| entry.strip_suffix(".rs"));
+        let (own, roots, rootless) = match (kind, source) {
+            (Kind::Folder(roots), _) if !roots.is_empty() => (entry.as_str(), roots.iter().map(|root| format!("{at}/{root}")).collect(), vec![]),
+            (Kind::Folder(_), _) => (entry.as_str(), vec![], vec![format!("{at}/")]),
+            (Kind::File, Some(name)) => (name, vec![at], vec![]),
+            (Kind::File | Kind::Other, _) => (entry.as_str(), vec![], vec![at]),
         };
-        let (name, rootless) = (own.replace('-', "_"), if roots.is_empty() { vec![format!("{BINS}/{own}{}", if kind.is_dir() { "/" } else { "" })] } else { vec![] });
+        let name = own.replace('-', "_");
         match bins.iter_mut().find(|b| b.name == name) {
             Some(b) => {
                 b.roots.extend(roots);
@@ -136,11 +169,6 @@ pub(crate) fn read_bins(dir: &Path) -> Result<Vec<Bin>> {
 pub(crate) fn named_by(root: &str) -> &str {
     let own = root.rfind(&format!("{BINS}/")).map_or(root, |at| &root[at + BINS.len() + 1..]);
     own.split_once('/').or_else(|| own.rsplit_once('.')).map_or(own, |(name, _)| name)
-}
-
-/// Whether the package in `dir` has a file or folder of this name.
-pub(crate) fn has(dir: &Path, name: &str) -> bool {
-    fs::symlink_metadata(dir.join(name)).is_ok()
 }
 
 /// Why the package `name` in `folder` has no programs to build, for its author.

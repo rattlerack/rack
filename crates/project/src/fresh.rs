@@ -6,7 +6,7 @@
 use rack_failure::{Code, Error, Result};
 use rack_schema::{Lock, ToolchainManifest};
 
-use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, Linked, generate_build_of_script, generate_build_over, generate_module};
+use crate::generate::{BUILD_FILE, GeneratedState, MODULE_FILE, classify_generated, Linked, generate_module};
 use crate::manifest::{LOCK_FILE, MANIFEST_FILE, manifest_sha256, sha256};
 use crate::txn::Project;
 use crate::workspace::{CanCode, WORKSPACE_FILE, Workspace, member_path};
@@ -153,7 +153,7 @@ impl Project {
                 Ok(Generated {
                     folder: m.folder.clone(),
                     want_module: generate_module(&m.manifest, toolchain)?,
-                    want_build: if of_build.is_built() { generate_build_over(&of_build.manifest, shown, &linked)? } else { generate_build_of_script(&m.manifest, shown.script, false)? },
+                    want_build: of_build.build_file(shown, &linked)?,
                     module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
                     build: on_disk,
                 })

@@ -346,7 +346,7 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
     let step = e.progress.begin("source");
     let m = unpack_can(fetch(e, record, opts.offline)?, record, dir)?.manifest;
     check_program(&m, || format!("add it to a project: `rack add {key}`"))?;
-    crate::without::check_program(&m.name, &m.version, dir, &e.manager.host.platform())?;
+    crate::without::check_program(&m, dir, &e.manager.host.platform())?;
     step.done(format!("{key} is as the signed catalog has it"));
 
     let (_, inst) = lockable_toolchain(e, cat, toolchain, opts.offline)?;
@@ -373,7 +373,7 @@ fn spare_tests(dir: &Path, mut m: Manifest, toolchain: &rack_schema::ToolchainMa
     let text = fs::read(&at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))?;
     // It names the foreign code below the program as the can's own file does, and the tests have no more any longer.
     let program = rack_project::Linked::named_in(&fs::read(dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))?).program;
-    let build = rack_project::generate_build_over(&m, rack_project::project_shows(dir)?, &rack_project::Linked { tests: program.clone(), program })?;
+    let build = Workspace::build_of_package(&m, dir, |linked| *linked = rack_project::Linked { tests: program.clone(), program })?;
     let files = [(rack_project::MANIFEST_FILE, rack_project::edit_manifest(&text, &m)?), (rack_project::MODULE_FILE, rack_project::generate_module(&m, toolchain)?), (rack_project::BUILD_FILE, build)];
     for (name, data) in files {
         fs::write(dir.join(name), data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {name}")))?;
@@ -402,7 +402,8 @@ fn fetch(e: &Env, r: &CanRecord, offline: bool) -> Result<fs::File> {
 
 fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Project, inst: &rack_toolchain::Installed, (opts, without_tests): (InstallOptions, bool)) -> Result<Made> {
     let text = fs::read(p.dir.join(rack_project::MANIFEST_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the program's rack.toml"))?;
-    let mut st = e.staged(p, &Workspace::alone(m.clone(), text)?, vec![m.name.clone()], inst, vec![], BTreeMap::new());
+    let w = Workspace::alone(m.clone(), text)?.unrolled(&p.dir)?;
+    let mut st = e.staged(p, &w, w.crates_of(&m.name), inst, vec![], BTreeMap::new());
     st.without_tests = without_tests;
     let d = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &m.toolchain, &st.roots(), Mode::ForProgram)?;
     let cans: Vec<&CanRecord> = d.wanted().iter().map(|(name, version)| &d.releases[&key(name, version)]).collect();
@@ -418,7 +419,7 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
     st.cas_dir = Some(held.dir.clone());
     st.code = st.workspace.code(&st.top, &crate::archive::foreign_code_of(&facts))?;
     let (shown, linked) = &st.code[&m.name];
-    if rack_project::generate_build_over(m, *shown, linked)? != fs::read(p.dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))? {
+    if st.member(&m.name).build_file(*shown, linked)? != fs::read(p.dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))? {
         return Err(Error::new(Code::Integrity, format!("can {} has a BUILD.bazel that does not name the crates below it that have foreign code", key(&record.name, &record.version))));
     }
     crate::scripts::check_toolchain(&p.dir, &st.workspace, inst)?;
@@ -455,7 +456,7 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
     // From scratch it takes no result, and what it proves is there for later builds.
     st.results = if opts.verify { crate::proofs::recording(&inst.manifest, &parent)? } else { reusing.as_ref().map(Reusing::given) };
     let step = e.progress.begin("build");
-    e.progress.working_on(st.targets[0].clone());
+    e.progress.working_on(st.targets.join(", "));
     let (run, err) = build_staged(e.cancel, &*s, st, &out);
     if opts.verify && st.results.is_some() && err.is_ok() {
         keep_proved(e, inst, &out, &graph);
@@ -470,12 +471,11 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
     let counts: Option<Counts> = report.map(|report| report.counts());
     step.done(proved(counts.as_ref(), &not_proved));
     let run = run.expect("a finished build has its run");
-    let (name, _) = run.artifacts.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?;
-    let read = |at: &std::path::PathBuf| fs::read(at).map(|data| (at.file_name().unwrap_or_default().to_string_lossy().into_owned(), data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read what was built of {name}")));
-    let files = run.artifacts.iter().map(|(_, at)| read(at)).collect::<Result<BTreeMap<_, _>>>()?;
-    say_reach(e, name, run.reach.get(name));
+    for (name, reach) in &run.reach {
+        say_reach(e, name, Some(reach));
+    }
     let every = not_proved.is_empty() && counts.is_none_or(|c| c.taken == 0);
-    let laid = crate::laid::lay(name, &[(name.clone(), files)].into(), st.scripts.get(name))?;
+    let laid = crate::laid::laid_of(st, &run)?;
     Ok(Made { laid, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
 }
 

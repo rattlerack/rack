@@ -1,6 +1,7 @@
 //! What a project's own files show, which decides what its BUILD.bazel has.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 
@@ -8,6 +9,56 @@ use rack_source::ForeignCode;
 
 use crate::generate::{PROCESS, SCRIPT_FILE};
 use crate::workspace::{SOURCE_FOLDERS, Source};
+
+/// Where the files of a project or workspace are: in its folder, or held here, each by its path from the top, as those of a can's archive are.
+#[derive(Debug, Clone, Copy)]
+pub enum Files<'a> {
+    Folder(&'a Path),
+    Held(&'a BTreeMap<String, &'a [u8]>),
+}
+
+impl<'a> From<&'a Path> for Files<'a> {
+    fn from(dir: &'a Path) -> Files<'a> {
+        Files::Folder(dir)
+    }
+}
+
+impl<'a> From<&'a PathBuf> for Files<'a> {
+    fn from(dir: &'a PathBuf) -> Files<'a> {
+        Files::Folder(dir)
+    }
+}
+
+impl<'a> From<&'a BTreeMap<String, &'a [u8]>> for Files<'a> {
+    fn from(files: &'a BTreeMap<String, &'a [u8]>) -> Files<'a> {
+        Files::Held(files)
+    }
+}
+
+/// Those of these files that lie in the folder `at`, by their paths from it.
+pub(crate) fn within<'a>(files: &'a BTreeMap<String, &'a [u8]>, at: &str) -> impl Iterator<Item = (&'a str, &'a [u8])> {
+    let folder = format!("{at}/");
+    let from = folder.clone();
+    files.range(from..).map_while(move |(path, data)| Some((path.strip_prefix(&folder)?, *data)))
+}
+
+impl Files<'_> {
+    /// Whether there is a file or folder of this path.
+    pub(crate) fn has(&self, path: &str) -> bool {
+        match self {
+            Files::Folder(top) => std::fs::symlink_metadata(top.join(path)).is_ok(),
+            Files::Held(files) => files.contains_key(path) || within(files, path).next().is_some(),
+        }
+    }
+
+    /// Whether the package in this folder has a build script.
+    pub(crate) fn has_script(&self, folder: &str) -> Result<bool> {
+        match self {
+            Files::Folder(top) => project_has_script(&top.join(folder)),
+            Files::Held(files) => Ok(files.contains_key(&crate::workspace::member_path(folder, SCRIPT_FILE))),
+        }
+    }
+}
 
 /// What a crate's own files show of it, beside its rack.toml.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -50,7 +101,7 @@ impl Shown {
 
 /// What the project in `dir` shows, as one crate of all its sources.
 pub fn project_shows(dir: &Path) -> Result<Shown> {
-    Ok(Shown { script: project_has_script(dir)?, ..shows(dir, &whole())? })
+    Ok(Shown { script: project_has_script(dir)?, ..shows(dir.into(), &whole())? })
 }
 
 /// The sources of a project of one crate, from its own folder.
@@ -59,7 +110,7 @@ fn whole() -> Vec<Source> {
 }
 
 /// What these sources show, but for a build script.
-pub(crate) fn shows(top: &Path, sources: &[Source]) -> Result<Shown> {
+pub(crate) fn shows(top: Files, sources: &[Source]) -> Result<Shown> {
     let mut shown = Shown::default();
     walk_sources(top, sources, &mut |_, source| {
         shown.add(source);
@@ -69,7 +120,7 @@ pub(crate) fn shows(top: &Path, sources: &[Source]) -> Result<Shown> {
 }
 
 /// Those of these crates that the files name: a source by its paths, and a file of specifications or proofs by its imports, `Rattle.NAME`.
-pub(crate) fn names_crates(top: &Path, sources: &[Source], crates: &[String]) -> Result<std::collections::BTreeSet<String>> {
+pub(crate) fn names_crates(top: Files, sources: &[Source], crates: &[String]) -> Result<std::collections::BTreeSet<String>> {
     let mut named = std::collections::BTreeSet::new();
     walk(top, sources, &|_| true, &mut |file, text| {
         let in_proofs = file.ends_with(".antt").then(|| String::from_utf8_lossy(text));
@@ -96,7 +147,7 @@ fn imports(text: &str, name: &str) -> bool {
 /// The first `extern "Rust"` block of the project in `dir`, by its file and line.
 pub fn project_calls_rust(dir: &Path) -> Result<Option<(String, usize)>> {
     let mut found = None;
-    walk_sources(dir, &whole(), &mut |file, source| {
+    walk_sources(dir.into(), &whole(), &mut |file, source| {
         found = rack_source::foreign_code(source).rust.map(|line| (file.to_string(), line));
         found.is_none()
     })?;
@@ -118,11 +169,11 @@ pub fn project_has_script(dir: &Path) -> Result<bool> {
 /// src/, whatever its name, since a module's path may give any. One that cannot be read is an
 /// error, and never a crate without tests.
 pub fn project_shows_tests(dir: &Path) -> Result<bool> {
-    show_tests(dir, &whole())
+    show_tests(dir.into(), &whole())
 }
 
 /// The same of these sources.
-pub(crate) fn show_tests(top: &Path, sources: &[Source]) -> Result<bool> {
+pub(crate) fn show_tests(top: Files, sources: &[Source]) -> Result<bool> {
     let mut shows = false;
     walk_sources(top, sources, &mut |_, source| {
         shows = rack_source::shows_tests(source);
@@ -132,12 +183,12 @@ pub(crate) fn show_tests(top: &Path, sources: &[Source]) -> Result<bool> {
 }
 
 /// Calls `each` with every file that is the crate's own Rattle or Rust, whatever its name, by its path from `top`, for as long as that gives true.
-fn walk_sources(top: &Path, sources: &[Source], each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
+fn walk_sources(top: Files, sources: &[Source], each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
     walk(top, sources, &|to| to == "src" || to.starts_with("src/"), each)
 }
 
 /// Calls `each` with every file of those sources whose place in the crate `takes` has, for as long as that gives true.
-fn walk(top: &Path, sources: &[Source], takes: &dyn Fn(&str) -> bool, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
+fn walk(top: Files, sources: &[Source], takes: &dyn Fn(&str) -> bool, each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<()> {
     fn below(path: &Path, shown: &str, without: &[String], each: &mut dyn FnMut(&str, &[u8]) -> bool) -> Result<bool> {
         let cannot = |e| Error::wrap(Code::Io, e, format!("cannot read {shown}, to see what the crate has")).with("file", shown);
         let meta = std::fs::symlink_metadata(path).map_err(cannot)?;
@@ -158,6 +209,17 @@ fn walk(top: &Path, sources: &[Source], takes: &dyn Fn(&str) -> bool, each: &mut
         Ok(each(shown, &std::fs::read(path).map_err(cannot)?))
     }
     for s in sources.iter().filter(|s| takes(&s.to)) {
+        let top = match top {
+            Files::Folder(top) => top,
+            Files::Held(files) => {
+                let itself = files.get(&s.from).map(|data| (s.from.clone(), *data));
+                let below = within(files, &s.from).filter(|(path, _)| !s.without.iter().any(|w| path.split('/').next() == Some(w))).map(|(path, data)| (format!("{}/{path}", s.from), data));
+                if itself.into_iter().chain(below).any(|(path, data)| !each(&path, data)) {
+                    break;
+                }
+                continue;
+            }
+        };
         let at = top.join(&s.from);
         let there = !matches!(std::fs::symlink_metadata(&at), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
         if there && !below(&at, &s.from, &s.without, each)? {
@@ -165,6 +227,18 @@ fn walk(top: &Path, sources: &[Source], takes: &dyn Fn(&str) -> bool, each: &mut
         }
     }
     Ok(())
+}
+
+/// The files of a crate of these sources, by the places that they have in it.
+pub(crate) fn files_of(top: Files, sources: &[Source]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    for s in sources {
+        walk(top, std::slice::from_ref(s), &|_| true, &mut |path, data| {
+            found.insert(format!("{}{}", s.to, &path[s.from.len()..]), data.to_vec());
+            true
+        })?;
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

@@ -13,9 +13,9 @@ use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ReadFrom, ToolchainManifest, Wor
 use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
-use crate::generate::{Foreign, Linked};
-use crate::bins::{BINS, PROOF_FOLDERS, decide_bins, has, named_by, read_bins, refused};
-use crate::source::{Shown, names_crates, project_has_script, shows};
+use crate::generate::{Foreign, Linked, generate_build_of_script, generate_build_over};
+use crate::bins::{BINS, PROOF_FOLDERS, decide_bins, named_by, read_bins, refused};
+use crate::source::{Files, Shown, files_of, names_crates, shows};
 use crate::{Homes, Wait};
 use crate::skills::Skills;
 use crate::members::{MemberInfo, Refusal, decide_workspace};
@@ -151,11 +151,12 @@ impl Member {
     }
 
     /// The place of its root in the crate that is built. `top` is the workspace's folder.
-    pub fn root(&self, top: &Path) -> String {
+    pub fn root<'a>(&self, top: impl Into<Files<'a>>) -> String {
+        let top = top.into();
         let base = if self.manifest.kind == "bin" { "src/main" } else { "src/lib" };
         let is_rs = match &self.part {
             Part::Bin { root, .. } => root.ends_with(".rs"),
-            _ => !has(&top.join(&self.folder), &format!("{base}.rt")) && has(&top.join(&self.folder), &format!("{base}.rs")),
+            _ => !top.has(&member_path(&self.folder, &format!("{base}.rt"))) && top.has(&member_path(&self.folder, &format!("{base}.rs"))),
         };
         format!("{base}.{}", if is_rs { "rs" } else { "rt" })
     }
@@ -165,19 +166,30 @@ impl Member {
         self.folder_of_its_own().unwrap_or_else(|| self.folder.clone())
     }
 
-    /// What its files show. `top` is the workspace's folder.
-    pub fn shows(&self, top: &Path) -> Result<Shown> {
-        Ok(Shown { script: project_has_script(&top.join(&self.folder))?, ..shows(top, &self.sources())? })
+    /// What its files show. `top` is the workspace.
+    pub fn shows<'a>(&self, top: impl Into<Files<'a>>) -> Result<Shown> {
+        let top = top.into();
+        Ok(Shown { script: top.has_script(&self.folder)?, ..shows(top, &self.sources())? })
+    }
+
+    /// The files that a build of it reads, by the places that they have in its crate. `top` is the workspace.
+    pub fn files<'a>(&self, top: impl Into<Files<'a>>) -> Result<BTreeMap<String, Vec<u8>>> {
+        files_of(top.into(), &self.sources())
+    }
+
+    /// The BUILD.bazel of its package, where it shows this and is linked with that: it has the crate of `src/main.rt`, if there is one.
+    pub fn build_file(&self, shown: Shown, linked: &Linked) -> Result<Vec<u8>> {
+        if self.is_built() { generate_build_over(&self.manifest, shown, linked) } else { generate_build_of_script(self.whole(), shown.script, false) }
     }
 
     /// Whether its sources show a test.
-    pub fn shows_tests(&self, top: &Path) -> Result<bool> {
-        crate::source::show_tests(top, &self.sources())
+    pub fn shows_tests<'a>(&self, top: impl Into<Files<'a>>) -> Result<bool> {
+        crate::source::show_tests(top.into(), &self.sources())
     }
 
     /// Has its manifest name only the cans and members that its own files name, of those that its package's does. What it does not name it is
     /// neither built with nor proved with.
-    fn names_its_own(&mut self, top: &Path) -> Result<()> {
+    fn names_its_own(&mut self, top: Files) -> Result<()> {
         let all: Vec<String> = self.manifest.dependencies.keys().chain(self.manifest.test_dependencies.keys()).cloned().collect();
         let named = names_crates(top, &self.sources(), &all)?;
         self.manifest.dependencies.retain(|name, _| named.contains(name));
@@ -369,14 +381,15 @@ impl Workspace {
 
     /// The workspace as a build has it: each program of a package's `src/bin` is a member beside the package, after what it depends on. `top` is the
     /// workspace's folder. A package without any is as it was.
-    pub fn unrolled(&self, top: &Path) -> Result<Workspace> {
+    pub fn unrolled<'a>(&self, top: impl Into<Files<'a>>) -> Result<Workspace> {
+        let top = top.into();
         let mut members = Vec::new();
         let mut order = Vec::new();
         for name in &self.order {
             let m = self.by_name(name).expect("the order holds the members' names");
-            let dir = top.join(&m.folder);
-            let bins = if m.manifest.kind == "bin" { read_bins(&dir)? } else { vec![] };
-            let main = ["src/main.rt", "src/main.rs"].iter().any(|root| has(&dir, root));
+            let has = |name: &str| top.has(&member_path(&m.folder, name));
+            let bins = if m.manifest.kind == "bin" { read_bins(top, &m.folder)? } else { vec![] };
+            let main = ["src/main.rt", "src/main.rs"].iter().any(|root| has(root));
             if bins.is_empty() {
                 members.push(m.clone());
                 order.push(name.clone());
@@ -386,7 +399,7 @@ impl Workspace {
             let named = self.members.iter().chain(&members).flat_map(|o| [o].into_iter().filter(|o| o.manifest.name != *name)).flat_map(|o| o.manifest.asks(ReadFrom::Folder).into_keys().chain([o.manifest.name.clone()]));
             let others: Vec<String> = named.chain(m.manifest.asks(ReadFrom::Folder).into_keys()).collect();
             let others: Vec<&str> = others.iter().map(String::as_str).collect();
-            decide_bins(name, main, PROOF_FOLDERS.iter().any(|folder| has(&dir, folder)), &bins, &others).map_err(|why| refused(why, name, &file, &bins))?;
+            decide_bins(name, main, PROOF_FOLDERS.iter().any(|folder| has(folder)), &bins, &others).map_err(|why| refused(why, name, &file, &bins))?;
             let mut rest = Member { part: Part::Rest { main, whole: Box::new(m.manifest.clone()) }, ..m.clone() };
             rest.names_its_own(top)?;
             members.push(rest);
@@ -406,6 +419,17 @@ impl Workspace {
         }
         members.sort_by(|a, b| (&a.folder, a.is_bin(), &a.manifest.name).cmp(&(&b.folder, b.is_bin(), &b.manifest.name)));
         Ok(Workspace { listed: self.listed, members, order })
+    }
+
+    /// The BUILD.bazel that rack writes for the package of this manifest, alone, with these files. `below` adds the foreign code of the crates below it.
+    pub fn build_of_package<'a>(manifest: &Manifest, files: impl Into<Files<'a>>, below: impl FnOnce(&mut Linked)) -> Result<Vec<u8>> {
+        let files = files.into();
+        let w = Workspace::alone(manifest.clone(), vec![])?.unrolled(files)?;
+        let m = w.by_name(&manifest.name).expect("an unrolled workspace has its packages");
+        let shown = m.shows(files)?;
+        let mut linked = Linked::alone(&manifest.name, shown);
+        below(&mut linked);
+        m.build_file(shown, &linked)
     }
 
     /// Whether a build has the members as modules below a root of rack's own: those of a listed workspace, and the programs of a package that has
@@ -481,7 +505,8 @@ impl Workspace {
 
     /// What the files of each member show, by its name, and the foreign code that it is linked with. `top` is the workspace's folder, and `cans` what
     /// is known of the cans.
-    pub fn code(&self, top: &Path, cans: &CanCode) -> Result<CrateCode> {
+    pub fn code<'a>(&self, top: impl Into<Files<'a>>, cans: &CanCode) -> Result<CrateCode> {
+        let top = top.into();
         let shown: BTreeMap<String, Shown> = self.members.iter().map(|m| Ok((m.manifest.name.clone(), m.shows(top)?))).collect::<Result<_>>()?;
         Ok(shown.iter().map(|(name, s)| (name.clone(), (*s, self.linked(name, &shown, cans)))).collect())
     }

@@ -86,7 +86,7 @@ impl Library {
         }
     }
 
-    /// The program whose src/main.rt is this source.
+    /// The program whose src/main.rt is this source, or that has none where this is empty: its programs are then those of src/bin.
     pub fn as_program(mut self) -> Library {
         self.program = true;
         self
@@ -111,16 +111,17 @@ impl Library {
         m.const_eval = self.const_eval;
         m.links = self.links.clone();
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
-        let build = rack_project::generate_build(&m, rack_project::Shown::of(self.more.iter().map(|(path, text)| (path.as_str(), text.as_bytes())).chain([("src/lib.rt", self.source.as_bytes())])))?;
+        let own = if self.program && self.source.is_empty() { vec![] } else { vec![(if self.program { "src/main.rt" } else { "src/lib.rt" }, self.source.as_str()), ("proofs/Lib.antt", PROOF)] };
+        let sources: BTreeMap<String, &[u8]> = own.iter().copied().chain(self.more.iter().map(|(path, text)| (path.as_str(), text.as_str()))).map(|(path, text)| (path.to_string(), text.as_bytes())).collect();
+        let build = rack_project::Workspace::build_of_package(&m, &sources, |_| {})?;
         Ok([
             (rack_project::MANIFEST_FILE, Entry::file(m.text())),
             (rack_project::MODULE_FILE, Entry::file(module)),
             (rack_project::BUILD_FILE, Entry::file(build)),
             ("LICENSE", Entry::file(APACHE_2)),
-            (if self.program { "src/main.rt" } else { "src/lib.rt" }, Entry::file(self.source.clone())),
-            ("proofs/Lib.antt", Entry::file(PROOF)),
         ]
         .into_iter()
+        .chain(own.into_iter().map(|(path, text)| (path, Entry::file(text))))
         .map(|(k, v)| (k.to_string(), v))
         .chain(self.more.iter().map(|(path, text)| (path.clone(), Entry::file(text.clone()))))
         .collect())

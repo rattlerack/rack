@@ -266,7 +266,7 @@ pub const PROOF_TRUST_STATEMENT: &str = "Every proof of this release and its dep
 impl ProofReportStep {
     fn read(v: &Value, path: &str) -> Result<ProofReportStep, Error> {
         let mut o = as_object(v, path)?;
-        let (targets, targets_path) = o.array("targets", 16)?;
+        let (targets, targets_path) = o.array("targets", MAX_PROOF_REPORT_BYTES)?;
         if targets.is_empty() {
             return Err(field_error(&targets_path, "must name at least one target"));
         }
@@ -320,7 +320,7 @@ impl ProofReport {
         } else {
             None
         };
-        let tests = o.string_map("tests", Some(64), &bounded_text(1, 256), &one_of(&["PASSED"]))?;
+        let tests = o.string_map("tests", None, &bounded_text(1, 256), &one_of(&["PASSED"]))?;
         if tests.is_empty() != test.is_none() {
             return Err(field_error("tests", if test.is_some() { "must record the release's tests" } else { "records tests, but the report has no run of them" }));
         }

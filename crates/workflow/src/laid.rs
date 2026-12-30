@@ -12,6 +12,7 @@ use rack_project::SCRIPT_FILE;
 use crate::frozen::Files;
 use crate::kept::io_err;
 use crate::script::{INSTALL_DIR, Script};
+use crate::staged::{Staged, StagedRun};
 
 /// The most that is installed of one package.
 pub(crate) const MAX_BYTES: u64 = 2 << 30;
@@ -70,4 +71,20 @@ pub(crate) fn lay(name: &str, programs: &BTreeMap<String, Files>, script: Option
         return Err(Error::new(Code::InvalidManifest, format!("the program {refuse} would hide the standard command of that name: give it another name")));
     }
     Ok(laid)
+}
+
+/// The folder of the package that `st` stages alone, with all that `run`, a build of it, made.
+pub(crate) fn laid_of(st: &Staged, run: &StagedRun) -> Result<Laid> {
+    let mut programs: BTreeMap<String, Files> = BTreeMap::new();
+    for (name, at) in &run.artifacts {
+        let file = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // Bazel names a program by its crate.
+        let file = if file == *name { st.first_artifact(name) } else { file };
+        programs.entry(st.member(name).program().into()).or_default().insert(file, fs::read(at).map_err(io_err("cannot read", at))?);
+    }
+    if programs.is_empty() {
+        return Err(Error::new(Code::Internal, "the build left no program"));
+    }
+    let package = st.member(&st.targets[0]).package();
+    lay(package, &programs, st.scripts.get(package))
 }

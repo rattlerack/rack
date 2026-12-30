@@ -1034,7 +1034,10 @@ and `cargo::rustc-link-arg-bin=NAME=FLAG` to the program NAME alone.
 folder of its own as it builds. With `large = true` each has [a build of its own](#large-members), one after another, so that they never need their memory at once.
 With `--json`, `build`, `test`, `verify` and `check` give a list `members` with each program, as in a workspace.
 
-rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a folder `src/bin/NAME/` without a `main.rt` beside the file `src/bin/NAME.rt`, a program with two roots, two whose crates would have one name, such as `a-b` and `a_b`, and one with the name of its package, of a member or of a can that the package uses. [A can](registry.md) has one program, so `rack can prepare` refuses a package with more.
+rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a folder `src/bin/NAME/` without a `main.rt` beside the file `src/bin/NAME.rt`, a program with two roots, two whose crates would have one name, such as `a-b` and `a_b`, and one with the name of its package, of a member or of a can that the package uses. 
+
+**Such a package is [published](../how-to/publish-a-can.md) as it is.** Its can has all of its programs and its build script. The registry builds, proves and tests each program, and `rack install NAME`
+installs them together, as `rack install --path` does from the folder.
 
 ### Build scripts
 

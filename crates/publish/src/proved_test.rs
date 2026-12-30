@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 
 use rack_failure::Code;
-use rack_schema::{LockedCan, ProofReport, Statement};
+use rack_schema::{LockedCan, Manifest, ProofReport, Statement};
 
 use crate::{Derived, derive};
 
@@ -191,4 +191,28 @@ fn an_archive_and_a_report_that_do_not_belong_together_are_refused() {
     assert!(derive(&can.files, &can.report).unwrap_err().to_string().contains("has no base"));
     can.report.graph.push(LockedCan { name: "base".into(), version: "1.2.0".into(), archive_sha256: can.report.archive_sha256.clone(), dependencies: BTreeMap::new() });
     assert_eq!(can.derived().relies_on().unwrap(), "The crates almanac 0.3.54 and base 1.2.0. Their proofs were checked together with these.");
+}
+
+// Each program of a package is read as the crate that it is: its functions by the name of its crate, in the author's files, and its limits as its own.
+#[test]
+fn what_is_proved_of_several_programs_is_said_of_each() {
+    let mut can = Can::read("crumbs");
+    let manifest = Manifest::parse(can.files[rack_project::MANIFEST_FILE].as_bytes()).unwrap();
+    can.report.graph.clear();
+    let program = Manifest::new(&manifest.name, "bin", &manifest.version, &manifest.toolchain);
+    let quiet = "from Prim.Native.String use String\nfrom RattleDescriptions.Mode use Allowance, no_more\nfrom std.List use List, [], ◌∷◌\n\nabbrev pub allowances {𝓁} : List (String × Allowance {𝓁})\nallowances = [ (\"\", no_more) ]\n";
+    can.files = [
+        (rack_project::MANIFEST_FILE, program.text().as_str()),
+        ("src/bin/page-worker/main.rt", "#[total]\nfn main() {}\n\nfn odd() {\n    unsafe { }\n}\n"),
+        ("src/bin/page-worker/specs/Allows.antt", quiet),
+        ("src/bin/tiny.rt", "#[total]\nfn main() {}\n"),
+    ]
+    .map(|(path, text)| (path.to_string(), text.to_string()))
+    .into();
+    let d = can.derived();
+    assert_eq!(d.held.functions.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["page_worker::main", "page_worker::odd", "tiny::main"]);
+    assert_eq!(d.held.unsafe_code[0].file, "src/bin/page-worker/main.rt");
+    let said = |all: &[String], words: &str| all.iter().any(|s| s.contains(words));
+    assert!(said(&d.proved, "In the program `page-worker`: The functions do nothing but give their results"), "{:?}", d.proved);
+    assert!(said(&d.not_proved, "In the program `tiny`: What the functions do beside giving their results: the crate sets them no limit.") && !said(&d.not_proved, "page-worker`: What"), "{:?}", d.not_proved);
 }

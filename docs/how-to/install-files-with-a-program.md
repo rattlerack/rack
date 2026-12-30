@@ -74,3 +74,5 @@ rack install --path .
 
 rack names the programs that are not Rattle's, since nothing is proved of them. A newer version takes the place of the whole folder, and
 `rack uninstall viewer` removes it.
+
+Once the package is [in the registry](publish-a-can.md), anyone installs all of it by its name, `rack install viewer`: their computer builds the programs and runs the build script.

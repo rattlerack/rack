@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rack_failure::{Code, Error, Result};
 use rack_licenses::{Fault, fault, is_licence_file, table};
-use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SCRIPT_FILE};
+use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SCRIPT_FILE, Workspace};
 use rack_schema::{AuthorMetadata, Expr, Manifest, ToolchainManifest};
 
 use crate::tree::{File, Tree};
@@ -127,7 +127,7 @@ fn begins_package(name: &str) -> bool {
 
 /// Checks that a path is one a can may hold (section 8.4): a root file, Rattle or
 /// Rust-dialect source under src/, or AnTT specifications, proofs and lemmas under specs/,
-/// proofs/ and lemmas/. Tests are the crates' own #[test] functions, in src/. With a build `script`, which may read it, any other file too.
+/// proofs/ and lemmas/, those of a program too that has a folder in src/bin. Tests are the crates' own #[test] functions, in src/. With a build `script`, which may read it, any other file too.
 pub fn check_path(p: &str, script: bool) -> Result<()> {
     if p.len() > MAX_PATH_BYTES {
         return Err(policy_error(RULE_LIMITS, p, format!("{p} has {} bytes, more than {MAX_PATH_BYTES}", p.len())));
@@ -157,6 +157,11 @@ pub fn check_path(p: &str, script: bool) -> Result<()> {
         }
         return Ok(());
     }
+    // A program in a folder of src/bin has its own specifications there.
+    let segments = match segments[..] {
+        ["src", "bin", _, folder @ ("specs" | "proofs" | "lemmas"), _, ..] => vec![folder],
+        _ => segments,
+    };
     match segments[0] {
         "src" if p.ends_with(".rt") || p.ends_with(".rs") => Ok(()),
         "src" => Err(policy_error(RULE_FILES, p, format!("{p} is not Rattle source: src/ holds only .rt and .rs files"))),
@@ -280,18 +285,27 @@ pub fn check_files(t: &Tree) -> Result<()> {
     Ok(())
 }
 
-/// Checks that a can tree has the one root of a crate of its manifest's kind.
+/// The crates of a can tree, each with its files by the places that they have in it: the library, or each program.
+fn crates_of(t: &Tree, m: &Manifest) -> Result<Vec<(rack_project::Member, BTreeMap<String, Vec<u8>>)>> {
+    let files = t.held();
+    let w = Workspace::alone(m.clone(), vec![])?.unrolled(&files)?;
+    w.members.into_iter().filter(rack_project::Member::is_built).map(|c| c.files(&files).map(|held| (c, held))).collect()
+}
+
+/// Checks that a can tree has the one root of its library, or programs as a build has them: `src/main.*`, and those of `src/bin`.
 pub fn check_root(t: &Tree, m: &Manifest) -> Result<()> {
     let (what, root) = if m.kind == "bin" { ("program", "src/main") } else { ("library crate", "src/lib") };
     let [rt, rs] = [".rt", ".rs"].map(|ending| format!("{root}{ending}"));
-    // The registry checks and records one crate of each can.
-    if let Some(e) = t.files.iter().find(|e| m.kind == "bin" && e.path.starts_with(&format!("{}/", rack_project::BINS))) {
-        return Err(policy_error(RULE_FILES, &e.path, format!("a program's can has one program, src/main.rt, and none in {}: `rack install --path` installs the package from its folder", rack_project::BINS)));
+    let beside = m.kind == "bin" && t.files.iter().any(|e| e.path.starts_with(&format!("{}/", rack_project::BINS)));
+    match (t.get(&rt).is_some(), t.get(&rs).is_some()) {
+        (true, true) => return Err(policy_error(RULE_FILES, &rt, format!("a {what} has exactly one root, {rt} or {rs}"))),
+        (false, false) if !beside => return Err(policy_error(RULE_FILES, &rt, format!("a {what} has exactly one root, {rt} or {rs}"))),
+        _ => {}
     }
-    if t.get(&rt).is_some() == t.get(&rs).is_some() {
-        return Err(policy_error(RULE_FILES, &rt, format!("a {what} has exactly one root, {rt} or {rs}")));
-    }
-    Ok(())
+    crates_of(t, m).map(drop).map_err(|e| {
+        let file = e.text("file").unwrap_or(rack_project::BINS).to_string();
+        policy_error(RULE_FILES, &file, e.message.clone())
+    })
 }
 
 /// Refuses a program whose command would hide one that every system has, or that scripts count on.
@@ -341,9 +355,8 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
         return Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, why));
     }
     // Which foreign code there is below it is told where its dependencies are at hand, by the build that the registry checks.
-    let mut linked = rack_project::Linked::alone(&m.name, shown);
-    linked.extend_beyond(&|name| name == m.name, &rack_project::Linked::named_in(t.get(BUILD_FILE).unwrap_or_default()));
-    let build = rack_project::generate_build_over(&m, shown, &linked)?;
+    let named = rack_project::Linked::named_in(t.get(BUILD_FILE).unwrap_or_default());
+    let build = Workspace::build_of_package(&m, &t.held(), |linked| linked.extend_beyond(&|name| name == m.name, &named))?;
     for (name, want) in [(MODULE_FILE, &module), (BUILD_FILE, &build)] {
         if t.get(name) != Some(want.as_slice()) {
             return Err(policy_error(
@@ -419,15 +432,16 @@ fn check_filled_in(m: &Manifest) -> Result<()> {
     Err(policy_error(RULE_MANIFEST, MANIFEST_FILE, format!("rack.toml still has the {} that `rack init` wrote. Write {}. Then run `rack lock`", left.join(" and the "), write.join("; and "))))
 }
 
-/// Reads the can's items as its page will.
+/// Reads the items of the can's crates as its page will.
 fn check_readable(t: &Tree, m: &Manifest) -> Result<()> {
-    let text = |f: &File| String::from_utf8(f.data.clone()).map_err(|_| policy_error(RULE_FILES, &f.path, format!("{} is not UTF-8 text", f.path)));
-    let files: BTreeMap<String, String> = t.files.iter().filter(|f| f.path.starts_with("src/") && (is_read_as_text(&f.path) || std::str::from_utf8(&f.data).is_ok())).map(|f| Ok((f.path.clone(), text(f)?))).collect::<Result<_>>()?;
-    match rack_source::read_crate(rack_source::Source { name: &m.name, files: &files, program: m.kind == "bin", tests: false }) {
-        Ok(_) => Ok(()),
-        Err(u) => {
-            let (file, line) = (&u.place.file, u.place.line);
-            Err(policy_error(RULE_UNREADABLE, file, format!("rack cannot read the items of {} for its reference: {file}:{line}: {}", m.name, u.why)).with("line", line as i64))
+    for (c, held) in crates_of(t, m)? {
+        let name = &c.manifest.name;
+        let text = |path: &str, data: &[u8]| String::from_utf8(data.to_vec()).map_err(|_| policy_error(RULE_FILES, &c.authors_path(path), format!("{} is not UTF-8 text", c.authors_path(path))));
+        let files: BTreeMap<String, String> = held.iter().filter(|(path, data)| path.starts_with("src/") && (is_read_as_text(path) || std::str::from_utf8(data).is_ok())).map(|(path, data)| Ok((path.clone(), text(path, data)?))).collect::<Result<_>>()?;
+        if let Err(u) = rack_source::read_crate(rack_source::Source { name, files: &files, program: m.kind == "bin", tests: false }) {
+            let (file, line) = (c.authors_path(&u.place.file), u.place.line);
+            return Err(policy_error(RULE_UNREADABLE, &file, format!("rack cannot read the items of {name} for its reference: {file}:{line}: {}", u.why)).with("line", line as i64));
         }
     }
+    Ok(())
 }

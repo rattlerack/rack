@@ -135,10 +135,18 @@ fn test_check_can_takes_a_program() {
     let toolchain = new_toolchain("0.1.0");
     let good = program_tree(&toolchain.manifest, "framed");
     assert_eq!(check_can(&good, &toolchain.manifest).unwrap().manifest.kind, "bin");
+    let regenerated = |t: Tree| {
+        let build = rack_project::Workspace::build_of_package(&Manifest::parse(t.get(rack_project::MANIFEST_FILE).unwrap()).unwrap(), &t.held(), |_| {}).unwrap();
+        t.set(rack_project::BUILD_FILE, &build)
+    };
     for (what, tree, rule, says) in [
         ("the name of a command", program_tree(&toolchain.manifest, "ls"), RULE_NAME, "ls is the name of a standard command"),
         ("no root", good.without("src/main.rt"), RULE_FILES, "a program has exactly one root"),
-        ("several programs", good.set("src/bin/helper.rt", b"fn main() {}\n"), RULE_FILES, "a program's can has one program, src/main.rt, and none in src/bin"),
+        ("a folder of src/bin with no program", good.set("src/bin/helper/more.rt", b""), RULE_FILES, "src/bin/helper is no program"),
+        ("a program's folder of proofs with a file of another kind", good.set("src/bin/a/main.rt", b"fn main() {}\n").set("src/bin/a/proofs/notes.txt", b""), RULE_FILES, "src/bin/a/proofs/notes.txt is not AnTT"),
+        ("two programs of one crate", good.set("src/bin/a-b.rt", b"fn main() {}\n").set("src/bin/a_b.rt", b"fn main() {}\n"), RULE_FILES, "src/bin/a-b.rt and src/bin/a_b.rt: keep one"),
+        ("proofs that are no program's", good.without("src/main.rt").set("src/bin/helper.rt", b"fn main() {}\n").set("proofs/Lib.antt", b""), RULE_FILES, "move them to the folder of the program"),
+        ("another program that cannot be read", regenerated(good.set("src/bin/helper.rt", b"mod gone;\nfn main() {}\n")), RULE_UNREADABLE, "src/bin/helper.rt:1: the module gone has no file"),
         ("two roots", good.set("src/main.rs", b"fn main() {}\n"), RULE_FILES, "a program has exactly one root"),
         ("a crate of Rust", good.set("src/ffi.rt", b"\nextern \"Rust\" {}\n"), RULE_FOREIGN, "src/ffi.rt:2: `extern \"Rust\"`"),
         ("no licence", good.without(LICENSE_FILE), RULE_FILES, "no LICENSE"),
@@ -147,6 +155,16 @@ fn test_check_can_takes_a_program() {
         let e = check_can(&tree, &toolchain.manifest).expect_err(what);
         assert!(rule_of(&e) == rule && e.to_string().contains(says), "{what}: {e}");
     }
+    // Its programs may be several, with one in src/main.rt or without: BUILD.bazel has that one alone.
+    let several = regenerated(good.set("src/bin/helper.rt", b"fn main() {}\n#[test]\nfn t() {}\n").set("src/bin/on-call/main.rt", b"mod part;\nfn main() {}\n").set("src/bin/on-call/part.rt", b"").set("src/bin/on-call/specs/Allows.antt", b"").set("src/bin/on-call/proofs/deep/Lib.antt", b""));
+    let build = |t: &Tree| String::from_utf8(check_can(t, &toolchain.manifest).unwrap().tree.get(rack_project::BUILD_FILE).unwrap().to_vec()).unwrap();
+    assert!(build(&several).contains("name = \"framed\"") && !build(&several).contains("helper") && !build(&several).contains("on_call"));
+    let mut bare = several.without("src/main.rt");
+    for f in several.files.iter().filter(|f| ["specs/", "proofs/", "lemmas/"].iter().any(|top| f.path.starts_with(top))) {
+        bare = bare.without(&f.path);
+    }
+    assert_eq!(check_can(&bare, &toolchain.manifest).err().map(|e| rule_of(&e)), Some(RULE_GENERATED.to_string()), "it still has the program that is gone");
+    assert!(!build(&regenerated(bare)).contains("rattle_binary"));
     // A library hides no command, and a module of its may be called main.
     check_can(&lib_tree(&toolchain.manifest, "ls", "1.0.0", &[]).set("src/main.rt", b"// a module\n"), &toolchain.manifest).unwrap();
     // Nothing calls a program's functions, so it is not asked what they may do.

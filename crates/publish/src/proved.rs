@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::{Manifest, ProofReport, Statement, format_time};
+use rack_project::{Member, Workspace};
 use rack_source::{Allowance, Allowed, Held, HeldFunction, Place, Source, read_allowances, read_held, shows_a_value};
 
 use crate::prepare::ALLOWANCES_FILE;
@@ -192,17 +193,14 @@ fn relied_on(m: &Manifest, report: &ProofReport) -> Result<Vec<(String, String)>
     Ok(out.into_iter().collect())
 }
 
-/// Derives what is proved of a release from its archive's files, whose digest the report names, and that report.
-pub fn derive(files: &BTreeMap<String, String>, report: &ProofReport) -> Result<Derived> {
-    let key = format!("{}@{}", report.name, report.version);
-    let integrity = |what: String| Error::new(Code::Integrity, what).with("can", key.clone());
-    let manifest = files.get(rack_project::MANIFEST_FILE).ok_or_else(|| integrity(format!("{key} has no {}", rack_project::MANIFEST_FILE)))?;
-    let manifest = Manifest::parse(manifest.as_bytes()).map_err(|e| Error::wrap(Code::Integrity, e, format!("{key} has an invalid {}", rack_project::MANIFEST_FILE)))?;
-    if (&manifest.name, &manifest.version) != (&report.name, &report.version) {
-        return Err(integrity(format!("the archive is of {}@{}, and the proof report of {key}", manifest.name, manifest.version)));
-    }
-    let source = Source { name: &manifest.name, files, program: manifest.kind == "bin", tests: false };
-    let mut held = read_held(source).map_err(|u| integrity(format!("{key} cannot be read: {}: {}", at(&u.place), u.why)))?;
+/// What the source of one crate of a can says is proved, and what it lets its functions do. The places are the author's, and of a program of `src/bin`
+/// each name starts with that of its crate.
+#[allow(clippy::type_complexity)]
+fn read_one(c: &Member, sources: &BTreeMap<String, &[u8]>) -> std::result::Result<(Held, Option<Vec<Allowed>>), (Place, String)> {
+    let place = |p: Place| Place { file: c.authors_path(&p.file), line: p.line };
+    let read = c.files(sources).map_err(|e| (Place { file: rack_project::BINS.into(), line: 1 }, e.message))?;
+    let files: BTreeMap<String, String> = read.into_iter().filter_map(|(path, data)| Some((path, String::from_utf8(data).ok()?))).collect();
+    let mut held = read_held(Source { name: &c.manifest.name, files: &files, program: c.manifest.kind == "bin", tests: false }).map_err(|u| (place(u.place), u.why))?;
     let allowed = match files.get(ALLOWANCES_FILE).map(|text| read_allowances(text)) {
         None => None,
         Some(Ok(list)) => Some(list),
@@ -213,11 +211,63 @@ pub fn derive(files: &BTreeMap<String, String>, report: &ProofReport) -> Result<
     };
     // The tests' own allowance says nothing of the crate as it ships.
     let shipped = |a: &Allowed| a.path != "tests" || held.functions.iter().any(|f| f.name.starts_with("tests::"));
-    let allowed = allowed.map(|l| l.into_iter().filter(shipped).collect::<Vec<_>>());
+    let mut allowed = allowed.map(|l| l.into_iter().filter(shipped).collect::<Vec<_>>());
+    let named = |name: &mut String| {
+        if c.is_bin() {
+            *name = if name.is_empty() { c.manifest.name.clone() } else { format!("{}::{name}", c.manifest.name) };
+        }
+    };
+    for f in &mut held.functions {
+        named(&mut f.name);
+        f.place = place(f.place.clone());
+    }
+    for (name, at) in held.partial_types.iter_mut().chain(&mut held.promises) {
+        named(name);
+        *at = place(at.clone());
+    }
+    held.unsafe_code.iter_mut().for_each(|at| *at = place(at.clone()));
+    held.unsettled.iter_mut().for_each(|u| u.place = place(u.place.clone()));
+    allowed.iter_mut().flatten().filter(|a| !a.path.is_empty()).for_each(|a| named(&mut a.path));
+    Ok((held, allowed))
+}
+
+/// Derives what is proved of a release from its archive's files, whose digest the report names, and that report.
+pub fn derive(files: &BTreeMap<String, String>, report: &ProofReport) -> Result<Derived> {
+    let key = format!("{}@{}", report.name, report.version);
+    let integrity = |what: String| Error::new(Code::Integrity, what).with("can", key.clone());
+    let manifest = files.get(rack_project::MANIFEST_FILE).ok_or_else(|| integrity(format!("{key} has no {}", rack_project::MANIFEST_FILE)))?;
+    let manifest = Manifest::parse(manifest.as_bytes()).map_err(|e| Error::wrap(Code::Integrity, e, format!("{key} has an invalid {}", rack_project::MANIFEST_FILE)))?;
+    if (&manifest.name, &manifest.version) != (&report.name, &report.version) {
+        return Err(integrity(format!("the archive is of {}@{}, and the proof report of {key}", manifest.name, manifest.version)));
+    }
+    let sources = files.iter().map(|(path, text)| (path.clone(), text.as_bytes())).collect::<BTreeMap<_, _>>();
+    let w = Workspace::alone(manifest.clone(), vec![]).and_then(|w| w.unrolled(&sources)).map_err(|e| Error::wrap(Code::Integrity, e, format!("{key} is no package that rack builds")))?;
+    let crates: Vec<&Member> = w.members.iter().filter(|c| c.is_built()).collect();
+    let (mut held, mut allowed, mut limits) = (Held { never_panics: true, ..Held::default() }, Some(vec![]), (vec![], vec![]));
+    for c in &crates {
+        let (one, its) = read_one(c, &sources).map_err(|(place, why)| integrity(format!("{key} cannot be read: {}: {why}", at(&place))))?;
+        let (mut may, mut may_not) = (vec![], vec![]);
+        effects(its.as_deref(), &mut may, &mut may_not);
+        // Of several programs each has limits of its own.
+        let told = |text: String| if crates.len() == 1 { text } else { format!("In the program `{}`: {text}", c.program()) };
+        limits.0.extend(may.into_iter().map(told));
+        limits.1.extend(may_not.into_iter().map(told));
+        allowed = allowed.zip(its).map(|(mut all, its): (Vec<Allowed>, Vec<Allowed>)| {
+            all.extend(its);
+            all
+        });
+        held.functions.extend(one.functions);
+        held.partial_types.extend(one.partial_types);
+        held.never_panics &= one.never_panics;
+        held.promises.extend(one.promises);
+        held.unsafe_code.extend(one.unsafe_code);
+        held.unsettled.extend(one.unsettled);
+    }
     let relies = relied_on(&manifest, report)?;
     let (mut proved, mut not_proved) = (Vec::new(), Vec::new());
     endings(&held, &mut proved, &mut not_proved);
-    effects(allowed.as_deref(), &mut proved, &mut not_proved);
+    proved.extend(limits.0);
+    not_proved.extend(limits.1);
     let mut places: Vec<String> = held.unsafe_code.iter().map(|p| p.file.clone()).collect();
     places.dedup();
     proved.push(if places.is_empty() { "There is no `unsafe` code.".into() } else { format!("There is `unsafe` code, in {}. It is proved as all the other code is.", quoted(&places)) });

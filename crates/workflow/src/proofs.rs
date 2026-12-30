@@ -1061,16 +1061,15 @@ pub(crate) fn recording(toolchain: &ToolchainManifest, state: &Path) -> Result<O
     Ok(Some(KeptResults { folders: vec![(Origin::Own.folder().into(), none)], gather: true }))
 }
 
-/// Packs what the proof steps of a release's own crate gave in its checked build, whose export folder
+/// Packs what the proof steps of a release's own crates gave in its checked build, whose export folder
 /// is `export_dir`, into the new file `out`, for the registry to publish: not those of the cans
-/// below it, which have their own. It returns whether there is anything to publish.
-pub(crate) fn pack_release(toolchain_archive_sha256: &str, export_dir: &Path, out: &Path, progress: &Progress) -> Result<bool> {
+/// below them, which have their own. `own` says whether a step is of one of the crates. It returns whether there is anything to publish.
+pub(crate) fn pack_release(toolchain_archive_sha256: &str, own: &dyn Fn(&str) -> bool, export_dir: &Path, out: &Path, progress: &Progress) -> Result<bool> {
     let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED), true)?;
     if let Some(s) = steps.iter().find(|s| s.taken.is_some()) {
         return Err(Error::new(Code::Internal, format!("the checked build took the result of {} and did not prove it", s.step)));
     }
-    // The root module's steps: a can is built alone here.
-    let own: BTreeSet<&str> = steps.iter().filter(|s| s.step.starts_with("//")).map(|s| s.key.as_str()).collect();
+    let own: BTreeSet<&str> = steps.iter().filter(|s| own(&s.step)).map(|s| s.key.as_str()).collect();
     let mut records = BTreeMap::new();
     for path in made {
         let key = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();

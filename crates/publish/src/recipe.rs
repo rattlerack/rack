@@ -314,11 +314,11 @@ impl Packaged {
     /// The can's whole tree. `foreign` are the cans below it that call C, which its BUILD.bazel names.
     pub fn tree(&self, toolchain: &ToolchainManifest, foreign: &[String]) -> Result<Tree> {
         let module = rack_project::generate_module(&self.manifest, toolchain)?;
-        let mut linked = rack_project::Linked::alone(&self.manifest.name, self.files.shows());
-        for code in [&mut linked.program, &mut linked.tests] {
-            code.crates.extend(foreign.iter().cloned());
-        }
-        let build = rack_project::generate_build_over(&self.manifest, self.files.shows(), &linked)?;
+        let build = rack_project::Workspace::build_of_package(&self.manifest, &self.files.held(), |linked| {
+            for code in [&mut linked.program, &mut linked.tests] {
+                code.crates.extend(foreign.iter().cloned());
+            }
+        })?;
         Ok(self.files.set(MODULE_FILE, &module).set(BUILD_FILE, &build))
     }
 }

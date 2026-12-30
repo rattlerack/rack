@@ -6,7 +6,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE};
+use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, Workspace};
 use rack_schema::{Manifest, CanRecord, ReadFrom, ToolchainBazel, ToolchainManifest, ToolchainTools};
 
 /// What generation reads of a toolchain: its id, which is also its module's version, and its module,
@@ -142,9 +142,9 @@ pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Resu
     }
     let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
     let shown = rack_project::project_shows(dest)?;
-    let (mut linked, named) = (rack_project::Linked::alone(&m.name, shown), rack_project::Linked::named_in(&read(BUILD_FILE)?));
-    linked.extend_beyond(&|name| name == m.name, &named);
-    let want_build = rack_project::generate_build_over(&m, shown, &linked)?;
+    let named = rack_project::Linked::named_in(&read(BUILD_FILE)?);
+    let want_build = Workspace::build_of_package(&m, dest, |linked| linked.extend_beyond(&|name| name == m.name, &named))
+        .map_err(|e| Error::wrap(Code::Integrity, e, format!("can {key} is no package that rack builds")).with("can", key.clone()))?;
     for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
         if read(name)? != want {
             return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml and sources")));

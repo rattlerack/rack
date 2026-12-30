@@ -263,3 +263,37 @@ fn what_is_handed_over_is_held_to_its_folder() {
     let e = take_over(&mut &data[..]).unwrap_err();
     assert_eq!((e.code, e.to_string().as_str(), e.hinted()), (Code::ProofFailed, "a proof fails", Some("mend it")));
 }
+
+// A package of several programs is a can as it is: each is proved and tested on its own, one report has them all, and by its name the package is
+// installed as from its folder.
+#[test]
+fn a_can_may_have_several_programs() {
+    let s = several();
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    (m.description, m.homepage, m.license) = (Some("Two programs, and one in C".into()), Some("https://cans.test/app".into()), Some("Apache-2.0".into()));
+    s.write("rack.toml", &m.text());
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../LICENSE"), s.dir.join("LICENSE")).unwrap();
+    s.lock();
+    let made = s.on(|e, dir| can_prepare(e, dir, &[], &s.f.temp("prepared"))).0.unwrap();
+    let member = |path: &str| rack_transport::read_member(fs::File::open(&made.archive_path).unwrap(), &format!("app-0.1.0/{path}"), 1 << 20).unwrap();
+    assert!(member("src/bin/helper.rt").is_some() && member("src/bin/inner.rt").is_some() && member("data.txt").is_some());
+
+    let (proved, tested) = s.on(|e, dir| {
+        let inst = e.manager.use_toolchain(e.cancel, "0.1.0").unwrap();
+        let req = rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: e.manager.dirs.cas() };
+        let r = (registry_prove(e, &inst, None, &req).unwrap(), registry_test(e, &inst, None, &req).unwrap().unwrap());
+        inst.release().unwrap();
+        Ok(r)
+    }).0.unwrap();
+    assert_eq!((proved.build.targets, tested.test.targets), (vec!["@helper//:helper".to_string(), "@inner//:inner".into()], vec!["@helper//:helper_test".to_string(), "@inner//:inner_test".into()]));
+    assert_eq!(tested.tests.into_iter().collect::<Vec<_>>(), [("@helper//:helper_test".to_string(), "PASSED".to_string()), ("@inner//:inner_test".into(), "PASSED".into())]);
+
+    let mut can = rack_registrytest::Library::new("app", "1.0.0", &[], String::new(), &["0.1.0"]).as_program();
+    for file in ["build.rt", "data.txt", "src/bin/helper.rt", "src/bin/inner.rt"] {
+        can.more.insert(file.into(), fs::read_to_string(s.dir.join(file)).unwrap());
+    }
+    s.f.publish(&[can]);
+    let r = s.on(|e, _| crate::install(e, "app", None, InstallOptions::default())).0.unwrap();
+    assert_eq!((says(&r.command).as_str(), r.foreign.join(" "), r.other_commands.len()), ("builtone\n", "app".into(), 0));
+    assert_eq!(there(&s).into_keys().collect::<Vec<_>>(), ["app/1.0.0.json", "app/1.0.0/app", "app/1.0.0/helper", "app/1.0.0/inner", "app/1.0.0/share/two words.txt"]);
+}

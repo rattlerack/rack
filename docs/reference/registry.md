@@ -93,8 +93,8 @@ folder in it:
 - `rack.toml`, `MODULE.bazel` and `BUILD.bazel`, which it must have, and `README.md` and `NOTICE`, if they are there;
 - its [licence files](#licence-files), at least one;
 - every file under `src/`, which must be `.rt` or `.rs` and include the crate's one root: `src/lib.rt` or `src/lib.rs` for a library, `src/main.rt` or
-  `src/main.rs` for a program;
-- every file under `specs/`, `proofs/` and `lemmas/`, which must be `.antt`;
+  `src/main.rs` for a program, which may have [more in `src/bin/`](cli.md#several-programs-in-one-package), or all of them there;
+- every file under `specs/`, `proofs/` and `lemmas/`, which must be `.antt`, and under those of a program in `src/bin/NAME/`;
 - with a [build script](cli.md#build-scripts), `build.rt` and every other file that git has or would add, of any kind and in the folders above too: but for hidden ones,
   `rack.lock`, a [licence file](#licence-files) beside `rack.toml` that the licence does not need, and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is. The archive marks none as executable.
 

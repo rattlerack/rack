@@ -14,7 +14,7 @@ use crate::publication::{Uploads, check_report, make_temp_dir, read_asset};
 use crate::review::{asset_url, report_name, results_name};
 use crate::snapshot::{prepare_out, write_new};
 use crate::state::State;
-use crate::targets::{LIBRARY_ROOTS, PROGRAM_ROOTS, other_targets, target_of};
+use crate::targets::{other_targets, roots, target_of};
 use crate::tree::{Tree, read_dir};
 
 /// The file of a platform's checked build that says what it proved: the record for the platform list.
@@ -69,9 +69,10 @@ impl Release {
 /// Refuses a release whose crate says that it does not support the platform, which the compiler would only after most of a build.
 fn check_targets(r: &Release) -> Result<()> {
     let target = target_of(&r.file.platform)?;
-    let Some(other) = other_targets(target, if r.manifest.kind == "bin" { PROGRAM_ROOTS } else { LIBRARY_ROOTS }, |path| Ok(r.tree.get(path).map(<[u8]>::to_vec)))? else { return Ok(()) };
+    let paths = roots(&r.manifest, &r.tree.held())?;
+    let Some(other) = paths.iter().find_map(|path| other_targets(target, path, r.tree.get(path)?)) else { return Ok(()) };
     let (name, version) = (&r.record.name, &r.record.version);
-    Err(policy_error(RULE_SOURCE, other.path, format!("{name}@{version} does not support {target}: {other}. Its author adds \"{target}\" to that line, or takes the line out, in a new version"))
+    Err(policy_error(RULE_SOURCE, &other.path, format!("{name}@{version} does not support {target}: {other}. Its author adds \"{target}\" to that line, or takes the line out, in a new version"))
         .with("line", other.line as i64))
 }
 
