@@ -130,8 +130,9 @@ fn word(line: &str) -> Option<(&str, &str)> {
 }
 
 /// The keys of `cargo::`. With one colon, a key that is none of these is the script's own.
-const KEYS: [&str; 15] = [
-    "rustc-link-lib", "rustc-link-search", "rustc-link-arg", "rustc-link-arg-bins", "rustc-link-arg-tests", "rustc-link-arg-examples", "rustc-link-arg-benches",
+const KEYS: [&str; 19] = [
+    "rustc-link-lib", "rustc-link-search", "rustc-flags", "rustc-link-arg", "rustc-link-arg-bins", "rustc-link-arg-tests", "rustc-link-arg-examples", "rustc-link-arg-benches",
+    "rustc-link-arg-bin", "rustc-link-arg-cdylib", "rustc-cdylib-link-arg",
     "rustc-env", "rustc-cfg", "rustc-check-cfg", "metadata", "rerun-if-changed", "rerun-if-env-changed", "warning", "error",
 ];
 
@@ -142,7 +143,45 @@ fn values<'a>(said: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
 
 /// The first line with two colons that no key begins.
 fn unknown(said: &str) -> Option<&str> {
-    said.lines().find(|line| line.starts_with("cargo::") && !word(line).is_some_and(|(key, value)| KEYS.contains(&key) && (!matches!(key, "metadata" | "rustc-env") || value.contains('='))))
+    said.lines().find(|line| line.starts_with("cargo::") && !word(line).is_some_and(|(key, value)| KEYS.contains(&key) && (!matches!(key, "metadata" | "rustc-env" | "rustc-link-arg-bin") || value.contains('='))))
+}
+
+/// What a script said, with the words that Rattle's rules do not have put in those that they do.
+fn in_plain_words(m: &Manifest, said: &str) -> Result<String> {
+    let mut lines = Vec::new();
+    for line in said.lines() {
+        match word(line) {
+            Some(("rustc-flags", flags)) => {
+                let mut words = flags.split_whitespace();
+                while let Some(flag) = words.next() {
+                    let key = match flag.get(..2) {
+                        Some("-l") => "rustc-link-lib",
+                        Some("-L") => "rustc-link-search",
+                        _ => return Err(refused(&m.name, format!("gives an option in `rustc-flags` that is neither -l nor -L: {flag}"))),
+                    };
+                    let value = Some(&flag[2..]).filter(|v| !v.is_empty()).or_else(|| words.next()).ok_or_else(|| refused(&m.name, format!("gives {flag} in `rustc-flags` and nothing after it")))?;
+                    lines.push(format!("cargo::{key}={value}"));
+                }
+            }
+            Some(("rustc-link-arg-bin", value)) => match value.split_once('=') {
+                Some((program, option)) if m.kind == "bin" && program == m.name => lines.push(format!("cargo::rustc-link-arg-bins={option}")),
+                Some((program, _)) => {
+                    let kind = if m.kind == "bin" { "program" } else { "library" };
+                    return Err(refused(&m.name, format!("gives an option to the program `{program}` ({line}), and its crate is the {kind} `{}`", m.name)));
+                }
+                None => return Err(refused(&m.name, format!("printed a line that rack does not know: {line}"))),
+            },
+            Some(("rustc-link-arg-cdylib" | "rustc-cdylib-link-arg", _)) => lines.push(format!("cargo::warning=rack makes no shared library, so this changes nothing: {line}")),
+            _ => lines.push(line.to_string()),
+        }
+    }
+    Ok(lines.iter().map(|line| format!("{line}\n")).collect())
+}
+
+/// Whether a folder is of the system's, which a build in the sandbox sees where it is. Of /usr and /Library a Mac's shows only what is Apple's.
+pub(crate) fn lies_in_the_system(folder: &Path, target: &str) -> bool {
+    let system: &[&str] = if target == MACOS_ARM64 { &["/usr/lib", "/System", "/Library/Developer/CommandLineTools"] } else { &["/usr", "/lib", "/lib64"] };
+    system.iter().any(|of| folder.starts_with(of))
 }
 
 fn refused(name: &str, why: impl std::fmt::Display) -> Error {
@@ -376,7 +415,7 @@ impl Script {
         let (crate_files, started) = (crate_files(&place.folder)?, SystemTime::now());
         let said = self.start(cancel, place, program, &out)?;
         files_below(&self.name, &out)?;
-        let said = self.find_libraries(place, &said)?;
+        let said = self.find_libraries(place, &in_plain_words(place.manifest, &said)?)?;
         rack_project::write_file_atomic(&self.at(SAID), said.as_bytes(), 0o600)?;
         // What changed while it ran may have changed after it was read. A file system marks changes by a clock that runs behind by up to
         // a tick, so what seems to have changed within one before the start may have changed after it.
@@ -482,7 +521,7 @@ impl Script {
             };
             let (kind, folder) = value.split_once('=').unwrap_or(("all", value));
             let there = if folder.starts_with(OUT_DIR) || matches!(kind, "framework" | "crate" | "dependency") { None } else { fs::canonicalize(place.path(folder)).ok() };
-            let Some(there) = there.filter(|dir| !["/usr", "/lib", "/lib64", "/System", "/Library"].iter().any(|of| dir.starts_with(of))) else {
+            let Some(there) = there.filter(|dir| !lies_in_the_system(dir, place.target)) else {
                 lines.push(line.to_string());
                 continue;
             };

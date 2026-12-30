@@ -998,7 +998,9 @@ below run too, and first.
 | `cargo::rustc-cfg=NAME` or `NAME="VALUE"` | sets the condition, in `.rs` files alone |
 | `cargo::rustc-link-lib=KIND=NAME` | links the library: `static`, `dylib` or, on a Mac, `framework`. Without a kind, the linker chooses |
 | `cargo::rustc-link-search=PATH` | looks for libraries in the folder |
-| `cargo::rustc-link-arg=TEXT` | gives the linker the option, for the crate's own program |
+| `cargo::rustc-link-arg=TEXT`, `cargo::rustc-link-arg-bins=TEXT` or `cargo::rustc-link-arg-bin=NAME=TEXT` | gives the linker the option, for the crate's own program |
+| `cargo::rustc-flags=-L PATH -l KIND=NAME` | the same as `rustc-link-search` and `rustc-link-lib` |
+| `cargo::rustc-link-arg-cdylib=TEXT` | nothing, with a warning: rack makes no shared library |
 | `cargo::warning=TEXT` | shows the text, each time that the crate is built |
 | `cargo::error=TEXT` | shows the text, and the build fails |
 | `cargo::metadata=NAME=VALUE` | nothing: no crate is told of it |

@@ -194,6 +194,47 @@ fn a_script_runs_as_cargo_runs_one_and_a_build_reads_what_it_left() {
     assert!(!s.dir.join(".rack").exists());
 }
 
+// Each word of Cargo's for the linker has its effect, in both spellings, or is an error or a warning: what is dropped without a word is found
+// only as a program does not link, or worse. A toolchain's rules know the plainest words alone, so these are what a build reads.
+#[test]
+fn each_of_cargos_words_for_the_linker_counts() {
+    for (said, read) in [
+        ("cargo::rustc-flags=-L native=/usr/lib/x -lz -l static=sum", "cargo::rustc-link-search=native=/usr/lib/x\ncargo::rustc-link-lib=z\ncargo::rustc-link-lib=static=sum\n"),
+        ("cargo:rustc-flags=-L/usr/lib/x  -l z", "cargo::rustc-link-search=/usr/lib/x\ncargo::rustc-link-lib=z\n"),
+        ("cargo::rustc-link-arg-bin=app=-Wl,-z,now", "cargo::rustc-link-arg-bins=-Wl,-z,now\n"),
+        ("cargo:rustc-link-arg-bin=app=--defsym=a=0", "cargo::rustc-link-arg-bins=--defsym=a=0\n"),
+        // The script's own word, for the scripts above it.
+        ("cargo:root=/usr", "cargo:root=/usr\n"),
+    ] {
+        let s = over_c(&format!("echo '{said}'"));
+        s.build();
+        assert_eq!(s.read(".rack/ran/said").unwrap(), read, "{said}");
+    }
+    for (said, why) in [
+        ("cargo::rustc-flags=-L /usr/lib -C opt-level=3", "gives an option in `rustc-flags` that is neither -l nor -L: -C"),
+        ("cargo:rustc-flags=-L", "gives -L in `rustc-flags` and nothing after it"),
+        ("cargo::rustc-link-arg-bin=other=-s", "gives an option to the program `other` (cargo::rustc-link-arg-bin=other=-s), and its crate is the program `app`"),
+        ("cargo::rustc-link-arg-bin=-s", "printed a line that rack does not know: cargo::rustc-link-arg-bin=-s"),
+    ] {
+        let (r, _) = over_c(&format!("echo '{said}'")).on(|e, dir| build(e, dir, &Pick::Here, false));
+        want_code(said, r, Code::BuildFailed, why);
+    }
+    // rack makes no shared library, so what is for one alone changes nothing, and that is said.
+    for word in ["cargo::rustc-link-arg-cdylib", "cargo::rustc-cdylib-link-arg", "cargo:rustc-cdylib-link-arg"] {
+        let s = over_c(&format!("echo {word}=-s"));
+        s.build();
+        assert!(s.f.said().contains(&format!("app: rack makes no shared library, so this changes nothing: {word}=-s")), "{}", s.f.said());
+    }
+}
+
+/// A program that calls C, with this build script.
+fn over_c(script: &str) -> Scripted {
+    let s = Scripted::new("true");
+    s.write("src/ffi.rt", "unsafe extern \"C\" { fn f(); }\n");
+    s.script(script);
+    s
+}
+
 #[test]
 fn a_script_runs_again_only_when_what_it_named_has_changed() {
     let s = Scripted::new("cat data.txt tree/x > \"$OUT_DIR/table.rt\"; echo x >> \"$OUT_DIR/kept.txt\"\necho cargo:rerun-if-changed=data.txt; echo cargo::rerun-if-changed=tree");
@@ -319,6 +360,16 @@ fn a_library_found_elsewhere_is_copied_in() {
     assert_eq!(s.read(".rack/ran/said").unwrap(), "cargo::rustc-link-search=native=@OUT_DIR@/.rack-libraries/0\ncargo::rustc-link-search=/usr/lib\ncargo::rustc-link-lib=static:+whole-archive=z\n");
     assert_eq!(s.read(".rack/ran/out/.rack-libraries/0/libz.a").unwrap(), "an archive");
     assert_eq!(s.m.read.lock().unwrap().keys().filter(|f| f.contains(".rack-libraries")).count(), 1);
+}
+
+// On a Mac the sandbox shows of /usr and /Library what Apple put there, and no library that a person did.
+#[test]
+fn what_a_mac_has_from_elsewhere_is_copied_in() {
+    use crate::script::lies_in_the_system;
+    for (folder, linux, mac) in [("/usr/lib", true, true), ("/usr/local/lib", true, false), ("/opt/homebrew/lib", false, false), ("/usr/library", true, false), ("/System/Library/Frameworks", false, true), ("/Library/Frameworks", false, false), ("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib", false, true)] {
+        let of = |target| lies_in_the_system(Path::new(folder), target);
+        assert_eq!((of("x86_64-linux"), of(rack_schema::MACOS_ARM64)), (linux, mac), "{folder}");
+    }
 }
 
 #[test]
