@@ -20,6 +20,7 @@ mod build_scripts;
 mod consumer;
 mod editor;
 mod failures;
+mod libraries;
 mod measures;
 mod old_catalog;
 mod older_racks;
@@ -49,10 +50,11 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 35] = [
+    let tests: [Test; 36] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("a_toolchains_rules_and_libraries_are_those_rack_knows", rules::a_toolchains_rules_and_libraries_are_those_rack_knows),
+        ("each_library_is_given_to_the_crate_that_names_it", libraries::each_library_is_given_to_the_crate_that_names_it),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
         ("t01_toolchain_at_two_places", t01::t01_toolchain_at_two_places),
         ("t03_to_t06_projects", projects::t03_to_t06_projects),
