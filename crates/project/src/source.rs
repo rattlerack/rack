@@ -7,7 +7,8 @@ use rack_failure::{Code, Error, Result};
 
 use rack_source::ForeignCode;
 
-use crate::generate::{PROCESS, SCRIPT_FILE};
+use crate::generate::{BUILD_FILE, SCRIPT_FILE};
+use crate::given::Given;
 use crate::workspace::{SOURCE_FOLDERS, Source};
 
 /// Where the files of a project or workspace are: in its folder, or held here, each by its path from the top, as those of a can's archive are.
@@ -51,6 +52,19 @@ impl Files<'_> {
         }
     }
 
+    /// The BUILD.bazel of the package in this folder, or nothing where there is none.
+    pub(crate) fn build_file(&self, folder: &str) -> Result<std::borrow::Cow<'_, [u8]>> {
+        let path = crate::workspace::member_path(folder, BUILD_FILE);
+        match self {
+            Files::Folder(top) => match std::fs::read(top.join(&path)) {
+                Ok(data) => Ok(data.into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+                Err(e) => Err(Error::wrap(Code::Io, e, format!("cannot read {path}")).with("file", path)),
+            },
+            Files::Held(files) => Ok(files.get(&path).copied().unwrap_or_default().into()),
+        }
+    }
+
     /// Whether the package in this folder has a build script.
     pub(crate) fn has_script(&self, folder: &str) -> Result<bool> {
         match self {
@@ -60,15 +74,15 @@ impl Files<'_> {
     }
 }
 
-/// What a crate's own files show of it, beside its rack.toml.
+/// What a crate's own files show of it, beside its rack.toml: its sources, and its BUILD.bazel, which has on record what the compiler asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Shown {
     /// A source shows a test.
     pub tests: bool,
     /// It has a build.rt.
     pub script: bool,
-    /// A source names the crate `process` of Rattle's library, which is given to those crates alone: it starts programs by C.
-    pub process: bool,
+    /// The libraries of the toolchain that it is given beside `std`.
+    pub given: Given,
     /// What its sources have of foreign code.
     pub foreign: ForeignCode,
 }
@@ -79,6 +93,9 @@ impl Shown {
         let mut shown = Shown::default();
         for (path, data) in files {
             shown.script |= path == SCRIPT_FILE;
+            if path == BUILD_FILE {
+                shown.given = Given::on_record(data);
+            }
             if path.starts_with("src/") {
                 shown.add(data);
             }
@@ -88,7 +105,6 @@ impl Shown {
 
     fn add(&mut self, source: &[u8]) {
         self.tests |= rack_source::shows_tests(source);
-        self.process |= rack_source::names_crate(source, PROCESS);
         let found = rack_source::foreign_code(source);
         self.foreign = ForeignCode { calls: self.foreign.calls || found.calls, called: self.foreign.called || found.called, rust: self.foreign.rust.or(found.rust) };
     }
@@ -101,7 +117,8 @@ impl Shown {
 
 /// What the project in `dir` shows, as one crate of all its sources.
 pub fn project_shows(dir: &Path) -> Result<Shown> {
-    Ok(Shown { script: project_has_script(dir)?, ..shows(dir.into(), &whole())? })
+    let files = Files::Folder(dir);
+    Ok(Shown { script: project_has_script(dir)?, given: Given::on_record(&files.build_file(".")?), ..shows(files, &whole())? })
 }
 
 /// The sources of a project of one crate, from its own folder.
@@ -139,7 +156,7 @@ pub(crate) fn names_crates(top: Files, sources: &[Source], crates: &[String]) ->
 }
 
 /// Whether a file of AnTT names something of this crate: `Rattle.NAME` and no longer name.
-fn imports(text: &str, name: &str) -> bool {
+pub(crate) fn imports(text: &str, name: &str) -> bool {
     let path = format!("Rattle.{name}");
     text.match_indices(&path).any(|(at, _)| !text[at + path.len()..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '\'')))
 }
@@ -263,14 +280,6 @@ mod tests {
         let e = project_shows_tests(&dir).unwrap_err();
         assert!(e.code == Code::Io && e.to_string().contains("src/deep/er/t.rt"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_project_shows_that_a_source_of_it_names_process() {
-        let of = |files: &[(&str, &str)]| Shown::of(files.iter().map(|(path, text)| (*path, text.as_bytes()))).process;
-        assert!(of(&[("src/lib.rt", "mod run;"), ("src/run.rt", "use process::Command;")]));
-        // A build script is a program apart, which has it in any case.
-        assert!(!of(&[("src/lib.rt", "use std::process;"), ("build.rt", "use process::Command;")]));
     }
 
     #[test]

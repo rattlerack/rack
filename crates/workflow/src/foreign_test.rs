@@ -76,13 +76,15 @@ fn what_is_linked_has_to_be_declared_in_c() {
     want_code("a crate of Rust", s.on(|e, dir| lock(e, dir, &LockOptions::default())).0, Code::InvalidManifest, "src/ffi.rt:3: `extern \"Rust\"` calls a crate of Rust");
 }
 
-// `process` is foreign code of a program wherever below it a crate names that, a can as well as its own source, and no line of rack.toml says so.
+// `process` is foreign code of a program wherever below it a crate is given that, a can as well as itself, as BUILD.bazel has it on record. The toolchain
+// here is one that cannot be asked, so a crate keeps what it has, until the name of no library stands in its source.
 #[test]
-fn a_crate_that_starts_programs_is_given_process_by_what_its_source_says() {
+fn a_crate_that_is_given_process_has_foreign_code_in_every_program_above() {
     let s = Scripted::new("true");
     fs::remove_file(s.dir.join("build.rt")).unwrap();
-    let tool = rack_registrytest::Library::new("tool", "1.0.0", &[], "/// One.\npub fn one() -> bool { process::Command::new(\"true\").status().is_ok() }\n".into(), &["0.1.0"]);
+    let mut tool = rack_registrytest::Library::new("tool", "1.0.0", &[], "/// One.\npub fn one() -> bool { process::Command::new(\"true\").status().is_ok() }\n".into(), &["0.1.0"]);
     let crc = rack_registrytest::Library::new("crc", "1.0.0", &[("tool", "1.0.0")], "use std::process;\n/// One.\npub fn one() -> bool { tool::one() }\n".into(), &["0.1.0"]);
+    tool.given = vec!["process"];
     s.f.publish(&[tool, crc]);
     let relock = || drop(s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap());
     let mut m = rack_project::read_manifest(&s.dir).unwrap();
@@ -96,18 +98,20 @@ fn a_crate_that_starts_programs_is_given_process_by_what_its_source_says() {
     m.dependencies.clear();
     s.write("rack.toml", &m.text());
     s.write("src/ffi.rt", "use process::Command;\n");
+    let given = rack_project::Given { own: rack_schema::Libraries::named("process").unwrap(), ..Default::default() };
+    s.write("BUILD.bazel", std::str::from_utf8(&rack_project::generate_build(&m, rack_project::Shown { given, ..rack_project::project_shows(&s.dir).unwrap() }).unwrap()).unwrap());
     relock();
     let written = fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap();
     assert!(written.contains("        \"@rattle//library/std\",\n        \"@rattle//library/process\",\n    ],\n") && written.contains("        \"process\",\n"), "{written}");
     // Without the word, not a byte of it is left.
-    s.write("src/ffi.rt", "use std::process;\n");
+    s.write("src/ffi.rt", "use std::fs;\n");
     relock();
     assert!(!fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap().contains("process"));
 
     m.toolchain = "0.9.0".into();
     s.write("rack.toml", &m.text());
     s.write("src/ffi.rt", "use process::Command;\n");
-    want_code("a toolchain without process", s.on(|e, dir| lock(e, dir, &LockOptions::default())).0, Code::InvalidManifest, "app names the crate `process`, which starts programs, and toolchain 0.9.0 has none");
+    want_code("a toolchain without process", s.on(|e, dir| lock(e, dir, &LockOptions::default())).0, Code::InvalidManifest, "app uses `process` of Rattle's library, and toolchain 0.9.0 has none");
 }
 
 // Somebody has the generated file name fewer crates than there are, with the seal and the lock's digest made to fit.

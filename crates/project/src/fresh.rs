@@ -153,7 +153,7 @@ impl Project {
                 Ok(Generated {
                     folder: m.folder.clone(),
                     want_module: generate_module(&m.manifest, toolchain)?,
-                    want_build: of_build.build_file(shown, &linked)?,
+                    want_build: of_build.build_file(shown, &linked, &built.programs_given(&m.manifest.name, &code))?,
                     module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
                     build: on_disk,
                 })

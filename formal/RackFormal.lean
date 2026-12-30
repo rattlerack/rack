@@ -52,3 +52,5 @@ import RackFormal.Programs
 import RackFormal.ProgramsLaws
 import RackFormal.Proved
 import RackFormal.ProvedLaws
+import RackFormal.BuildFile
+import RackFormal.BuildFileLaws

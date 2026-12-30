@@ -12,9 +12,10 @@ use std::fmt;
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::names::{HAS_TESTS, TEST_SUFFIX, module_name};
-use rack_schema::{Manifest, ReadFrom, ToolchainManifest};
+use rack_schema::{Libraries, Manifest, ReadFrom, ToolchainManifest};
 
 use crate::manifest::sha256;
+use crate::given::Given;
 use crate::source::Shown;
 
 /// The generated module file, in the project's root.
@@ -42,10 +43,13 @@ pub const LINUX_LOGIC_LABEL: &str = "@rattle//bazel:checked_linux_logic";
 /// /toolchain. On the host there is no such link.
 pub const TOOLCHAIN_LINK: &str = ".rack/toolchain";
 
-/// The crate of Rattle's library by which a crate starts programs. Every build script has it, and any other crate whose source names it. It
-/// calls C, so it is foreign code of each program above.
+/// The crate of Rattle's library by which a crate starts programs. Every build script has it.
 pub const PROCESS: &str = "process";
-pub const PROCESS_LABEL: &str = "@rattle//library/process";
+
+/// The label of a crate of Rattle's library.
+pub fn library_label(name: &str) -> String {
+    format!("@rattle//library/{name}")
+}
 
 /// A crate's build script, in its folder. It needs no line in rack.toml.
 pub const SCRIPT_FILE: &str = "build.rt";
@@ -93,6 +97,16 @@ fn seal(body: String) -> Vec<u8> {
     out.extend_from_slice(digest.as_bytes());
     out.push(b'\n');
     out
+}
+
+/// This BUILD.bazel of a package, with what each of its programs in `src/bin` is given on record, by name. Those have no file of their own there.
+pub fn with_programs(build: Vec<u8>, programs: &[(String, Given)]) -> Vec<u8> {
+    if programs.is_empty() {
+        return build;
+    }
+    let text = String::from_utf8(build).expect("what rack generates is text");
+    let body = &text[..text.rfind(SEAL_PREFIX).expect("what rack generates is sealed")];
+    seal(format!("{body}{}", Given::programs(programs)))
 }
 
 /// Whether `data` ends with the seal of the bytes before it.
@@ -202,7 +216,7 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 }
 
 /// The project's BUILD.bazel (section 8.3): the crate, named after the project, depending on
-/// the standard library, on [`PROCESS`] where its source names that, and on each direct dependency's crate, sorted, its constants computed with
+/// the standard library, on each other library that the compiler asked for, and on each direct dependency's crate, sorted, its constants computed with
 /// those crates' code and layouts when rack.toml says const-eval, proved with few threads and the
 /// memory of a large crate reserved when it says large, a program built with every pass
 /// (o3); when the crate has tests, those, NAME_test, run by upstream's harness, which
@@ -236,9 +250,12 @@ impl Foreign {
             self.crates.insert(name.into());
             self.called |= shown.foreign.called;
         }
-        if shown.process {
-            self.crates.insert(PROCESS.into());
-        }
+        self.add_libraries(shown.given.own);
+    }
+
+    /// Adds what these libraries have.
+    fn add_libraries(&mut self, given: Libraries) {
+        self.crates.extend(given.iter().filter(|l| l.calls_c).map(|l| l.name.into()));
     }
 
     /// Adds that of another crate.
@@ -272,7 +289,14 @@ impl Linked {
     pub fn alone(name: &str, shown: Shown) -> Linked {
         let mut own = Foreign::default();
         own.add(name, shown);
-        Linked { program: own.clone(), tests: own }
+        Linked { program: own.clone(), tests: own }.with_tests_of(shown)
+    }
+
+    /// The same, with what the tests of this crate alone are given.
+    #[must_use]
+    pub fn with_tests_of(mut self, shown: Shown) -> Linked {
+        self.tests.add_libraries(shown.given.tests);
+        self
     }
 
     /// The foreign code that a BUILD.bazel which rack wrote names. It stands in for that of the cans below a crate where none of them is at
@@ -349,14 +373,17 @@ fn proved_over(foreign: &Foreign, loads: bool, proved: bool) -> String {
 }
 
 /// The rule of a crate's build script, which Bazel runs unless rack `ran` it.
-fn script_rule(m: &Manifest, ran: bool) -> String {
+fn script_rule(m: &Manifest, given: Given, ran: bool) -> String {
     let mut b = String::new();
     // The version is the module's, which a crate in its own folder has none of: rack itself tells the script its version there.
     b.push_str(&format!("\nrattle_build_script(\n    name = {},\n    crate = {},\n    version = module_version(),\n", starlark(&script_target(&m.name)), starlark(&m.name)));
     if ran {
         b.push_str(&format!("    ran_in = {},\n    said = {},\n", starlark(RAN_OUT), starlark(RAN_SAID)));
     } else {
-        b.push_str(&format!("    deps = [\n        {},\n", starlark(PROCESS_LABEL)));
+        b.push_str("    deps = [\n");
+        for l in given.script.iter() {
+            b.push_str(&format!("        {},\n", starlark(&library_label(l.name))));
+        }
         for name in m.build_dependencies.keys() {
             b.push_str(&format!("        {},\n", starlark(&can_label(name))));
         }
@@ -368,12 +395,12 @@ fn script_rule(m: &Manifest, ran: bool) -> String {
 
 /// The BUILD.bazel of a package whose programs are all in `src/bin`: it has the build script that they share, unless rack `ran` that, and no crate. A
 /// build has each program's in a folder of its own.
-pub fn generate_build_of_script(m: &Manifest, script: bool, ran: bool) -> Result<Vec<u8>> {
+pub fn generate_build_of_script(m: &Manifest, shown: Shown, ran: bool) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let mut b = String::from(HEADER);
-    if script && !ran {
+    if shown.script && !ran {
         b.push_str("\nload(\"@rattle//bazel:rules.bzl\", \"rattle_build_script\")\n");
-        b.push_str(&script_rule(m, false));
+        b.push_str(&script_rule(m, shown.given, false));
     }
     Ok(seal(b))
 }
@@ -389,14 +416,15 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
     };
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
-    deps.extend(shown.process.then(|| PROCESS_LABEL.to_string()));
+    deps.extend(shown.given.own.iter().map(|l| library_label(l.name)));
+    let given_to_tests = if has_tests || !shown.tests { shown.given.tests } else { Libraries::default() };
     deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
     let rules = [Some(rule), shown.script.then_some("rattle_build_script"), has_tests.then_some("rattle_test")];
     b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {})\n", rules.into_iter().flatten().map(starlark).collect::<Vec<_>>().join(", ")));
     let script = format!(":{}", script_target(&m.name));
     if shown.script {
-        b.push_str(&script_rule(m, staging.script_ran));
+        b.push_str(&script_rule(m, shown.given, staging.script_ran));
     }
     // A library names its own foreign code alone, and a program that there is any below it.
     let over = if m.kind == "bin" { linked.program.any() } else { shown.calls_foreign() };
@@ -408,8 +436,11 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
         }
         b.push_str("    ],\n");
         // What is built beside the program has no tests of its own.
-        if proved && !m.test_dependencies.is_empty() {
+        if proved && !(m.test_dependencies.is_empty() && given_to_tests.is_empty()) {
             b.push_str("    test_deps = [\n");
+            for l in given_to_tests.iter() {
+                b.push_str(&format!("        {},\n", starlark(&library_label(l.name))));
+            }
             for name in m.test_dependencies.keys() {
                 b.push_str(&format!("        {},\n", starlark(&can_label(name))));
             }

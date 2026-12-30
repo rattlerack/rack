@@ -516,7 +516,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
         files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
     }
     let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
-    let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, &|cans| p.read_generated(w, &inst.manifest, Some(cans)))?;
+    let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, &|cans, given| p.read_generated(&Workspace { asked: given.clone(), ..w.clone() }, &inst.manifest, Some(cans)))?;
     let l = resolved.lock;
     resolved.held.release();
     for g in &resolved.generated {
@@ -540,10 +540,13 @@ pub(crate) struct Resolved {
     pub cans: Cans,
 }
 
+/// Gives the members' generated files, by the foreign code of the cans below them and what the compiler asked that each crate is given.
+pub(crate) type Generate<'a> = &'a dyn Fn(&rack_project::CanCode, &BTreeMap<String, rack_project::Given>) -> Result<Vec<Generated>>;
+
 /// Resolves what `st` stages from the latest catalog, fetches and checks the archives selected,
 /// resolves again from the frozen inputs, as every later build does, and returns the lock with the
 /// archives held. `generated` are the members' generated files.
-pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, generate: &dyn Fn(&rack_project::CanCode) -> Result<Vec<Generated>>) -> Result<Resolved> {
+pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, generate: Generate) -> Result<Resolved> {
     let (roots, toolchain) = (st.roots(), st.workspace.toolchain().to_string());
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
     st.releases = rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForNewLock)?.exposed(cat);
@@ -556,9 +559,22 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
     let locked = (|| {
         crate::links::check_owners(&st.workspace, &cans)?;
         // Which cans have foreign code, only their sources say, and a member's BUILD.bazel names them.
-        let generated = generate(&foreign_code_of(&cans))?;
         st.releases = frozen_releases(&rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForFrozenLock)?);
         st.cas_dir = Some(held.dir.clone());
+        let step = e.progress.begin("libraries");
+        e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs");
+        let found = crate::asking::asked(e.cancel, &*s, &Staged { expect: Some(first.graph.clone()), ..st.clone() }, inst, &first.graph, &cans)?;
+        step.done(crate::asking::told(&found));
+        for (name, why) in &found.unfinished {
+            e.progress.note(format!("{name} does not compile yet, so it keeps the libraries that it had, with those asked for so far. Run `rack lock` again once it compiles. The compiler says: {why}"));
+        }
+        if !found.unasked.is_empty() {
+            e.progress.note(format!("{} may need more of Rattle's library than std, and toolchain {} cannot say what: if a build does not find a name such as `alloc`, select a newer one with `rack toolchain use`", found.unasked.join(", "), inst.id));
+        }
+        let generated = generate(&foreign_code_of(&cans), &found.given)?;
+        for g in &generated {
+            st.overrides.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
+        }
         let step = e.progress.begin("check the graph");
         e.progress.working_on("having Bazel choose again, from what the lock pins");
         let again = resolve(e.cancel, &*s, &st)?;

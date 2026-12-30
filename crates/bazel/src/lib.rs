@@ -42,7 +42,7 @@ pub use inside::Facts;
 #[cfg(target_os = "macos")]
 pub use macos::Sandbox;
 pub use passage::check_passage;
-pub use report::{compiler_error, excerpt};
+pub use report::{compiler_error, errors_of, excerpt};
 #[cfg(target_os = "linux")]
 pub use sandbox::{Sandbox, find_bwrap};
 #[cfg(target_os = "linux")]

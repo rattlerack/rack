@@ -28,6 +28,8 @@ pub struct Library {
     pub build_deps: BTreeMap<String, String>,
     /// More files, by path, such as a build.rt.
     pub more: BTreeMap<String, String>,
+    /// The libraries of the toolchain that its BUILD.bazel gives it beside std.
+    pub given: Vec<&'static str>,
     /// The toolchains its record says it was checked with; the first is the one its rack.toml
     /// selects.
     pub toolchains: Vec<String>,
@@ -83,6 +85,7 @@ impl Library {
             state: Status::Active,
             reason: String::new(),
             program: false,
+            given: vec![],
         }
     }
 
@@ -112,7 +115,10 @@ impl Library {
         m.links = self.links.clone();
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
         let own = if self.program && self.source.is_empty() { vec![] } else { vec![(if self.program { "src/main.rt" } else { "src/lib.rt" }, self.source.as_str()), ("proofs/Lib.antt", PROOF)] };
-        let sources: BTreeMap<String, &[u8]> = own.iter().copied().chain(self.more.iter().map(|(path, text)| (path.as_str(), text.as_str()))).map(|(path, text)| (path.to_string(), text.as_bytes())).collect();
+        let given = rack_project::Given { own: self.given.iter().map(|l| rack_schema::Libraries::named(l).expect("a library")).collect(), ..Default::default() };
+        let record = rack_project::generate_build(&m, rack_project::Shown { given, ..Default::default() })?;
+        let mut sources: BTreeMap<String, &[u8]> = own.iter().copied().chain(self.more.iter().map(|(path, text)| (path.as_str(), text.as_str()))).map(|(path, text)| (path.to_string(), text.as_bytes())).collect();
+        sources.insert(rack_project::BUILD_FILE.into(), &record);
         let build = rack_project::Workspace::build_of_package(&m, &sources, |_| {})?;
         Ok([
             (rack_project::MANIFEST_FILE, Entry::file(m.text())),

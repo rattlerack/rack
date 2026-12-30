@@ -419,7 +419,7 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
     st.cas_dir = Some(held.dir.clone());
     st.code = st.workspace.code(&st.top, &crate::archive::foreign_code_of(&facts))?;
     let (shown, linked) = &st.code[&m.name];
-    if st.member(&m.name).build_file(*shown, linked)? != fs::read(p.dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))? {
+    if st.member(&m.name).build_file(*shown, linked, &st.workspace.programs_given(&m.name, &st.code))? != fs::read(p.dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))? {
         return Err(Error::new(Code::Integrity, format!("can {} has a BUILD.bazel that does not name the crates below it that have foreign code", key(&record.name, &record.version))));
     }
     crate::scripts::check_toolchain(&p.dir, &st.workspace, inst)?;

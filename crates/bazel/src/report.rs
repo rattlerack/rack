@@ -69,6 +69,11 @@ impl Found {
 /// Text to show: no terminal control, and each path inside the sandbox as the reader knows it, or
 /// marked as the sandbox's.
 pub(crate) fn plain(text: &str) -> String {
+    without_sandbox_paths(&uncontrolled(text))
+}
+
+/// Text without terminal control.
+fn uncontrolled(text: &str) -> String {
     let mut clean = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -80,7 +85,7 @@ pub(crate) fn plain(text: &str) -> String {
             clean.push(c);
         }
     }
-    without_sandbox_paths(&clean)
+    clean
 }
 
 /// The sandbox's folders, and what stands for each in a message: a file of the workspace or of
@@ -178,17 +183,43 @@ pub(crate) fn compiler_failures(output: &str) -> Found {
     let text = plain(output);
     let lines: Vec<&str> = text.lines().collect();
     let mut found = Found::default();
-    let mut at = 0;
-    while at < lines.len() {
-        let Some(message) = lines[at].strip_prefix("error: ") else {
-            at += 1;
-            continue;
-        };
-        let start = at + 1;
-        at = (start..lines.len()).find(|i| ends_message(lines[*i])).unwrap_or(lines.len());
-        found.push(compiler_failure(message, &lines[start..at]));
+    for (message, body) in messages(&lines) {
+        found.push(compiler_failure(message, body));
     }
     found
+}
+
+/// Each `error: MESSAGE` with the lines below it that are its own.
+fn messages<'a, 't>(lines: &'a [&'t str]) -> impl Iterator<Item = (&'t str, &'a [&'t str])> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < lines.len() {
+            at += 1;
+            if let Some(message) = lines[at - 1].strip_prefix("error: ") {
+                let start = at;
+                at = (start..lines.len()).find(|i| ends_message(lines[*i])).unwrap_or(lines.len());
+                return Some((message, &lines[start..at]));
+            }
+        }
+        None
+    })
+}
+
+/// The line of an error's text that names its place. A message may have lines of its own before it.
+fn arrow_of(body: &[&str]) -> Option<usize> {
+    body.iter().position(|l| l.trim_start().starts_with("--> "))
+}
+
+fn place_at(line: &str) -> Option<Place> {
+    place(line.trim_start().trim_start_matches("--> "))
+}
+
+/// Every error in what the compiler wrote, by its message and its place: whole, however many there are, with each file named as
+/// the compiler names it.
+pub fn errors_of(output: &str) -> Vec<(String, Option<Place>)> {
+    let text = uncontrolled(output);
+    let lines: Vec<&str> = text.lines().collect();
+    messages(&lines).map(|(message, body)| (message.to_string(), arrow_of(body).and_then(|i| place_at(body[i])))).collect()
 }
 
 /// The two lines that a goal's text starts with: in words, what is not proved and where; and the goal's name, by which
@@ -310,9 +341,8 @@ fn is_drawn(line: &str) -> bool {
 }
 
 fn compiler_failure(message: &str, body: &[&str]) -> Failure {
-    // A message may have lines of its own before its place.
-    let arrow = body.iter().position(|l| l.trim_start().starts_with("--> "));
-    let place = arrow.and_then(|i| place(body[i].trim_start().trim_start_matches("--> ")));
+    let arrow = arrow_of(body);
+    let place = arrow.and_then(|i| place_at(body[i]));
     let mut goals = Vec::new();
     let mut more = 0;
     // What is known at a goal is all that is stated above it; it has what the goals before it do not, from below the source line that the place comes with.

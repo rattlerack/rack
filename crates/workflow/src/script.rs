@@ -376,6 +376,11 @@ impl Script {
         rack_project::remove_tree(&self.source()).map_err(io_err("cannot replace", &self.source()))
     }
 
+    /// Whether what it left is there.
+    pub(crate) fn has_run(&self) -> bool {
+        self.record().is_some()
+    }
+
     fn record(&self) -> Option<Record> {
         serde_json::from_slice(&fs::read(self.at(RECORD)).ok()?).ok()
     }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rack_bazel::{Confine, Shared};
 use rack_failure::{Code, Detail, Error, Result};
 use rack_publish::{CheckRequest, Prepared, Proved, Tested};
-use rack_project::{Generated, Member, Project, Work, Workspace};
+use rack_project::{Member, Project, Work, Workspace};
 use rack_registry::{Catalogs, Mode};
 use rack_schema::{LockedCan, Manifest, ProofReportStep, ToolchainRecord};
 use rack_toolchain::Installed;
@@ -222,7 +222,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     st.expect = Some(graph);
     // The review read this file alone: here are the cans below it.
     let (shown, linked) = &st.code[&package];
-    let want = st.member(&package).build_file(*shown, linked)?;
+    let want = st.member(&package).build_file(*shown, linked, &st.workspace.programs_given(&package, &st.code))?;
     if fs::read(st.top.join(rack_project::BUILD_FILE)).ok().as_deref() != Some(&want) {
         return Err(not_named(&package, linked));
     }
@@ -385,7 +385,7 @@ pub fn can_prepare(e: &Env, dir: &Path, licences_left_out: &[String], out: &Path
         let (record, inst) = lockable_toolchain(e, &cat, &m.manifest.toolchain, false)?;
         step.done(format!("toolchain {} checked", inst.id));
         let made = can_prepare_with(e, &o.p, m, &inst, &cat, licences_left_out, out, true, || {
-            let generate = |cans: &rack_project::CanCode| Ok(o.p.read_generated(&o.w, &inst.manifest, Some(cans))?.into_iter().filter(|g| g.folder == m.folder).collect());
+            let generate = |cans: &rack_project::CanCode, given: &std::collections::BTreeMap<String, rack_project::Given>| Ok(o.p.read_generated(&Workspace { asked: given.clone(), ..o.w.clone() }, &inst.manifest, Some(cans))?.into_iter().filter(|g| g.folder == m.folder).collect());
             alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), &cat, &record, &inst, &generate, &mut |linked, _| Err(not_named(&m.manifest.name, linked)))
         });
         inst.release()?;
@@ -415,7 +415,7 @@ fn not_named(name: &str, linked: &rack_project::Linked) -> Error {
 /// Resolves the crate in `top` from the latest catalog alone, as whoever uses its can will. Where its BUILD.bazel does not name the crates below it
 /// that call C, `other` is told what it is linked with and the file as it should be, and refuses it or writes that.
 #[allow(clippy::too_many_arguments)]
-fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generate: &dyn Fn(&rack_project::CanCode) -> Result<Vec<Generated>>, other: &mut dyn FnMut(&rack_project::Linked, &[u8]) -> Result<()>) -> Result<Candidate> {
+fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generate: crate::consumer::Generate, other: &mut dyn FnMut(&rack_project::Linked, &[u8]) -> Result<()>) -> Result<Candidate> {
     let alone = Workspace::alone(manifest.clone(), text.to_vec())?;
     let mut st = e.staged(p, &alone, vec![manifest.name.clone()], inst, vec![], Default::default());
     st.top = top.to_path_buf();
@@ -561,7 +561,7 @@ fn check_apart(e: &Env, dir: &Path, mut tree: rack_publish::Tree, make: &dyn Fn(
     let mut foreign = vec![];
     let checked = (|| {
         let itself = Workspace::alone(m.clone(), text.to_vec())?;
-        let c = alone(e, &p, dir, (m, text), cat, record, inst, &|cans| p.read_generated(&itself, &inst.manifest, Some(cans)), &mut |linked, want| {
+        let c = alone(e, &p, dir, (m, text), cat, record, inst, &|cans, given| p.read_generated(&Workspace { asked: given.clone(), ..itself.clone() }, &inst.manifest, Some(cans)), &mut |linked, want| {
             foreign = linked.program.crates.union(&linked.tests.crates).filter(|name| **name != m.name).cloned().collect();
             tree = make(&foreign)?;
             if tree.get(rack_project::BUILD_FILE) != Some(want) {

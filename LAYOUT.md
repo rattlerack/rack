@@ -40,6 +40,6 @@
 `crates/trust` follows the model's `Rack.Catalog.decide`, `step`, `usable` and `old`,
 `crates/publish` its `Rack.Ledger.apply`, `crates/toolchain` its `Rack.ToolchainStore`
 decisions, `crates/project` its `Rack.Project.decideFresh` and
-`decideGenerated` and `Rack.Check.decide` and its `Rack.Scripts` and `Rack.Links`, `crates/release` its `Rack.SelfUpdate` decisions, `crates/programs` its `Rack.Programs`, `crates/lsp` its `Rack.Editor` and `Rack.Types` decisions, `crates/source` its `Rack.Names`, and `crates/registry` its `Rack.Project.wanted`, definition
+`decideGenerated` and `Rack.Check.decide` and its `Rack.Scripts`, `Rack.Links` and `Rack.BuildFile`, `crates/release` its `Rack.SelfUpdate` decisions, `crates/programs` its `Rack.Programs`, `crates/lsp` its `Rack.Editor` and `Rack.Types` decisions, `crates/source` its `Rack.Names`, and `crates/registry` its `Rack.Project.wanted`, definition
 by definition. A defect in them is fixed in the
 model first.

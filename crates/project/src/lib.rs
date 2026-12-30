@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 
+pub mod ask;
 mod bins;
 mod builds;
 mod built;
@@ -31,6 +32,7 @@ pub mod folders;
 mod dependencies;
 mod fresh;
 mod generate;
+mod given;
 mod home;
 mod init;
 mod links;
@@ -38,11 +40,13 @@ mod manifest;
 mod members;
 mod old;
 mod proofs;
+mod said;
 mod skills;
 mod source;
 pub(crate) mod txn;
 mod workspace;
 
+pub use ask::{Asked, ask};
 pub use bins::{BINS, Bin, BinsRefusal, chosen, decide_bins, started};
 pub use built::{BuiltAction, BuiltFacts, Ended, Need, RecordKind, RecordPlace, RecordStep, Tests, Work, WorkWhy, after, decide_built};
 pub use clear::{Cleared, Kept, Unfinished, bytes_under};
@@ -51,7 +55,7 @@ pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason
 pub use dependencies::{Label, label};
 pub use fresh::{Generated, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts, decide_fresh, decide_generated, modified_files};
 pub use generate::{
-    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, LINUX_LOGIC_LABEL, STD_LABEL, classify_generated, NoVerdict, UNPROVED_SUFFIX, PROCESS, PROCESS_LABEL, RAN_OUT, RAN_SAID, SCRIPT_FILE, SCRIPT_PROGRAM, Foreign, Linked, Staging, crate_target, script_target, generate_build, generate_build_of_script, generate_build_over, generate_build_staged, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
+    BUILD_FILE, GENERATED_FILES, GeneratedState, HEADER, MODULE_FILE, TOOLCHAIN_LINK, LINUX_LOGIC_LABEL, STD_LABEL, classify_generated, NoVerdict, UNPROVED_SUFFIX, PROCESS, library_label, RAN_OUT, RAN_SAID, SCRIPT_FILE, SCRIPT_PROGRAM, Foreign, Linked, Staging, crate_target, script_target, generate_build, generate_build_of_script, generate_build_over, generate_build_staged, generate_module, generate_root_module, member_target, can_label, root_target, sealed,
     test_target,
 };
 pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};
@@ -59,10 +63,12 @@ pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_wit
 pub use links::{Owner, Speaker, Told, clash, links_without_script, told};
 pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
+pub use said::{Fate, Verdict, verdict};
 pub use scripts::{ScriptAction, ScriptFacts, ScriptWhy, decide_script};
 pub use builds::{Build, PlannedMember, builds, built};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, library, reuse};
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
+pub use given::Given;
 pub use source::{Files, Shown, project_calls_rust, project_has_script, project_shows, project_shows_tests};
 pub use workspace::{CanCode, CrateCode, Member, Part, Place, SOURCE_FOLDERS, Source, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
 pub use txn::{DEFAULT_PROJECT_WAIT, Project, STATE_DIR, TRANSACTED};

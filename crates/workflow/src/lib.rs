@@ -5,6 +5,7 @@
 //! validates what it chose.
 
 mod archive;
+mod asking;
 mod built;
 mod clear;
 mod consumer;
@@ -14,6 +15,7 @@ mod foreign;
 mod frozen;
 mod can;
 mod kept;
+mod lacks;
 mod laid;
 mod linked;
 mod links;
@@ -50,6 +52,7 @@ pub use rounds::NOT_BUILT;
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use script::{Script, script_record};
 pub use scripts::Ran;
+pub use lacks::{Lack, lack, missing_libraries};
 pub use quick::{Quick, Trial, Written};
 pub use reach::Reach;
 pub use without::{NotProved, PROVE_WHOLE, not_whole};

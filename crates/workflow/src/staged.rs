@@ -236,7 +236,7 @@ impl Staged {
                     continue;
                 }
                 if name == BUILD_FILE && self.written_anew(m)? {
-                    let build = if m.is_built() { rack_project::generate_build_staged(&m.manifest, &self.staging(m)?)? } else { rack_project::generate_build_of_script(&m.manifest, self.code_of(m)?.0.script, self.script_of(m).is_some())? };
+                    let build = if m.is_built() { rack_project::generate_build_staged(&m.manifest, &self.staging(m)?)? } else { rack_project::generate_build_of_script(&m.manifest, self.code_of(m)?.0, self.script_of(m).is_some())? };
                     fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
                     continue;
                 }

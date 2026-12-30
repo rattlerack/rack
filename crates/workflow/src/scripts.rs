@@ -24,43 +24,52 @@ pub(crate) fn needs_another_toolchain(folder: &str, id: &str) -> Error {
     Error::new(Code::InvalidManifest, format!("{file} needs a toolchain that can run a build script, and {id} cannot. Select a newer one with `rack toolchain use`")).with("toolchain", id).with("file", file)
 }
 
-/// Whether the toolchain's library has the crate by which others start programs.
-fn has_process(inst: &Installed) -> Result<bool> {
-    Ok(inst.names()?.crates.contains(rack_project::PROCESS))
-}
-
-/// Refuses a toolchain that lacks what these members need of it: to run the build scripts that they have, and the crate `process` where
-/// their sources name it.
+/// Refuses a toolchain that cannot run the build scripts that these members have.
 pub(crate) fn check_toolchain(top: &std::path::Path, w: &Workspace, inst: &Installed) -> Result<()> {
     for m in &w.members {
         if project_has_script(&top.join(&m.folder))? && !inst.can_run_build_scripts()? {
             return Err(needs_another_toolchain(&m.folder, &inst.id));
         }
     }
-    if !has_process(inst)? {
-        for m in &w.members {
-            if m.shows(top)?.process {
-                let (id, name) = (&inst.id, &m.manifest.name);
-                return Err(Error::new(Code::InvalidManifest, format!("{name} names the crate `process`, which starts programs, and toolchain {id} has none. Select a newer one with `rack toolchain use`")).with("toolchain", id).with("crate", name));
-            }
+    Ok(())
+}
+
+/// The first of the libraries that a crate, its tests or its script is given and this toolchain does not have. Every script is given the one by
+/// which it starts programs, and a toolchain that runs scripts has that.
+fn lacks(given: rack_project::Given, script: bool, inst: &Installed) -> Result<Option<&'static str>> {
+    let has = inst.names()?.crates;
+    let asked = given.own.and(given.tests).and(if script { given.script } else { Default::default() });
+    Ok(asked.iter().find(|l| !has.contains(l.name)).map(|l| l.name))
+}
+
+/// Refuses a toolchain that does not have a library which one of these members is given.
+pub(crate) fn check_libraries(code: &rack_project::CrateCode, inst: &Installed) -> Result<()> {
+    for (name, (shown, _)) in code {
+        if let Some(library) = lacks(shown.given, shown.script, inst)? {
+            return Err(needs_library(name, library, &inst.id));
         }
     }
     Ok(())
 }
 
-/// The same of the cans.
+/// Why a toolchain cannot be used for a crate that names a library which it does not have.
+pub(crate) fn needs_library(name: &str, library: &str, id: &str) -> Error {
+    Error::new(Code::InvalidManifest, format!("{name} uses `{library}` of Rattle's library, and toolchain {id} has none. Select a newer one with `rack toolchain use`")).with("toolchain", id).with("crate", name)
+}
+
+/// Refuses a toolchain that lacks what these cans need of it.
 pub(crate) fn check_toolchain_for_cans(cans: &Cans, inst: &Installed) -> Result<()> {
-    match cans.iter().find(|(_, can)| can.shown.script) {
-        Some((name, _)) if !inst.can_run_build_scripts()? => {
-            Err(Error::new(Code::Resolution, format!("the can {name} has a build script, which toolchain {} cannot run. Select a newer one with `rack toolchain use`", inst.id)).with("toolchain", &inst.id).with("can", name))
-        }
-        _ => match cans.iter().find(|(_, can)| can.shown.process) {
-            Some((name, _)) if !has_process(inst)? => {
-                Err(Error::new(Code::Resolution, format!("the can {name} starts programs by the crate `process`, which toolchain {} does not have. Select a newer one with `rack toolchain use`", inst.id)).with("toolchain", &inst.id).with("can", name))
-            }
-            _ => Ok(()),
-        },
+    for (name, can) in cans {
+        let why = if can.shown.script && !inst.can_run_build_scripts()? {
+            format!("the can {name} has a build script, which toolchain {} cannot run", inst.id)
+        } else if let Some(library) = lacks(can.shown.given, can.shown.script, inst)? {
+            format!("the can {name} uses `{library}` of Rattle's library, which toolchain {} does not have", inst.id)
+        } else {
+            continue;
+        };
+        return Err(Error::new(Code::Resolution, format!("{why}. Select a newer one with `rack toolchain use`")).with("toolchain", &inst.id).with("can", name));
     }
+    Ok(())
 }
 
 /// The members and cans that have a script, of those that the members asked for are built from with their tests: the cans first, each after

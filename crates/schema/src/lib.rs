@@ -15,6 +15,7 @@ mod fields;
 pub mod gourl;
 mod json;
 mod ledger;
+mod libraries;
 mod manifest;
 mod licence;
 pub mod names;
@@ -37,6 +38,7 @@ pub use fields::{FieldError, MAX_URL_LENGTH, address_part, is_uuid, parse_https_
 pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Value, parse};
 pub use ledger::*;
 pub use licence::{Expr, FIRST_LICENCES, MAX_LICENCE_BYTES, Term};
+pub use libraries::{LIBRARIES, Libraries, Library};
 pub use manifest::{LINKS, Manifest, ReadFrom, in_variable, with_tests};
 pub use platforms::*;
 pub use seen::*;

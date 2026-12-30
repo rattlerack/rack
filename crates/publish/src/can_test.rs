@@ -155,10 +155,23 @@ fn test_check_can_takes_a_program() {
         let e = check_can(&tree, &toolchain.manifest).expect_err(what);
         assert!(rule_of(&e) == rule && e.to_string().contains(says), "{what}: {e}");
     }
-    // Its programs may be several, with one in src/main.rt or without: BUILD.bazel has that one alone.
+    // Its programs may be several, with one in src/main.rt or without: BUILD.bazel has the rule of that one alone, and on record what each other is given.
     let several = regenerated(good.set("src/bin/helper.rt", b"fn main() {}\n#[test]\nfn t() {}\n").set("src/bin/on-call/main.rt", b"mod part;\nfn main() {}\n").set("src/bin/on-call/part.rt", b"").set("src/bin/on-call/specs/Allows.antt", b"").set("src/bin/on-call/proofs/deep/Lib.antt", b""));
     let build = |t: &Tree| String::from_utf8(check_can(t, &toolchain.manifest).unwrap().tree.get(rack_project::BUILD_FILE).unwrap().to_vec()).unwrap();
-    assert!(build(&several).contains("name = \"framed\"") && !build(&several).contains("helper") && !build(&several).contains("on_call"));
+    assert!(build(&several).contains("name = \"framed\"") && !build(&several).contains("name = \"helper\"") && !build(&several).contains("name = \"on_call\""));
+    let record = "\nPROGRAMS = {\n    \"helper\": {\n        \"deps\": [],\n        \"test_deps\": [],\n    },\n    \"on_call\": {\n";
+    assert!(build(&several).contains(record), "{}", build(&several));
+    // One that is not there, and one that is not on record, are not what rack writes.
+    let edited = |from: &str, to: &str| {
+        let text = build(&several).replace(from, to);
+        let body = &text[..text.rfind("# rack-generated").unwrap()];
+        several.set(rack_project::BUILD_FILE, format!("{body}# rack-generated sha256:{}\n", rack_project::sha256(body.as_bytes())).as_bytes())
+    };
+    for (from, to) in [("\"helper\": {", "\"other\": {"), ("    \"helper\": {\n        \"deps\": [],\n        \"test_deps\": [],\n    },\n", ""), ("\"deps\": []", "\"deps\": [\"sockets\"]")] {
+        let e = check_can(&edited(from, to), &toolchain.manifest).unwrap_err();
+        assert_eq!(rule_of(&e), RULE_GENERATED, "{from}: {e}");
+    }
+    assert!(check_can(&edited("\"deps\": []", "\"deps\": [\"alloc\", \"process\"]"), &toolchain.manifest).is_ok());
     let mut bare = several.without("src/main.rt");
     for f in several.files.iter().filter(|f| ["specs/", "proofs/", "lemmas/"].iter().any(|top| f.path.starts_with(top))) {
         bare = bare.without(&f.path);

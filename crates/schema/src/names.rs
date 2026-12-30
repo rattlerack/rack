@@ -23,8 +23,8 @@ const KEYWORDS: [&str; 54] = [
     "type", "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// Rattle's module and the crates of its library, in every toolchain so far, but that older ones have no `process`.
-const RATTLE: [&str; 12] = ["access", "alloc", "arena", "bump", "core", "global", "heap", "os", "process", "rattle", "std", "third_party"];
+/// The folder beside the crates of Rattle's library that has what others wrote.
+const THIRD_PARTY: &str = "third_party";
 
 /// Addresses of a release registry that are not a can's, and the words rack uses for its own.
 const RACK: [&str; 5] = ["antt", "can", "cans", "catalog", "rack"];
@@ -66,7 +66,7 @@ pub fn reserved(name: &str) -> Option<&'static str> {
     if name == "rattle" {
         return Some("is Rattle's own Bazel module");
     }
-    if RATTLE.contains(&name) {
+    if name == THIRD_PARTY || crate::LIBRARIES.iter().any(|l| l.name == name) {
         return Some("is a crate of Rattle's library");
     }
     if RACK.contains(&name) {

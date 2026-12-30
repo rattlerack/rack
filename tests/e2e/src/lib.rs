@@ -426,6 +426,7 @@ pub fn scale_libraries(toolchain: &str) -> Vec<Library> {
                 (BTreeMap::new(), patch.to_string())
             };
             libraries.push(Library {
+                given: vec![],
                 build_deps: Default::default(),
                 more: Default::default(),
                 name: format!("scale_{n:03}"),

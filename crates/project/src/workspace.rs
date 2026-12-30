@@ -13,7 +13,8 @@ use rack_schema::{MAX_MANIFEST_BYTES, Manifest, ReadFrom, ToolchainManifest, Wor
 use crate::init::{InitResult, init, new_manifest};
 use crate::manifest::{MANIFEST_FILE, read_bounded, read_manifest_file};
 use crate::txn::Project;
-use crate::generate::{Foreign, Linked, generate_build_of_script, generate_build_over};
+use crate::generate::{Foreign, Linked, generate_build_of_script, generate_build_over, with_programs};
+use crate::given::Given;
 use crate::bins::{BINS, PROOF_FOLDERS, decide_bins, named_by, read_bins, refused};
 use crate::source::{Files, Shown, files_of, names_crates, shows};
 use crate::{Homes, Wait};
@@ -169,7 +170,9 @@ impl Member {
     /// What its files show. `top` is the workspace.
     pub fn shows<'a>(&self, top: impl Into<Files<'a>>) -> Result<Shown> {
         let top = top.into();
-        Ok(Shown { script: top.has_script(&self.folder)?, ..shows(top, &self.sources())? })
+        let build = top.build_file(&self.folder)?;
+        let given = if self.is_bin() { Given::of_program(&build, &self.manifest.name) } else { Given::on_record(&build) };
+        Ok(Shown { script: top.has_script(&self.folder)?, given, ..shows(top, &self.sources())? })
     }
 
     /// The files that a build of it reads, by the places that they have in its crate. `top` is the workspace.
@@ -177,9 +180,11 @@ impl Member {
         files_of(top.into(), &self.sources())
     }
 
-    /// The BUILD.bazel of its package, where it shows this and is linked with that: it has the crate of `src/main.rt`, if there is one.
-    pub fn build_file(&self, shown: Shown, linked: &Linked) -> Result<Vec<u8>> {
-        if self.is_built() { generate_build_over(&self.manifest, shown, linked) } else { generate_build_of_script(self.whole(), shown.script, false) }
+    /// The BUILD.bazel of its package, where it shows this and is linked with that: it has the crate of `src/main.rt`, if there is one, and on record what
+    /// each of the package's `programs` in `src/bin` is given ([`Workspace::programs_given`]).
+    pub fn build_file(&self, shown: Shown, linked: &Linked, programs: &[(String, Given)]) -> Result<Vec<u8>> {
+        let build = if self.is_built() { generate_build_over(&self.manifest, shown, linked)? } else { generate_build_of_script(self.whole(), shown, false)? };
+        Ok(with_programs(build, programs))
     }
 
     /// Whether its sources show a test.
@@ -207,6 +212,8 @@ pub struct Workspace {
     pub members: Vec<Member>,
     /// The members' names, dependencies first.
     pub order: Vec<String>,
+    /// What the compiler was just asked that each crate is given, by its name. It stands in for what their BUILD.bazel files have on record.
+    pub asked: BTreeMap<String, Given>,
 }
 
 /// The path of a member's file from the top.
@@ -371,7 +378,7 @@ impl Workspace {
         let infos = infos(&members);
         let order = decide_workspace(&infos).map_err(|why| refusal(&members, why))?;
         members.sort_by(|a, b| a.folder.cmp(&b.folder));
-        Ok(Workspace { listed, members, order })
+        Ok(Workspace { listed, members, order, asked: BTreeMap::new() })
     }
 
     /// A project in no workspace, as the one member of its own.
@@ -418,7 +425,7 @@ impl Workspace {
             }
         }
         members.sort_by(|a, b| (&a.folder, a.is_bin(), &a.manifest.name).cmp(&(&b.folder, b.is_bin(), &b.manifest.name)));
-        Ok(Workspace { listed: self.listed, members, order })
+        Ok(Workspace { listed: self.listed, members, order, asked: self.asked.clone() })
     }
 
     /// The BUILD.bazel that rack writes for the package of this manifest, alone, with these files. `below` adds the foreign code of the crates below it.
@@ -429,13 +436,20 @@ impl Workspace {
         let shown = m.shows(files)?;
         let mut linked = Linked::alone(&manifest.name, shown);
         below(&mut linked);
-        m.build_file(shown, &linked)
+        m.build_file(shown, &linked, &w.programs_given(&manifest.name, &w.code(files, &CanCode::new())?))
     }
 
     /// Whether a build has the members as modules below a root of rack's own: those of a listed workspace, and the programs of a package that has
     /// several. A project of one crate is the root itself.
     pub fn is_apart(&self) -> bool {
         self.listed || self.members.len() > 1
+    }
+
+    /// What each program of `src/bin` in the package `name` is given, by its crate's name. The workspace is unrolled, and `code` says what its members show.
+    pub fn programs_given(&self, name: &str, code: &CrateCode) -> Vec<(String, Given)> {
+        let mut given: Vec<_> = self.members.iter().filter(|m| m.is_bin() && m.package() == name).map(|m| (m.manifest.name.clone(), code[&m.manifest.name].0.given)).collect();
+        given.sort_by(|a, b| a.0.cmp(&b.0));
+        given
     }
 
     /// The programs of the package `name`, or the library that it is, which a build of the package makes. The workspace is unrolled.
@@ -500,14 +514,17 @@ impl Workspace {
             }
             found
         };
-        Linked { program: reach(ReadFrom::Registry), tests: reach(ReadFrom::Folder) }
+        Linked { program: reach(ReadFrom::Registry), tests: reach(ReadFrom::Folder) }.with_tests_of(shown[name])
     }
 
     /// What the files of each member show, by its name, and the foreign code that it is linked with. `top` is the workspace's folder, and `cans` what
     /// is known of the cans.
     pub fn code<'a>(&self, top: impl Into<Files<'a>>, cans: &CanCode) -> Result<CrateCode> {
         let top = top.into();
-        let shown: BTreeMap<String, Shown> = self.members.iter().map(|m| Ok((m.manifest.name.clone(), m.shows(top)?))).collect::<Result<_>>()?;
+        let mut shown: BTreeMap<String, Shown> = self.members.iter().map(|m| Ok((m.manifest.name.clone(), m.shows(top)?))).collect::<Result<_>>()?;
+        for (name, given) in &self.asked {
+            shown.entry(name.clone()).and_modify(|s| s.given = *given);
+        }
         Ok(shown.iter().map(|(name, s)| (name.clone(), (*s, self.linked(name, &shown, cans)))).collect())
     }
 

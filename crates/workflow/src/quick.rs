@@ -16,6 +16,7 @@ use std::path::Path;
 use rack_bazel::{Confine, GIVEN_PATH, Spec, Tree, build_tree, read_links};
 use rack_failure::{Code, Error, Result};
 use rack_project::{Answer, BUILD_FILE, CheckFacts, MANIFEST_FILE, MODULE_FILE, Of, PartAction, Said, decide_check, decide_part, goes_on, member_path, say};
+use rack_schema::{LIBRARIES, Libraries};
 use rack_toolchain::Inventory;
 use rack_transport::Cancel;
 
@@ -319,21 +320,25 @@ fn written(kept: &Path, name: &str) -> Result<Written> {
 }
 
 /// A crate of nothing, made in the folder `temp`, whose build has the toolchain's own parts prepared as `st` would have them. It is none of
-/// `st`'s crates, so it takes nothing that is said of those. `has_process` says that the toolchain has the crate `process`, which not every crate is
-/// given: this one is, for those that are.
-fn seed(st: &Staged, temp: &Path, has_process: bool) -> Result<Staged> {
+/// `st`'s crates, so it takes nothing that is said of those. It is `given` the libraries that the toolchain has, which not every crate is: they are
+/// prepared here for those that are.
+fn seed(st: &Staged, temp: &Path, given: Libraries) -> Result<Staged> {
     let top = rack_project::init(temp, "seed", "lib", &st.toolchain)?.path;
-    if has_process {
-        let (root, uses) = (top.join("src/lib.rt"), format!("\nuse {}::Command;\n", rack_project::PROCESS));
-        fs::read_to_string(&root).and_then(|text| fs::write(&root, text + &uses)).map_err(io_err("cannot make the crate that the shared part is prepared by"))?;
-    }
     let mut manifest = rack_project::read_manifest(&top)?;
     manifest.const_eval = true;
-    let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest, rack_project::project_shows(&top)?)?)]);
+    let mut shown = rack_project::project_shows(&top)?;
+    shown.given.own = given;
+    let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest, shown)?)]);
     let workspace = rack_project::Workspace::alone(manifest, vec![])?;
     let (state, targets) = (top.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
     let (scripts, code, cans) = Default::default();
     Ok(Staged { top, state, workspace, targets, releases: vec![], cas_dir: None, overrides, expect: None, results: None, scripts, code, cans, ..st.clone() })
+}
+
+/// The libraries that the toolchain has, but for those that every crate is given.
+fn libraries_of(st: &Staged, inventory: &Inventory) -> Libraries {
+    let has = |name: &str| inventory.contains_key(&format!("{}/library/{name}/BUILD.bazel", st.toolchain.bazel.module));
+    LIBRARIES.iter().filter(|l| has(l.name)).filter_map(|l| Libraries::named(l.name)).collect()
 }
 
 /// The folder of the crate checked, among those of the modules that its trial reads.
@@ -361,9 +366,9 @@ impl<'a> Quick<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(st: &'a Staged, inventory: &'a Inventory, check_toolchain: &'a dyn Fn() -> Result<()>, prepared: &Path, toolchain_sha256: &str, lock: &[u8], say: &'a dyn Fn(&str)) -> Result<Quick<'a>> {
         // Raised when what a part holds changes.
-        let format = 4;
+        let format = 5;
         let listed: String = inventory.iter().map(|(path, digest)| format!("{digest}  {path}\n")).collect();
-        let toolchain_key = rack_project::sha256(format!("{format}\n{toolchain_sha256}\n{listed}").as_bytes());
+        let toolchain_key = rack_project::sha256(format!("{format}\n{toolchain_sha256}\n{:?}\n{listed}", libraries_of(st, inventory)).as_bytes());
         let kept = st.state.join("check");
         // Each member of a workspace has its own.
         let kept = if st.workspace.is_apart() { kept.join(&st.targets[0]) } else { kept };
@@ -484,8 +489,7 @@ impl<'a> Quick<'a> {
     fn make_shared(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.shared.workshop()?;
         let result = (|| {
-            let process = format!("{}/library/{}/", self.st.toolchain.bazel.module, rack_project::PROCESS);
-            let st = seed(self.st, &temp, self.inventory.keys().any(|file| file.starts_with(&process)))?;
+            let st = seed(self.st, &temp, libraries_of(self.st, self.inventory))?;
             let made = prepare(cancel, s, &st, &st.stage(s.root())?, &temp.join("out"))?;
             self.shared.put(&made.modules, &made.links)
         })();
@@ -963,7 +967,7 @@ mod tests {
         fs::write(top.join("build.rt"), "fn main() {}").unwrap();
         let mut st = crate::members_test::staged(&top, &["app"]);
         st.scripts.insert("app".into(), crate::script::of(&st.state, "app"));
-        let seeded = seed(&st, home.path(), false).unwrap();
+        let seeded = seed(&st, home.path(), Libraries::default()).unwrap();
         assert_eq!(seeded.targets, ["seed"]);
         // Its stage has its own files, and nothing of app's.
         let stage = seeded.stage("").unwrap();
@@ -973,8 +977,8 @@ mod tests {
         // A project keeps no copy of anything of the toolchain's, so what only some crates use of it has to be here too.
         let other = home.path().join("other");
         fs::create_dir(&other).unwrap();
-        let seeded = seed(&st, &other, true).unwrap();
-        assert!(fs::read_to_string(stage_file(&seeded)).unwrap().contains("\"@rattle//library/process\""));
+        let seeded = seed(&st, &other, ["arena", "process"].into_iter().filter_map(Libraries::named).collect()).unwrap();
+        assert!(fs::read_to_string(stage_file(&seeded)).unwrap().contains("        \"@rattle//library/arena\",\n        \"@rattle//library/process\",\n"));
     }
 
     /// The BUILD.bazel that a stage of this has.
