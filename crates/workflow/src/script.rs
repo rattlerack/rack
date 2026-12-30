@@ -620,6 +620,27 @@ impl Script {
         Ok(found)
     }
 
+    /// The dynamic libraries that it made, by the folder of OUT_DIR where it has the linker look for them, and then by name: a program that is linked
+    /// with one looks for it as it starts. Cargo has `cargo run` and `cargo test` find them there. One that it found elsewhere is not among them.
+    pub(crate) fn dynamic_libraries(&self) -> Result<BTreeMap<String, BTreeMap<String, PathBuf>>> {
+        let said = self.said()?;
+        let folders: Vec<&str> = values(&said, "rustc-link-search").filter_map(|value| {
+            let folder = value.split_once('=').map_or(value, |(_, folder)| folder).strip_prefix(OUT_DIR)?.trim_matches('/');
+            (folder.split('/').next() != Some(LIBRARIES)).then_some(folder)
+        }).collect();
+        let mut found: BTreeMap<String, BTreeMap<String, PathBuf>> = BTreeMap::new();
+        if folders.is_empty() {
+            return Ok(found);
+        }
+        for (at, path) in self.files()? {
+            let (folder, name) = at.rsplit_once('/').unwrap_or(("", &at));
+            if folders.contains(&folder) && (name.ends_with(".so") || name.contains(".so.") || name.ends_with(".dylib")) {
+                found.entry(folder.into()).or_default().insert(name.into(), path);
+            }
+        }
+        Ok(found)
+    }
+
     /// The warnings that its last run gave.
     pub(crate) fn warnings(&self) -> Result<Vec<String>> {
         Ok(values(&self.said()?, "warning").map(String::from).collect())

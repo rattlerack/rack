@@ -47,6 +47,9 @@ pub struct Workspace {
     /// A script, by its path inside the sandbox ([`Confine::root`] comes before it), that runs each test program
     /// in its place, to choose among its tests. What is built does not depend on it.
     pub run_under: Option<String>,
+    /// Folders inside the sandbox ([`Confine::root`] comes before each) with dynamic libraries that a build script made, where the tests'
+    /// programs find them ([`crate::loader_path`]).
+    pub loads_from: Vec<String>,
     /// Whether what a target has checked beside its files is part of a build: the tests' proofs of a program, and with them
     /// those of every library below it.
     pub validations: bool,
@@ -288,6 +291,9 @@ impl Workspace {
         }
         if let Some(script) = self.run_under.as_ref().filter(|_| command == "test") {
             argv.push(format!("--run_under={root}{script}"));
+        }
+        if let Some((name, value)) = crate::loader_path(&self.manifest.target, root, &self.loads_from).filter(|_| command == "test") {
+            argv.push(format!("--test_env={name}={value}"));
         }
         argv.push("--".into());
         argv.extend(targets.iter().cloned());
@@ -967,10 +973,25 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::BUILD_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, loads_from: vec![], validations: true, proof_files: None, compiles_library: false };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
+    }
+
+    /// The tests' programs alone are told, so that no step of a build is another for it.
+    #[test]
+    fn tests_find_the_libraries_that_a_script_made() {
+        let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
+        let mut w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, loads_from: vec![], validations: true, proof_files: None, compiles_library: false };
+        let told = |w: &Workspace, command: &str| w.argv("/r", command, &["//:a".into()]).into_iter().filter(|a| a.starts_with("--test_env=")).collect::<Vec<_>>();
+        let none = told(&w, "test");
+        w.loads_from = vec!["/scratch/a".into(), "/scratch/b".into()];
+        assert_eq!(told(&w, "test"), [none.clone(), vec!["--test_env=LD_LIBRARY_PATH=/r/scratch/a:/r/scratch/b".into()]].concat());
+        assert_eq!(told(&w, "build"), none);
+        let of = |target: &str| crate::loader_path(target, "", &w.loads_from).unwrap();
+        assert_eq!(of(rack_schema::MACOS_ARM64), ("DYLD_FALLBACK_LIBRARY_PATH".into(), "/scratch/a:/scratch/b:/usr/local/lib:/usr/lib".into()));
+        assert_eq!(crate::loader_path("", "", &[]), None);
     }
 
     /// The option comes after the toolchain's own flags, which turn it off, and only where results are given.
@@ -992,7 +1013,7 @@ mod tests {
             progress: Default::default(),
             results: None,
             shared: None,
-            run_under: None,
+            run_under: None, loads_from: vec![],
             validations: true,
             proof_files: None,
             compiles_library: false,
@@ -1104,7 +1125,7 @@ mod tests {
         const CUT: &str = "{\"finished\":{\"exit";
         const NO_SPACE: &str = "error: cannot write a.theorem: No space left on device\n";
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::BUILD_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, loads_from: vec![], validations: true, proof_files: None, compiles_library: false };
         let dir = std::env::temp_dir().join(format!("rack-bazel-room-{}", std::process::id()));
         let ran = |ends: &Ends| {
             let _ = std::fs::remove_dir_all(&dir);

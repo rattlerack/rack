@@ -48,5 +48,6 @@ pub use sandbox::{Sandbox, find_bwrap};
 #[cfg(target_os = "linux")]
 pub use seccomp::user_namespace_filter;
 pub use spec::{
+    loader_path,
     BUILD_LIMITS, CAS_PATH, Confine, GATHERED, GIVEN_PATH, Gather, HOME_PATH, INPUT_PATH, Limits, MemoryBy, Over, PROBE_LIMITS, PROGRAMS_PATH, RUN_LIMITS, RunResult, SCRATCH, SCRATCH_PATH, SIZES, Sink, Spec, Started, TEMP_PATH, TOOLCHAIN_PATH, Tree, WORKSPACE_PATH, look_path, read_links, unfinished, without_root,
 };

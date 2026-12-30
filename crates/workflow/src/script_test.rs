@@ -25,10 +25,12 @@ pub(crate) struct Machine {
     read: Arc<Mutex<BTreeMap<String, String>>>,
     /// The names of the files that the last program was started among.
     pub started: Arc<Mutex<Vec<String>>>,
+    /// The variables that it was started with, or those of the last tests, beside the sandbox's own.
+    told: Arc<Mutex<Vec<String>>>,
 }
 
 pub(crate) fn machine() -> Machine {
-    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default(), started: Default::default() }
+    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default(), started: Default::default(), told: Default::default() }
 }
 
 fn files(dir: &Path, rel: &str, out: &mut BTreeMap<String, String>) {
@@ -46,6 +48,14 @@ impl Confine for Machine {
             let mut names: Vec<String> = fs::read_dir(stage).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
             names.sort();
             *self.started.lock().unwrap() = names;
+            // What it finds in each folder that a variable names.
+            let holds = |folder: &str| {
+                let rel = folder.strip_prefix(rack_bazel::WORKSPACE_PATH).unwrap().trim_start_matches('/');
+                let mut names: Vec<String> = fs::read_dir(stage.join(rel)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+                names.sort();
+                names.join(" ")
+            };
+            *self.told.lock().unwrap() = spec.env.iter().map(|(name, value)| format!("{name}: {}", value.split(':').map(holds).collect::<Vec<_>>().join(", "))).collect();
             announce();
             return Ok(RunResult { started: true, ..RunResult::default() });
         }
@@ -68,6 +78,9 @@ impl Confine for Machine {
             let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{{"key":"rattle@_","name":"rattle","dependencies":[]}}{members}]}}"#);
             spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
             return Ok(RunResult::default());
+        }
+        if spec.command.iter().any(|w| w == "test") {
+            *self.told.lock().unwrap() = spec.command.iter().filter_map(|w| w.strip_prefix("--test_env=")).filter(|w| w.starts_with("LD_")).map(String::from).collect();
         }
         if programs.is_empty() {
             if !spec.command.iter().any(|w| w == "mod") {
@@ -717,4 +730,25 @@ fn a_script_runs_again_when_one_that_it_is_told_by_left_something_else() {
     assert_eq!(ran(), "floor mid");
     let seen = f.at(&top, "scripts/mid").join("out/seen");
     assert_eq!(fs::read_to_string(seen).unwrap(), "two");
+}
+
+// As `cargo run` and `cargo test` have it: a folder of OUT_DIR alone, and only one where the linker was to look.
+#[test]
+fn a_program_finds_the_dynamic_libraries_that_its_script_made() {
+    let s = over_c("mkdir -p \"$OUT_DIR/lib\" \"$OUT_DIR/other\"; echo a > \"$OUT_DIR/lib/libf.so.1\"; ln -sf libf.so.1 \"$OUT_DIR/lib/libf.so\"; echo a > \"$OUT_DIR/lib/libf.a\"; echo a > \"$OUT_DIR/other/libg.so\"\necho cargo::rustc-link-search=native=$OUT_DIR/lib; echo cargo::rustc-link-search=/usr/lib; echo cargo::rustc-link-lib=dylib=f; echo cargo::rerun-if-changed=build.rt");
+    let silent = || -> rack_bazel::Sink { Arc::new(Mutex::new(vec![])) };
+    s.on(|e, dir| run(e, dir, &Pick::Here, false, &[], silent(), silent())).0.unwrap();
+    assert_eq!(*s.m.told.lock().unwrap(), ["LD_LIBRARY_PATH: libf.so libf.so.1"]);
+    s.on(|e, dir| test(e, dir, &Pick::Here, false, None, false)).0.unwrap();
+    assert_eq!(*s.m.told.lock().unwrap(), ["LD_LIBRARY_PATH=/scratch/workspace/.rack/ran/out/lib"]);
+
+    // With a static library there is nothing to find, and the program's variables are as ever. One from elsewhere is the computer's own matter.
+    let elsewhere = s.f.temp("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("libf.so"), "a").unwrap();
+    for script in ["echo a > \"$OUT_DIR/libf.a\"; echo cargo::rustc-link-search=$OUT_DIR; echo cargo::rustc-link-lib=static=f".to_string(), format!("echo cargo::rustc-link-search={}; echo cargo::rustc-link-lib=dylib=f", elsewhere.display())] {
+        s.script(&script);
+        s.on(|e, dir| run(e, dir, &Pick::Here, false, &[], silent(), silent())).0.unwrap();
+        assert!(s.m.told.lock().unwrap().is_empty(), "{script}");
+    }
 }

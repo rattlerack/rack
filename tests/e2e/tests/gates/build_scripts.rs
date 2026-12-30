@@ -147,6 +147,16 @@ pub fn a_build_script_compiles_c_that_the_program_calls() -> Outcome {
     a.cli(&rack, &app, 0, &["build"]);
     assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
     a.cli(&rack, &app, 0, &["test"]);
+
+    // A dynamic library that the script makes is found as the program and its tests start. On a Mac the tests do not find it.
+    let dynamic = COMPILES.replacen("\"-c\", \"sum.c\", \"-o\", object.as_str()", "\"-shared\", \"-fPIC\", \"sum.c\", \"-o\", object.as_str()", 1).replacen("/sum.o", if cfg!(target_os = "macos") { "/libsum.dylib" } else { "/libsum.so" }, 1);
+    let dynamic = dynamic.replacen("    run(Command::new(\"ar\").args([\"crs\", format!(\"{out}/libsum.a\").as_str(), object.as_str()]));\n", "", 1).replacen("static=sum", "dylib=sum", 1);
+    fs::write(app.join("build.rt"), dynamic).unwrap();
+    a.cli(&rack, &app, 0, &["build"]);
+    assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
+    if cfg!(not(target_os = "macos")) {
+        a.cli(&rack, &app, 0, &["test"]);
+    }
     fs::write(app.join("build.rt"), COMPILES).unwrap();
 
     // Where C calls back, the program is built and said to be unchecked as a whole.
