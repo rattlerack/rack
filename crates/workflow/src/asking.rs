@@ -186,7 +186,8 @@ pub(crate) fn asked_now(e: &Env, s: &dyn Confine, st: &Staged, inst: &Installed)
 pub(crate) fn another_on_record(given: &BTreeMap<String, Given>) -> Error {
     let of = |(name, given): (&String, &Given)| {
         let list = |l: Libraries| l.iter().map(|l| format!("`{}`", l.name)).collect::<Vec<_>>().join(", ");
-        let parts = [("", given.own), ("its tests ", given.tests), ("its build script ", given.script)].into_iter().filter(|(_, l)| !l.is_empty()).map(|(who, l)| format!("{who}{}", list(l)));
+        let of_script = given.script.without(Given::every_scripts());
+        let parts = [("", given.own), (" for its tests", given.tests), (" for its build script", of_script)].into_iter().filter(|(_, l)| !l.is_empty()).map(|(who, l)| format!("{}{who}", list(l)));
         let parts: Vec<String> = parts.collect();
         format!("{name} needs {}", if parts.is_empty() { "none beside std".into() } else { parts.join(", ") })
     };

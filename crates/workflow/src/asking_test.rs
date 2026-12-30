@@ -264,3 +264,13 @@ fn each_program_of_a_package_is_asked_for_by_itself() {
     a.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap();
     assert!(a.s.read(".rack/members/helper/BUILD.bazel").unwrap().contains("library/heap"));
 }
+
+// Every build script has `process`, so it is no news of a crate, least of all of one that has no script.
+#[test]
+fn a_refused_can_is_told_what_its_record_lacks_and_nothing_else() {
+    let said = |given: Given| crate::asking::another_on_record(&[("wire".to_string(), given)].into()).message;
+    let script = |names: &[&str]| set(names).and(Given::every_scripts());
+    assert!(said(Given { script: script(&[]), ..of(&["alloc"], &["arena"]) }).contains(": wire needs `alloc`, `arena` for its tests. Run `rack lock`"));
+    assert!(said(Given { script: script(&["heap"]), ..of(&[], &[]) }).contains(": wire needs `heap` for its build script. Run `rack lock`"));
+    assert!(said(Given { script: script(&[]), ..of(&[], &[]) }).contains(": wire needs none beside std. Run `rack lock`"));
+}
