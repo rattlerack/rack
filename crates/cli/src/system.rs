@@ -106,10 +106,11 @@ fn as_person(rack: &Path, p: &Person, getenv: &dyn Fn(&str) -> Option<OsString>,
     c
 }
 
-/// What the person's rack built, and the status that it ended with. It has said on the terminal what it did.
+/// What the person's rack built, and the status that it ended with. It has said on the terminal what it did, but where root's answers in
+/// records alone, which then has why it failed too.
 fn built_by(s: &Session, mut c: Command) -> Result<(Vec<u8>, i32)> {
     let failed = |e| Error::wrap(Code::Io, e, "cannot start the build as the person behind sudo");
-    let mut child = c.stdin(Stdio::inherit()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().map_err(failed)?;
+    let mut child = c.stdin(Stdio::inherit()).stdout(Stdio::piped()).stderr(if s.global.asked.json { Stdio::null() } else { Stdio::inherit() }).spawn().map_err(failed)?;
     let mut out = child.stdout.take().expect("its output is a pipe");
     let reads = std::thread::spawn(move || {
         let mut data = vec![];

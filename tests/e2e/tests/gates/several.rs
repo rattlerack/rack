@@ -203,6 +203,7 @@ pub fn a_program_for_the_whole_computer_makes_user_namespaces() -> Outcome {
     let sudo = |args: &[&str]| {
         let out = Command::new("sudo").arg("-n").args(args).current_dir(&app).output().expect("sudo");
         println!("sudo {}: {}\n{}", args.join(" "), out.status, last_lines(&String::from_utf8_lossy(&out.stderr), 30));
+        assert!(!args.contains(&"--json") || out.stderr.is_empty(), "it said more than its answer");
         (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap())
     };
     let own = "/usr/local/bin/rack-e2e";
@@ -219,6 +220,12 @@ pub fn a_program_for_the_whole_computer_makes_user_namespaces() -> Outcome {
     let e = by_root(loose.to_str().unwrap(), 2, &["install", "--system", "--path", "."]);
     assert!(text(&e["message"]).contains("others could change it"), "{e}");
     assert_eq!(sudo(&["install", "-m", "755", rack.to_str().unwrap(), own]).0, 0);
+    // The user's rack keeps to their own home, and finds the toolchain's archive in its cache there.
+    let cached = Path::new(&std::env::var_os("HOME").unwrap()).join(".cache/rattlerack/cas/sha256");
+    std::os::unix::fs::DirBuilderExt::mode(fs::DirBuilder::new().recursive(true), 0o700).create(&cached).unwrap();
+    for archive in fs::read_dir(a.home.join("cache/rattlerack/cas/sha256")).unwrap().map(|e| e.unwrap()) {
+        fs::copy(archive.path(), cached.join(archive.file_name())).unwrap();
+    }
 
     let there = Path::new("/opt/rattlerack/programs/boxed");
     let boxed = || Command::new("/usr/local/bin/boxed").status().unwrap().code();
