@@ -1,2 +1,2 @@
 error: install needs NAME[@VERSION]
-hint: usage: rack install [NAME[@VERSION]] [--path DIR] [--force] [--verify] [--list]
+hint: usage: rack install [NAME[@VERSION]] [--path DIR] [--force] [--verify] [--system] [--list]
