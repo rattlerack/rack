@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Outcome, SyntheticToolchain, record};
+use rack_registrytest::{Catalog, Origin, Outcome, SyntheticToolchain, record};
 use rack_schema::Status;
 
 /// The program of Rattle's tests whose claim its recheck has.
@@ -32,50 +32,83 @@ fn recheck(rattle: &Path, core: &Path, antt: &Path, kept: &Path, output: &str, w
     ran
 }
 
+/// A user whose rack has the real toolchain from a catalog of its own, with the folder that their projects are in.
+struct User {
+    rack: PathBuf,
+    toolchain: String,
+    a: Place,
+    work: PathBuf,
+    // They last as long as the user does.
+    _site: Site,
+    _origin: Origin,
+}
+
+impl User {
+    fn new(name: &str) -> Result<User, String> {
+        let (rack, archive) = real_toolchain()?;
+        let origin = public_origin()?;
+        let (manifest, issued) = (manifest_of(&archive), a_minute_ago());
+        let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
+        let other = SyntheticToolchain::new("0.9.0");
+        let other = record(&other.manifest, &other.archive(), Status::Active, issued);
+        deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: vec![], files: vec![], before: None });
+        // The host needs its memory for the proofs.
+        drop(archive);
+        let site = Site::new(name, &origin);
+        let a = site.place("a");
+        a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
+        a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
+        let work = a.work();
+        Ok(User { rack, toolchain: manifest.id, a, work, _site: site, _origin: origin })
+    }
+
+    /// Makes the program `name` of the sources in `source`, and has rack verify it and keep its proof files in the folder that this returns.
+    /// The list for a recheck names the logic, the library and the program's own steps, and each folder in it holds a file.
+    fn verify(&self, name: &str, source: &Path) -> PathBuf {
+        self.a.cli(&self.rack, &self.work, 0, &["init", name, "--kind", "bin"]);
+        let project = self.work.join(name);
+        for folder in ["src", "specs", "proofs"] {
+            fs::remove_dir_all(project.join(folder)).unwrap();
+            copy_into(&[source.join(folder)], &project);
+        }
+        self.a.cli(&self.rack, &project, 0, &["lock"]);
+        let kept = self.work.join("kept");
+        let started = Instant::now();
+        let verified = self.a.cli(&self.rack, &project, 0, &["verify", "--proof-files", kept.to_str().unwrap()]);
+        assert!(verified["proofsChecked"] == true && verified["proofFilesPath"] == kept.to_str().unwrap(), "{verified}");
+        let all = files(&kept);
+        let bytes: u64 = all.keys().map(|f| fs::metadata(kept.join(f)).unwrap().len()).sum();
+        eprintln!("verify kept {} files of {} MB after {} s", all.len(), bytes / 1_000_000, started.elapsed().as_secs());
+        let list = fs::read_to_string(kept.join(format!("{name}.order"))).unwrap();
+        let steps: Vec<&str> = list.lines().collect();
+        assert!(steps[0] == "rattle/bazel/checked_linux_logic" && steps[steps.len() - 2..] == [format!("{name}/{name}.theorem.cache"), format!("{name}/{name}.verdict.cache")], "{list}");
+        assert!(steps.contains(&"rattle/library/core/core.theorem.cache") && steps.contains(&"rattle/library/std/std.contracts.cache"), "{list}");
+        for step in steps {
+            assert!(all.keys().any(|f| f.starts_with(step)), "{step} holds no file");
+        }
+        let beside: Vec<_> = fs::read_dir(&self.work).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != name && n != "kept").collect();
+        assert!(beside.is_empty(), "verify left {beside:?} beside the folder");
+        kept
+    }
+}
+
+/// rack verify keeps the proof files of a small program with the real toolchain. It proves the library, for which it needs 20 GB of memory.
+pub fn verify_keeps_the_proof_files() -> Outcome {
+    let user = User::new("e2e-keeps-proof-files")?;
+    user.verify("echo", &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/echo"));
+    Ok(())
+}
+
 pub fn rattle_checks_the_kept_proof_files_again() -> Outcome {
-    let (rack, archive) = real_toolchain()?;
     let given = |name: &str| std::env::var_os(name).map(|path| PathBuf::from(path).canonicalize().unwrap_or_else(|e| panic!("{name}: {e}")));
     let (Some(rattle), Some(core)) = (given("RACK_E2E_RATTLE"), given("RACK_E2E_ANTT_CORE")) else {
         return Err("needs RACK_E2E_RATTLE, the folder rattle of the source that the toolchain is built from, and RACK_E2E_ANTT_CORE, the antt-core built from that source".into());
     };
-    let origin = public_origin()?;
-    let (manifest, issued) = (manifest_of(&archive), a_minute_ago());
-    let toolchain = publish_toolchain(&origin, &manifest, &archive, issued);
-    let other = SyntheticToolchain::new("0.9.0");
-    let other = record(&other.manifest, &other.archive(), Status::Active, issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![toolchain, other], cans: vec![], files: vec![], before: None });
-    // The host needs its memory for the proofs.
-    drop(archive);
-    let site = Site::new("e2e-proof-files", &origin);
-    let a = site.place("a");
-    a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
-    a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
+    let user = User::new("e2e-proof-files")?;
+    let kept = user.verify(PROGRAM, &rattle.join("tests/programs").join(PROGRAM));
 
-    let work = a.work();
-    a.cli(&rack, &work, 0, &["init", PROGRAM, "--kind", "bin"]);
-    let project = work.join(PROGRAM);
-    let source = rattle.join("tests/programs").join(PROGRAM);
-    for folder in ["src", "specs", "proofs"] {
-        fs::remove_dir_all(project.join(folder)).unwrap();
-        copy_into(&[source.join(folder)], &project);
-    }
-    a.cli(&rack, &project, 0, &["lock"]);
-
-    let kept = work.join("kept");
-    let started = Instant::now();
-    let verified = a.cli(&rack, &project, 0, &["verify", "--proof-files", kept.to_str().unwrap()]);
-    assert!(verified["proofsChecked"] == true && verified["proofFilesPath"] == kept.to_str().unwrap(), "{verified}");
-    let all = files(&kept);
-    let bytes: u64 = all.keys().map(|f| fs::metadata(kept.join(f)).unwrap().len()).sum();
-    eprintln!("verify kept {} files of {} MB after {} s", all.len(), bytes / 1_000_000, started.elapsed().as_secs());
-    let list = fs::read_to_string(kept.join(format!("{PROGRAM}.order"))).unwrap();
-    let steps: Vec<&str> = list.lines().collect();
-    assert!(steps[0] == "rattle/bazel/checked_linux_logic" && steps[steps.len() - 2..] == ["cat/cat.theorem.cache", "cat/cat.verdict.cache"], "{list}");
-    assert!(steps.contains(&"rattle/library/core/core.theorem.cache") && steps.contains(&"rattle/library/std/std.contracts.cache"), "{list}");
-    let beside: Vec<_> = fs::read_dir(&work).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != PROGRAM && n != "kept").collect();
-    assert!(beside.is_empty(), "verify left {beside:?} beside the folder");
-
-    let antt = a.home.join("data/rattlerack/toolchains").join(&manifest.id).join("bin/antt");
+    let antt = user.a.home.join("data/rattlerack/toolchains").join(&user.toolchain).join("bin/antt");
+    let work = &user.work;
     let (made, rechecks) = (work.join("rechecked"), work.join("rechecks"));
     fs::create_dir(&rechecks).unwrap();
     let whole = recheck(&rattle, &core, &antt, &kept, made.to_str().unwrap(), &rechecks.join("whole"));

@@ -7,7 +7,8 @@
 //! - `embeds_the_fixture_root` runs anywhere, with `RACK_E2E_RACK`;
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
 //! - `published_cans_take_another_toolchain` needs a second real toolchain too, in `RACK_E2E_ARCHIVE_BEFORE`;
-//! - `rattle_checks_the_kept_proof_files_again` needs Rattle's source and the antt-core built from it too;
+//! - `verify_keeps_the_proof_files` needs 20 GB of memory;
+//! - `rattle_checks_the_kept_proof_files_again` needs that and Rattle's source and the antt-core built from it too;
 //! - the others build with the real toolchain on a supported host, and are skipped elsewhere.
 
 mod consumer;
@@ -38,7 +39,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 19] = [
+    let tests: [Test; 20] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -47,6 +48,7 @@ fn main() {
         ("a_workspace_builds_from_one_lock", workspace::a_workspace_builds_from_one_lock),
         ("cans_of_the_tests_are_spared_to_a_user", test_dependencies::cans_of_the_tests_are_spared_to_a_user),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
+        ("verify_keeps_the_proof_files", proof_files::verify_keeps_the_proof_files),
         ("rattle_checks_the_kept_proof_files_again", proof_files::rattle_checks_the_kept_proof_files_again),
         ("a_failure_says_what_failed_and_where", failures::a_failure_says_what_failed_and_where),
         ("what_the_skills_say_holds_on_the_toolchain", skills::what_the_skills_say_holds_on_the_toolchain),
