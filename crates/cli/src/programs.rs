@@ -61,7 +61,7 @@ pub(crate) fn install(s: &Session) -> Result<Came> {
 /// Builds the program `given`, or that of the project `path`, and puts it in place or hands it over, as `opts` has it.
 pub(crate) fn built(s: &Session, given: Option<&str>, path: Option<&Path>, opts: InstallOptions) -> Result<InstallResult> {
     if let Some(dir) = path {
-        return rack_workflow::install_project(&workflow_env(s.ctx, s.manager()?)?, dir, s.line.one("bin"), opts);
+        return rack_workflow::install_project(&workflow_env(s.ctx, s.manager()?)?, dir, s.line.one("path").unwrap_or("."), s.line.one("bin"), opts);
     }
     let given = given.map_or_else(|| s.typed("program", "The program to install", "NAME, or NAME@VERSION"), |g| Ok(g.to_string()))?;
     let (name, version) = rack_workflow::parse_release(&given)?;

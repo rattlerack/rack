@@ -35,7 +35,7 @@ fn several() -> Scripted {
 }
 
 fn install(s: &Scripted) -> Result<InstallResult> {
-    s.on(|e, dir| install_project(e, dir, None, InstallOptions::default())).0
+    s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions::default())).0
 }
 
 fn set_version(s: &Scripted, version: &str) {
@@ -102,9 +102,9 @@ fn each_program_is_a_command_where_none_has_the_name_of_the_package() {
     let listed = s.on(|e, _| programs_list(e, None)).0.unwrap().remove(0);
     assert_eq!((listed.name.as_str(), listed.command, listed.other_commands, listed.state), ("app", r.command, vec!["inner".to_string()], State::Whole));
 
-    let one = s.on(|e, dir| install_project(e, dir, Some("inner"), InstallOptions::default())).0.unwrap();
+    let one = s.on(|e, dir| install_project(e, dir, ".", Some("inner"), InstallOptions::default())).0.unwrap();
     assert_eq!((one.command, one.other_commands.len(), fs::symlink_metadata(bin.join("helper")).is_err()), (bin.join("inner"), 0, true));
-    want_code("no such program", s.on(|e, dir| install_project(e, dir, Some("outer"), InstallOptions::default())).0, Code::InvalidArgument, "app has no program outer: there are helper, inner");
+    want_code("no such program", s.on(|e, dir| install_project(e, dir, ".", Some("outer"), InstallOptions::default())).0, Code::InvalidArgument, "app has no program outer: there are helper, inner");
     s.on(|e, _| uninstall(e, "app")).0.unwrap();
     assert!(fs::symlink_metadata(bin.join("inner")).is_err());
 }
@@ -161,7 +161,7 @@ fn with_apparmor(s: &Scripted, restricts: bool) -> PathBuf {
 
 /// What the person's rack writes, and what root makes of it.
 fn install_for_everybody(s: &Scripted, namespaces: bool) -> Result<(InstallResult, LeaveGiven)> {
-    let built = s.on(|e, dir| install_project(e, dir, None, InstallOptions { hand_over: true, ..Default::default() })).0?;
+    let built = s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions { hand_over: true, ..Default::default() })).0?;
     let mut data = vec![];
     hand_over(&mut data, &built)?;
     let taken = take_over(&mut &data[..])?;
@@ -213,7 +213,7 @@ fn no_profile_is_written_where_none_is_needed() {
 #[test]
 fn what_is_handed_over_is_held_to_its_folder() {
     let s = several();
-    let built = s.on(|e, dir| install_project(e, dir, None, InstallOptions { hand_over: true, ..Default::default() })).0.unwrap();
+    let built = s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions { hand_over: true, ..Default::default() })).0.unwrap();
     let mut good = vec![];
     hand_over(&mut good, &built).unwrap();
     assert_eq!(take_over(&mut &good[..]).unwrap().parcel.unwrap().files, built.parcel.unwrap().files);

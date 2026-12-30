@@ -479,10 +479,22 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
     Ok(Made { laid, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
 }
 
+/// The refusal to install a workspace, which its author wrote as `written`: one package is installed, by its own folder.
+fn not_one_package(w: &Workspace, written: &str) -> Error {
+    let at = |folder: &str| Path::new(written).join(folder).display().to_string().trim_start_matches("./").to_string();
+    let programs: Vec<String> = w.members.iter().filter(|m| m.manifest.kind == "bin").map(|m| format!("`--path {}` for {}", at(&m.folder), m.manifest.name)).collect();
+    let how = if programs.is_empty() { "none of its members is a program".into() } else { format!("write {}", programs.join(", or ")) };
+    Error::new(Code::InvalidArgument, format!("{written} is a workspace, and one package is installed, by its own folder: {how}"))
+}
+
 /// Installs the programs of a project, or the one named `bin`, with what its build script left for that, from its lock (rack install --path DIR).
-pub fn install_project(e: &Env, dir: &Path, bin: Option<&str>, opts: InstallOptions) -> Result<InstallResult> {
+/// `written` is the folder as whoever asks wrote it.
+pub fn install_project(e: &Env, dir: &Path, written: &str, bin: Option<&str>, opts: InstallOptions) -> Result<InstallResult> {
     let place = rack_project::locate(dir)?;
     let w = place.read()?;
+    if place.here.is_none() {
+        return Err(not_one_package(&w, written));
+    }
     let name = crate::pick::picked_one(&place, &w, &Pick::Here, "rack install --path")?;
     let m = w.by_name(&name).expect("a picked member").manifest.clone();
     check_program(&m, || "`rack can prepare` makes a library's can".into())?;

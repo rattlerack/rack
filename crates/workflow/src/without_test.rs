@@ -292,7 +292,7 @@ fn a_program_that_leaves_this_platform_out_is_refused_before_it_is_built() {
 #[test]
 fn a_projects_program_is_installed_by_the_same_rule() {
     let p = MacProject::new();
-    let with = |opts: InstallOptions| on(&p, |e| install_project(e, &p.dir, None, opts).unwrap()).0;
+    let with = |opts: InstallOptions| on(&p, |e| install_project(e, &p.dir, ".", None, opts).unwrap()).0;
     let r = with(InstallOptions::default());
     assert!(r.installed && !r.proved && r.not_proved.len() == 1, "{r:?}");
     let r = with(InstallOptions { verify: true, ..Default::default() });
@@ -322,7 +322,7 @@ fn a_can_of_the_tests_with_no_proofs_here_costs_the_program_no_verdict() {
     let sink = || Arc::new(Mutex::new(Vec::<u8>::new()));
     let (_, _, said) = on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], sink(), sink()));
     assert!(said.contains("uses the program built at") && !said.contains("is not proved"), "{said}");
-    let (installed, _, _) = on(&p, |e| install_project(e, &p.dir, None, InstallOptions::default()).unwrap());
+    let (installed, _, _) = on(&p, |e| install_project(e, &p.dir, ".", None, InstallOptions::default()).unwrap());
     assert!(installed.not_proved.is_empty(), "{installed:?}");
 }
 

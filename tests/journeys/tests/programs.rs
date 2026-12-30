@@ -154,7 +154,7 @@ fn what_cannot_be_installed_is_told_before_anything_is_built() {
         (&["install", "framed", "--list"], 2, "exclude each other"),
         (&["install", "--path", "app", "framed"], 2, "exclude each other"),
         (&["install", "--path", "frames"], 2, "frames is a library"),
-        (&["install", "--path", "site"], 2, "takes one member"),
+        (&["install", "--path", "site"], 2, "site is a workspace, and one package is installed, by its own folder: write `--path site/policy` for policy, or `--path site/probe` for probe"),
         (&["--offline", "install", "framed"], 3, ""),
     ] {
         let e = refused(at(&w, 2, args), code, says);
