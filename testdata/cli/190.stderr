@@ -1,2 +1,2 @@
 error: install takes one argument, got 2
-hint: usage: rack install [NAME[@VERSION]] [--path DIR] [--force] [--verify] [--list]
+hint: usage: rack install [NAME[@VERSION]] [--path DIR] [--force] [--verify] [--bin NAME] [--system] [--allow-user-namespaces] [--list]

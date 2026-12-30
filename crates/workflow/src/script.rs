@@ -25,6 +25,9 @@ use crate::kept::io_err;
 /// The version of rack that runs it, which every crate of it has.
 const RACK: &str = env!("CARGO_PKG_VERSION");
 
+/// The variable that names the folder whose files are installed beside the package's programs.
+pub(crate) const INSTALL_DIR: &str = "RACK_INSTALL_DIR";
+
 /// Stands for the path of OUT_DIR in what a script said, as Rattle's rule reads it.
 const OUT_DIR: &str = "@OUT_DIR@";
 
@@ -33,6 +36,7 @@ const LIBRARIES: &str = ".rack-libraries";
 
 /// The names of what is kept of a script, in its folder.
 const OUT: &str = "out";
+const INSTALLS: &str = "install";
 const FOUND: &str = "libraries";
 const SAID: &str = "said";
 const RECORD: &str = "record.json";
@@ -63,6 +67,8 @@ struct Record {
     crate_files: String,
     /// The digest of what it wrote and said.
     left: String,
+    /// That of what it left to be installed, which no build reads.
+    installs: String,
 }
 
 /// Where a script runs, and with what.
@@ -227,38 +233,39 @@ fn refused(name: &str, why: impl std::fmt::Display) -> Error {
 
 /// Every file below `top`, by its path there, with its real path: a link in it is followed as long as it stays inside. One that
 /// leads out would have a build read what nothing says has changed.
-fn files_below(name: &str, top: &Path) -> Result<BTreeMap<String, PathBuf>> {
-    fn walk(name: &str, top: &Path, dir: &Path, rel: &str, open: &mut Vec<PathBuf>, out: &mut BTreeMap<String, PathBuf>) -> Result<()> {
+fn files_below(name: &str, place: &str, top: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    fn walk((name, place): (&str, &str), top: &Path, dir: &Path, rel: &str, open: &mut Vec<PathBuf>, out: &mut BTreeMap<String, PathBuf>) -> Result<()> {
         for e in fs::read_dir(dir).map_err(io_err("cannot read", dir))? {
             let e = e.map_err(io_err("cannot read", dir))?;
-            let Ok(file) = e.file_name().into_string() else { return Err(refused(name, format!("left a file in OUT_DIR whose name is not UTF-8: {}", e.path().display()))) };
+            let Ok(file) = e.file_name().into_string() else { return Err(refused(name, format!("left a file in {place} whose name is not UTF-8: {}", e.path().display()))) };
             let at = if rel.is_empty() { file.clone() } else { format!("{rel}/{file}") };
-            if file.contains([':', '\\']) || file.chars().any(char::is_control) {
-                return Err(refused(name, format!("left a file in OUT_DIR whose name Bazel cannot read, since it has a colon, a backslash or a control character: {at:?}")));
+            // What is to be installed is nothing to Bazel, and may have any name.
+            if place == "OUT_DIR" && (file.contains([':', '\\']) || file.chars().any(char::is_control)) {
+                return Err(refused(name, format!("left a file in {place} whose name Bazel cannot read, since it has a colon, a backslash or a control character: {at:?}")));
             }
             let link = e.file_type().map_err(io_err("cannot read", &e.path()))?.is_symlink();
-            let real = fs::canonicalize(e.path()).map_err(|_| refused(name, format!("left a link in OUT_DIR that leads nowhere: {at}")))?;
+            let real = fs::canonicalize(e.path()).map_err(|_| refused(name, format!("left a link in {place} that leads nowhere: {at}")))?;
             if link && !real.starts_with(top) {
-                return Err(refused(name, format!("left a link in OUT_DIR that leads out of it: {at} leads to {}. Copy the file instead", real.display())));
+                return Err(refused(name, format!("left a link in {place} that leads out of it: {at} leads to {}. Copy the file instead", real.display())));
             }
             let kind = fs::metadata(&real).map_err(io_err("cannot read", &real))?;
             if kind.is_dir() {
                 if open.contains(&real) {
-                    return Err(refused(name, format!("left a link in OUT_DIR that leads to a folder that it lies in: {at}")));
+                    return Err(refused(name, format!("left a link in {place} that leads to a folder that it lies in: {at}")));
                 }
                 open.push(real.clone());
-                walk(name, top, &real, &at, open, out)?;
+                walk((name, place), top, &real, &at, open, out)?;
                 open.pop();
             } else if kind.is_file() {
                 out.insert(at, real);
             } else {
-                return Err(refused(name, format!("left something in OUT_DIR that is no file: {at}")));
+                return Err(refused(name, format!("left something in {place} that is no file: {at}")));
             }
         }
         Ok(())
     }
     let mut out = BTreeMap::new();
-    walk(name, top, top, "", &mut vec![top.to_path_buf()], &mut out)?;
+    walk((name, place), top, top, "", &mut vec![top.to_path_buf()], &mut out)?;
     Ok(out)
 }
 
@@ -381,9 +388,26 @@ impl Script {
     /// The files that a build reads as its OUT_DIR, by path there: those that it wrote, and the libraries that it found.
     fn files(&self) -> Result<BTreeMap<String, PathBuf>> {
         let real = |path: PathBuf| fs::canonicalize(&path).map_err(io_err("cannot read", &path));
-        let mut files = files_below(&self.name, &real(self.at(OUT))?)?;
-        files.extend(files_below(&self.name, &real(self.at(FOUND))?)?.into_iter().map(|(at, path)| (format!("{LIBRARIES}/{at}"), path)));
+        let mut files = files_below(&self.name, "OUT_DIR", &real(self.at(OUT))?)?;
+        files.extend(files_below(&self.name, "OUT_DIR", &real(self.at(FOUND))?)?.into_iter().map(|(at, path)| (format!("{LIBRARIES}/{at}"), path)));
         Ok(files)
+    }
+
+    /// The files that it left to be installed, by path there.
+    pub(crate) fn installs(&self) -> Result<BTreeMap<String, PathBuf>> {
+        let at = self.at(INSTALLS);
+        files_below(&self.name, INSTALL_DIR, &fs::canonicalize(&at).map_err(io_err("cannot read", &at))?)
+    }
+
+    /// A digest of those, and of which can be started.
+    fn installs_digest(&self) -> Result<String> {
+        use std::os::unix::fs::PermissionsExt;
+        let mut text = String::new();
+        for (at, path) in self.installs()? {
+            let mode = fs::metadata(&path).map_err(io_err("cannot read", &path))?.permissions().mode();
+            text.push_str(&format!("{at} {} {}\n", mode & 0o111 != 0, crate::kept::hash(&path).map_err(io_err("cannot read", &path))?));
+        }
+        Ok(sha256(text.as_bytes()))
     }
 
     /// A digest of what it wrote and said, which stands for that in what a build is made from.
@@ -430,7 +454,7 @@ impl Script {
             variables: r.variables.iter().all(|(name, was)| was.is_some() && place.variable(name) == *was),
             // It rests on all of them only where it named nothing, and there may be many.
             crate_files: named || place.unpacked || r.crate_files == crate_files(&place.folder)?,
-            intact: self.left().is_ok_and(|now| now == r.left),
+            intact: self.left().is_ok_and(|now| now == r.left) && self.installs_digest().is_ok_and(|now| now == r.installs),
         })
     }
 
@@ -441,17 +465,20 @@ impl Script {
         let gone = |path: PathBuf| rack_project::remove_tree(&path).map_err(io_err("cannot replace", &path));
         gone(self.at(RECORD))?;
         gone(self.at(FOUND))?;
+        // All that is in it is installed: a file of an earlier run is not to be.
+        gone(self.at(INSTALLS))?;
         if empties {
             gone(self.at(OUT))?;
         }
-        for dir in [OUT, FOUND] {
+        for dir in [OUT, FOUND, INSTALLS] {
             rack_project::ensure_private_dir(&self.at(dir))?;
         }
         // Its real path, since a script may print that.
         let out = fs::canonicalize(self.at(OUT)).map_err(io_err("cannot read", &self.at(OUT)))?;
         let (crate_files, started) = (crate_files(&place.folder)?, SystemTime::now());
         let said = self.start(cancel, place, program, &out)?;
-        files_below(&self.name, &out)?;
+        files_below(&self.name, "OUT_DIR", &out)?;
+        self.installs()?;
         let said = self.find_libraries(place, &in_plain_words(place.manifest, &place.programs, &said)?)?;
         rack_project::write_file_atomic(&self.at(SAID), said.as_bytes(), 0o600)?;
         // What changed while it ran may have changed after it was read. A file system marks changes by a clock that runs behind by up to
@@ -472,6 +499,7 @@ impl Script {
             variables: values(&said, "rerun-if-env-changed").map(|name| (name.to_string(), place.variable(name))).collect(),
             crate_files,
             left: self.left()?,
+            installs: self.installs_digest()?,
         };
         let data = serde_json::to_vec(&record).map_err(|e| Error::wrap(Code::Internal, e, "cannot write what a build script ran with"))?;
         rack_project::write_file_atomic(&self.at(RECORD), &data, 0o600)
@@ -485,8 +513,9 @@ impl Script {
             fs::File::create(&at).map_err(io_err("cannot write", &at)).map(|file| (at, file))
         };
         let ((printed, stdout), (errors, stderr)) = (output("printed")?, output("errors")?);
+        let installs = fs::canonicalize(self.at(INSTALLS)).map_err(io_err("cannot read", &self.at(INSTALLS)))?;
         let mut command = Command::new(program);
-        command.current_dir(&place.folder).envs(place.variables()).env("NUM_JOBS", place.jobs.to_string()).env("OUT_DIR", out);
+        command.current_dir(&place.folder).envs(place.variables()).env("NUM_JOBS", place.jobs.to_string()).env("OUT_DIR", out).env(INSTALL_DIR, installs);
         command.stdin(Stdio::null()).stdout(stdout).stderr(stderr).process_group(0);
         let cancelled = || Error::new(Code::Cancelled, format!("the build script of {} was cancelled", self.name));
         if cancel.is_cancelled() {

@@ -407,6 +407,10 @@ generated MODULE.bazel and BUILD.bazel, together or not at all.",
             flag("path", "DIR", false, "install the program of the project in DIR instead, from its rack.lock"),
             switch("force", "build and install it though it is there already"),
             switch("verify", "check every proof here, and take no result from the registry or an earlier build"),
+            BIN,
+            switch("system", "install it for the whole computer, on Linux: run it by sudo"),
+            switch(crate::system::NAMESPACES, "with --system: let it make user namespaces, which Ubuntu keeps from programs"),
+            switch("hand-over", OWN),
             switch(crate::LIST, "list the installed programs instead"),
         ],
         steps: &["catalog", "source", "cans", "proof results", "build", "install"],
@@ -419,19 +423,28 @@ built. The same command installs a newer version once there is one. If the build
 what was installed stays. A build script, the program's own or a can's, runs outside the
 sandbox with your rights.
 
+With --path, all the programs of a package are installed, and beside them what its
+build script left in the folder that RACK_INSTALL_DIR names.
+
+With --system, by sudo, the program lies in /opt/rattlerack, where root alone can
+write, and its command in /usr/local/bin. You build it, with your own rights, and root
+only puts it in place. Ubuntu lets a program make user namespaces only there, and only
+if you say so.
+
 The registry's signed proof results are taken where they are of the very same source.
 What this computer lacks of what the program needs is told before anything is built.
 
 --list needs no network: it says what is newer or withdrawn by the catalog last fetched.",
-        result: "{name, version, toolchain, command, installed, replaced, proofsChecked, notProved: [{name, version, provedOn}], provedHere, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, state, provedHere, notProved, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
+        result: "{name, version, toolchain, command, otherCommands, installed, replaced, proofsChecked, notProved: [{name, version, provedOn}], provedHere, foreign, system, profile, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, otherCommands, system, state, provedHere, notProved, foreign, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
         ..PLAIN
     },
     Command {
         name: "uninstall",
         params: &[needed("program", "NAME", "the program")],
+        flags: &[switch("system", "one that is installed for the whole computer: run it by sudo")],
         what: "remove an installed program and its command",
         more: "The files of a program that still runs go when rack next installs or uninstalls one.",
-        result: "{name, version, runs}",
+        result: "{name, version, runs, mayRun}",
         ..PLAIN
     },
     Command {

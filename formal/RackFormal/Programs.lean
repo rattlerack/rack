@@ -4,7 +4,8 @@ SPDX-License-Identifier: Apache-2.0
 
 What `rack install` decides about programs (specification sections 7.6 and 8.2):
 `pick`, which version it takes and with which toolchain; `act`, whether it builds,
-or what is there stays; `goes`, when a version's folder is removed; `revoked`,
+or what is there stays; `commands`, which of its files are commands; `used`, whether a program runs from a version's folder;
+`goes`, when that is removed; `revoked`,
 whether a program that is installed is to be used no more; and `tell`, when a
 command says so. rack's crates/programs follows these definitions; a defect is
 fixed here first.
@@ -149,16 +150,84 @@ def act (standing : Option Standing) (place : At) (a : Asked) : Act :=
     | none => .build
     | some s => if place = .ours && s.meets a then .keep else .build
 
+/-- What the system says of the programs that may run from a version's folder. A
+process can hide from the others of its user, as one may that holds secrets. -/
+structure Signs where
+  /-- A process that does not hide was started from it. -/
+  seen : Bool
+  /-- The system refuses to have a file of it written, since it is being executed. -/
+  busy : Bool
+  /-- This system refuses that of every file that is being executed. Some versions
+  of Linux do not. -/
+  refuses : Bool
+  /-- A process of this user hides which file it was started from. -/
+  hidden : Bool
+  deriving DecidableEq, Repr
+
+inductive Used where
+  | idle
+  | runs
+  /-- It cannot be told. -/
+  | untold
+  deriving DecidableEq, Repr
+
+/-- Whether a program runs from a folder. -/
+def used (s : Signs) : Used :=
+  if s.seen || s.busy then .runs
+  else if s.refuses || !s.hidden then .idle
+  else .untold
+
 /-- The folder of one version of a program. -/
 structure Folder where
   /-- The program's command leads to it. -/
   current : Bool
-  /-- A program runs from it, or a rack is making it. -/
-  held : Bool
+  used : Used
   deriving DecidableEq, Repr
 
 /-- Whether an install or an uninstall removes it. -/
-def goes (f : Folder) : Bool := !f.current && !f.held
+def goes (f : Folder) : Bool := !f.current && f.used == .idle
+
+/-- The commands of a package: the file of its name, wherever that comes from, or
+else each of its programs. `files` are those that can be started and lie at the top
+of its folder, its programs among them. -/
+def commands (name : String) (files programs : List String) : List String :=
+  if files.contains name then [name] else programs
+
+/-- Who runs `rack install --system`. -/
+structure Caller where
+  /-- It is root, who alone can put a program in the system's place. -/
+  root : Bool
+  /-- sudo says that another person started it, who is not root. -/
+  behind : Bool
+  deriving DecidableEq, Repr
+
+inductive Builder where
+  /-- Nothing is built. -/
+  | nobody
+  /-- The person behind sudo, with their own rights. -/
+  | person
+  /-- root, who is alone there. -/
+  | root
+  deriving DecidableEq, Repr
+
+/-- Who builds a program for the system's place: root only where there is nobody
+else, since a build may run a build script. -/
+def builder (c : Caller) : Builder :=
+  if !c.root then .nobody else if c.behind then .person else .root
+
+/-- What there is to know of the leave that AppArmor gives. -/
+structure Leave where
+  /-- Whoever installs the program lets it make user namespaces. -/
+  asked : Bool
+  /-- This Linux can keep them from programs that no profile names. -/
+  restricts : Bool
+  /-- It is put where root alone can write, and so is every folder above. -/
+  closed : Bool
+  deriving DecidableEq, Repr
+
+/-- Whether rack gives a program a profile: only where whoever installs it says so,
+where it matters, and where nobody else can put another program in its place. -/
+def profiled (l : Leave) : Bool := l.asked && l.restricts && l.closed
 
 /-- Whether something of an installed program was revoked. The parts are the
 program itself, its cans and its toolchain, with the states that the catalog

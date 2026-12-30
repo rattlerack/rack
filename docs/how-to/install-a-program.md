@@ -32,8 +32,7 @@ If the shell does not find it, run `rack setup` and open a new shell.
   [not proved as a whole](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack install --verify NAME` proves everything here,
   which can take hours, and installs it so.
 - **If its author, or that of a can in it, names Linux alone**, it does not build on a Mac, and rack says so before it builds.
-- **What the program needs of your computer**, such as a newer Linux, rack compares before it fetches or builds more than the source, and names
-  what is missing.
+- **If it needs something that your computer lacks**, such as a compiler for its build script or a newer Linux, the script or the program itself says so.
 
 The program is built in [rack's sandbox](../explanation/trust-and-proofs.md#why-builds-are-confined), but for a build script, its own or a can's: that runs with your rights while you install it. Once installed, it runs as any other
 program of yours does, with your rights and outside the sandbox.
@@ -55,6 +54,28 @@ rack install NAME
 
 If the build fails, the version that you have stays.
 
+## Install it for everybody on the computer
+
+On Linux, with `sudo`:
+
+```sh
+sudo rack install --system NAME
+```
+
+You build the program, with your own rights, and root only puts it in place: in `/opt/rattlerack`, with its command in `/usr/local/bin`. root runs
+nothing of it. `rack install --list` shows it to every user, and `sudo rack uninstall --system NAME` removes it.
+
+**If a program says that it may not make user namespaces**, by which a browser isolates its pages, install it so, and let it:
+
+```sh
+sudo rack install --system --allow-user-namespaces NAME
+```
+
+Ubuntu lets a program make them only if a profile of AppArmor names it, and that is safe only where root alone can write. With the option, rack writes the
+profile, and says where. Give the option again when you update the program: without it, rack takes the leave back, and says so.
+
+root has to run a rack that nobody else can change. The one from apt is. If yours is in your home folder, rack says how to give root a copy.
+
 ## Install your own program
 
 In a project's folder, or with the path of one:
@@ -63,7 +84,7 @@ In a project's folder, or with the path of one:
 rack install --path .
 ```
 
-This builds the program from the project's `rack.lock`, and replaces the installed one whatever its version.
+This builds the program from the project's `rack.lock`, and replaces the installed one whatever its version. `--system` goes with it too.
 
 ## Remove it
 

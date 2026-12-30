@@ -141,7 +141,7 @@ fn on_a_mac_a_program_and_its_foreign_code_are_two_files() {
     assert!(staged.contains("    verdict = False,\n") && fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap().contains("axioms"), "the project's own file is Linux's, and what is staged is not:\n{staged}");
     run(&e, &s.dir, &Pick::Here, false, &[], silent(), silent()).unwrap();
     assert_eq!(*s.m.started.lock().unwrap(), two);
-    let installed = install_project(&e, &s.dir, InstallOptions::default()).unwrap();
+    let installed = install_project(&e, &s.dir, None, InstallOptions::default()).unwrap();
     let there = fs::canonicalize(&installed.command).unwrap();
     assert!(two.iter().all(|file| there.with_file_name(file).is_file()), "{installed:?}");
     // One of the two alone is no build.

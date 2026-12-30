@@ -183,7 +183,7 @@ impl Host {
     }
 
     /// Whether this host is a Mac.
-    pub(crate) fn is_mac(&self) -> bool {
+    pub fn is_mac(&self) -> bool {
         self.os == "macos"
     }
 

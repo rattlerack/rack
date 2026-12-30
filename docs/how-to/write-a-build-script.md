@@ -155,6 +155,11 @@ If your crate brings a C library that others may need too, give it to them: a pr
 
 If `rack lock` says that two crates bring the same library, have all use one of the two. [The reference](../reference/cli.md#one-crate-for-each-c-library) has the rules.
 
+## Leave files for the installed program
+
+A program may need files beside it once it is installed, or another program in C. What the script leaves in the folder `RACK_INSTALL_DIR`, `rack install`
+puts beside the program: [Install files with a program](install-files-with-a-program.md).
+
 ## When it fails
 
 Print `cargo::error=` with what is wrong and how to mend it. The build stops, and rack shows the text. A script that panics or ends with another status than 0

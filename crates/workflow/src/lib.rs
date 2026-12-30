@@ -14,9 +14,11 @@ mod foreign;
 mod frozen;
 mod can;
 mod kept;
+mod laid;
 mod linked;
 mod links;
 mod named;
+mod parcel;
 mod path;
 mod pick;
 mod program;
@@ -41,7 +43,8 @@ pub use built::clock;
 pub use foreign::{Assumed, not_whole_over_foreign};
 pub use frozen::{NOT_CHECKED, BuildResult, Built, CheckResult, Compiled, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, check, compiled, deps, fetch, run, test, verify, without_tests_of};
 pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_prove, registry_shared, registry_test};
-pub use program::{InstallOptions, InstallResult, ListedProgram, State, Taken, UninstallResult, Withdrawn, can_kind, install, install_project, parse_release, programs_list, programs_revoked, uninstall};
+pub use parcel::{LeaveGiven, Parcel, hand_over, hand_over_failure, install_for_all, take_over, uninstall_for_all};
+pub use program::{InstallOptions, InstallResult, ListedProgram, RevokedProgram, State, Taken, UninstallResult, Withdrawn, can_kind, install, install_project, parse_release, programs_list, programs_revoked, uninstall};
 pub use rounds::NOT_BUILT;
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
 pub use script::{Script, script_record};
@@ -69,6 +72,8 @@ mod proofs_test;
 mod proof_files_test;
 #[cfg(test)]
 mod recipe_test;
+#[cfg(test)]
+mod install_test;
 #[cfg(test)]
 mod script_test;
 #[cfg(test)]

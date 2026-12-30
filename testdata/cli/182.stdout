@@ -1,9 +1,10 @@
-Usage: rack uninstall NAME
+Usage: rack uninstall NAME [--system]
 
 Remove an installed program and its command.
 
 The files of a program that still runs go when rack next installs or uninstalls one.
 
-  NAME  the program
+  NAME      the program
+  --system  one that is installed for the whole computer: run it by sudo
 
 Every command also takes the flags that `rack --help` lists; this one not --offline.

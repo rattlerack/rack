@@ -13,6 +13,7 @@
 //! - `verify_keeps_the_proof_files` needs a host with 20 GiB of memory, and is skipped on a smaller one;
 //! - `several_builds_keep_the_proof_files` needs that and a toolchain whose rules can;
 //! - `rattle_checks_the_kept_proof_files_again` needs such a host and Rattle's source and the antt-core built from it too;
+//! - `a_program_for_the_whole_computer_makes_user_namespaces` changes the host, by sudo: it runs only with `RACK_E2E_SUDO`, on a machine to be thrown away;
 //! - the others build with the real toolchain on a supported host, and are skipped elsewhere.
 
 mod build_scripts;
@@ -47,7 +48,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 31] = [
+    let tests: [Test; 33] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -62,6 +63,8 @@ fn main() {
         ("a_library_has_one_owner_who_tells_of_it", build_scripts::a_library_has_one_owner_who_tells_of_it),
         ("a_pre_release_is_added_locked_and_built", pre_releases::a_pre_release_is_added_locked_and_built),
         ("a_package_has_several_programs", several::a_package_has_several_programs),
+        ("a_package_is_installed_with_what_its_script_leaves", several::a_package_is_installed_with_what_its_script_leaves),
+        ("a_program_for_the_whole_computer_makes_user_namespaces", several::a_program_for_the_whole_computer_makes_user_namespaces),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
         ("verify_keeps_the_proof_files", proof_files::verify_keeps_the_proof_files),
         ("several_builds_keep_the_proof_files", proof_files::several_builds_keep_the_proof_files),

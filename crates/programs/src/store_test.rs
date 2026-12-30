@@ -24,7 +24,7 @@ fn fixture(name: &str) -> Fixture {
     Fixture { programs: Programs::new(&dirs), home, dirs }
 }
 
-fn record(name: &str, version: &str) -> Record {
+pub(crate) fn record(name: &str, version: &str) -> Record {
     Record {
         schema: 1,
         name: name.into(),
@@ -34,6 +34,9 @@ fn record(name: &str, version: &str) -> Record {
         project: None,
         cans: vec![RecordedCan { name: "tincan".into(), version: "1.0.0".into() }],
         files: BTreeMap::new(),
+        executables: vec![],
+        foreign: vec![],
+        commands: vec![],
         proved: false,
         not_proved: vec![],
         installed_at: "2026-12-27T00:00:00Z".into(),
@@ -41,7 +44,7 @@ fn record(name: &str, version: &str) -> Record {
 }
 
 /// The files of a program that says its version, with a file that it reads.
-fn files(name: &str, version: &str) -> BTreeMap<String, File> {
+pub(crate) fn files(name: &str, version: &str) -> BTreeMap<String, File> {
     let script = format!("#!/bin/sh\necho {version} \"$1\"\n");
     [(name.to_string(), File { data: script.into(), executable: true }), ("data/words.txt".to_string(), File { data: b"words\n".to_vec(), executable: false })].into()
 }
@@ -67,7 +70,7 @@ fn version(p: &Program) -> Option<&str> {
 #[test]
 fn a_program_is_installed_replaced_and_removed() {
     let f = fixture("programs");
-    assert_eq!(f.programs.look("framed").unwrap(), Program { name: "framed".into(), at: At::Nothing, installed: None, folders: vec![] });
+    assert_eq!(f.programs.look("framed").unwrap(), Program { name: "framed".into(), at: At::Nothing, installed: None, links: BTreeMap::new(), folders: vec![] });
     let p = f.put("framed", "0.1.0");
     assert!(version(&p) == Some("0.1.0") && p.at == At::Ours && p.folders == ["0.1.0"], "{p:?}");
     assert_eq!(f.says("framed"), "0.1.0 there\n");
@@ -88,7 +91,7 @@ fn a_program_is_installed_replaced_and_removed() {
     f.put("another", "1.0.0");
     assert_eq!(f.programs.all().unwrap().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["another", "framed"]);
     let gone = f.programs.remove("framed").unwrap();
-    assert_eq!(gone, Removed { version: Some("0.2.0".into()), runs: false, other: None });
+    assert_eq!(gone, Removed { version: Some("0.2.0".into()), runs: false, untold: false, other: None });
     assert!(!f.at("framed").exists() && fs::symlink_metadata(f.programs.command("framed")).is_err());
     assert_eq!(f.says("another"), "1.0.0 there\n");
 }
@@ -96,8 +99,11 @@ fn a_program_is_installed_replaced_and_removed() {
 #[test]
 fn what_was_changed_or_lost_is_not_whole() {
     let f = fixture("programs-whole");
-    let harms: [(&str, &dyn Fn(&Path)); 4] = [
+    let harms: [(&str, &dyn Fn(&Path)); 7] = [
         ("changed", &|p| fs::write(p.join("framed"), "#!/bin/sh\necho forged\n").unwrap()),
+        ("one more", &|p| fs::write(p.join("data/more.txt"), "").unwrap()),
+        ("a link more", &|p| symlink("words.txt", p.join("data/more.txt")).unwrap()),
+        ("not to be started", &|p| fs::set_permissions(p.join("framed"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap()),
         ("lost", &|p| fs::remove_file(p.join("data/words.txt")).unwrap()),
         ("a link", &|p| {
             fs::rename(p.join("framed"), p.join("moved")).unwrap();
@@ -194,4 +200,101 @@ fn a_version_that_runs_stays() {
     f.programs.sweep("another").unwrap();
     assert!(!f.at("sleeper").exists());
     assert!(f.home.path().exists());
+}
+
+// So does one whose process Linux hides from its user's others: here since its file may not be read, as with a program that asks
+// for it by prctl. The process is one of the version's helpers, whose command has ended.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_version_that_runs_hidden_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("programs-runs-hidden");
+    let sleep = |version: &str| {
+        let data = fs::read(fs::canonicalize("/bin/sleep").unwrap()).unwrap();
+        let file = || File { data: data.clone(), executable: true };
+        f.programs.put(record("sleeper", version), &[("sleeper".to_string(), file()), ("libexec/helper".to_string(), file())].into()).unwrap()
+    };
+    sleep("1.0.0");
+    let helper = f.at("sleeper/1.0.0/libexec/helper");
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o311)).unwrap();
+    let mut runs = Command::new(&helper).arg("60").spawn().unwrap();
+    let hidden = fs::read_link(format!("/proc/{}/exe", runs.id())).is_err();
+    sleep("2.0.0");
+    f.programs.clear("sleeper").unwrap();
+    let there = f.programs.look("sleeper").unwrap().folders;
+    runs.kill().unwrap();
+    runs.wait().unwrap();
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    assert!(hidden || unsafe { libc::geteuid() } == 0, "the process is not hidden, so this shows nothing");
+    assert_eq!(there, ["1.0.0", "2.0.0"]);
+    f.programs.clear("sleeper").unwrap();
+    assert_eq!(f.programs.look("sleeper").unwrap().folders, ["2.0.0"]);
+}
+
+// Where Linux does not refuse to have a file written that is being executed, a hidden process may be the program: its version stays,
+// and that it cannot be told is said. Where nothing hides, it goes there too.
+#[test]
+fn a_version_stays_where_it_cannot_be_told_whether_it_runs() {
+    let mut f = fixture("programs-untold");
+    f.put("framed", "0.1.0");
+    f.programs.processes = || Ok(crate::running::Processes { seen: vec![], hidden: true, refuses: false });
+    f.put("framed", "0.2.0");
+    assert_eq!(f.programs.clear("framed").unwrap(), ["0.1.0"]);
+    let gone = f.programs.remove("framed").unwrap();
+    assert_eq!((gone.runs, gone.untold), (false, true));
+    assert_eq!(f.programs.look("framed").unwrap().folders, ["0.1.0", "0.2.0"]);
+    f.programs.processes = || Ok(crate::running::Processes { seen: vec![], hidden: false, refuses: false });
+    f.programs.sweep("another").unwrap();
+    assert!(!f.at("framed").exists());
+}
+
+#[test]
+fn the_linux_that_does_not_refuse_is_known_by_its_number() {
+    for (release, refuses) in [
+        ("6.8.0-45-generic", true), ("6.10.14", true), ("6.11.0-29-generic", false), ("6.11", false), ("6.11.10", false), ("6.11.11", true),
+        ("6.12", false), ("6.12.0-rc1", false), ("6.12.1", false), ("6.12.2-arch1-1", true), ("6.13.0", true), ("7.0.14-30-pve", true), ("mine", false),
+    ] {
+        assert_eq!(crate::running::linux_refuses(release), refuses, "{release}");
+    }
+}
+
+// A package without a file of its own name has a command for each of its programs. They come and go together, and one that another version had and
+// this one has not goes too.
+#[test]
+fn a_package_may_have_several_commands() {
+    let f = fixture("commands");
+    let put = |version: &str, commands: &[&str]| {
+        let r = Record { commands: commands.iter().map(|c| c.to_string()).collect(), ..record("framed", version) };
+        let all = commands.iter().map(|c| (c.to_string(), File { data: format!("#!/bin/sh\necho {c} {version}\n").into_bytes(), executable: true })).collect();
+        f.programs.put(r, &all)
+    };
+    let p = put("0.1.0", &["one", "two"]).unwrap();
+    assert_eq!((version(&p), p.links.len(), f.says("one"), f.says("two")), (Some("0.1.0"), 2, "one 0.1.0\n".into(), "two 0.1.0\n".into()));
+    assert!(f.programs.whole("framed", p.installed.as_ref().unwrap()) && fs::symlink_metadata(f.programs.command("framed")).is_err());
+    let p = put("0.2.0", &["two", "three"]).unwrap();
+    f.programs.clear("framed").unwrap();
+    assert_eq!((p.links.keys().map(String::as_str).collect::<Vec<_>>(), f.says("two"), fs::symlink_metadata(f.programs.command("one")).is_err()), (vec!["three", "two"], "two 0.2.0\n".into(), true));
+
+    // One that leads elsewhere, as after a crash between two links: it is not whole, and neither version goes.
+    put("0.3.0", &["two", "three"]).unwrap();
+    let command = f.programs.command("two");
+    fs::create_dir_all(f.at("framed/0.2.0")).unwrap();
+    fs::remove_file(&command).unwrap();
+    std::os::unix::fs::symlink("../programs/framed/0.2.0/two", &command).unwrap();
+    f.programs.clear("framed").unwrap();
+    let p = f.programs.look("framed").unwrap();
+    assert!(!f.programs.whole("framed", p.installed.as_ref().unwrap()) && p.folders == ["0.2.0", "0.3.0"], "{p:?}");
+
+    // Another package's command, or a file of the user's, is not replaced by any.
+    f.put("other", "1.0.0");
+    let e = put("0.4.0", &["other", "two"]).unwrap_err();
+    assert!(e.to_string().contains("other is a command of the installed program other"), "{e}");
+    fs::write(f.programs.command("mine"), "mine").unwrap();
+    assert!(put("0.4.0", &["mine", "two"]).unwrap_err().to_string().contains("rack did not put it there"));
+
+    let r = f.programs.remove("framed").unwrap();
+    assert!(!r.runs && !r.untold, "{r:?}");
+    assert_eq!(["one", "two", "three"].map(|c| fs::symlink_metadata(f.programs.command(c)).is_err()), [true; 3]);
+    let left: Vec<_> = fs::read_dir(f.at("framed")).into_iter().flatten().map(|e| e.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
 }

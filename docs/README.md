@@ -31,6 +31,7 @@ Rattle is a research preview: read [what a proof means](explanation/trust-and-pr
 - [Move a Rust crate to Rattle](how-to/move-a-rust-crate.md): its file as it is, then its core with a contract
 - [Write a build script](how-to/write-a-build-script.md): a `build.rt` that writes source before the crate is built
 - [Limit a crate to Linux or macOS](how-to/limit-a-crate-to-a-system.md), or give it a part for each
+- [Install files with a program](how-to/install-files-with-a-program.md): a program in C, fonts or other files beside your own
 - [Work on several projects in one repository](how-to/use-a-workspace.md): a workspace, whose members use each other from
   source
 - [Build offline and on another host](how-to/build-offline.md)

@@ -223,9 +223,9 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made, of each member in a workspace, to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. In the second case the next `rack build` builds again, so that you can export after it. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. Imported results save proof steps, but do not end the warning of [a can without published proofs](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack verify` does. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
-| `install NAME[@VERSION]`, `install --path DIR` | Builds a program from its can, or that of the project in DIR from its lock, and puts [its command on `PATH`](#installed-programs). The newest version that is not withdrawn and no [pre-release](#versions) is taken, or VERSION. Where it is installed already, nothing is built, unless `--force`. `--verify` checks every proof here, takes no result, and keeps what it proved for later builds. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out as in `build`, with a warning. A program whose own `#![targets(…)]` does not name this platform is refused with `RESOLUTION` (exit 5). A failed build leaves what was installed. | `{name, version, toolchain, command, installed, replaced, proofsChecked, notProved, provedHere, proofResults, onPath}`, with `proofsChecked`, `notProved` and `proofResults` as `build` has them: `installed` is false where nothing was built, and `replaced` is the version that was there before, or null |
-| `install --list` | The installed programs, with what is newer or withdrawn by the catalog last fetched. Uses no network. | `{programs: [{name, version, toolchain, project, command, state, provedHere, notProved, newer, withdrawn: [{what, state, reason}]}], catalogSequence}`: `notProved` names the cans whose proofs were left out, each `NAME@VERSION`; `state` is `installed`, `damaged` when its files are not those that were built, or `no-command` when its command is gone or another's; `project` is the folder that `--path` named, or null |
-| `uninstall NAME` | Removes an installed program: its command and its files. | `{name, version, runs}`: `runs` is true when it still runs |
+| `install NAME[@VERSION]`, `install --path DIR` | Builds a program from its can, or that of the project in DIR from its lock, and puts [its command on `PATH`](#installed-programs). The newest version that is not withdrawn and no [pre-release](#versions) is taken, or VERSION. Where it is installed already, nothing is built, unless `--force`. `--verify` checks every proof here, takes no result, and keeps what it proved for later builds. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out as in `build`, with a warning. A program whose own `#![targets(…)]` does not name this platform is refused with `RESOLUTION` (exit 5). A failed build leaves what was installed. With `--path`, all the programs of [a package that has several](#several-programs-in-one-package) are installed, or the one that `--bin NAME` names, with [what its build script left for that](#files-beside-an-installed-program). With `--system`, on Linux and by `sudo`, it is [for the whole computer](#programs-for-the-whole-computer). | `{name, version, toolchain, command, otherCommands, installed, replaced, proofsChecked, notProved, provedHere, foreign, system, profile, proofResults, onPath}`, with `proofsChecked`, `notProved` and `proofResults` as `build` has them: `installed` is false where nothing was built, `replaced` is the version that was there before, or null, `otherCommands` names the commands beside `command`, `foreign` has the programs in it that are not Rattle's, by their paths, and `profile` is the file of the AppArmor profile that rack wrote for it, or null |
+| `install --list` | Your installed programs and those of the whole computer, with what is newer or withdrawn by the catalog last fetched. Uses no network. | `{programs: [{name, version, toolchain, project, command, otherCommands, system, state, provedHere, notProved, foreign, newer, withdrawn: [{what, state, reason}]}], catalogSequence}`: `notProved` names the cans whose proofs were left out, each `NAME@VERSION`; `foreign` names the programs in it that are not Rattle's; `state` is `installed`, `damaged` when a file is another than was built, is gone, or is there besides, or `no-command` when its command is gone or another's; `project` is the folder that `--path` named, or null |
+| `uninstall NAME [--system]` | Removes an installed program: its commands and its files; with `--system`, by `sudo`, one of the whole computer. | `{name, version, runs, mayRun}`: `runs` is true when it still runs, and `mayRun` when that cannot be told |
 | `can list [--recipe FILE]`, `can prepare --out DIR [--recipe FILE]` | See the [registry reference](registry.md#author-commands). | |
 | `search [QUERY]`, `info NAME [--version V]` | See the [registry reference](registry.md#discovery-commands). | |
 
@@ -782,9 +782,43 @@ there. An install that is cut off leaves the version before or the new one, neve
   tests are not built, and the cans that [only they need](#cans-for-the-tests-alone) are neither fetched nor proved.
 - **A file that is not rack's.** Where one is in the command's place, nothing is built and it stays.
 - **Another command of the same name.** rack says what the name ran until now, or what comes before it on `PATH`.
-- **An old version that still runs** keeps its files until rack next installs or uninstalls a program.
+- **An old version that still runs** keeps its files until rack next installs or uninstalls a program. A program may hide from your other processes; rack then asks Linux
+  whether a file of it is being executed. Linux 6.11 to 6.11.10, 6.12 and 6.12.1 do not say: there the files stay while any process of yours hides, and rack says so.
 - **A failed build** leaves its logs in `installing/NAME/reports/` of the cache, and the message names the one to read. `rack cache prune` removes them.
 - **What stays.** `cache prune` and `toolchain remove` leave installed programs as they are: they need neither to run.
+
+#### Files beside an installed program
+
+What a program needs beside it, such as another program in C, fonts or other data, its [build script](#build-scripts) leaves in the folder that the variable
+`RACK_INSTALL_DIR` names. `rack.toml` has no line for it. [The guide](../how-to/install-files-with-a-program.md) has an example.
+
+- **rack installs that folder whole,** at the same top as the programs of the package: a file `share/a.ttf` there lies in `share/` beside them. It keeps each file's digest, and
+  updates and removes all of it together. Names may be any, a file can be started where it could be in that folder, and a link is followed and may not lead out.
+- **The command** is the file at the top with the package's name, whether that is `src/main.rt`'s program or one that the script left. The others are then on nobody's `PATH`.
+  Where there is no such file, each program of the package is a command, as with Cargo.
+- **The folder is empty** each time that the script starts. rack runs the script again when what it left there is not as it was. No build reads it, and `rack run` starts a program without it.
+- **What Rattle did not make is not proved.** rack names the programs among it as `foreign`.
+- At most 20,000 files and 2 GiB are installed. A file that the script leaves where a program of the package goes is refused.
+
+### Programs for the whole computer
+
+`sudo rack install --system NAME`, or with `--path DIR`, installs a program for every user of a Linux computer:
+
+| What | Where |
+|---|---|
+| its files | `/opt/rattlerack/programs/NAME/VERSION/`, which everybody can read and root alone can write |
+| its commands | `/usr/local/bin/`, a link for each; a file there that is not rack's stays, and nothing is installed |
+| its profile, where you ask for one | `/etc/apparmor.d/rack-NAME` |
+
+- **Who builds.** You do: rack starts itself again as the person who typed `sudo`, with their rights, home folder and session and with none of root's. So a build script never
+  runs as root. root takes what was built, checks that it is a program and lies in its own folder, and puts it in place. That the program is what its source
+  gives, root takes from you, as with `sudo make install`. A root that nobody is behind, as in a container, builds by itself, and then a build script has root's rights.
+- **Which rack.** root runs only a rack that nobody but root can change, by its file or a folder above it. rack refuses another, and says how to give root a copy.
+- **The profile.** With `--allow-user-namespaces`, the program gets one where Linux has the setting `kernel.apparmor_restrict_unprivileged_userns`, whether or not it is on.
+  Elsewhere none is needed, and rack says so. The profile is rack's own text. It lets the commands of the program make user namespaces, in each version, and
+  keeps nothing else from them. It holds before a command leads to the program, and goes with it. If AppArmor refuses it, what was installed stays.
+- **An update** is the same command again, with the same options: without `--allow-user-namespaces` the profile goes, and rack says so.
+  `sudo rack uninstall --system NAME` removes it all. `rack self uninstall` leaves these programs.
 
 ## Files
 
@@ -1021,7 +1055,7 @@ the project. `add`, `lock` and `fetch` do not. It runs again when its text, a cr
 rack compares what files hold and never their dates. `rack verify` always runs it, with an empty `OUT_DIR`. In a workspace, the scripts of the members
 below run too, and first.
 
-**What it is told.** It starts in the crate's folder, with `OUT_DIR`, `CARGO_MANIFEST_DIR`, `TARGET`, `HOST`, `NUM_JOBS`, `PROFILE`, `OPT_LEVEL`, `DEBUG`,
+**What it is told.** It starts in the crate's folder, with `OUT_DIR`, [`RACK_INSTALL_DIR`](#files-beside-an-installed-program), `CARGO_MANIFEST_DIR`, `TARGET`, `HOST`, `NUM_JOBS`, `PROFILE`, `OPT_LEVEL`, `DEBUG`,
 `CARGO_PKG_NAME`, `CARGO_PKG_VERSION` with its `_MAJOR`, `_MINOR`, `_PATCH` and `_PRE`, and `CARGO_CFG_UNIX`, `CARGO_CFG_PANIC` and `CARGO_CFG_TARGET_` with `ARCH`, `OS`,
 `ENV`, `FAMILY`, `VENDOR`, `ENDIAN` and `POINTER_WIDTH`. A crate with `links` finds its library in `CARGO_MANIFEST_LINKS`, and a crate that uses
 one finds [what that says of it](#one-crate-for-each-c-library) in variables that start with `DEP_`.

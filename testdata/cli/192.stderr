@@ -1,2 +1,2 @@
 error: --offline is not allowed with uninstall
-hint: usage: rack uninstall NAME
+hint: usage: rack uninstall NAME [--system]

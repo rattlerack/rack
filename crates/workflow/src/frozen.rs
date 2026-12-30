@@ -653,15 +653,15 @@ fn program_files(st: &Staged, p: &Project, name: &str) -> Result<Files> {
     }).collect()
 }
 
-/// Builds the one member picked for [`crate::install`], and gives what was built of it and the project's lock. It uses what
-/// the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
-pub(crate) fn build_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, Files, Lock)> {
+/// Builds the programs of one package for [`crate::install`], those picked, and gives what was built, the files to install and the project's lock. It uses
+/// what the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
+pub(crate) fn build_program(e: &Env, dir: &Path, package: &str, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, crate::laid::Laid, Lock)> {
     with_scripts(e, dir, pick, offline, prove, |pr| {
         let r = if prove { build_prepared(e, pr, pr.picked.clone(), Purpose::Verify)? } else { build_in(e, pr)? };
-        let name = &r.built.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?.name;
-        // While the project is held, so that no other build replaces it.
-        let files = program_files(&frozen_staged(e, pr), &pr.p, name)?;
-        Ok((r, files, pr.l.clone()))
+        // While the project is held, so that no other build replaces them.
+        let st = frozen_staged(e, pr);
+        let programs = pr.picked.iter().map(|name| Ok((name.clone(), program_files(&st, &pr.p, name)?))).collect::<Result<_>>()?;
+        Ok((r, crate::laid::lay(package, &programs, pr.scripts.get(package))?, pr.l.clone()))
     })
 }
 

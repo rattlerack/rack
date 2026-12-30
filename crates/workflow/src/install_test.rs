@@ -1,0 +1,248 @@
+//! A package of several programs, installed from its folder with what its build script leaves for that: Bazel is played, and gives `built` for a
+//! program of Rattle; the build script and what it leaves are real.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rack_failure::{Code, Result};
+
+use crate::script_test::Scripted;
+use crate::workflow_test::want_code;
+use crate::*;
+
+/// Leaves the command, a shell script that shows the files beside it, one of them in a folder and with a name of any kind.
+const LEAVES: &str = r#"to=$RACK_INSTALL_DIR
+printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\ncat "$here/helper" "$here/share/two words.txt"\n' > "$to/app"
+chmod +x "$to/app"
+mkdir "$to/share"; cp data.txt "$to/share/two words.txt"
+echo cargo::rerun-if-changed=data.txt"#;
+
+/// The package app, whose programs are main and helper of src/bin, and whose command is what its build script leaves by its own name.
+fn several() -> Scripted {
+    let s = Scripted::new("true");
+    fs::remove_file(s.dir.join("src/main.rt")).unwrap();
+    for folder in ["specs", "proofs"] {
+        let _ = fs::remove_dir_all(s.dir.join(folder));
+    }
+    for name in ["helper", "inner"] {
+        s.write(&format!("src/bin/{name}.rt"), "fn main() {}\n#[test] fn t() {}\n");
+    }
+    s.script(LEAVES);
+    s
+}
+
+fn install(s: &Scripted) -> Result<InstallResult> {
+    s.on(|e, dir| install_project(e, dir, None, InstallOptions::default())).0
+}
+
+fn set_version(s: &Scripted, version: &str) {
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    m.version = version.into();
+    s.write("rack.toml", &m.text());
+    s.lock();
+}
+
+/// Every file of the installed programs, by its path from their folder, and whether it can be started.
+fn there(s: &Scripted) -> BTreeMap<String, bool> {
+    fn walk(top: &Path, dir: &Path, out: &mut BTreeMap<String, bool>) {
+        for e in fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap()) {
+            if e.file_type().unwrap().is_dir() { walk(top, &e.path(), out) } else { let _ = out.insert(e.path().strip_prefix(top).unwrap().to_str().unwrap().into(), e.metadata().unwrap().permissions().mode() & 0o100 != 0); }
+        }
+    }
+    let top = s.f.manager.dirs.programs();
+    let mut out = BTreeMap::new();
+    walk(&top, &top, &mut out);
+    out
+}
+
+fn says(command: &Path) -> String {
+    String::from_utf8(Command::new(command).output().unwrap().stdout).unwrap()
+}
+
+fn state(s: &Scripted) -> State {
+    s.on(|e, _| programs_list(e, None)).0.unwrap().remove(0).state
+}
+
+#[test]
+fn what_the_script_leaves_is_installed_beside_the_programs() {
+    let s = several();
+    let r = install(&s).unwrap();
+    assert_eq!((r.foreign.join(" "), r.other_commands.len(), r.installed), ("app".into(), 0, true));
+    // Its command starts by a link, and finds the others beside where it really lies.
+    assert_eq!(says(&r.command), "builtone\n");
+    let files = |version: &str| -> BTreeMap<String, bool> { [("app", true), ("helper", true), ("inner", true), ("share/two words.txt", false)].into_iter().map(|(file, x)| (format!("app/{version}/{file}"), x)).chain([(format!("app/{version}.json"), false)]).collect() };
+    assert_eq!((there(&s), state(&s)), (files("0.1.0"), State::Whole));
+    fs::write(s.f.manager.dirs.programs().join("app/0.1.0/share/two words.txt"), "forged").unwrap();
+    assert_eq!(state(&s), State::Damaged);
+
+    // An update: the script runs again since what it reads has changed, and leaves nothing of its earlier run.
+    s.write("data.txt", "two\n");
+    s.script(&LEAVES.replace("two words", "words"));
+    set_version(&s, "0.2.0");
+    let r = install(&s).unwrap();
+    let now: BTreeMap<String, bool> = files("0.2.0").into_iter().map(|(file, x)| (file.replace("two words", "words"), x)).collect();
+    assert_eq!((r.replaced.as_deref(), there(&s)), (Some("0.1.0"), now));
+
+    s.on(|e, _| uninstall(e, "app")).0.unwrap();
+    assert_eq!((there(&s), fs::symlink_metadata(&r.command).is_err()), (BTreeMap::new(), true));
+}
+
+// Without a file of the package's name each program is a command, as with Cargo; and one alone may be installed.
+#[test]
+fn each_program_is_a_command_where_none_has_the_name_of_the_package() {
+    let s = several();
+    s.script("echo data > \"$RACK_INSTALL_DIR/data\"");
+    let r = install(&s).unwrap();
+    assert_eq!((r.command.file_name().unwrap().to_str().unwrap(), r.other_commands.clone()), ("helper", vec!["inner".to_string()]));
+    let bin = r.command.parent().unwrap().to_path_buf();
+    assert_eq!(fs::read_to_string(bin.join("inner")).unwrap(), "built");
+    let listed = s.on(|e, _| programs_list(e, None)).0.unwrap().remove(0);
+    assert_eq!((listed.name.as_str(), listed.command, listed.other_commands, listed.state), ("app", r.command, vec!["inner".to_string()], State::Whole));
+
+    let one = s.on(|e, dir| install_project(e, dir, Some("inner"), InstallOptions::default())).0.unwrap();
+    assert_eq!((one.command, one.other_commands.len(), fs::symlink_metadata(bin.join("helper")).is_err()), (bin.join("inner"), 0, true));
+    want_code("no such program", s.on(|e, dir| install_project(e, dir, Some("outer"), InstallOptions::default())).0, Code::InvalidArgument, "app has no program outer: there are helper, inner");
+    s.on(|e, _| uninstall(e, "app")).0.unwrap();
+    assert!(fs::symlink_metadata(bin.join("inner")).is_err());
+}
+
+// What cannot be installed as it is leaves what was installed.
+#[test]
+fn what_the_script_leaves_wrongly_installs_nothing() {
+    let s = several();
+    install(&s).unwrap();
+    let before = there(&s);
+    for (script, says) in [
+        ("echo x > \"$RACK_INSTALL_DIR/helper\"", "it left helper in RACK_INSTALL_DIR, where the program helper of the package goes"),
+        ("mkdir \"$RACK_INSTALL_DIR/inner\"; echo x > \"$RACK_INSTALL_DIR/inner/x\"", "it left inner/x in RACK_INSTALL_DIR, where the program inner"),
+        ("ln -s /etc/hostname \"$RACK_INSTALL_DIR/host\"", "left a link in RACK_INSTALL_DIR that leads out of it"),
+        ("mkfifo \"$RACK_INSTALL_DIR/pipe\"", "left something in RACK_INSTALL_DIR that is no file"),
+    ] {
+        s.script(script);
+        want_code(says, install(&s), Code::BuildFailed, says);
+        assert_eq!(there(&s), before, "{says}");
+    }
+}
+
+// The script is run again where what it left to install is not there as it was, or can be started no more; a build reads none of it.
+#[test]
+fn what_is_left_to_install_is_part_of_whether_a_script_holds() {
+    let s = several();
+    install(&s).unwrap();
+    let again = |s: &Scripted| s.on(|e, dir| build(e, dir, &Pick::Here, false));
+    let (r, runs) = again(&s);
+    assert!(runs == 0 && r.unwrap().built.iter().all(|b| b.unchanged_since.is_some()));
+    let left = s.f.at(&s.dir, "scripts/app/install/app");
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o644)).unwrap();
+    let (r, runs) = again(&s);
+    assert!(runs == 1 && r.unwrap().built.iter().all(|b| b.unchanged_since.is_some()), "no program is made of it");
+}
+
+/// Makes the fixture's computer one with an Ubuntu's AppArmor, which writes down what it is told; or gives it no such setting.
+fn with_apparmor(s: &Scripted, restricts: bool) -> PathBuf {
+    let root = s.f.manager.host.root.clone();
+    for dir in root.ancestors().take(2) {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for dir in ["etc/apparmor.d", "usr/sbin", "usr/local/bin"] {
+        rack_project::make_shared_dir(&root.join(dir)).unwrap();
+    }
+    let parser = root.join("usr/sbin/apparmor_parser");
+    fs::write(&parser, format!("#!/bin/sh\necho \"$1 ${{2##*/}}\" >> {}\n", root.join("told").display())).unwrap();
+    fs::set_permissions(&parser, fs::Permissions::from_mode(0o755)).unwrap();
+    let setting = root.join("proc/sys/kernel/apparmor_restrict_unprivileged_userns");
+    fs::create_dir_all(setting.parent().unwrap()).unwrap();
+    if restricts { fs::write(setting, "1\n").unwrap() } else { let _ = fs::remove_file(setting); }
+    root
+}
+
+/// What the person's rack writes, and what root makes of it.
+fn install_for_everybody(s: &Scripted, namespaces: bool) -> Result<(InstallResult, LeaveGiven)> {
+    let built = s.on(|e, dir| install_project(e, dir, None, InstallOptions { hand_over: true, ..Default::default() })).0?;
+    let mut data = vec![];
+    hand_over(&mut data, &built)?;
+    let taken = take_over(&mut &data[..])?;
+    s.on(|e, _| install_for_all(e, taken, namespaces)).0
+}
+
+// Built for everybody, a program lies where root alone can write. Whoever installs it may let it make user namespaces: on a system that keeps
+// those from programs by their place it gets a profile before its command leads to it, and both go together.
+#[test]
+fn a_program_is_installed_for_the_whole_computer() {
+    let s = several();
+    let root = with_apparmor(&s, true);
+    let (r, leave) = install_for_everybody(&s, true).unwrap();
+    assert_eq!((r.command.clone(), r.installed, r.replaced.clone(), r.foreign.join(" ")), (root.join("usr/local/bin/app"), true, None, "app".into()));
+    assert_eq!(says(&r.command), "builtone\n");
+    let LeaveGiven::By(profile) = leave else { panic!("{leave:?}") };
+    assert!(fs::read_to_string(&profile.file).unwrap() == profile.text && profile.text.contains("/opt/rattlerack/programs/app/*/app flags"), "{profile:?}");
+    // Nothing of it is in the user's own place, and the list has it.
+    assert!(there(&s).is_empty());
+    let listed = s.on(|e, _| programs_list(e, None)).0.unwrap();
+    assert_eq!(listed.iter().map(|p| (p.name.as_str(), p.system, p.state)).collect::<Vec<_>>(), [("app", true, State::Whole)]);
+    let e = s.on(|e, _| uninstall(e, "app")).0.unwrap_err();
+    assert!(e.hinted().unwrap().contains("sudo rack uninstall --system app"), "{e}");
+
+    set_version(&s, "0.2.0");
+    let (r, _) = install_for_everybody(&s, true).unwrap();
+    assert_eq!(r.replaced.as_deref(), Some("0.1.0"));
+    assert!(!root.join("opt/rattlerack/programs/app/0.1.0").exists() && profile.file.exists());
+    // Leave is given each time: an install that says nothing of it takes it back, which is told.
+    assert_eq!(install_for_everybody(&s, false).unwrap().1, LeaveGiven::No { lost: true });
+    assert!(!profile.file.exists());
+    assert_eq!(install_for_everybody(&s, false).unwrap().1, LeaveGiven::No { lost: false });
+    install_for_everybody(&s, true).unwrap();
+    s.on(|e, _| uninstall_for_all(e, "app")).0.unwrap();
+    assert!(!root.join("opt/rattlerack/programs/app").exists() && fs::symlink_metadata(&r.command).is_err() && !profile.file.exists());
+    assert_eq!(fs::read_to_string(root.join("told")).unwrap(), "--replace rack-app\n--replace rack-app\n--remove rack-app\n--replace rack-app\n--remove rack-app\n");
+}
+
+// On a Linux that keeps user namespaces from nobody by their place, none is written though it is asked for.
+#[test]
+fn no_profile_is_written_where_none_is_needed() {
+    let s = several();
+    let root = with_apparmor(&s, false);
+    assert_eq!(install_for_everybody(&s, true).unwrap().1, LeaveGiven::NotNeeded);
+    assert!(!root.join("told").exists() && fs::read_dir(root.join("etc/apparmor.d")).unwrap().next().is_none());
+}
+
+// What root is given is held to what an installed program may be, whoever wrote it: nothing is put anywhere else than in its folder.
+#[test]
+fn what_is_handed_over_is_held_to_its_folder() {
+    let s = several();
+    let built = s.on(|e, dir| install_project(e, dir, None, InstallOptions { hand_over: true, ..Default::default() })).0.unwrap();
+    let mut good = vec![];
+    hand_over(&mut good, &built).unwrap();
+    assert_eq!(take_over(&mut &good[..]).unwrap().parcel.unwrap().files, built.parcel.unwrap().files);
+    let with = |old: &str, new: &str| {
+        let size = u64::from_le_bytes(good[..8].try_into().unwrap()) as usize;
+        let head = String::from_utf8(good[8..8 + size].to_vec()).unwrap();
+        assert!(head.contains(old), "{old}: {head}");
+        let head = head.replacen(old, new, 1);
+        [&(head.len() as u64).to_le_bytes()[..], head.as_bytes(), &good[8 + size..]].concat()
+    };
+    for (what, data) in [
+        ("a path that leads out", with("\"path\":\"share/two words.txt\"", "\"path\":\"../../../etc/cron.d/x\"")),
+        ("a whole path", with("\"path\":\"share/two words.txt\"", "\"path\":\"/etc/passwd\"")),
+        ("a name that leads out", with("\"name\":\"app\"", "\"name\":\"../app\"")),
+        ("a standard command", with("\"name\":\"app\"", "\"name\":\"sudo\"")),
+        ("another record", with("\"version\":\"0.1.0\"", "\"version\":\"0.1.1\"")),
+        ("no command", with("\"path\":\"app\"", "\"path\":\"apq\"")),
+        ("another rack", with("\"rack\":\"", "\"rack\":\"9")),
+        ("cut off", good[..good.len() - 1].to_vec()),
+        ("something more", [&good[..], b"x"].concat()),
+        ("nothing", vec![]),
+        ("no program", vec![0xff; 64]),
+    ] {
+        let e = take_over(&mut &data[..]).expect_err(what);
+        assert_eq!(e.code, Code::Integrity, "{what}: {e}");
+    }
+    // Why nothing was built is told as it was.
+    let mut data = vec![];
+    hand_over_failure(&mut data, &rack_failure::Error::new(Code::ProofFailed, "a proof fails").hint("mend it")).unwrap();
+    let e = take_over(&mut &data[..]).unwrap_err();
+    assert_eq!((e.code, e.to_string().as_str(), e.hinted()), (Code::ProofFailed, "a proof fails", Some("mend it")));
+}

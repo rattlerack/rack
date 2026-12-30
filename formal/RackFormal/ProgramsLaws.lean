@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What installing programs guarantees, proved, and registered with lungo as claims
-about `pick`, `act`, `goes`, `revoked` and `tell`.
+about `pick`, `act`, `used`, `goes`, `commands`, `builder`, `profiled`, `revoked` and `tell`.
 -/
 import Lungo
 import RackFormal.Programs
@@ -323,11 +323,87 @@ abbrev Removing := Folder → Bool
 runs goes on, and nothing stays for good. -/
 @[lungo_spec "lungo.state"]
 def RemovesOnlyWhatIsDone (d : Removing) : Prop :=
-  ∀ f, d f = true ↔ (f.current = false ∧ f.held = false)
+  ∀ f, d f = true ↔ (f.current = false ∧ f.used = .idle)
 
 @[lungo_claim "lungo.law" subject goes spec RemovesOnlyWhatIsDone]
 theorem goes_only_what_is_done : RemovesOnlyWhatIsDone goes := by
   intro f; simp [goes]
+
+/-- The signs are of a system where a program may run from the folder: one that
+does not hide is seen, one that does is known to be there, and a system that
+refuses to have files written that are being executed refuses it of this one. -/
+structure Signs.Of (s : Signs) (running : Bool) : Prop where
+  seenOrHidden : running = true → s.seen = true ∨ s.hidden = true
+  refused : running = true → s.refuses = true → s.busy = true
+
+abbrev Judging := Signs → Used
+
+/-- A folder that a program runs from is never taken for idle, whether the program
+hides or not, and whatever the system refuses. -/
+@[lungo_spec "lungo.state"]
+def NeverIdleWhileOneRuns (d : Judging) : Prop :=
+  ∀ s running, s.Of running → d s = .idle → running = false
+
+/-- What cannot be told is said only where it cannot: some process hides, and the
+system does not refuse what would show it. So on others nothing stays for good. -/
+@[lungo_spec "lungo.state"]
+def UntoldOnlyWhereItIs (d : Judging) : Prop :=
+  ∀ s, d s = .untold ↔ (s.seen = false ∧ s.busy = false ∧ s.refuses = false ∧ s.hidden = true)
+
+@[lungo_claim "lungo.law" subject used spec NeverIdleWhileOneRuns]
+theorem used_never_idle_while_one_runs : NeverIdleWhileOneRuns used := by
+  intro s running h
+  obtain ⟨a, b⟩ := h
+  obtain ⟨seen, busy, refuses, hidden⟩ := s
+  cases seen <;> cases busy <;> cases refuses <;> cases hidden <;> cases running <;> simp_all [used]
+
+@[lungo_claim "lungo.law" subject used spec UntoldOnlyWhereItIs]
+theorem used_untold_only_where_it_is : UntoldOnlyWhereItIs used := by
+  intro s
+  obtain ⟨seen, busy, refuses, hidden⟩ := s
+  cases seen <;> cases busy <;> cases refuses <;> cases hidden <;> simp [used]
+
+abbrev Building := Caller → Builder
+
+/-- root builds nothing while a person is there to do it, and who is not root
+puts nothing in the system's place. -/
+@[lungo_spec "lungo.state"]
+def RootBuildsOnlyAlone (d : Building) : Prop :=
+  (∀ c, d c = .root ↔ c.root = true ∧ c.behind = false) ∧ (∀ c, d c = .nobody ↔ c.root = false)
+
+@[lungo_claim "lungo.law" subject builder spec RootBuildsOnlyAlone]
+theorem builder_root_builds_only_alone : RootBuildsOnlyAlone builder := by
+  constructor <;> intro c <;> obtain ⟨root, behind⟩ := c <;> cases root <;> cases behind <;> simp [builder]
+
+abbrev Leaving := Leave → Bool
+
+abbrev Naming := String → List String → List String → List String
+
+/-- What is a command can be started and is at the top of the folder; a package with
+a program has a command; and where a file has the package's name it is the only
+one, so that what lies beside it is not on anybody's PATH. -/
+@[lungo_spec "lungo.state"]
+def NamesWhatIsThere (d : Naming) : Prop :=
+  ∀ name files programs, (∀ p ∈ programs, p ∈ files) →
+    (∀ c ∈ d name files programs, c ∈ files) ∧ (programs ≠ [] → d name files programs ≠ []) ∧ (name ∈ files → d name files programs = [name])
+
+@[lungo_claim "lungo.law" subject commands spec NamesWhatIsThere]
+theorem commands_are_there : NamesWhatIsThere commands := by
+  intro name files programs there
+  by_cases h : name ∈ files
+  · simp [commands, h]
+  · simp only [commands, List.contains_eq_mem, h, decide_false, Bool.false_eq_true, ↓reduceIte, false_implies, and_true]
+    exact ⟨there, id⟩
+
+/-- A profile is given exactly where it is asked for, on a system that keeps the
+leave from others, and never where somebody other than root can write. -/
+@[lungo_spec "lungo.state"]
+def GivesLeaveOnlyWhereClosed (d : Leaving) : Prop :=
+  ∀ l, d l = true ↔ l.asked = true ∧ l.restricts = true ∧ l.closed = true
+
+@[lungo_claim "lungo.law" subject profiled spec GivesLeaveOnlyWhereClosed]
+theorem profiled_only_where_closed : GivesLeaveOnlyWhereClosed profiled := by
+  intro l; simp [profiled, and_assoc]
 
 abbrev Finding := List (Option Status) → Bool
 
