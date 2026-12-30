@@ -10,12 +10,19 @@ use std::time::{Duration, Instant};
 
 use rack_failure::{Code, Error, Result};
 
+/// The hosts a fetch may reach, the request's and every redirect's, each by https alone.
+#[derive(Clone, Debug)]
+pub enum Hosts {
+    /// These, by exact name: the registry origin for catalogs, and the release registry for archives.
+    Named(Vec<String>),
+    /// Every one: for what a project names with its digest, which is what makes it safe, wherever it comes from.
+    Any,
+}
+
 /// How a fetch talks to its origin.
 #[derive(Clone, Debug)]
 pub struct Policy {
-    /// The hosts a fetch may reach, by exact name, the request's and every redirect's: the
-    /// registry origin for catalogs, and the release registry for archives.
-    pub hosts: Vec<String>,
+    pub hosts: Hosts,
     /// Bounds the connection and TLS handshake.
     pub connect: Duration,
     /// Bounds the whole fetch, every attempt included.
@@ -45,7 +52,7 @@ pub const MAX_REDIRECTS: usize = 5;
 /// The policy for catalog documents: 10 s to connect, 60 s in all (section 8.6).
 pub fn catalog_policy<S: AsRef<str>>(hosts: &[S]) -> Policy {
     Policy {
-        hosts: hosts.iter().map(|h| h.as_ref().to_string()).collect(),
+        hosts: Hosts::Named(hosts.iter().map(|h| h.as_ref().to_string()).collect()),
         connect: Duration::from_secs(10),
         deadline: Duration::from_secs(60),
         delays: vec![Duration::from_secs(1), Duration::from_secs(3)],
@@ -57,7 +64,7 @@ pub fn catalog_policy<S: AsRef<str>>(hosts: &[S]) -> Policy {
 /// The policy for archives: 30 s to connect, 30 min in all.
 pub fn archive_policy<S: AsRef<str>>(hosts: &[S]) -> Policy {
     Policy {
-        hosts: hosts.iter().map(|h| h.as_ref().to_string()).collect(),
+        hosts: Hosts::Named(hosts.iter().map(|h| h.as_ref().to_string()).collect()),
         connect: Duration::from_secs(30),
         deadline: Duration::from_secs(30 * 60),
         delays: vec![Duration::from_secs(1), Duration::from_secs(3)],
@@ -217,7 +224,10 @@ enum Failed {
 
 impl Policy {
     fn allows(&self, host: &str) -> bool {
-        self.hosts.iter().any(|h| h.eq_ignore_ascii_case(host))
+        match &self.hosts {
+            Hosts::Named(hosts) => hosts.iter().any(|h| h.eq_ignore_ascii_case(host)),
+            Hosts::Any => true,
+        }
     }
 
     /// Validates a URL rack is about to fetch: https, well formed, and on an allowed host.

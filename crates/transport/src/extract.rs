@@ -43,7 +43,7 @@ pub struct File {
 const MAX_NAME_BYTES: usize = 4096;
 
 /// The bound on how many folders deep an entry's path may be.
-const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// The bound on the zero padding after the tar stream: a record of up to 1 MiB (tar's blocking
 /// factor of 2048).
@@ -51,7 +51,7 @@ const MAX_PADDING: u64 = 1 << 20;
 
 const BLOCK: usize = 512;
 
-fn refuse(msg: impl Into<String>) -> Error {
+pub(crate) fn refuse(msg: impl Into<String>) -> Error {
     Error::new(Code::Integrity, format!("unsafe archive: {}", msg.into()))
 }
 
@@ -63,7 +63,7 @@ fn is_clean(name: &str) -> bool {
 
 /// Validates a member's name and returns it without a trailing slash: relative, clean, valid
 /// UTF-8, and free of '\', NUL, "." and "..".
-fn entry_name(raw: &[u8], is_dir: bool) -> Result<String> {
+pub(crate) fn entry_name(raw: &[u8], is_dir: bool) -> Result<String> {
     let raw = if is_dir { raw.strip_suffix(b"/").unwrap_or(raw) } else { raw };
     let shown = String::from_utf8_lossy(raw);
     if raw.is_empty() {
@@ -95,7 +95,7 @@ fn entry_name(raw: &[u8], is_dir: bool) -> Result<String> {
     Ok(name.to_string())
 }
 
-fn type_name(t: u8) -> String {
+pub(crate) fn type_name(t: u8) -> String {
     match t {
         b'2' => "symbolic link".into(),
         b'1' => "hard link".into(),
@@ -347,7 +347,7 @@ fn read_full(r: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
     Ok(n)
 }
 
-fn write_entry(target: &Path, r: &mut impl Read, size: u64, mode: u32) -> Result<String> {
+pub(crate) fn write_entry(target: &Path, r: &mut impl Read, size: u64, mode: u32) -> Result<String> {
     let shown = target.display();
     let mut f = OpenOptions::new()
         .write(true)

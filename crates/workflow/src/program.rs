@@ -377,6 +377,7 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
     let text = fs::read(p.dir.join(rack_project::MANIFEST_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the program's rack.toml"))?;
     let mut st = e.staged(p, &Workspace::alone(m.clone(), text)?, vec![m.name.clone()], inst, vec![], BTreeMap::new());
     st.without_tests = without_tests;
+    st.offline = opts.offline;
     let d = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &m.toolchain, &st.roots(), Mode::ForProgram)?;
     let cans: Vec<&CanRecord> = d.wanted().iter().map(|(name, version)| &d.releases[&key(name, version)]).collect();
     for c in &cans {

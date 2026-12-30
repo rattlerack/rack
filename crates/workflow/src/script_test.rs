@@ -540,3 +540,63 @@ fn the_registry_runs_the_scripts_and_tells_foreign_code_that_is_not_named() {
         assert!(e.to_string().contains(part), "{e}");
     }
 }
+
+/// The compiler that a project names: an archive with one program, which says what it is.
+fn compiler(says: &str) -> Vec<u8> {
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    let text = format!("#!/bin/sh\necho {says}\n");
+    let mut h = tar::Header::new_gnu();
+    h.set_size(text.len() as u64);
+    h.set_mode(0o755);
+    tar.append_data(&mut h, "cc/bin/cc", text.as_bytes()).unwrap();
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+const COMPILER: &str = "https://github.com/maker/cc.tar.gz";
+
+/// Has the project name the compiler by this digest.
+fn names_compiler(s: &Scripted, sha256: &str) {
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    let cc = rack_schema::Download { url: COMPILER.into(), sha256: sha256.into(), license: "MIT".into(), unpack: true, system: None };
+    let elsewhere = rack_schema::Download { url: "https://github.com/maker/none".into(), system: Some("macos".into()), unpack: false, ..cc.clone() };
+    m.several.downloads = [("cc".to_string(), cc), ("other".to_string(), elsewhere)].into();
+    s.write("rack.toml", &m.text());
+    s.lock();
+}
+
+// A build script starts the very tool that its project names, from a folder that a variable says. It runs again when the project
+// names another; what is for another system is not fetched.
+#[test]
+fn a_script_is_given_the_tool_that_its_project_names() {
+    let s = Scripted::new("\"$RACK_DOWNLOAD_CC/cc/bin/cc\" > \"$OUT_DIR/said.txt\"; [ -z \"${RACK_DOWNLOAD_OTHER:-}\" ]\necho cargo::rerun-if-changed=build.rt");
+    let archive = compiler("pinned");
+    s.f.origin.put(COMPILER, archive.clone());
+    names_compiler(&s, &rack_transport::sha256_hex(&archive));
+    let (offline, runs) = s.on(|e, dir| build(e, dir, &Pick::Here, true));
+    want_code("a build without the network", offline, Code::CacheMiss, "cc of app is not in the cache, or was changed there: run `rack fetch`");
+    assert_eq!(runs, 0);
+    let fetched = s.on(fetch).0.unwrap();
+    assert_eq!((fetched.downloads, s.f.origin.hits(COMPILER)), (vec!["cc of app".to_string()], 1));
+    s.on(|e, dir| build(e, dir, &Pick::Here, true)).0.unwrap();
+    assert_eq!(s.read(".rack/ran/out/said.txt").unwrap(), "pinned\n");
+    assert_eq!((s.build(), s.f.origin.hits(COMPILER)), (0, 1));
+    // Once the tool is cleared, what it made still holds.
+    assert!(s.on(|e, _| cache_prune(e)).0.unwrap().removed_bytes > 0);
+    assert_eq!((s.build(), s.f.origin.hits(COMPILER)), (0, 1));
+    let newer = compiler("newer");
+    s.f.origin.put(COMPILER, newer.clone());
+    names_compiler(&s, &rack_transport::sha256_hex(&newer));
+    assert_eq!((s.build(), s.read(".rack/ran/out/said.txt").unwrap().as_str()), (1, "newer\n"));
+}
+
+// The tool is not what its project says: the build stops before anything of it is unpacked or run.
+#[test]
+fn a_tool_with_another_digest_is_refused_before_anything_of_it_runs() {
+    let s = Scripted::new("\"$RACK_DOWNLOAD_CC/cc/bin/cc\" > \"$OUT_DIR/said.txt\"");
+    s.f.origin.put(COMPILER, compiler("another"));
+    names_compiler(&s, &"a".repeat(64));
+    let (r, runs) = s.on(|e, dir| build(e, dir, &Pick::Here, false));
+    want_code("a tool with another digest", r, Code::Integrity, "nothing of it was unpacked or started");
+    let left: Vec<_> = fs::read_dir(s.f.manager.dirs.downloads()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| !n.ends_with(".lock")).collect();
+    assert_eq!((runs, left, s.kept().join("record.json").exists()), (0, vec![], false));
+}

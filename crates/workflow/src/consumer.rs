@@ -69,6 +69,7 @@ impl Env<'_> {
             proof_files: None,
             scripts: Default::default(),
             code: Default::default(),
+            offline: false,
             cans: Default::default(),
         }
     }

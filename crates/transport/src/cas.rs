@@ -70,6 +70,28 @@ pub fn sha256_unless(cancel: &Cancel, mut r: impl io::Read) -> io::Result<Option
     }
 }
 
+/// Writes what `body` gives, fetched from `url`, to `to`, a file of the folder `dir`. It returns how many bytes that were, and
+/// their SHA-256.
+pub(crate) fn receive(ctx: &Ctx, mut body: impl Read, url: &str, to: &mut File, dir: &Path) -> Result<(u64, String)> {
+    let (mut h, mut buf, mut n) = (Sha256::new(), vec![0u8; 256 << 10], 0u64);
+    loop {
+        let got = match body.read(&mut buf) {
+            Ok(0) => return Ok((n, hex(&h.finalize()))),
+            Ok(got) => got,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                if let Some(why) = ctx.err() {
+                    return Err(Error::wrap(Code::Network, io::Error::other(why), format!("fetching {url} was cancelled or timed out")));
+                }
+                return Err(Error::wrap(Code::Network, e, format!("cannot read {url}")));
+            }
+        };
+        to.write_all(&buf[..got]).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write to the cache {}", dir.display())))?;
+        h.update(&buf[..got]);
+        n += got as u64;
+    }
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -298,27 +320,8 @@ impl Cas {
             .map_err(|e| Error::wrap(Code::Io, e, format!("cannot write to the cache {}", self.dir.display())))?;
         // The entry, once made, is a separate link: the temporary name always goes.
         let result = (|| -> Result<()> {
-            let mut h = Sha256::new();
             let (progress, what) = self.telling.clone().unwrap_or_default();
-            let mut body = progress.reading(resp.body.take(size + 1), size, what);
-            let mut buf = vec![0u8; 256 << 10];
-            let mut n: u64 = 0;
-            loop {
-                let got = match body.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(got) => got,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => {
-                        if let Some(why) = ctx.err() {
-                            return Err(Error::wrap(Code::Network, io::Error::other(why), format!("fetching {url} was cancelled or timed out")));
-                        }
-                        return Err(Error::wrap(Code::Network, e, format!("cannot read {url}")));
-                    }
-                };
-                temp.write_all(&buf[..got]).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write to the cache {}", self.dir.display())))?;
-                h.update(&buf[..got]);
-                n += got as u64;
-            }
+            let (n, got) = receive(&ctx, progress.reading(resp.body.take(size + 1), size, what), url, &mut temp, &self.dir)?;
             if let Some(why) = ctx.err().filter(|_| n != size) {
                 return Err(Error::wrap(Code::Network, io::Error::other(why), format!("fetching {url} was cancelled or timed out")));
             }
@@ -326,7 +329,6 @@ impl Cas {
                 let sent = if n > size { format!("more than {size}") } else { n.to_string() };
                 return Err(Error::new(Code::Integrity, format!("{url} sent {sent} bytes, not the {size} its record says")).with("url", url));
             }
-            let got = hex(&h.finalize());
             if got != digest {
                 return Err(Error::new(Code::Integrity, format!("{url} has SHA-256 {got}, not the {digest} its record says")).with("url", url));
             }

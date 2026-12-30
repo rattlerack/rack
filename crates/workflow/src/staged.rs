@@ -73,6 +73,8 @@ pub struct Staged {
     pub expect: Option<Vec<LockedCan>>,
     /// Where a build reports how far it is.
     pub progress: Progress,
+    /// Nothing is fetched for it.
+    pub offline: bool,
     /// The kept proof results that a build may take: none, unless the caller asked for them.
     pub results: Option<rack_bazel::KeptResults>,
     /// The toolchain's own compiled code, which registry checks share.

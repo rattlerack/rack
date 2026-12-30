@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use rack_failure::{Code, Error};
 use rack_registrytest::Home;
 use rack_registrytest::https::{Certificates, Request, Responder, Server};
-use rack_transport::{Cancel, Cas, Policy, Transport, fetch_bytes, sha256_hex};
+use rack_transport::{Cancel, Cas, Hosts, Policy, Transport, fetch_bytes, sha256_hex};
 
 fn archive() -> Vec<u8> {
     "rattle archive bytes ".repeat(1000).into_bytes()
@@ -24,7 +24,7 @@ fn serve(h: impl Fn(&Request, &mut Responder) + Send + Sync + 'static) -> Server
 
 fn policy(s: &Server) -> Policy {
     Policy {
-        hosts: vec!["127.0.0.1".into()],
+        hosts: Hosts::Named(vec!["127.0.0.1".into()]),
         connect: Duration::from_secs(5),
         deadline: Duration::from_secs(20),
         delays: vec![Duration::from_millis(10), Duration::from_millis(20)],
@@ -265,7 +265,7 @@ fn helper_process() {
     let env = |k: &str| std::env::var(k).unwrap();
     let ca = fs::read(env("RACK_TEST_CA")).unwrap_or_else(|_| std::process::exit(2));
     let p = Policy {
-        hosts: vec!["127.0.0.1".into()],
+        hosts: Hosts::Named(vec!["127.0.0.1".into()]),
         connect: Duration::from_secs(5),
         deadline: Duration::from_secs(60),
         delays: vec![Duration::from_millis(10)],

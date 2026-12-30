@@ -80,11 +80,12 @@ fn is_member(st: &Staged, name: &str) -> bool {
 fn place<'a>(e: &Env, st: &'a Staged, script: &Script) -> Result<Place<'a>> {
     let (target, jobs) = (st.toolchain.target.as_str(), e.jobs);
     let Some(m) = st.workspace.by_name(&script.name) else {
-        return Ok(Place { manifest: &st.can(&script.name)?.manifest, folder: script.source(), target, jobs, unpacked: true });
+        let manifest = &st.can(&script.name)?.manifest;
+        return Ok(Place { manifest, folder: script.source(), target, jobs, downloads: crate::downloads::variables(e, manifest), unpacked: true });
     };
     // Without the dot of a project alone, since a script may print it.
     let folder = if m.folder == "." { st.top.clone() } else { st.top.join(&m.folder) };
-    Ok(Place { manifest: &m.manifest, folder, target, jobs, unpacked: false })
+    Ok(Place { manifest: &m.manifest, folder, target, jobs, downloads: crate::downloads::variables(e, &m.manifest), unpacked: false })
 }
 
 /// What the last runs left of all the scripts that the members picked need, if every one of them still holds. It runs none.
@@ -154,7 +155,9 @@ pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check
                 script.clear_source()?;
                 st.unpack(st.release(&script.name)?, &script.source())?;
             }
-            script.run(e.cancel, &place(e, &st, script)?, made_from, &program, why.empties()).map_err(|err| named(&st, &script.name, err))?;
+            let at = place(e, &st, script)?;
+            let _in_use = crate::downloads::ready(e, at.manifest, st.offline)?;
+            script.run(e.cancel, &at, made_from, &program, why.empties()).map_err(|err| named(&st, &script.name, err))?;
             runs += 1;
         }
         st.scripts.extend(there.into_iter().map(|script| (script.name.clone(), script)));

@@ -321,7 +321,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         "lock" => lock(s, &e, &dir, LockOptions { regenerate: line.on("regenerate"), update: vec![] }),
         "deps" => rack_workflow::deps(&e, &dir).map(|r| deps(s, &r)),
         "fetch" => rack_workflow::fetch(&e, &dir).map(|r| {
-            let result = J::obj([("toolchain", J::str(&r.toolchain)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]);
+            let result = J::obj([("toolchain", J::str(&r.toolchain)), ("cans", refs_json(&r.cans)), ("downloads", J::strs(&r.downloads)), ("prepared", J::Bool(r.prepared))]);
             Answer::did(result, format!("toolchain {} and {} can(s) are ready for offline use", r.toolchain, r.cans.len()))
         }),
         "path" => {

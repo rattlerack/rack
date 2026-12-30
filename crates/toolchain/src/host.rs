@@ -477,6 +477,11 @@ impl Dirs {
         rack_project::Homes { projects: self.cache.join("projects"), replaced: self.data.join("replaced") }
     }
 
+    /// What projects download, each named with its digest (section 7.6).
+    pub fn downloads(&self) -> PathBuf {
+        self.cache.join("downloads")
+    }
+
     pub fn cas(&self) -> PathBuf {
         self.cache.join("cas")
     }
@@ -490,7 +495,7 @@ impl Dirs {
     /// to go when room is short, and [`Dirs::proof_bytes`] counts them.
     /// A folder that does not exist holds none.
     pub fn held_bytes(&self) -> io::Result<u64> {
-        [self.toolchains(), self.cas(), self.prepared(), self.homes().projects].iter().map(|root| rack_project::bytes_under(root)).sum()
+        [self.toolchains(), self.cas(), self.downloads(), self.prepared(), self.homes().projects].iter().map(|root| rack_project::bytes_under(root)).sum()
     }
 
     /// The bytes of the proof results kept for reuse.

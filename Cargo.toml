@@ -28,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.387.11441"
+version = "0.388.11484"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -79,6 +79,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # Archives: gzip and tar, every member checked by rack.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+# The xz archives among what a project downloads, a compiler's for one.
+lzma-rust2 = { version = "=0.16.2", default-features = false, features = ["std", "xz"] }
 # What Bazel writes: its module graph and build events, read as Go's encoding/json reads them,
 # to any depth rack bounds itself.
 serde = { version = "1", features = ["derive"] }

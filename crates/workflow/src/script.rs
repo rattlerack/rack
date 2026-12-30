@@ -73,12 +73,14 @@ pub(crate) struct Place<'a> {
     /// The toolchain's target.
     pub target: &'a str,
     pub jobs: i32,
+    /// Where the downloads of its project lie, by the variable that says it.
+    pub downloads: BTreeMap<String, String>,
     /// The folder is a can's, which rack unpacks for each run: its files are its archive's, by which the script itself is told.
     pub unpacked: bool,
 }
 
 impl Place<'_> {
-    /// What Cargo sets for a build script, but for OUT_DIR.
+    /// What Cargo sets for a build script, but for OUT_DIR, and where its downloads lie.
     fn variables(&self) -> BTreeMap<String, String> {
         let m = self.manifest;
         let (arch, os, vendor, env, triple) = match self.target {
@@ -109,7 +111,7 @@ impl Place<'_> {
             ("TARGET", triple),
         ];
         let numbers = [("CARGO_PKG_VERSION_MAJOR", part()), ("CARGO_PKG_VERSION_MINOR", part()), ("CARGO_PKG_VERSION_PATCH", part())];
-        fixed.map(|(n, v)| (n.to_string(), v.to_string())).into_iter().chain(numbers.map(|(n, v)| (n.to_string(), v))).collect()
+        fixed.map(|(n, v)| (n.to_string(), v.to_string())).into_iter().chain(numbers.map(|(n, v)| (n.to_string(), v))).chain(self.downloads.clone()).collect()
     }
 
     /// The digest of the value that a script finds in a variable, or of there being none.

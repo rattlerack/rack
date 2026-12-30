@@ -248,6 +248,16 @@ impl Manager {
         Cas { dir: self.dirs.cas(), cap: 0, lock_wait: self.lock_wait, telling: None }
     }
 
+    /// What projects download.
+    pub fn downloads(&self) -> rack_transport::Downloads {
+        rack_transport::Downloads::new(self.dirs.downloads(), self.lock_wait)
+    }
+
+    /// The policy for that: as for the cans, but from whichever host the project names, since it names the digest too.
+    pub fn download_policy(&self) -> Policy {
+        Policy { hosts: rack_transport::Hosts::Any, ..self.archive_policy.clone() }
+    }
+
     /// The catalog an operation decides by: online, the latest one, fetched from the registry with the
     /// platform list of its number and accepted (S03); offline, the trusted cached one. An old one is used like any other, and the
     /// user is told so once.

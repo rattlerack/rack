@@ -108,7 +108,7 @@ fn removed(projects: &[ClearedProject]) -> u64 {
     projects.iter().map(|p| if let Cleared::Gone { bytes, .. } = p.cleared { bytes } else { 0 }).sum()
 }
 
-/// Removes the cached archives that no installed toolchain came from and nothing uses, what quick checks prepared of toolchains
+/// Removes the cached archives that no installed toolchain came from and nothing uses, what projects downloaded and none is using, what quick checks prepared of toolchains
 /// that none is using, the proof results of toolchains that are not installed, and the folders of projects that are gone (rack
 /// cache prune).
 pub fn cache_prune(e: &Env) -> Result<Pruned> {
@@ -118,9 +118,10 @@ pub fn cache_prune(e: &Env) -> Result<Pruned> {
     let cas = e.manager.cache();
     let mut all = if cas.dir.exists() { cas.prune(|d| kept.contains(d))? } else { PruneResult { removed_bytes: 0, retained_bytes: 0 } };
     let (gone, stay) = crate::quick::prune(&e.manager.dirs.prepared())?;
+    let downloads = e.manager.downloads().prune()?;
     let proofs = crate::proofs::prune(e, &kept)?;
-    all.removed_bytes += gone + proofs.removed_bytes + removed(&projects) + crate::program::prune(e)?;
-    all.retained_bytes += stay + proofs.retained_bytes + measured(&homes.projects)? + measured(&e.manager.dirs.installing())?;
+    all.removed_bytes += gone + downloads.0 + proofs.removed_bytes + removed(&projects) + crate::program::prune(e)?;
+    all.retained_bytes += stay + downloads.1 + proofs.retained_bytes + measured(&homes.projects)? + measured(&e.manager.dirs.installing())?;
     projects.retain(|p| !matches!(p.cleared, Cleared::Left(StaysWhy::There)));
     Ok(Pruned { removed_bytes: all.removed_bytes, retained_bytes: all.retained_bytes, projects })
 }

@@ -1187,8 +1187,12 @@ fn test_the_catalog_and_the_cans_come_from_the_registrys_host_and_the_toolchains
     let made = |toolchains: &str| manager(rack_registrytest::root(), toolchains, dirs.clone(), &rack_progress::Progress::default());
     let m = made("https://toolchains.rattlerack.test").unwrap();
     let (registry, toolchains) = ([rack_registrytest::REGISTRY_HOST], [rack_registrytest::TOOLCHAIN_HOST]);
-    assert_eq!((&m.catalog_policy.hosts[..], &m.archive_policy.hosts[..], &m.recorded_policy.hosts[..]), (&registry.map(String::from)[..], &registry.map(String::from)[..], &toolchains.map(String::from)[..]));
-    assert_eq!(m.toolchain_policy.hosts, ["github.com", "release-assets.githubusercontent.com"]);
+    let named = |p: &rack_transport::Policy| match &p.hosts {
+        rack_transport::Hosts::Named(hosts) => hosts.clone(),
+        rack_transport::Hosts::Any => panic!("any host may be asked"),
+    };
+    assert_eq!([named(&m.catalog_policy), named(&m.archive_policy), named(&m.recorded_policy)], [registry, registry, toolchains].map(|hosts| hosts.map(String::from).to_vec()));
+    assert_eq!(named(&m.toolchain_policy), ["github.com", "release-assets.githubusercontent.com"]);
     let e = made("").err().expect("a rack that says no toolchain host is refused");
     assert!(e.code == Code::Signature && e.to_string().contains("toolchain origin"), "{e}");
 }

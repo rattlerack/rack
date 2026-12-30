@@ -10,6 +10,7 @@ mod clear;
 mod consumer;
 mod declared;
 mod doc;
+mod downloads;
 mod foreign;
 mod frozen;
 mod can;

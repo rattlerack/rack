@@ -215,6 +215,7 @@ pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
     st.scripts = pr.scripts.clone();
     st.code = pr.code.clone();
     st.cans = pr.cans.clone();
+    st.offline = pr.offline;
     st
 }
 
@@ -223,6 +224,8 @@ pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
 pub struct FetchResult {
     pub toolchain: String,
     pub cans: Vec<CanRef>,
+    /// What the members download for this system, each `NAME of MEMBER`.
+    pub downloads: Vec<String>,
     pub prepared: bool,
 }
 
@@ -342,7 +345,14 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
             (true, true) => "none: those for this platform are not published yet".into(),
             (true, false) => "what the registry publishes with the cans".into(),
         });
-        Ok(FetchResult { toolchain: pr.l.toolchain_id.clone(), cans: refs(&pr.l.cans), prepared: true })
+        let mut downloads = vec![];
+        for m in pr.w.ordered().map(|m| &m.manifest).filter(|m| crate::downloads::here(e, m).next().is_some()) {
+            let step = e.progress.begin("downloads");
+            let there = crate::downloads::ready(e, m, false)?;
+            step.done(format!("{} of {}", count_of(there.len(), "download"), m.name));
+            downloads.extend(crate::downloads::here(e, m).map(|(name, _)| format!("{name} of {}", m.name)));
+        }
+        Ok(FetchResult { toolchain: pr.l.toolchain_id.clone(), cans: refs(&pr.l.cans), downloads, prepared: true })
     })
 }
 
