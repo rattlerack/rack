@@ -117,7 +117,7 @@ impl Packaged {
     /// The can's whole tree.
     pub fn tree(&self, toolchain: &ToolchainManifest) -> Result<Tree> {
         let module = rack_project::generate_module(&self.manifest, toolchain)?;
-        let build = rack_project::generate_build(&self.manifest, self.files.shows_tests())?;
+        let build = rack_project::generate_build(&self.manifest, self.files.shows())?;
         Ok(self.files.set(MODULE_FILE, &module).set(BUILD_FILE, &build))
     }
 }

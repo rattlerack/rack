@@ -16,7 +16,7 @@
 | `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The texts of the licences a can may use, and whether a LICENSE file is one of them |
 | `crates/publish` | A can's archive, the index of cans, the publication policy, the registry's catalog, and what is proved of a release, as its page says it |
-| `crates/workflow` | add, remove, toolchain use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; cache prune; the quick check and the state it keeps; can prepare; and the registry's build and tests of a can |
+| `crates/workflow` | add, remove, toolchain use, lock and update; the frozen fetch, build, test, verify, run and deps in the sandbox; the build scripts, which run outside it; cache prune; the quick check and the state it keeps; can prepare; and the registry's build and tests of a can |
 | `crates/release` | rack's own releases: the release line a build carries, the signed charter and manifest it trusts, the daily check for a newer rack, and rack setup, self update and self uninstall |
 | `crates/programs` | The programs that `rack install` puts on PATH: which version and toolchain it takes, what it may replace, when an old version goes, and what is said of a revoked one |
 | `crates/lsp` | `rack lsp`: the language server, which marks what `rack check` answers, tells the goals of a function and starts a proof that is missing, and what it runs confined: AnTT for specs and proofs, and the toolchain's `rattle-names` for the types in a file as it is typed |

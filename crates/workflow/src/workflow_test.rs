@@ -209,12 +209,12 @@ fn test_add_and_remove() {
     let e = f.env();
     let dir = f.project("app", "bin");
     let before = std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap();
-    let r = add(&e, &dir, &["left@1.0.0".into()], false).unwrap();
+    let r = add(&e, &dir, &["left@1.0.0".into()], Table::Crate).unwrap();
     assert_eq!(r, AddResult { cans: vec![("left".into(), "1.0.0".into())], lock_stale: true });
     assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.get("left").map(String::as_str), Some("1.0.0"));
     assert_eq!(std::fs::read(dir.join(rack_project::MODULE_FILE)).unwrap(), before, "add changed MODULE.bazel: it resolves and generates nothing");
-    add(&e, &dir, &["left@1.0.0".into()], false).expect("the same minimum again");
-    add(&e, &dir, &["base@1.2.0".into()], false).expect("another can");
+    add(&e, &dir, &["left@1.0.0".into()], Table::Crate).expect("the same minimum again");
+    add(&e, &dir, &["base@1.2.0".into()], Table::Crate).expect("another can");
     for (req, code, mention) in [
         ("yanked@1.0.0", Code::Yanked, "superseded"),
         ("revoked@1.0.0", Code::Revoked, "a defect"),
@@ -225,7 +225,7 @@ fn test_add_and_remove() {
         ("left@1.0", Code::InvalidArgument, "NAME@MINIMUM"),
         ("left@^1.0.0", Code::InvalidArgument, "NAME@MINIMUM"),
     ] {
-        want_code(&format!("add {req}"), add(&e, &dir, &[req.to_string()], false), code, mention);
+        want_code(&format!("add {req}"), add(&e, &dir, &[req.to_string()], Table::Crate), code, mention);
     }
     assert_eq!(rack_project::read_manifest(&dir).unwrap().dependencies.len(), 2, "refused adds changed rack.toml");
 
@@ -245,18 +245,38 @@ fn test_add_for_the_tests() {
         let m = rack_project::read_manifest(&dir).unwrap();
         (m.dependencies.into_keys().collect::<Vec<_>>(), m.test_dependencies.into_iter().map(|(n, v)| format!("{n}@{v}")).collect::<Vec<_>>())
     };
-    assert!(add(&e, &dir, &["base@1.0.0".into()], true).unwrap().lock_stale);
-    add(&e, &dir, &["left@1.0.0".into()], false).unwrap();
+    assert!(add(&e, &dir, &["base@1.0.0".into()], Table::Tests).unwrap().lock_stale);
+    add(&e, &dir, &["left@1.0.0".into()], Table::Crate).unwrap();
     assert_eq!(tables(), (vec!["left".to_string()], vec!["base@1.0.0".to_string()]));
-    want_code("the tests' own among the others", add(&e, &dir, &["base@1.0.0".into()], false), Code::InvalidArgument, "base is in rack.toml's [test-dependencies] already");
-    want_code("another among the tests'", add(&e, &dir, &["left@1.0.0".into()], true), Code::InvalidArgument, "left is in rack.toml's [dependencies] already");
-    want_code("a release that is not there", add(&e, &dir, &["base@1.3.0".into()], true), Code::Resolution, "no release base@1.3.0");
+    want_code("the tests' own among the others", add(&e, &dir, &["base@1.0.0".into()], Table::Crate), Code::InvalidArgument, "base is in rack.toml's [test-dependencies] already");
+    want_code("another among the tests'", add(&e, &dir, &["left@1.0.0".into()], Table::Tests), Code::InvalidArgument, "left is in rack.toml's [dependencies] already");
+    want_code("a release that is not there", add(&e, &dir, &["base@1.3.0".into()], Table::Tests), Code::Resolution, "no release base@1.3.0");
     // An update finds it, and goes on to the resolution, which needs a sandbox and changes nothing here.
     let update = |r: &str| lock(&e, &dir, &LockOptions { regenerate: false, update: vec![r.into()] });
     want_code("an update of the tests' own", update("base@1.2.0"), Code::UnsupportedHost, "");
     want_code("an update of none", update("right@1.0.0"), Code::InvalidArgument, "right is not a direct dependency");
     assert_eq!(remove(&e, &dir, &["base".into()]).unwrap().cans, [("base".to_string(), true)]);
     assert_eq!(tables(), (vec!["left".to_string()], vec![]));
+}
+
+// add --build puts a can in the table of the build script, where one of the crate's own may be too. update and remove reach both.
+#[test]
+fn test_add_for_the_build_script() {
+    let f = Fixture::new();
+    let e = f.env();
+    let dir = f.project("mine", "lib");
+    let tables = || {
+        let m = rack_project::read_manifest(&dir).unwrap();
+        [m.dependencies, m.build_dependencies].map(|cans| cans.into_iter().map(|(n, v)| format!("{n}@{v}")).collect::<Vec<_>>().join(" "))
+    };
+    add(&e, &dir, &["base@1.0.0".into(), "left@1.0.0".into()], Table::Build).unwrap();
+    add(&e, &dir, &["base@1.2.0".into()], Table::Crate).unwrap();
+    assert_eq!(tables(), ["base@1.2.0", "base@1.0.0 left@1.0.0"]);
+    want_code("a release that is not there", add(&e, &dir, &["base@1.3.0".into()], Table::Build), Code::Resolution, "no release base@1.3.0");
+    let update = lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["left@1.0.0".into()] });
+    want_code("an update of the script's own", update, Code::UnsupportedHost, "");
+    assert_eq!(remove(&e, &dir, &["base".into()]).unwrap().cans, [("base".to_string(), true)]);
+    assert_eq!(tables(), ["", "left@1.0.0"]);
 }
 
 // A library with test-only cans needs a toolchain that spares its users the tests; a program has no users.
@@ -297,7 +317,7 @@ fn test_deps_tells_the_cans_of_the_tests() {
         (m.dependencies, m.test_dependencies) = (map(own), map(tests));
         std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
         std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain("0.1.0")).unwrap()).unwrap();
-        std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap()).unwrap();
+        std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows(&dir).unwrap()).unwrap()).unwrap();
         lock_by_hand(&f, &dir);
         deps(&e, &dir).unwrap().cans.into_iter().map(|c| format!("{} {}", c.name, c.label)).collect::<Vec<_>>()
     };
@@ -319,11 +339,11 @@ fn test_edits_keep_the_authors_manifest() {
     let read = || std::fs::read_to_string(&manifest).unwrap();
     let mine = "# My program.\nname = 'app'\nschema = 1\nkind = \"bin\" # it runs\nversion = \"0.1.0\"\ntoolchain    = \"0.1.0\" # tested\n\n[dependencies]\n# levels\n  base = \"1.0.0\" # enough\n";
     std::fs::write(&manifest, mine).unwrap();
-    add(&e, &dir, &["base@1.0.0".into()], false).unwrap();
+    add(&e, &dir, &["base@1.0.0".into()], Table::Crate).unwrap();
     assert_eq!(read(), mine);
-    add(&e, &dir, &["left@1.0.0".into()], false).unwrap();
+    add(&e, &dir, &["left@1.0.0".into()], Table::Crate).unwrap();
     assert_eq!(read(), format!("{mine}  left = \"1.0.0\"\n"));
-    add(&e, &dir, &["base@1.2.0".into()], false).unwrap();
+    add(&e, &dir, &["base@1.2.0".into()], Table::Crate).unwrap();
     remove(&e, &dir, &["left".into()]).unwrap();
     use_toolchain(&e, &dir, "0.9.0").unwrap();
     assert_eq!(read(), mine.replace("\"1.0.0\"", "\"1.2.0\"").replace("toolchain    = \"0.1.0\"", "toolchain    = \"0.9.0\""));
@@ -337,7 +357,7 @@ fn test_commands_refuse_an_invalid_manifest() {
     let dir = f.project("app", "bin");
     let manifest = dir.join(rack_project::MANIFEST_FILE);
     std::fs::write(&manifest, "schema = 1\nname = \"app\"\nregistry = \"https://elsewhere\"\n").unwrap();
-    want_code("unknown field", add(&e, &dir, &["left@1.0.0".into()], false), Code::InvalidManifest, "line 3: registry: ");
+    want_code("unknown field", add(&e, &dir, &["left@1.0.0".into()], Table::Crate), Code::InvalidManifest, "line 3: registry: ");
     std::fs::write(&manifest, "schema = 1\nname = \"app\"\nname = \"other\"\n").unwrap();
     want_code("duplicate key", deps(&e, &dir), Code::InvalidManifest, "line 3: duplicate key name");
 }
@@ -384,7 +404,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     let f = Fixture::new();
     let e = f.env();
     let dir = f.project("app", "bin");
-    add(&e, &dir, &["left@1.0.0".into()], false).unwrap();
+    add(&e, &dir, &["left@1.0.0".into()], Table::Crate).unwrap();
     let module = dir.join(rack_project::MODULE_FILE);
     let original = std::fs::read(&module).unwrap();
     let edited = [original.as_slice(), b"bazel_dep(name = \"rules_go\", version = \"0.50.0\")\n"].concat();
@@ -612,7 +632,7 @@ impl MacProject {
         m.dependencies.extend(others.iter().map(|o| (o.name.clone(), o.version.clone())));
         std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
         std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
-        std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap()).unwrap();
+        std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows(&dir).unwrap()).unwrap()).unwrap();
         lock_by_hand(&f, &dir);
         MacProject { f, mac, catalog, linux, dir, said: Default::default() }
     }
@@ -912,7 +932,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
         use_toolchain(&e, &bin, "0.1.0").unwrap();
         said("toolchain use");
         fresh();
-        add(&e, &bin, &["left@1.0.0".into()], false).unwrap();
+        add(&e, &bin, &["left@1.0.0".into()], Table::Crate).unwrap();
         said("add");
         for offline in [false, true] {
             fresh();
@@ -1008,7 +1028,7 @@ fn test_check_can_archive() {
     let mut m = Manifest::parse(&good["rack.toml"].body).unwrap();
     m.large = true;
     let mut large = with("rack.toml", &m.text());
-    large.insert("BUILD.bazel".into(), Entry::file(rack_project::generate_build(&m, rack_source::shows_tests(&good["src/lib.rt"].body)).unwrap()));
+    large.insert("BUILD.bazel".into(), Entry::file(rack_project::generate_build(&m, rack_project::Shown { tests: rack_source::shows_tests(&good["src/lib.rt"].body), script: false }).unwrap()));
     check_can_archive(open(&large, "left-1.0.0").as_slice(), &r, &scratch).expect("a large can");
     // A key that this rack does not know may be a newer one's, and the refusal says so. Any other fault gets no such hint.
     let hint = "a newer rack may know that key: update rack with apt or Homebrew if one of them installed it, and otherwise with `rack self update`";
@@ -1041,7 +1061,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &toolchain).unwrap()).unwrap();
     std::fs::write(dir.join("src/main.rt"), DIAMOND_APP).unwrap();
-    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, true).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::Shown { tests: true, script: false }).unwrap()).unwrap();
     std::fs::create_dir_all(dir.join(".rack/out")).unwrap();
     std::fs::write(dir.join(".rack/out/app"), "old").unwrap();
     std::fs::write(dir.join("notes.txt"), "mine").unwrap();
@@ -1070,6 +1090,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         without_tests_below: false,
         proofs_alone: false,
         proof_files: false,
+        scripts: Default::default(),
     };
     let staged = st.stage("").unwrap();
     let mut files = Vec::new();

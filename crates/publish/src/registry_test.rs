@@ -618,7 +618,7 @@ fn test_a_can_without_tests_is_published_as_such() {
     // Its BUILD.bazel must be the one of a crate without tests.
     let err = check_can(&tree, &f.toolchain.manifest).unwrap_err();
     assert_eq!(rule_of(&err), RULE_GENERATED, "{err}");
-    let build = rack_project::generate_build(&Manifest::parse(tree.get("rack.toml").unwrap()).unwrap(), false).unwrap();
+    let build = rack_project::generate_build(&Manifest::parse(tree.get("rack.toml").unwrap()).unwrap(), rack_project::Shown::default()).unwrap();
     let untested = f.submit(&tree.set("BUILD.bazel", &build), "alice", None);
     let c = f.review(&untested, &id).unwrap();
     let out = f.temp("other");
@@ -1116,7 +1116,7 @@ fn test_a_can_with_cans_of_its_tests() {
     let tree = lib_tree(&f.toolchain.manifest, "tincan", "1.0.0", &[])
         .set(rack_project::MANIFEST_FILE, m.text().as_bytes())
         .set(rack_project::MODULE_FILE, &rack_project::generate_module(&m, &f.toolchain.manifest).unwrap())
-        .set(rack_project::BUILD_FILE, &rack_project::generate_build(&m, true).unwrap());
+        .set(rack_project::BUILD_FILE, &rack_project::generate_build(&m, rack_project::Shown { tests: true, script: false }).unwrap());
     let rel = f.submit(&tree, "bob", None);
     want_rule(f.review(&rel, &id), RULE_DEPENDENCY);
     let first = f.submit_tree("hexbite", "1.0.0", &[], "alice");

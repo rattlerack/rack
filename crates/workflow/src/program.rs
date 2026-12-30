@@ -340,7 +340,7 @@ fn spare_tests(dir: &Path, mut m: Manifest, toolchain: &rack_schema::ToolchainMa
     m.test_dependencies.clear();
     let at = dir.join(rack_project::MANIFEST_FILE);
     let text = fs::read(&at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))?;
-    let build = rack_project::generate_build(&m, rack_project::project_shows_tests(dir)?)?;
+    let build = rack_project::generate_build(&m, rack_project::project_shows(dir)?)?;
     let files = [(rack_project::MANIFEST_FILE, rack_project::edit_manifest(&text, &m)?), (rack_project::MODULE_FILE, rack_project::generate_module(&m, toolchain)?), (rack_project::BUILD_FILE, build)];
     for (name, data) in files {
         fs::write(dir.join(name), data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {name}")))?;

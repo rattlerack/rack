@@ -12,7 +12,7 @@ This guide moves [fnv](https://crates.io/crates/fnv), a small hash function, fro
 Rattle reads Rust in [its Rust dialect](../explanation/rattle-for-rust-programmers.md#begin-with-the-rust-you-have). A crate moves most easily if it
 
 - has no dependencies, or only such as you can replace by [cans](https://rattlerack.com/cans) or by the standard library,
-- has no build script and no procedural macro,
+- has no procedural macro, and no build script that you cannot write anew as [`build.rt`](write-a-build-script.md),
 - uses no `asm!`, `core::arch`, `static mut` or `union`,
 - does not start processes.
 

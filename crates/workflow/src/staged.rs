@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rack_bazel::{Confine, Limits, Outcome, can_repo};
 use rack_progress::Progress;
 use rack_failure::{Code, Detail, Error, Failure, Place, Result};
-use rack_project::{BUILD_FILE, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, NoVerdict, STATE_DIR, Workspace, member_path};
+use rack_project::{BUILD_FILE, Ended, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, RAN_OUT, RAN_SAID, SCRIPT_FILE, Member, NoVerdict, STATE_DIR, Script, Workspace, member_path};
 use rack_registry::{Release, RootMember, Roots};
 use rack_schema::{LockedCan, ReadFrom, ToolchainManifest};
 use rack_transport::Cancel;
@@ -94,6 +94,9 @@ pub struct Staged {
     /// Every step's proof files are exported, with the crates of each member asked for: [`crate::proof_files`]. The toolchain's
     /// logic and library are proved in the run too.
     pub proof_files: bool,
+    /// The members whose build scripts ran, by name, with what those left. A build takes that in place of the script; of a member that
+    /// is not among them, only the script itself can be built.
+    pub scripts: crate::scripts::Ran,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -144,6 +147,14 @@ pub(crate) fn roots(workspace: &Workspace) -> Roots {
 /// The name of the first file that a build of this leaves: the program, or the library's interface.
 pub(crate) fn first_artifact(m: &rack_schema::Manifest) -> String {
     if m.kind == "bin" { m.name.clone() } else { format!("{}{}", m.name, LIBRARY_OUTPUTS[0]) }
+}
+
+/// What a file in a crate's staged folder is called to the user, if the crate's build script left it.
+fn left_by_script(at: &str) -> Option<String> {
+    if at == RAN_SAID {
+        return Some(format!("{SCRIPT_FILE}'s output"));
+    }
+    at.strip_prefix(RAN_OUT)?.strip_prefix('/').map(|file| format!("{SCRIPT_FILE}'s OUT_DIR/{file}"))
 }
 
 impl Staged {
@@ -207,14 +218,19 @@ impl Staged {
                 }
                 let from = member_path(&m.folder, name);
                 if name == BUILD_FILE && self.leaves_tests_of(m) {
-                    let build = rack_project::generate_build_without_tests(&m.manifest)?;
+                    let build = rack_project::generate_build_without_tests(&m.manifest, self.script_of(m)?)?;
                     fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
                     continue;
                 }
                 if name == BUILD_FILE && self.tests_lack_proofs(&m.manifest.name) {
                     let has_tests = rack_project::project_shows_tests(&self.top.join(&m.folder))?;
                     let without = if self.lacks_proofs(&m.manifest.name) { NoVerdict::Crate } else { NoVerdict::Tests };
-                    let build = rack_project::generate_build_without_verdict(&m.manifest, has_tests, without)?;
+                    let build = rack_project::generate_build_without_verdict(&m.manifest, has_tests, self.script_of(m)?, without)?;
+                    fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
+                    continue;
+                }
+                if name == BUILD_FILE && self.scripts.contains_key(&m.manifest.name) {
+                    let build = rack_project::generate_build_after_script(&m.manifest, rack_project::project_shows_tests(&self.top.join(&m.folder))?)?;
                     fs::write(to.join(name), build).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {from}")))?;
                     continue;
                 }
@@ -225,6 +241,10 @@ impl Staged {
             }
             if with_sources.contains(&m.manifest.name.as_str()) {
                 self.copy_sources(m, &to)?;
+                match self.scripts.get(&m.manifest.name) {
+                    Some(script) => script.lay(&to)?,
+                    None => copy_regular(&self.top.join(&m.folder).join(SCRIPT_FILE), &to.join(SCRIPT_FILE), false)?,
+                }
             }
         }
         fs::create_dir_all(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
@@ -287,12 +307,13 @@ impl Staged {
         if self.proofs_alone { self.workspace.closure_without_tests(names) } else { self.workspace.closure(names) }
     }
 
-    /// The cans that a member or its tests use, those that members below it use themselves, and those below them.
+    /// The cans that a member or its tests use, those that members below it use themselves, and those below them. Those that build
+    /// scripts alone use are not among them, since no proof is asked of a script.
     fn cans_below(&self, name: &str) -> BTreeSet<&str> {
         let graph = self.expect.as_deref().unwrap_or_default();
         let members = self.made_of(std::slice::from_ref(&name.to_string()));
-        let of = |m: &&Member| m.manifest.asks(if m.manifest.name == name && !self.proofs_alone { ReadFrom::Folder } else { ReadFrom::Registry });
-        members.iter().flat_map(|m| without::reached_from(of(m).keys(), graph)).collect()
+        let of = |m: &&'_ Member| if m.manifest.name == name && !self.proofs_alone { ReadFrom::Folder } else { ReadFrom::Registry };
+        members.iter().flat_map(|m| without::reached_from(m.manifest.is_made_of(of(m)), graph)).collect()
     }
 
     /// Those of them that the member is made of itself: a can that the tests alone use is not among them.
@@ -342,6 +363,60 @@ impl Staged {
     /// Rattle compiles the whole of such a program unproved.
     pub(crate) fn cans_built_unproved(&self) -> BTreeSet<String> {
         self.targets.iter().filter(|n| self.tests_lack_proofs(n)).flat_map(|n| self.cans_below(n)).map(String::from).collect()
+    }
+
+    /// How the build script of this member stands in the build, if it has one.
+    fn script_of(&self, m: &Member) -> Result<Option<Script>> {
+        if self.scripts.contains_key(&m.manifest.name) {
+            return Ok(Some(Script::Ran));
+        }
+        Ok(rack_project::project_has_script(&self.top.join(&m.folder))?.then_some(Script::ToRun))
+    }
+
+    /// The members that the build script of this one is compiled with, dependencies first.
+    pub(crate) fn script_uses(&self, name: &str) -> Vec<&Member> {
+        let direct: Vec<String> = self.member(name).manifest.build_dependencies.keys().filter(|n| self.workspace.by_name(n).is_some()).cloned().collect();
+        self.workspace.closure_without_tests(&direct)
+    }
+
+    /// What stands for all that the build script of this member is compiled from: its source, the members and cans that it uses,
+    /// with what the scripts of those members left, and the toolchain, by its archive's digest.
+    pub(crate) fn script_made_from(&self, name: &str, toolchain: &str) -> Result<String> {
+        let m = self.member(name);
+        let digest = |folder: &str, file: &str| {
+            let at = member_path(folder, file);
+            crate::script::digest(&self.top.join(&at)).map(|(held, _)| held).ok_or_else(|| Error::new(Code::Io, format!("cannot read {at}")))
+        };
+        let mut text = format!("{toolchain}\n{name}\n{}\n", digest(&m.folder, SCRIPT_FILE)?);
+        let members = self.script_uses(name);
+        for used in &members {
+            for file in [MANIFEST_FILE, BUILD_FILE].into_iter().chain(rack_project::SOURCE_FOLDERS).filter(|file| self.top.join(&used.folder).join(file).exists()) {
+                text.push_str(&format!("{}/{file} {}\n", used.manifest.name, digest(&used.folder, file)?));
+            }
+            if let Some(script) = self.scripts.get(&used.manifest.name) {
+                text.push_str(&format!("{} left {}\n", used.manifest.name, script.left()?));
+            }
+        }
+        let graph = self.expect.as_deref().unwrap_or_default();
+        let asked: Vec<String> = m.manifest.build_dependencies.keys().cloned().chain(members.iter().flat_map(|m| m.manifest.asks(ReadFrom::Registry).into_keys())).collect();
+        let cans = without::reached_from(asked.iter(), graph);
+        for can in graph.iter().filter(|c| cans.contains(c.name.as_str())) {
+            text.push_str(&format!("{} {}\n", can.name, can.archive_sha256));
+        }
+        Ok(rack_project::sha256(text.as_bytes()))
+    }
+
+    /// The files, under /scratch, of the program of a member's build script: on a Mac it loads a library beside it.
+    pub(crate) fn script_results(&self, name: &str) -> Vec<String> {
+        let program = format!("{}{}", rack_project::script_target(name), rack_project::SCRIPT_PROGRAM);
+        let library = (self.toolchain.target == rack_schema::MACOS_ARM64).then(|| format!("lib{}_image.dylib", program.replace('.', "_")));
+        [Some(program), library].into_iter().flatten().map(|file| format!("{}/{file}", self.built(name))).collect()
+    }
+
+    /// Has Bazel compile the build scripts of the members asked for, and exports their programs to `export_dir`. No proof is asked
+    /// of them.
+    pub(crate) fn compile_scripts(&self, cancel: &Cancel, s: &dyn Confine, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+        self.run(cancel, s, export_dir, RunKind::Scripts)
     }
 
     /// Whether the tests of this member are left out, as those of a library that is not asked for for its own sake.
@@ -509,7 +584,7 @@ impl Staged {
         let mut all = Vec::new();
         digests(input, "", &mut all)?;
         all.retain(|(at, _)| ![without::PACKAGE, proof_files::PACKAGE].iter().any(|package| Path::new(at).parent() == Some(Path::new(package))));
-        for m in self.workspace.members.iter().filter(|m| self.leaves_tests_of(m) || self.tests_lack_proofs(&m.manifest.name)) {
+        for m in self.workspace.members.iter().filter(|m| self.leaves_tests_of(m) || self.tests_lack_proofs(&m.manifest.name) || self.scripts.contains_key(&m.manifest.name)) {
             let staged = if self.workspace.listed { format!("{MEMBERS}/{}/{BUILD_FILE}", m.manifest.name) } else { BUILD_FILE.into() };
             let own = member_path(&m.folder, BUILD_FILE);
             let data = match self.overrides.get(&own) {
@@ -530,11 +605,12 @@ impl Staged {
             let files = all.iter().filter_map(|(at, sha256)| {
                 let Some((member, rest)) = at.strip_prefix(MEMBERS).and_then(|p| p.strip_prefix('/')).and_then(|p| p.split_once('/')) else {
                     // A workspace's root module is rack's own, and in none of its files.
-                    let shown = if self.workspace.listed { format!("{at} of the workspace's build") } else { at.clone() };
+                    let shown = left_by_script(at).unwrap_or_else(|| if self.workspace.listed { format!("{at} of the workspace's build") } else { at.clone() });
                     return Some((shown, sha256.clone()));
                 };
-                let source = rest.split_once('/').is_some_and(|(folder, _)| rack_project::SOURCE_FOLDERS.contains(&folder));
-                (used.contains(&member) || !source).then(|| (member_path(&self.member(member).folder, rest), sha256.clone()))
+                // What a script left is laid beside the sources, and only where those are.
+                let source = rest.split_once('/').is_some_and(|(folder, _)| folder == STATE_DIR || rack_project::SOURCE_FOLDERS.contains(&folder));
+                (used.contains(&member) || !source).then(|| (member_path(&self.member(member).folder, &left_by_script(rest).unwrap_or_else(|| rest.into())), sha256.clone()))
             });
             files.collect()
         };
@@ -563,6 +639,14 @@ impl Staged {
         }
         let mut r = StagedRun { graph: res.graph, outcome: None, events_log: Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)), artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() };
         let w = self.bazel_workspace(input);
+        if matches!(kind, RunKind::Scripts) {
+            let w = rack_bazel::Workspace { validations: false, results: None, ..w };
+            let programs: Vec<String> = self.targets.iter().map(|n| self.label(n, &format!("{}{}", rack_project::script_target(n), rack_project::SCRIPT_PROGRAM))).collect();
+            let results: Vec<String> = self.targets.iter().flat_map(|n| self.script_results(n)).collect();
+            let (outcome, err) = rack_bazel::build(cancel, s, &w, &programs, &results, export_dir);
+            r.outcome = outcome;
+            return (Some(r), err.map_err(|e| self.with_folders(e)));
+        }
         let crates: Vec<String> = self.targets.iter().flat_map(|n| self.whole_targets(n)).collect();
         // From the stage, which is what Bazel reads.
         let mut tested = Vec::new();
@@ -582,6 +666,7 @@ impl Staged {
             // Bazel's test command refuses to run no test.
             RunKind::Test if tests.is_empty() => rack_bazel::build(cancel, s, &w, &crates, &theorems, export_dir),
             RunKind::Test => rack_bazel::test(cancel, s, &w, &crates, &tests, &theorems, export_dir),
+            RunKind::Scripts => unreachable!("scripts are compiled above"),
             RunKind::Check => {
                 let of = |f: fn(&str) -> String| self.targets.iter().filter(|_| self.proof_files).map(|n| f(n)).collect::<Vec<_>>();
                 let (lists, listed) = (of(proof_files::target), of(proof_files::listed));
@@ -844,6 +929,8 @@ enum RunKind {
     Build,
     Test,
     Check,
+    /// The build scripts, of which no proof is asked.
+    Scripts,
 }
 
 /// Resolves the project's graph and builds its crate in the sandbox, with every proof checked but those of the cans that

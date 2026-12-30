@@ -67,6 +67,7 @@ impl Env<'_> {
             without_tests_below: false,
             proofs_alone: false,
             proof_files: false,
+            scripts: Default::default(),
         }
     }
 }
@@ -200,12 +201,23 @@ fn parse_requirements(all: &[String]) -> Result<Vec<(String, String)>> {
     Ok(read)
 }
 
+/// The table of rack.toml that a can is added to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Table {
+    /// The crate itself uses it.
+    Crate,
+    /// Its build script does.
+    Build,
+    /// Its tests alone do.
+    Tests,
+}
+
 /// Makes each name@minimum a direct dependency (rack add), all of them or none: the release must
 /// exist, be active and have been checked with the project's toolchain, or `name` be another member of
 /// the workspace, whose version gives it. The same minimum again changes nothing; another
-/// replaces it. With `tests`, it is one that only the project's tests need. A can that the other table names is refused: which
-/// of the two it belongs in is for the author to say.
-pub fn add(e: &Env, dir: &Path, requirements: &[String], tests: bool) -> Result<AddResult> {
+/// replaces it. `table` says who it is for. One for the tests alone is refused where the crate itself has it, and the other way
+/// round: which of the two it is is for the author to say. The build script's own table stands apart from both.
+pub fn add(e: &Env, dir: &Path, requirements: &[String], table: Table) -> Result<AddResult> {
     let cans = parse_requirements(requirements)?;
     let stale = edit_manifests(e, dir, false, &mut |o, m| {
         let mut catalog = None;
@@ -214,8 +226,12 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String], tests: bool) -> Result<
             if *name == m.name {
                 return Err(Error::new(Code::InvalidArgument, format!("{name} is the project itself")));
             }
-            let (cans, other, table) = if tests { (&m.test_dependencies, &m.dependencies, "dependencies") } else { (&m.dependencies, &m.test_dependencies, "test-dependencies") };
-            if other.contains_key(name) {
+            let (cans, other) = match table {
+                Table::Crate => (&m.dependencies, Some((&m.test_dependencies, "test-dependencies"))),
+                Table::Build => (&m.build_dependencies, None),
+                Table::Tests => (&m.test_dependencies, Some((&m.dependencies, "dependencies"))),
+            };
+            if let Some((_, table)) = other.filter(|(cans, _)| cans.contains_key(name)) {
                 return Err(Error::new(Code::InvalidArgument, format!("{name} is in rack.toml's [{table}] already, and a can is in one table: run `rack remove {name}` first to move it")).with("name", name));
             }
             if cans.get(name) == Some(minimum) {
@@ -237,7 +253,12 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String], tests: bool) -> Result<
                     kind => drop(kind?),
                 }
             }
-            if tests { &mut m.test_dependencies } else { &mut m.dependencies }.insert(name.clone(), minimum.clone());
+            let cans = match table {
+                Table::Crate => &mut m.dependencies,
+                Table::Build => &mut m.build_dependencies,
+                Table::Tests => &mut m.test_dependencies,
+            };
+            cans.insert(name.clone(), minimum.clone());
             changed = true;
         }
         Ok(changed)
@@ -245,7 +266,7 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String], tests: bool) -> Result<
     Ok(AddResult { cans, lock_stale: stale })
 }
 
-/// Removes direct dependencies (rack remove), the tests' too, together; a missing one changes nothing. Transitive
+/// Removes direct dependencies (rack remove), together, each from every table that has it; a missing one changes nothing. Transitive
 /// cans leave the graph at the next lock.
 pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
     for name in names {
@@ -255,7 +276,10 @@ pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
     }
     let mut cans = Vec::new();
     let stale = edit_manifests(e, dir, false, &mut |_, m| {
-        cans = names.iter().map(|n| (n.clone(), m.dependencies.remove(n).or_else(|| m.test_dependencies.remove(n)).is_some())).collect();
+        cans = names
+            .iter()
+            .map(|n| (n.clone(), [&mut m.dependencies, &mut m.build_dependencies, &mut m.test_dependencies].into_iter().filter_map(|cans| cans.remove(n)).count() > 0))
+            .collect();
         Ok(cans.iter().any(|(_, removed)| *removed))
     })?;
     Ok(RemoveResult { cans, lock_stale: stale })
@@ -332,13 +356,16 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
             &mut |m| {
                 let mut changed = false;
                 for (name, minimum) in &updates {
-                    let Some(cans) = [&mut m.dependencies, &mut m.test_dependencies].into_iter().find(|cans| cans.contains_key(name)) else {
+                    let tables: Vec<_> = [&mut m.dependencies, &mut m.build_dependencies, &mut m.test_dependencies].into_iter().filter(|cans| cans.contains_key(name)).collect();
+                    if tables.is_empty() {
                         return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {name}@{minimum}`")));
-                    };
+                    }
                     if o.w.by_name(name).is_none() {
                         check_release(&cat, name, minimum, &m.toolchain)?;
                     }
-                    changed |= cans.insert(name.clone(), minimum.clone()).as_ref() != Some(minimum);
+                    for cans in tables {
+                        changed |= cans.insert(name.clone(), minimum.clone()).as_ref() != Some(minimum);
+                    }
                 }
                 Ok(changed)
             },
@@ -409,6 +436,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
             return Err(Error::new(Code::InvalidManifest, format!("{}: {why}. Select another with `rack toolchain use`", member_path(&m.folder, MANIFEST_FILE))).with("toolchain", &inst.id));
         }
     }
+    crate::scripts::check_toolchain(&p.dir, w, inst)?;
     let generated = p.read_generated(w, &inst.manifest)?;
     let states: Vec<_> = generated.iter().flat_map(|g| <[_; 2]>::from(g.states())).collect();
     let modified = rack_project::modified_files(&generated);

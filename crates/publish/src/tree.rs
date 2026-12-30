@@ -39,6 +39,11 @@ impl Tree {
         self.files.binary_search_by(|f| f.path.as_str().cmp(p)).ok().map(|i| self.files[i].data.as_slice())
     }
 
+    /// What the can's files show, as [`rack_project::project_shows`] says of a project's.
+    pub fn shows(&self) -> rack_project::Shown {
+        rack_project::Shown { tests: self.shows_tests(), script: self.get(rack_project::SCRIPT_FILE).is_some() }
+    }
+
     /// Whether any of the can's sources shows a test, as [`rack_project::project_shows_tests`] says of a
     /// project's.
     pub fn shows_tests(&self) -> bool {

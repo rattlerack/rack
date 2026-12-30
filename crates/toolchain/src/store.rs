@@ -119,9 +119,17 @@ impl Installed {
 
     /// Whether its rules can leave a crate's tests out.
     pub fn can_leave_tests_out(&self) -> Result<bool> {
+        self.rules().map(|rules| rack_schema::names::can_leave_tests_out(&rules))
+    }
+
+    /// Whether its rules can run a crate's build script, or take what one left.
+    pub fn can_run_build_scripts(&self) -> Result<bool> {
+        self.rules().map(|rules| rack_schema::names::can_run_build_scripts(&rules))
+    }
+
+    fn rules(&self) -> Result<String> {
         let rules = rack_schema::names::rules_file(&self.manifest.bazel);
-        let rules = fs::read_to_string(self.dir.join(&rules)).map_err(|e| Error::wrap(Code::Integrity, e, format!("the toolchain has no readable {rules}")))?;
-        Ok(rack_schema::names::can_leave_tests_out(&rules))
+        fs::read_to_string(self.dir.join(&rules)).map_err(|e| Error::wrap(Code::Integrity, e, format!("the toolchain has no readable {rules}")))
     }
 
     /// Its files.sha256.

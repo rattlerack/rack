@@ -36,7 +36,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Until the folder is trusted, files have colors only: a check compiles the project, and rack is not started.",
+      "description": "Until the folder is trusted, files have colors only: a check compiles the project and runs its build script, so rack is not started.",
       "restrictedConfigurations": [
         "rack.path"
       ]

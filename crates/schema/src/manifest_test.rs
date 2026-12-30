@@ -318,3 +318,35 @@ fn test_dependencies_have_a_table_of_their_own() {
         assert!(e.contains(want), "{e}, want {want}");
     }
 }
+
+// Those of the build script have a table too. One of them may be the crate's own as well, unlike one of the tests: the two
+// are given to different programs, and the greater of the versions is asked for.
+#[test]
+fn build_dependencies_have_a_table_of_their_own() {
+    let plain = format!("{HEAD}\n[dependencies]\na = \"1.9.0\"\n");
+    let to_script = |name: &'static str, version: &'static str| move |m: &mut Manifest| drop(m.build_dependencies.insert(name.into(), version.into()));
+    let with = edited(&plain, to_script("cc", "1.0.0"));
+    assert_eq!(with, format!("{plain}\n[build-dependencies]\ncc = \"1.0.0\"\n"));
+    let both = edited(&with, to_script("a", "1.10.0"));
+    assert_eq!(both, with.replace("cc = ", "a = \"1.10.0\"\ncc = "));
+    assert_eq!(edited(&both, |m| m.build_dependencies.clear()), format!("{plain}\n[build-dependencies]\n"));
+
+    let m = parse(&both).unwrap();
+    assert_eq!(parse(&m.text()).unwrap(), m);
+    for place in [ReadFrom::Folder, ReadFrom::Registry] {
+        let asked: Vec<_> = m.asks(place).into_iter().collect();
+        assert_eq!(asked, [("a".to_string(), "1.10.0".to_string()), ("cc".into(), "1.0.0".into())], "{place:?}");
+    }
+    let canonical = |m: &Manifest| String::from_utf8(crate::canonical(&m.value()).unwrap()).unwrap();
+    assert!(canonical(&m).contains(r#""build-dependencies":{"a":"1.10.0","cc":"1.0.0"}"#), "{}", canonical(&m));
+    assert_eq!(canonical(&parse(&plain).unwrap()), canonical(&parse(&format!("{plain}[build-dependencies]\n")).unwrap()));
+
+    for (text, want) in [
+        (format!("{plain}[build-dependencies]\ncc = \"1.0\"\n"), "line 10: build-dependencies.cc: "),
+        (format!("{plain}[build-dependencies]\ndemo = \"1.0.0\"\n"), "also the name of a dependency"),
+        (format!("build-dependencies = 1\n{plain}"), "line 1: build-dependencies: must be a table"),
+    ] {
+        let e = parse(&text).unwrap_err().to_string();
+        assert!(e.contains(want), "{e}, want {want}");
+    }
+}

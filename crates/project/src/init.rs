@@ -170,7 +170,7 @@ pub fn init_with_skills(parent: &Path, name: &str, kind: &str, toolchain: &Toolc
         let has_tests = files.iter().any(|(rel, data)| rel.starts_with("src/") && rack_source::shows_tests(data));
         files.insert(MANIFEST_FILE.to_string(), m.text().into_bytes());
         files.insert(MODULE_FILE.to_string(), module);
-        files.insert(BUILD_FILE.to_string(), generate_build(&m, has_tests)?);
+        files.insert(BUILD_FILE.to_string(), generate_build(&m, crate::Shown { tests: has_tests, script: false })?);
         files.extend(skills.map(Skills::all).unwrap_or_default());
         for (rel, data) in &files {
             write_new(&temp.join(rel), data)?;

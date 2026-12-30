@@ -24,12 +24,12 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// A library that calls the can `left`, locked.
 fn locked(f: &Fixture) -> PathBuf {
     let dir = f.project("mine", "lib");
-    add(&f.env(), &dir, &["left@1.0.0".to_string()], false).unwrap();
+    add(&f.env(), &dir, &["left@1.0.0".to_string()], Table::Crate).unwrap();
     std::fs::write(dir.join("src/lib.rt"), "//! Mine.\nuse left::left;\n\n/// Says it.\npub fn mine(x: u8) -> u8\n    ensures { result ≡ x -- the same }\n    }\n{ x }\n\nfn within() {}\n\npub use left::left as again;\n").unwrap();
     // As rack lock generates them for it.
     let m = rack_project::read_manifest(&dir).unwrap();
     std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
-    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, false).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::Shown::default()).unwrap()).unwrap();
     lock_by_hand(f, &dir);
     dir
 }
@@ -67,7 +67,7 @@ fn the_cans_of_the_tests_are_told_apart() {
         let mut m = rack_project::read_manifest(&dir).unwrap();
         let map = |names: &[&str]| names.iter().map(|n| (n.to_string(), "1.0.0".to_string())).collect();
         (m.dependencies, m.test_dependencies) = (map(own), map(tests));
-        let files = [(rack_project::MANIFEST_FILE, m.text().into_bytes()), (rack_project::MODULE_FILE, rack_project::generate_module(&m, &generation_toolchain("0.1.0")).unwrap()), (rack_project::BUILD_FILE, rack_project::generate_build(&m, rack_project::project_shows_tests(&dir).unwrap()).unwrap())];
+        let files = [(rack_project::MANIFEST_FILE, m.text().into_bytes()), (rack_project::MODULE_FILE, rack_project::generate_module(&m, &generation_toolchain("0.1.0")).unwrap()), (rack_project::BUILD_FILE, rack_project::generate_build(&m, rack_project::project_shows(&dir).unwrap()).unwrap())];
         files.iter().for_each(|(name, data)| std::fs::write(dir.join(name), data).unwrap());
         lock_by_hand(&f, &dir);
         let r = doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();

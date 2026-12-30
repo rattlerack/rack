@@ -22,11 +22,13 @@ mod proofs;
 mod quick;
 mod reach;
 mod rounds;
+mod script;
+mod scripts;
 mod staged;
 mod without;
 
 pub use archive::{check_can_archive, generation_toolchain};
-pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, UseResult, add, lock, parse_requirement, remove, use_toolchain};
+pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, Table, UseResult, add, lock, parse_requirement, remove, use_toolchain};
 pub use named::{did_not_run, listed};
 pub use clear::{ClearedProject, Listed, Listing, Pruned, Which, cache_list, cache_prune, clear_projects, told_of};
 pub use path::{What, Where, path};
@@ -38,6 +40,8 @@ pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by
 pub use program::{InstallOptions, InstallResult, ListedProgram, State, Taken, UninstallResult, Withdrawn, can_kind, install, install_project, parse_release, programs_list, programs_revoked, uninstall};
 pub use rounds::NOT_BUILT;
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
+pub use script::Script;
+pub use scripts::Ran;
 pub use quick::{Quick, Trial};
 pub use reach::Reach;
 pub use without::{NotProved, PROVE_WHOLE, not_whole};
@@ -59,6 +63,8 @@ mod proofs_test;
 mod proof_files_test;
 #[cfg(test)]
 mod recipe_test;
+#[cfg(test)]
+mod script_test;
 #[cfg(test)]
 mod untested_test;
 #[cfg(test)]

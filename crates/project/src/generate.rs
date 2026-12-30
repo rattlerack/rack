@@ -1,6 +1,6 @@
 //! The generated Bazel files of a managed project (specification section 8.3, D06):
 //! MODULE.bazel and BUILD.bazel are a pure function of rack.toml, the toolchain's toolchain.json and
-//! whether the crate's sources show a test, so the same project and toolchain always give the same bytes.
+//! what the crate's own files show ([`Shown`]), so the same project and toolchain always give the same bytes.
 //!
 //! Each generated file ends with a seal: a comment holding the SHA-256 of every byte before it.
 //! A file whose seal holds was written by rack, so when it differs from what the manifest now
@@ -14,6 +14,7 @@ use rack_schema::names::{HAS_TESTS, TEST_SUFFIX, module_name};
 use rack_schema::{Manifest, ReadFrom, ToolchainManifest};
 
 use crate::manifest::sha256;
+use crate::source::Shown;
 
 /// The generated module file, in the project's root.
 pub const MODULE_FILE: &str = "MODULE.bazel";
@@ -36,6 +37,25 @@ pub const STD_LABEL: &str = "@rattle//library/std";
 /// Where a build finds the project's toolchain, from the project's root: in the sandbox, where it is a link to
 /// /toolchain. On the host there is no such link.
 pub const TOOLCHAIN_LINK: &str = ".rack/toolchain";
+
+/// The crate by which a build script starts programs, which every one can use.
+pub const PROCESS_LABEL: &str = "@rattle//library/process";
+
+/// A crate's build script, in its folder. It needs no line in rack.toml.
+pub const SCRIPT_FILE: &str = "build.rt";
+
+/// Where the results of a build script lie in a crate's staged folder: the files of its OUT_DIR, and what it said. They are in
+/// rack's own folder, where no crate has a file.
+pub const RAN_OUT: &str = ".rack/ran/out";
+pub const RAN_SAID: &str = ".rack/ran/said";
+
+/// The target of a crate's build script, whose program is this with [`SCRIPT_PROGRAM`]. No crate's name has a dot.
+pub fn script_target(name: &str) -> String {
+    format!("{name}.build_script")
+}
+
+/// What ends the name of the target of a build script's program.
+pub const SCRIPT_PROGRAM: &str = ".program";
 
 /// The crate of a can: its module's root target, named after the can. The project's MODULE.bazel
 /// gives the module that name with repo_name.
@@ -129,7 +149,7 @@ fn check_generation_inputs(m: &Manifest) -> Result<()> {
 }
 
 /// The project's MODULE.bazel (section 8.3): the module, the toolchain's rattle module from
-/// .rack/toolchain/rattle, and each direct dependency at its minimum version, the tests' among them, sorted by name. The project's
+/// .rack/toolchain/rattle, and each direct dependency at its minimum version, those of the tests and of the build script among them, sorted by name. The project's
 /// own version is not in it, so a new version leaves the file as it is: Bazel reads the project from
 /// its folder, by no version, and a published can's module file in the registry is made from its
 /// signed record, which has the version.
@@ -179,22 +199,42 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// the standard library and on each direct dependency's crate, sorted, its constants computed with
 /// those crates' code and layouts when rack.toml says const-eval, proved with few threads and the
 /// memory of a large crate reserved when it says large, a program built with every pass
-/// (o3); and, when the crate `has_tests`, its tests, NAME_test, run by upstream's harness, which
-/// refuses a crate without one. [`crate::project_shows_tests`] says whether a project has any.
+/// (o3); when the crate has tests, those, NAME_test, run by upstream's harness, which
+/// refuses a crate without one; and when it has a build.rt, that, with the cans that it uses, as a step that Bazel runs before the
+/// crate where nobody else does. [`crate::project_shows`] says what a project has.
 ///
 /// Cans that only the tests need are given to the tests alone. A library that names some is built without its tests where it is
 /// read from the registry: one file is read there and in the crate's own folder, and tells the two by the version
 /// of its module, which the registry's module file has and the generated one has not. A program is used by no other crate:
 /// rack leaves its tests out itself where it installs one from the registry.
-pub fn generate_build(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
-    build_file(m, has_tests, None, for_readers(m))
+pub fn generate_build(m: &Manifest, shown: Shown) -> Result<Vec<u8>> {
+    build_file(m, shown.tests, script_to_run(shown), None, for_readers(m))
 }
 
 /// The BUILD.bazel that rack stages in place of a library's for a build of what uses it alone: the crate as in
 /// [`generate_build`], with the same proofs, and nothing of its tests, whose cans need not be there. The toolchain has to be
 /// able to leave them out ([`rack_schema::names::can_leave_tests_out`]).
-pub fn generate_build_without_tests(m: &Manifest) -> Result<Vec<u8>> {
-    build_file(&Manifest { test_dependencies: Default::default(), ..m.clone() }, false, None, Some("False"))
+pub fn generate_build_without_tests(m: &Manifest, script: Option<Script>) -> Result<Vec<u8>> {
+    build_file(&Manifest { test_dependencies: Default::default(), ..m.clone() }, false, script, None, Some("False"))
+}
+
+/// The BUILD.bazel that rack stages in place of a crate's whose build script it ran itself: the crate as in [`generate_build`],
+/// which takes what the script left.
+pub fn generate_build_after_script(m: &Manifest, has_tests: bool) -> Result<Vec<u8>> {
+    build_file(m, has_tests, Some(Script::Ran), None, for_readers(m))
+}
+
+/// How a crate's build script stands in its BUILD.bazel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Script {
+    /// Bazel compiles it and, where the crate is built, runs it.
+    ToRun,
+    /// It ran, and its results lie at [`RAN_OUT`] and [`RAN_SAID`].
+    Ran,
+}
+
+fn script_to_run(shown: Shown) -> Option<Script> {
+    shown.script.then_some(Script::ToRun)
 }
 
 /// What ends the name of the target of a program that is built with no proof.
@@ -213,8 +253,8 @@ pub enum NoVerdict {
 /// missing. The crate itself is as in [`generate_build`], and so are its proofs. Rattle gives no verdict to a program whose
 /// libraries are not all proved, nor to the harness of such a crate's tests: so the harness is built with no verdict, and
 /// where the crate itself uses the library, the program is NAME.unproved beside it.
-pub fn generate_build_without_verdict(m: &Manifest, has_tests: bool, without: NoVerdict) -> Result<Vec<u8>> {
-    build_file(m, has_tests, Some(without), for_readers(m))
+pub fn generate_build_without_verdict(m: &Manifest, has_tests: bool, script: Option<Script>, without: NoVerdict) -> Result<Vec<u8>> {
+    build_file(m, has_tests, script, Some(without), for_readers(m))
 }
 
 /// What says whether a library that names cans of its tests alone has its tests, by who reads the file.
@@ -223,13 +263,29 @@ fn for_readers(m: &Manifest) -> Option<&'static str> {
 }
 
 /// `tests_when` is the condition on which the library has its tests, where the file says one.
-fn build_file(m: &Manifest, has_tests: bool, no_verdict: Option<NoVerdict>, tests_when: Option<&str>) -> Result<Vec<u8>> {
+fn build_file(m: &Manifest, has_tests: bool, script: Option<Script>, no_verdict: Option<NoVerdict>, tests_when: Option<&str>) -> Result<Vec<u8>> {
     check_generation_inputs(m)?;
     let rule = if m.kind == "bin" { "rattle_binary" } else { "rattle_library" };
     let mut deps = vec![STD_LABEL.to_string()];
     deps.extend(m.dependencies.keys().map(|name| can_label(name)));
     let mut b = String::from(HEADER);
-    b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {}{})\n", starlark(rule), if has_tests { ", \"rattle_test\"" } else { "" }));
+    let rules = [Some(rule), script.map(|_| "rattle_build_script"), has_tests.then_some("rattle_test")];
+    b.push_str(&format!("\nload(\"@rattle//bazel:rules.bzl\", {})\n", rules.into_iter().flatten().map(starlark).collect::<Vec<_>>().join(", ")));
+    if let Some(script) = script {
+        // The version is the module's, which a crate in its own folder has none of: rack itself tells the script its version there.
+        b.push_str(&format!("\nrattle_build_script(\n    name = {},\n    crate = {},\n    version = module_version(),\n", starlark(&script_target(&m.name)), starlark(&m.name)));
+        match script {
+            Script::ToRun => {
+                b.push_str(&format!("    deps = [\n        {},\n", starlark(PROCESS_LABEL)));
+                for name in m.build_dependencies.keys() {
+                    b.push_str(&format!("        {},\n", starlark(&can_label(name))));
+                }
+                b.push_str("    ],\n");
+            }
+            Script::Ran => b.push_str(&format!("    ran_in = {},\n    said = {},\n", starlark(RAN_OUT), starlark(RAN_SAID))),
+        }
+        b.push_str(")\n");
+    }
     let unproved = (no_verdict == Some(NoVerdict::Crate) && m.kind == "bin").then(|| format!("{}{UNPROVED_SUFFIX}", m.name));
     for (name, proved) in [(&m.name, true)].into_iter().chain(unproved.as_ref().map(|name| (name, false))) {
         b.push_str(&format!("\n{rule}(\n    name = {},\n    deps = [\n", starlark(name)));
@@ -244,6 +300,9 @@ fn build_file(m: &Manifest, has_tests: bool, no_verdict: Option<NoVerdict>, test
                 b.push_str(&format!("        {},\n", starlark(&can_label(name))));
             }
             b.push_str("    ],\n");
+        }
+        if script.is_some() {
+            b.push_str(&format!("    build_script = {},\n", starlark(&format!(":{}", script_target(&m.name)))));
         }
         if let Some(when) = tests_when {
             b.push_str(&format!("    {HAS_TESTS} = {when},\n"));

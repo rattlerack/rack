@@ -137,7 +137,7 @@ impl Project {
                 Ok(Generated {
                     folder: m.folder.clone(),
                     want_module: generate_module(&m.manifest, toolchain)?,
-                    want_build: generate_build(&m.manifest, crate::project_shows_tests(&self.dir.join(&m.folder))?)?,
+                    want_build: generate_build(&m.manifest, crate::project_shows(&self.dir.join(&m.folder))?)?,
                     module: self.read_file(&member_path(&m.folder, MODULE_FILE))?,
                     build: self.read_file(&member_path(&m.folder, BUILD_FILE))?,
                 })

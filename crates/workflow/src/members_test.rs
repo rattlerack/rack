@@ -40,7 +40,7 @@ pub(crate) fn workspace(parent: &Path) -> PathBuf {
 pub(crate) fn write(dir: &Path, m: &Manifest) {
     std::fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     std::fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(m, &generation_toolchain(&m.toolchain)).unwrap()).unwrap();
-    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m, rack_project::project_shows_tests(dir).unwrap()).unwrap()).unwrap();
+    std::fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m, rack_project::project_shows(dir).unwrap()).unwrap()).unwrap();
 }
 
 /// Writes the lock that rack lock would for a workspace that uses no can.
@@ -127,13 +127,13 @@ fn one_lock_is_for_all_members() {
     std::fs::write(&floor, text).unwrap();
 
     // The edit is of the member here, and the other member it names is its version's authority.
-    let e_ = |r: &str| add(&e, &mid, &[r.into()], false);
+    let e_ = |r: &str| add(&e, &mid, &[r.into()], Table::Crate);
     want_code("a version floor has not", e_("floor@0.2.0"), Code::InvalidManifest, "mid asks for floor 0.2.0, and crates/a is 0.1.0");
-    want_code("a cycle", add(&e, &top.join("crates/a"), &["mid@0.1.0".into()], false), Code::InvalidManifest, "in a cycle: mid → floor → mid");
+    want_code("a cycle", add(&e, &top.join("crates/a"), &["mid@0.1.0".into()], Table::Crate), Code::InvalidManifest, "in a cycle: mid → floor → mid");
     want_code("a program", e_("app@0.1.0"), Code::InvalidManifest, "app, which is a program");
-    want_code("no member here", add(&e, &top, &["floor@0.1.0".into()], false), Code::InvalidArgument, "in a member's folder");
+    want_code("no member here", add(&e, &top, &["floor@0.1.0".into()], Table::Crate), Code::InvalidArgument, "in a member's folder");
     assert!(!e_("floor@0.1.0").unwrap().lock_stale, "the same request again");
-    assert!(add(&e, &top.join("app"), &["floor@0.1.0".into()], false).unwrap().lock_stale);
+    assert!(add(&e, &top.join("app"), &["floor@0.1.0".into()], Table::Crate).unwrap().lock_stale);
     want_code("another member's manifest changed", build(&e, &mid, &Pick::Here, false), Code::StaleLock, "app/rack.toml changed");
     remove(&e, &top.join("app"), &["floor".into()]).unwrap();
     want_code("changed back", build(&e, &mid, &Pick::Here, false), Code::UnsupportedHost, "no sandbox");
@@ -201,6 +201,7 @@ fn staged(top: &Path, targets: &[&str]) -> Staged {
         without_tests_below: false,
         proofs_alone: false,
         proof_files: false,
+        scripts: Default::default(),
     }
 }
 
@@ -344,13 +345,13 @@ fn a_members_tests_may_use_another_member() {
     std::fs::create_dir_all(&made).unwrap();
     std::fs::rename(rack_project::init(&made, "extra", "lib", &generation_toolchain("0.1.0")).unwrap().path, &extra).unwrap();
     std::fs::write(top.join(rack_project::WORKSPACE_FILE), "schema = 1\nmembers = [\"app\", \"crates/a\", \"crates/b\", \"crates/c\"]\n").unwrap();
-    add(&e, &floor, &["extra@0.1.0".into()], true).unwrap();
+    add(&e, &floor, &["extra@0.1.0".into()], Table::Tests).unwrap();
     let closure = |name: &str| rack_project::locate(&top).unwrap().read().unwrap().closure(&[name.to_string()]).iter().map(|m| m.manifest.name.clone()).collect::<Vec<_>>();
     assert_eq!(closure("floor"), ["extra", "floor"]);
     assert_eq!(closure("mid"), ["floor", "mid"], "what only the tests of a member below need");
     assert_eq!(closure("extra"), ["extra"]);
-    want_code("a version it has not", add(&e, &top.join("crates/b"), &["extra@0.2.0".into()], true), Code::InvalidManifest, "mid asks for extra 0.2.0, and crates/c is 0.1.0");
-    want_code("a cycle through the tests", add(&e, &extra, &["mid@0.1.0".into()], false), Code::InvalidManifest, "in a cycle: ");
+    want_code("a version it has not", add(&e, &top.join("crates/b"), &["extra@0.2.0".into()], Table::Tests), Code::InvalidManifest, "mid asks for extra 0.2.0, and crates/c is 0.1.0");
+    want_code("a cycle through the tests", add(&e, &extra, &["mid@0.1.0".into()], Table::Crate), Code::InvalidManifest, "in a cycle: ");
     let refused = can_prepare(&e, &floor, &f.temp("prepared")).unwrap_err();
     assert_eq!((refused.text("rule").unwrap(), refused.text("members").unwrap()), (rack_publish::RULE_UNPUBLISHED, "extra"), "{refused}");
 }

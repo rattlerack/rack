@@ -38,6 +38,9 @@ pub(crate) fn demo() -> Manifest {
     manifest("demo", "bin", "0.1.0", "0.1.0", &[("tincan", "1.0.0"), ("hexbite", "1.1.0")])
 }
 
+/// A crate with tests and no build script.
+const TESTED: Shown = Shown { tests: true, script: false };
+
 /// Checks that `data` ends with a valid seal and returns the rest.
 pub(crate) fn without_seal(data: &[u8]) -> String {
     assert!(sealed(data), "not sealed:\n{}", String::from_utf8_lossy(data));
@@ -65,7 +68,7 @@ bazel_dep(name = "can.tincan", version = "1.0.0", repo_name = "tincan")
 "#;
     assert_eq!(without_seal(&module), want_module);
 
-    let build = generate_build(&demo(), true).unwrap();
+    let build = generate_build(&demo(), TESTED).unwrap();
     let want_build = HEADER.to_string()
         + r#"
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
@@ -88,7 +91,7 @@ rattle_test(
     assert_eq!(without_seal(&build), want_build);
 
     let lib = manifest("example", "lib", "1.0.0", "0.1.0", &[]);
-    let got = without_seal(&generate_build(&lib, true).unwrap());
+    let got = without_seal(&generate_build(&lib, TESTED).unwrap());
     assert!(got.contains("rattle_library(\n    name = \"example\",\n    deps = [\n        \"@rattle//library/std\",\n    ],\n)\n") && !got.contains("o3"), "library BUILD.bazel:\n{got}");
     let got = without_seal(&generate_module(&lib, &test_toolchain()).unwrap());
     assert_eq!(got.matches("bazel_dep(").count(), 1, "a library with no dependencies depends on rattle only:\n{got}");
@@ -99,7 +102,7 @@ rattle_test(
 fn a_crate_without_tests_has_no_test_target() {
     for kind in ["lib", "bin"] {
         let m = manifest("example", kind, "1.0.0", "0.1.0", &[]);
-        let (with, without) = (without_seal(&generate_build(&m, true).unwrap()), without_seal(&generate_build(&m, false).unwrap()));
+        let (with, without) = (without_seal(&generate_build(&m, TESTED).unwrap()), without_seal(&generate_build(&m, Shown::default()).unwrap()));
         assert_eq!(without, with.replacen(", \"rattle_test\")", ")", 1).replacen("\nrattle_test(\n    name = \"example_test\",\n    crate = \":example\",\n)\n", "", 1));
         assert!(!without.contains("test"), "{without}");
     }
@@ -110,10 +113,10 @@ fn a_crate_without_tests_has_no_test_target() {
 fn const_eval_is_in_the_crates_rule() {
     for kind in ["lib", "bin"] {
         let mut m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
-        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m, true).unwrap()));
+        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m, TESTED).unwrap()));
         assert!(!off.contains("const_eval"), "{off}");
         m.const_eval = true;
-        let on = without_seal(&generate_build(&m, true).unwrap());
+        let on = without_seal(&generate_build(&m, TESTED).unwrap());
         assert_eq!(on, off.replacen("    ],\n", "    ],\n    const_eval = True,\n", 1));
         assert_eq!(generate_module(&m, &test_toolchain()).unwrap(), module);
     }
@@ -125,10 +128,10 @@ fn large_is_in_the_crates_rule() {
     for kind in ["lib", "bin"] {
         let mut m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
         m.const_eval = true;
-        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m, true).unwrap()));
+        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m, TESTED).unwrap()));
         assert!(!off.contains("large"), "{off}");
         m.large = true;
-        let on = without_seal(&generate_build(&m, true).unwrap());
+        let on = without_seal(&generate_build(&m, TESTED).unwrap());
         assert_eq!(on, off.replacen("    const_eval = True,\n", "    const_eval = True,\n    large = True,\n", 1));
         assert_eq!(generate_module(&m, &test_toolchain()).unwrap(), module);
     }
@@ -153,7 +156,7 @@ fn generation_refuses_what_the_schema_refuses() {
         manifest("rattle", "lib", "0.1.0", "0.1.0", &[]),
         manifest("demo", "bin", "0.1.0", "0.1.0", &[("x", "1.0.0\"\n)")]),
     ] {
-        assert_eq!(generate_build(&m, true).unwrap_err().code, Code::InvalidManifest, "{m:?}: BUILD");
+        assert_eq!(generate_build(&m, TESTED).unwrap_err().code, Code::InvalidManifest, "{m:?}: BUILD");
         assert_eq!(generate_module(&m, &test_toolchain()).unwrap_err().code, Code::InvalidManifest, "{m:?}: MODULE");
     }
     let mut m = demo();
@@ -248,21 +251,21 @@ fn read_manifest_rejects() {
 fn test_dependencies_are_given_to_the_tests() {
     for kind in ["lib", "bin"] {
         let mut m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
-        let before = without_seal(&generate_build(&m, true).unwrap());
+        let before = without_seal(&generate_build(&m, TESTED).unwrap());
         assert!(!before.contains("test_deps") && !before.contains("has_tests"), "{before}");
         m.test_dependencies.insert("hexbite".into(), "1.1.0".into());
         let left_out = if kind == "lib" { "    has_tests = module_version() == \"\",\n" } else { "" };
         let want = before.replacen("        \"@tincan//:tincan\",\n    ],\n", &format!("        \"@tincan//:tincan\",\n    ],\n    test_deps = [\n        \"@hexbite//:hexbite\",\n    ],\n{left_out}"), 1);
-        assert_eq!(without_seal(&generate_build(&m, true).unwrap()), want);
+        assert_eq!(without_seal(&generate_build(&m, TESTED).unwrap()), want);
         // Where the proofs of a can of the tests alone are missing, the harness alone gets no verdict; where those of another are,
         // the program does not either, and what is built beside it has no tests.
         let unproved_harness = want.replacen("    crate = \":example\",\n", "    crate = \":example\",\n    proved = False,\n", 1);
-        assert_eq!(without_seal(&generate_build_without_verdict(&m, true, NoVerdict::Tests).unwrap()), unproved_harness);
-        let neither = without_seal(&generate_build_without_verdict(&m, true, NoVerdict::Crate).unwrap());
+        assert_eq!(without_seal(&generate_build_without_verdict(&m, true, None, NoVerdict::Tests).unwrap()), unproved_harness);
+        let neither = without_seal(&generate_build_without_verdict(&m, true, None, NoVerdict::Crate).unwrap());
         assert_eq!((neither.matches("test_deps").count(), neither.matches("proved = False").count()), (1, if kind == "bin" { 2 } else { 1 }), "{neither}");
         // A build of what uses the library alone has the same crate, and nothing of its tests or of their cans.
         if kind == "lib" {
-            let without = without_seal(&generate_build_without_tests(&m).unwrap());
+            let without = without_seal(&generate_build_without_tests(&m, None).unwrap());
             assert_eq!(without.matches("    has_tests = False,\n").count(), 1, "{without}");
             let harness = before.find("\nrattle_test(").unwrap();
             assert_eq!(without.replacen("    has_tests = False,\n", "", 1), before[..harness].replacen(", \"rattle_test\"", "", 1));
@@ -271,4 +274,40 @@ fn test_dependencies_are_given_to_the_tests() {
         let module = without_seal(&generate_module(&m, &test_toolchain()).unwrap());
         assert!(module.contains("module(name = \"can.example\")\n") && module.ends_with("\nbazel_dep(name = \"can.hexbite\", version = \"1.1.0\", repo_name = \"hexbite\")\nbazel_dep(name = \"can.tincan\", version = \"1.0.0\", repo_name = \"tincan\")\n"), "{module}");
     }
+}
+
+// A build.rt is a step of its own before the crate, with `process` and the cans of its own table. rack takes its results in its
+// place where it ran the script itself, and the crate is the same in both.
+#[test]
+fn a_build_script_is_compiled_with_its_own_cans_and_its_results_taken_in_its_place() {
+    let mut m = demo();
+    m.build_dependencies = [("cc".to_string(), "0.1.0".to_string())].into();
+    let shown = Shown { script: true, ..TESTED };
+    let own = without_seal(&generate_build(&m, shown).unwrap());
+    let script = r#"
+rattle_build_script(
+    name = "demo.build_script",
+    crate = "demo",
+    version = module_version(),
+    deps = [
+        "@rattle//library/process",
+        "@cc//:cc",
+    ],
+)
+"#;
+    let results = "\nrattle_build_script(\n    name = \"demo.build_script\",\n    crate = \"demo\",\n    version = module_version(),\n    ran_in = \".rack/ran/out\",\n    said = \".rack/ran/said\",\n)\n";
+    let used = "    build_script = \":demo.build_script\",\n";
+    assert!(own.contains("load(\"@rattle//bazel:rules.bzl\", \"rattle_binary\", \"rattle_build_script\", \"rattle_test\")\n"), "{own}");
+    assert_eq!((own.matches(script).count(), own.matches(used).count()), (1, 1), "{own}");
+    assert_eq!(without_seal(&generate_build_after_script(&m, true).unwrap()), own.replace(script, results));
+    // The crate itself is not given the script's cans, and without the file nothing says that there are any but MODULE.bazel.
+    let without = own.replace(script, "").replace(used, "").replace(" \"rattle_build_script\",", "");
+    assert_eq!(without_seal(&generate_build(&m, TESTED).unwrap()), without);
+    assert!(!without.contains("cc"), "{without}");
+    let module = without_seal(&generate_module(&m, &test_toolchain()).unwrap());
+    assert!(module.contains("bazel_dep(name = \"can.cc\", version = \"0.1.0\", repo_name = \"cc\")\n"), "{module}");
+
+    // A program that is built without a verdict too, beside the proved one, takes the same results.
+    let both = without_seal(&generate_build_without_verdict(&m, true, Some(Script::Ran), NoVerdict::Crate).unwrap());
+    assert_eq!((both.matches(results).count(), both.matches(used).count()), (1, 2), "{both}");
 }

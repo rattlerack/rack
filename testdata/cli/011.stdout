@@ -1,5 +1,5 @@
 Usage: rack deps
 
-Show the locked graph, each can direct, transitive or for the tests alone.
+Show the locked graph, and why each can is in it.
 
 Every command also takes the flags that `rack --help` lists.

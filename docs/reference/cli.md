@@ -193,11 +193,11 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `toolchain remove ID` | Removes installed toolchain ID. Refused for the default toolchain and for a toolchain in use. | `{id, removed}` |
 | `toolchain use ID` | Selects toolchain ID for the project in the current folder, and [installs it](#a-missing-toolchain) if it is not: changes `toolchain` in `rack.toml` and nothing else there. In a workspace, it changes every member's, since they share one. | `{id, lockStale, skillsStale}`; `skillsStale` is true when the project has [an agent's skills](#an-agents-skills) for another toolchain |
 | `init NAME --kind bin\|lib [--toolchain ID] [--skills]` | Makes the project NAME in a new folder NAME: `rack.toml`, the kind's template source, specs and proofs, and the generated Bazel files. A library's specs declare [what its functions may do](registry.md#what-a-cans-functions-may-do): nothing beside giving their results. `--toolchain` defaults to the default toolchain; when no toolchain is installed, the one this rack ships with is installed and becomes the default. Below a [workspace](#workspaces), it adds the project to the members, and the toolchain is theirs; where the members would be no workspace with it, or the list cannot take its folder, it is refused and nothing is made. A name that is [already taken](#names-already-taken) is refused. `--skills` writes [the skills of an AI agent](#an-agents-skills) too, at the top of a workspace. | `{path, name, toolchain}`, and with `--skills` `skills`, the paths of their files |
-| `add NAME@MINIMUM... [--test]` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none; with `--test`, to [`test-dependencies`](#cans-for-the-tests-alone). The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. A program is refused, since a project is built from libraries. rack fetches the can's source for that, or takes it from its cache; where it cannot be had, `add` goes on and says so, and `lock` refuses a program. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
-| `remove NAME...` | Removes direct dependencies, from whichever table has them. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
-| `update NAME@MINIMUM...` | Changes direct dependencies' minimums, in whichever table has them, and locks again, all together or not at all. | as `lock` |
+| `add NAME@MINIMUM... [--build\|--test]` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none; with `--build`, to [`build-dependencies`](#build-scripts), and with `--test`, to [`test-dependencies`](#cans-for-the-tests-alone). The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. A program is refused, since a project is built from libraries. rack fetches the can's source for that, or takes it from its cache; where it cannot be had, `add` goes on and says so, and `lock` refuses a program. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
+| `remove NAME...` | Removes direct dependencies, from each table that has them. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
+| `update NAME@MINIMUM...` | Changes direct dependencies' minimums, in each table that has them, and locks again, all together or not at all. | as `lock` |
 | `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and toolchain, fetches and checks the selected archives, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files, keeps the old ones among [the copies that nothing clears](#files), and prints where. The same manifest and catalog give the same lock bytes. | `{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}` |
-| `deps` | The locked graph, from the project alone. `label` is `direct` for a can that a `[dependencies]` names, `transitive` for one that those need, and `test` for one that only the tests need, named or not. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies, testDependencies}]` |
+| `deps` | The locked graph, from the project alone. `label` is `direct` for a can that a `[dependencies]` names, `transitive` for one that those need, `build` for one that is there for [the build scripts](#build-scripts), and `test` for one that only the tests need, named or not. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies, buildDependencies, testDependencies}]` |
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
 | `build` | Builds the project from its lock, or uses the last build [if nothing has changed since](#when-rack-builds), and prints the path of the result: a program's executable, or a library's compiled interface. It is in [the project's folder in rack's cache](#where-things-are), and `rack path` prints it again. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. A workspace with [large members](#large-members) is built in several builds, one after another. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out, with a warning. It fails with `RESOLUTION` (exit 5), before it builds anything, when that leaves a can to be built without proofs whose own `#![targets(…)]` does not name this platform. For a program that was proved as a whole on a Mac, rack also says what holds for its threads, when it can start any, and `verify` writes into the trust report all that [a verdict does not cover there](../explanation/trust-and-proofs.md#on-a-mac). | `{target, artifactPath, unchangedSince, verdict, toolchain, proofsChecked, proofResults, notProved, testsNotProved}`. `verdict` is whether a program was proved as a whole, or null for a library. A Mac's program that was proved as a whole also has `reach`, the compiler's own words on what its verdict does not cover: `{target, startsThreads, notes, threadNotes}`, with `threadNotes` only of a program that can start threads. `proofsChecked` is `false` when the proofs of a can were left out, and `notProved` lists each such can, `{name, version, provedOn}`, with the platforms that have its proofs. `testsNotProved` lists, in a workspace, the members [whose tests were left out](#whose-tests-are-proved), by name. `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results and where nothing was built. `unchangedSince` is the time of the build that was used, such as `2026-12-27T14:02:11Z`, or null for a new one; in a workspace each of the `members` has its own |
@@ -903,7 +903,8 @@ packets = "1.0.0"
 | `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it, and in a workspace the crate has [a build of its own](#large-members). It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
 | `host` | for a program alone: [what it needs of the computer](#what-a-program-needs-of-the-computer); may be left out |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
-| `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is in one of the two tables. It needs rack 0.320 or newer |
+| `build-dependencies` | the same for the cans that [the build script](#build-scripts) uses. One of them may be in either of the other tables too. It needs rack 0.361 or newer |
+| `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is here or in `dependencies`, not in both. It needs rack 0.320 or newer |
 
 rack refuses any other key, a key given twice and a value of the wrong type, naming the field and its line.
 `rack add`, `remove`, `update` and `toolchain use` change only the entry they are about: the layout and the
@@ -935,6 +936,47 @@ Each may be left out, and so may the table: what it does not name, the program d
 that this computer cannot run, and names all that is missing; it does not look at `allows`. `rack build`, `test` and `run` do not read
 the table. It is refused in a library, since a rack that is older than the table refuses
 a project that uses a can with it.
+
+### Build scripts
+
+A `build.rt` beside `rack.toml` is the crate's build script. rack compiles it and runs it before the crate, as Cargo does with `build.rs`, and
+`rack.toml` needs no line for it. [How to write one](../how-to/write-a-build-script.md) has an example. It needs rack 0.361 or newer, and a toolchain that
+can run one: `rack lock` refuses another by its name. **An older rack does not know of the file.** Its `rack lock` writes a `BUILD.bazel` without the
+script, and the build then fails where the crate needs what the script makes. Run `rack lock` with a newer one to put that right.
+
+**It is not confined.** It runs with your rights, your variables and the network, and may start any program of the computer. Only its compiling and the
+rest of the build are in [the sandbox](../explanation/trust-and-proofs.md#why-builds-are-confined). It is not proved.
+
+**When it runs.** `check`, `test`, `build`, `run`, `verify` and `install --path` run it, and so does [an editor](../how-to/use-an-editor.md) that checks
+the project. `add`, `lock` and `fetch` do not. It runs again when its text, a crate that it uses or the toolchain has changed, or something that it named:
+
+| It printed | It runs again when |
+|---|---|
+| `cargo::rerun-if-changed=PATH` | the file holds something else, or a file in that folder does or comes or goes; and each time if there is nothing of that name |
+| `cargo::rerun-if-env-changed=NAME` | the variable has another value |
+| neither | any file of the crate has changed, but for hidden ones and other crates' folders |
+
+rack compares what files hold and never their dates. `rack verify` always runs it, with an empty `OUT_DIR`. In a workspace, the scripts of the members
+below run too, and first.
+
+**What it is told.** It starts in the crate's folder, with `OUT_DIR`, `CARGO_MANIFEST_DIR`, `TARGET`, `HOST`, `NUM_JOBS`, `PROFILE`, `OPT_LEVEL`, `DEBUG`,
+`CARGO_PKG_NAME`, `CARGO_PKG_VERSION` with its `_MAJOR`, `_MINOR`, `_PATCH` and `_PRE`, and `CARGO_CFG_UNIX`, `CARGO_CFG_PANIC` and `CARGO_CFG_TARGET_` with `ARCH`, `OS`,
+`ENV`, `FAMILY`, `VENDOR`, `ENDIAN` and `POINTER_WIDTH`.
+
+**What it says.** Of the lines that it prints, rack reads those that start with `cargo::`, or `cargo:` as Cargo first had it:
+
+| Line | What rack does |
+|---|---|
+| `cargo::rustc-env=NAME=VALUE` | gives the crate the variable, for `env!`. It cannot pass on the path of `OUT_DIR` |
+| `cargo::rustc-cfg=NAME` or `NAME="VALUE"` | sets the condition, in `.rs` files alone |
+| `cargo::warning=TEXT` | shows the text, each time that the crate is built |
+| `cargo::error=TEXT` | shows the text, and the build fails |
+| `cargo::metadata=NAME=VALUE` | nothing: no crate is told of it |
+
+A line that starts with `cargo::` and that rack does not know is an error. When a script fails, the build stops, and rack shows what it printed.
+
+**What it leaves.** Its files are in `OUT_DIR`, a folder in [rack's cache](#files). A link there may not lead out of the folder, and a name there may have
+no colon, backslash or control character. The next run finds the files again, unless they were changed meanwhile.
 
 ### Cans for the tests alone
 

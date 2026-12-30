@@ -22,7 +22,7 @@ code --install-extension BahramJoharshamshiri.rattlerack
 An editor without that Marketplace, such as VSCodium, takes the extension as [a file that you make](#make-the-extension-from-source).
 
 Then open the project's folder, and trust it when VS Code asks: a check compiles the project, so a folder that you have not
-trusted gets colors only.
+trusted gets colors only, and [its build script](write-a-build-script.md) does not run.
 
 A panel beside the code shows [the goals of the function at the cursor](#work-on-the-goals-of-a-function). If you do not see it, run
 **Rattle Language Server: Focus on Goals View** from the Command Palette.

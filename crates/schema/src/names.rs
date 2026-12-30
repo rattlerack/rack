@@ -113,6 +113,11 @@ pub fn can_leave_tests_out(rules: &str) -> bool {
     signature.is_some_and(|s| s.split(',').any(|p| p.split('=').next().is_some_and(|name| name.trim() == HAS_TESTS)))
 }
 
+/// Whether the rules of a toolchain, its rules.bzl, have one for a crate's build script.
+pub fn can_run_build_scripts(rules: &str) -> bool {
+    rules.contains("\ndef rattle_build_script(")
+}
+
 /// What of a toolchain a crate is held against: the names it takes, which are those of the crates of its Rattle library and of the Bazel
 /// modules it bundles, and whether its rules can leave a crate's tests out.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

@@ -68,4 +68,5 @@ host's C library, and its bytes would differ from host to host.
 
 `--offline` already forbids downloads. To see it for yourself, unplug the host's network cable and turn
 its Wi-Fi off, at the host and not over SSH, and run the offline build again: it passes the same way.
-The sandbox never has a network of its own: builds and tests always run without one.
+The sandbox never has a network of its own: builds and tests always run without one. A [build script](write-a-build-script.md) runs outside it, so whether a
+project with one builds offline, and gives the same bytes elsewhere, is for the script to see to.

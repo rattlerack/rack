@@ -32,7 +32,7 @@ fn model_requests(cans: &Cans) -> lungo::List<ModelRequest> {
 }
 
 fn model_crate(m: &Manifest) -> formal::Crate {
-    formal::Crate { name: m.name.clone(), version: model_version(&m.version), dependencies: model_requests(&m.dependencies), test_dependencies: model_requests(&m.test_dependencies) }
+    formal::Crate { name: m.name.clone(), version: model_version(&m.version), dependencies: model_requests(&m.dependencies), build_dependencies: model_requests(&m.build_dependencies), test_dependencies: model_requests(&m.test_dependencies) }
 }
 
 /// The signed record of a release of the crate, which rack makes of what it asks for in the registry.
@@ -59,14 +59,20 @@ fn record(m: &Manifest) -> CanRecord {
     }
 }
 
-/// A crate that names some of `names`, each in one table at most, never itself.
+/// A crate that names some of `names`, never itself: each in one table at most, or in those of the crate and of its script in one
+/// version, since of two only the greater is asked for.
 fn random_crate(r: &mut Pcg, name: &str, version: &str, names: &[&str], versions: &[&str]) -> Manifest {
     let mut m = Manifest::new(name, "lib", version, "0.1.0");
     for n in names.iter().filter(|n| **n != name) {
         let v = r.pick(versions).to_string();
-        match r.int_n(6) {
+        match r.int_n(12) {
+            3 => drop(m.build_dependencies.insert(n.to_string(), v)),
+            4 => {
+                m.build_dependencies.insert(n.to_string(), v.clone());
+                m.dependencies.insert(n.to_string(), v);
+            }
             0 | 1 => drop(m.dependencies.insert(n.to_string(), v)),
-            2 => drop(m.test_dependencies.insert(n.to_string(), v)),
+            2 | 5 | 6 => drop(m.test_dependencies.insert(n.to_string(), v)),
             _ => {}
         }
     }
@@ -116,13 +122,14 @@ fn dependencies_model_agrees() {
             let want = match got {
                 Label::Direct => formal::Label::Direct,
                 Label::Transitive => formal::Label::Transitive,
+                Label::Build => formal::Label::Build,
                 Label::Test => formal::Label::Test,
             };
             assert_eq!(formal::label(model(&graph), model(&own), can.name.clone()), want, "{}: own {own:?}, graph {graph:?}", can.name);
             *seen.entry(got).or_default() += 1;
         }
     }
-    for label in [Label::Direct, Label::Transitive, Label::Test] {
+    for label in [Label::Direct, Label::Transitive, Label::Build, Label::Test] {
         assert!(seen.get(&label).copied().unwrap_or(0) > 1000, "{label} came up {:?} times: the cases do not exercise it", seen.get(&label));
     }
     assert!(spared > 1000, "{spared} cans of another crate's tests were left out: the cases do not exercise it");

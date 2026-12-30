@@ -133,7 +133,7 @@ pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Resu
         return Err(bad(format!("was prepared for toolchain {}, which its record does not list", m.toolchain)));
     }
     let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
-    let want_build = rack_project::generate_build(&m, rack_project::project_shows_tests(dest)?)?;
+    let want_build = rack_project::generate_build(&m, rack_project::project_shows(dest)?)?;
     for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
         if read(name)? != want {
             return Err(bad(format!("has a {name} that is not what rack generates from its rack.toml and sources")));

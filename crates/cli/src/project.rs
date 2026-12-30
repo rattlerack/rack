@@ -191,7 +191,8 @@ impl Near {
         let member = |n: &str| if self.others.contains_key(n) { ", a member of the workspace" } else { "" };
         let m = &self.here.manifest;
         let of = |(n, v): (&String, &String), tests: &str| Choice { value: n.clone(), what: format!("{v} or later{}{tests}", member(n)) };
-        m.dependencies.iter().map(|d| of(d, "")).chain(m.test_dependencies.iter().map(|d| of(d, ", for the tests"))).collect()
+        let script = m.build_dependencies.iter().filter(|(name, _)| !m.dependencies.contains_key(*name)).map(|d| of(d, ", for the build script"));
+        m.dependencies.iter().map(|d| of(d, "")).chain(script).chain(m.test_dependencies.iter().map(|d| of(d, ", for the tests"))).collect()
     }
 
     /// What the project can come to depend on: the workspace's other libraries, and the cans of the
@@ -292,7 +293,13 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
     let e = workflow_env(ctx, m);
     match line.command.name {
         "add" => {
-            let r = rack_workflow::add(&e, &dir, &asked, line.on("test"))?;
+            let table = match (line.on("build"), line.on("test")) {
+                (true, true) => return Err(Error::new(Code::InvalidArgument, "a can is added for the build script or for the tests, not for both at once: give --build or --test")),
+                (true, false) => rack_workflow::Table::Build,
+                (false, true) => rack_workflow::Table::Tests,
+                (false, false) => rack_workflow::Table::Crate,
+            };
+            let r = rack_workflow::add(&e, &dir, &asked, table)?;
             let of = |(n, v): &(String, String)| vec![("name", J::str(n)), ("minimum", J::str(v))];
             let did = r.cans.iter().map(|(n, v)| format!("{n} {v} or later")).collect::<Vec<_>>().join(", ");
             Ok(stale_note(Answer::did(one_or_all(&r.cans, of, r.lock_stale), format!("rack.toml requires {did}")), r.lock_stale))
@@ -488,10 +495,10 @@ fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
 
 fn deps(s: &Session, r: &rack_workflow::DepsResult) -> Answer {
     let requires = |deps: &BTreeMap<String, String>| deps.iter().map(|(d, v)| format!("             requires {d}@{v}\n")).collect::<String>();
-    let for_tests = |deps: &BTreeMap<String, String>| deps.iter().map(|(d, v)| format!("             requires {d}@{v} for its tests\n")).collect::<String>();
+    let only_for = |deps: &BTreeMap<String, String>, what: &str| deps.iter().map(|(d, v)| format!("             requires {d}@{v} for its {what}\n")).collect::<String>();
     let mut text = format!("toolchain {}\n", r.toolchain);
     for m in &r.members {
-        text.push_str(&format!("member     {}@{}  {}\n{}{}", m.name, m.version, m.folder, requires(&m.dependencies), for_tests(&m.test_dependencies)));
+        text.push_str(&format!("member     {}@{}  {}\n{}{}{}", m.name, m.version, m.folder, requires(&m.dependencies), only_for(&m.build_dependencies, "build script"), only_for(&m.test_dependencies, "tests")));
     }
     if r.cans.is_empty() {
         text.push_str("no can\n");
@@ -505,7 +512,7 @@ fn deps(s: &Session, r: &rack_workflow::DepsResult) -> Answer {
     };
     let mut j = vec![("toolchain", J::str(&r.toolchain)), ("cans", J::Arr(r.cans.iter().map(can).collect()))];
     if !r.members.is_empty() {
-        let member = |m: &rack_workflow::DepsMember| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies)), ("testDependencies", J::map(&m.test_dependencies))]);
+        let member = |m: &rack_workflow::DepsMember| J::obj([("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder)), ("dependencies", J::map(&m.dependencies)), ("buildDependencies", J::map(&m.build_dependencies)), ("testDependencies", J::map(&m.test_dependencies))]);
         j.push(("members", J::Arr(r.members.iter().map(member).collect())));
     }
     Answer::shows(J::obj(j), text)

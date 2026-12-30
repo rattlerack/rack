@@ -122,7 +122,7 @@ fn test_a_recipe_with_cans_of_the_tests() {
     let tree = program.clone()
         .set(MANIFEST_FILE, m.text().as_bytes())
         .set(MODULE_FILE, &rack_project::generate_module(&m, &f.toolchain.manifest).unwrap())
-        .set(BUILD_FILE, &rack_project::generate_build(&m, program.shows_tests()).unwrap());
+        .set(BUILD_FILE, &rack_project::generate_build(&m, program.shows()).unwrap());
     let s = submit(&f, &tree, None);
     assert_eq!(f.review(&s, "").unwrap().can.tree, tree);
     assert_eq!(f.publish(&s).dependencies.into_keys().collect::<Vec<_>>(), ["buzztail"]);

@@ -111,11 +111,16 @@ With a toolchain whose rules cannot take results, nothing is left out: every bui
 ## Why builds are confined
 
 Building a project runs code: Bazel rules, the compiler, and in tests and `rack run` the program
-itself. rack runs all of it in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
+itself. rack runs these in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
 namespaces, a read-only view of the toolchain, the project's inputs and the downloaded archives, one bounded
 scratch space, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
 own with bounded memory, processes, CPU, output and time. A host where rack cannot set that up is
 refused rather than used unconfined.
+
+**A build script is the exception.** A project's [`build.rt`](../how-to/write-a-build-script.md) is compiled in the sandbox and runs outside it, with
+your rights and the network, as `build.rs` does under Cargo: what it is for, such as calling the computer's own tools, the sandbox forbids. So building a
+project that has one trusts its author as running their program does. The proofs trust it too, for it could change the toolchain or the kept results that a
+verdict rests on. What it writes for the crate is compiled and proved in the sandbox as the crate's own source is.
 
 On a Mac the system's own sandbox does this. A build reads the system's programs and libraries, Apple's Command Line Tools and what it is
 given; it writes a disk of a fixed size that is gone when it ends; and it reaches none of your files, no network, no keychain, clipboard or

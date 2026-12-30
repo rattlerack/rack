@@ -138,7 +138,7 @@ fn app(f: &Fixture) -> PathBuf {
 /// Writes the generated files for the sources as they are.
 fn generate(dir: &Path) {
     let m = rack_project::read_manifest(dir).unwrap();
-    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows_tests(dir).unwrap()).unwrap()).unwrap();
+    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::project_shows(dir).unwrap()).unwrap()).unwrap();
 }
 
 /// Every record of every project.

@@ -83,7 +83,7 @@ export class Goals implements WebviewViewProvider, Disposable {
 	}
 
 	untrusted(): void {
-		this.show(said('Files have colors only until you trust this folder: a check compiles the project.'));
+		this.show(said('Files have colors only until you trust this folder: a check compiles the project, and runs its build script if it has one.'));
 	}
 
 	/** Follows the checks of a server that has just started. */

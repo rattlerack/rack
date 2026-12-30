@@ -325,7 +325,7 @@ impl SyntheticToolchain {
             ("bin/antt", Entry::exe("#!/bin/sh\necho 'antt 0.0.0 (fixture)'\n")),
             ("rattle/MODULE.bazel", Entry::file("module(name = \"rattle\")\n")),
             ("rattle/library/json/BUILD.bazel", Entry::file("")),
-            ("rattle/bazel/rules.bzl", Entry::file("\ndef rattle_library(name, deps = [], test_deps = [], has_tests = True, **kwargs):\n    pass\n")),
+            ("rattle/bazel/rules.bzl", Entry::file("\ndef rattle_library(name, deps = [], test_deps = [], has_tests = True, **kwargs):\n    pass\n\ndef rattle_build_script(name, **kwargs):\n    pass\n")),
             ("bootstrap-registry/modules/zlib/1.3.1/MODULE.bazel", Entry::file("module(name = \"zlib\")\n")),
             ("bootstrap-registry/bazel_registry.json", Entry::file("{\"module_base_path\": \"..\"}\n")),
             ("distfiles/rules.tar.gz", Entry::file("not really an archive")),

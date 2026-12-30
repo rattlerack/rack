@@ -16,12 +16,13 @@ use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
 use crate::Error;
 
 const DEPENDENCIES: &str = "dependencies";
+const BUILD_DEPENDENCIES: &str = "build-dependencies";
 const TEST_DEPENDENCIES: &str = "test-dependencies";
 const CONST_EVAL: &str = "const-eval";
 const LARGE: &str = "large";
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 13] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, HOST, DEPENDENCIES, TEST_DEPENDENCIES];
+const FIELDS: [&str; 14] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, HOST, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
 
 /// Where a build reads a crate from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +63,9 @@ pub struct Manifest {
     pub host: Option<HostNeeds>,
     /// The cans that the crate itself uses, each with its minimum version.
     pub dependencies: BTreeMap<String, String>,
-    /// Those that only its tests use. No can is in both.
+    /// Those that its build script uses. The crate itself has none of them unless its own table names it too.
+    pub build_dependencies: BTreeMap<String, String>,
+    /// Those that only its tests use. No can is here and among those of the crate itself.
     pub test_dependencies: BTreeMap<String, String>,
 }
 
@@ -81,18 +84,35 @@ impl Manifest {
             large: false,
             host: None,
             dependencies: BTreeMap::new(),
+            build_dependencies: BTreeMap::new(),
             test_dependencies: BTreeMap::new(),
         }
     }
 
     /// What the crate asks for where it is read, by name: its test-only cans are asked for exactly where it is built
-    /// with its tests. It follows formal/RackFormal/Dependencies.lean.
+    /// with its tests, and those of its build script everywhere. Of two versions of one can the greater is asked for. It follows
+    /// formal/RackFormal/Dependencies.lean.
     pub fn asks(&self, place: ReadFrom) -> BTreeMap<String, String> {
         let mut asked = self.dependencies.clone();
-        if with_tests(place) {
-            asked.extend(self.test_dependencies.clone());
+        let tests = with_tests(place).then_some(&self.test_dependencies);
+        for (name, version) in [Some(&self.build_dependencies), tests].into_iter().flatten().flatten() {
+            let greatest = asked.entry(name.clone()).or_insert_with(|| version.clone());
+            if version_parts(greatest) < version_parts(version) {
+                *greatest = version.clone();
+            }
         }
         asked
+    }
+
+    /// The cans that the crate itself is built with where it is read, those of its tests among them where it is built with those. What
+    /// its build script uses is no part of either.
+    pub fn is_made_of(&self, place: ReadFrom) -> impl Iterator<Item = &String> {
+        self.dependencies.keys().chain(self.test_dependencies.keys().filter(move |_| with_tests(place)))
+    }
+
+    /// The tables of cans, in the order in which rack writes them.
+    fn tables(&self) -> [(&'static str, &BTreeMap<String, String>); 3] {
+        [(DEPENDENCIES, &self.dependencies), (BUILD_DEPENDENCIES, &self.build_dependencies), (TEST_DEPENDENCIES, &self.test_dependencies)]
     }
 
     /// Reads and validates rack.toml. An error names the field and its line.
@@ -124,7 +144,7 @@ impl Manifest {
             }
             host.check()?;
         }
-        for (table, cans) in [(DEPENDENCIES, &self.dependencies), (TEST_DEPENDENCIES, &self.test_dependencies)] {
+        for (table, cans) in self.tables() {
             for (name, version) in cans {
                 let path = join(table, name);
                 check_can_name(name, &path)?;
@@ -142,7 +162,7 @@ impl Manifest {
 
     /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
     /// manifestSha256 hashes: every field the manifest has but its version, const-eval and large only when
-    /// they are on, its test-dependencies only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
+    /// they are on, its build-dependencies and test-dependencies each only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
     /// lock pins depends on the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
@@ -166,8 +186,10 @@ impl Manifest {
         if let Some(host) = &self.host {
             members.push(m(HOST, host.value()));
         }
-        if !self.test_dependencies.is_empty() {
-            members.push(m(TEST_DEPENDENCIES, string_map(&self.test_dependencies)));
+        for (table, cans) in self.tables() {
+            if table != DEPENDENCIES && !cans.is_empty() {
+                members.push(m(table, string_map(cans)));
+            }
         }
         Value::obj(members)
     }
@@ -207,8 +229,8 @@ impl Manifest {
         if let Some(host) = &self.host {
             out.push_str(&format!("\n{}", host.text()));
         }
-        for (table, cans) in [(DEPENDENCIES, &self.dependencies), (TEST_DEPENDENCIES, &self.test_dependencies)] {
-            if table == TEST_DEPENDENCIES && cans.is_empty() {
+        for (table, cans) in self.tables() {
+            if table != DEPENDENCIES && cans.is_empty() {
                 continue;
             }
             out.push_str(&format!("\n[{table}]\n"));
@@ -231,7 +253,7 @@ impl Manifest {
                 text.replace_range(at, &quoted(now));
             }
         }
-        for (table, was, now) in [(DEPENDENCIES, &old.dependencies, &self.dependencies), (TEST_DEPENDENCIES, &old.test_dependencies, &self.test_dependencies)] {
+        for ((table, was), (_, now)) in old.tables().into_iter().zip(self.tables()) {
             for name in was.keys().filter(|name| !now.contains_key(*name)) {
                 text = File::read(text.as_bytes())?.without_dependency(table, name);
             }
@@ -244,6 +266,11 @@ impl Manifest {
         }
         Ok(text.into_bytes())
     }
+}
+
+/// The numbers of a version that is checked, or none of one that is not.
+fn version_parts(version: &str) -> Vec<u64> {
+    version.split('.').map_while(|part| part.parse().ok()).collect()
 }
 
 /// `s` as a TOML string.
@@ -362,6 +389,7 @@ impl<'a> File<'a> {
             large: flag(LARGE)?,
             host,
             dependencies: cans(DEPENDENCIES)?,
+            build_dependencies: cans(BUILD_DEPENDENCIES)?,
             test_dependencies: cans(TEST_DEPENDENCIES)?,
         })
     }

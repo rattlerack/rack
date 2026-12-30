@@ -153,7 +153,7 @@ fn check_fresh_verdicts() {
     let p = open(&dir).unwrap();
     let m = demo();
     let module = generate_module(&m, &test_toolchain()).unwrap();
-    let build = generate_build(&m, false).unwrap();
+    let build = generate_build(&m, crate::Shown::default()).unwrap();
     let manifest_sha = manifest_sha256(&m).unwrap();
     let alone = Workspace::alone(m.clone(), vec![]).unwrap();
     let lock = || Lock {
@@ -210,7 +210,7 @@ fn a_version_alone_leaves_the_lock_fresh() {
     let dir = temp_dir("version");
     let p = open(&dir).unwrap();
     let m = demo();
-    let (module, build) = (generate_module(&m, &test_toolchain()).unwrap(), generate_build(&m, false).unwrap());
+    let (module, build) = (generate_module(&m, &test_toolchain()).unwrap(), generate_build(&m, crate::Shown::default()).unwrap());
     fs::write(dir.join(MODULE_FILE), &module).unwrap();
     fs::write(dir.join(BUILD_FILE), &build).unwrap();
     let lock = Lock {

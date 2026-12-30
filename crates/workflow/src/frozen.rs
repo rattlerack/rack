@@ -46,6 +46,8 @@ pub(crate) struct Prepared {
     pub offline: bool,
     /// The registry was asked for its proof results: once in an operation, however many it runs.
     pub asked: std::cell::Cell<bool>,
+    /// What the build scripts left, once a command has had them run.
+    pub scripts: crate::scripts::Ran,
 }
 
 impl Prepared {
@@ -108,7 +110,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
             return Err(err);
         }
     };
-    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default() };
+    let mut pr = Prepared { p: o.p, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default() };
     match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
             let toolchain = if pr.inst.is_some() { format!(", toolchain {}", pr.l.toolchain_id) } else { String::new() };
@@ -150,6 +152,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
         pr.inst = Some(take(&l.toolchain_id)?);
         check_installed(e, &latest, &l, pr.inst())?;
         pr.leaves_tests = pr.inst().can_leave_tests_out()?;
+        crate::scripts::check_toolchain(&pr.p.dir, &pr.w, pr.inst())?;
     }
     let roots = roots(&pr.w);
     let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
@@ -196,6 +199,7 @@ pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
     st.cas_dir = pr.held.as_ref().map(|h| h.dir.clone());
     st.expect = Some(pr.l.cans.clone());
     st.without_tests_below = pr.leaves_tests;
+    st.scripts = pr.scripts.clone();
     st
 }
 
@@ -291,6 +295,18 @@ fn with_prepared<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, f: impl FnO
     result
 }
 
+/// [`with_prepared`], for a command that builds: the build scripts have run that had to, or, with `anew`, all of them.
+fn with_scripts<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, anew: bool, f: impl FnOnce(&Prepared) -> Result<T>) -> Result<T> {
+    let mut pr = prepare(e, dir, pick, offline)?;
+    let result = crate::scripts::ready(e, &pr, anew, &|| Ok(())).and_then(|ran| {
+        pr.scripts = ran;
+        f(&pr)
+    });
+    crate::clear::tidy(e);
+    pr.close()?;
+    result
+}
+
 /// Prepares the frozen inputs (rack fetch): it checks the lock, the toolchain and the catalog, and caches
 /// and checks every locked archive. A later offline build needs nothing more.
 pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
@@ -326,6 +342,8 @@ pub(crate) struct Reports {
 
 pub(crate) const BUILD_REPORTS: Reports = Reports { command: "build", events: "build-events.json", build: "build.log", tests: None };
 pub(crate) const TEST_REPORTS: Reports = Reports { command: "test", events: "test-events.json", build: "test-build.log", tests: Some("test.log") };
+/// Those of a build that compiles build scripts.
+pub(crate) const SCRIPT_REPORTS: Reports = Reports { command: "build", events: "build-script-events.json", build: "build-script.log", tests: None };
 /// What rack verify says it checked, beside its log.
 pub(crate) const TRUST_REPORT: &str = "trust-report.md";
 const VERIFY_REPORTS: Reports = Reports { command: "verify", events: "verify-events.json", build: "verify.log", tests: None };
@@ -556,7 +574,7 @@ fn keep_report(e: &Env, pr: &Prepared, so_far: &SoFar, whole: bool, not_proved: 
 /// crate to out/NAME.EXT. Of each member of which the last build left what a build now would make, that
 /// build is used, and only the others are built.
 pub fn build(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<BuildResult> {
-    with_prepared(e, dir, pick, offline, |pr| build_in(e, pr))
+    with_scripts(e, dir, pick, offline, false, |pr| build_in(e, pr))
 }
 
 fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
@@ -596,7 +614,7 @@ fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
 /// Builds the one member picked for [`crate::install`], and gives what was built of it and the project's lock. It uses what
 /// the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
 pub(crate) fn build_program(e: &Env, dir: &Path, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, Vec<u8>, Lock)> {
-    with_prepared(e, dir, pick, offline, |pr| {
+    with_scripts(e, dir, pick, offline, prove, |pr| {
         let r = if prove { build_prepared(e, pr, pr.picked.clone(), Purpose::Verify)? } else { build_in(e, pr)? };
         let at = &r.built.first().ok_or_else(|| Error::new(Code::Internal, "the build left no program"))?.artifact_path;
         // While the project is held, so that no other build replaces it.
@@ -799,7 +817,7 @@ fn build_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order
 /// a name names a test is known of all the members together, so with `only` either all of them are tested or none.
 pub fn test(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>, again: bool) -> Result<TestResult> {
     only.map_or(Ok(()), crate::named::validate)?;
-    with_prepared(e, dir, pick, offline, |pr| {
+    with_scripts(e, dir, pick, offline, false, |pr| {
         let mut st = frozen_staged(e, pr);
         let mut not_proved = without_here(e, pr, &mut st, Purpose::Test);
         let mut without_now = BTreeSet::new();
@@ -1015,8 +1033,8 @@ pub struct CheckResult {
 /// Members are checked one after another, dependencies first, and the first that fails ends it.
 pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>) -> Result<CheckResult> {
     let picked = |o: &Open| if only.is_some() { o.picked_one(pick, "a check of some functions").map(|n| vec![n]) } else { o.picked(pick) };
-    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, |m, _, id| m.hold_toolchain(id))))?;
-    let result = check_prepared(e, &pr, only);
+    let mut pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, |m, _, id| m.hold_toolchain(id))))?;
+    let result = check_with_scripts(e, &mut pr, only);
     crate::clear::tidy(e);
     pr.close()?;
     result
@@ -1025,24 +1043,30 @@ pub fn check(e: &Env, dir: &Path, pick: &Pick, offline: bool, only: Option<&str>
 /// In a failed check's details: the members after the one that failed, which it did not get to.
 pub const NOT_CHECKED: &str = "notChecked";
 
-fn check_prepared(e: &Env, pr: &Prepared, only: Option<&str>) -> Result<CheckResult> {
-    let s = (e.sandbox)()?;
-    let inst = pr.inst();
-    let inventory = inst.inventory()?;
+/// Runs the build scripts that have to run, and then checks.
+fn check_with_scripts(e: &Env, pr: &mut Prepared, only: Option<&str>) -> Result<CheckResult> {
     // Whole before Bazel reads it, and once for a check.
-    let whole = std::cell::OnceCell::new();
-    let check_toolchain = || {
-        if whole.get().is_none() {
-            inst.verify(e.cancel)?;
-            let _ = whole.set(());
+    let whole = std::cell::Cell::new(false);
+    let check = |pr: &Prepared| {
+        if !whole.get() {
+            pr.inst().verify(e.cancel)?;
+            whole.set(true);
         }
         Ok(())
     };
+    let ran = crate::scripts::ready(e, pr, false, &|| check(pr))?;
+    pr.scripts = ran;
+    check_prepared(e, pr, &|| check(pr), only)
+}
+
+fn check_prepared(e: &Env, pr: &Prepared, check_toolchain: &dyn Fn() -> Result<()>, only: Option<&str>) -> Result<CheckResult> {
+    let s = (e.sandbox)()?;
+    let inventory = pr.inst().inventory()?;
     let mut checked = Vec::new();
     let step = e.progress.begin("check");
     for (n, name) in pr.picked.iter().enumerate() {
         let st = Staged { targets: vec![name.clone()], ..frozen_staged(e, pr) };
-        check_one(e, pr, &*s, &st, &inventory, &check_toolchain, only).map_err(|err| match &pr.picked[n + 1..] {
+        check_one(e, pr, &*s, &st, &inventory, check_toolchain, only).map_err(|err| match &pr.picked[n + 1..] {
             [] => err,
             rest => err.with(NOT_CHECKED, rest.join(",")),
         })?;
@@ -1064,8 +1088,10 @@ pub struct Compiled {
 /// The crate of the folder `dir`, with the interfaces that the last `rack check` prepared for its lock; nothing if none has prepared them
 /// since the lock or the toolchain changed. It prepares nothing, and does not use the network.
 pub fn compiled(e: &Env, dir: &Path) -> Result<Option<Compiled>> {
-    let pr = prepare_with(e, dir, true, |o: &Open| o.picked_one(&Pick::Here, "what its names are").map(|n| vec![n]), Some(needed(e, true, |m, _, id| m.hold_toolchain(id))))?;
+    let mut pr = prepare_with(e, dir, true, |o: &Open| o.picked_one(&Pick::Here, "what its names are").map(|n| vec![n]), Some(needed(e, true, |m, _, id| m.hold_toolchain(id))))?;
     let read = (|| {
+        let Some(ran) = crate::scripts::there(e, &pr)? else { return Ok(None) };
+        pr.scripts = ran;
         let st = frozen_staged(e, &pr);
         let st = Staged { targets: pr.picked.clone(), ..st };
         let inventory = pr.inst().inventory()?;
@@ -1128,7 +1154,7 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
 /// proof files; when it fails, the folder is as it was.
 pub fn verify(e: &Env, dir: &Path, pick: &Pick, offline: bool, proof_files: Option<&Path>) -> Result<VerifyResult> {
     proof_files.map_or(Ok(()), |out| proof_files::check(e, out))?;
-    with_prepared(e, dir, pick, offline, |pr| {
+    with_scripts(e, dir, pick, offline, true, |pr| {
         let s = (e.sandbox)()?;
         // Beside the folder that is asked for, what is exported gets its place there by its name alone.
         let parent = match proof_files {
@@ -1339,9 +1365,10 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
         }
         Ok(vec![name])
     };
-    let pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
+    let mut pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
     let name = pr.picked[0].clone();
     let ready = (|| {
+        pr.scripts = crate::scripts::ready(e, &pr, false, &|| Ok(()))?;
         // The bytes that were compared with what was built, or read after the build: not read again.
         let program = program_to_run(e, &pr, &name)?;
         let s = (e.sandbox)()?;
@@ -1406,6 +1433,7 @@ pub struct DepsMember {
     pub version: String,
     pub folder: String,
     pub dependencies: BTreeMap<String, String>,
+    pub build_dependencies: BTreeMap<String, String>,
     pub test_dependencies: BTreeMap<String, String>,
 }
 
@@ -1439,7 +1467,7 @@ pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
                 dependencies: can.dependencies.clone(),
             })
             .collect();
-        let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone(), test_dependencies: m.manifest.test_dependencies.clone() };
+        let member = |m: &rack_project::Member| DepsMember { name: m.manifest.name.clone(), version: m.manifest.version.clone(), folder: m.folder.clone(), dependencies: m.manifest.dependencies.clone(), build_dependencies: m.manifest.build_dependencies.clone(), test_dependencies: m.manifest.test_dependencies.clone() };
         let members = if o.w.listed { o.w.ordered().map(member).collect() } else { vec![] };
         Ok(DepsResult { toolchain: l.toolchain_id, members, cans })
     })();

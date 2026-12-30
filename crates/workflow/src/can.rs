@@ -133,6 +133,7 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
             without_tests_below: false,
             proofs_alone: false,
             proof_files: false,
+            scripts: Default::default(),
         };
         fs::create_dir_all(&st.state).map_err(io("cannot make the shared code's project"))?;
         let export = work.join("export");
@@ -185,6 +186,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         without_tests_below: false,
         proofs_alone: false,
         proof_files: false,
+        scripts: Default::default(),
     };
     Ok((st, exports))
 }
@@ -510,6 +512,9 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     let (name, dir) = (&m.manifest.name, if m.folder == "." { p.dir.clone() } else { p.dir.join(&m.folder) });
     check_host(e, &m.manifest)?;
     let abs = outside(out, &dir, "the project")?;
+    if rack_project::project_has_script(&dir)? {
+        return Err(rack_publish::policy_error(rack_publish::RULE_FILES, rack_project::SCRIPT_FILE, format!("{name} has a build.rt, which a can may not bring")));
+    }
     let step = e.progress.begin("files");
     let tree = rack_publish::read_project(&dir)?;
     rack_publish::check_can(&tree, &inst.manifest)?;

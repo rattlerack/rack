@@ -49,7 +49,7 @@ The compiler makes these goals and proves many of them by itself. For numbers th
 | Generic code | Compiled for each type | Verified once for all types, and may be compiled once |
 | Runs on | Many platforms | x86-64 Linux; with RattleRack's build, [Macs with Apple silicon](../reference/release.md#supported-platform) too |
 
-Rattle has no procedural macros, build scripts, `static mut` or `union`. Its guide lists
+Rattle has no procedural macros, `static mut` or `union`. [A build script](../how-to/write-a-build-script.md) is `build.rt`, and works as `build.rs` does. Its guide lists
 [what is missing](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md#what-is-missing).
 
 ## Begin with the Rust you have

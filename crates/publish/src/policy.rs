@@ -283,7 +283,7 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     }
 
     let module = rack_project::generate_module(&m, toolchain)?;
-    let build = rack_project::generate_build(&m, t.shows_tests())?;
+    let build = rack_project::generate_build(&m, t.shows())?;
     for (name, want) in [(MODULE_FILE, &module), (BUILD_FILE, &build)] {
         if t.get(name) != Some(want.as_slice()) {
             return Err(policy_error(

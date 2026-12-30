@@ -105,8 +105,8 @@ fn new_project(home: &Home, toolchain: &ToolchainManifest, name: &str, kind: &st
 
 /// Writes the BUILD.bazel that rack lock would for the project's sources as they are.
 fn write_build(dir: &Path, m: &Manifest) {
-    let has_tests = rack_project::project_shows_tests(dir).unwrap();
-    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m, has_tests).unwrap()).unwrap();
+    let shown = rack_project::project_shows(dir).unwrap();
+    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(m, shown).unwrap()).unwrap();
 }
 
 fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainManifest, releases: Vec<rack_registry::Release>, cas: Option<PathBuf>) -> Staged {
@@ -133,6 +133,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         without_tests_below: false,
         proofs_alone: false,
         proof_files: false,
+        scripts: Default::default(),
     }
 }
 
@@ -666,7 +667,7 @@ fn a_library_without_tests_is_built_as_one() -> Outcome {
     }
     assert_eq!(run.unwrap().untested, ["seven"]);
     // The test target that rack wrote for every crate before.
-    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, true).unwrap()).unwrap();
+    fs::write(dir.join(rack_project::BUILD_FILE), rack_project::generate_build(&m, rack_project::Shown { tests: true, script: false }).unwrap()).unwrap();
     let (outcome, err) = build_all(&s, &st, &home.path().join("out-with"));
     let said = outcome.map(|o| o.diagnostics).unwrap_or_default();
     assert!(err.is_err() && said.contains("`seven` has no tests"), "Rattle's rule takes a crate without tests: {err:?}\n{said}");
