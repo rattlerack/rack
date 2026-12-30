@@ -182,6 +182,8 @@ pub struct Source {
     pub pushed: bool,
     /// The digest of the recipe that packages the can, when its author does not.
     pub recipe: Option<String>,
+    /// The cans below it that call C, where a recipe packages it.
+    pub foreign: Vec<String>,
 }
 
 /// Where the can of the project at `dir` is, when that is a commit of a GitHub repository.
@@ -189,7 +191,7 @@ pub fn source_of(dir: &Path, c: &Compared) -> Result<Option<Source>> {
     let Compared::Commit { commit, .. } = c else { return Ok(None) };
     let git = Git::new(dir);
     let Some(repository) = git.origin() else { return Ok(None) };
-    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None }))
+    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None, foreign: vec![] }))
 }
 
 /// The version's table for the can's entry in the index, in a prepared can's folder.
@@ -233,6 +235,9 @@ pub fn write_prepared(t: &Tree, toolchain: &ToolchainManifest, source: Option<&S
                 commit: s.commit.clone(),
                 sha256: sha256.clone(),
                 recipe: s.recipe.clone(),
+                foreign: s.foreign.clone(),
+                // Whoever submits it knows what its script looks for.
+                packages: vec![],
                 state: Status::Active,
                 reason: None,
             };

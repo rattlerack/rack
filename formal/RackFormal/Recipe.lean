@@ -7,8 +7,9 @@ its author's (specification section 8.4): which of the author's files are taken,
 from where, and when a recipe is refused. rack's crates/publish follows these
 definitions; a defect is fixed here first.
 
-`take` reads which of a can's names the library's folder has at the author's
-commit, and which the root of the repository has. Reading the commit, and the
+`take` reads whether the recipe has a build script beside its rack.toml, which
+of a can's names the library's folder has at the author's commit, and which the
+root of the repository has. Reading the commit, and the
 publication policy, which checks the files taken as it does any can's, are
 outside the model.
 
@@ -36,7 +37,10 @@ inductive Name where
   | notice
   /-- README.md -/
   | readme
-  /-- A file under src/, specs/, proofs/ or lemmas/. -/
+  /-- build.rt -/
+  | script
+  /-- A file under src/, specs/, proofs/ or lemmas/, and where there is a build
+  script, any other that it may read. -/
   | source (path : String)
   deriving DecidableEq, Repr
 
@@ -56,6 +60,8 @@ inductive Origin where
 inductive Refusal where
   /-- The library's folder has a rack.toml: its author packages it. -/
   | packagedByAuthor
+  /-- The recipe has a build script, and the library's folder has one too. -/
+  | scriptByAuthor
   /-- Neither the library's folder nor the root of its repository has a LICENSE. -/
   | noLicense
   deriving DecidableEq, Repr
@@ -69,6 +75,7 @@ inductive Verdict where
 /-- Whether a file is the library's own, taken from its folder and nowhere else. -/
 def own : Name → Bool
   | .readme => true
+  | .script => true
   | .source _ => true
   | _ => false
 
@@ -79,16 +86,18 @@ def pick (folder top : List Name) (n : Name) : Option Origin :=
   else if top.contains n then some .top
   else none
 
-/-- What a can is made of by a recipe. -/
-def take (folder top : List Name) : Verdict :=
+/-- What a can is made of by a recipe, which may have a build `script`. -/
+def take (script : Bool) (folder top : List Name) : Verdict :=
   if folder.contains .manifest then .refused .packagedByAuthor
+  else if script && folder.contains .script then .refused .scriptByAuthor
   else
     match pick folder top .license with
     | none => .refused .noLicense
     | some license => .taken (
         [(.manifest, .recipe), (.module, .generated), (.build, .generated), (.license, license)]
+        ++ ((if script then [(.script, .recipe)] else [])
         ++ ((pick folder top .notice).toList.map (fun o => (.notice, o))
-        ++ (folder.filter own).map (fun n => (n, .folder))))
+        ++ (folder.filter own).map (fun n => (n, .folder)))))
 
 /-! ## The next version -/
 

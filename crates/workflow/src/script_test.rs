@@ -590,7 +590,7 @@ fn the_registry_runs_the_scripts_and_tells_foreign_code_that_is_not_named() {
     let e = proved(&s).unwrap_err();
     assert_eq!((e.code, e.text("rule"), e.text("cans")), (Code::Policy, Some("generated-file"), Some("crc")));
     // Why, and what each of the two who may read it can do.
-    for part in ["the can crc, which app uses, calls C, and the BUILD.bazel of app does not name it", "If you are the crate's author, run `rack lock`", "a recipe does not know what the cans below a crate call. The crate's author can then publish it, with a rack.toml of their own"] {
+    for part in ["the can crc, which app uses, calls C, and the BUILD.bazel of app does not name it", "If you are the crate's author, run `rack lock`", "If a recipe packages it, `foreign` in the version's table is not what these cans call: run `rack can prepare --recipe` again"] {
         assert!(e.to_string().contains(part), "{e}");
     }
 }
@@ -717,4 +717,34 @@ fn a_script_runs_again_when_one_that_it_is_told_by_left_something_else() {
     assert_eq!(ran(), "floor mid");
     let seen = f.at(&top, "scripts/mid").join("out/seen");
     assert_eq!(fs::read_to_string(seen).unwrap(), "two");
+}
+
+// A recipe is a rack.toml, and the author's source shows no C: only the cans below tell. rack writes their names in the version's table, and the
+// can's BUILD.bazel is the one that `rack lock` writes for its author.
+#[test]
+fn a_recipe_over_a_can_with_c_names_it_in_the_versions_table() {
+    let s = over_a_can(COMPILES);
+    let mut m = rack_project::read_manifest(&s.dir).unwrap();
+    (m.description, m.homepage, m.license) = (Some("A program over C".into()), Some("https://cans.test/app".into()), Some("Apache-2.0".into()));
+    s.write("rack.toml", &m.text());
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../LICENSE"), s.dir.join("LICENSE")).unwrap();
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    let written = fs::read(s.dir.join("BUILD.bazel")).unwrap();
+    let (clone, recipe) = (s.f.temp("clone"), s.f.temp("recipe"));
+    fs::create_dir_all(clone.join("app")).unwrap();
+    for name in ["src", "specs", "proofs", "README.md", "LICENSE"] {
+        if s.dir.join(name).exists() {
+            fs::rename(s.dir.join(name), clone.join("app").join(name)).unwrap();
+        }
+    }
+    fs::rename(s.dir.join("rack.toml"), &recipe).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "-m", "app"], &["remote", "add", "origin", "https://github.com/alice/app.git"]] {
+        crate::recipe_test::git(&clone, args);
+    }
+    let made = s.on(|e, _| can_prepare_by_recipe(e, &clone.join("app"), &recipe, &s.f.temp("prepared"))).0.unwrap();
+    let (_, table) = made.version.unwrap();
+    assert!(table.contains("\nforeign = [\"crc\"]\n"), "{table}");
+    let packed = rack_transport::read_member(fs::File::open(&made.archive_path).unwrap(), "app-0.1.0/BUILD.bazel", 1 << 20).unwrap().unwrap();
+    assert_eq!(String::from_utf8(packed).unwrap(), String::from_utf8(written).unwrap());
+    assert!(s.f.said().contains("the version's table names crc, below app, for calling C"), "{}", s.f.said());
 }

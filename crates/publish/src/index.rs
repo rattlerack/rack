@@ -14,12 +14,13 @@ use rack_schema::{CanRecord, Entry, EntryVersion, LedgerEvent, MAX_ENTRY_BYTES, 
 use crate::ledger::{Ledger, Owner};
 use crate::policy::{RULE_INDEX, policy_error};
 use crate::publication::{set_owner, set_release};
+use crate::recipe::{MAX_SCRIPT_BYTES, RECIPE_SUFFIX, Recipe, SCRIPT_SUFFIX};
 use crate::state::State;
 use crate::tree::read_regular;
 
 /// The folder of the index that holds its entries, one file for each can.
 pub const CANS_DIR: &str = "cans";
-/// The folder of the index that holds the recipes, `NAME/VERSION.toml`.
+/// The folder of the index that holds the recipes, `NAME/VERSION.toml`, each with its build script if it has one, `NAME/VERSION.build.rt`.
 pub const RECIPES_DIR: &str = "recipes";
 const ENTRY_SUFFIX: &str = ".toml";
 
@@ -34,7 +35,7 @@ pub struct IndexSource {
     pub recipe: Option<String>,
 }
 
-/// A recipe of the index: the version it is for, and its file's digest.
+/// A recipe of the index: the version it is for, and its digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeFile {
     pub name: String,
@@ -89,7 +90,7 @@ impl fmt::Display for Refusal {
             Refusal::Changed { name, version } => write!(f, "{name}@{version} is published from another source than the index now gives: a published version's repository, folder, commit and sha256 never change"),
             Refusal::Repackaged { name, version } => write!(f, "{name}@{version} is published, and the index now gives it another recipe, one that it had not, or none: a published version's packaging never changes"),
             Refusal::RecipeMissing { name, version } => write!(f, "{name}@{version} names a recipe, and the index has no {}", recipe_file(name, version)),
-            Refusal::RecipeOther { name, version } => write!(f, "the sha256 that {name}@{version} gives as its recipe is not that of {}", recipe_file(name, version)),
+            Refusal::RecipeOther { name, version } => write!(f, "the sha256 that {name}@{version} gives as its recipe is not that of {}, with the build script beside it if there is one", recipe_file(name, version)),
             Refusal::RecipeStray { name, version } => write!(f, "the index has {}, and lists no {name}@{version} that names a recipe", recipe_file(name, version)),
             Refusal::Restored { name, version } => write!(f, "{name}@{version} is revoked, and the index no longer says so: a revocation is final"),
         }
@@ -118,7 +119,7 @@ fn entry_file(name: &str) -> String {
 }
 
 fn recipe_file(name: &str, version: &str) -> String {
-    format!("{RECIPES_DIR}/{name}/{version}{ENTRY_SUFFIX}")
+    format!("{RECIPES_DIR}/{name}/{version}{RECIPE_SUFFIX}")
 }
 
 fn find<'a>(l: &'a [Release], name: &str, version: &str) -> Option<&'a Release> {
@@ -221,7 +222,7 @@ pub struct Indexed {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Index {
     pub entries: BTreeMap<String, Indexed>,
-    pub recipes: BTreeMap<(String, String), Vec<u8>>,
+    pub recipes: BTreeMap<(String, String), Recipe>,
 }
 
 /// What a folder of the index holds, by name; nothing when there is no such folder and it is `optional`.
@@ -240,25 +241,40 @@ fn listed(dir: &Path, shown: &str, optional: bool) -> Result<Vec<(String, fs::Me
     Ok(out)
 }
 
-/// Reads the index's recipes: a folder for each can that has some, with a file for each version.
-fn read_recipes(dir: &Path) -> Result<BTreeMap<(String, String), Vec<u8>>> {
-    let mut recipes = BTreeMap::new();
+/// Reads the index's recipes: a folder for each can that has some, with a file for each version, and its build script beside it.
+fn read_recipes(dir: &Path) -> Result<BTreeMap<(String, String), Recipe>> {
+    let (mut recipes, mut scripts) = (BTreeMap::new(), BTreeMap::new());
     let top = dir.join(RECIPES_DIR);
     for (name, meta) in listed(&top, RECIPES_DIR, true)? {
         let shown = format!("{RECIPES_DIR}/{name}");
         if !meta.is_dir() {
-            return Err(policy_error(RULE_INDEX, &shown, format!("{shown} is not a can's folder: {RECIPES_DIR}/ holds NAME/VERSION{ENTRY_SUFFIX} alone")));
+            return Err(policy_error(RULE_INDEX, &shown, format!("{shown} is not a can's folder: {RECIPES_DIR}/ holds NAME/VERSION{RECIPE_SUFFIX} and NAME/VERSION{SCRIPT_SUFFIX} alone")));
         }
         for (file, meta) in listed(&top.join(&name), &shown, false)? {
             let shown = format!("{shown}/{file}");
-            let Some(version) = file.strip_suffix(ENTRY_SUFFIX).filter(|_| meta.is_file()) else {
-                return Err(policy_error(RULE_INDEX, &shown, format!("{shown} is not a recipe: a can's folder holds one regular file for each version, VERSION{ENTRY_SUFFIX}")));
+            // The script's suffix is no end of the other, nor the other way round.
+            let version = |suffix| file.strip_suffix(suffix).filter(|_| meta.is_file());
+            let (version, most, into) = match (version(RECIPE_SUFFIX), version(SCRIPT_SUFFIX)) {
+                (Some(version), _) => (version, MAX_MANIFEST_BYTES, &mut recipes),
+                (None, Some(version)) => (version, MAX_SCRIPT_BYTES, &mut scripts),
+                (None, None) => {
+                    return Err(policy_error(
+                        RULE_INDEX,
+                        &shown,
+                        format!("{shown} is not a recipe: a can's folder holds one regular file for each version, VERSION{RECIPE_SUFFIX}, and its build script if it has one, VERSION{SCRIPT_SUFFIX}"),
+                    ));
+                }
             };
-            if meta.len() > MAX_MANIFEST_BYTES as u64 {
-                return Err(policy_error(RULE_INDEX, &shown, format!("{shown} has {} bytes, more than {MAX_MANIFEST_BYTES}", meta.len())));
+            if meta.len() > most as u64 {
+                return Err(policy_error(RULE_INDEX, &shown, format!("{shown} has {} bytes, more than {most}", meta.len())));
             }
-            recipes.insert((name.clone(), version.to_string()), read_regular(&top.join(&name).join(&file), meta.len())?);
+            into.insert((name.clone(), version.to_string()), read_regular(&top.join(&name).join(&file), meta.len())?);
         }
+    }
+    let recipes = recipes.into_iter().map(|(of, manifest)| { let script = scripts.remove(&of); (of, Recipe { manifest, script }) }).collect();
+    if let Some((name, version)) = scripts.into_keys().next() {
+        let shown = format!("{RECIPES_DIR}/{name}/{version}{SCRIPT_SUFFIX}");
+        return Err(policy_error(RULE_INDEX, &shown, format!("{shown} is the build script of no recipe: the index has no {}", recipe_file(&name, &version))));
     }
     Ok(recipes)
 }
@@ -297,20 +313,20 @@ impl Index {
     }
 
     /// The recipe that packages a version of a can, and its file; none when its author does.
-    pub fn recipe(&self, name: &str, v: &EntryVersion) -> Result<Option<(&[u8], String)>> {
+    pub fn recipe(&self, name: &str, v: &EntryVersion) -> Result<Option<(&Recipe, String)>> {
         let Some(digest) = &v.recipe else { return Ok(None) };
         let (name, version, file) = (name.to_string(), v.version.clone(), recipe_file(name, &v.version));
         let refused = |r: Refusal| policy_error(RULE_INDEX, &r.file(), r.to_string());
         match self.recipes.get(&(name.clone(), version.clone())) {
             None => Err(refused(Refusal::RecipeMissing { name, version })),
-            Some(data) if &rack_project::sha256(data) != digest => Err(refused(Refusal::RecipeOther { name, version })),
-            Some(data) => Ok(Some((data, file))),
+            Some(recipe) if &recipe.digest() != digest => Err(refused(Refusal::RecipeOther { name, version })),
+            Some(recipe) => Ok(Some((recipe, file))),
         }
     }
 
     /// The recipes as the plan compares them with the versions.
     pub fn recipe_files(&self) -> Vec<RecipeFile> {
-        self.recipes.iter().map(|((name, version), data)| RecipeFile { name: name.clone(), version: version.clone(), digest: rack_project::sha256(data) }).collect()
+        self.recipes.iter().map(|((name, version), recipe)| RecipeFile { name: name.clone(), version: version.clone(), digest: recipe.digest() }).collect()
     }
 
     pub fn listing(&self) -> Listing {

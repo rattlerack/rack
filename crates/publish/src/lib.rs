@@ -35,7 +35,7 @@ pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, ad
 pub use news::{Brought, Can as KnownCan, Followed, Listed as ListedVersion, News, Next, Tag, followed, match_seen, next};
 pub use proof::{PROOF_FILE, add_proof, prove};
 pub use proved::{Contracted, Derived, ProvedFacts, ProvedRefusal, TRUSTED, decide_statement, derive};
-pub use recipe::{Name as CanFile, Origin, Packaged, RecipeRefusal, package_head, take};
+pub use recipe::{Name as CanFile, Origin, Packaged, Recipe, RecipeRefusal, package_head, take};
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, no_test_dependencies, report_name, results_name, review};
 pub use snapshot::{PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_platforms, snapshot_file, unwritable, write_new};
 pub use state::{CONFIG_FILE, LEDGER_DIR, PLATFORMS_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};

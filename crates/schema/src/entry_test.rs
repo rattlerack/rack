@@ -98,3 +98,41 @@ fn refuses_by_field_and_line() {
     assert!(Entry::parse("Hex", entry().as_bytes()).is_err(), "a name that is no can's");
     assert!(matches!(parse(&format!("{}#{}", entry(), "x".repeat(MAX_ENTRY_BYTES))), Err(Error::TooLarge { .. })));
 }
+
+// Which cans below a version call C is said where a recipe packages it, and nowhere else.
+#[test]
+fn a_version_by_a_recipe_names_the_cans_below_it_that_call_c() {
+    let recipe = format!("sha256 = \"{0}\"\nrecipe = \"{0}\"\n", "ab".repeat(32));
+    let with = |line: &str| parse(&entry().replace(&format!("sha256 = \"{}\"\nyanked", "ab".repeat(32)), &format!("{recipe}{line}yanked")));
+    assert_eq!(with("").unwrap().versions[0].foreign, Vec::<String>::new());
+    let v = with("foreign = [\"crc\", \"tls\"]\n").unwrap().versions.remove(0);
+    assert_eq!(v.foreign, ["crc", "tls"]);
+    assert!(v.text().contains("\nforeign = [\"crc\", \"tls\"]\n"), "{}", v.text());
+    for (line, why) in [
+        ("foreign = []\n", "at least one can"),
+        ("foreign = [\"tls\", \"crc\"]\n", "in the order of the alphabet"),
+        ("foreign = [\"crc\", \"crc\"]\n", "each once"),
+        ("foreign = \"crc\"\n", "must be an array"),
+        ("foreign = [1]\n", "must hold strings alone"),
+        ("foreign = [\"No Name\"]\n", "foreign"),
+    ] {
+        let e = with(line).unwrap_err().to_string();
+        assert!(e.contains(why), "{line}: {e}");
+    }
+    let own = parse(&entry().replace("yanked", "foreign = [\"crc\"]\nyanked")).unwrap_err().to_string();
+    assert!(own.contains("is for a version that a recipe packages"), "{own}");
+}
+
+#[test]
+fn a_version_names_the_packages_that_its_build_needs() {
+    let with = |line: &str| parse(&entry().replace("yanked", &format!("{line}yanked")));
+    let v = with("packages = [\"libssl-dev\", \"zlib1g-dev\"]\n").unwrap().versions.remove(0);
+    assert_eq!(v.packages, ["libssl-dev", "zlib1g-dev"]);
+    assert!(v.text().contains("\npackages = [\"libssl-dev\", \"zlib1g-dev\"]\n"), "{}", v.text());
+    // They are given to a package manager that runs with every right.
+    for bad in ["-y", "libssl-dev; reboot", "Lib", "x", "", "../x", "a b", "$(id)"] {
+        let e = with(&format!("packages = [{bad:?}]\n")).unwrap_err().to_string();
+        assert!(e.contains("is not the name of a package"), "{bad}: {e}");
+    }
+    assert!(with("packages = []\n").unwrap_err().to_string().contains("at least one package"));
+}

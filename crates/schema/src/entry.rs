@@ -15,7 +15,7 @@ pub const MAX_ENTRY_BYTES: usize = 256 << 10;
 pub const ROOT_FOLDER: &str = ".";
 
 const FIELDS: [&str; 5] = ["schema", "owner", "owner-id", "bot", "version"];
-const VERSION_FIELDS: [&str; 8] = ["version", "repository", "folder", "commit", "sha256", "recipe", "yanked", "revoked"];
+const VERSION_FIELDS: [&str; 10] = ["version", "repository", "folder", "commit", "sha256", "recipe", "foreign", "packages", "yanked", "revoked"];
 
 /// What the index says of a can.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +47,12 @@ pub struct EntryVersion {
     pub sha256: String,
     /// The SHA-256 of the index's recipe that packages it, or none when its author does.
     pub recipe: Option<String>,
+    /// The cans below it that call C, sorted, of a version that a recipe packages: its BUILD.bazel names them, and neither the recipe nor the
+    /// author's source tells which they are.
+    pub foreign: Vec<String>,
+    /// The packages of Ubuntu that a build of it needs beside those that rack does, sorted: what its build script, and those of the cans below it,
+    /// look for on the computer. The registry installs them where it builds the version.
+    pub packages: Vec<String>,
     pub state: Status,
     /// Why it is yanked or revoked.
     pub reason: Option<String>,
@@ -55,6 +61,13 @@ pub struct EntryVersion {
 /// A can's folder: a path in its repository, or [`ROOT_FOLDER`].
 pub(crate) fn check_source_folder(s: &str, path: &str) -> Result<(), Error> {
     if s == ROOT_FOLDER { Ok(()) } else { check_relative_path(s, path) }
+}
+
+/// A package's name, as Debian's policy has it: at least two of small letters, digits, `+`, `-` and `.`, the first a letter or a digit.
+fn check_package(s: &str, path: &str) -> Result<(), Error> {
+    let b = s.as_bytes();
+    let good = (2..=128).contains(&b.len()) && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'+' | b'-' | b'.'));
+    if good { Ok(()) } else { Err(Error::Field(FieldError { path: path.into(), msg: format!("{s:?} is not the name of a package"), line: None })) }
 }
 
 /// The fields of one table of the file.
@@ -87,6 +100,23 @@ impl Fields<'_> {
             e => e,
         })?;
         Ok(Some(s.to_string()))
+    }
+
+    /// A list of names of `what`, each once and in their order, or nothing where there is no such field.
+    fn names(&self, name: &str, what: &str, check: Check) -> Result<Vec<String>, Error> {
+        let Some(item) = self.table.get(name) else { return Ok(vec![]) };
+        let list = item.as_array().ok_or_else(|| self.error(name, format!("must be an array, not {}", item.type_name())))?;
+        let names: Vec<String> = list.iter().map(|item| item.as_str().map(String::from)).collect::<Option<_>>().ok_or_else(|| self.error(name, "must hold strings alone"))?;
+        if names.is_empty() || !names.is_sorted_by(|a, b| a < b) {
+            return Err(self.error(name, format!("must name at least one {what}, each once and in the order of the alphabet")));
+        }
+        for one in &names {
+            check(one, name).map_err(|e| match e {
+                Error::Field(f) => self.error(name, f.msg),
+                e => e,
+            })?;
+        }
+        Ok(names)
     }
 
     pub(crate) fn string(&self, name: &str, check: Check) -> Result<String, Error> {
@@ -155,6 +185,11 @@ impl EntryVersion {
         let commit = f.string("commit", &check_commit)?;
         let sha256 = f.string("sha256", &check_digest)?;
         let recipe = f.optional("recipe", &check_digest)?;
+        let foreign = f.names("foreign", "can", &check_project_name)?;
+        let packages = f.names("packages", "package", &check_package)?;
+        if recipe.is_none() && !foreign.is_empty() {
+            return Err(f.error("foreign", "is for a version that a recipe packages: the author's own BUILD.bazel names these cans"));
+        }
         let reason = bounded_text(1, MAX_REASON_CHARACTERS);
         let (state, reason) = match (f.optional("yanked", &reason)?, f.optional("revoked", &reason)?) {
             (None, None) => (Status::Active, None),
@@ -162,7 +197,7 @@ impl EntryVersion {
             (None, Some(why)) => (Status::Revoked, Some(why)),
             (Some(_), Some(_)) => return Err(f.error("yanked", "is given with revoked: a revoked version is not yanked too")),
         };
-        Ok(EntryVersion { version, repository, folder, commit, sha256, recipe, state, reason })
+        Ok(EntryVersion { version, repository, folder, commit, sha256, recipe, foreign, packages, state, reason })
     }
 
     /// The `[[version]]` table as an author adds it to the entry.
@@ -174,6 +209,11 @@ impl EntryVersion {
         }
         if let Some(recipe) = &self.recipe {
             out.push_str(&format!("recipe = {}\n", Toml::from(recipe.as_str())));
+        }
+        for (name, list) in [("foreign", &self.foreign), ("packages", &self.packages)] {
+            if !list.is_empty() {
+                out.push_str(&format!("{name} = [{}]\n", list.iter().map(|one| Toml::from(one.as_str()).to_string()).collect::<Vec<_>>().join(", ")));
+            }
         }
         if let Some(why) = &self.reason {
             out.push_str(&format!("{} = {}\n", self.state.as_str(), Toml::from(why.as_str())));

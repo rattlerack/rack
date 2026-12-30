@@ -6,7 +6,7 @@ use rack_failure::{Code, Error, Result};
 use rack_schema::{EntryVersion, Manifest, Seen, SeenCan, check_version_string, version_less};
 
 use crate::index::{Index, Indexed};
-use crate::recipe::read_recipe;
+use crate::recipe::{Recipe, read_recipe};
 
 // --- The model's decision -----------------------------------------------------------------
 
@@ -127,7 +127,7 @@ pub struct Followed<'a> {
     pub name: &'a str,
     pub newest: &'a EntryVersion,
     /// The recipe of that version, and its file.
-    recipe: (&'a [u8], &'a str),
+    recipe: (&'a Recipe, &'a str),
     indexed: &'a Indexed,
 }
 
@@ -148,8 +148,8 @@ pub struct Brought {
     pub commit: String,
     /// The tag it was found by.
     pub tag: String,
-    /// Its recipe: the newest listed version's, with this version in it.
-    pub recipe: Vec<u8>,
+    /// Its recipe: the newest listed version's, with this version in it, and the build script as it was.
+    pub recipe: Recipe,
 }
 
 fn listed(i: &Indexed) -> Vec<Listed> {
@@ -228,10 +228,10 @@ impl Followed<'_> {
         Ok(News { next, why, brought })
     }
 
-    fn recipe_for(&self, version: &str) -> Result<Vec<u8>> {
-        let (data, of) = self.recipe;
+    fn recipe_for(&self, version: &str) -> Result<Recipe> {
+        let (Recipe { manifest: data, script }, of) = self.recipe;
         let m = read_recipe(data, &format!("{}@{of}", self.name))?;
-        rack_project::edit_manifest(data, &Manifest { version: version.to_string(), ..m })
+        Ok(Recipe { manifest: rack_project::edit_manifest(data, &Manifest { version: version.to_string(), ..m })?, script: script.clone() })
     }
 }
 

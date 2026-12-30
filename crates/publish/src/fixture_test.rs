@@ -201,6 +201,8 @@ impl TestRegistry {
             commit: git(&clone, &["rev-parse", "HEAD"]),
             sha256: rack_project::sha256(&archive),
             recipe: None,
+            foreign: vec![],
+            packages: vec![],
             state: Status::Active,
             reason: None,
         };

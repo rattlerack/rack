@@ -159,6 +159,8 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             commit: git(&clone, step, &["rev-parse", "HEAD"]),
             sha256: rack_project::sha256(&archive),
             recipe: None,
+            foreign: vec![],
+            packages: vec![],
             state: Status::Active,
             reason: None,
         };

@@ -13,7 +13,7 @@ use crate::*;
 
 const NOTICE: &str = "Tables from elsewhere\n";
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -130,4 +130,25 @@ fn a_recipe_that_fails_leaves_its_log_and_no_table() {
     want_code("a recipe that is not there", prepare(&elsewhere), Code::InvalidArgument, "is not there");
     assert!(!elsewhere.exists());
     assert_eq!(files(&clone), before, "the author's clone changed");
+}
+
+// A script beside the recipe is the can's build.rt, for the author's C, which is in the can too; and it is named with the recipe.
+#[test]
+fn a_recipe_brings_its_build_script() {
+    let f = Fixture::new();
+    let (clone, plain) = authors(&f);
+    std::fs::write(clone.join("lib/shim.c"), "int shim;\n").unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-q", "-m", "a shim"]);
+    let folder = f.temp("recipes");
+    std::fs::create_dir(&folder).unwrap();
+    let recipe = folder.join("0.1.0.toml");
+    std::fs::rename(&plain, &recipe).unwrap();
+    let dir = clone.join("lib");
+    assert_eq!(can_list_by_recipe(&dir, &recipe).unwrap().left_out, ["BUILD.bazel", "shim.c"]);
+    let script = "fn main() {}\n";
+    std::fs::write(folder.join("0.1.0.build.rt"), script).unwrap();
+    let list = can_list_by_recipe(&dir, &recipe).unwrap();
+    assert_eq!((list.tree.get("build.rt"), list.tree.get("shim.c")), (Some(script.as_bytes()), Some(&b"int shim;\n"[..])));
+    assert_eq!(list.left_out, ["BUILD.bazel"]);
 }

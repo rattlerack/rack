@@ -1110,7 +1110,7 @@ fn test_registry_news() {
     let (code, v) = ran(&["--seen", "seen.json"]);
     let can = &v["result"]["cans"][0];
     assert_eq!((code, &can["answer"]), (0, &"bring".into()), "{v}");
-    assert_eq!(can["next"], serde_json::json!({"version": "1.1.0", "commit": "b".repeat(40), "tag": "v1.1.0", "recipe": recipe.replace("1.0.0", "1.1.0")}));
+    assert_eq!(can["next"], serde_json::json!({"version": "1.1.0", "commit": "b".repeat(40), "tag": "v1.1.0", "recipe": recipe.replace("1.0.0", "1.1.0"), "script": null, "recipeSha256": rack_project::sha256(recipe.replace("1.0.0", "1.1.0").as_bytes())}));
     // One that says stop is not looked at, and is told of.
     std::fs::write(index.join("cans/wire.toml"), entry.replace("owner-id = 5\n", "owner-id = 5\nbot = false\n")).unwrap();
     assert_eq!(ran(&[]).1["result"]["cans"], serde_json::json!([]));

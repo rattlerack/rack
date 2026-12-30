@@ -55,17 +55,35 @@ repository, at the commit to publish. rack reads the files from that commit, not
 | File of the can | From |
 |---|---|
 | `rack.toml` | the recipe |
+| `build.rt` | the recipe's [build script](#a-recipe-with-a-build-script), if it has one; otherwise the crate's folder |
 | `MODULE.bazel`, `BUILD.bazel` | rack, which generates them from the recipe |
 | `src/`, `specs/`, `proofs/`, `lemmas/`, `README.md` | the crate's folder |
 | `LICENSE`, `NOTICE` | the crate's folder; each that it lacks, from the repository's root |
 
-The author's own `MODULE.bazel` and `BUILD.bazel` are not in the can. A `rack.toml` in the crate's folder refuses the recipe (rule
+The author's own `MODULE.bazel` and `BUILD.bazel` are not in the can. With a build script, the can also has every other file of the crate's folder that
+[a can with one](#files-of-a-can) has. A `rack.toml` in the crate's folder refuses the recipe (rule
 `recipe`), since the author packages the crate then. When neither place has a file `LICENSE`, the recipe is refused (`files`), and the message
 names files such as `LICENSE.md` that are there. Every other rule holds as for any can.
 
 `can prepare` resolves the crate from the latest catalog and needs no lock. It writes nothing in the clone: DIR gets the archive,
 `version.toml`, the lock it made as `rack.lock`, and the build's and tests' [logs](cli.md#failure-reports) in `reports/`, which are there when
 the build fails too. DIR must be new or empty, and outside the clone.
+
+### A recipe with a build script
+
+A crate that has C, and whose author has no `build.rt`, gets one from the recipe: `VERSION.build.rt` beside `VERSION.toml`. `rack can prepare --recipe` and
+`rack can list --recipe` take it by its place. It needs rack 0.404 or newer, which `rack --version` tells. A crate whose folder has a `build.rt` of its own is refused with such a recipe
+(rule `recipe`).
+
+The version's `recipe` is then the SHA-256 of these two lines, each a digest, two spaces and a name:
+
+```text
+SHA256-OF-VERSION.toml  rack.toml
+SHA256-OF-VERSION.build.rt  build.rt
+```
+
+When cans below the crate [call C](cli.md#foreign-code), the crate's `BUILD.bazel` has to name them. rack writes their names into the version's table, as `foreign`, and the
+registry's build holds them against the cans' sources.
 
 ### Files of a can
 
@@ -138,8 +156,8 @@ failure with `PROOF_FAILED` or `TEST_FAILED` (exit 6).
 The index lists every can and version. A pull request that is merged there makes a can available in the registry.
 The crate's author [prepares it and opens the pull request](../how-to/publish-a-can.md), or
 [fills in a form](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml), and someone from the community does both.
-`cans/NAME.toml` in [github.com/rattlerack/cans](https://github.com/rattlerack/cans) is the entry of the can NAME, and the folder holds nothing else. `recipes/NAME/VERSION.toml` is the [recipe](#recipes) of a version that has one, and
-that folder holds nothing else either. `uses.json` gives each can its category on the [list of crates](https://rattlerack.com/cans). An entry is
+`cans/NAME.toml` in [github.com/rattlerack/cans](https://github.com/rattlerack/cans) is the entry of the can NAME, and the folder holds nothing else. `recipes/NAME/VERSION.toml` is the [recipe](#recipes) of a version that has one, with
+its build script as `VERSION.build.rt` beside it, and that folder holds nothing else either. `uses.json` gives each can its category on the [list of crates](https://rattlerack.com/cans). An entry is
 TOML 1.1, at most 256 KiB:
 
 | Field | |
@@ -157,7 +175,9 @@ TOML 1.1, at most 256 KiB:
 | `folder` | the can's folder from the repository's root, or `.` for the root |
 | `commit` | the full commit, 40 hexadecimal digits, which must be on a branch or tag of that repository |
 | `sha256` | the SHA-256 of the can's archive |
-| `recipe` | the SHA-256 of `recipes/NAME/VERSION.toml`, for a version that a recipe packages; absent for any other |
+| `recipe` | the SHA-256 of `recipes/NAME/VERSION.toml`, or [of it and its build script](#a-recipe-with-a-build-script), for a version that a recipe packages; absent for any other |
+| `foreign` | the names of the cans below it that call C, in the order of the alphabet, for a version that a recipe packages; absent where there are none |
+| `packages` | the packages of Ubuntu 24.04 that a build of it needs and rack does not, in the order of the alphabet, such as `["libssl-dev"]`: those for its own [build script](../how-to/write-a-build-script.md#use-a-library-of-the-system) and for those of the cans below it. The registry installs them where it builds the version. You add the line to the table that rack writes; absent where there are none |
 | `yanked` or `revoked` | why the version is withdrawn, 1 to 512 characters; absent for an active version |
 
 A commit on no branch or tag is refused because GitHub serves the commits of a repository's forks, and of pull requests
@@ -170,7 +190,7 @@ take back a revocation. Each recipe is named by its version, and each version th
 
 When a recipe packages a can's newest version, RattleRack brings a new one from the tags of the author's repository. It builds the
 version, with every proof checked and its tests run, and opens a pull request with it and its recipe, which is the last
-one with the new version in it. Like any other, the pull request is read before it is merged. A version is new when all of this holds:
+one with the new version in it, and the last one's build script. Like any other, the pull request is read before it is merged. A version is new when all of this holds:
 
 - Its tag is `X.Y.Z` or `vX.Y.Z`, the newest such tag, and newer than every version listed, withdrawn ones too. A tag with a suffix such as
   `-rc.1` does not count, nor one whose release on GitHub is marked as a pre-release.
@@ -199,7 +219,7 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | `source-mutation` | a source whose archive is not the one the index names |
 | `index` | an entry that is not one; an index that cannot be followed |
 | `owner` | a can whose name another owner holds |
-| `recipe` | a recipe for a crate whose folder has a `rack.toml` |
+| `recipe` | a recipe for a crate whose folder has a `rack.toml`; one with a build script for a crate whose folder has a `build.rt` |
 | `unpublished` | a member of a workspace that depends on another member the registry has not published in that version |
 | `uncommitted` | in a git repository, a can file that is not what the commit has, or no commit |
 | `toolchain`, `dependency` | a toolchain that is not active, or that cannot leave the tests out of a crate with [`test-dependencies`](cli.md#cans-for-the-tests-alone); a dependency, the tests' own among them, whose minimum version is not an active release checked with the toolchain |

@@ -5,6 +5,7 @@ use rack_schema::{Entry, Manifest, Seen, SeenCan, SeenTag};
 
 use crate::index::{Index, Indexed};
 use crate::news::*;
+use crate::recipe::Recipe;
 
 fn commit(c: char) -> String {
     c.to_string().repeat(40)
@@ -24,7 +25,7 @@ fn index(name: &str, head: &str, versions: &[(&str, char, bool)]) -> Index {
         if *by_recipe {
             let data = recipe(name, version);
             text += &format!("recipe = \"{}\"\n", rack_project::sha256(&data));
-            recipes.insert((name.to_string(), version.to_string()), data);
+            recipes.insert((name.to_string(), version.to_string()), Recipe { manifest: data, script: None });
         }
     }
     let entry = Entry::parse(name, text.as_bytes()).unwrap();
@@ -51,8 +52,8 @@ fn test_the_newest_stable_tag_is_brought_with_the_last_recipe() {
     assert_eq!((b.version.as_str(), b.commit, b.tag.as_str()), ("1.12.0", commit('d'), "v1.12.0"));
     // The version alone is another: not even the description that names the old one.
     let want = String::from_utf8(recipe("wire", "1.10.0")).unwrap().replace("'1.10.0'", "\"1.12.0\"");
-    assert_eq!(String::from_utf8(b.recipe.clone()).unwrap(), want);
-    assert_eq!(Manifest::parse(&b.recipe).unwrap().version, "1.12.0");
+    assert_eq!(String::from_utf8(b.recipe.manifest.clone()).unwrap(), want);
+    assert_eq!(Manifest::parse(&b.recipe.manifest).unwrap().version, "1.12.0");
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn test_a_can_is_followed_by_its_newest_version() {
     assert!(followed(&index("wire", "", &[("1.0.0", 'a', true), ("2.0.0", 'b', false)])).unwrap().is_empty());
     // A recipe that is not the one its version names is refused.
     let mut i = index("wire", "", &[("1.0.0", 'a', true)]);
-    i.recipes.insert(("wire".into(), "1.0.0".into()), recipe("wire", "1.0.1"));
+    i.recipes.insert(("wire".into(), "1.0.0".into()), Recipe { manifest: recipe("wire", "1.0.1"), script: None });
     assert_eq!(followed(&i).unwrap_err().code, Code::Policy);
 }
 
@@ -111,4 +112,16 @@ fn test_what_was_seen_is_of_the_cans_that_are_followed() {
     assert!(match_seen(&followed(&i).unwrap(), &of(&["wire"])).unwrap()[0].is_some());
     let stopped = index("wire", "bot = false\n", &[("1.0.0", 'a', true)]);
     assert!(match_seen(&followed(&stopped).unwrap(), &of(&[])).unwrap()[0].is_none());
+}
+
+// The author's C may need the script in the next version as it did in the last.
+#[test]
+fn test_a_new_version_keeps_the_build_script_of_the_last() {
+    let mut i = index("wire", "", &[("1.0.0", 'a', true)]);
+    let last = Recipe { manifest: recipe("wire", "1.0.0"), script: Some(b"fn main() {}\n".to_vec()) };
+    let entry = i.entries.get_mut("wire").unwrap();
+    entry.entry.versions[0].recipe = Some(last.digest());
+    i.recipes.insert(("wire".into(), "1.0.0".into()), last.clone());
+    let b = news(&i, &seen(&[("v1.0.0", 'a'), ("v1.1.0", 'b')], &[], &[])).brought.unwrap();
+    assert_eq!((b.recipe.script.clone(), Manifest::parse(&b.recipe.manifest).unwrap().version.as_str()), (last.script, "1.1.0"));
 }

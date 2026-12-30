@@ -468,8 +468,9 @@ The lock made for that is written to DIR too, as rack.lock.
 With --recipe, the crate is one whose author has no packaging files in the repository.
 Run it in the crate's folder of a clone, at the release's commit. The recipe is the
 can's rack.toml, and rack makes both Bazel files; the author's own are left out. LICENSE
-and NOTICE are taken from the repository's root when the folder has none. It needs no
-lock, and writes nothing in the clone: the logs are in DIR/reports.",
+and NOTICE are taken from the repository's root when the folder has none. A build script
+for it lies beside the recipe, VERSION.build.rt by VERSION.toml. It needs no lock, and
+writes nothing in the clone: the logs are in DIR/reports.",
         result: "{archivePath, versionPath, sha256}",
         ..PLAIN
     },
@@ -624,7 +625,7 @@ root says so.",
         flags: &[REPO, INDEX],
         what: "show what the registry lacks of what the index says",
         more: "Versions to publish, yank, restore or revoke, and owners to change.",
-        result: "{steps: [{step, name, version, owner, state, repository, folder, commit, sha256}]}",
+        result: "{steps: [{step, name, version, owner, state, repository, folder, commit, sha256, recipe, packages}]}",
         ..PLAIN
     },
     Command {
@@ -640,7 +641,7 @@ brings, or that one of RattleRack's own brought and was closed unmerged.
 A version is new when a tag X.Y.Z or vX.Y.Z is newer than all that are listed, and only
 where the newest listed version is at the tag of its own number: the tags may be another
 library's of the same repository otherwise.",
-        result: "{cans: [{name, version, repository, folder}]}; with --seen, also answer and why, and for the answer bring next: {version, commit, tag, recipe}",
+        result: "{cans: [{name, version, repository, folder}]}; with --seen, also answer and why, and for the answer bring next: {version, commit, tag, recipe, script, recipeSha256}",
         ..PLAIN
     },
     Command {

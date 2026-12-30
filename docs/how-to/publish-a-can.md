@@ -324,6 +324,8 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    Give the version that the author gave the release, or `0.1.0` if the author numbers none. The toolchain is the one to build the crate with:
    `rack toolchain list` shows those there are. The description and the homepage say what the author says of the library, and the licence is
    the one whose text is in the author's `LICENSE`.
+   If the crate has C that its author compiles with Bazel, write [a build script](write-a-build-script.md) that compiles it, as `recipes/NAME/VERSION.build.rt` beside that file. The can then has it as
+   its `build.rt`, and the author's C files too. This needs rack 0.404 or newer.
 4. In the crate's folder of the author's clone, see what the can holds, then prepare it:
 
    ```sh
@@ -335,7 +337,9 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
 5. Make `cans/NAME.toml` and add the category as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
    author, whoever opens the pull request.
-6. Commit the entry, the category and the recipe, and open one pull request with all of them, using its template.
+   If the crate, or a can below it, takes [a library of the system](write-a-build-script.md#use-a-library-of-the-system), add the packages of Ubuntu that have it to the version's table, such as
+   `packages = ["libssl-dev"]`.
+6. Commit the entry, the category and the recipe, with its build script if it has one, and open one pull request with all of them, using its template.
 
 ### Submit its next version
 
@@ -348,7 +352,7 @@ Each version has a recipe of its own, and the ones before it stay as they are. F
    cp ~/cans/recipes/snakebyte/1.0.0.toml ~/cans/recipes/snakebyte/1.1.0.toml
    ```
 
-   In the copy, change `version` to `1.1.0`. Keep the rest, unless the crate now needs a newer toolchain or its description, homepage or licence
+   If it has a build script, copy `1.0.0.build.rt` to `1.1.0.build.rt` as well. In the copy of the recipe, change `version` to `1.1.0`. Keep the rest, unless the crate now needs a newer toolchain or its description, homepage or licence
    has changed.
 3. In a clone of the author's repository, check out the new release: its tag, or a commit that is on a branch on GitHub. Go to the crate's
    folder, which is `folder` in `~/cans/cans/snakebyte.toml`, and prepare the can into a new folder:

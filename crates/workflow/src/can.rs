@@ -8,7 +8,7 @@ use rack_failure::{Code, Detail, Error, Result};
 use rack_publish::{CheckRequest, Prepared, Proved, Tested};
 use rack_project::{Generated, Member, Project, Work, Workspace};
 use rack_registry::{Catalogs, Mode};
-use rack_schema::{LockedCan, MAX_MANIFEST_BYTES, Manifest, ProofReportStep, ToolchainRecord};
+use rack_schema::{LockedCan, Manifest, ProofReportStep, ToolchainRecord};
 use rack_toolchain::Installed;
 use rack_transport::{Cas, Held};
 use rack_trust::Catalog;
@@ -291,19 +291,20 @@ pub fn can_list(dir: &Path) -> Result<CanList> {
 }
 
 /// The recipe at a path a user gave, and its name in what is wrong with it.
-fn read_recipe(path: &Path) -> Result<(Vec<u8>, String)> {
+fn read_recipe(path: &Path) -> Result<(rack_publish::Recipe, String)> {
     let shown = path.display().to_string();
-    let data = rack_project::read_bounded(path, MAX_MANIFEST_BYTES as u64)?.ok_or_else(|| Error::new(Code::InvalidArgument, format!("--recipe {shown} is not there")))?;
-    Ok((data, shown))
+    let recipe = rack_publish::Recipe::read(path)?.ok_or_else(|| Error::new(Code::InvalidArgument, format!("--recipe {shown} is not there")))?;
+    Ok((recipe, shown))
 }
 
 /// Lists the files of the can that a recipe makes of the crate in `dir`, a folder of a clone of its
 /// author's repository, as HEAD has it.
 pub fn can_list_by_recipe(dir: &Path, recipe: &Path) -> Result<CanList> {
-    let (data, file) = read_recipe(recipe)?;
-    let (packaged, commit, _) = rack_publish::package_head(dir, &data, &file)?;
+    let (recipe, file) = read_recipe(recipe)?;
+    let (packaged, commit, _) = rack_publish::package_head(dir, &recipe, &file)?;
     let m = &packaged.manifest;
-    let tree = packaged.tree(&crate::archive::generation_toolchain(&m.toolchain))?;
+    // Which cans below it call C is told once they are resolved, by rack can prepare.
+    let tree = packaged.tree(&crate::archive::generation_toolchain(&m.toolchain), &[])?;
     rack_publish::check_files(&tree)?;
     rack_publish::check_root(&tree, m)?;
     let compared = rack_publish::Compared::Commit { commit, differences: vec![] };
@@ -355,7 +356,7 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
         step.done(format!("toolchain {} checked", inst.id));
         let made = can_prepare_with(e, &o.p, m, &inst, &cat, out, true, || {
             let generate = |cans: &rack_project::CanCode| Ok(o.p.read_generated(&o.w, &inst.manifest, Some(cans))?.into_iter().filter(|g| g.folder == m.folder).collect());
-            alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), &cat, &record, &inst, &generate)
+            alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), &cat, &record, &inst, &generate, &mut |linked, _| Err(not_named(&m.manifest.name, linked)))
         });
         inst.release()?;
         made
@@ -364,8 +365,8 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
     result
 }
 
-/// The refusal of a can whose BUILD.bazel does not name the crates below it that have foreign code. Its author can have rack write the file. A recipe
-/// is read before the cans below the crate are at hand, so rack cannot do it for one.
+/// The refusal of a can whose BUILD.bazel does not name the crates below it that have foreign code. Its author can have rack write the file, and
+/// for one that a recipe packages, the table of the version names them.
 fn not_named(name: &str, linked: &rack_project::Linked) -> Error {
     let below: Vec<&str> = linked.program.crates.iter().chain(&linked.tests.crates).map(String::as_str).filter(|n| *n != name).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let (which, what) = match &below[..] {
@@ -376,23 +377,27 @@ fn not_named(name: &str, linked: &rack_project::Linked) -> Error {
     rack_publish::policy_error(
         rack_publish::RULE_GENERATED,
         rack_project::BUILD_FILE,
-        format!("{which}, and the BUILD.bazel of {name} {what}: the proofs would rest on that code without saying so. If you are the crate's author, run `rack lock` in its folder, which writes the file, and commit it. If you package somebody else's crate by a recipe, it cannot be done: a recipe does not know what the cans below a crate call. The crate's author can then publish it, with a rack.toml of their own"),
+        format!("{which}, and the BUILD.bazel of {name} {what}: the proofs would rest on that code without saying so. If you are the crate's author, run `rack lock` in its folder, which writes the file, and commit it. If a recipe packages it, `foreign` in the version's table is not what these cans call: run `rack can prepare --recipe` again, and take the table that it writes"),
     )
     .with("cans", below.join(","))
 }
 
-/// Resolves the crate in `top` from the latest catalog alone, as whoever uses its can will.
+/// Resolves the crate in `top` from the latest catalog alone, as whoever uses its can will. Where its BUILD.bazel does not name the crates below it
+/// that call C, `other` is told what it is linked with and the file as it should be, and refuses it or writes that.
 #[allow(clippy::too_many_arguments)]
-fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generate: &dyn Fn(&rack_project::CanCode) -> Result<Vec<Generated>>) -> Result<Candidate> {
+fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generate: &dyn Fn(&rack_project::CanCode) -> Result<Vec<Generated>>, other: &mut dyn FnMut(&rack_project::Linked, &[u8]) -> Result<()>) -> Result<Candidate> {
     let alone = Workspace::alone(manifest.clone(), text.to_vec())?;
     let mut st = e.staged(p, &alone, vec![manifest.name.clone()], inst, vec![], Default::default());
     st.top = top.to_path_buf();
     let step = e.progress.begin("resolve");
     e.progress.working_on(format!("{} from the registry alone, as its can will be", manifest.name));
     let Resolved { lock: l, held, generated, cans } = resolve_lock(e, p, st.clone(), cat, record, inst, generate)?;
-    if generated.iter().any(|g| g.build.as_deref() != Some(&g.want_build)) {
-        held.release();
-        return Err(not_named(&manifest.name, &alone.code(top, &foreign_code_of(&cans))?[&manifest.name].1));
+    if let Some(g) = generated.iter().find(|g| g.build.as_deref() != Some(&g.want_build)) {
+        let told = alone.code(top, &foreign_code_of(&cans)).and_then(|code| other(&code[&manifest.name].1, &g.want_build));
+        if let Err(err) = told {
+            held.release();
+            return Err(err);
+        }
     }
     step.done("from the registry alone, as the can will be");
     let roots = st.roots();
@@ -450,9 +455,9 @@ const LOGS: &str = "reports";
 /// project is made in `out`, which also keeps the logs, and is taken away again.
 pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> Result<Prepared> {
     let step = e.progress.begin("inputs");
-    let (data, file) = read_recipe(recipe)?;
+    let (recipe, file) = read_recipe(recipe)?;
     let abs = outside(&resolved(out)?, &rack_publish::repository_root(dir)?, "the author's repository")?;
-    let (packaged, _, source) = rack_publish::package_head(dir, &data, &file)?;
+    let (packaged, _, source) = rack_publish::package_head(dir, &recipe, &file)?;
     let m = &packaged.manifest;
     check_host(e, m)?;
     let cat = e.manager.catalog(e.cancel, false)?;
@@ -470,7 +475,8 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
         _ => {}
     }
     let made = (|| {
-        let tree = packaged.tree(&inst.manifest)?;
+        let make = |foreign: &[String]| packaged.tree(&inst.manifest, foreign);
+        let tree = make(&[])?;
         rack_publish::check_can(&tree, &inst.manifest)?;
         check_against(m, &inst, &cat)?;
         if let Some(remark) = rack_publish::allowances_remark(m, &tree, rack_publish::Reader::Packager) {
@@ -479,13 +485,14 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
         step.done(count_of(tree.files.len(), "file"));
         rack_publish::prepare_out(&abs)?;
         let work = temp_dir(&abs, "project-").map_err(|err| Error::wrap(Code::Io, err, format!("cannot make a project folder in --out {}", out.display())))?;
-        let checked = check_apart(e, &work.join(&m.name), &tree, (m, &data), &cat, &record, &inst);
+        let checked = check_apart(e, &work.join(&m.name), tree, &make, (m, &recipe.manifest), &cat, &record, &inst);
         let logs = keep_logs(&work.join(&m.name), &abs.join(LOGS));
         let removed = rack_project::remove_tree(&work).map_err(|err| Error::wrap(Code::Io, err, format!("cannot remove {}", work.display())));
-        let lock = checked.map_err(|err| relocated(err, &work.join(&m.name), &abs.join(LOGS)))?;
+        let Apart { tree, foreign, lock } = checked.map_err(|err| relocated(err, &work.join(&m.name), &abs.join(LOGS)))?;
         logs?;
         removed?;
         let step = e.progress.begin("pack");
+        let source = source.map(|s| rack_publish::Source { foreign, ..s });
         let made = rack_publish::write_prepared(&tree, &inst.manifest, source.as_ref(), &abs)?;
         rack_project::write_file_atomic(&abs.join(rack_project::LOCK_FILE), &lock, 0o644)?;
         step.done(format!("{}@{}", m.name, m.version));
@@ -495,8 +502,23 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, out: &Path) -> 
     made
 }
 
-/// Writes a can's tree as a project in `dir`, resolves, builds and tests it there, and returns its lock.
-fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed) -> Result<Vec<u8>> {
+/// A can that a recipe makes, once it is resolved, built and tested.
+struct Apart {
+    tree: rack_publish::Tree,
+    /// The cans below it that call C, which the BUILD.bazel of the tree names.
+    foreign: Vec<String>,
+    lock: Vec<u8>,
+}
+
+/// The refusal of a recipe for a crate above C of which the names of the cans do not say enough.
+fn beyond_names(name: &str, linked: &rack_project::Linked) -> Error {
+    let why = if linked.program.called || linked.tests.called { "C can call into one of the cans below it" } else { "the cans below its tests call C, and those below the crate itself do not, or are others" };
+    rack_publish::policy_error(rack_publish::RULE_GENERATED, rack_project::BUILD_FILE, format!("a recipe cannot package {name}: {why}, and the version's table has no way to say so. The crate's author can publish it, with a rack.toml of their own"))
+}
+
+/// Writes a can's tree as a project in `dir`, resolves, builds and tests it there. `make` makes the tree again with the cans below it that call C.
+#[allow(clippy::too_many_arguments)]
+fn check_apart(e: &Env, dir: &Path, mut tree: rack_publish::Tree, make: &dyn Fn(&[String]) -> Result<rack_publish::Tree>, (m, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed) -> Result<Apart> {
     for f in &tree.files {
         let target = dir.join(&f.path);
         let parent = target.parent().unwrap_or(dir);
@@ -504,9 +526,19 @@ fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Mani
         fs::write(&target, &f.data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {}", target.display())))?;
     }
     let p = Project::open_within(dir, rack_project::Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
+    let mut foreign = vec![];
     let checked = (|| {
         let itself = Workspace::alone(m.clone(), text.to_vec())?;
-        let c = alone(e, &p, dir, (m, text), cat, record, inst, &|cans| p.read_generated(&itself, &inst.manifest, Some(cans)))?;
+        let c = alone(e, &p, dir, (m, text), cat, record, inst, &|cans| p.read_generated(&itself, &inst.manifest, Some(cans)), &mut |linked, want| {
+            foreign = linked.program.crates.union(&linked.tests.crates).filter(|name| **name != m.name).cloned().collect();
+            tree = make(&foreign)?;
+            if tree.get(rack_project::BUILD_FILE) != Some(want) {
+                return Err(beyond_names(&m.name, linked));
+            }
+            e.progress.note(format!("the version's table names {}, below {}, for calling C", foreign.join(", "), m.name));
+            let build = dir.join(rack_project::BUILD_FILE);
+            fs::write(&build, want).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {}", build.display())))
+        })?;
         let checked = check_candidate(e, &p, &c, inst);
         if let Some(held) = c.held {
             held.release();
@@ -514,7 +546,7 @@ fn check_apart(e: &Env, dir: &Path, tree: &rack_publish::Tree, (m, text): (&Mani
         checked.map(|()| c.lock_bytes)
     })();
     p.close()?;
-    checked
+    checked.map(|lock| Apart { tree, foreign, lock })
 }
 
 /// Where the logs of the project in `dir` are, which [`check_apart`] made.

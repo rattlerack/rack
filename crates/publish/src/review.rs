@@ -180,7 +180,8 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     let (target_toolchain, target_names) = if target != selected { s.ledger_toolchain(toolchains, &target)? } else { (own.clone(), own_names.clone()) };
     let tree = match from {
         From::Author(tree) => tree,
-        From::Recipe(p) => p.tree(&own)?,
+        // The build holds these against the sources of the cans below it.
+        From::Recipe(p) => p.tree(&own, &v.foreign)?,
     };
     let can = check_can(&tree, &own)?;
     let m = &can.manifest;

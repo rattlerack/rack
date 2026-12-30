@@ -115,6 +115,7 @@ fn plan(s: &State, index: &Index) -> Result<Answer> {
                     ("commit", J::str(&v.commit)),
                     ("sha256", J::str(&v.sha256)),
                     ("recipe", J::opt(&v.recipe)),
+                    ("packages", J::strs(&v.packages)),
                 ])
             }
         });
@@ -159,8 +160,10 @@ fn news(index: &Index, seen: Option<Seen>) -> Result<Answer> {
                 let mut members = of(c);
                 members.extend([("answer".into(), J::str(answer)), ("why".into(), J::str(&n.why))]);
                 if let Some(b) = n.brought {
-                    let recipe = String::from_utf8(b.recipe).expect("a rack.toml is UTF-8");
-                    members.push(("next".into(), J::obj([("version", J::str(&b.version)), ("commit", J::str(&b.commit)), ("tag", J::str(&b.tag)), ("recipe", J::str(recipe))])));
+                    let digest = b.recipe.digest();
+                    let recipe = String::from_utf8(b.recipe.manifest).expect("a rack.toml is UTF-8");
+                    let script = b.recipe.script.map(|script| String::from_utf8(script).map_err(|_| rack_failure::Error::new(rack_failure::Code::Policy, format!("the build script of the recipe of {}@{} is not UTF-8 text", c.name, c.newest.version)))).transpose()?;
+                    members.push(("next".into(), J::obj([("version", J::str(&b.version)), ("commit", J::str(&b.commit)), ("tag", J::str(&b.tag)), ("recipe", J::str(recipe)), ("script", J::opt(&script)), ("recipeSha256", J::str(digest))])));
                 }
                 lines.push(n.why);
                 out.push(J::sorted(members));
