@@ -16,8 +16,8 @@ use rack_release::Version;
 use rack_toolchain::Dirs;
 use serde::{Deserialize, Serialize};
 
-use crate::decide::{At, Folder, goes};
-use crate::running::executables;
+use crate::decide::{At, Folder, Used, goes, used};
+use crate::running::{Processes, processes};
 
 /// The bound on a record.
 const LIMIT: u64 = 16 << 20;
@@ -93,6 +93,8 @@ pub struct Removed {
     pub version: Option<String>,
     /// A program still runs from its folder, which goes with the next install or uninstall.
     pub runs: bool,
+    /// The same, but that one runs cannot be told, and so may not be so.
+    pub untold: bool,
     /// The file where its command would be, which is not rack's and stays.
     pub other: Option<PathBuf>,
 }
@@ -101,6 +103,7 @@ pub struct Removed {
 #[derive(Debug, Clone)]
 pub struct Programs {
     dirs: Dirs,
+    pub(crate) processes: fn() -> io::Result<Processes>,
 }
 
 fn io_err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> Error {
@@ -136,7 +139,7 @@ fn files_in(dir: &Path) -> Option<Vec<String>> {
 
 impl Programs {
     pub fn new(dirs: &Dirs) -> Programs {
-        Programs { dirs: dirs.clone() }
+        Programs { dirs: dirs.clone(), processes }
     }
 
     /// Where the command of the program `name` is.
@@ -272,27 +275,38 @@ impl Programs {
         for folder in &p.folders {
             self.remove_record(name, folder)?;
         }
-        self.clear(name)?;
+        let untold = self.clear(name)?.len();
         Ok(Removed {
             version: p.installed.and_then(|i| i.record).map(|r| r.version),
-            runs: !self.look(name)?.folders.is_empty(),
+            runs: self.look(name)?.folders.len() > untold,
+            untold: untold > 0,
             other: (p.at == At::Other).then_some(command),
         })
     }
 
-    /// Removes the folders of a program that no command leads to and nothing runs from. The program is held.
-    pub fn clear(&self, name: &str) -> Result<()> {
+    /// Removes the folders of a program that no command leads to and nothing runs from. The program is held. It returns those that stay since
+    /// it cannot be told whether one runs from them.
+    pub fn clear(&self, name: &str) -> Result<Vec<String>> {
         let (p, dir) = (self.look(name)?, self.folder(name));
         if !dir.exists() {
-            return Ok(());
+            return Ok(vec![]);
         }
         rack_project::clean_temp(&dir)?;
         let real = dir.canonicalize().map_err(io_err("cannot find", &dir))?;
-        let running = executables().map_err(|e| Error::wrap(Code::Io, e, "cannot tell which programs run"))?;
+        let untold = |e| Error::wrap(Code::Io, e, "cannot tell which programs run");
+        let all = (self.processes)().map_err(untold)?;
+        let mut kept = vec![];
         let current = p.installed.as_ref().map(|i| i.folder.as_str());
         for folder in &p.folders {
-            let facts = Folder { current: current == Some(folder), held: running.iter().any(|exe| exe.starts_with(real.join(folder))) };
-            if goes(facts) {
+            // The current version stays whatever runs, and is not looked at: somebody may be starting it.
+            if current == Some(folder) {
+                continue;
+            }
+            let used = used(all.signs(&real.join(folder), name).map_err(untold)?);
+            if used == Used::Untold {
+                kept.push(folder.clone());
+            }
+            if goes(Folder { current: false, used }) {
                 let at = dir.join(folder);
                 rack_project::remove_tree(&at).map_err(io_err("cannot remove", &at))?;
             }
@@ -303,7 +317,7 @@ impl Programs {
         }
         match fs::remove_dir(&dir) {
             Err(e) if e.kind() != io::ErrorKind::DirectoryNotEmpty => Err(io_err("cannot remove", &dir)(e)),
-            _ => Ok(()),
+            _ => Ok(kept),
         }
     }
 
@@ -312,7 +326,7 @@ impl Programs {
         self.locks()?;
         for name in names(&self.dirs.programs())?.iter().filter(|n| *n != but && rack_schema::names::is_name(n)) {
             match rack_project::acquire(&self.dirs.program_lock(name), Some(Duration::ZERO)) {
-                Ok(_held) => self.clear(name)?,
+                Ok(_held) => drop(self.clear(name)?),
                 Err(e) if e.code == Code::Locked => {}
                 Err(e) => return Err(e),
             }

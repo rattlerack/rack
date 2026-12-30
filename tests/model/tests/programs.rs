@@ -7,7 +7,7 @@ use lungo::{List, Nat};
 use rack_model::catalog::Status as ModelStatus;
 use rack_model::programs as formal;
 use rack_model::project::Version as ModelVersion;
-use rack_programs::{Act, Asked, At, Choice, Folder, Release, Standing, Toolchain, Why, act, goes, pick, revoked, tell};
+use rack_programs::{Act, Asked, At, Choice, Folder, Release, Signs, Standing, Toolchain, Used, Why, act, goes, pick, revoked, tell, used};
 use rack_release::{INTERVAL, Version};
 use rack_trust::Status;
 
@@ -89,8 +89,17 @@ fn programs_model_agrees_on_what_is_done() {
             }
         }
     }
-    for (current, held) in [(false, false), (false, true), (true, false), (true, true)] {
-        assert_eq!(goes(Folder { current, held }), formal::goes(formal::Folder { current, held }), "{current} {held}");
+    for bits in 0..1u8 << 5 {
+        let on = |n: u8| bits & (1 << n) != 0;
+        let signs = Signs { seen: on(0), busy: on(1), refuses: on(2), hidden: on(3) };
+        let is = formal::used(formal::Signs { seen: on(0), busy: on(1), refuses: on(2), hidden: on(3) });
+        let want = match is {
+            formal::Used::Idle => Used::Idle,
+            formal::Used::Runs => Used::Runs,
+            formal::Used::Untold => Used::Untold,
+        };
+        assert_eq!(used(signs), want, "{signs:?}");
+        assert_eq!(goes(Folder { current: on(4), used: want }), formal::goes(formal::Folder { current: on(4), used: is }), "{} {signs:?}", on(4));
     }
 }
 

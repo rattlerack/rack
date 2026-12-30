@@ -216,7 +216,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
 | `install NAME[@VERSION]`, `install --path DIR` | Builds a program from its can, or that of the project in DIR from its lock, and puts [its command on `PATH`](#installed-programs). The newest version that is not withdrawn is taken, or VERSION. Where it is installed already, nothing is built, unless `--force`. `--verify` checks every proof here, takes no result, and keeps what it proved for later builds. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out as in `build`, with a warning. A program whose own `#![targets(…)]` does not name this platform is refused with `RESOLUTION` (exit 5). A failed build leaves what was installed. | `{name, version, toolchain, command, installed, replaced, proofsChecked, notProved, provedHere, foreign, notice, proofResults, onPath}`, with `proofsChecked`, `notProved` and `proofResults` as `build` has them: `installed` is false where nothing was built, `replaced` is the version that was there before, or null, `foreign` has the programs in it that are not Rattle's, by their paths, and `notice` what its author has you told, or null |
 | `install --list` | The installed programs, with what is newer or withdrawn by the catalog last fetched. Uses no network. | `{programs: [{name, version, toolchain, project, command, state, provedHere, notProved, foreign, newer, withdrawn: [{what, state, reason}]}], catalogSequence}`: `notProved` names the cans whose proofs were left out, each `NAME@VERSION`; `foreign` names the programs in it that are not Rattle's; `state` is `installed`, `damaged` when a file is another than was built, is gone, or is there besides, or `no-command` when its command is gone or another's; `project` is the folder that `--path` named, or null |
-| `uninstall NAME` | Removes an installed program: its command and its files. | `{name, version, runs}`: `runs` is true when it still runs |
+| `uninstall NAME` | Removes an installed program: its command and its files. | `{name, version, runs, mayRun}`: `runs` is true when it still runs, and `mayRun` when that cannot be told |
 | `can list [--recipe FILE]`, `can prepare --out DIR [--recipe FILE]` | See the [registry reference](registry.md#author-commands). | |
 | `search [QUERY]`, `info NAME [--version V]` | See the [registry reference](registry.md#discovery-commands). | |
 
@@ -772,7 +772,8 @@ there. An install that is cut off leaves the version before or the new one, neve
   tests are not built, and the cans that [only they need](#cans-for-the-tests-alone) are neither fetched nor proved.
 - **A file that is not rack's.** Where one is in the command's place, nothing is built and it stays.
 - **Another command of the same name.** rack says what the name ran until now, or what comes before it on `PATH`.
-- **An old version that still runs** keeps its files until rack next installs or uninstalls a program.
+- **An old version that still runs** keeps its files until rack next installs or uninstalls a program. A program may hide from your other processes; rack then asks Linux
+  whether a file of it is being executed. Linux 6.11 to 6.11.10, 6.12 and 6.12.1 do not say: there the files stay while any process of yours hides, and rack says so.
 - **A failed build** leaves its logs in `installing/NAME/reports/` of the cache, and the message names the one to read. `rack cache prune` removes them.
 - **What stays.** `cache prune` and `toolchain remove` leave installed programs as they are: they need neither to run.
 

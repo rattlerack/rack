@@ -66,6 +66,8 @@ pub struct UninstallResult {
     pub version: Option<String>,
     /// It runs still, and its files go with the next install or uninstall.
     pub runs: bool,
+    /// The same where it cannot be told whether it runs.
+    pub untold: bool,
     /// The file that is where its command would be, and is not rack's.
     pub other: Option<PathBuf>,
 }
@@ -281,8 +283,10 @@ impl<'a> Held<'a> {
         self.programs.put(record, &made.laid.files)?;
         let command = self.programs.command(&m.name);
         // The program is installed by now: what is left of another is no reason to say that it is not.
-        if let Err(why) = self.programs.clear(&m.name).and_then(|()| self.programs.sweep(&m.name)) {
-            self.e.progress.warning(format!("what is left of an earlier version is not cleared: {why}"));
+        match self.programs.clear(&m.name).and_then(|untold| self.programs.sweep(&m.name).map(|()| untold)) {
+            Ok(untold) if untold.is_empty() => {}
+            Ok(untold) => self.e.progress.note(format!("the files of {} {} stay: a program that hides may run from them, which this Linux cannot tell. They go with a later install or uninstall", m.name, untold.join(", "))),
+            Err(why) => self.e.progress.warning(format!("what is left of an earlier version is not cleared: {why}")),
         }
         step.done(command.display().to_string());
         let replaced = self.record().map(|r| r.version.clone()).filter(|v| *v != m.version);
@@ -494,7 +498,7 @@ pub fn uninstall(e: &Env, name: &str) -> Result<UninstallResult> {
     if let Err(why) = held.programs.sweep(name) {
         e.progress.warning(format!("what is left of other programs is not cleared: {why}"));
     }
-    Ok(UninstallResult { name: name.into(), version: r.version, runs: r.runs, other: r.other })
+    Ok(UninstallResult { name: name.into(), version: r.version, runs: r.runs, untold: r.untold, other: r.other })
 }
 
 /// Every installed program (rack install --list), with what `cat`, the catalog at hand, says of it.

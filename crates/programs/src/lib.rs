@@ -5,7 +5,7 @@ mod decide;
 mod running;
 mod store;
 
-pub use decide::{Act, Asked, At, Choice, Folder, Release, Standing, Toolchain, Why, act, goes, pick, revoked, tell};
+pub use decide::{Act, Asked, At, Choice, Folder, Release, Signs, Standing, Toolchain, Used, Why, act, goes, pick, revoked, tell, used};
 pub use store::{in_the_way, File, Installed, Program, Programs, Record, RecordedCan, Removed};
 
 #[cfg(test)]

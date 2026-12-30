@@ -200,9 +200,10 @@ pub(crate) fn uninstall(s: &Session) -> Result<Answer> {
         }
     };
     let r = rack_workflow::uninstall(&workflow_env(s.ctx, s.manager()?), &name)?;
-    let result = J::obj([("name", J::str(&r.name)), ("version", J::opt(&r.version)), ("runs", J::Bool(r.runs))]);
+    let result = J::obj([("name", J::str(&r.name)), ("version", J::opt(&r.version)), ("runs", J::Bool(r.runs)), ("mayRun", J::Bool(r.untold))]);
     let a = Answer::did(result, format!("uninstalled {}{}", r.name, r.version.map_or(String::new(), |v| format!(" {v}"))));
     let a = if r.runs { a.more("it still runs, so its files stay until rack next installs or uninstalls a program") } else { a };
+    let a = if r.untold { a.more("it may still run, which this Linux cannot tell of a program that hides, so its files stay until rack next installs or uninstalls a program") } else { a };
     Ok(match r.other {
         Some(file) => a.more(format!("{} stays: rack did not put it there", file.display())),
         None => a,

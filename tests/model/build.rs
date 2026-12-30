@@ -78,6 +78,7 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Clearing.checksKept",
         "Rack.Programs.pick",
         "Rack.Programs.act",
+        "Rack.Programs.used",
         "Rack.Programs.goes",
         "Rack.Programs.revoked",
         "Rack.Programs.tell",

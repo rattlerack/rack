@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What installing programs guarantees, proved, and registered with lungo as claims
-about `pick`, `act`, `goes`, `revoked` and `tell`.
+about `pick`, `act`, `used`, `goes`, `revoked` and `tell`.
 -/
 import Lungo
 import RackFormal.Programs
@@ -348,11 +348,45 @@ abbrev Removing := Folder → Bool
 runs goes on, and nothing stays for good. -/
 @[lungo_spec "lungo.state"]
 def RemovesOnlyWhatIsDone (d : Removing) : Prop :=
-  ∀ f, d f = true ↔ (f.current = false ∧ f.held = false)
+  ∀ f, d f = true ↔ (f.current = false ∧ f.used = .idle)
 
 @[lungo_claim "lungo.law" subject goes spec RemovesOnlyWhatIsDone]
 theorem goes_only_what_is_done : RemovesOnlyWhatIsDone goes := by
   intro f; simp [goes]
+
+/-- The signs are of a system where a program may run from the folder: one that
+does not hide is seen, one that does is known to be there, and a system that
+refuses to have files written that are being executed refuses it of this one. -/
+structure Signs.Of (s : Signs) (running : Bool) : Prop where
+  seenOrHidden : running = true → s.seen = true ∨ s.hidden = true
+  refused : running = true → s.refuses = true → s.busy = true
+
+abbrev Judging := Signs → Used
+
+/-- A folder that a program runs from is never taken for idle, whether the program
+hides or not, and whatever the system refuses. -/
+@[lungo_spec "lungo.state"]
+def NeverIdleWhileOneRuns (d : Judging) : Prop :=
+  ∀ s running, s.Of running → d s = .idle → running = false
+
+/-- What cannot be told is said only where it cannot: some process hides, and the
+system does not refuse what would show it. So on others nothing stays for good. -/
+@[lungo_spec "lungo.state"]
+def UntoldOnlyWhereItIs (d : Judging) : Prop :=
+  ∀ s, d s = .untold ↔ (s.seen = false ∧ s.busy = false ∧ s.refuses = false ∧ s.hidden = true)
+
+@[lungo_claim "lungo.law" subject used spec NeverIdleWhileOneRuns]
+theorem used_never_idle_while_one_runs : NeverIdleWhileOneRuns used := by
+  intro s running h
+  obtain ⟨a, b⟩ := h
+  obtain ⟨seen, busy, refuses, hidden⟩ := s
+  cases seen <;> cases busy <;> cases refuses <;> cases hidden <;> cases running <;> simp_all [used]
+
+@[lungo_claim "lungo.law" subject used spec UntoldOnlyWhereItIs]
+theorem used_untold_only_where_it_is : UntoldOnlyWhereItIs used := by
+  intro s
+  obtain ⟨seen, busy, refuses, hidden⟩ := s
+  cases seen <;> cases busy <;> cases refuses <;> cases hidden <;> simp [used]
 
 abbrev Finding := List (Option Status) → Bool
 

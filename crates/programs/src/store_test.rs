@@ -90,7 +90,7 @@ fn a_program_is_installed_replaced_and_removed() {
     f.put("another", "1.0.0");
     assert_eq!(f.programs.all().unwrap().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["another", "framed"]);
     let gone = f.programs.remove("framed").unwrap();
-    assert_eq!(gone, Removed { version: Some("0.2.0".into()), runs: false, other: None });
+    assert_eq!(gone, Removed { version: Some("0.2.0".into()), runs: false, untold: false, other: None });
     assert!(!f.at("framed").exists() && fs::symlink_metadata(f.programs.command("framed")).is_err());
     assert_eq!(f.says("another"), "1.0.0 there\n");
 }
@@ -199,4 +199,60 @@ fn a_version_that_runs_stays() {
     f.programs.sweep("another").unwrap();
     assert!(!f.at("sleeper").exists());
     assert!(f.home.path().exists());
+}
+
+// So does one whose process Linux hides from its user's others: here since its file may not be read, as with a program that asks
+// for it by prctl. The process is one of the version's helpers, whose command has ended.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_version_that_runs_hidden_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("programs-runs-hidden");
+    let sleep = |version: &str| {
+        let data = fs::read(fs::canonicalize("/bin/sleep").unwrap()).unwrap();
+        let file = || File { data: data.clone(), executable: true };
+        f.programs.put(record("sleeper", version), &[("sleeper".to_string(), file()), ("libexec/helper".to_string(), file())].into()).unwrap()
+    };
+    sleep("1.0.0");
+    let helper = f.at("sleeper/1.0.0/libexec/helper");
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o311)).unwrap();
+    let mut runs = Command::new(&helper).arg("60").spawn().unwrap();
+    let hidden = fs::read_link(format!("/proc/{}/exe", runs.id())).is_err();
+    sleep("2.0.0");
+    f.programs.clear("sleeper").unwrap();
+    let there = f.programs.look("sleeper").unwrap().folders;
+    runs.kill().unwrap();
+    runs.wait().unwrap();
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    assert!(hidden || unsafe { libc::geteuid() } == 0, "the process is not hidden, so this shows nothing");
+    assert_eq!(there, ["1.0.0", "2.0.0"]);
+    f.programs.clear("sleeper").unwrap();
+    assert_eq!(f.programs.look("sleeper").unwrap().folders, ["2.0.0"]);
+}
+
+// Where Linux does not refuse to have a file written that is being executed, a hidden process may be the program: its version stays,
+// and that it cannot be told is said. Where nothing hides, it goes there too.
+#[test]
+fn a_version_stays_where_it_cannot_be_told_whether_it_runs() {
+    let mut f = fixture("programs-untold");
+    f.put("framed", "0.1.0");
+    f.programs.processes = || Ok(crate::running::Processes { seen: vec![], hidden: true, refuses: false });
+    f.put("framed", "0.2.0");
+    assert_eq!(f.programs.clear("framed").unwrap(), ["0.1.0"]);
+    let gone = f.programs.remove("framed").unwrap();
+    assert_eq!((gone.runs, gone.untold), (false, true));
+    assert_eq!(f.programs.look("framed").unwrap().folders, ["0.1.0", "0.2.0"]);
+    f.programs.processes = || Ok(crate::running::Processes { seen: vec![], hidden: false, refuses: false });
+    f.programs.sweep("another").unwrap();
+    assert!(!f.at("framed").exists());
+}
+
+#[test]
+fn the_linux_that_does_not_refuse_is_known_by_its_number() {
+    for (release, refuses) in [
+        ("6.8.0-45-generic", true), ("6.10.14", true), ("6.11.0-29-generic", false), ("6.11", false), ("6.11.10", false), ("6.11.11", true),
+        ("6.12", false), ("6.12.0-rc1", false), ("6.12.1", false), ("6.12.2-arch1-1", true), ("6.13.0", true), ("7.0.14-30-pve", true), ("mine", false),
+    ] {
+        assert_eq!(crate::running::linux_refuses(release), refuses, "{release}");
+    }
 }

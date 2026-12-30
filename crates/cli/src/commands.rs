@@ -430,7 +430,7 @@ What this computer lacks of what the program needs is told before anything is bu
         params: &[needed("program", "NAME", "the program")],
         what: "remove an installed program and its command",
         more: "The files of a program that still runs go when rack next installs or uninstalls one.",
-        result: "{name, version, runs}",
+        result: "{name, version, runs, mayRun}",
         ..PLAIN
     },
     Command {

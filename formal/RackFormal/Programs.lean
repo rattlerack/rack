@@ -4,7 +4,8 @@ SPDX-License-Identifier: Apache-2.0
 
 What `rack install` decides about programs (specification sections 7.6 and 8.2):
 `pick`, which version it takes and with which toolchain; `act`, whether it builds,
-or what is there stays; `goes`, when a version's folder is removed; `revoked`,
+or what is there stays; `used`, whether a program runs from a version's folder;
+`goes`, when that is removed; `revoked`,
 whether a program that is installed is to be used no more; and `tell`, when a
 command says so. rack's crates/programs follows these definitions; a defect is
 fixed here first.
@@ -149,16 +150,42 @@ def act (standing : Option Standing) (place : At) (a : Asked) : Act :=
     | none => .build
     | some s => if place = .ours && s.meets a then .keep else .build
 
+/-- What the system says of the programs that may run from a version's folder. A
+process can hide from the others of its user, as one may that holds secrets. -/
+structure Signs where
+  /-- A process that does not hide was started from it. -/
+  seen : Bool
+  /-- The system refuses to have a file of it written, since it is being executed. -/
+  busy : Bool
+  /-- This system refuses that of every file that is being executed. Some versions
+  of Linux do not. -/
+  refuses : Bool
+  /-- A process of this user hides which file it was started from. -/
+  hidden : Bool
+  deriving DecidableEq, Repr
+
+inductive Used where
+  | idle
+  | runs
+  /-- It cannot be told. -/
+  | untold
+  deriving DecidableEq, Repr
+
+/-- Whether a program runs from a folder. -/
+def used (s : Signs) : Used :=
+  if s.seen || s.busy then .runs
+  else if s.refuses || !s.hidden then .idle
+  else .untold
+
 /-- The folder of one version of a program. -/
 structure Folder where
   /-- The program's command leads to it. -/
   current : Bool
-  /-- A program runs from it, or a rack is making it. -/
-  held : Bool
+  used : Used
   deriving DecidableEq, Repr
 
 /-- Whether an install or an uninstall removes it. -/
-def goes (f : Folder) : Bool := !f.current && !f.held
+def goes (f : Folder) : Bool := !f.current && f.used == .idle
 
 /-- Whether something of an installed program was revoked. The parts are the
 program itself, its cans and its toolchain, with the states that the catalog
