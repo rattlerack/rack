@@ -137,7 +137,7 @@ The index lists every can and version. A pull request that is merged there makes
 The crate's author [prepares it and opens the pull request](../how-to/publish-a-can.md), or
 [fills in a form](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml), and someone from the community does both.
 `cans/NAME.toml` in [github.com/rattlerack/cans](https://github.com/rattlerack/cans) is the entry of the can NAME, and the folder holds nothing else. `recipes/NAME/VERSION.toml` is the [recipe](#recipes) of a version that has one, and
-that folder holds nothing else either. An entry is
+that folder holds nothing else either. `uses.json` gives each can its category on the [list of crates](https://rattlerack.com/cans). An entry is
 TOML 1.1, at most 256 KiB:
 
 | Field | |

@@ -268,7 +268,7 @@ GitHub can check the crate on each push and in each pull request, as `rack can p
 This is for a crate you prepared. For one you did not, [fill in the form](https://github.com/rattlerack/cans/issues/new?template=submit-a-crate.yml) instead.
 
 Open a pull request on [github.com/rattlerack/cans](https://github.com/rattlerack/cans), using its template. It adds or changes
-one file, `cans/NAME.toml`. Your source stays in your own repository.
+the crate's entry, `cans/NAME.toml`. Your source stays in your own repository.
 
 - **A new can**: add the file, with your GitHub username and its numeric id
   (`gh api user --jq .id` prints yours), then the table from `version.toml`:
@@ -286,6 +286,8 @@ one file, `cans/NAME.toml`. Your source stays in your own repository.
   sha256 = "4b52f8c5625efd35df9eccce8522303420645ad77da94f168db847c5a6f9cf10"
   ```
 
+  Then add the crate's name to the category in `uses.json` that fits it best, on a line of its own. The [list of crates](https://rattlerack.com/cans) shows
+  it there. If you are not sure which fits, say so in the pull request.
 - **A new version**: add its table at the end of the file.
 
 Once it is merged by the community, the crate is available in the registry: anyone adds a library with `rack add NAME`, or installs a
@@ -329,9 +331,9 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
 
    `LICENSE` and `NOTICE` are taken from the root of the repository when the crate's folder has none, and `rack can list` says so of each.
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
-5. Make `cans/NAME.toml` as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
+5. Make `cans/NAME.toml` and add the category as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
    author, whoever opens the pull request.
-6. Commit the entry and the recipe, and open one pull request with both, using its template.
+6. Commit the entry, the category and the recipe, and open one pull request with all of them, using its template.
 
 ### Submit its next version
 
